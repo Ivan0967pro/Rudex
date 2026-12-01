@@ -74,23 +74,29 @@ function runUninstall(options = {}) {
     console.warn("Antigravity installation directory not detected; cleaning flags & rules only.");
   }
 
-  // Stop any running local Sherpa-ONNX dictation server silently before cleanup
+  // Stop any running local Sherpa-ONNX dictation server & Rudex PC Engine silently before cleanup
   try {
     const { spawnSync } = require("child_process");
     if (process.platform === "win32") {
       spawnSync("taskkill", ["/F", "/IM", "sherpa-onnx-online-websocket-server.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
+      spawnSync("taskkill", ["/F", "/IM", "rudex-pc.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
     } else {
       spawnSync("pkill", ["-x", "sherpa-onnx-online-websocket-server"], { stdio: "ignore", timeout: 4000 });
+      spawnSync("pkill", ["-f", "rudex-pc-unix\\.js"], { stdio: "ignore", timeout: 4000 });
     }
   } catch (_e) {}
 
-  // Clean transient persona, agent-profile, tool-policy, pending live-edit flags & offline quota alerts
+  // Clean transient persona, agent-profile, tool-policy, PC control, pending live-edit flags & offline quota alerts
   const runtimeFlags = [
     path.join(userDataDir, "agy_studio_persona_active.flag"),
     path.join(userDataDir, "agy_studio_thinking_ru.flag"),
     path.join(userDataDir, "agy_studio_agent_profile.flag"),
     path.join(userDataDir, "agy_studio_tool_policy.flag"),
     path.join(userDataDir, "agy_studio_perf_agent.flag"),
+    path.join(userDataDir, "rudex_pc_config.json"),
+    path.join(userDataDir, "rudex_os_summon.json"),
+    path.join(userDataDir, "rudex_os_summon_agent.json"),
+    path.join(userDataDir, "studio_os_anchors.json"),
     path.join(userDataDir, "studio_live_edits", "pending.flag"),
     path.join(userDataDir, "rudex-quota-notify.js"),
     path.join(userDataDir, "rudex-quota-notify-payload.json"),
@@ -132,11 +138,14 @@ function runUninstall(options = {}) {
     } catch (_e) {}
   }
 
-  // Clean active persona rule files across Rudex and legacy paths
+  // Clean active persona rule files, MCP config & cached MCP schemas across Rudex and legacy paths
   const ruleFiles = [
     path.join(pluginsBase, "rudex", "rules", "AGENTS.md"),
+    path.join(pluginsBase, "rudex", "rules", "rudex-pc.md"),
+    path.join(pluginsBase, "rudex", "mcp_config.json"),
     path.join(pluginsBase, "antigravity-ru", "rules", "AGENTS.md"),
     path.join(geminiConfigDir, "rules", "antigravity-ru-persona.md"),
+    path.join(os.homedir(), ".gemini", "antigravity", "mcp", "rudex_pc"),
   ];
   for (const r of ruleFiles) {
     if (safeRemove(r)) console.log(`Removed persona rule: ${r}`);

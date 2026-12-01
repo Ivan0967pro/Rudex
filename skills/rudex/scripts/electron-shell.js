@@ -100,7 +100,7 @@ function patchMainJs(src, stampVersion, warnings) {
             let _repatched = false;
             if (_fs.existsSync(_installJs)) {
                 try {
-                    const _r = require("child_process").spawnSync(process.execPath, [_installJs, "--no-sync-plugin"], {
+                    const _r = require("child_process").spawnSync(process.execPath, [_installJs, "--no-sync-plugin", "--on-exit-activate"], {
                         env: Object.assign({}, process.env || {}, { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1", ANTIGRAVITY_RESOURCES_DIR: _resDir }),
                         encoding: "utf8",
                         timeout: 30000,
@@ -121,7 +121,11 @@ function patchMainJs(src, stampVersion, warnings) {
                 _app.relaunch();
                 _app.exit(0);
                 return;
-            } catch {}
+            } catch {
+                // On Windows, if resources/app cannot be renamed while running, disable Rudex cleanly
+                // for this launch so stock Antigravity always opens normally instead of crashing.
+                globalThis.__RUDEX_DISABLED__ = true;
+            }
         }
 
         let _managed = true;
@@ -240,34 +244,6 @@ function patchMainJs(src, stampVersion, warnings) {
     `    i18nMain_1.registerI18nIpc();\n    const ipc = (0, ipcHandlers_1.registerIpcHandlers)(storageManager, {`,
     "main.js registerI18nIpc"
   );
-
-  src = tryReplaceExact(
-    src,
-    `electron_1.app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');`,
-    `electron_1.app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-if (!HEADLESS && !globalThis.__RUDEX_DISABLED__) {
-    try {
-        const _perfMod = require("./i18nData/perf-cache-engine.js");
-        let _optCfg = {};
-        try {
-            const _sp = path.join(electron_1.app.getPath('userData'), 'agy_studio_settings.json');
-            if (fs.existsSync(_sp)) {
-                const _raw = JSON.parse(fs.readFileSync(_sp, 'utf8'));
-                if (_raw && _raw.optimization && typeof _raw.optimization === 'object') _optCfg = _raw.optimization;
-            }
-        } catch {}
-        globalThis.__RUDEX_STORAGE_CACHE__ = _optCfg.storageRamCache === true;
-        const _switches = _perfMod.computeChromiumPerfSwitches(_optCfg);
-        for (let _si = 0; _si < _switches.length; _si += 1) {
-            const _sw = _switches[_si];
-            if (_sw.length >= 2) electron_1.app.commandLine.appendSwitch(_sw[0], _sw[1]);
-            else electron_1.app.commandLine.appendSwitch(_sw[0]);
-        }
-    } catch {}
-}`,
-    "main.js Chromium perf switches",
-    warnings
-  ).text;
 
   src = tryReplaceExact(
     src,
@@ -1927,21 +1903,11 @@ function patchStorageJs(src, warnings) {
 }
 
 function patchCustomSchemeJs(src, warnings) {
+  if (src.includes("scheme: 'agy-media'") || src.includes('scheme: "agy-media"')) return src;
   return tryReplaceExact(
     src,
-    `        {
-            // Serves the isolated capture page and script in its own partition only;
-            // never bound on defaultSession and granted no fetch, CORS, or SW.
-            scheme: exports.BROWSER_STREAM_SCHEME,
-            privileges: { standard: true, secure: true },
-        },
-    ]);`,
-    `        {
-            // Serves the isolated capture page and script in its own partition only;
-            // never bound on defaultSession and granted no fetch, CORS, or SW.
-            scheme: exports.BROWSER_STREAM_SCHEME,
-            privileges: { standard: true, secure: true },
-        },
+    `    electron_1.protocol.registerSchemesAsPrivileged([`,
+    `    electron_1.protocol.registerSchemesAsPrivileged([
         {
             scheme: 'agy-media',
             privileges: {
@@ -1951,8 +1917,7 @@ function patchCustomSchemeJs(src, warnings) {
                 stream: true,
                 corsEnabled: true,
             },
-        },
-    ]);`,
+        },`,
     "customScheme.js register agy-media",
     warnings
   ).text;
@@ -1996,8 +1961,6 @@ function patchElectronShell(appDir, preloadSnippet, options = {}) {
 
   const secondaryPatches = [
     ["customScheme.js", patchCustomSchemeJs],
-    ["languageServer.js", patchLanguageServerJs],
-    ["storage.js", patchStorageJs],
     ["tray.js", patchTrayJs],
     ["updater.js", patchUpdaterJs],
     ["menu.js", patchMenuJs],

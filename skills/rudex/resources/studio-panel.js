@@ -48,10 +48,12 @@ const DEFAULT_STUDIO_UI = {
   appScale: 100,
   studioScale: 100,
   widgetZoom: 100,
+  pinnedResizeEnabled: true,
+  widgetGearBehavior: "widget-settings",
 };
 
 const STUDIO_WINDOW_THEMES = [
-  { id: "obsidian", nameRu: "В тон теме", nameEn: "Follow Theme", descRu: "Адаптивный графит — наследует палитру активной темы", descEn: "Adaptive slate that inherits the active theme palette", bg: "#070708", side: "#0c0c0f" },
+  { id: "obsidian", nameRu: "Базовый Antigravity", nameEn: "Antigravity Native", descRu: "В тон стандартного интерфейса Antigravity и активной темы", descEn: "Blends seamlessly with stock Antigravity and the active theme", bg: "#16171b", side: "#121316" },
   { id: "claude-dark", nameRu: "Claude Code · Тёмная", nameEn: "Claude Code Dark", descRu: "Тёплый уголь #1F1E1D, крем и терракота #D97757", descEn: "Warm #1F1E1D charcoal, cream ink & #D97757 terracotta", bg: "#1f1e1d", side: "#181716", accent: "#d97757" },
   { id: "claude-light", nameRu: "Claude Code · Светлая", nameEn: "Claude Code Light", descRu: "Пергамент #FAF9F5, чернила #141413 и терракота", descEn: "Ivory #FAF9F5 parchment, #141413 ink & terracotta", bg: "#faf9f5", side: "#f0eee6", accent: "#c15f3c", isLight: true },
   { id: "frosted", nameRu: "Матовое стекло", nameEn: "Frosted Glass", descRu: "Полупрозрачный акрил поверх фона и обоев", descEn: "Translucent acrylic glass over wallpaper", bg: "rgba(21,21,26,0.74)", side: "rgba(28,28,34,0.72)" },
@@ -136,6 +138,7 @@ const ICON_PATHS = {
   bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
   send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
   panelRight: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>',
   panelCenter: '<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="10" height="10" rx="1"/>',
   corners: '<path d="M3 9V6a3 3 0 0 1 3-3h3"/><path d="M15 3h3a3 3 0 0 1 3 3v3"/><path d="M21 15v3a3 3 0 0 1-3 3h-3"/><path d="M9 21H6a3 3 0 0 1-3-3v-3"/>',
@@ -155,6 +158,7 @@ const ICON_PATHS = {
   crosshair: '<circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
 };
 
 const TEXT = {
@@ -168,13 +172,13 @@ const TEXT = {
     modalTitleMonitor: "Монитор генерации",
     modalSubMonitor: "Скорость потока (TPS) и объём контекста в активном чате",
     modalTitleAppearance: "Оформление",
-    modalSubAppearance: "Комбинация темы, акцента, обоев и стекла",
+    modalSubAppearance: "Темы, стиль, обои, рамки и фон, шрифты и элементы",
     appDockRightBtn: "Справа · Обзор",
     appDockCenterBtn: "В центр",
     appLayerTheme: "Тема",
     appLayerAccent: "Акцент",
     appLayerWallpaper: "Обои",
-    appLayerSurface: "Стекло",
+    appLayerSurface: "Рамки и фон",
     appLayerGreeting: "Приветствие",
     appLayerText: "Шрифт",
     claudeSuiteTitle: "Стиль Claude Code",
@@ -185,10 +189,10 @@ const TEXT = {
     themeTagDark: "Тёмная",
     themeTagLight: "Светлая",
     themeTagNative: "Базовая",
-    fontPairsTitle: "Готовые шрифтовые пары Claude Code",
+    fontPairsTitle: "Готовые шрифтовые пары",
     fontPreviewLabel: "Живой образец типографики",
     fontPreviewTitle: "Чистая типографика интерфейса",
-    fontPreviewBody: "Шрифты применяются одновременно ко всему интерфейсу Antigravity, ответам агента и окну Rudex Studio.",
+    fontPreviewBody: "Шрифты применяются одновременно ко всему интерфейсу Antigravity, ответам агента и окну Rudex.",
     modalTitlePersona: "Характер агента",
     modalSubPersona: "Персональная инструкция для текущего чата",
     modalTitleSupplements: "Дополнения агенту",
@@ -199,11 +203,11 @@ const TEXT = {
     appSubTheme: "Тема",
     appSubWallpaper: "Обои",
     appSubCorners: "Углы",
-    appSubSurface: "Стекло",
+    appSubSurface: "Рамки и фон",
     appSubGreeting: "Приветствие",
     appSubText: "Текст",
     setSubWidget: "Мини-окно",
-    setSubStudio: "Дизайн окна",
+    setSubStudio: "Окно Rudex",
     setSubExport: "Экспорт и лимиты",
     setSubSystem: "Язык и система",
     appLayerCorners: "Углы",
@@ -258,15 +262,15 @@ const TEXT = {
     cornersSidebarLabel: "Сайдбар, чаты и вкладки",
     cornersOverlaysLabel: "Меню, диалоги и поповеры",
     cornersInputsLabel: "Поля ввода и бейджи",
-    cornersStudioQuickLabel: "Скругление окна Rudex Studio",
-    studioDesignTitle: "Стиль окна Rudex Studio",
+    cornersStudioQuickLabel: "Скругление окна Rudex",
+    studioDesignTitle: "Стиль окна Rudex",
     studioLayoutTitle: "Навигация и макет окна",
-    studioWindowSliders: "Геометрия и стекло окна Studio",
-    studioRadiusLabel: "Скругление углов Studio",
-    studioBlurLabel: "Размытие стекла Studio",
-    studioScaleTitle: "Масштаб окна Rudex Studio",
+    studioWindowSliders: "Геометрия и размытие окна Rudex",
+    studioRadiusLabel: "Скругление углов окна",
+    studioBlurLabel: "Размытие фона окна",
+    studioScaleTitle: "Масштаб окна Rudex",
     studioScaleHint: "Можно также долго удерживать (~0.5 с) правый нижний уголок окна и потянуть (двойной клик — 100%).",
-    studioResizeGripTip: "Удерживайте ~0.5 с и потяните для масштаба окна (двойной клик — 100%)",
+    studioResizeGripTip: "Удерживайте ~0.5 с и потяните для масштаба окна Rudex (двойной клик — 100%)",
     studioResetBtn: "Сбросить дизайн окна",
     studioThemeCycleTip: "Сменить стиль окна Rudex",
     studioDesignQuickBtn: "Окно",
@@ -381,9 +385,9 @@ const TEXT = {
     suppPhotoCount: "фото",
     tooltipSupplement: "Отправить дополнение агенту (Ctrl+Alt+E)",
     hkSupplement: "Открыть панель дополнений",
-    personaStrictLabel: "100% удержание характера (PreInvocation + анти-дрифт)",
-    personaStrictDesc: "Якорь на старте, освежение на длинных цепочках шагов и изоляция соседних чатов",
-    personaHookBadge: "Hook + AGENTS.md",
+    personaStrictLabel: "Строгое удержание характера",
+    personaStrictDesc: "Фиксирует стиль с первого ответа, удерживает на длинных задачах и не смешивает соседние чаты",
+    personaHookBadge: "Активен",
     quotaSectionTitle: "Лимиты моделей (Неделя / 5ч)",
     quotaGeminiLabel: "Модели Gemini",
     quotaClaudeLabel: "Модели Claude и GPT",
@@ -407,8 +411,8 @@ const TEXT = {
     exportOptAttachments: "Фото и вложения",
     exportOptArtifacts: "Артефакты и scratch",
     exportOptPersona: "Характер агента",
-    exportOptThinking: "Размышления (<details>)",
-    exportOptFullLog: "Сырой лог transcript_full",
+    exportOptThinking: "Размышления агента (свёрнутые)",
+    exportOptFullLog: "Полный системный журнал (JSONL)",
     exportBtnDownloads: "В Загрузки (ZIP)",
     exportBtnSaveAs: "Сохранить как…",
     exportBusy: "Упаковка…",
@@ -581,13 +585,13 @@ const TEXT = {
     modalTitleMonitor: "Generation Monitor",
     modalSubMonitor: "Live token throughput (TPS) and active chat context",
     modalTitleAppearance: "Appearance",
-    modalSubAppearance: "Mix and combine themes, accent, wallpaper, glass, and greeting",
+    modalSubAppearance: "Themes, UI style, wallpaper, surfaces, fonts & elements",
     appDockRightBtn: "Dock right",
     appDockCenterBtn: "Center view",
     appLayerTheme: "Theme",
     appLayerAccent: "Accent",
     appLayerWallpaper: "Wallpaper",
-    appLayerSurface: "Glass",
+    appLayerSurface: "Surfaces",
     appLayerGreeting: "Greeting",
     appLayerText: "Font",
     claudeSuiteTitle: "Claude Code Style",
@@ -598,10 +602,10 @@ const TEXT = {
     themeTagDark: "Dark",
     themeTagLight: "Light",
     themeTagNative: "Native",
-    fontPairsTitle: "Claude Code Font Pairings",
+    fontPairsTitle: "Font Pairings",
     fontPreviewLabel: "Live typography specimen",
     fontPreviewTitle: "Editorial interface typography",
-    fontPreviewBody: "Selected fonts apply across the entire Antigravity UI, agent responses, and the Rudex Studio menu.",
+    fontPreviewBody: "Selected fonts apply across the entire Antigravity UI, agent responses, and the Rudex window.",
     modalTitlePersona: "Agent Persona",
     modalSubPersona: "Per-chat persona instruction (active from next reply)",
     modalTitleSupplements: "Agent Supplements",
@@ -612,11 +616,11 @@ const TEXT = {
     appSubTheme: "Theme",
     appSubWallpaper: "Wallpaper",
     appSubCorners: "Corners",
-    appSubSurface: "Glass",
+    appSubSurface: "Surfaces",
     appSubGreeting: "Greeting",
     appSubText: "Text",
     setSubWidget: "Mini Window",
-    setSubStudio: "Window Design",
+    setSubStudio: "Rudex Window",
     setSubExport: "Export & Limits",
     setSubSystem: "Language & System",
     appLayerCorners: "Corners",
@@ -671,15 +675,15 @@ const TEXT = {
     cornersSidebarLabel: "Sidebar, chats & tabs",
     cornersOverlaysLabel: "Menus, dialogs & popovers",
     cornersInputsLabel: "Inputs & badges",
-    cornersStudioQuickLabel: "Rudex Studio window radius",
-    studioDesignTitle: "Rudex Studio Window Style",
+    cornersStudioQuickLabel: "Rudex window radius",
+    studioDesignTitle: "Rudex Window Style",
     studioLayoutTitle: "Navigation & Window Layout",
-    studioWindowSliders: "Studio Geometry & Glass",
-    studioRadiusLabel: "Studio corner radius",
-    studioBlurLabel: "Studio backdrop blur",
-    studioScaleTitle: "Rudex Studio Window Scale",
-    studioScaleHint: "You can also long-press (~0.5s) and drag the bottom-right corner grip of Studio (double-click resets to 100%).",
-    studioResizeGripTip: "Hold ~0.5s and drag to scale Studio window (double-click resets to 100%)",
+    studioWindowSliders: "Rudex Window Geometry & Blur",
+    studioRadiusLabel: "Window corner radius",
+    studioBlurLabel: "Window backdrop blur",
+    studioScaleTitle: "Rudex Window Scale",
+    studioScaleHint: "You can also long-press (~0.5s) and drag the bottom-right corner grip of the Rudex window (double-click resets to 100%).",
+    studioResizeGripTip: "Hold ~0.5s and drag to scale Rudex window (double-click resets to 100%)",
     studioResetBtn: "Reset window design",
     studioThemeCycleTip: "Cycle Rudex window theme",
     studioDesignQuickBtn: "Window",
@@ -690,7 +694,7 @@ const TEXT = {
     widgetScaleMd: "Regular (M)",
     widgetScaleLg: "Large (L)",
     appScaleTitle: "Antigravity Interface Scale",
-    appScaleDesc: "Scales the entire Antigravity UI and all elements. Rudex Studio and widget scale independently.",
+    appScaleDesc: "Scales the entire Antigravity UI and all elements. Rudex window and widgets scale independently.",
     widgetOpacityLabel: "Mini window opacity",
     widgetRadiusLabel: "Mini window radius",
     widgetRadiusPill: "Capsule",
@@ -794,10 +798,10 @@ const TEXT = {
     suppPhotoCount: "photos",
     tooltipSupplement: "Send supplement to agent (Ctrl+Alt+E)",
     hkSupplement: "Toggle supplements popover",
-    personaStrictLabel: "100% Persona Lock (PreInvocation + Anti-Drift)",
-    personaStrictDesc: "Anchors turn 1, refreshes across long tool chains, isolates sibling chats",
-    personaHookBadge: "Hook + AGENTS.md",
-    quotaSectionTitle: "Model Quotas (5h / Weekly)",
+    personaStrictLabel: "Strict Persona Lock",
+    personaStrictDesc: "Anchors turn 1, stays consistent across long tool chains, isolates sibling chats",
+    personaHookBadge: "Active",
+    quotaSectionTitle: "Model Quotas (Weekly / 5h)",
     quotaGeminiLabel: "Gemini Models",
     quotaClaudeLabel: "Claude & GPT Models",
     quotaCalibratedBadge: "Exact",
@@ -820,8 +824,8 @@ const TEXT = {
     exportOptAttachments: "Uploaded files",
     exportOptArtifacts: "Artifacts & scratch",
     exportOptPersona: "Agent persona",
-    exportOptThinking: "Thinking (<details>)",
-    exportOptFullLog: "Raw transcript_full log",
+    exportOptThinking: "Agent thinking (collapsible)",
+    exportOptFullLog: "Full system log (JSONL)",
     exportBtnDownloads: "Save to Downloads",
     exportBtnSaveAs: "Save As…",
     exportBusy: "Packaging…",
@@ -961,7 +965,7 @@ const TEXT = {
     hkWidgetResize: "Scale pinned widget",
     hkWidgetResizeKey: "Hold & drag",
     hkToggleLang: "Toggle RU / EN localization",
-    hkToggleModal: "Toggle Rudex Studio",
+    hkToggleModal: "Open / close Rudex window",
     hkDoubleClick: "Open Rudex from widget",
     hkDoubleClickKey: "1 click",
     hkEsc: "Close dialog",
@@ -1279,6 +1283,8 @@ function spNormalizeStudioUi(raw) {
     studioBlur: clampInt(src.studioBlur, 0, 32, DEFAULT_STUDIO_UI.studioBlur),
     appScale: clampInt(src.appScale, 70, 150, DEFAULT_STUDIO_UI.appScale),
     studioScale: clampInt(src.studioScale, 75, 140, DEFAULT_STUDIO_UI.studioScale),
+    pinnedResizeEnabled: src.pinnedResizeEnabled !== false,
+    widgetGearBehavior: src.widgetGearBehavior === "last-tab" ? "last-tab" : "widget-settings",
   };
 }
 
@@ -1726,7 +1732,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "5.5.6", dictEntries: 4068, dynamicRulesCount: 485 };
+    : { version: "5.9.0", dictEntries: 4068, dynamicRulesCount: 485 };
 
   const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
 
@@ -1830,69 +1836,10 @@ function createStudioPanel(options) {
     });
     return rudexOptimizer;
   }
-  function refreshLocalVoiceStatus(modelIdOverride) {
-    if (state.destroyed || !state.localVoice) return;
-    state.localVoice.loading = true;
-    const modelId = modelIdOverride || (state.settings.optimization && state.settings.optimization.voiceLocalModel) || "ru-fast";
-    invokeIpc("agy-studio:local-voice-status", { modelId }).then((res) => {
-      if (state.destroyed) return;
-      state.localVoice.loading = false;
-      if (res && res.ok && res.status) {
-        state.localVoice.status = res.status;
-        const optCtrl = ensureRudexOptimizer();
-        if (optCtrl && typeof optCtrl.setLocalVoiceReady === "function") {
-          optCtrl.setLocalVoiceReady(Boolean(res.status.installed));
-        }
-      }
-      if (state.isOpen && state.activeTab === "settings" && state.settingsSubTab === "optimization") {
-        renderStructure();
-      }
-    });
-  }
-  function formatLocalVoiceProgressLabel(lvObj, isRu) {
-    const pct = Math.max(0, Math.min(100, Math.round(Number(lvObj && lvObj.progressPct) || 0)));
-    let msg = String((lvObj && lvObj.progressMsg) || "");
-    if (isRu && msg) {
-      msg = msg
-        .replace(/^Extracting Sherpa-ONNX\.{0,3}$/i, "Распаковка движка Sherpa-ONNX…")
-        .replace(/^Extracting speech model\.{0,3}$/i, "Распаковка речевой модели…")
-        .replace(/^Local instant voice engine ready$/i, "Локальный голос готов")
-        .replace(/\bMB\/s\b/g, "МБ/с")
-        .replace(/\bMB\b/g, "МБ");
-    }
-    return msg ? `${pct}% · ${msg}` : `${pct}%`;
-  }
-  function applyLocalVoiceProgress(prog) {
-    if (state.destroyed || !state.localVoice || !prog || typeof prog !== "object") return;
-    const wasInstalling = Boolean(state.localVoice.installing);
-    const nextInstalling = prog.stage !== "done";
-    state.localVoice.installing = nextInstalling;
-    state.localVoice.progressPct = Math.max(0, Math.min(100, Math.round(Number(prog.pct) || 0)));
-    state.localVoice.progressMsg = String(prog.message || "");
-    if (state.isOpen && state.activeTab === "settings" && state.settingsSubTab === "optimization") {
-      // Surgical in-place DOM update during active download — ZERO full-modal rebuild, ZERO window shake!
-      if (wasInstalling && nextInstalling && modalMountEl && typeof modalMountEl.querySelector === "function") {
-        const fillEl = modalMountEl.querySelector('[data-role="lvProgressFill"]');
-        const statusEl = modalMountEl.querySelector('[data-role="lvStatusText"]');
-        const btnEl = modalMountEl.querySelector('[data-role="lvInstallBtn"]');
-        if (fillEl && statusEl) {
-          const isRu = state.locale !== "en";
-          fillEl.style.width = `${state.localVoice.progressPct}%`;
-          statusEl.textContent = formatLocalVoiceProgressLabel(state.localVoice, isRu);
-          if (btnEl) {
-            btnEl.textContent = isRu ? `Загрузка ${state.localVoice.progressPct}%…` : `Downloading ${state.localVoice.progressPct}%…`;
-          }
-          return;
-        }
-      }
-      renderStructure();
-    }
-  }
   function refreshPerfDiagnostics() {
     if (state.destroyed || !state.perfDiag) return;
     state.perfDiag.loading = true;
     renderStructure();
-    refreshLocalVoiceStatus();
     invokeIpc("agy-studio:get-cache-diagnostics").then((res) => {
       if (state.destroyed) return;
       state.perfDiag.loading = false;
@@ -1974,6 +1921,8 @@ function createStudioPanel(options) {
       customPresets: [],
       appearance: spCloneAppearance(spDefaultAppearance()),
       appearanceProfiles: [],
+      settingsPresets: [],
+      activeSettingsPresetId: "",
       greeting: spCloneGreeting(null),
       studioUi: Object.assign({}, DEFAULT_STUDIO_UI),
       customLabels: [],
@@ -1984,10 +1933,11 @@ function createStudioPanel(options) {
       agentProfileDefault: typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false },
       customAgentPresets: [],
       quotaAutomation: typeof RUDEX_QUOTA_AUTOMATION_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_QUOTA_AUTOMATION_DEFAULTS) : { notifyOnReset: true, notifyWhenClosed: false, notifySound: true, autoContinueEnabled: false, autoContinueScope: "all", autoContinueChatKeys: [], autoContinueCurrentKey: "", autoContinuePrompt: "", autoContinueRetryFirst: true },
-      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceEnabled: true, voiceEngine: "auto", voiceLocalModel: "ru-fast", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: true, voiceChunkMs: 80, voiceDspFilter: true, voiceDisableWinIsolation: true, voiceAutoGain: true, voicePauseHeavyUi: true, voiceTextCleanup: true, voiceShowBadge: true, animMode: "smooth", animFixTransitionAll: true, animContainChat: true, animFreezeHidden: true, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false },
+      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceEnabled: true, voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: true, voiceChunkMs: 40, voiceDspFilter: true, voiceDisableWinIsolation: true, voiceAutoGain: true, voiceVerbatimMode: true, voiceFastFinalize: true, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: true, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false },
+      pcControl: typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: true, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false },
     },
+    pcStatus: null,
     perfDiag: { loading: false, busy: false, data: null, lastMsg: "" },
-    localVoice: { loading: false, installing: false, progressPct: 0, progressMsg: "", status: null, error: "" },
     quotaAlerts: { waitingChats: {} },
     lastRateLimitScanAt: 0,
     autoContinueInflight: false,
@@ -2014,6 +1964,9 @@ function createStudioPanel(options) {
     newLabelMatch: "",
     newLabelText: "",
     newAgentPresetName: "",
+    newSettingsPresetName: "",
+    renamingSettingsPresetId: "",
+    renameSettingsPresetDraft: "",
     newChatDraftAgentProfile: null,
     lastNativeInjectAt: 0,
     lastImgInjectAt: 0,
@@ -2154,6 +2107,8 @@ function createStudioPanel(options) {
   let draftStickinessObserver = null;
   let draftRestoreSeq = 0;
   let isRestoringDraft = false;
+  let syntheticAttachUntil = 0;
+  let lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
   let draftJustSubmittedUntil = 0;
   let lastDraftObsSig = "";
   let liveEditSendInFlight = false;
@@ -2389,18 +2344,25 @@ function createStudioPanel(options) {
       const vw = (win && Number(win.innerWidth)) || 1280;
       const vh = (win && Number(win.innerHeight)) || 800;
       const isDrawer = Boolean(state.isOpen && state.activeTab === "appearance" && state.appearanceDockedRight);
-      const maxStudioEffZoom = Math.max(0.55, Math.min(2.0, (vw - (isDrawer ? 28 : 40)) / (isDrawer ? 478 : 920), (vh - (isDrawer ? 32 : 44)) / (isDrawer ? 600 : 648)));
+      const maxStudioEffZoom = Math.max(0.62, Math.min(2.0, (vw - (isDrawer ? 24 : 32)) / (isDrawer ? 470 : 940), (vh - (isDrawer ? 28 : 36)) / (isDrawer ? 590 : 660)));
       const rawStudioZoom = (sui.studioScale / 100) / appFactor;
-      const studioZoom = Math.max(0.55, Math.min(maxStudioEffZoom, rawStudioZoom));
+      const studioZoom = Math.max(0.62, Math.min(maxStudioEffZoom, rawStudioZoom));
+
+      // Smooth responsive viewport scaling for floating/docked widgets as Antigravity window shrinks
+      const vpScale = (vw >= 1120 && vh >= 680)
+        ? 1
+        : Math.max(0.68, Math.min(1, 0.68 + 0.32 * Math.min(Math.min(1, vw / 1120), Math.min(1, vh / 680))));
+      state.viewportWidgetScale = vpScale;
+      state.viewportTinyHide = Boolean(vw > 40 && vh > 40 && (vw < 620 || vh < 430));
 
       const isMed = state.settings.viewMode === "medium";
       const minWidgetW = isMed ? 318 : 260;
       const minWidgetH = isMed ? 310 : 36;
       const dock = normalizeDockPosition(state.settings.dockPosition);
       const topRes = state.settings.layoutMode === "docked" && (dock === "top-right" || dock === "top-left") ? 68 : 28;
-      const maxWidgetEffZoom = Math.max(0.55, Math.min(2.2, (vw - 28) / minWidgetW, (vh - topRes) / minWidgetH));
-      const rawWidgetZoom = (sui.widgetZoom / 100) / appFactor;
-      const widgetZoom = Math.max(0.55, Math.min(maxWidgetEffZoom, rawWidgetZoom));
+      const maxWidgetEffZoom = Math.max(0.58, Math.min(2.2, (vw - 28) / minWidgetW, (vh - topRes) / minWidgetH));
+      const rawWidgetZoom = ((sui.widgetZoom / 100) * vpScale) / appFactor;
+      const widgetZoom = Math.max(0.58, Math.min(maxWidgetEffZoom, rawWidgetZoom));
       const previewZoom = Math.max(0.7, Math.min(1.25, sui.widgetZoom / 100));
       rootEl.style.setProperty("--rx-studio-zoom", studioZoom.toFixed(4));
       rootEl.style.setProperty("--rx-widget-zoom", widgetZoom.toFixed(4));
@@ -2468,31 +2430,91 @@ function createStudioPanel(options) {
         const hasWpActive = Boolean(wpObj && wpObj.type && wpObj.type !== "none" && (wpObj.type === "gradient" || wpObj.mediaUrl));
         const usObj = activeApp && activeApp.uiStyle ? activeApp.uiStyle : {};
         const compStyle = usObj.composer || usObj.preset || "antigravity";
+        rootEl.setAttribute("data-comp-style", compStyle);
         const themeVars = activeApp.presetId === "custom"
           ? { canvasBg: activeApp.canvasBg, cardBg: activeApp.cardBg, fgColor: isCompLight ? "#141418" : "#ececef", borderColor: isCompLight ? "rgba(17,18,24,0.14)" : "rgba(255,255,255,0.10)" }
           : (preset && preset.vars ? preset.vars : null);
+
+        // Live-sample stock Antigravity composer surface & corner radius when on pure native theme + antigravity UI style
+        let sampledNativeBg = "";
+        let sampledNativeBrd = "";
+        let sampledNativeRad = null;
+        if (!hasThemePalette && compStyle === "antigravity" && !hasWpActive && doc && win && typeof win.getComputedStyle === "function") {
+          try {
+            const natComp = (typeof rv5FindNativeComposer === "function" && (rv5FindNativeComposer(doc) || {}).container)
+              || (typeof doc.querySelector === "function" && doc.querySelector('[data-rudex-theme-composer="1"]'));
+            if (natComp) {
+              const ncs = win.getComputedStyle(natComp);
+              const nbg = ncs && ncs.backgroundColor ? String(ncs.backgroundColor) : "";
+              if (nbg && nbg !== "transparent" && nbg !== "rgba(0, 0, 0, 0)") sampledNativeBg = nbg;
+              const nbc = ncs && ncs.borderTopColor ? String(ncs.borderTopColor) : "";
+              const nbw = ncs ? parseFloat(ncs.borderTopWidth || "0") : 0;
+              if (nbw > 0 && nbc && nbc !== "transparent" && nbc !== "rgba(0, 0, 0, 0)") sampledNativeBrd = nbc;
+              const rawRad = ncs ? parseFloat(ncs.borderTopLeftRadius || ncs.borderRadius || "") : NaN;
+              if (Number.isFinite(rawRad) && rawRad >= 0 && rawRad <= 32) sampledNativeRad = rawRad;
+            }
+          } catch (_e) {}
+        }
+
         let baseCard = hasThemePalette && themeVars && themeVars.cardBg
           ? themeVars.cardBg
-          : (compStyle === "claude-code" ? (isCompLight ? "#faf9f5" : "#262624") : (compStyle === "codex" ? (isCompLight ? "#ffffff" : "#18181b") : (isCompLight ? "#faf9f5" : "#1f1e1d")));
+          : (compStyle === "claude-code" ? (isCompLight ? "#faf9f5" : "#262624")
+            : (compStyle === "codex" ? (isCompLight ? "#ffffff" : "#18181b")
+              : (compStyle === "opencode" ? (isCompLight ? "#f4f5f7" : "#141518")
+                : (isCompLight ? "#f4f5f7" : "#191a1f"))));
         if (hasThemePalette && themeVars && themeVars.canvasBg && typeof teGetYiq === "function") {
           if (Math.abs(teGetYiq(baseCard) - teGetYiq(themeVars.canvasBg)) < 14) {
             baseCard = spMixHexColor(baseCard, isCompLight ? "#000000" : "#ffffff", isCompLight ? 0.03 : 0.045);
           }
         }
-        const glassPct = Math.min(94, Math.max(78, Number(activeApp.glassOpacity) || 86));
-        const compBgCss = hasWpActive
+        const isGlassPreset = activeApp.presetId === "liquid-glass" || activeApp.presetId === "obsidian-glass" || activeApp.presetId === "midnight-neon";
+        const glassPct = hasWpActive
+          ? Math.min(94, Math.max(78, Number(activeApp.glassOpacity) || 86))
+          : Math.min(82, Math.max(54, Number(activeApp.glassOpacity) || 66));
+        const compBgCss = (hasWpActive || isGlassPreset)
           ? (typeof teHexToRgba === "function" ? teHexToRgba(baseCard, glassPct) : `color-mix(in srgb, ${baseCard} ${glassPct}%, transparent)`)
-          : baseCard;
-        const compBrdCss = hasThemePalette && themeVars && themeVars.borderColor
-          ? `color-mix(in srgb, ${themeVars.fgColor || (isCompLight ? "#141418" : "#ececef")} ${isCompLight ? "14%" : "15%"}, ${themeVars.borderColor})`
-          : (isCompLight ? "rgba(31, 30, 29, 0.16)" : "rgba(250, 249, 245, 0.16)");
-        const compBlurVal = hasWpActive ? Math.max(10, Number(activeApp.glassBlur) || 16) : 14;
-        const rawCompRad = Number(usObj.composerRadius) > 0
-          ? Number(usObj.composerRadius)
-          : (compStyle === "claude-code" ? 14 : (compStyle === "codex" ? 20 : (compStyle === "opencode" ? 6 : 12)));
-        const chipRadVal = activeApp.corners && activeApp.corners.mode === "linked" && Number(activeApp.corners.all) === 0
-          ? 0
-          : Math.max(6, Math.min(11, Math.round(rawCompRad * 0.72)));
+          : (sampledNativeBg || baseCard);
+        const compBrdCss = activeApp.customBorderColor && activeApp.borderColor
+          ? activeApp.borderColor
+          : (hasThemePalette && themeVars && themeVars.borderColor
+              ? `color-mix(in srgb, ${themeVars.fgColor || (isCompLight ? "#141418" : "#ececef")} ${isCompLight ? "14%" : "15%"}, ${themeVars.borderColor})`
+              : (sampledNativeBrd || (compStyle === "claude-code"
+                  ? (isCompLight ? "rgba(31, 30, 29, 0.16)" : "rgba(250, 249, 245, 0.16)")
+                  : (isCompLight ? "rgba(15, 23, 42, 0.12)" : "rgba(255, 255, 255, 0.11)"))));
+        const compFgCss = hasThemePalette && themeVars && themeVars.fgColor
+          ? `color-mix(in srgb, ${themeVars.fgColor} 88%, ${themeVars.mutedColor || (isCompLight ? "#5c5c66" : "#9aa0b0")})`
+          : (isCompLight ? "#27272a" : "#d4d4d8");
+        const compBlurVal = (hasWpActive || isGlassPreset) ? Math.max(10, Number(activeApp.glassBlur) || 16) : (compStyle === "antigravity" && !hasThemePalette ? 0 : 10);
+        const compShadowCss = !hasThemePalette && compStyle === "antigravity" && !hasWpActive
+          ? "none"
+          : (isCompLight ? "0 1px 6px rgba(15, 23, 42, 0.08)" : "0 2px 8px rgba(0, 0, 0, 0.20)");
+        const hasCornersCustom = typeof teHasCustomCorners === "function"
+          ? teHasCustomCorners(activeApp)
+          : Boolean(activeApp.corners && (activeApp.corners.mode === "custom" || Number(activeApp.corners.all) !== 12));
+        let chipRadVal;
+        if (hasCornersCustom && activeApp.corners) {
+          const cRadSrc = activeApp.corners.mode === "custom"
+            ? Number(activeApp.corners.composer)
+            : Number(activeApp.corners.all);
+          if (cRadSrc <= 0) chipRadVal = 0;
+          else if (cRadSrc >= 20) chipRadVal = 999;
+          else if (cRadSrc <= 6) chipRadVal = cRadSrc;
+          else chipRadVal = Math.min(10, Math.round(cRadSrc * 0.75));
+        } else if (Number(usObj.composerRadius) > 0) {
+          const ur = Number(usObj.composerRadius);
+          chipRadVal = ur >= 20 ? 999 : Math.min(10, Math.max(4, Math.round(ur * 0.72)));
+        } else if (compStyle === "codex") {
+          chipRadVal = 10;
+        } else if (compStyle === "opencode") {
+          chipRadVal = 4;
+        } else if (compStyle === "claude-code") {
+          chipRadVal = 10;
+        } else if (sampledNativeRad !== null) {
+          chipRadVal = sampledNativeRad <= 0 ? 0 : (sampledNativeRad <= 6 ? Math.round(sampledNativeRad) : Math.min(10, Math.round(sampledNativeRad * 0.72)));
+        } else {
+          // Match stock Antigravity composer rounded-xl (12px -> proportional 9px on 26px chip, NOT 999px capsule)
+          chipRadVal = 9;
+        }
         const compGradImg = activeApp.presetId === "liquid-glass"
           ? (isCompLight
               ? "linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.08) 100%)"
@@ -2501,14 +2523,22 @@ function createStudioPanel(options) {
         rootEl.style.setProperty("--rx-comp-bg", compBgCss);
         rootEl.style.setProperty("--rx-comp-bg-image", compGradImg);
         rootEl.style.setProperty("--rx-comp-border", compBrdCss);
+        rootEl.style.setProperty("--rx-comp-fg", compFgCss);
+        rootEl.style.setProperty("--rx-comp-shadow", compShadowCss);
         rootEl.style.setProperty("--rx-comp-blur", `${compBlurVal}px`);
         rootEl.style.setProperty("--rx-comp-radius", `${chipRadVal}px`);
+        if (compStyle === "opencode") {
+          rootEl.style.setProperty("--rx-comp-font", "var(--rx-font-mono)");
+        } else {
+          rootEl.style.removeProperty("--rx-comp-font");
+        }
       } catch (_e) {}
       if (prevAppTheme !== appNext && state.liveEdits && state.liveEdits.length > 0) {
         syncLiveChatBubbles(false);
       }
 
-      // Sync accent color (respect explicit Claude Studio theme accent when on native Antigravity)
+      // Sync accent color (respect explicit Claude Studio theme accent when on native Antigravity,
+      // and guard contrast when Studio shell brightness opposes the app theme accent e.g. codex-dark on claude-light)
       let accent = (activeApp && (activeApp.customAccent || activeApp.presetId === "custom"))
         ? (activeApp.accentColor || "#3b82f6")
         : ((preset && preset.vars && preset.vars.accentColor) || (activeApp && activeApp.accentColor) || "#3b82f6");
@@ -2516,9 +2546,18 @@ function createStudioPanel(options) {
         if (sui.windowTheme === "claude-dark") accent = "#d97757";
         else if (sui.windowTheme === "claude-light") accent = "#c15f3c";
       }
+      const isStudioLightShell = sui.windowTheme === "claude-light" || (sui.windowTheme !== "claude-dark" && sui.windowTheme !== "neon-cyber" && next === "light");
+      const accentLightness = parseColorLightness(accent);
+      if (isStudioLightShell && accentLightness !== null && accentLightness > 0.78) {
+        accent = "#18181b";
+      } else if (!isStudioLightShell && accentLightness !== null && accentLightness < 0.16) {
+        accent = "#e4e4e7";
+      }
       rootEl.style.setProperty("--rx-accent", accent);
-      const l = parseColorLightness(accent);
-      rootEl.style.setProperty("--rx-accent-fg", l !== null && l > 0.62 ? "#141413" : "#ffffff");
+      const accentFg = typeof tePickContrastFg === "function"
+        ? tePickContrastFg(accent, "#141413", "#ffffff")
+        : (parseColorLightness(accent) !== null && parseColorLightness(accent) > 0.58 ? "#141413" : "#ffffff");
+      rootEl.style.setProperty("--rx-accent-fg", accentFg);
 
       // Sync selected UI & Mono fonts (including custom system fonts and Claude Code fonts) into Rudex Studio & widget
       const ty = activeApp.typography || {};
@@ -2617,6 +2656,12 @@ function createStudioPanel(options) {
     }
     if (patch.studioUi) {
       state.settings.studioUi = spNormalizeStudioUi(Object.assign({}, state.settings.studioUi, patch.studioUi));
+    }
+    if (patch.optimization && typeof patch.optimization === "object") {
+      const mergedOpt = Object.assign({}, state.settings.optimization || {}, patch.optimization);
+      state.settings.optimization = typeof sanitizeOptimizationSettings === "function"
+        ? sanitizeOptimizationSettings(mergedOpt)
+        : mergedOpt;
     }
     if (Array.isArray(patch.customLabels)) {
       state.settings.customLabels = patch.customLabels.slice(0, 120);
@@ -2808,7 +2853,9 @@ function createStudioPanel(options) {
       if (typeof rawSettings.personaStrictMode === "boolean") state.settings.personaStrictMode = rawSettings.personaStrictMode;
       if (typeof rawSettings.thinkingInRussian === "boolean") state.settings.thinkingInRussian = rawSettings.thinkingInRussian;
       if (typeof rawSettings.workLogInRussian === "boolean") state.settings.workLogInRussian = rawSettings.workLogInRussian;
-      if (typeof rawSettings.thinkingTranslatorUrl === "string") state.settings.thinkingTranslatorUrl = rawSettings.thinkingTranslatorUrl;
+      if (typeof rawSettings.thinkingTranslatorUrl === "string" && (forceRender || !isControlActivelyFocused("data-sys-field", ""))) {
+        state.settings.thinkingTranslatorUrl = rawSettings.thinkingTranslatorUrl;
+      }
       if (typeof rawSettings.composerDraftsEnabled === "boolean") state.settings.composerDraftsEnabled = rawSettings.composerDraftsEnabled;
       if (typeof rawSettings.inputHistoryEnabled === "boolean") state.settings.inputHistoryEnabled = rawSettings.inputHistoryEnabled;
       if (typeof rawSettings.autoCheckUpdates === "boolean") state.settings.autoCheckUpdates = rawSettings.autoCheckUpdates;
@@ -2831,6 +2878,12 @@ function createStudioPanel(options) {
       }
       if (Array.isArray(rawSettings.appearanceProfiles)) {
         state.settings.appearanceProfiles = rawSettings.appearanceProfiles.slice(0, 12);
+      }
+      if (Array.isArray(rawSettings.settingsPresets)) {
+        state.settings.settingsPresets = rawSettings.settingsPresets.slice(0, 24);
+      }
+      if (typeof rawSettings.activeSettingsPresetId === "string") {
+        state.settings.activeSettingsPresetId = rawSettings.activeSettingsPresetId;
       }
       if (rawSettings.studioUi && typeof rawSettings.studioUi === "object" && !editingStudioUi) {
         state.settings.studioUi = spNormalizeStudioUi(rawSettings.studioUi);
@@ -2875,11 +2928,21 @@ function createStudioPanel(options) {
           : Object.assign({}, state.settings.quotaAutomation, rawSettings.quotaAutomation);
       }
       if (rawSettings.optimization && typeof rawSettings.optimization === "object") {
+        const editingOptField = !forceRender && isControlActivelyFocused("data-opt-field", "");
+        const prevCustomLangs = state.settings.optimization && state.settings.optimization.voiceCustomLangs;
         state.settings.optimization = typeof sanitizeOptimizationSettings === "function"
           ? sanitizeOptimizationSettings(rawSettings.optimization)
           : Object.assign({}, state.settings.optimization, rawSettings.optimization);
+        if (editingOptField && typeof prevCustomLangs === "string") {
+          state.settings.optimization.voiceCustomLangs = prevCustomLangs;
+        }
         const optCtrl = ensureRudexOptimizer();
         if (optCtrl) optCtrl.apply(state.settings.optimization, state.locale);
+      }
+      if (rawSettings.pcControl && typeof rawSettings.pcControl === "object") {
+        state.settings.pcControl = typeof rv5NormalizePcControl === "function"
+          ? rv5NormalizePcControl(rawSettings.pcControl)
+          : Object.assign({}, state.settings.pcControl, rawSettings.pcControl);
       }
     }
     if (remote.quotaAlerts && typeof remote.quotaAlerts === "object") {
@@ -3624,8 +3687,10 @@ function createStudioPanel(options) {
       lastSavedDraftByChat.delete("__new__");
       lastKnownComposerSnapByChat.delete("__new__");
       draftTextCacheByChat.delete("__new__");
+      lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
       invokeIpc("agy-studio:clear-composer-draft", { chatKey: "__new__" });
     } else if (!migrateFromKey) {
+      lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
       restoreComposerDraftForChat(detected.key);
     } else {
       if (draftTextCacheByChat.has(migrateFromKey) && !draftTextCacheByChat.has(detected.key)) {
@@ -3638,7 +3703,7 @@ function createStudioPanel(options) {
       const curMigTxt = foundMig && foundMig.editable && typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(foundMig.editable) : "";
       const curMigAtt = foundMig && foundMig.editable ? hasComposerAttachments(foundMig.container, foundMig.editable) : false;
       if (!curMigTxt && !curMigAtt) {
-        restoreComposerDraftForChat(detected.key);
+        restoreComposerDraftForChat(detected.key, migrateFromKey);
       }
     }
 
@@ -4078,7 +4143,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "5.5.6";
+    const instVer = (inst && inst.version) || pluginMeta.version || "5.9.0";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -4125,9 +4190,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "5.5.6" },
+          installed: realU.installed || { version: pluginMeta.version || "5.9.0" },
           remote: {
-            version: pluginMeta.version || "5.5.6",
+            version: pluginMeta.version || "5.9.0",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -4138,13 +4203,15 @@ function createStudioPanel(options) {
     const hasErrOnToast = st === "error" && Boolean(u.available) && !u.dismissed;
     const shouldShow = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
-    // Never cover Rudex Studio Settings modal or auth screen with an unsolicited floating update popup
-    if (!shouldShow || state.onAuthScreen || (state.isOpen && !isPreview && !isBusyStage)) {
+    // Never cover Rudex Studio Settings modal, native modals, or auth screen with an unsolicited floating update popup
+    if (!shouldShow || state.onAuthScreen || (!isPreview && !isBusyStage && (state.isOpen || hasVisibleNativeModal()))) {
       updateToastMountEl.innerHTML = "";
+      updateToastMountEl.style.left = "";
       return;
     }
 
     const vw = win && win.innerWidth ? Number(win.innerWidth) : 1280;
+    const hm = measureHostUiMetrics();
     const isRightDrawerOpen = Boolean(state.isOpen && state.activeTab === "appearance" && state.appearanceDockedRight);
     const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : (state.settings.limitsWidget || {});
     const limitsAtTopRight = Boolean(lw && lw.enabled && lw.position === "top-right");
@@ -4166,6 +4233,9 @@ function createStudioPanel(options) {
       posCls = (isBottomRightDocked || limitsAtBottomRight) ? " is-left-bottom" : " is-bottom";
     }
     updateToastMountEl.className = "update-toast-mount" + posCls + (isPreview ? " is-preview" : "");
+    updateToastMountEl.style.left = posCls === " is-left-bottom" && hm.sidebarRight > 0 && !state.isOpen
+      ? `${hm.sidebarRight + 14}px`
+      : "";
 
     const verLabel = formatUpdateVersionBadge(u);
     const stageText = formatUpdateStatusLabel(u, tr);
@@ -4205,12 +4275,22 @@ function createStudioPanel(options) {
     `;
   }
 
+  function computeQuotaSummarySig(qs) {
+    if (!qs || typeof qs !== "object") return "";
+    try {
+      return JSON.stringify({
+        f: qs.families || {},
+        ac: qs.activeChat ? [qs.activeChat.chatKey, qs.activeChat.weeklyPct, qs.activeChat.fiveHourWindowPct, qs.activeChat.fiveHourPct, qs.activeChat.turns] : null,
+      });
+    } catch (_e) {
+      return "";
+    }
+  }
+
   function applyQuotaSummary(summary) {
     if (state.destroyed || !summary || typeof summary !== "object") return;
     state.quotaSummary = summary;
-    try {
-      state.lastQuotaFamiliesSig = JSON.stringify(summary.families || {});
-    } catch (_e) {}
+    state.lastQuotaFamiliesSig = computeQuotaSummarySig(summary);
     updateLiveDom();
     renderLimitsWidgetMount();
     if (state.usagePopOpen) renderModelUsagePopover();
@@ -4268,12 +4348,11 @@ function createStudioPanel(options) {
     invokeIpc("agy-studio:get-quota-summary", {
       chatKey: state.activeChatKey || "__new__",
       forceFresh: true,
-      lightweight: !needsFullTable,
+      lightweight: !needsFullTable && state.settings.viewMode !== "medium",
     }).then((qs) => {
       state.quotaPollInflight = false;
       if (state.destroyed || !qs || typeof qs !== "object") return;
-      let nextSig = "";
-      try { nextSig = JSON.stringify(qs.families || {}); } catch (_e) {}
+      const nextSig = computeQuotaSummarySig(qs);
       if (!state.quotaSummary || nextSig !== state.lastQuotaFamiliesSig) {
         applyQuotaSummary(qs);
       } else {
@@ -4286,6 +4365,12 @@ function createStudioPanel(options) {
           Number(fams.claudeGpt && fams.claudeGpt.updatedAt) || 0,
           Number(state.lastRpcQuotaAt) || 0
         );
+        const missingGeminiWeekly = Boolean(
+          fams.gemini &&
+          typeof fams.gemini.fiveHourRem === "number" &&
+          typeof fams.gemini.weeklyRem !== "number" &&
+          now - (state.lastSilentQuotaSyncAt || 0) >= 30000
+        );
         const turnPendingSync = Boolean(
           state.lastTurnFinishedAt > 0 &&
           state.lastTurnFinishedAt > (state.lastRpcQuotaAt || 0) &&
@@ -4294,11 +4379,11 @@ function createStudioPanel(options) {
         );
         const staleWhileVisible = Boolean(
           latestSnapAt > 0 &&
-          now - latestSnapAt >= 180000 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 120000
+          now - latestSnapAt >= 60000 &&
+          now - (state.lastSilentQuotaSyncAt || 0) >= 45000
         );
-        if (turnPendingSync || staleWhileVisible) {
-          triggerQuotaSyncClick({ silent: true, reason: turnPendingSync ? "post-turn-catchup" : "stale-poll" });
+        if (turnPendingSync || staleWhileVisible || missingGeminiWeekly) {
+          triggerQuotaSyncClick({ silent: true, reason: turnPendingSync ? "post-turn-catchup" : (missingGeminiWeekly ? "missing-weekly-catchup" : "stale-poll") });
         }
       }
     }).catch(() => {
@@ -4564,6 +4649,12 @@ function createStudioPanel(options) {
     const fam = fams && (fams[activeFamKey] || fams.gemini || fams.claudeGpt) ? (fams[activeFamKey] || fams.gemini || fams.claudeGpt) : null;
     const hasReal5 = Boolean(fam && typeof fam.fiveHourRem === "number" && Number.isFinite(fam.fiveHourRem));
     const hasRealW = Boolean(fam && typeof fam.weeklyRem === "number" && Number.isFinite(fam.weeklyRem));
+    const hasChatSpend = Boolean(ac && ((ac.fiveHourWindowPct || ac.fiveHourPct) > 0 || ac.weeklyPct > 0));
+    const chatFiveHour = ac ? formatQuotaPct(ac.fiveHourWindowPct || ac.fiveHourPct) : "0%";
+    const chatWeek = ac ? formatQuotaPct(ac.weeklyPct) : "0%";
+    const chatSpendText = hasChatSpend
+      ? `${tr.quotaWeekShort} -${chatWeek} · ${tr.quota5hShort} -${chatFiveHour}`
+      : "0%";
     if (hasReal5 || hasRealW) {
       const fmtFam = (rem) => {
         if (typeof rem !== "number" || !Number.isFinite(rem)) return "—";
@@ -4575,14 +4666,14 @@ function createStudioPanel(options) {
       const parts = [];
       if (hasRealW) parts.push(`${tr.quotaWeekShort} ${week}`);
       if (hasReal5) parts.push(`${tr.quota5hShort} ${fiveHour}`);
-      return { fiveHour, week, miniText: parts.join(" · "), activeChat: ac, family: fam };
+      return { fiveHour, week, miniText: parts.join(" · "), chatSpendText, hasChatSpend, activeChat: ac, family: fam };
     }
     const fiveHour = ac ? formatQuotaPct(ac.fiveHourWindowPct || ac.fiveHourPct) : "—";
     const week = ac ? formatQuotaPct(ac.weeklyPct) : "—";
-    const miniText = ac && ((ac.fiveHourWindowPct || ac.fiveHourPct) > 0 || ac.weeklyPct > 0)
+    const miniText = hasChatSpend
       ? `${tr.quotaWeekShort} -${week} · ${tr.quota5hShort} -${fiveHour}`
       : `${tr.quotaWeekShort} — · ${tr.quota5hShort} —`;
-    return { fiveHour, week, miniText, activeChat: ac, family: fam };
+    return { fiveHour, week, miniText, chatSpendText, hasChatSpend, activeChat: ac, family: fam };
   }
 
   function spNeedsRuThinking(str) {
@@ -4753,7 +4844,14 @@ function createStudioPanel(options) {
           flushRun();
           return;
         }
-        if (typeof node.getAttribute === "function" && node.getAttribute("data-rudex-ignore")) {
+        if (typeof node.getAttribute === "function") {
+          if (node.getAttribute("data-rudex-ignore") || node.getAttribute("aria-hidden") === "true" || node.getAttribute("hidden") !== null) {
+            flushRun();
+            return;
+          }
+        }
+        const clsStr = typeof node.className === "string" ? node.className : "";
+        if (clsStr && /\b(?:sr-only|visually-hidden|hidden|invisible)\b/.test(clsStr)) {
           flushRun();
           return;
         }
@@ -5038,11 +5136,16 @@ function createStudioPanel(options) {
     return /\b(?:send|submit|queue|enqueue)\b|отправ|очеред/i.test(meta);
   }
 
+  let voiceAbortedOnSendUntil = 0;
+
   function findActiveVoiceDictationButton() {
     if (!doc || typeof doc.querySelectorAll !== "function") return null;
     try {
       const sel =
-        '[data-rudex-comp-mic-active="1"], ' +
+        'button[data-rudex-comp-mic-active="1"], ' +
+        '[role="button"][data-rudex-comp-mic-active="1"], ' +
+        '[data-rudex-comp-mic-active="1"] button, ' +
+        '[data-rudex-comp-mic-active="1"] [role="button"], ' +
         'button[aria-label="Stop recording"], ' +
         'button[aria-label="Остановить запись"], ' +
         'button[data-tooltip-id="input-send-button-record-tooltip"].bg-red-500, ' +
@@ -5057,9 +5160,13 @@ function createStudioPanel(options) {
         'button[aria-label*="отмен" i][aria-label*="запис" i]';
       const nodes = doc.querySelectorAll(sel);
       for (let i = 0; nodes && i < nodes.length; i += 1) {
-        const cand = nodes[i];
+        let cand = nodes[i];
         if (!cand) continue;
         if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(cand)) continue;
+        if (cand.tagName !== "BUTTON" && typeof cand.querySelector === "function") {
+          const inner = cand.querySelector('button, [role="button"]');
+          if (inner) cand = inner;
+        }
         if (isSendButtonEl(cand)) continue;
         return cand;
       }
@@ -5082,8 +5189,10 @@ function createStudioPanel(options) {
     const optCtrl = rudexOptimizer;
     if (optCtrl && typeof optCtrl.setDictating === "function") {
       if (domMicActive && !optCtrl.isDictating()) {
-        state._domDictatingSync = true;
-        optCtrl.setDictating(true);
+        if (now >= voiceAbortedOnSendUntil) {
+          state._domDictatingSync = true;
+          optCtrl.setDictating(true);
+        }
       } else if (!domMicActive && state._domDictatingSync) {
         state._domDictatingSync = false;
         optCtrl.setDictating(false);
@@ -5124,7 +5233,7 @@ function createStudioPanel(options) {
     if (!dictatingNow && now - (state.lastHostMetricsAt || 0) > 900) {
       state.lastHostMetricsAt = now;
       const hm = measureHostUiMetrics();
-      const mSig = `${hm.vw}|${hm.vh}|${hm.drawerRightReserve}|${hm.sidebarRight}|${hm.headerTop}|${hm.headerBottom}|${hm.headerRightClear}|${hm.composerLeft}|${hm.composerRight}`;
+      const mSig = `${hm.vw}|${hm.vh}|${hm.drawerRightReserve}|${hm.sidebarRight}|${hm.headerTop}|${hm.headerBottom}|${hm.headerRightClear}|${hm.composerLeft}|${hm.composerRight}|${hm.composerTop}|${hm.composerBottom}`;
       if (mSig !== state.lastHostMetricsSig) {
         state.lastHostMetricsSig = mSig;
         applyWidgetPosition();
@@ -5314,10 +5423,25 @@ function createStudioPanel(options) {
               <span class="med-stat-val num" data-live="chat">${escHtml(chatVal)}</span>
             </div>
           </div>
-          <div class="med-quota-card">
-            <span>${escHtml(tr.quotaSectionTitle)}</span>
-            <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(getActiveChatQuotaDisplay().miniText)}</span>
-          </div>
+          ${(() => {
+            const qDisp = getActiveChatQuotaDisplay();
+            const isRuLoc = state.locale !== "en";
+            return `
+              <div class="med-quota-card">
+                <div class="med-quota-line">
+                  <span>${escHtml(tr.quotaSectionTitle)}</span>
+                  <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
+                </div>
+                <div class="med-quota-line">
+                  <span>${escHtml(isRuLoc ? "Расход этого чата" : "This chat spend")}</span>
+                  <span class="med-quota-chat-right">
+                    <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="chatQuotaMed">${escHtml(qDisp.chatSpendText)}</span>
+                    ${isPreview ? "" : `<button type="button" class="med-quota-reset-btn" data-action="reset-chat-quota" data-no-drag="1" title="${escAttr(isRuLoc ? "Сбросить расход лимитов этого чата" : "Reset this chat's quota counter")}">${iconSvg("reset", 11)}</button>`}
+                  </span>
+                </div>
+              </div>
+            `;
+          })()}
           ${state.settings.miniFields && state.settings.miniFields.exportBtn ? `
             <div class="med-export-row">
               ${isPreview
@@ -5546,14 +5670,26 @@ function createStudioPanel(options) {
         </div>
       </div>
 
-      <div class="quota-strip">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="row-title" style="font-size:12px">${escHtml(tr.quotaSectionTitle)}</span>
-          <span class="layer-sep">·</span>
-          <span class="num" style="font-size:11.5px;color:var(--rx-fg-strong);font-weight:550" data-live="quotaMed">${escHtml(getActiveChatQuotaDisplay().miniText)}</span>
-        </div>
-        <button type="button" class="btn btn-sm" data-action="open-export-limits">${escHtml(tr.quotaOpenLimitsLink)}</button>
-      </div>
+      ${(() => {
+        const qDisp = getActiveChatQuotaDisplay();
+        const isRuLoc = state.locale !== "en";
+        return `
+          <div class="quota-strip" style="flex-wrap:wrap;gap:8px">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="row-title" style="font-size:12px">${escHtml(tr.quotaSectionTitle)}</span>
+              <span class="layer-sep">·</span>
+              <span class="num" style="font-size:11.5px;color:var(--rx-fg-strong);font-weight:550" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
+              <span class="layer-sep">·</span>
+              <span style="font-size:11.5px;color:var(--rx-muted)">${escHtml(isRuLoc ? "Этот чат:" : "This chat:")}</span>
+              <span class="num" style="font-size:11.5px;color:var(--rx-fg-strong);font-weight:550" data-live="chatQuotaMed">${escHtml(qDisp.chatSpendText)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+              <button type="button" class="btn btn-sm btn-ghost" data-action="reset-chat-quota" title="${escAttr(isRuLoc ? "Сбросить расход лимитов этого чата" : "Reset this chat's quota counter")}">${iconSvg("reset", 12)}${escHtml(isRuLoc ? "Сбросить чат" : "Reset chat")}</button>
+              <button type="button" class="btn btn-sm" data-action="open-limits-settings">${escHtml(tr.quotaOpenLimitsLink)}</button>
+            </div>
+          </div>
+        `;
+      })()}
     `;
   }
 
@@ -5620,13 +5756,21 @@ function createStudioPanel(options) {
             <span>${escHtml(wpLabel)}</span>
           </button>
         ` : ""}
-        <button type="button" class="layer-pill" style="margin-left:auto" data-action="start-element-picker" title="${escAttr(isRu ? "Ткнуть в элемент Antigravity" : "Pick any Antigravity element")}">
-          ${iconSvg("crosshair", 12)}<span>${escHtml(isRu ? "Прицел" : "Picker")}</span>
-        </button>
-        <button type="button" class="layer-pill" data-action="start-region-picker" title="${escAttr(isRu ? "Выделить область рамкой (сразу 2+ окна синхронно)" : "Drag region to select 2+ windows synchronously")}">
-          <span>▢ ${escHtml(isRu ? "Область" : "Region")}</span>
-        </button>
       </div>
+      ${(() => {
+        const spList = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
+        if (spList.length === 0) return "";
+        const actSp = state.settings.activeSettingsPresetId || "";
+        return `
+          <div class="rx-sp-quick-strip" style="margin-bottom:10px">
+            ${spList.slice(0, 6).map((pr) => {
+              const pv = pr.preview || {};
+              return `<button type="button" class="rx-sp-pill${pr.id === actSp ? " is-active" : ""}" data-action="apply-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? `Переключить пресет «${pr.name}»` : `Switch to preset "${pr.name}"`)}"><span class="rx-sp-pill-dot" style="background:${escAttr(pv.accent || "#3b82f6")}"></span><span class="rx-sp-pill-txt">${escHtml(pr.name)}</span></button>`;
+            }).join("")}
+            <button type="button" class="rx-sp-pill" data-action="open-settings-presets" title="${escAttr(isRu ? "Управление пресетами настроек" : "Manage saved presets")}">+ ${escHtml(isRu ? "Пресеты" : "Presets")}</button>
+          </div>
+        `;
+      })()}
       ${inner}
     `;
   }
@@ -5751,7 +5895,7 @@ function createStudioPanel(options) {
     const hasCustom = typeof teHasCustomUiStyle === "function"
       ? teHasCustomUiStyle(draft)
       : (us.preset !== "antigravity" || us.composer !== "antigravity" || us.chat !== "antigravity" || us.modelSelector !== "antigravity");
-    const fineOpen = state.openDisclosures.uiStyleFine !== false;
+    const fineOpen = Boolean(state.openDisclosures.uiStyleFine);
     const st = buildUiStyleLivePreviewStyles(us);
     const autoLbl = isRu ? "По стилю" : "Preset";
 
@@ -5907,7 +6051,7 @@ function createStudioPanel(options) {
               </div>
               <input type="range" class="range-input" min="40" max="100" step="2" data-app-field="uiStyle.userBubbleMaxWidth" value="${us.userBubbleMaxWidth >= 45 ? us.userBubbleMaxWidth : 40}"/>
             </div>
-            <div class="slider-box" style="grid-column:span 2">
+            <div class="slider-box">
               <div class="slider-head">
                 <span>${isRu ? "Отступ между сообщениями" : "Message Spacing"}</span>
                 <b class="num" data-live-app-val="uiStyle.chatGap">${us.chatGap >= 4 ? `${us.chatGap}px` : autoLbl}</b>
@@ -5988,14 +6132,8 @@ function createStudioPanel(options) {
       : ((curPreset && curPreset.vars && curPreset.vars.borderColor && /^#[0-9a-f]{6}$/i.test(curPreset.vars.borderColor))
           ? curPreset.vars.borderColor
           : "#2a2b36");
-    const fineOpen = state.openDisclosures.themeFine !== false;
+    const fineOpen = Boolean(state.openDisclosures.themeFine);
     const profiles = state.settings.appearanceProfiles || [];
-    const us = draft.uiStyle || spDefaultUiStyle();
-    const isClaudeDarkActive = draft.presetId === "claude-code-dark" && us.preset === "claude-code";
-    const isClaudeLightActive = draft.presetId === "claude-code-light" && us.preset === "claude-code";
-    const isNativeSuiteActive = draft.presetId === "native" && us.preset === "antigravity" && !draft.customAccent && !draft.customSidebarBg && !draft.customBorderColor;
-    const isCodexSuiteActive = us.preset === "codex";
-    const isOpenCodeSuiteActive = us.preset === "opencode";
     const modeFilter = state.themeModeFilter === "dark" || state.themeModeFilter === "light" ? state.themeModeFilter : "all";
     const visiblePresets = presets.filter((pr) => {
       if (modeFilter === "all") return true;
@@ -6004,32 +6142,6 @@ function createStudioPanel(options) {
     });
 
     return `
-      <div class="section-group">
-        <span class="section-label">${escHtml(isRu ? "Готовые образы в 1 клик (тема + стиль интерфейса + шрифты)" : "1-Click Complete Suites (Theme + UI Style + Fonts)")}</span>
-        <div class="suite-quick-grid claude-spotlight">
-          <button type="button" class="claude-preset-btn${isNativeSuiteActive ? " is-active" : ""}" data-action="apply-platform-suite" data-val="antigravity">
-            <span class="claude-chip-swatch" style="background:linear-gradient(135deg,#18191e 55%,#7c9bff 55%)"></span>
-            <span>Antigravity</span>
-          </button>
-          <button type="button" class="claude-preset-btn${isClaudeDarkActive ? " is-active" : ""}" data-action="apply-claude-suite" data-val="dark">
-            <span class="claude-chip-swatch" style="background:linear-gradient(135deg,#1f1e1d 55%,#d97757 55%)"></span>
-            <span>Claude Dark</span>
-          </button>
-          <button type="button" class="claude-preset-btn${isClaudeLightActive ? " is-active" : ""}" data-action="apply-claude-suite" data-val="light">
-            <span class="claude-chip-swatch" style="background:linear-gradient(135deg,#faf9f5 55%,#c15f3c 55%)"></span>
-            <span>Claude Light</span>
-          </button>
-          <button type="button" class="claude-preset-btn${isCodexSuiteActive ? " is-active" : ""}" data-action="apply-platform-suite" data-val="codex">
-            <span class="claude-chip-swatch" style="background:linear-gradient(135deg,#111114 55%,#f4f4f5 55%)"></span>
-            <span>Codex</span>
-          </button>
-          <button type="button" class="claude-preset-btn${isOpenCodeSuiteActive ? " is-active" : ""}" data-action="apply-platform-suite" data-val="opencode">
-            <span class="claude-chip-swatch" style="background:linear-gradient(135deg,#141413 55%,#38bdf8 55%)"></span>
-            <span>OpenCode</span>
-          </button>
-        </div>
-      </div>
-
       <div class="section-group">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span class="section-label">${escHtml(tr.appThemesTitle)}</span>
@@ -6158,7 +6270,8 @@ function createStudioPanel(options) {
       { id: "video", label: tr.appWpVideo },
     ];
     const gradFineOpen = Boolean(state.openDisclosures.gradFine);
-    const colorOpen = state.openDisclosures.wpColor !== false;
+    const colorOpen = Boolean(state.openDisclosures.wpColor);
+    const geomOpen = Boolean(state.openDisclosures.wpGeom);
 
     let modeBody = "";
     if (wp.type === "none") {
@@ -6351,43 +6464,51 @@ function createStudioPanel(options) {
 
         <div class="control-grid-2">
           <div class="slider-box">
-            <div class="slider-head"><span>${escHtml(tr.appWpScale)}</span><b class="num" data-live-app-val="wallpaper.scale">${wp.scale}%</b></div>
-            <input type="range" class="range-input" min="50" max="250" step="1" data-app-field="wallpaper.scale" value="${wp.scale}"/>
+            <div class="slider-head"><span>${escHtml(tr.appWpDim)}</span><b class="num" data-live-app-val="wallpaper.dim">${wp.dim}%</b></div>
+            <input type="range" class="range-input" min="0" max="85" step="1" data-app-field="wallpaper.dim" value="${wp.dim}"/>
           </div>
           <div class="slider-box">
-            <div class="slider-head"><span>${escHtml(tr.appWpRotate)}</span><b class="num" data-live-app-val="wallpaper.rotate">${wp.rotate}°</b></div>
-            <input type="range" class="range-input" min="-180" max="180" step="1" data-app-field="wallpaper.rotate" value="${wp.rotate}"/>
-          </div>
-          <div class="slider-box">
-            <div class="slider-head"><span>${escHtml(tr.appWpPosX)}</span><b class="num" data-live-app-val="wallpaper.posX">${wp.posX}%</b></div>
-            <input type="range" class="range-input" min="0" max="100" step="1" data-app-field="wallpaper.posX" value="${wp.posX}"/>
-          </div>
-          <div class="slider-box">
-            <div class="slider-head"><span>${escHtml(tr.appWpPosY)}</span><b class="num" data-live-app-val="wallpaper.posY">${wp.posY}%</b></div>
-            <input type="range" class="range-input" min="0" max="100" step="1" data-app-field="wallpaper.posY" value="${wp.posY}"/>
-          </div>
-          <div class="slider-box">
-            <div class="slider-head"><span>${escHtml(tr.appWpOffsetX)}</span><b class="num" data-live-app-val="wallpaper.offsetX">${wp.offsetX}%</b></div>
-            <input type="range" class="range-input" min="-50" max="50" step="1" data-app-field="wallpaper.offsetX" value="${wp.offsetX}"/>
-          </div>
-          <div class="slider-box">
-            <div class="slider-head"><span>${escHtml(tr.appWpOffsetY)}</span><b class="num" data-live-app-val="wallpaper.offsetY">${wp.offsetY}%</b></div>
-            <input type="range" class="range-input" min="-50" max="50" step="1" data-app-field="wallpaper.offsetY" value="${wp.offsetY}"/>
+            <div class="slider-head"><span>${escHtml(tr.appWpBlur)}</span><b class="num" data-live-app-val="wallpaper.blur">${wp.blur}px</b></div>
+            <input type="range" class="range-input" min="0" max="24" step="1" data-app-field="wallpaper.blur" value="${wp.blur}"/>
           </div>
         </div>
+
+        <details class="rx-details" data-disc="wpGeom"${geomOpen ? " open" : ""}>
+          <summary>${escHtml(isRu ? "Кадрирование, масштаб и поворот" : "Framing, Scale & Rotation")}</summary>
+          <div class="rx-details-body">
+            <div class="control-grid-2">
+              <div class="slider-box">
+                <div class="slider-head"><span>${escHtml(tr.appWpScale)}</span><b class="num" data-live-app-val="wallpaper.scale">${wp.scale}%</b></div>
+                <input type="range" class="range-input" min="50" max="250" step="1" data-app-field="wallpaper.scale" value="${wp.scale}"/>
+              </div>
+              <div class="slider-box">
+                <div class="slider-head"><span>${escHtml(tr.appWpRotate)}</span><b class="num" data-live-app-val="wallpaper.rotate">${wp.rotate}°</b></div>
+                <input type="range" class="range-input" min="-180" max="180" step="1" data-app-field="wallpaper.rotate" value="${wp.rotate}"/>
+              </div>
+              <div class="slider-box">
+                <div class="slider-head"><span>${escHtml(tr.appWpPosX)}</span><b class="num" data-live-app-val="wallpaper.posX">${wp.posX}%</b></div>
+                <input type="range" class="range-input" min="0" max="100" step="1" data-app-field="wallpaper.posX" value="${wp.posX}"/>
+              </div>
+              <div class="slider-box">
+                <div class="slider-head"><span>${escHtml(tr.appWpPosY)}</span><b class="num" data-live-app-val="wallpaper.posY">${wp.posY}%</b></div>
+                <input type="range" class="range-input" min="0" max="100" step="1" data-app-field="wallpaper.posY" value="${wp.posY}"/>
+              </div>
+              <div class="slider-box">
+                <div class="slider-head"><span>${escHtml(tr.appWpOffsetX)}</span><b class="num" data-live-app-val="wallpaper.offsetX">${wp.offsetX}%</b></div>
+                <input type="range" class="range-input" min="-50" max="50" step="1" data-app-field="wallpaper.offsetX" value="${wp.offsetX}"/>
+              </div>
+              <div class="slider-box">
+                <div class="slider-head"><span>${escHtml(tr.appWpOffsetY)}</span><b class="num" data-live-app-val="wallpaper.offsetY">${wp.offsetY}%</b></div>
+                <input type="range" class="range-input" min="-50" max="50" step="1" data-app-field="wallpaper.offsetY" value="${wp.offsetY}"/>
+              </div>
+            </div>
+          </div>
+        </details>
 
         <details class="rx-details" data-disc="wpColor"${colorOpen ? " open" : ""}>
           <summary>${escHtml(tr.appWpColorTitle)}</summary>
           <div class="rx-details-body">
             <div class="control-grid-2">
-              <div class="slider-box">
-                <div class="slider-head"><span>${escHtml(tr.appWpDim)}</span><b class="num" data-live-app-val="wallpaper.dim">${wp.dim}%</b></div>
-                <input type="range" class="range-input" min="0" max="85" step="1" data-app-field="wallpaper.dim" value="${wp.dim}"/>
-              </div>
-              <div class="slider-box">
-                <div class="slider-head"><span>${escHtml(tr.appWpBlur)}</span><b class="num" data-live-app-val="wallpaper.blur">${wp.blur}px</b></div>
-                <input type="range" class="range-input" min="0" max="24" step="1" data-app-field="wallpaper.blur" value="${wp.blur}"/>
-              </div>
               <div class="slider-box">
                 <div class="slider-head"><span>${escHtml(tr.appWpOpacity)}</span><b class="num" data-live-app-val="wallpaper.opacity">${wp.opacity}%</b></div>
                 <input type="range" class="range-input" min="15" max="100" step="1" data-app-field="wallpaper.opacity" value="${wp.opacity}"/>
@@ -6530,8 +6651,8 @@ function createStudioPanel(options) {
             </div>
           </div>
         </div>
-        ${draft.uiStyle && draft.uiStyle.composer && draft.uiStyle.composer !== "antigravity" ? `
-          <span class="row-desc" style="font-size:11px">${escHtml(isRu ? "Совет: скругление поля ввода сейчас задаёт выбранный Стиль UI — его можно изменить во вкладке «Стиль UI»." : "Tip: composer radius is currently governed by the active UI Style — tweak it under the UI Style tab.")}</span>
+        ${draft.uiStyle && Number(draft.uiStyle.composerRadius) > 0 ? `
+          <span class="row-desc" style="font-size:11px">${escHtml(isRu ? "Сейчас задано ручное скругление поля ввода во вкладке «Стиль UI» — измените ползунок ниже, чтобы управлять им отсюда." : "A custom composer radius is set under UI Style — move any slider below to control it from here.")}</span>
         ` : ""}
       </div>
 
@@ -6754,7 +6875,7 @@ function createStudioPanel(options) {
         </div>
       </div>
 
-      ${typeof rv5RenderDetailedTypographyHtml === "function" ? rv5RenderDetailedTypographyHtml(draft, state.systemFonts, isRu) : ""}
+      ${typeof rv5RenderDetailedTypographyHtml === "function" ? rv5RenderDetailedTypographyHtml(draft, state.systemFonts, isRu, state.openDisclosures) : ""}
 
       <div class="control-grid-2">
         <div class="slider-box">
@@ -6941,10 +7062,6 @@ function createStudioPanel(options) {
     const opt = typeof sanitizeOptimizationSettings === "function"
       ? sanitizeOptimizationSettings(state.settings.optimization)
       : Object.assign({}, state.settings.optimization);
-    const diag = state.perfDiag && state.perfDiag.data ? state.perfDiag.data : null;
-    const diagLoading = Boolean(state.perfDiag && state.perfDiag.loading);
-    const diagBusy = Boolean(state.perfDiag && state.perfDiag.busy);
-    const lastMsg = (state.perfDiag && state.perfDiag.lastMsg) || "";
     const kbDict = (state.settings.keybindings && state.settings.keybindings.toggleDictation) || "Ctrl+Alt+V";
 
     const optToggle = (key, title, desc) => {
@@ -6969,269 +7086,255 @@ function createStudioPanel(options) {
       { id: "uk-ru-en", label: "UK+RU+EN" },
       { id: "custom", label: isRu ? "Свои" : "Custom" },
     ];
-    const chunkOpts = [
-      { id: "80", label: isRu ? "80 мс (баланс)" : "80 ms (balanced)" },
-      { id: "100", label: isRu ? "100 мс (эконом)" : "100 ms (low RPC)" },
-      { id: "40", label: isRu ? "40 мс (сток)" : "40 ms (stock)" },
-    ];
     const animModes = [
-      { id: "smooth", label: isRu ? "Плавные 60–144 FPS" : "Smooth 60–144 FPS" },
-      { id: "snappy", label: isRu ? "Молниеносные" : "Snappy" },
+      { id: "native", label: isRu ? "Стандарт (рек.)" : "Native (rec.)" },
+      { id: "smooth", label: isRu ? "Плавные" : "Smooth" },
+      { id: "snappy", label: isRu ? "Быстрые" : "Snappy" },
       { id: "reduced", label: isRu ? "Минимум" : "Reduced" },
-      { id: "native", label: isRu ? "Стандарт" : "Native" },
     ];
-    const capOpts = [
-      { id: "0", label: isRu ? "Стандарт (выкл.)" : "Default (off)" },
-      { id: "50", label: "50 MB" },
-      { id: "100", label: "100 MB" },
-      { id: "256", label: "256 MB" },
-    ];
-
-    const fmtMb = (b) => `${((Number(b) || 0) / (1024 * 1024)).toFixed(1)} MB`;
-    const fmtKb = (b) => `${((Number(b) || 0) / 1024).toFixed(1)} KB`;
-    const cacheHitStr = diag && diag.promptCache && diag.promptCache.turnsSampled > 0
-      ? `${diag.promptCache.cacheHitRatePct}%`
-      : "—";
-    const lsThreadsStr = diag && diag.lsTuning
-      ? `${diag.lsTuning.maxProcs} / ${diag.lsTuning.cpuCount}`
-      : (opt.lsTuningEnabled ? "Auto" : (isRu ? "Сток (4)" : "Stock (4)"));
-    const cleanableStr = diag ? fmtMb(diag.cleanableTotalBytes) : (diagLoading ? "…" : "—");
-    const staleKeysCount = diag && diag.appStorage && Array.isArray(diag.appStorage.staleLayoutKeys)
-      ? diag.appStorage.staleLayoutKeys.length
-      : 0;
-
-    const lv = state.localVoice || { loading: false, installing: false, progressPct: 0, progressMsg: "", status: null, error: "" };
-    const lvSt = lv.status;
-    const lvInstalled = Boolean(lvSt && lvSt.installed);
-    const lvRunning = Boolean(lvSt && lvSt.running);
-    const lvModel = opt.voiceLocalModel || "ru-fast";
-    const modelMeta = {
-      "ru-tone": {
-        nameRu: "RU T-one Pro",
-        nameEn: "RU T-one Pro",
-        descRu: "80Kч живой русской речи · 8 кГц",
-        descEn: "80Kh conversational Russian · 8 kHz",
-      },
-      "ru-fast": {
-        nameRu: "RU Быстрая",
-        nameEn: "RU Fast",
-        descRu: "16 кГц + IT-словарь · мгновенный старт",
-        descEn: "16 kHz + dev hotwords · instant boot",
-      },
-      "ru-hq": {
-        nameRu: "RU Точная (FP32)",
-        nameEn: "RU Accurate (FP32)",
-        descRu: "16 кГц FP32 + IT-словарь · макс. точность",
-        descEn: "16 kHz FP32 + dev hotwords · high precision",
-      },
-      "multi-ru-en": {
-        nameRu: "RU + EN Мульти",
-        nameEn: "RU + EN Multi",
-        descRu: "Русский и English в одной модели",
-        descEn: "Mixed Russian & English in one model",
-      },
-      "en-fast": {
-        nameRu: "EN Быстрая",
-        nameEn: "EN Fast",
-        descRu: "English 16 кГц потоковая",
-        descEn: "English 16 kHz streaming",
-      },
-    };
-    const lvModels = (lvSt && Array.isArray(lvSt.models) && lvSt.models.length > 0)
-      ? lvSt.models
-      : [
-          { id: "ru-tone", sizeMb: 122.5, labelRu: "RU T-one Pro (80Kч, 122 МБ)", labelEn: "RU T-one Pro (80Kh, 122 MB)", installed: false },
-          { id: "ru-fast", sizeMb: 23, labelRu: "RU Быстрая (23 МБ)", labelEn: "RU Fast (23 MB)", installed: false },
-          { id: "ru-hq", sizeMb: 85.5, labelRu: "RU Точная (85 МБ)", labelEn: "RU Accurate (85 MB)", installed: false },
-          { id: "multi-ru-en", sizeMb: 247.1, labelRu: "RU + EN Мульти (247 МБ)", labelEn: "RU + EN Multi (247 MB)", installed: false },
-          { id: "en-fast", sizeMb: 122, labelRu: "EN Быстрая (122 МБ)", labelEn: "EN Fast (122 MB)", installed: false },
-        ];
-    const activeModelInfo = lvModels.find((m) => m.id === lvModel) || lvModels[0];
-    const engineOpts = [
-      {
-        id: "auto",
-        title: isRu ? "Локальный мгновенный (~8 мс)" : "Local Instant (~8 ms)",
-        desc: isRu ? "Sherpa-ONNX офлайн на вашем ПК" : "Sherpa-ONNX offline on your machine",
-      },
-      {
-        id: "cloud",
-        title: isRu ? "Облачный Antigravity" : "Antigravity Cloud",
-        desc: isRu ? "Штатный облачный стрим с тюнингом" : "Stock cloud stream with Rudex tuning",
-      },
-    ];
-    const effectiveEngine = opt.voiceEngine === "cloud" ? "cloud" : "auto";
-    const lvStatusText = lv.installing
-      ? formatLocalVoiceProgressLabel(lv, isRu)
-      : (lvInstalled
-        ? (lvRunning
-          ? (isRu ? `Локальный сервер активен (порт ${lvSt.port}) · финализация ~8 мс` : `Local server warm (port ${lvSt.port}) · ~8 ms finalize`)
-          : (isRu ? "Локальный движок готов · запускается мгновенно при старте диктовки" : "Local engine ready · starts instantly on dictation"))
-        : (isRu ? "Модель ещё не скачана — нажмите кнопку справа (работает 100% офлайн)" : "Model not downloaded yet — click button on the right (100% offline)"));
 
     return `
-      <div class="opt-jump-bar">
-        <button type="button" class="opt-jump-pill" data-action="scroll-opt-section" data-target="opt-sec-voice">${isRu ? "Голос (Pro)" : "Voice (Pro)"}</button>
-        <button type="button" class="opt-jump-pill" data-action="scroll-opt-section" data-target="opt-sec-cache">${isRu ? "Файлы и кэш" : "Files & Cache"}</button>
-        <button type="button" class="opt-jump-pill" data-action="scroll-opt-section" data-target="opt-sec-anim">${isRu ? "Анимации" : "Animations"}</button>
-      </div>
       <div class="section-group" data-opt-sec="opt-sec-voice">
         <div class="opt-section-head">
-          <span class="section-label">${isRu ? "Голосовой ввод (Voice Dictation Pro)" : "Voice Input (Voice Dictation Pro)"}</span>
+          <span class="section-label">${isRu ? "Голосовой ввод Gemini" : "Gemini Voice Dictation"}</span>
           <span class="kbd">${escHtml(kbDict)}</span>
         </div>
         <div class="card">
-          ${optToggle("voiceEnabled", isRu ? "Ускорение и исправление голосового ввода" : "Enhanced Voice Dictation Engine", isRu ? `Мгновенная локальная потоковая диктовка (Sherpa-ONNX) или улучшенный облачный стрим + хоткей ${kbDict}` : `Instant local streaming dictation (Sherpa-ONNX) or enhanced cloud stream & hotkey ${kbDict}`)}
-          <div class="row-item opt-row-stack">
-            <div class="row-info">
-              <span class="row-title">${isRu ? "Движок распознавания речи" : "Speech Recognition Engine"}</span>
-              <span class="row-desc">${isRu ? "Локальный Sherpa-ONNX печатает слова прямо во время речи (~100 мс) и закрывает запись за ~8 мс без облачной задержки." : "Local Sherpa-ONNX streams words live (~100 ms) and finalizes in ~8 ms with zero cloud wait."}</span>
-            </div>
-            <div class="segmented-2">
-              ${engineOpts.map((eo) => `
-                <button type="button" class="choice-card${effectiveEngine === eo.id ? " is-selected" : ""}" data-action="set-opt-val" data-key="voiceEngine" data-val="${eo.id}">
-                  <span class="choice-title">
-                    <span>${escHtml(eo.title)}</span>
-                    ${effectiveEngine === eo.id ? `<span class="badge-active">${isRu ? "Активен" : "Active"}</span>` : ""}
-                  </span>
-                  <span class="choice-desc">${escHtml(eo.desc)}</span>
-                </button>
-              `).join("")}
-            </div>
-            ${effectiveEngine !== "cloud" ? `
-              <div class="opt-model-box">
-                <div class="opt-model-head">
-                  <div class="row-info">
-                    <span class="row-title">${isRu ? "Модель голосового ввода по умолчанию" : "Default Voice Input Model"}</span>
-                    <span class="opt-model-status${lvInstalled ? " is-ready" : ""}" data-role="lvStatusText">${escHtml(lvStatusText)}</span>
-                  </div>
-                  <button type="button" class="btn btn-sm${lvInstalled ? "" : " btn-primary"}" data-role="lvInstallBtn" ${lv.installing ? "disabled" : ""} data-action="install-local-voice" data-model="${escAttr(lvModel)}">${escHtml(lv.installing ? (isRu ? `Загрузка ${lv.progressPct}%…` : `Downloading ${lv.progressPct}%…`) : (lvInstalled ? (isRu ? "Активна · Прогреть" : "Active · Warm Up") : (isRu ? `Скачать (${activeModelInfo.sizeMb} МБ)` : `Download (${activeModelInfo.sizeMb} MB)`)))}</button>
-                </div>
-                ${lv.installing ? `<div class="opt-progress-track" data-role="lvProgressTrack"><div class="opt-progress-fill" data-role="lvProgressFill" style="width:${lv.progressPct}%"></div></div>` : ""}
-                ${lv.error ? `<div class="row-desc" style="color:var(--rx-danger)">${escHtml(lv.error)}</div>` : ""}
-                <div class="opt-model-grid">
-                  ${lvModels.map((m) => {
-                    const meta = modelMeta[m.id] || {};
-                    const isSel = lvModel === m.id;
-                    const title = isRu ? (meta.nameRu || m.labelRu) : (meta.nameEn || m.labelEn);
-                    const sub = isRu
-                      ? `${meta.descRu || m.labelRu} · ${m.sizeMb} МБ`
-                      : `${meta.descEn || m.labelEn} · ${m.sizeMb} MB`;
-                    const badgeHtml = isSel && m.installed
-                      ? `<span class="badge-active">${isRu ? "По умолчанию" : "Default"}</span>`
-                      : (m.installed
-                        ? `<span class="nav-badge">OK</span>`
-                        : `<span class="nav-badge num">${m.sizeMb} ${isRu ? "МБ" : "MB"}</span>`);
-                    return `
-                      <button type="button" class="opt-model-card${isSel ? " is-selected" : ""}" data-action="select-local-voice-model" data-val="${escAttr(m.id)}">
-                        <span class="opt-model-card-top">
-                          <span class="opt-model-name">${escHtml(title)}</span>
-                          ${badgeHtml}
-                        </span>
-                        <span class="opt-model-sub">${escHtml(sub)}</span>
-                      </button>
-                    `;
-                  }).join("")}
-                </div>
-                <span class="row-desc">${isRu ? "Переключение между скачанными моделями происходит мгновенно без перезапуска Antigravity." : "Switching between downloaded models takes effect immediately without restarting Antigravity."}</span>
+          ${optToggle("voiceEnabled", isRu ? "Улучшенный голосовой ввод Gemini" : "Enhanced Gemini Voice Dictation", isRu ? `Быстрый запуск микрофона без задержки Windows и точное распознавание речи (${kbDict})` : `Fast mic startup and clean speech capture (${kbDict})`)}
+          <div style="${opt.voiceEnabled ? "" : "opacity:0.5"}">
+            ${optToggle("voiceVerbatimMode", isRu ? "Дословный ввод (без авторедактуры)" : "Verbatim Mode (No Auto-Rewrite)", isRu ? "Запрещает Gemini урезать, упрощать или переписывать вашу речь после остановки." : "Prevents Gemini from shortening, simplifying, or rewriting your words on stop.")}
+            ${optToggle("voiceFastFinalize", isRu ? "Быстрая фиксация после «Стоп»" : "Fast Finalize After Stop", isRu ? "Убирает 2–3-секундную паузу «Финализация…» — текст появляется сразу." : "Removes the 2–3s finalizing stall once speech settles.")}
+            <div class="row-item opt-row-stack">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Приоритет языков распознавания" : "Speech Recognition Language"}</span>
+                <span class="row-desc">${isRu ? "Задаёт язык с первой миллисекунды, чтобы не было задержки определения русской речи." : "Sets preferred language immediately so speech recognition starts without lag."}</span>
               </div>
-            ` : ""}
+              <div class="token-chips">
+                ${langPresets.map((lp) => `<button type="button" class="btn btn-sm${opt.voiceLangPreset === lp.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="voiceLangPreset" data-val="${lp.id}">${escHtml(lp.label)}</button>`).join("")}
+              </div>
+              ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}" placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
+            </div>
+            ${optToggle("voiceShowBadge", isRu ? "Индикатор записи и статуса микрофона" : "Recording & Microphone Status Pill", isRu ? "Зелёный таймер при записи; мигает красным только если микрофон не найден, заглушён или нет доступа." : "Green timer while recording; flashes red only if mic is missing, muted, or denied.")}
+            ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов (выкл. по умолчанию)" : "IT-Term Auto-Cleanup (off by default)", isRu ? "Исправляет двойные пробелы и слова вроде «гитхаб → GitHub»." : "Fixes double spaces and common developer terms (off by default).")}
           </div>
-          <div class="row-item opt-row-stack">
-            <div class="row-info">
-              <span class="row-title">${isRu ? "Приоритет языков распознавания" : "Speech Recognition Language Priority"}</span>
-              <span class="row-desc">${isRu ? "Передаёт languageCodes в облачном движке диктовки — меньше ошибок на русском и англ. терминах." : "Sends languageCodes in cloud dictation for faster, accurate multilingual recognition."}</span>
-            </div>
-            <div class="token-chips">
-              ${langPresets.map((lp) => `<button type="button" class="btn btn-sm${opt.voiceLangPreset === lp.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="voiceLangPreset" data-val="${lp.id}">${escHtml(lp.label)}</button>`).join("")}
-            </div>
-            ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}" placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
-          </div>
-          <div class="row-item opt-row-stack">
-            <div class="row-info">
-              <span class="row-title">${isRu ? "Размер аудио-чанка (облачный RPC)" : "Audio Streaming Chunk Size (Cloud RPC)"}</span>
-              <span class="row-desc">${isRu ? "80 мс снижает число сетевых SendAudioChunk запросов в 2 раза без ощутимой задержки." : "80 ms cuts SendAudioChunk RPC frequency by 50% with imperceptible latency."}</span>
-            </div>
-            <div class="token-chips">
-              ${chunkOpts.map((co) => `<button type="button" class="btn btn-sm${String(opt.voiceChunkMs) === co.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="voiceChunkMs" data-val="${co.id}">${escHtml(co.label)}</button>`).join("")}
-            </div>
-          </div>
-          ${optToggle("voiceDspFilter", isRu ? "DSP-фильтр диктовки (HPF 65 Гц + антиалиасинг 7.4 кГц)" : "Dictation DSP Filter (65 Hz HPF + 7.4 kHz LPF)", isRu ? "Убирает гул сети и искажение шипящих при ресемплинге 48 → 16 кГц (не затрагивает Голосовой режим)." : "Removes hum and aliasing on sibilants during 48 → 16 kHz resampling (never touches Live Voice Mode).")}
-          ${optToggle("voiceDisableWinIsolation", isRu ? "Фикс задержки микрофона Windows WASAPI" : "Windows WASAPI Latency Fix", isRu ? "Отключает проблемный voiceIsolation в Chromium, убирая проглатывание первых слов." : "Disables buggy Chromium voiceIsolation flag that delays/muffles mic startup on Windows.")}
-          ${optToggle("voiceAutoGain", isRu ? "Автоусиление микрофона (AGC)" : "Microphone Auto Gain Control (AGC)", isRu ? "Выравнивает громкость тихой речи для стабильного распознавания." : "Normalizes quiet microphone levels for consistent speech capture.")}
-          ${optToggle("voiceTextCleanup", isRu ? "Умная очистка текста диктовки" : "Smart Dictation Text Cleanup", isRu ? "Убирает двойные пробелы, пробелы перед знаками препинания и повторы слов на стыках." : "Fixes double spaces, stray spaces before punctuation, and duplicate word stutters.")}
-          ${optToggle("voicePauseHeavyUi", isRu ? "Приостанавливать тяжёлый UI и blur при диктовке" : "Pause Heavy UI & Blur While Dictating", isRu ? "Исключает микрофризы во время записи голоса." : "Eliminates UI frame drops and observer load during active dictation.")}
-          ${optToggle("voiceShowBadge", isRu ? "Таймер рядом с кнопкой записи" : "Inline Timer Next to Record Button", isRu ? "Компактный индикатор времени (0:12) справа от красной кнопки диктовки — не перекрывает текст." : "Compact elapsed timer (0:12) right beside the red stop-recording button — never covers text.")}
         </div>
       </div>
 
-      <div class="section-group" data-opt-sec="opt-sec-cache">
-        <div class="opt-section-head">
-          <span class="section-label">${isRu ? "Агенты Gemini, файлы ПК и кэш" : "Gemini Agents, Files & Cache"}</span>
-          <span class="opt-badge-exp">${isRu ? "Экспериментально · Выкл. по умолчанию" : "Experimental · Off by default"}</span>
-        </div>
+      <div class="section-group" data-opt-sec="opt-sec-search">
+        <span class="section-label">${isRu ? "Поиск в интернете" : "Web Search"}</span>
         <div class="card">
-          <div class="card-pad opt-diag-head">
-            <div class="opt-kpi-grid">
-              <div class="opt-kpi-card">
-                <span class="opt-kpi-label">${isRu ? "Попадание в Prompt Cache" : "Prompt Cache Hit Rate"}</span>
-                <span class="opt-kpi-val is-accent num">${escHtml(cacheHitStr)}</span>
-                <span class="opt-kpi-sub">${diag && diag.promptCache ? (isRu ? `${diag.promptCache.turnsSampled} ходов · ${diag.promptCache.chatsSampled} чатов` : `${diag.promptCache.turnsSampled} turns · ${diag.promptCache.chatsSampled} chats`) : (isRu ? "Нажмите «Обновить»" : "Click Refresh")}</span>
-              </div>
-              <div class="opt-kpi-card">
-                <span class="opt-kpi-label">${isRu ? "Потоки Language Server" : "Language Server Threads"}</span>
-                <span class="opt-kpi-val num">${escHtml(lsThreadsStr)}</span>
-                <span class="opt-kpi-sub">${diag && diag.lsTuning && opt.lsTuningEnabled ? `Watcher: ${diag.lsTuning.fileWatchMaxDirs} · ${diag.lsTuning.goMemLimit || "auto"}` : (isRu ? "Стандартный режим Antigravity" : "Stock Antigravity default")}</span>
-              </div>
-              <div class="opt-kpi-card">
-                <span class="opt-kpi-label">${isRu ? "Временные кэши на диске" : "Cleanable Disk Caches"}</span>
-                <span class="opt-kpi-val num">${escHtml(cleanableStr)}</span>
-                <span class="opt-kpi-sub">${diag ? `Chromium ${fmtMb(diag.buckets.chromiumCache.bytes)} · Part ${fmtMb(diag.buckets.partitionsCache.bytes)}` : "—"}</span>
-              </div>
-              <div class="opt-kpi-card">
-                <span class="opt-kpi-label">app_storage.json</span>
-                <span class="opt-kpi-val num">${diag && diag.appStorage ? escHtml(fmtKb(diag.appStorage.bytes)) : "—"}</span>
-                <span class="opt-kpi-sub">${isRu ? `Мёртвых макетов: ${staleKeysCount}` : `Stale layout keys: ${staleKeysCount}`}</span>
-              </div>
-            </div>
-            <div class="opt-actions-bar">
-              <button type="button" class="btn btn-sm" ${diagBusy ? "disabled" : ""} data-action="clean-caches">${isRu ? "Очистить временные кэши" : "Clean Temp Caches"}</button>
-              <button type="button" class="btn btn-sm" ${diagBusy ? "disabled" : ""} data-action="prune-app-storage">${isRu ? "Сжать app_storage.json" : "Compact app_storage.json"}</button>
-              <button type="button" class="btn btn-sm btn-ghost" ${diagLoading ? "disabled" : ""} data-action="refresh-perf-diag">${iconSvg("reset", 12)}${isRu ? "Обновить" : "Refresh"}</button>
-            </div>
-            ${lastMsg ? `<div class="opt-diag-msg">${escHtml(lastMsg)}</div>` : ""}
-          </div>
-          ${optToggle("geminiFileCacheProtocol", isRu ? "Протокол Gemini для файлов и Prompt Cache (SessionStart)" : "Gemini File I/O & Prompt Cache Protocol (SessionStart)", isRu ? "Выкл. по умолчанию. Добавляет компактное правило на 0-м ходе: пакетные чтения, точечные edit_file и бережное кэширование префикса." : "Off by default. Adds a compact turn-0 rule for parallel reads, surgical edits & prefix cache stability.")}
-          ${optToggle("lsTuningEnabled", isRu ? "Тюнинг потоков language_server (после перезапуска)" : "Language Server Thread Tuning (on restart)", isRu ? "Выкл. по умолчанию. Подбирает GOMAXPROCS, File Watcher (с учётом Linux inotify), GOMEMLIMIT и UV_THREADPOOL_SIZE." : "Off by default. Auto-scales GOMAXPROCS, File Watcher (Linux inotify-safe), GOMEMLIMIT & UV_THREADPOOL_SIZE.")}
-          ${optToggle("storageRamCache", isRu ? "RAM-кэш для Electron StorageManager" : "Electron StorageManager RAM Cache", isRu ? "Выкл. по умолчанию. Кэширует в памяти повторные синхронные чтения app_storage.json с проверкой mtime/ctime/size/ino." : "Off by default. Caches repeated sync app_storage.json reads in RAM guarded by mtime/ctime/size/ino.")}
-          <div class="row-item opt-row-stack">
-            <div class="row-info">
-              <span class="row-title">${isRu ? "Лимит HTTP-кэша Chromium (после перезапуска)" : "Chromium Disk Cache Cap (on restart)"}</span>
-              <span class="row-desc">${isRu ? "Выкл. по умолчанию. Ограничивает размер временного кэша Chromium на диске (50–256 МБ)." : "Off by default. Caps temporary Chromium disk cache size (50–256 MB)."}</span>
-            </div>
-            <div class="token-chips">
-              ${capOpts.map((c) => `<button type="button" class="btn btn-sm${String(opt.chromiumCacheCapMb || 0) === c.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="chromiumCacheCapMb" data-val="${c.id}">${escHtml(c.label)}</button>`).join("")}
-            </div>
-          </div>
+          ${optToggle("webSearchFreshness", isRu ? "Актуальный год в веб-поиске (выкл. по умолчанию)" : "Keep Web Search Year Up to Date (off by default)", isRu ? "По желанию подставляет текущий год в запросы о свежих версиях и функциях (при выкл. — 0 мс накладных расходов). Исторические запросы с указанным годом не трогает." : "Opt-in: keeps year-sensitive release/feature queries up to date (0ms overhead when off) while preserving explicit historical queries.")}
         </div>
       </div>
 
       <div class="section-group" data-opt-sec="opt-sec-anim">
-        <span class="section-label">${isRu ? "Анимации и плавность интерфейса" : "Animations & 60–144 FPS Smoothness"}</span>
+        <span class="section-label">${isRu ? "Анимации интерфейса" : "Interface Animations"}</span>
         <div class="card">
           <div class="row-item opt-row-stack">
             <div class="row-info">
-              <span class="row-title">${isRu ? "Режим анимаций Antigravity и Rudex" : "Antigravity & Rudex Animation Curve"}</span>
-              <span class="row-desc">${isRu ? "GPU-кривые cubic-bezier(0.16, 1, 0.3, 1) без дёрганий и задержек." : "GPU-composited expo-out curves without layout jank."}</span>
+              <span class="row-title">${isRu ? "Стиль анимаций" : "Animation Style"}</span>
+              <span class="row-desc">${isRu ? "По умолчанию «Стандарт» — оставляет нативные анимации Antigravity без изменений." : "Default 'Native' leaves built-in Antigravity animations untouched."}</span>
             </div>
             <div class="token-chips">
               ${animModes.map((am) => `<button type="button" class="btn btn-sm${opt.animMode === am.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="animMode" data-val="${am.id}">${escHtml(am.label)}</button>`).join("")}
             </div>
           </div>
-          ${optToggle("animFixTransitionAll", isRu ? "Убрать layout-лаги от transition: all и skeleton-shimmer" : "Fix transition: all & skeleton-shimmer Paint Jank", isRu ? "Ограничивает CSS-переходы безопасными GPU-свойствами (opacity/transform/color)." : "Scopes transitions to compositor-safe properties so streaming never janks.")}
-          ${optToggle("animContainChat", isRu ? "Изоляция слоёв сообщений чата (contain: layout style)" : "Isolate Chat Message Layout Layers (contain: layout style)", isRu ? "Ускоряет скролл и рендер в длинных переписках." : "Speeds up scrolling & token streaming in long conversations.")}
-          ${optToggle("animFreezeHidden", isRu ? "Замораживать анимации в свёрнутом/скрытом окне" : "Pause Infinite Animations When Window Is Hidden", isRu ? "Обнуляет фоновый расход GPU и CPU при свёрнутом Antigravity." : "Stops idle GPU/CPU drain when Antigravity is minimized or occluded.")}
-          ${optToggle("gpuAccel", isRu ? "Плавный скроллинг Chromium (после перезапуска)" : "Chromium Smooth Scrolling Flag (on restart)", isRu ? "Экспериментально (выкл. по умолчанию). Добавляет безопасный флаг --enable-smooth-scrolling." : "Experimental (off by default). Appends the safe --enable-smooth-scrolling switch.")}
+          ${optToggle("animFreezeHidden", isRu ? "Приостанавливать анимации при свёрнутом окне" : "Pause Animations When Window Is Minimized", isRu ? "Экономит заряд и GPU, когда Antigravity свёрнут." : "Saves battery & GPU while Antigravity is minimized.")}
         </div>
+      </div>
+    `;
+  }
+
+  function buildCurrentSettingsPresetEntry(rawName, existingId) {
+    const cleanName = String(rawName || "").trim().slice(0, 60);
+    if (!cleanName) return null;
+    const s = state.settings;
+    const app = spCloneAppearance(state.appearanceDirty ? state.appearanceDraft : s.appearance);
+    const gr = spCloneGreeting(state.appearanceDirty ? state.greetingDraft : s.greeting);
+    const sui = spNormalizeStudioUi(s.studioUi);
+    const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(s.limitsWidget) : Object.assign({}, s.limitsWidget || {});
+    const presetObj = spFindThemePreset(app.presetId);
+    const swatchBg = app.presetId === "custom"
+      ? (app.canvasBg || "#16171b")
+      : ((presetObj && presetObj.vars && presetObj.vars.canvasBg) || (state.appTheme === "light" ? "#ffffff" : "#16171b"));
+    const swatchAccent = app.customAccent
+      ? (app.accentColor || "#3b82f6")
+      : ((presetObj && presetObj.vars && presetObj.vars.accentColor) || app.accentColor || "#3b82f6");
+    const hasWp = Boolean(app.wallpaper && app.wallpaper.type && app.wallpaper.type !== "none");
+    const now = Date.now();
+    return {
+      id: existingId || `sp_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      name: cleanName,
+      createdAt: now,
+      updatedAt: now,
+      preview: {
+        bg: swatchBg,
+        accent: swatchAccent,
+        presetId: app.presetId || "native",
+        uiStyle: (app.uiStyle && app.uiStyle.preset) || "antigravity",
+        hasWallpaper: hasWp,
+        limitsOn: Boolean(lw && lw.enabled),
+        widgetTheme: sui.widgetTheme || "glass",
+      },
+      snapshot: {
+        locale: state.locale === "en" ? "en" : "ru",
+        appearance: app,
+        greeting: gr,
+        studioUi: sui,
+        limitsWidget: lw,
+        viewMode: s.viewMode === "medium" ? "medium" : "mini",
+        layoutMode: s.layoutMode === "floating" ? "floating" : "docked",
+        dockPosition: normalizeDockPosition(s.dockPosition),
+        pinned: s.pinned !== false,
+        miniFields: normalizeMiniFields(s.miniFields),
+        thinkingInRussian: Boolean(s.thinkingInRussian),
+        workLogInRussian: Boolean(s.workLogInRussian),
+        composerDraftsEnabled: s.composerDraftsEnabled !== false,
+        inputHistoryEnabled: s.inputHistoryEnabled !== false,
+        liveEditInline: Object.assign({}, s.liveEditInline || {}),
+        optimization: Object.assign({}, s.optimization || {}),
+        quotaAutomation: Object.assign({}, s.quotaAutomation || {}),
+        keybindings: Object.assign({}, s.keybindings || {}),
+        pcControl: typeof rv5NormalizePcControl === "function" ? rv5NormalizePcControl(s.pcControl) : Object.assign({}, s.pcControl || {}),
+        customLabels: Array.isArray(s.customLabels) ? s.customLabels.slice(0, 120) : [],
+      },
+    };
+  }
+
+  function applySettingsPresetById(presetId) {
+    const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
+    const found = list.find((p) => p && p.id === presetId);
+    if (!found || !found.snapshot || typeof found.snapshot !== "object") return false;
+    const snap = found.snapshot;
+    const nextApp = spCloneAppearance(snap.appearance);
+    const nextGr = spCloneGreeting(snap.greeting);
+    const nextSui = spNormalizeStudioUi(snap.studioUi);
+    const nextLw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(snap.limitsWidget) : Object.assign({}, snap.limitsWidget || {});
+    state.appearanceDraft = spCloneAppearance(nextApp);
+    state.greetingDraft = spCloneGreeting(nextGr);
+    state.appearanceDirty = false;
+    state.appearanceLivePreview = false;
+    state.appearanceUndoStack = [];
+    state.appearanceRedoStack = [];
+    const patch = {
+      activeSettingsPresetId: found.id,
+      appearance: nextApp,
+      greeting: nextGr,
+      studioUi: nextSui,
+      limitsWidget: nextLw,
+      viewMode: snap.viewMode === "medium" ? "medium" : "mini",
+      layoutMode: snap.layoutMode === "floating" ? "floating" : "docked",
+      dockPosition: normalizeDockPosition(snap.dockPosition),
+      pinned: snap.pinned !== false,
+      miniFields: normalizeMiniFields(snap.miniFields),
+      thinkingInRussian: Boolean(snap.thinkingInRussian),
+      workLogInRussian: Boolean(snap.workLogInRussian),
+      composerDraftsEnabled: snap.composerDraftsEnabled !== false,
+      inputHistoryEnabled: snap.inputHistoryEnabled !== false,
+      liveEditInline: Object.assign({}, state.settings.liveEditInline || {}, snap.liveEditInline || {}),
+      optimization: Object.assign({}, state.settings.optimization || {}, snap.optimization || {}),
+      quotaAutomation: Object.assign({}, state.settings.quotaAutomation || {}, snap.quotaAutomation || {}),
+      keybindings: Object.assign({}, state.settings.keybindings || {}, snap.keybindings || {}),
+      pcControl: typeof rv5NormalizePcControl === "function" ? rv5NormalizePcControl(snap.pcControl) : Object.assign({}, snap.pcControl || {}),
+      customLabels: Array.isArray(snap.customLabels) ? snap.customLabels.slice(0, 120) : [],
+    };
+    saveSettingsPatch(patch);
+    applyThemeToHost(nextApp);
+    syncTranslatorGreeting(nextGr);
+    if (translator && typeof translator.setCustomLabels === "function") {
+      try { translator.setCustomLabels(patch.customLabels); } catch (_e) {}
+    }
+    if ((snap.locale === "ru" || snap.locale === "en") && snap.locale !== state.locale) {
+      state.locale = snap.locale;
+      if (translator && typeof translator.setLocale === "function") {
+        try { translator.setLocale(snap.locale); } catch (_e) {}
+      }
+      invokeIpc("agy-i18n:set-locale", snap.locale);
+    }
+    setToast(state.locale !== "en" ? `Применён пресет «${found.name}»` : `Applied preset "${found.name}"`, false);
+    renderStructure();
+    return true;
+  }
+
+  function renderSettingsPresetsSub(isRu) {
+    const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
+    const activeId = state.settings.activeSettingsPresetId || "";
+    const themePresets = spGetThemePresets();
+    const resolveThemeLabel = (pid) => {
+      const f = themePresets.find((tItem) => tItem.id === pid);
+      if (!f) return pid === "custom" ? (isRu ? "Своя тема" : "Custom") : "Antigravity";
+      return isRu ? f.nameRu : f.nameEn;
+    };
+    return `
+      <div class="section-group">
+        <span class="section-label">${escHtml(isRu ? "Сохранить текущие настройки как пресет" : "Save Current Setup as Preset")}</span>
+        <div class="card card-pad">
+          <div class="preset-add-row">
+            <input type="text" class="text-input" data-role="newSettingsPresetInput" maxlength="60" value="${escAttr(state.newSettingsPresetName || "")}" placeholder="${escAttr(isRu ? "Название пресета (напр.: Работа, Ночной стиль, Минимал)…" : "Preset name (e.g., Work, Night Mode, Minimal)…")}"/>
+            <button type="button" class="btn btn-sm btn-primary" data-action="save-settings-preset">${iconSvg("check", 12)}${escHtml(isRu ? "Сохранить" : "Save")}</button>
+          </div>
+          <span class="row-desc" style="margin-top:7px;display:block">${escHtml(isRu
+            ? "Сохраняет целиком тему, стиль UI, обои, шрифты, углы, окно Rudex, виджеты TPS и лимитов, голос и клавиши. Переключается в 1 клик."
+            : "Saves your full theme, UI style, wallpaper, fonts, corners, Rudex window, TPS & limits widgets, voice, and hotkeys. Switch in 1 click.")}</span>
+        </div>
+      </div>
+
+      <div class="section-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span class="section-label">${escHtml(isRu ? `Сохранённые пресеты (${list.length})` : `Saved Presets (${list.length})`)}</span>
+        </div>
+        ${list.length === 0 ? `
+          <div class="card card-pad">
+            <span class="row-desc">${escHtml(isRu
+              ? "Пока нет сохранённых пресетов. Настройте тему, обои и виджеты под себя, введите название сверху и нажмите «Сохранить» — после этого вы сможете мгновенно переключаться между ними прямо из боковой панели."
+              : "No saved presets yet. Configure your theme, wallpaper, and widgets, enter a name above, and click Save — then switch between them in 1 click right from the sidebar.")}</span>
+          </div>
+        ` : `
+          <div class="rx-sp-grid">
+            ${list.map((pr) => {
+              const isAct = pr.id === activeId;
+              const isRenaming = state.renamingSettingsPresetId === pr.id;
+              const pv = pr.preview || {};
+              const metaParts = [
+                resolveThemeLabel(pv.presetId || "native"),
+                pv.hasWallpaper ? (isRu ? "Обои" : "Wallpaper") : "",
+                pv.limitsOn ? (isRu ? "Лимиты" : "Limits") : "",
+              ].filter(Boolean).join(" · ");
+              return `
+                <div class="rx-sp-card${isAct ? " is-active" : ""}" ${isRenaming ? "" : `data-action="apply-settings-preset" data-id="${escAttr(pr.id)}" role="button" tabindex="0"`}>
+                  <div class="rx-sp-card-top">
+                    <span class="rx-sp-swatch" style="background:${escAttr(pv.bg || "#16171b")}">
+                      <span class="rx-sp-swatch-dot" style="background:${escAttr(pv.accent || "#3b82f6")}"></span>
+                    </span>
+                    <div class="rx-sp-info">
+                      ${isRenaming ? `
+                        <div style="display:flex;gap:4px;align-items:center" data-no-apply="1">
+                          <input type="text" class="text-input" style="height:26px;font-size:12px;padding:2px 7px" data-role="renameSettingsPresetInput" data-id="${escAttr(pr.id)}" maxlength="60" value="${escAttr(state.renameSettingsPresetDraft)}"/>
+                          <button type="button" class="btn btn-sm btn-primary" data-action="commit-rename-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Сохранить имя" : "Save name")}">${iconSvg("check", 11)}</button>
+                          <button type="button" class="btn btn-sm" data-action="cancel-rename-settings-preset" title="${escAttr(isRu ? "Отмена" : "Cancel")}">${iconSvg("close", 11)}</button>
+                        </div>
+                      ` : `
+                        <div class="rx-sp-name-row">
+                          <span class="rx-sp-name" title="${escAttr(pr.name)}">${escHtml(pr.name)}</span>
+                          ${isAct ? `<span class="badge-active" style="font-size:9.5px;padding:1px 6px">${escHtml(isRu ? "Активен" : "Active")}</span>` : ""}
+                        </div>
+                      `}
+                      <span class="rx-sp-meta">${escHtml(metaParts)}</span>
+                    </div>
+                  </div>
+                  <div class="rx-sp-foot">
+                    <span style="font-size:10.5px;color:var(--rx-muted)">${escHtml(isAct ? (isRu ? "Применён сейчас" : "Currently active") : (isRu ? "Нажмите для переключения" : "Click to switch"))}</span>
+                    <div class="rx-sp-acts">
+                      <button type="button" class="icon-btn" data-action="start-rename-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Переименовать" : "Rename")}">${iconSvg("edit", 12)}</button>
+                      <button type="button" class="icon-btn" data-action="update-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Обновить текущими настройками" : "Overwrite with current settings")}">${iconSvg("refresh", 12)}</button>
+                      <button type="button" class="icon-btn" data-action="delete-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Удалить пресет" : "Delete preset")}">${iconSvg("trash", 12)}</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `}
       </div>
     `;
   }
@@ -7239,7 +7342,8 @@ function createStudioPanel(options) {
   function renderSettingsTab() {
     const tr = t();
     const isRu = state.locale !== "en";
-    const sub = ["system", "optimization", "studio", "hotkeys"].indexOf(state.settingsSubTab) >= 0 ? state.settingsSubTab : "system";
+    const sub = ["system", "presets", "optimization", "studio", "hotkeys"].indexOf(state.settingsSubTab) >= 0 ? state.settingsSubTab : "system";
+    if (sub === "presets") return renderSettingsPresetsSub(isRu);
     if (sub === "optimization") return renderOptimizationSub(isRu);
     if (sub === "hotkeys" && typeof rv5RenderKeybindingsHtml === "function") {
       return rv5RenderKeybindingsHtml(state.settings.keybindings, state.recordingKeybindingId, isRu);
@@ -7269,6 +7373,8 @@ function createStudioPanel(options) {
         exportHtml: "",
         isRu,
         isLight: state.theme === "light",
+        openDisclosures: state.openDisclosures,
+        studioUi: spNormalizeStudioUi(state.settings.studioUi),
       });
     }
     return renderWidgetSub(tr, isRu);
@@ -7291,7 +7397,7 @@ function createStudioPanel(options) {
   function renderWorkshopTab() {
     const isRu = state.locale !== "en";
     if (typeof rv5RenderWorkshopHtml !== "function") return "";
-    return rv5RenderWorkshopHtml(state.workshop, isRu, state.chatAgentProfile && state.chatAgentProfile.pinnedSkills, { hideSubTabs: true });
+    return rv5RenderWorkshopHtml(state.workshop, isRu, state.chatAgentProfile && state.chatAgentProfile.pinnedSkills, { hideSubTabs: true, openDisclosures: state.openDisclosures });
   }
 
   function renderStudioDesignSub(tr, isRu) {
@@ -7367,6 +7473,22 @@ function createStudioPanel(options) {
             <input type="range" class="range-input" min="75" max="140" step="5" data-app-field="studioUi.studioScale" value="${sui.studioScale}"/>
           </div>
           <span class="row-desc" style="margin-top:6px;display:block">${escHtml(tr.studioScaleHint)}</span>
+        </div>
+      </div>
+
+      <div class="section-group">
+        <span class="section-label">${escHtml(isRu ? "Поведение кнопки настроек (⚙) на виджетах" : "Widget Settings Button (⚙) Behavior")}</span>
+        <div class="card">
+          <div class="row-item opt-row-stack">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Куда ведёт кнопка ⚙ на виджетах TPS и Лимитов" : "Where clicking ⚙ on TPS & Limits widgets opens")}</span>
+              <span class="row-desc">${escHtml(isRu ? "По умолчанию открывает настройки именно того виджета, на который вы нажали. Можно переключить на возврат в последний открытый раздел." : "By default opens that specific widget's settings. Switch to return to the last visited section instead.")}</span>
+            </div>
+            <div class="subtab-bar is-segmented">
+              <button type="button" class="subtab-btn${sui.widgetGearBehavior !== "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="widget-settings">${escHtml(isRu ? "Настройки этого виджета (по умолч.)" : "This widget's settings (default)")}</button>
+              <button type="button" class="subtab-btn${sui.widgetGearBehavior === "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="last-tab">${escHtml(isRu ? "Последний открытый раздел" : "Last visited section")}</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -7454,44 +7576,6 @@ function createStudioPanel(options) {
       </div>
 
       <div class="section-group">
-        <span class="section-label">${escHtml(tr.widgetThemeTitle)}</span>
-        <div class="design-card-grid">
-          ${WIDGET_DESIGN_THEMES.map((wt) => {
-            const sel = sui.widgetTheme === wt.id;
-            let thumbStyle = "background:#111217;border-color:rgba(255,255,255,0.18)";
-            let capsuleStyle = "width:28px;height:11px;border-radius:999px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.28)";
-            if (wt.id === "claude") {
-              thumbStyle = "background:#1f1e1d;border-color:#d97757";
-              capsuleStyle = "width:28px;height:11px;border-radius:999px;background:#262624;border:1px solid rgba(217,119,87,0.75)";
-            } else if (wt.id === "island") {
-              thumbStyle = "background:#060608;border-color:rgba(255,255,255,0.18)";
-              capsuleStyle = "width:28px;height:11px;border-radius:999px;background:rgba(255,255,255,0.09);border:1px solid rgba(255,255,255,0.20)";
-            } else if (wt.id === "neon") {
-              thumbStyle = "background:#090b14;border-color:var(--rx-accent)";
-              capsuleStyle = "width:28px;height:11px;border-radius:999px;background:var(--rx-accent-soft);border:1px solid var(--rx-accent)";
-            } else if (wt.id === "minimal") {
-              thumbStyle = "background:var(--rx-bg);border-color:var(--rx-border-strong)";
-              capsuleStyle = "width:28px;height:10px;border-radius:999px;background:var(--rx-surface);border:1px solid var(--rx-border-strong)";
-            } else if (wt.id === "solid") {
-              thumbStyle = "background:#191a20;border-color:rgba(255,255,255,0.16)";
-              capsuleStyle = "width:28px;height:11px;border-radius:999px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.14)";
-            }
-            return `
-              <button type="button" class="design-card${sel ? " is-selected" : ""}" data-action="set-widget-theme" data-val="${wt.id}">
-                <span class="design-thumb" style="align-items:center;justify-content:center;${thumbStyle}">
-                  <span style="${capsuleStyle}"></span>
-                </span>
-                <span class="design-meta">
-                  <span class="design-title">${escHtml(isRu ? wt.nameRu : wt.nameEn)}</span>
-                  <span class="design-desc">${escHtml(isRu ? wt.descRu : wt.descEn)}</span>
-                </span>
-              </button>
-            `;
-          }).join("")}
-        </div>
-      </div>
-
-      <div class="section-group">
         <span class="section-label">${escHtml(tr.modeTitle)}</span>
         <div class="segmented-2">
           <button type="button" class="choice-card${s.viewMode === "mini" ? " is-selected" : ""}" data-action="set-view-mode" data-val="mini">
@@ -7519,44 +7603,107 @@ function createStudioPanel(options) {
             <button type="button" class="scale-step-btn" data-action="step-scale" data-target="widgetZoom" data-delta="5">+</button>
             <input type="range" class="range-input" min="70" max="160" step="5" data-app-field="studioUi.widgetZoom" value="${sui.widgetZoom}"/>
           </div>
-          <span class="row-desc" style="margin-top:6px;display:block">${escHtml(tr.widgetScaleHint)}</span>
         </div>
-      </div>
-
-      <div class="control-grid-2">
-        <div class="section-group">
-          <span class="section-label">${escHtml(isRu ? "Шрифт мини-окна" : "Widget Font")}</span>
-          <select class="select-input" data-app-field="studioUi.widgetFont">${fontOptsHtml}</select>
-          ${sui.widgetFont === "custom" ? `<input type="text" class="text-input" style="margin-top:5px" list="rudex-sys-fonts-list" data-app-field="studioUi.widgetFontCustom" value="${escAttr(sui.widgetFontCustom || "")}" placeholder="JetBrains Mono, Segoe UI…"/>` : ""}
-        </div>
-        <div class="slider-box">
-          <div class="slider-head"><span>${escHtml(isRu ? "Размер шрифта" : "Font Size")}</span><b class="num" data-live-app-val="studioUi.widgetFontSize">${sui.widgetFontSize || 12}px</b></div>
-          <input type="range" class="range-input" min="10" max="18" step="1" data-app-field="studioUi.widgetFontSize" value="${sui.widgetFontSize || 12}"/>
-        </div>
-      </div>
-
-      <div class="control-grid-2">
-        <div class="slider-box">
-          <div class="slider-head"><span>${escHtml(tr.widgetOpacityLabel)}</span><b class="num" data-live-app-val="studioUi.widgetOpacity">${sui.widgetOpacity}%</b></div>
-          <input type="range" class="range-input" min="45" max="100" step="1" data-app-field="studioUi.widgetOpacity" value="${sui.widgetOpacity}"/>
-        </div>
-        <div class="slider-box">
-          <div class="slider-head"><span>${escHtml(tr.widgetRadiusLabel)}</span><b class="num" data-live-app-val="studioUi.widgetRadius">${sui.widgetRadius >= 999 ? tr.widgetRadiusPill : sui.widgetRadius + "px"}</b></div>
-          <input type="range" class="range-input" min="4" max="25" step="1" data-app-field="studioUi.widgetRadius" value="${sui.widgetRadius >= 999 ? 25 : sui.widgetRadius}"/>
-        </div>
-      </div>
-
-      <div class="section-group">
-        <span class="section-label">${escHtml(tr.fieldsTitle)}</span>
-        <div class="control-grid-2">
-          ${fieldSpecs.map((f) => `
-            <div class="card" style="padding:8px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px">
-              <span class="row-title" style="font-size:12px">${escHtml(f.title)}</span>
-              <button type="button" class="switch${mf[f.key] ? " is-on" : ""}" role="switch" aria-checked="${mf[f.key] ? "true" : "false"}" data-action="toggle-mini-field" data-key="${f.key}"><span class="switch-thumb"></span></button>
+        <div class="card" style="margin-top:6px">
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Изменение размера удержанием (в закреплённом режиме)" : "Hold-to-Resize When Pinned")}</span>
+              <span class="row-desc">${escHtml(tr.widgetScaleHint)}</span>
             </div>
-          `).join("")}
+            <button type="button" class="switch${sui.pinnedResizeEnabled !== false ? " is-on" : ""}" role="switch" aria-checked="${sui.pinnedResizeEnabled !== false ? "true" : "false"}" data-action="toggle-studio-ui-bool" data-field="pinnedResizeEnabled"><span class="switch-thumb"></span></button>
+          </div>
+          <div class="row-item opt-row-stack">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Кнопка настроек (⚙) на виджетах" : "Settings button (⚙) on widgets")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Открывать настройки самого виджета или последний открытый раздел Rudex" : "Open that widget's settings or return to your last visited Rudex section")}</span>
+            </div>
+            <div class="subtab-bar is-segmented">
+              <button type="button" class="subtab-btn${sui.widgetGearBehavior !== "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="widget-settings">${escHtml(isRu ? "Настройки виджета" : "Widget settings")}</button>
+              <button type="button" class="subtab-btn${sui.widgetGearBehavior === "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="last-tab">${escHtml(isRu ? "Последний раздел" : "Last section")}</button>
+            </div>
+          </div>
         </div>
       </div>
+
+      <details class="rx-details" data-disc="widgetStyle"${state.openDisclosures.widgetStyle ? " open" : ""}>
+        <summary>${escHtml(isRu ? "Дизайн, шрифт, прозрачность и форма мини-окна" : "Mini-Window Design, Font, Opacity & Shape")}</summary>
+        <div class="rx-details-body">
+          <div class="section-group">
+            <span class="section-label">${escHtml(tr.widgetThemeTitle)}</span>
+            <div class="design-card-grid">
+              ${WIDGET_DESIGN_THEMES.map((wt) => {
+                const sel = sui.widgetTheme === wt.id;
+                let thumbStyle = "background:#111217;border-color:rgba(255,255,255,0.18)";
+                let capsuleStyle = "width:28px;height:11px;border-radius:999px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.28)";
+                if (wt.id === "claude") {
+                  thumbStyle = "background:#1f1e1d;border-color:#d97757";
+                  capsuleStyle = "width:28px;height:11px;border-radius:999px;background:#262624;border:1px solid rgba(217,119,87,0.75)";
+                } else if (wt.id === "island") {
+                  thumbStyle = "background:#060608;border-color:rgba(255,255,255,0.18)";
+                  capsuleStyle = "width:28px;height:11px;border-radius:999px;background:rgba(255,255,255,0.09);border:1px solid rgba(255,255,255,0.20)";
+                } else if (wt.id === "neon") {
+                  thumbStyle = "background:#090b14;border-color:var(--rx-accent)";
+                  capsuleStyle = "width:28px;height:11px;border-radius:999px;background:var(--rx-accent-soft);border:1px solid var(--rx-accent)";
+                } else if (wt.id === "minimal") {
+                  thumbStyle = "background:var(--rx-bg);border-color:var(--rx-border-strong)";
+                  capsuleStyle = "width:28px;height:10px;border-radius:999px;background:var(--rx-surface);border:1px solid var(--rx-border-strong)";
+                } else if (wt.id === "solid") {
+                  thumbStyle = "background:#191a20;border-color:rgba(255,255,255,0.16)";
+                  capsuleStyle = "width:28px;height:11px;border-radius:999px;background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.14)";
+                }
+                return `
+                  <button type="button" class="design-card${sel ? " is-selected" : ""}" data-action="set-widget-theme" data-val="${wt.id}">
+                    <span class="design-thumb" style="align-items:center;justify-content:center;${thumbStyle}">
+                      <span style="${capsuleStyle}"></span>
+                    </span>
+                    <span class="design-meta">
+                      <span class="design-title">${escHtml(isRu ? wt.nameRu : wt.nameEn)}</span>
+                      <span class="design-desc">${escHtml(isRu ? wt.descRu : wt.descEn)}</span>
+                    </span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </div>
+
+          <div class="control-grid-2">
+            <div class="section-group">
+              <span class="section-label">${escHtml(isRu ? "Шрифт мини-окна" : "Widget Font")}</span>
+              <select class="select-input" data-app-field="studioUi.widgetFont">${fontOptsHtml}</select>
+              ${sui.widgetFont === "custom" ? `<input type="text" class="text-input" style="margin-top:5px" list="rudex-sys-fonts-list" data-app-field="studioUi.widgetFontCustom" value="${escAttr(sui.widgetFontCustom || "")}" placeholder="JetBrains Mono, Segoe UI…"/>` : ""}
+            </div>
+            <div class="slider-box">
+              <div class="slider-head"><span>${escHtml(isRu ? "Размер шрифта" : "Font Size")}</span><b class="num" data-live-app-val="studioUi.widgetFontSize">${sui.widgetFontSize || 12}px</b></div>
+              <input type="range" class="range-input" min="10" max="18" step="1" data-app-field="studioUi.widgetFontSize" value="${sui.widgetFontSize || 12}"/>
+            </div>
+          </div>
+
+          <div class="control-grid-2">
+            <div class="slider-box">
+              <div class="slider-head"><span>${escHtml(tr.widgetOpacityLabel)}</span><b class="num" data-live-app-val="studioUi.widgetOpacity">${sui.widgetOpacity}%</b></div>
+              <input type="range" class="range-input" min="45" max="100" step="1" data-app-field="studioUi.widgetOpacity" value="${sui.widgetOpacity}"/>
+            </div>
+            <div class="slider-box">
+              <div class="slider-head"><span>${escHtml(tr.widgetRadiusLabel)}</span><b class="num" data-live-app-val="studioUi.widgetRadius">${sui.widgetRadius >= 999 ? tr.widgetRadiusPill : sui.widgetRadius + "px"}</b></div>
+              <input type="range" class="range-input" min="4" max="25" step="1" data-app-field="studioUi.widgetRadius" value="${sui.widgetRadius >= 999 ? 25 : sui.widgetRadius}"/>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="rx-details" data-disc="widgetFields"${state.openDisclosures.widgetFields ? " open" : ""}>
+        <summary>${escHtml(tr.fieldsTitle)}</summary>
+        <div class="rx-details-body">
+          <div class="control-grid-2">
+            ${fieldSpecs.map((f) => `
+              <div class="card" style="padding:8px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <span class="row-title" style="font-size:12px">${escHtml(f.title)}</span>
+                <button type="button" class="switch${mf[f.key] ? " is-on" : ""}" role="switch" aria-checked="${mf[f.key] ? "true" : "false"}" data-action="toggle-mini-field" data-key="${f.key}"><span class="switch-thumb"></span></button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </details>
 
       <div class="section-group">
         <span class="section-label">${escHtml(isRu ? "Элементы над полем ввода" : "In-Chat Composer Bar")}</span>
@@ -7698,7 +7845,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "5.5.6";
+    const ver = inst.version || pluginMeta.version || "5.9.0";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4068;
     const dynCount = pluginMeta.dynamicRulesCount || 485;
@@ -7790,7 +7937,6 @@ function createStudioPanel(options) {
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
               ${hasReleaseSha256 ? `<span class="nav-badge">SHA-256</span>` : ""}
               ${u.available ? `<span class="badge-active">${escHtml(tr.updateBadgeNew)}</span>` : ""}
-              <button type="button" class="btn btn-sm btn-ghost" data-action="preview-update-toast">${escHtml(tr.updateBtnPreview)}</button>
               <button type="button" class="btn btn-sm" ${uBusy ? "disabled" : ""} data-action="check-updates">${iconSvg("reset", 12)}${escHtml(tr.updateBtnCheck)}</button>
               ${u.available ? `<button type="button" class="btn btn-sm btn-primary" ${uBusy ? "disabled" : ""} data-action="install-update">${iconSvg("download", 12)}${escHtml(tr.updateBtnInstallRestart)}</button>` : ""}
             </div>
@@ -7812,8 +7958,6 @@ function createStudioPanel(options) {
             </div>
           </div>
           <div class="row-item"><span class="row-title">${escHtml(tr.pluginVersion)}</span><span class="kbd num">${escHtml(verDisplay)}</span></div>
-          <div class="row-item"><span class="row-title">${escHtml(tr.pluginDict)}</span><span class="row-title num">${Number(dictCount).toLocaleString()}</span></div>
-          <div class="row-item"><span class="row-title">${escHtml(tr.pluginRules)}</span><span class="row-title num">${Number(dynCount).toLocaleString()}</span></div>
           <div class="row-item">
             <span class="row-title">${escHtml(tr.pluginRepo)}</span>
             <a class="repo-link" href="https://github.com/Ivan0967pro/Rudex" target="_blank" rel="noopener noreferrer">Rudex (GitHub) ${iconSvg("external", 12)}</a>
@@ -7826,28 +7970,37 @@ function createStudioPanel(options) {
   function getSearchQuickHits(queryStr, isRu) {
     const searchQ = String(queryStr || "").trim().toLowerCase();
     if (!searchQ) return [];
+    const tokens = searchQ.split(/\s+/).filter(Boolean);
     return [
-      { k: "тема палитра цвет акцент темная светлая claude сайдбар боковая панель проекты черный фон карточк линии границ theme palette accent dark light sidebar projects border", label: isRu ? "Темы, цвета сайдбара и границ" : "Themes, Sidebar & Border Colors", path: isRu ? "Оформление → Тема" : "Appearance → Theme", tab: "appearance", appSub: "theme" },
+      { k: "тема палитра цвет акцент темная светлая claude codex opencode сайдбар боковая панель проекты черный фон карточк линии границ профил вида theme palette accent dark light sidebar projects border profile", label: isRu ? "Темы, цвета, профили и границы" : "Themes, Colors, Profiles & Borders", path: isRu ? "Оформление → Тема" : "Appearance → Theme", tab: "appearance", appSub: "theme" },
       { k: "стиль ui композер ввод чат модел claude code codex opencode antigravity style composer bubble model", label: isRu ? "Стиль UI (Claude Code / Codex / OpenCode)" : "UI Style (Claude Code / Codex / OpenCode)", path: isRu ? "Оформление → Стиль UI" : "Appearance → UI Style", tab: "appearance", appSub: "uistyle" },
       { k: "обои градиент видео картинк фон wallpaper gradient image video", label: isRu ? "Обои, фото, видео и градиенты" : "Wallpaper, Video & Gradients", path: isRu ? "Оформление → Обои" : "Appearance → Wallpaper", tab: "appearance", appSub: "wallpaper" },
-      { k: "границ обводк линии разделител стекло прозрачн размыт border divider surface glass blur", label: isRu ? "Стекло, размытие, линии и границы" : "Glass, Blur, Lines & Borders", path: isRu ? "Оформление → Стекло" : "Appearance → Glass", tab: "appearance", appSub: "surface" },
-      { k: "шрифт font типографика размер текст код ввод агент жирност межстрочн", label: isRu ? "Шрифты (4 слота) и типографика" : "Fonts (4 slots) & Typography", path: isRu ? "Оформление → Шрифты" : "Appearance → Fonts", tab: "appearance", appSub: "text" },
+      { k: "границ обводк линии разделител стекло прозрачн размыт рамк фон поверхн border divider surface glass blur", label: isRu ? "Рамки, прозрачность, размытие и карточки" : "Borders, Opacity, Blur & Message Cards", path: isRu ? "Оформление → Рамки и фон" : "Appearance → Surfaces", tab: "appearance", appSub: "surface" },
+      { k: "шрифт font типографика размер текст код ввод агент жирност межстрочн слот", label: isRu ? "Шрифты (6 слотов) и типографика" : "Fonts (6 slots) & Typography", path: isRu ? "Оформление → Шрифты" : "Appearance → Fonts", tab: "appearance", appSub: "text" },
       { k: "угл радиус скруглен corner radius", label: isRu ? "Скругление углов" : "Corner Radii", path: isRu ? "Оформление → Углы" : "Appearance → Corners", tab: "appearance", appSub: "corners" },
       { k: "приветств экран шаблон greeting welcome placeholder", label: isRu ? "Приветствие на новом чате" : "New Chat Greeting", path: isRu ? "Оформление → Приветствие" : "Appearance → Greeting", tab: "appearance", appSub: "greeting" },
       { k: "прицел элемент цвет размер переимен скрыть проекты сайдбар зоны расположение сдвиг двигать область рамка группа picker inspector rename override zones position offset marquee region", label: isRu ? "Прицел, область и расположение элементов" : "Element Picker, Region & Positioning", path: isRu ? "Оформление → Элементы" : "Appearance → Elements", tab: "appearance", appSub: "elements" },
-      { k: "лимит квот экран 5ч недел уведомлен восстановлен закрыт автопродолжен продолж quota limit bar notify alert reset auto continue resume", label: isRu ? "Лимиты, уведомления о сбросе и автопродолжение" : "Limits, Reset Notifications & Auto-Continue", path: isRu ? "Виджеты → Лимиты" : "Widgets → Limits", tab: "widgets", widgetSub: "limits" },
-      { k: "мини окно виджет капсул tps плавающ закреп mini widget capsule dock", label: isRu ? "Мини-окно (TPS) и расположение" : "Mini Widget (TPS) & Placement", path: isRu ? "Виджеты → Мини-окно" : "Widgets → Mini", tab: "widgets", widgetSub: "mini" },
+      { k: "лимит квот экран 5ч недел таймер дн час стил дизайн размер удержан модел уведомлен восстановлен закрыт автопродолжен продолж quota limit bar timer days hours style resize lock notify alert reset auto continue resume", label: isRu ? "Лимиты, стиль, таймер сброса и автопродолжение" : "Limits, Style, Reset Timer & Auto-Continue", path: isRu ? "Виджеты → Лимиты" : "Widgets → Limits", tab: "widgets", widgetSub: "limits" },
+      { k: "мини окно виджет капсул tps плавающ закреп размер удержан mini widget capsule dock resize lock", label: isRu ? "Мини-окно (TPS), размер и расположение" : "Mini Widget (TPS), Resize & Placement", path: isRu ? "Виджеты → Мини-окно" : "Widgets → Mini", tab: "widgets", widgetSub: "mini" },
       { k: "монитор tps график экспорт скачать контекст чата zip архив чат квот monitor export download chat context archive", label: isRu ? "Скачать контекст чата (ZIP) и монитор TPS" : "Download Chat Context (ZIP) & TPS Monitor", path: isRu ? "Виджеты → Монитор и Экспорт" : "Widgets → Monitor & Export", tab: "widgets", widgetSub: "monitor" },
-      { k: "инструмент субагент тумблер браузер поиск на лету правк контекст модел tool subagent browser live edit context window", label: isRu ? "Инструменты агента, контекст и правки на лету" : "Agent Tools, Context Meter & Live Edits", path: isRu ? "Агент → Инструменты" : "Agent → Tools", tab: "persona", agentSub: "tools" },
+      { k: "инструмент субагент тумблер браузер поиск на лету правк контекст модел только чтение readonly tool subagent browser live edit context window", label: isRu ? "Инструменты агента, чтение, контекст и правки на лету" : "Agent Tools, Read-Only, Context & Live Edits", path: isRu ? "Агент → Инструменты" : "Agent → Tools", tab: "persona", agentSub: "tools" },
+      { k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват summon shell computer use desktop apps games background", label: isRu ? "Управление ПК (приложения, окна, фон, Paint)" : "PC Control (Apps, Windows, Background, Paint)", path: isRu ? "Управление ПК" : "PC Control", tab: "pc-control" },
       { k: "характер персона промпт инструкц agents.md persona system prompt", label: isRu ? "Характер агента (для текущего чата)" : "Chat Agent Persona", path: isRu ? "Агент → Характер" : "Agent → Persona", tab: "persona", agentSub: "persona" },
       { k: "пресет режим агент preset mode", label: isRu ? "Пресеты поведения агента" : "Agent Behavior Presets", path: isRu ? "Агент → Пресеты" : "Agent → Presets", tab: "persona", agentSub: "presets" },
       { k: "история черновик сообщен буфер навсегда бессрочно draft history last 20 permanent", label: isRu ? "Черновики и история последних 20 сообщений" : "Drafts & Last 20 Messages History", path: isRu ? "История" : "History", tab: "history" },
-      { k: "мастерская правил скилл skill rule mcp хук hook плагин workshop", label: isRu ? "Мастерская AGY (Rules / Skills / MCP)" : "AGY Workshop (Rules / Skills / MCP)", path: isRu ? "Мастерская" : "Workshop", tab: "workshop" },
-      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик масштаб scale zoom обновл бекап json system language update backup translator worklog", label: isRu ? "Язык, перевод мыслей и шагов, масштаб и бекап" : "Language, Thinking & Work Log Translator, Scale & Backup", path: isRu ? "Настройки → Система" : "Settings → System", tab: "settings", setSub: "system" },
-      { k: "окно studio макет сайдбар тема дизайн window layout sidebar rail topbar", label: isRu ? "Дизайн и макет окна Rudex Studio" : "Rudex Studio Window & Layout", path: isRu ? "Настройки → Окно Studio" : "Settings → Studio", tab: "settings", setSub: "studio" },
-      { k: "клавиш хоткей shortcut hotkey keybind дзен zen", label: isRu ? "Горячие клавиши и режим Дзен" : "Hotkeys & Zen Mode", path: isRu ? "Настройки → Клавиши" : "Settings → Hotkeys", tab: "settings", setSub: "hotkeys" },
-      { k: "голос диктовк микрофон аудио sherpa t-one кэш файл анимац плавност ускорен оптимиз voice dictation mic audio cache file animation performance", label: isRu ? "Оптимизация: Голос Pro, Файлы, Кэш и Анимации" : "Optimization: Voice Pro, Files, Cache & Animations", path: isRu ? "Настройки → Оптимизация" : "Settings → Optimization", tab: "settings", setSub: "optimization" },
-    ].filter((it) => it.k.includes(searchQ) || it.label.toLowerCase().includes(searchQ) || (it.path && it.path.toLowerCase().includes(searchQ)));
+      { k: "мастерская правил rule rules", label: isRu ? "Мастерская: Правила (Rules)" : "Workshop: Rules", path: isRu ? "Мастерская → Правила" : "Workshop → Rules", tab: "workshop", wsSub: "rules" },
+      { k: "мастерская скилл skill skills", label: isRu ? "Мастерская: Скиллы (Skills)" : "Workshop: Skills", path: isRu ? "Мастерская → Скиллы" : "Workshop → Skills", tab: "workshop", wsSub: "skills" },
+      { k: "мастерская mcp сервер server", label: isRu ? "Мастерская: MCP-серверы" : "Workshop: MCP Servers", path: isRu ? "Мастерская → MCP" : "Workshop → MCP", tab: "workshop", wsSub: "mcp" },
+      { k: "мастерская хук hook плагин plugin", label: isRu ? "Мастерская: Плагины и Хуки" : "Workshop: Plugins & Hooks", path: isRu ? "Мастерская → Плагины и Хуки" : "Workshop → Plugins & Hooks", tab: "workshop", wsSub: "hooks" },
+      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик масштаб scale zoom обновл бекап json сброс настроек system language update backup translator worklog reset", label: isRu ? "Язык, перевод мыслей и шагов, масштаб, сброс и бекап" : "Language, Translators, Scale, Reset & Backup", path: isRu ? "Настройки → Система" : "Settings → System", tab: "settings", setSub: "system" },
+      { k: "пресет сохранен профиль настроек переключ один клик шаблон preset profile settings save switch", label: isRu ? "Пресеты настроек Rudex (в 1 клик)" : "Saved Rudex Settings Presets (1-Click)", path: isRu ? "Настройки → Пресеты" : "Settings → Presets", tab: "settings", setSub: "presets" },
+      { k: "окно rudex studio макет сайдбар тема дизайн масштаб шестеренк виджет window layout sidebar rail topbar scale gear", label: isRu ? "Дизайн, макет, масштаб окна Rudex и кнопка ⚙" : "Rudex Window Design, Scale & ⚙ Button", path: isRu ? "Настройки → Окно Rudex" : "Settings → Rudex Window", tab: "settings", setSub: "studio" },
+      { k: "клавиш хоткей shortcut hotkey keybind дзен zen скриншот карандаш annotator", label: isRu ? "Горячие клавиши, Дзен и скриншот с карандашом" : "Hotkeys, Zen Mode & Screenshot Annotator", path: isRu ? "Настройки → Клавиши" : "Settings → Hotkeys", tab: "settings", setSub: "hotkeys" },
+      { k: "голос диктовк микрофон аудио gemini дословн редактур задержк поиск веб актуальн год анимац плавност voice dictation mic audio verbatim latency search freshness year animation motion", label: isRu ? "Голосовой ввод Gemini, веб-поиск и анимации" : "Gemini Voice, Web Search & Animations", path: isRu ? "Настройки → Голос, поиск и плавность" : "Settings → Voice, Search & Motion", tab: "settings", setSub: "optimization" },
+    ].filter((it) => {
+      const hay = `${it.k} ${it.label} ${it.path || ""}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    });
   }
 
   function buildSearchHitsHtml(queryStr, isRu) {
@@ -7858,7 +8011,7 @@ function createStudioPanel(options) {
       return `<div class="rx-search-empty">${escHtml(isRu ? "Ничего не найдено" : "No matches")}</div>`;
     }
     return `<div class="rx-search-hits">${hits.slice(0, 6).map((q) =>
-      `<button type="button" class="btn btn-sm rx-search-hit-btn" data-action="jump-search-hit" data-tab="${escAttr(q.tab)}" data-app-sub="${escAttr(q.appSub || "")}" data-set-sub="${escAttr(q.setSub || "")}" data-widget-sub="${escAttr(q.widgetSub || "")}" data-agent-sub="${escAttr(q.agentSub || "")}"><span class="rx-search-hit-label">${escHtml(q.label)}</span>${q.path ? `<span class="rx-search-hit-path">${escHtml(q.path)}</span>` : ""}</button>`
+      `<button type="button" class="btn btn-sm rx-search-hit-btn" data-action="jump-search-hit" data-tab="${escAttr(q.tab)}" data-app-sub="${escAttr(q.appSub || "")}" data-set-sub="${escAttr(q.setSub || "")}" data-widget-sub="${escAttr(q.widgetSub || "")}" data-agent-sub="${escAttr(q.agentSub || "")}" data-ws-sub="${escAttr(q.wsSub || "")}"><span class="rx-search-hit-label">${escHtml(q.label)}</span>${q.path ? `<span class="rx-search-hit-path">${escHtml(q.path)}</span>` : ""}</button>`
     ).join("")}</div>`;
   }
 
@@ -7902,6 +8055,14 @@ function createStudioPanel(options) {
             dot: Boolean(state.chatPersona.enabled || (state.chatAgentProfile && state.chatAgentProfile.enabled)),
           },
           {
+            id: "pc-control",
+            label: isRu ? "Управление ПК" : "PC Control",
+            ic: "monitor",
+            title: isRu ? "Продвинутое управление ПК (Rudex PC)" : "Advanced PC Control (Rudex PC)",
+            sub: isRu ? "Фоновый запуск программ и игр, окна, браузер и графика без перехвата мыши (Windows, macOS, Linux)" : "Background apps, games, windows, browser & drawing without hijacking your mouse (Windows, macOS, Linux)",
+            dot: Boolean(state.settings.pcControl && state.settings.pcControl.enabled === true),
+          },
+          {
             id: "history",
             label: isRu ? "История" : "History",
             ic: "clock",
@@ -7926,7 +8087,7 @@ function createStudioPanel(options) {
             label: isRu ? "Настройки" : "Settings",
             ic: "gear",
             title: isRu ? "Настройки и система" : "Settings & System",
-            sub: isRu ? "Язык, перевод мыслей, голос Pro, кэш, дизайн окна Studio и клавиши" : "Language, thinking translation, Voice Pro, cache, Studio window & hotkeys",
+            sub: isRu ? "Язык, пресеты настроек, голос Gemini, окно Rudex и горячие клавиши" : "Language, saved presets, Gemini Voice, Rudex window & hotkeys",
             dot: Boolean(state.update && state.update.available),
           },
         ],
@@ -7948,7 +8109,7 @@ function createStudioPanel(options) {
         { id: "theme", label: tr.appSubTheme },
         { id: "uistyle", label: isRu ? "Стиль UI" : "UI Style" },
         { id: "wallpaper", label: tr.appSubWallpaper },
-        { id: "surface", label: isRu ? "Стекло" : "Glass" },
+        { id: "surface", label: isRu ? "Рамки и фон" : "Surfaces" },
         { id: "text", label: isRu ? "Шрифты" : "Fonts" },
         { id: "corners", label: tr.appSubCorners },
         { id: "greeting", label: tr.appSubGreeting },
@@ -7982,7 +8143,7 @@ function createStudioPanel(options) {
       const aTabs = [
         { id: "tools", label: isRu ? "Инструменты и правки" : "Tools & Live Edits" },
         { id: "persona", label: isRu ? "Характер чата" : "Chat Persona", dot: Boolean(state.chatPersona.enabled) },
-        { id: "presets", label: isRu ? "Пресеты" : "Presets" },
+        { id: "presets", label: isRu ? "Профили агента" : "Agent Profiles" },
       ];
       stickySubTabsHtml = `
         <div class="modal-sticky-subtabs">
@@ -8002,8 +8163,25 @@ function createStudioPanel(options) {
             newAgentPresetName: state.newAgentPresetName,
             agentSubTab: aSub,
             chatBadgeLabel: formatChatBadgeLabel(),
+            openDisclosures: state.openDisclosures,
+            pinnedSkillsDraft: state.workshop && state.workshop.draft && typeof state.workshop.draft.agentList_pinnedSkills === "string"
+              ? state.workshop.draft.agentList_pinnedSkills
+              : undefined,
           })
         : renderPersonaTab();
+    } else if (current.id === "pc-control") {
+      const navPlat = typeof navigator !== "undefined" ? String(navigator.platform || navigator.userAgent || "") : "";
+      const detectedPlat = /mac/i.test(navPlat) ? "darwin" : (/linux/i.test(navPlat) ? "linux" : "win32");
+      bodyHtml = typeof rv5RenderPcControlTabHtml === "function"
+        ? rv5RenderPcControlTabHtml({
+            pcControl: state.settings.pcControl,
+            pcStatus: state.pcStatus,
+            keybindings: state.settings.keybindings,
+            isRu,
+            platform: detectedPlat,
+            isWindows: detectedPlat === "win32",
+          })
+        : "";
     } else if (current.id === "history") {
       bodyHtml = renderHistoryTab();
     } else if (current.id === "workshop") {
@@ -8026,12 +8204,13 @@ function createStudioPanel(options) {
       `;
       bodyHtml = renderWorkshopTab();
     } else {
-      const sSub = ["system", "optimization", "studio", "hotkeys"].indexOf(state.settingsSubTab) >= 0 ? state.settingsSubTab : "system";
+      const sSub = ["system", "presets", "optimization", "studio", "hotkeys"].indexOf(state.settingsSubTab) >= 0 ? state.settingsSubTab : "system";
       const sTabs = [
         { id: "system", label: isRu ? "Система и язык" : "System & Language" },
-        { id: "optimization", label: isRu ? "Оптимизация и Голос" : "Performance & Voice" },
-        { id: "studio", label: isRu ? "Окно Studio" : "Studio Window" },
-        { id: "hotkeys", label: isRu ? "Горячие клавиши" : "Hotkeys" },
+        { id: "presets", label: isRu ? "Пресеты" : "Presets", dot: Array.isArray(state.settings.settingsPresets) && state.settings.settingsPresets.length > 0 },
+        { id: "optimization", label: isRu ? "Голос и плавность" : "Voice & Motion" },
+        { id: "studio", label: isRu ? "Окно Rudex" : "Rudex Window" },
+        { id: "hotkeys", label: isRu ? "Клавиши" : "Hotkeys" },
       ];
       stickySubTabsHtml = `
         <div class="modal-sticky-subtabs">
@@ -8060,7 +8239,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "5.5.6")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "5.9.0")}</span>
               </div>
               <div class="rx-search-wrap">
                 <div class="rx-search-box">
@@ -8083,15 +8262,39 @@ function createStudioPanel(options) {
                 `).join("")}
               </nav>
               <div class="sidebar-foot">
+                ${(() => {
+                  const spList = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
+                  if (spList.length === 0) return "";
+                  const actSp = state.settings.activeSettingsPresetId || "";
+                  return `
+                    <div class="sidebar-presets-bar">
+                      <div class="sidebar-presets-pills">
+                        ${spList.slice(0, 4).map((pr) => {
+                          const pv = pr.preview || {};
+                          return `<button type="button" class="sidebar-preset-chip${pr.id === actSp ? " is-active" : ""}" data-action="apply-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? `Пресет «${pr.name}» (1 клик)` : `Preset "${pr.name}" (1 click)`)}"><span class="rx-sp-pill-dot" style="background:${escAttr(pv.accent || "#3b82f6")}"></span><span class="rx-sp-pill-txt">${escHtml(pr.name)}</span></button>`;
+                        }).join("")}
+                      </div>
+                    </div>
+                  `;
+                })()}
                 <div class="sidebar-foot-row">
                   <div class="sidebar-quick-actions">
                     <button type="button" class="lang-pill-btn" data-action="toggle-locale" title="${escAttr(tr.tooltipLang)}">${state.locale === "en" ? "EN" : "RU"}</button>
                     <button type="button" class="icon-btn" data-action="open-export-limits" title="${escAttr(isRu ? "Скачать контекст чата (ZIP)" : "Download Chat Context (ZIP)")}">${iconSvg("download", 13)}</button>
-                    <button type="button" class="icon-btn" data-action="cycle-studio-theme" title="${escAttr(tr.studioThemeCycleTip)}">${iconSvg("palette", 13)}</button>
-                    <button type="button" class="icon-btn" data-action="open-studio-design" title="${escAttr(tr.setSubStudio)}">${iconSvg("layout", 13)}</button>
                   </div>
                   <span class="kbd" title="${escAttr(tr.hkToggleModal)}">${escHtml(toggleStudioKb)}</span>
                 </div>
+                ${state.confirmResetAll ? `
+                  <div class="sidebar-reset-confirm">
+                    <button type="button" class="btn btn-sm btn-danger" style="flex:1;justify-content:center" data-action="confirm-reset-all-settings">${escHtml(isRu ? "Точно сбросить" : "Confirm")}</button>
+                    <button type="button" class="btn btn-sm" data-action="cancel-reset-all-settings">${escHtml(isRu ? "Отмена" : "Cancel")}</button>
+                  </div>
+                ` : `
+                  <button type="button" class="sidebar-reset-btn" data-action="reset-all-settings" title="${escAttr(isRu ? "Сбросить все настройки Rudex к значениям по умолчанию" : "Reset all Rudex settings to defaults")}">
+                    ${iconSvg("reset", 12)}
+                    <span class="sidebar-reset-label">${escHtml(isRu ? "Сбросить все настройки" : "Reset all settings")}</span>
+                  </button>
+                `}
               </div>
             </aside>
           `}
@@ -8130,7 +8333,17 @@ function createStudioPanel(options) {
                 <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1">
                   <button type="button" class="icon-btn" data-action="undo-appearance" data-role="appUndoBtn" ${canUndo ? "" : "disabled"} title="${escAttr(isRu ? "Отменить изменение" : "Undo")}">${iconSvg("undo", 13)}</button>
                   <button type="button" class="icon-btn" data-action="redo-appearance" data-role="appRedoBtn" ${canRedo ? "" : "disabled"} title="${escAttr(isRu ? "Повторить изменение" : "Redo")}">${iconSvg("redo", 13)}</button>
-                  <button type="button" class="btn btn-sm btn-ghost" data-action="reset-appearance">${escHtml(tr.appResetBtn)}</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-action="reset-appearance" title="${escAttr(isRu ? "Сбросить настройки только этой вкладки" : "Reset only this tab's settings")}">${escHtml(
+                    state.appearanceSubTab === "corners" ? (isRu ? "Сбросить углы" : "Reset corners")
+                    : state.appearanceSubTab === "theme" ? (isRu ? "Сбросить тему" : "Reset theme")
+                    : state.appearanceSubTab === "uistyle" ? (isRu ? "Сбросить стиль UI" : "Reset UI style")
+                    : state.appearanceSubTab === "wallpaper" ? (isRu ? "Сбросить обои" : "Reset wallpaper")
+                    : state.appearanceSubTab === "surface" ? (isRu ? "Сбросить рамки и фон" : "Reset surfaces")
+                    : state.appearanceSubTab === "text" ? (isRu ? "Сбросить шрифты" : "Reset fonts")
+                    : state.appearanceSubTab === "greeting" ? (isRu ? "Сбросить приветствие" : "Reset greeting")
+                    : state.appearanceSubTab === "elements" ? (isRu ? "Сбросить элементы" : "Reset elements")
+                    : tr.appResetBtn
+                  )}</button>
                   <span class="${state.toastMsg ? "studio-toast-pill" : (state.appearanceDirty ? "studio-dirty-pill" : "studio-toast-pill")}${state.toastError ? " is-err" : ""}" data-role="toast">${escHtml(state.toastMsg || (state.appearanceDirty ? tr.appDirtyBadge : ""))}</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
@@ -8156,6 +8369,8 @@ function createStudioPanel(options) {
     let headerRightClear = 188;
     let composerLeft = 0;
     let composerRight = 0;
+    let composerTop = 0;
+    let composerBottom = 0;
     try {
       if (doc && typeof doc.querySelectorAll === "function") {
         // 1. Measure real visible left sidebar so left-side widgets NEVER overlap chats or Settings
@@ -8169,13 +8384,19 @@ function createStudioPanel(options) {
             if (r.right > sidebarRight) sidebarRight = Math.round(r.right);
           }
         }
-        // 1b. Measure chat composer so bottom-left / bottom-right widgets NEVER overlap the input box
-        const compEl = typeof doc.querySelector === "function" ? doc.querySelector('[data-rudex-theme-composer="1"]') : null;
+        // 1b. Measure chat composer so bottom-left / bottom-right widgets NEVER overlap the input box (works on both themed & stock native UI)
+        let compEl = typeof doc.querySelector === "function" ? doc.querySelector('[data-rudex-theme-composer="1"]') : null;
+        if (!compEl && typeof rv5FindNativeComposer === "function") {
+          const foundComp = rv5FindNativeComposer(doc);
+          if (foundComp && foundComp.container) compEl = foundComp.container;
+        }
         if (compEl && typeof compEl.getBoundingClientRect === "function") {
           const cr = compEl.getBoundingClientRect();
           if (cr && cr.width > 180 && cr.height > 24 && cr.bottom > vh * 0.55) {
             composerLeft = Math.round(cr.left);
             composerRight = Math.round(cr.right);
+            composerTop = Math.round(cr.top);
+            composerBottom = Math.round(cr.bottom);
           }
         }
         // 2. Measure real top chat header bar (below Electron titlebar if present)
@@ -8208,8 +8429,8 @@ function createStudioPanel(options) {
           const txt = String(b.textContent || "").trim().toLowerCase();
           const role = typeof b.getAttribute === "function" ? (b.getAttribute("role") || "") : "";
           const isIdeBtn = txt.includes("открыть ide") || txt.includes("open ide");
-          const isTopRightCtrl = r.right > vw - 260 && r.top >= 20 && r.bottom <= 104;
-          const isTopTab = (role === "tab" || role === "tablist") && r.top >= 20 && r.bottom <= 104 && r.right > vw * 0.35;
+          const isTopRightCtrl = r.right > vw - 260 && r.top >= 4 && r.bottom <= 104;
+          const isTopTab = (role === "tab" || role === "tablist") && r.top >= 4 && r.bottom <= 104 && r.right > vw * 0.35;
           if (isIdeBtn || isTopRightCtrl || isTopTab) {
             if (r.bottom + 6 > topBarMaxBottom) topBarMaxBottom = Math.round(r.bottom) + 6;
           }
@@ -8231,7 +8452,7 @@ function createStudioPanel(options) {
             headerBottom = ideBottom + 5;
           }
           const calcClear = Math.round(vw - ideLeft + 18);
-          if (calcClear > 40 && calcClear < vw * 0.45) headerRightClear = calcClear;
+          if (calcClear > 40 && calcClear < vw * 0.72) headerRightClear = calcClear;
         }
       }
     } catch (_e) {}
@@ -8254,7 +8475,7 @@ function createStudioPanel(options) {
       headerTop = 30;
       headerBottom = 68;
     }
-    return { vw, vh, sidebarRight, headerTop, headerBottom, headerRightClear, composerLeft, composerRight, drawerRightReserve };
+    return { vw, vh, sidebarRight, headerTop, headerBottom, headerRightClear, composerLeft, composerRight, composerTop, composerBottom, drawerRightReserve };
   }
 
   function rectsOverlapWithPad(a, b, pad) {
@@ -8270,38 +8491,39 @@ function createStudioPanel(options) {
     const isSelfOrBg = (el) => {
       if (!el || el.nodeType !== 1) return true;
       const id = el.id || "";
-      if (id === "rudex-studio-host" || id === "rudex-bg" || id === "rudex-studio-theme") return true;
+      if (id === "rudex-studio-host" || id === "rudex-bg" || id === "rudex-studio-theme" || id === "rudex-voice-badge") return true;
       if (hostEl && (el === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(el)))) return true;
       return false;
     };
     const containsChatOrComposer = (el) => {
       if (!el || el.nodeType !== 1) return true;
       const tag = String(el.tagName || "").toUpperCase();
-      if (tag === "MAIN" || tag === "BODY" || tag === "HTML" || tag === "HEADER" || tag === "ASIDE" || el.id === "root") return true;
+      if (tag === "MAIN" || tag === "BODY" || tag === "HTML" || tag === "HEADER" || tag === "ASIDE" || el.id === "root" || el.id === "app") return true;
       if (typeof el.closest === "function") {
         try {
-          if (el.closest('main, [data-testid="conversation-view"], [data-testid="chat-container"], [data-testid="agent-response"], [data-testid="user-message-content"], [data-rudex-theme-composer="1"]')) {
+          if (el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-rudex-theme-composer="1"]')) {
             return true;
           }
         } catch (_e) {}
       }
       if (typeof el.querySelector === "function") {
         try {
-          if (el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], textarea, [contenteditable="true"], [data-rudex-theme-composer="1"]')) {
+          if (el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-rudex-theme-composer="1"]')) {
             return true;
           }
         } catch (_e) {}
       }
       return false;
     };
-    const pushBoundedPopover = (el) => {
+    const pushBoundedPopover = (el, maxW, maxH) => {
       if (!el || seen.has(el) || isSelfOrBg(el) || containsChatOrComposer(el)) return;
       seen.add(el);
       if (isHiddenAncestor(el, doc.body)) return;
       if (typeof el.getBoundingClientRect !== "function") return;
       const r = el.getBoundingClientRect();
-      // Strictly bounded to real floating popovers / menus (never full chat panes or sidebars!)
-      if (!r || r.width < 100 || r.width > 440 || r.height < 60 || r.height > 560) return;
+      const limW = typeof maxW === "number" ? maxW : 540;
+      const limH = typeof maxH === "number" ? maxH : 740;
+      if (!r || r.width < 100 || r.width > limW || r.height < 60 || r.height > limH) return;
       if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return;
       if (typeof win.getComputedStyle === "function") {
         const cs = win.getComputedStyle(el);
@@ -8322,11 +8544,11 @@ function createStudioPanel(options) {
     };
 
     try {
-      // 1. Explicit Radix / ARIA floating popovers & dropdown menus portaled outside chat <main>
+      // 1. Explicit Radix / ARIA floating popovers, dropdown menus, and native Overview panel class
       if (typeof doc.querySelectorAll === "function") {
-        const sel = '[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"], [data-slot*="popover"], [data-slot*="dropdown"]';
+        const sel = '[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"], [data-slot*="popover"], [data-slot*="dropdown"], .animate-overview-panel, [data-testid*="overview"]';
         const nodes = doc.querySelectorAll(sel);
-        for (let i = 0; nodes && i < nodes.length && i < 24; i += 1) {
+        for (let i = 0; nodes && i < nodes.length && i < 32; i += 1) {
           const n = nodes[i];
           if (!n) continue;
           let target = n;
@@ -8337,56 +8559,139 @@ function createStudioPanel(options) {
               if (cr && cr.width >= 100 && cr.height >= 60) target = ch;
             }
           }
-          pushBoundedPopover(target);
+          // Skip full-window/wide container matches for overview unless bounded
+          pushBoundedPopover(target, 540, 760);
+        }
+
+        // 1b. Right-docked native Side Panel (Artifacts / Files / Review Changes / Terminal / Browser / Swarm)
+        const sidePanels = doc.querySelectorAll('[data-testid*="side-panel"], [data-testid*="right-panel"], [data-testid*="artifact-panel"], [data-testid*="browser-panel"], iframe, webview');
+        for (let i = 0; sidePanels && i < sidePanels.length && i < 16; i += 1) {
+          const sp = sidePanels[i];
+          if (!sp || isSelfOrBg(sp) || containsChatOrComposer(sp)) continue;
+          if (typeof sp.getBoundingClientRect !== "function") continue;
+          const r = sp.getBoundingClientRect();
+          if (r && r.width >= 200 && r.width <= Math.round(vw * 0.72) && r.height >= Math.round(vh * 0.4) && r.left >= Math.max(240, Math.round(vw * 0.25)) && r.right >= vw - 36) {
+            pushBoundedPopover(sp, Math.round(vw * 0.74), vh);
+          }
         }
       }
-      // 2. Targeted detector for Antigravity's top-right Overview ("Обзор / Файлы / Терминал / Плагины / Субагенты") card
-      // ONLY matches bounded top-right card containing >= 2 Overview section labels (0% false positive on existing chats!)
+
+      // 2. Targeted detector for Antigravity's top-right Overview ("Обзор / Проверка изменений / Файлы / Терминал / Плагины / Фоновые задачи")
+      // Uses Unicode-safe boundaries (JS \b fails on Cyrillic!) and works even when Overview is rendered inside <main>!
+      const ovKeywordRes = [
+        /(?:^|[^\p{L}\p{N}_])(?:обзор|overview)(?=$|[^\p{L}\p{N}_])/iu,
+        /(?:^|[^\p{L}\p{N}_])(?:проверка\s+изменений|просмотр\s+изменений|review\s+changes)(?=$|[^\p{L}\p{N}_])/iu,
+        /(?:^|[^\p{L}\p{N}_])(?:файлы|files)(?=$|[^\p{L}\p{N}_])/iu,
+        /(?:^|[^\p{L}\p{N}_])(?:терминал|terminal)(?=$|[^\p{L}\p{N}_])/iu,
+        /(?:^|[^\p{L}\p{N}_])(?:плагины|plugins)(?=$|[^\p{L}\p{N}_])/iu,
+        /(?:^|[^\p{L}\p{N}_])(?:субагенты|subagents)(?=$|[^\p{L}\p{N}_])/iu,
+        /(?:^|[^\p{L}\p{N}_])(?:фоновые\s+задачи|background\s+tasks)(?=$|[^\p{L}\p{N}_])/iu,
+        /(?:^|[^\p{L}\p{N}_])(?:артефакты|artifacts)(?=$|[^\p{L}\p{N}_])/iu,
+      ];
+      const matchesOverviewCard = (el) => {
+        if (!el || isSelfOrBg(el) || containsChatOrComposer(el)) return false;
+        if (typeof el.getBoundingClientRect !== "function") return false;
+        const cr = el.getBoundingClientRect();
+        if (!cr || cr.width < 150 || cr.width > 540 || cr.height < 70 || cr.height > 740 || cr.top < 24 || cr.top > 180 || cr.right < vw - 80) return false;
+        const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
+        if (txt.length < 12 || txt.length > 900) return false;
+        let kwHits = 0;
+        for (let ki = 0; ki < ovKeywordRes.length; ki += 1) {
+          if (ovKeywordRes[ki].test(txt)) kwHits += 1;
+        }
+        return kwHits >= 2;
+      };
+
+      let foundOverview = false;
       if (typeof doc.elementsFromPoint === "function") {
         const probes = [
-          [Math.max(40, vw - 80), 108],
+          [Math.max(40, vw - 70), 96],
           [Math.max(40, vw - 160), 148],
-          [Math.max(40, vw - 80), 196],
-        ];
-        const ovKeywordRes = [
-          /(?:^|\b)(?:обзор|overview)(?:\b|$)/i,
-          /(?:^|\b)(?:файлы|files)(?:\b|$)/i,
-          /(?:^|\b)(?:терминал|terminal)(?:\b|$)/i,
-          /(?:^|\b)(?:плагины|plugins)(?:\b|$)/i,
-          /(?:^|\b)(?:субагенты|subagents)(?:\b|$)/i,
-          /(?:^|\b)(?:фоновые\s+задачи|background\s+tasks)(?:\b|$)/i,
+          [Math.max(40, vw - 250), 160],
+          [Math.max(40, vw - 80), 216],
         ];
         const checkedAnc = new Set();
         for (let pi = 0; pi < probes.length; pi += 1) {
           let hits = null;
           try { hits = doc.elementsFromPoint(probes[pi][0], probes[pi][1]); } catch (_e) { hits = null; }
           if (!Array.isArray(hits)) continue;
-          for (let hi = 0; hi < hits.length && hi < 10; hi += 1) {
+          for (let hi = 0; hi < hits.length && hi < 18; hi += 1) {
             let cur = hits[hi];
             let up = 0;
-            while (cur && cur.nodeType === 1 && up < 6) {
+            while (cur && cur.nodeType === 1 && up < 8) {
               if (checkedAnc.has(cur) || isSelfOrBg(cur) || cur === doc.body || cur === doc.documentElement) break;
               checkedAnc.add(cur);
-              if (typeof cur.getBoundingClientRect === "function") {
-                const cr = cur.getBoundingClientRect();
-                if (cr && cr.width >= 150 && cr.width <= 420 && cr.height >= 80 && cr.height <= 500 && cr.top >= 40 && cr.top <= 130 && cr.right >= vw - 56) {
-                  const txt = String(cur.textContent || "").replace(/\s+/g, " ").trim();
-                  if (txt.length >= 12 && txt.length <= 500) {
-                    let kwHits = 0;
-                    for (let ki = 0; ki < ovKeywordRes.length; ki += 1) {
-                      if (ovKeywordRes[ki].test(txt)) kwHits += 1;
-                    }
-                    if (kwHits >= 2) {
-                      pushBoundedPopover(cur);
-                      break;
-                    }
-                  }
-                }
+              if (matchesOverviewCard(cur)) {
+                pushBoundedPopover(cur, 540, 740);
+                foundOverview = true;
+                break;
               }
               cur = cur.parentElement;
               up += 1;
             }
           }
+        }
+      }
+
+      // 2b. Fallback DOM scan for top-right positioned Overview cards (runs whenever Overview wasn't matched yet)
+      if (!foundOverview && typeof doc.querySelectorAll === "function") {
+        const candidates = doc.querySelectorAll('div[class*="rounded-"], div[class*="shadow-"], section[class*="rounded-"]');
+        for (let i = 0; candidates && i < candidates.length && i < 240; i += 1) {
+          const el = candidates[i];
+          if (!el || seen.has(el)) continue;
+          if (matchesOverviewCard(el)) {
+            pushBoundedPopover(el, 540, 740);
+            foundOverview = true;
+            break;
+          }
+        }
+      }
+
+      // 3. Detect open full-height native right side panel (Review Changes / Files / Terminal / Artifacts / Browser)
+      // Safe condition: sits strictly to the right of the active composer, anchored to the right viewport edge, and contains zero chat/composer nodes
+      if (typeof doc.elementsFromPoint === "function") {
+        let compRightBound = 0;
+        const cEl = typeof doc.querySelector === "function"
+          ? (doc.querySelector('[data-rudex-theme-composer="1"]') || (typeof rv5FindNativeComposer === "function" && (rv5FindNativeComposer(doc) || {}).container))
+          : null;
+        if (cEl && typeof cEl.getBoundingClientRect === "function") {
+          const cr = cEl.getBoundingClientRect();
+          if (cr && cr.width > 180 && cr.right < vw - 200) compRightBound = Math.round(cr.right);
+        }
+        if (compRightBound >= 240) {
+          const sideProbes = [
+            [Math.max(40, vw - 70), Math.round(vh * 0.35)],
+            [Math.max(40, vw - 70), Math.round(vh * 0.65)],
+          ];
+          let bestSide = null;
+          for (let spIdx = 0; spIdx < sideProbes.length && !bestSide; spIdx += 1) {
+            let sideHits = null;
+            try { sideHits = doc.elementsFromPoint(sideProbes[spIdx][0], sideProbes[spIdx][1]); } catch (_e) { sideHits = null; }
+            if (!Array.isArray(sideHits)) continue;
+            for (let si = 0; si < sideHits.length && si < 18; si += 1) {
+              let cur = sideHits[si];
+              let up = 0;
+              while (cur && cur.nodeType === 1 && up < 14) {
+                if (isSelfOrBg(cur) || cur === doc.body || cur === doc.documentElement) break;
+                if (!containsChatOrComposer(cur) && typeof cur.getBoundingClientRect === "function") {
+                  const sr = cur.getBoundingClientRect();
+                  if (sr && sr.left >= compRightBound - 18 && sr.right >= vw - 24 && sr.width >= 200 && sr.width <= Math.round(vw * 0.74) && sr.height >= Math.round(vh * 0.4)) {
+                    // Require a real panel border or opaque background so empty chat canvas margin never matches
+                    const cs = typeof win.getComputedStyle === "function" ? win.getComputedStyle(cur) : null;
+                    const bg = cs ? String(cs.backgroundColor || "") : "";
+                    const blw = cs ? parseFloat(cs.borderLeftWidth || "0") : 0;
+                    const hasOpaqueBg = bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)";
+                    if (blw >= 0.5 || hasOpaqueBg) {
+                      bestSide = cur;
+                    }
+                  }
+                }
+                cur = cur.parentElement;
+                up += 1;
+              }
+            }
+          }
+          if (bestSide) pushBoundedPopover(bestSide, Math.round(vw * 0.76), vh);
         }
       }
     } catch (_e) {}
@@ -8398,10 +8703,16 @@ function createStudioPanel(options) {
     if (mountEl.classList && typeof mountEl.classList.remove === "function") {
       mountEl.classList.remove("is-overlay-hidden");
     }
-    const overlays = opts.overlays;
+    if (mountEl.style) mountEl.style.transform = "";
+    const overlays = Array.isArray(opts.overlays) ? opts.overlays : [];
+    const avoidExtra = Array.isArray(opts.avoidExtra) ? opts.avoidExtra.filter(Boolean) : [];
     const hm = opts.hm;
     const mode = opts.mode || "top-right";
-    if (!Array.isArray(overlays) || overlays.length === 0) return;
+    const compBox = hm.composerRight > hm.composerLeft && hm.composerBottom > hm.composerTop
+      ? { left: hm.composerLeft, top: hm.composerTop, right: hm.composerRight, bottom: hm.composerBottom }
+      : null;
+    const isBottomSlot = mode === "bottom-right" || mode === "bottom-left";
+    if (overlays.length === 0 && avoidExtra.length === 0 && !(isBottomSlot && compBox)) return;
 
     const w = Math.max(80, Math.round(opts.width || 220));
     const h = Math.max(28, Math.round(opts.height || 64));
@@ -8419,48 +8730,153 @@ function createStudioPanel(options) {
     }
     const baseRect = { left, top, right: left + w, bottom: top + h };
     const hits = overlays.filter((ov) => rectsOverlapWithPad(baseRect, ov, 8));
-    if (hits.length === 0) return;
+    const hitsSibling = avoidExtra.some((ex) => rectsOverlapWithPad(baseRect, ex, 6));
+    const hitsComposerDirectly = Boolean(isBottomSlot && compBox && rectsOverlapWithPad(baseRect, compBox, 4));
+    if (hits.length === 0 && !hitsComposerDirectly && !hitsSibling) return;
 
     const safeLeft = Math.max(12, hm.sidebarRight > 0 ? hm.sidebarRight + 12 : 12);
-    const minOvLeft = Math.min(...hits.map((ov) => ov.left));
-    const maxOvBottom = Math.max(...hits.map((ov) => ov.bottom));
-    const maxOvRight = Math.max(...hits.map((ov) => ov.right));
+    const minOvLeft = hits.length > 0 ? Math.min(...hits.map((ov) => ov.left)) : hm.vw;
+    const maxOvBottom = hits.length > 0 ? Math.max(...hits.map((ov) => ov.bottom)) : 0;
+    const maxOvRight = hits.length > 0 ? Math.max(...hits.map((ov) => ov.right)) : 0;
+    const overlapsAnyForbidden = (rect, pad) => {
+      if (overlays.some((ov) => rectsOverlapWithPad(rect, ov, pad))) return true;
+      if (avoidExtra.some((ex) => rectsOverlapWithPad(rect, ex, 6))) return true;
+      if (compBox && rectsOverlapWithPad(rect, compBox, 4)) return true;
+      return false;
+    };
 
-    // Strategy 1: Shift cleanly to the LEFT of right-anchored native popovers (e.g. "Обзор / Файлы / Терминал / Плагины")
-    const candLeft = Math.round(minOvLeft - w - 12);
-    if (candLeft >= safeLeft) {
-      const shiftedRect = { left: candLeft, top, right: candLeft + w, bottom: top + h };
-      if (!overlays.some((ov) => rectsOverlapWithPad(shiftedRect, ov, 6))) {
-        if (mode === "top-right" || mode === "bottom-right" || mode === "inline-header" || mode === "middle-right") {
-          mountEl.style.left = "";
-          mountEl.style.right = `${Math.max(12, Math.round(hm.vw - minOvLeft + 12))}px`;
-        } else {
-          mountEl.style.right = "";
-          mountEl.style.left = `${candLeft}px`;
+    // Collect visible chat dock rect (Tools · Auto / Context Meter) so Strategy 1b never parks over it
+    let dockAvoidRect = null;
+    if (chatDockMountEl && chatDockMountEl.style && chatDockMountEl.style.display !== "none" && typeof chatDockMountEl.getBoundingClientRect === "function") {
+      try {
+        const dr = chatDockMountEl.getBoundingClientRect();
+        if (dr && dr.width > 30 && dr.height > 12) {
+          dockAvoidRect = { left: Math.round(dr.left), top: Math.round(dr.top), right: Math.round(dr.right), bottom: Math.round(dr.bottom) };
         }
-        return;
+      } catch (_e) {}
+    }
+
+    // Strategy 1: Shift cleanly to the LEFT of right-anchored native popovers/side panels (ONLY if it doesn't land on top of composer or sibling widget!)
+    if (hits.length > 0) {
+      const candLeft = Math.round(minOvLeft - w - 12);
+      if (candLeft >= safeLeft) {
+        const shiftedRect = { left: candLeft, top, right: candLeft + w, bottom: top + h };
+        if (!overlapsAnyForbidden(shiftedRect, 6)) {
+          if (mode === "top-right" || mode === "bottom-right" || mode === "inline-header" || mode === "middle-right") {
+            mountEl.style.left = "";
+            mountEl.style.right = `${Math.max(12, Math.round(hm.vw - minOvLeft + 12))}px`;
+          } else {
+            mountEl.style.right = "";
+            mountEl.style.left = `${candLeft}px`;
+          }
+          return;
+        }
+      }
+    }
+
+    // Strategy 1b (Bottom widgets when open right side panel or narrow window squeezes chat column onto composer):
+    // Park cleanly ABOVE the top-right corner of the composer (and above chat dock / sibling widget if needed!),
+    // leaving 100% of composer buttons (Model, Turbo, Mic, Send) AND the open right side panel unobstructed!
+    if (isBottomSlot && compBox) {
+      const maxRightEdge = hits.length > 0 ? Math.min(minOvLeft - 12, compBox.right) : compBox.right;
+      const candAboveCompLeft = Math.max(safeLeft, Math.round(maxRightEdge - w));
+      let candAboveCompTop = Math.round(compBox.top - h - 6);
+      const minSafeTop = Math.max(12, hm.headerBottom + 10);
+      // Lift above visible Tools/Context dock or sibling widget if our first row touches them
+      for (let bump = 0; bump < 3; bump += 1) {
+        const testRect = { left: candAboveCompLeft, top: candAboveCompTop, right: candAboveCompLeft + w, bottom: candAboveCompTop + h };
+        let bumped = false;
+        if (dockAvoidRect && rectsOverlapWithPad(testRect, dockAvoidRect, 4)) {
+          candAboveCompTop = Math.round(dockAvoidRect.top - h - 6);
+          bumped = true;
+        }
+        for (let ei = 0; ei < avoidExtra.length; ei += 1) {
+          if (rectsOverlapWithPad(testRect, avoidExtra[ei], 6)) {
+            candAboveCompTop = Math.round(avoidExtra[ei].top - h - 8);
+            bumped = true;
+          }
+        }
+        if (!bumped) break;
+      }
+      if (candAboveCompTop >= minSafeTop) {
+        const aboveRect = { left: candAboveCompLeft, top: candAboveCompTop, right: candAboveCompLeft + w, bottom: candAboveCompTop + h };
+        if (candAboveCompLeft + w <= maxRightEdge + 2 && !overlays.some((ov) => rectsOverlapWithPad(aboveRect, ov, 6))) {
+          mountEl.style.bottom = "";
+          mountEl.style.top = `${candAboveCompTop}px`;
+          if (mode === "bottom-right") {
+            mountEl.style.left = "";
+            mountEl.style.right = `${Math.max(12, Math.round(hm.vw - (candAboveCompLeft + w)))}px`;
+          } else {
+            mountEl.style.right = "";
+            mountEl.style.left = `${candAboveCompLeft}px`;
+          }
+          return;
+        }
       }
     }
 
     // Strategy 2: If left-side popover, try shifting to the RIGHT of it
-    const candRightLeft = Math.round(maxOvRight + 12);
-    if (candRightLeft + w <= hm.vw - 12) {
-      const shiftedRect = { left: candRightLeft, top, right: candRightLeft + w, bottom: top + h };
-      if (!overlays.some((ov) => rectsOverlapWithPad(shiftedRect, ov, 6))) {
-        mountEl.style.right = "";
-        mountEl.style.left = `${candRightLeft}px`;
-        return;
+    if (hits.length > 0) {
+      const candRightLeft = Math.round(maxOvRight + 12);
+      if (candRightLeft + w <= hm.vw - 12) {
+        const shiftedRect = { left: candRightLeft, top, right: candRightLeft + w, bottom: top + h };
+        if (!overlapsAnyForbidden(shiftedRect, 6)) {
+          mountEl.style.right = "";
+          mountEl.style.left = `${candRightLeft}px`;
+          return;
+        }
+      }
+
+      // Strategy 3: Shift cleanly BELOW the popover if room remains
+      const candTop = Math.round(maxOvBottom + 10);
+      if (candTop + h <= hm.vh - 14) {
+        const shiftedRect = { left, top: candTop, right: left + w, bottom: candTop + h };
+        if (!overlapsAnyForbidden(shiftedRect, 6)) {
+          mountEl.style.bottom = "";
+          mountEl.style.top = `${candTop}px`;
+          if (mode === "middle-right") mountEl.style.transform = "none";
+          return;
+        }
+      }
+
+      // Strategy 4: Shift cleanly ABOVE bottom-anchored popovers (e.g. model/mode menu over composer)
+      const minOvTop = Math.min(...hits.map((ov) => ov.top));
+      const candAboveTop = Math.round(minOvTop - h - 10);
+      if (candAboveTop >= Math.max(12, hm.headerBottom + 8)) {
+        const shiftedRect = { left, top: candAboveTop, right: left + w, bottom: candAboveTop + h };
+        if (!overlapsAnyForbidden(shiftedRect, 6)) {
+          mountEl.style.bottom = "";
+          mountEl.style.top = `${candAboveTop}px`;
+          if (mode === "middle-right") mountEl.style.transform = "none";
+          return;
+        }
       }
     }
 
-    // Strategy 3: Shift cleanly BELOW the popover if room remains (never hide user widgets!)
-    const candTop = Math.round(maxOvBottom + 10);
-    if (candTop + h <= hm.vh - 14) {
-      const shiftedRect = { left, top: candTop, right: left + w, bottom: candTop + h };
-      if (!overlays.some((ov) => rectsOverlapWithPad(shiftedRect, ov, 6))) {
-        mountEl.style.bottom = "";
-        mountEl.style.top = `${candTop}px`;
+    // Strategy 4b: Sibling widget collision (no native overlay) — stack cleanly below/above sibling
+    if (hitsSibling && hits.length === 0) {
+      const sib = avoidExtra.find((ex) => rectsOverlapWithPad(baseRect, ex, 6));
+      if (sib) {
+        const belowTop = Math.round(sib.bottom + 8);
+        if (belowTop + h <= hm.vh - 14 && !overlapsAnyForbidden({ left, top: belowTop, right: left + w, bottom: belowTop + h }, 6)) {
+          mountEl.style.bottom = "";
+          mountEl.style.top = `${belowTop}px`;
+          if (mode === "middle-right") mountEl.style.transform = "none";
+          return;
+        }
+        const aboveTop = Math.round(sib.top - h - 8);
+        if (aboveTop >= Math.max(12, hm.headerBottom + 8) && !overlapsAnyForbidden({ left, top: aboveTop, right: left + w, bottom: aboveTop + h }, 6)) {
+          mountEl.style.bottom = "";
+          mountEl.style.top = `${aboveTop}px`;
+          if (mode === "middle-right") mountEl.style.transform = "none";
+          return;
+        }
       }
+    }
+
+    // Strategy 5: Zero free room on a very narrow window — temporarily hide widget until popover closes so important info stays readable
+    if (mountEl.classList && typeof mountEl.classList.add === "function") {
+      mountEl.classList.add("is-overlay-hidden");
     }
   }
 
@@ -8468,7 +8884,7 @@ function createStudioPanel(options) {
     if (state.destroyed || !state.mounted || limitsDragState || limitsResizeState || dragState || widgetResizeState) return;
     const hm = measureHostUiMetrics();
     const overlays = collectNativeOverlayRects(hm.vw, hm.vh);
-    const sig = overlays.map((o) => `${o.left},${o.top},${o.right},${o.bottom}`).join(";");
+    const sig = overlays.map((o) => `${o.left},${o.top},${o.right},${o.bottom}`).join(";") + `|c:${hm.composerTop},${hm.composerBottom},${hm.composerRight}|m:${hasVisibleNativeModal() ? 1 : 0}`;
     if (sig === state.lastOverlayDodgeSig) return;
     state.lastOverlayDodgeSig = sig;
     applyWidgetPosition(hm, overlays);
@@ -8496,7 +8912,7 @@ function createStudioPanel(options) {
     const s = state.settings;
     const sui = spNormalizeStudioUi(s.studioUi);
     const dock = normalizeDockPosition(s.dockPosition);
-    const shouldHide = dock === "hidden" || Boolean(state.settings.zenMode) || Boolean(state.settings.limitsWidget && state.settings.limitsWidget.enabled && state.settings.limitsWidget.onlyLimitsMode);
+    const shouldHide = dock === "hidden" || Boolean(state.settings.zenMode) || Boolean(state.viewportTinyHide) || hasVisibleNativeModal() || Boolean(state.settings.limitsWidget && state.settings.limitsWidget.enabled && state.settings.limitsWidget.onlyLimitsMode);
     const lockedCls = s.pinned ? " is-locked" : "";
     const isFloatingPos = s.layoutMode === "floating" && typeof s.floatX === "number" && typeof s.floatY === "number";
     const uiModeCls = s.pinned && s.layoutMode !== "floating" ? " is-docked-ui" : " is-floating-ui";
@@ -8508,6 +8924,7 @@ function createStudioPanel(options) {
     widgetMountEl.style.top = "";
     widgetMountEl.style.right = "";
     widgetMountEl.style.bottom = "";
+    widgetMountEl.style.transform = "";
     if (shouldHide) return;
 
     const hm = hmArg || measureHostUiMetrics();
@@ -8519,7 +8936,9 @@ function createStudioPanel(options) {
     const wRect = measureWidgetBoxRect();
     const wW = wRect && wRect.width > 30 ? Math.round(wRect.width) : (s.viewMode === "medium" ? 318 : 240);
     const wH = wRect && wRect.height > 18 ? Math.round(wRect.height) : (s.viewMode === "medium" ? 310 : 36);
-    const dodgeOpts = { hm, overlays: Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh), width: wW, height: wH, mode: isFloatingPos ? "floating" : dock };
+    const resolvedOverlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
+    state.lastOverlayDodgeSig = resolvedOverlays.map((o) => `${o.left},${o.top},${o.right},${o.bottom}`).join(";");
+    const dodgeOpts = { hm, overlays: resolvedOverlays, width: wW, height: wH, mode: isFloatingPos ? "floating" : dock };
     if (isFloatingPos) {
       const fx = Math.max(8, Math.round(s.floatX));
       const fy = Math.max(8, Math.round(s.floatY));
@@ -8627,7 +9046,9 @@ function createStudioPanel(options) {
     const phaseText = tel.phase === "thinking" ? tr.phaseThinking : (tel.isGenerating ? tr.phaseLive : tr.phaseIdle);
     const modelText = tel.modelName || tr.modelUnknown;
     const chatBadgeText = formatChatBadgeLabel();
-    const qMiniText = getActiveChatQuotaDisplay().miniText;
+    const qDispLive = getActiveChatQuotaDisplay();
+    const qMiniText = qDispLive.miniText;
+    const qChatSpendText = qDispLive.chatSpendText;
 
     const hasPendingLe = countPendingLiveEdits() > 0;
     const containers = [widgetMountEl, modalMountEl].filter(Boolean);
@@ -8662,6 +9083,7 @@ function createStudioPanel(options) {
       }
       setLiveSlot(widgetMountEl, '[data-live="quotaMini"]', qMiniText, false);
       setLiveSlot(widgetMountEl, '[data-live="quotaMed"]', qMiniText, false);
+      setLiveSlot(widgetMountEl, '[data-live="chatQuotaMed"]', qChatSpendText, false);
       if (state.settings.layoutMode === "floating" && !dragState) {
         clampWidgetToViewport();
       }
@@ -8671,7 +9093,8 @@ function createStudioPanel(options) {
       const f = state.quotaSummary && state.quotaSummary.families ? state.quotaSummary.families : null;
       const g = f && f.gemini ? `${f.gemini.fiveHourRem}/${f.gemini.weeklyRem}/${f.gemini.fiveHourReset}/${f.gemini.weeklyReset}/${f.gemini.fiveHourEstimated ? 1 : 0}` : "";
       const c = f && f.claudeGpt ? `${f.claudeGpt.fiveHourRem}/${f.claudeGpt.weeklyRem}/${f.claudeGpt.fiveHourReset}/${f.claudeGpt.weeklyReset}/${f.claudeGpt.fiveHourEstimated ? 1 : 0}` : "";
-      const limSig = `${g}|${c}|${tel.modelName || ""}`;
+      const acc = (state.quotaSummary && state.quotaSummary.accountEmail) || "";
+      const limSig = `${acc}|${g}|${c}|${tel.modelName || ""}`;
       if (limSig !== state.lastLimitsQuotaSig) {
         state.lastLimitsQuotaSig = limSig;
         renderLimitsWidgetMount();
@@ -8702,6 +9125,7 @@ function createStudioPanel(options) {
         setLiveSlot(modalMountEl, '[data-live="sparkModal"]', buildSparklineMarkup(tel.samples, 560, 102, "modal"), true);
       }
       setLiveSlot(modalMountEl, '[data-live="quotaMed"]', qMiniText, false);
+      setLiveSlot(modalMountEl, '[data-live="chatQuotaMed"]', qChatSpendText, false);
       if (state.activeTab === "widgets") {
         if (state.widgetSubSection === "limits") {
           const prevStage = typeof modalMountEl.querySelector === "function" ? modalMountEl.querySelector('[data-role="limitsPreviewStage"]') : null;
@@ -8741,9 +9165,21 @@ function createStudioPanel(options) {
           const role = activeEl.getAttribute("data-role");
           const gf = activeEl.getAttribute("data-greet-field");
           const af = activeEl.getAttribute("data-app-field");
+          const optF = activeEl.getAttribute("data-opt-field");
+          const sysF = activeEl.getAttribute("data-sys-field");
+          const limF = activeEl.getAttribute("data-limits-field");
+          const agList = activeEl.getAttribute("data-agent-list");
+          const qaF = activeEl.getAttribute("data-quota-auto-field");
+          const wsF = activeEl.getAttribute("data-ws-draft");
           if (role) focusedSel = `[data-role="${role}"]`;
           else if (gf) focusedSel = `[data-greet-field="${gf}"]`;
           else if (af) focusedSel = `[data-app-field="${af}"]`;
+          else if (optF) focusedSel = `[data-opt-field="${optF}"]`;
+          else if (sysF) focusedSel = `[data-sys-field="${sysF}"]`;
+          else if (limF) focusedSel = `[data-limits-field="${limF}"]`;
+          else if (agList) focusedSel = `[data-agent-list="${agList}"]`;
+          else if (qaF) focusedSel = `[data-quota-auto-field="${qaF}"]`;
+          else if (wsF) focusedSel = `[data-ws-draft="${wsF}"]`;
           if (typeof activeEl.selectionStart === "number") {
             selStart = activeEl.selectionStart;
             selEnd = activeEl.selectionEnd;
@@ -8765,7 +9201,18 @@ function createStudioPanel(options) {
         if (newBody) newBody.scrollTop = navChanged ? 0 : prevScrollTop;
       }
       if (state.isOpen && focusedSel) {
-        const restored = modalMountEl.querySelector(focusedSel);
+        let restored = null;
+        if (focusedSel === '[data-role="settingsSearch"]' && typeof modalMountEl.querySelectorAll === "function") {
+          const matches = modalMountEl.querySelectorAll(focusedSel);
+          for (let mi = 0; mi < matches.length; mi += 1) {
+            const cand = matches[mi];
+            const r = cand && typeof cand.getBoundingClientRect === "function" ? cand.getBoundingClientRect() : null;
+            if (r && r.width > 0 && r.height > 0) { restored = cand; break; }
+          }
+          if (!restored && matches.length > 0) restored = matches[0];
+        } else {
+          restored = modalMountEl.querySelector(focusedSel);
+        }
         if (restored && typeof restored.focus === "function") {
           try {
             restored.focus({ preventScroll: true });
@@ -8819,6 +9266,16 @@ function createStudioPanel(options) {
     });
   }
 
+  function refreshPcEngineStatus() {
+    invokeIpc("agy-studio:pc-engine-status").then((res) => {
+      if (state.destroyed) return;
+      if (res && typeof res === "object") {
+        state.pcStatus = res;
+        if (state.isOpen && state.activeTab === "pc-control") renderStructure();
+      }
+    });
+  }
+
   function refreshWorkshopData() {
     state.workshop.loading = true;
     resolveWorkshopWorkspacePath().then((wsPath) => {
@@ -8868,7 +9325,7 @@ function createStudioPanel(options) {
   function renderLimitsWidgetMount(hmArg, overlaysArg) {
     if (!limitsMountEl) return;
     const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : state.settings.limitsWidget;
-    const hidden = !lw || !lw.enabled || Boolean(state.settings.zenMode);
+    const hidden = !lw || !lw.enabled || Boolean(state.settings.zenMode) || Boolean(state.viewportTinyHide) || hasVisibleNativeModal();
     if (hidden) {
       limitsMountEl.className = "rx-limits-mount rx-zen-hidden";
       limitsMountEl.innerHTML = "";
@@ -8884,6 +9341,7 @@ function createStudioPanel(options) {
     limitsMountEl.style.right = "";
     limitsMountEl.style.bottom = "";
     limitsMountEl.style.maxWidth = "";
+    limitsMountEl.style.transform = "";
     const hm = hmArg || measureHostUiMetrics();
     const isLimRightSlot = effPos === "top-right" || effPos === "bottom-right" || effPos === "inline-header";
     if (hm.drawerRightReserve > 0 && (isLimRightSlot || (effPos === "floating" && typeof lw.floatX === "number" && lw.floatX > hm.vw - hm.drawerRightReserve - 240))) {
@@ -8891,14 +9349,46 @@ function createStudioPanel(options) {
       limitsMountEl.innerHTML = "";
       return;
     }
+    const safeLeft = hm.sidebarRight > 0 ? hm.sidebarRight + 16 : 16;
+    if (!lw.width && effPos === "bottom-right" && hm.composerRight > 0 && hm.vw - hm.composerRight > 200) {
+      limitsMountEl.style.maxWidth = `${Math.max(190, hm.vw - hm.composerRight - 32)}px`;
+    } else if (!lw.width && effPos === "bottom-left" && hm.composerLeft > safeLeft + 180) {
+      limitsMountEl.style.maxWidth = `${Math.max(190, hm.composerLeft - safeLeft - 14)}px`;
+    }
+    const vpFactor = typeof state.viewportWidgetScale === "number" && Number.isFinite(state.viewportWidgetScale) ? state.viewportWidgetScale : 1;
+    const appFactor = getEffectiveAppFactor();
+    const effScale = Math.max(55, Math.min(200, Math.round(((Number(lw.scale) || 100) * vpFactor) / appFactor)));
+    const effLw = effScale !== Number(lw.scale)
+      ? Object.assign({}, lw, { scale: effScale })
+      : lw;
     if (typeof rv5BuildLimitsWidgetHtml === "function") {
-      limitsMountEl.innerHTML = rv5BuildLimitsWidgetHtml(lw, state.quotaSummary, state.telemetry.modelName, state.locale !== "en");
+      limitsMountEl.innerHTML = rv5BuildLimitsWidgetHtml(effLw, state.quotaSummary, state.telemetry.modelName, state.locale !== "en");
     }
     const boxEl = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector(".rx-limits-box") : null;
     const br = boxEl && typeof boxEl.getBoundingClientRect === "function" ? boxEl.getBoundingClientRect() : null;
     const bw = br && br.width > 30 ? Math.round(br.width) : (lw.width > 0 ? lw.width : (lw.layout === "card" ? 268 : 220));
     const bh = br && br.height > 20 ? Math.round(br.height) : (lw.layout === "card" ? 172 : 42);
-    const dodgeOpts = { hm, overlays: Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh), width: bw, height: bh, mode: effPos };
+    const resolvedLimOverlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
+    state.lastOverlayDodgeSig = resolvedLimOverlays.map((o) => `${o.left},${o.top},${o.right},${o.bottom}`).join(";") + `|c:${hm.composerTop},${hm.composerBottom},${hm.composerRight}|m:0`;
+    const avoidExtra = [];
+    const miniVisNow = Boolean(
+      widgetMountEl &&
+      !lw.onlyLimitsMode &&
+      state.settings.dockPosition !== "hidden" &&
+      widgetMountEl.className &&
+      !widgetMountEl.className.includes("is-hidden") &&
+      !widgetMountEl.className.includes("is-overlay-hidden")
+    );
+    const miniLiveRect = miniVisNow ? measureWidgetBoxRect() : null;
+    if (miniLiveRect && miniLiveRect.width > 20 && miniLiveRect.height > 14) {
+      avoidExtra.push({
+        left: Math.round(miniLiveRect.left),
+        top: Math.round(miniLiveRect.top),
+        right: Math.round(miniLiveRect.right),
+        bottom: Math.round(miniLiveRect.bottom),
+      });
+    }
+    const dodgeOpts = { hm, overlays: resolvedLimOverlays, avoidExtra, width: bw, height: bh, mode: effPos };
 
     if (effPos === "floating" && typeof lw.floatX === "number" && typeof lw.floatY === "number") {
       const nx = Math.max(8, Math.min(Math.max(8, hm.vw - bw - 8), Math.round(lw.floatX)));
@@ -8908,11 +9398,10 @@ function createStudioPanel(options) {
       dodgeOpts.left = nx;
       dodgeOpts.top = ny;
     } else {
-      const safeLeft = hm.sidebarRight > 0 ? hm.sidebarRight + 16 : 16;
       const safeTop = hm.headerBottom + 12;
       const miniVisible = !lw.onlyLimitsMode && state.settings.dockPosition !== "hidden" && state.settings.layoutMode !== "floating";
       const miniDock = normalizeDockPosition(state.settings.dockPosition);
-      const miniRect = miniVisible ? measureWidgetBoxRect() : null;
+      const miniRect = miniLiveRect;
       const miniH = miniRect && miniRect.height > 16 ? Math.round(miniRect.height) : 34;
       const miniW = miniRect && miniRect.width > 40 ? Math.round(miniRect.width) : 220;
       const sameSlot = miniVisible && effPos === miniDock;
@@ -8941,18 +9430,12 @@ function createStudioPanel(options) {
         const botVal = 14 + (sameSlot ? miniH + 10 : 0);
         limitsMountEl.style.bottom = `${botVal}px`;
         limitsMountEl.style.right = "18px";
-        if (!lw.width && hm.composerRight > 0 && hm.vw - hm.composerRight > 200) {
-          limitsMountEl.style.maxWidth = `${Math.max(190, hm.vw - hm.composerRight - 32)}px`;
-        }
         dodgeOpts.bottom = botVal;
         dodgeOpts.right = 18;
       } else if (effPos === "bottom-left") {
         const botVal = 14 + (sameSlot ? miniH + 10 : 0);
         limitsMountEl.style.bottom = `${botVal}px`;
         limitsMountEl.style.left = `${safeLeft}px`;
-        if (!lw.width && hm.composerLeft > safeLeft + 180) {
-          limitsMountEl.style.maxWidth = `${Math.max(190, hm.composerLeft - safeLeft - 14)}px`;
-        }
         dodgeOpts.bottom = botVal;
         dodgeOpts.left = safeLeft;
       }
@@ -9247,10 +9730,26 @@ function createStudioPanel(options) {
     return best;
   }
 
-  function collectComposerChipFileMatches(scopeEl, editable, usedOrigImages) {
+  const GENERIC_ATTACHMENT_STEMS = new Set([
+    "image", "img", "photo", "picture", "pic", "screenshot", "screen",
+    "clipboard", "paste", "capture", "file", "attachment", "untitled", "download",
+  ]);
+
+  function isGenericAttachmentStem(baseNoExt) {
+    const s = String(baseNoExt || "").trim().toLowerCase();
+    if (!s) return true;
+    if (GENERIC_ATTACHMENT_STEMS.has(s)) return true;
+    return /^(?:screenshot|clipboard|image|img|photo|picture|file|capture|attachment)[-_.\s]*\d*$/i.test(s);
+  }
+
+  function collectComposerChipFileMatches(scopeEl, editable, usedOrigImages, opts) {
     if (!scopeEl || (composerOrigFiles.length === 0 && composerOrigImages.length === 0)) return [];
+    const options = opts && typeof opts === "object" ? opts : {};
+    const includeImages = options.includeImages !== false;
+    const domImgCount = Number(options.domImgCount) || 0;
+    const usedSigs = options.usedSigs instanceof Set ? options.usedSigs : null;
     const now = Date.now();
-    // Read text + title/aria-label/alt attributes outside the editable box so Antigravity's attachment file chips are always detected
+    // Read text + title/aria-label attributes outside the editable box and outside <img> previews/buttons so Antigravity's file chips are detected without re-matching screenshot <img> alt/remove buttons!
     let scopeText = "";
     try {
       const fullTxt = String(scopeEl.textContent || "");
@@ -9262,9 +9761,12 @@ function createStudioPanel(options) {
           const el = metaNodes[m];
           if (!el || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(el))) continue;
           if (editable && (el === editable || (typeof editable.contains === "function" && editable.contains(el)))) continue;
-          const t = el.getAttribute && el.getAttribute("title");
-          const a = el.getAttribute && el.getAttribute("aria-label");
-          const alt = el.getAttribute && el.getAttribute("alt");
+          const tag = String(el.tagName || "").toUpperCase();
+          const isAttImg = tag === "IMG" && isComposerAttachmentImg(el);
+          const wrapsAttImg = !isAttImg && typeof el.querySelector === "function" && Boolean(el.querySelector("img"));
+          const t = !isAttImg && !wrapsAttImg && el.getAttribute ? el.getAttribute("title") : "";
+          const a = tag !== "BUTTON" && !isAttImg && !wrapsAttImg && el.getAttribute ? el.getAttribute("aria-label") : "";
+          const alt = !isAttImg && tag !== "IMG" && el.getAttribute ? el.getAttribute("alt") : "";
           if (t) parts.push(t);
           if (a) parts.push(a);
           if (alt) parts.push(alt);
@@ -9273,26 +9775,33 @@ function createStudioPanel(options) {
       scopeText = parts.join(" ").toLowerCase();
     } catch (_e) {}
     const matched = [];
-    const seen = new Set();
+    const seenNames = new Set();
+    const seenSigs = new Set();
     const matchPool = (pool, isImgPool) => {
       for (let i = pool.length - 1; i >= 0 && matched.length < 6; i -= 1) {
         const f = pool[i];
-        if (!f || !f.name || !f.dataUrl || seen.has(f.name) || now - f.ts > 20 * 60 * 1000) continue;
+        if (!f || !f.name || !f.dataUrl || seenNames.has(f.name) || now - f.ts > 20 * 60 * 1000) continue;
         if (isImgPool && usedOrigImages && usedOrigImages.has(f)) continue;
+        const fSig = f.sig || draftSigForDataUrl(f.dataUrl);
+        if (fSig && (seenSigs.has(fSig) || (usedSigs && usedSigs.has(fSig)))) continue;
         const lowName = f.name.toLowerCase();
         const baseNoExt = lowName.replace(/\.[^.]+$/, "");
-        const truncPrefix = baseNoExt.length >= 6 ? baseNoExt.slice(0, 6) : "";
+        const genericStem = isGenericAttachmentStem(baseNoExt);
+        // Never re-match generic screenshot names ("image.png", "screenshot-1.png", "clipboard-*.png") as chip matches when DOM <img> attachments already exist!
+        if (isImgPool && domImgCount > 0 && genericStem) continue;
+        const truncPrefix = !genericStem && baseNoExt.length >= 6 ? baseNoExt.slice(0, 6) : "";
         const hitExact = scopeText.includes(lowName);
-        const hitBase = baseNoExt.length >= 3 && scopeText.includes(baseNoExt);
-        const hitTrunc = truncPrefix && (scopeText.includes(truncPrefix + "…") || scopeText.includes(truncPrefix + "..."));
+        const hitBase = !genericStem && baseNoExt.length >= 3 && scopeText.includes(baseNoExt);
+        const hitTrunc = Boolean(truncPrefix && (scopeText.includes(truncPrefix + "…") || scopeText.includes(truncPrefix + "...")));
         if (hitExact || hitBase || hitTrunc) {
-          seen.add(f.name);
+          seenNames.add(f.name);
+          if (fSig) seenSigs.add(fSig);
           matched.push({ file: f, cacheIdx: i, isImage: Boolean(isImgPool) });
         }
       }
     };
     matchPool(composerOrigFiles, false);
-    matchPool(composerOrigImages, true);
+    if (includeImages) matchPool(composerOrigImages, true);
     return matched;
   }
 
@@ -9303,7 +9812,7 @@ function createStudioPanel(options) {
     for (let i = 0; imgs && i < imgs.length; i += 1) {
       if (isComposerAttachmentImg(imgs[i])) return true;
     }
-    return collectComposerChipFileMatches(scope, editable).length > 0;
+    return collectComposerChipFileMatches(scope, editable, null, { includeImages: true, domImgCount: 0 }).length > 0;
   }
 
   function isAspectRatioMatch(origW, origH, thumbW, thumbH) {
@@ -9320,25 +9829,34 @@ function createStudioPanel(options) {
     return false;
   }
 
-  function findFullResForThumbnail(imgEl, usedCacheSet) {
+  function findFullResForThumbnail(imgEl, usedCacheSet, opts) {
+    const allowSameRes = Boolean(opts && opts.allowSameRes);
     const tw = (imgEl && (Number(imgEl.naturalWidth) || Number(imgEl.width))) || 0;
     const th = (imgEl && (Number(imgEl.naturalHeight) || Number(imgEl.height))) || 0;
     const rawSrc = imgEl ? String((imgEl.getAttribute && imgEl.getAttribute("src")) || imgEl.src || "") : "";
     const srcKey = rawSrc.length >= 48 ? `${rawSrc.length}:${rawSrc.slice(0, 64)}:${rawSrc.slice(-48)}` : "";
     const now = Date.now();
     const eligible = [];
+    const sameResCandidates = [];
     for (let i = 0; i < composerOrigImages.length; i += 1) {
       const c = composerOrigImages[i];
       if (!c || !c.dataUrl) continue;
       if (usedCacheSet && usedCacheSet.has(c)) continue;
       if (now - c.ts > 30 * 60 * 1000) continue;
+      if (allowSameRes && rawSrc && c.dataUrl === rawSrc) {
+        if (usedCacheSet) usedCacheSet.add(c);
+        return c.dataUrl;
+      }
       const isHigherRes = c.width > 0
         ? (c.width > tw * 1.12 || c.height > th * 1.12)
         : (tw < 500 || th < 500);
-      if (!isHigherRes) continue;
-      eligible.push(c);
+      if (isHigherRes) {
+        eligible.push(c);
+      } else if (allowSameRes && c.width > 0 && c.width >= tw * 0.95 && c.height >= th * 0.95) {
+        sameResCandidates.push(c);
+      }
     }
-    if (eligible.length === 0) return "";
+    if (eligible.length === 0 && sameResCandidates.length === 0) return "";
 
     const rememberAndReturn = (c) => {
       if (usedCacheSet) usedCacheSet.add(c);
@@ -9355,22 +9873,24 @@ function createStudioPanel(options) {
     // Pass 0: Exact remembered binding for this specific thumbnail src
     if (srcKey && thumbSrcToOrigSig.has(srcKey)) {
       const boundSig = thumbSrcToOrigSig.get(srcKey);
-      const bound = eligible.find((c) => c.sig === boundSig);
+      const bound = eligible.find((c) => c.sig === boundSig) || sameResCandidates.find((c) => c.sig === boundSig);
       if (bound) return rememberAndReturn(bound);
     }
 
     const aspectMatches = eligible.filter((c) => c.width === 0 || isAspectRatioMatch(c.width, c.height, tw, th));
     const smallThumb = tw > 0 && tw <= 420 && th > 0 && th <= 420;
     const poolForFp = aspectMatches.length > 0 ? aspectMatches : (smallThumb ? eligible : []);
+    const sameResFpPool = sameResCandidates.filter((c) => c.fp && isAspectRatioMatch(c.width, c.height, tw, th));
 
     // Pass 1: Visual 16x16 RGB fingerprint comparison (distinguishes identical-aspect screenshots 100% accurately!)
     const thumbFp = computeImageVisualFingerprint(imgEl);
-    if (thumbFp && poolForFp.length > 0) {
+    if (thumbFp && (poolForFp.length > 0 || sameResFpPool.length > 0)) {
+      const combinedFpPool = poolForFp.concat(sameResFpPool);
       let bestCand = null;
       let bestMae = Infinity;
       let comparedCount = 0;
-      for (let i = poolForFp.length - 1; i >= 0; i -= 1) {
-        const c = poolForFp[i];
+      for (let i = combinedFpPool.length - 1; i >= 0; i -= 1) {
+        const c = combinedFpPool[i];
         if (!c.fp) continue;
         comparedCount += 1;
         const mae = visualFingerprintMae(thumbFp, c.fp);
@@ -9384,10 +9904,11 @@ function createStudioPanel(options) {
       }
       // If EVERY candidate in the pool had a valid fingerprint and NONE visually matched this thumbnail,
       // do NOT open a completely different screenshot by mistake!
-      if (comparedCount > 0 && comparedCount === poolForFp.length) {
+      if (comparedCount > 0 && comparedCount === combinedFpPool.length) {
         return "";
       }
     }
+    if (eligible.length === 0) return "";
 
     // Pass 2: DOM thumbnail index alignment (prevents clicking thumb #0 from opening thumb #2 when canvas pixels aren't readable)
     let domImgs = [];
@@ -9691,10 +10212,12 @@ function createStudioPanel(options) {
       hideChatDockIfVisible();
       return;
     }
+    const availW = Math.max(160, Math.min(Math.round(rect.width), dockRightLimit - dockLeft));
     const dockBottom = Math.max(12, Math.round(vh - anchorTop + 6));
+    const hasCtxMeter = Boolean(state.settings.liveEditInline && state.settings.liveEditInline.showContextMeter === true);
     const dockBox = {
       left: dockLeft,
-      right: dockLeft + Math.min(260, Math.round(rect.width)),
+      right: dockLeft + (hasCtxMeter ? availW : Math.min(260, availW)),
       top: vh - dockBottom - 32,
       bottom: vh - dockBottom,
     };
@@ -9702,7 +10225,6 @@ function createStudioPanel(options) {
       hideChatDockIfVisible();
       return;
     }
-    const availW = Math.max(160, Math.min(Math.round(rect.width), dockRightLimit - dockLeft));
     const popMaxH = Math.max(180, Math.min(440, Math.round(anchorTop - 24)));
     const nextGeomSig = `flex|${dockLeft}|${availW}|${dockBottom}|${popMaxH}`;
     if (nextGeomSig !== lastChatDockGeomSig) {
@@ -10069,7 +10591,9 @@ function createStudioPanel(options) {
           if (isComposerAttachmentImg(imgs[i])) imgCnt += 1;
         }
       }
-      const chipCnt = composerOrigFiles.length > 0 ? collectComposerChipFileMatches(scope, editable).length : 0;
+      const chipCnt = composerOrigFiles.length > 0
+        ? collectComposerChipFileMatches(scope, editable, null, { includeImages: imgCnt === 0, domImgCount: imgCnt }).length
+        : 0;
       const curKey = state.activeChatKey || "__new__";
       const obsSig = `${curKey}|${curTxt.length}|${curTxt.slice(0, 40)}|${curTxt.slice(-24)}|${imgCnt}|${chipCnt}`;
       if (obsSig !== lastDraftObsSig) {
@@ -10144,11 +10668,14 @@ function createStudioPanel(options) {
   function stopActiveVoiceDictationIfAny(opts) {
     const abortStream = Boolean(opts && opts.abortStream);
     let stopped = false;
-    if (abortStream && rudexOptimizer && typeof rudexOptimizer.abortVoiceOnSend === "function") {
-      try {
-        rudexOptimizer.abortVoiceOnSend();
-        stopped = true;
-      } catch (_e) {}
+    if (abortStream) {
+      voiceAbortedOnSendUntil = Date.now() + 900;
+      if (rudexOptimizer && typeof rudexOptimizer.abortVoiceOnSend === "function") {
+        try {
+          rudexOptimizer.abortVoiceOnSend();
+          stopped = true;
+        } catch (_e) {}
+      }
     }
     const activeMic = findActiveVoiceDictationButton();
     if (activeMic && typeof activeMic.click === "function") {
@@ -10244,7 +10771,7 @@ function createStudioPanel(options) {
         for (let i = 0; i < imgs.length && images.length < 4; i += 1) {
           const im = imgs[i];
           if (!im || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(im))) continue;
-          let dataUrl = findFullResForThumbnail(im, usedOrigImages);
+          let dataUrl = findFullResForThumbnail(im, usedOrigImages, { allowSameRes: true });
           if (!dataUrl || !dataUrl.startsWith("data:image/")) {
             dataUrl = imageElToDataUrl(im);
           }
@@ -10281,7 +10808,10 @@ function createStudioPanel(options) {
       }
 
       // 2. Collect all attached non-image files (PDF, code, text, archives, etc.) visible in composer chips
-      const matchedFiles = collectComposerChipFileMatches(scope, editable);
+      const matchedFiles = collectComposerChipFileMatches(scope, editable, usedOrigImages, {
+        includeImages: images.length === 0,
+        domImgCount: images.length,
+      });
       for (let i = 0; i < matchedFiles.length; i += 1) {
         const mf = matchedFiles[i].file;
         files.push({ name: mf.name, mime: mf.mime, dataUrl: mf.dataUrl });
@@ -10322,8 +10852,14 @@ function createStudioPanel(options) {
       }
       const submitKey = state.activeChatKey || "__new__";
       const submitTitle = state.activeChatTitle || "";
+      if (draftFollowupTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(draftFollowupTimer);
+        draftFollowupTimer = null;
+      }
       lastSavedDraftByChat.delete(submitKey);
-      lastKnownComposerSnapByChat.delete(submitKey);
+      draftTextCacheByChat.delete(submitKey);
+      lastKnownComposerSnapByChat.set(submitKey, { text: "", items: [], cleared: true });
+      lastDraftObsSig = "";
       draftDataUrlToFileName.clear();
       draftSaveSeq += 1;
       invokeIpc("agy-studio:clear-composer-draft", { chatKey: submitKey });
@@ -10534,32 +11070,37 @@ function createStudioPanel(options) {
             }
           } catch (_e) {}
         };
+        // Guard: never inject if text is already present (prevents 2x duplication!)
+        if (readTxt().length > 0) return { ok: true, method: "already-present" };
         placeCaret();
-        // 0. Instant 0ms synchronous Blink execCommand("insertText") for single-line drafts (Lexical handles trusted beforeinput synchronously!)
+        // 0. Blink execCommand("insertText") for single-line drafts — ALWAYS await Lexical commit frame before trying fallbacks!
         if (!text.includes("\\n")) {
           try {
             document.execCommand("insertText", false, text);
-            if (readTxt().length > 0) return { ok: true, method: "mw-exec-sync" };
+            if (await waitCommitted(65)) return { ok: true, method: "mw-exec-sync" };
           } catch (_e) {}
         }
+        if (readTxt().length > 0) return { ok: true, method: "already-present" };
         // 1. Real Main-World ClipboardEvent("paste") with genuine Main-World DataTransfer (preserves multi-line breaks natively!)
         try {
           const dt = new DataTransfer();
           dt.setData("text/plain", text);
           ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
-          if (await waitCommitted(22)) return { ok: true, method: "mw-paste" };
+          if (await waitCommitted(70)) return { ok: true, method: "mw-paste" };
         } catch (_e) {}
+        if (readTxt().length > 0) return { ok: true, method: "already-present" };
         // 2. Real Main-World execCommand("insertText") (for multi-line or deferred caret)
         try {
           placeCaret();
           document.execCommand("insertText", false, text);
-          if (await waitCommitted(16)) return { ok: true, method: "mw-exec" };
+          if (await waitCommitted(65)) return { ok: true, method: "mw-exec" };
         } catch (_e) {}
+        if (readTxt().length > 0) return { ok: true, method: "already-present" };
         // 3. Real Main-World InputEvent("beforeinput")
         try {
           placeCaret();
           ed.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: text, bubbles: true, cancelable: true }));
-          if (await waitCommitted(18)) return { ok: true, method: "mw-beforeinput" };
+          if (await waitCommitted(65)) return { ok: true, method: "mw-beforeinput" };
         } catch (_e) {}
         return { ok: false, reason: "not-committed" };
       } catch (_err) {
@@ -10576,9 +11117,13 @@ function createStudioPanel(options) {
       dataUrl: String(a.dataUrl || ""),
     })).filter((a) => a.dataUrl.startsWith("data:")));
     return `(async () => {
+      const markSynthetic = (ms) => {
+        try { window.__RUDEX_SYNTHETIC_ATTACH_UNTIL__ = Math.max(Number(window.__RUDEX_SYNTHETIC_ATTACH_UNTIL__) || 0, Date.now() + ms); } catch (_e) {}
+      };
+      markSynthetic(4500);
       try {
         const list = ${safeList};
-        if (!list.length) return { ok: false, count: 0 };
+        if (!list.length) return { ok: false, count: 0, dispatched: 0, alreadyPresent: false };
         const isSkipped = (el) => !el || Boolean(el.closest('#rudex-studio-host, [data-testid="user-message-content"], [data-testid="agent-response"], .monaco-editor, [role="dialog"], [role="alertdialog"]')) || /\\b(?:inputarea|ime-text-area)\\b/.test(String(el.className || ""));
         const isVis = (el) => { const r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null; return Boolean(r && r.width > 0 && r.height > 0); };
         const findEd = () => {
@@ -10589,7 +11134,7 @@ function createStudioPanel(options) {
           return null;
         };
         const ed = findEd();
-        if (!ed) return { ok: false, count: 0 };
+        if (!ed) return { ok: false, count: 0, dispatched: 0, alreadyPresent: false };
         const cont = ed.closest('[data-rudex-theme-composer="1"], form, [data-testid="composer"], .composer-container') || ed.parentElement || ed;
         let scope = cont;
         let p = cont.parentElement;
@@ -10630,6 +11175,18 @@ function createStudioPanel(options) {
           }
           return parts.join(" ").toLowerCase();
         };
+        const countOcc = (hay, needle) => {
+          if (!hay || !needle) return 0;
+          let idx = 0;
+          let cnt = 0;
+          while (true) {
+            const pos = hay.indexOf(needle, idx);
+            if (pos < 0) break;
+            cnt += 1;
+            idx = pos + needle.length;
+          }
+          return cnt;
+        };
         const toFile = (a, idx) => {
           const comma = a.dataUrl.indexOf(",");
           if (comma <= 0) return null;
@@ -10648,31 +11205,61 @@ function createStudioPanel(options) {
           }
           return fn();
         };
+        const isImgSpec = (a) => Boolean(a && (a.isImage || String(a.mime || "").toLowerCase().startsWith("image/")));
+        const existingImgsStart = countImgs();
+        const expectedImgCount = list.filter(isImgSpec).length;
+        if (existingImgsStart > 0 && expectedImgCount > 0 && existingImgsStart >= expectedImgCount && expectedImgCount === list.length) {
+          return { ok: true, count: existingImgsStart, dispatched: 0, alreadyPresent: true };
+        }
+        let skipExistingImgs = existingImgsStart;
         try { ed.focus(); } catch (_e) {}
         let attached = 0;
+        let dispatched = 0;
         for (let i = 0; i < list.length; i += 1) {
           const item = list[i];
+          const isImgItem = isImgSpec(item);
+          if (isImgItem && skipExistingImgs > 0) {
+            skipExistingImgs -= 1;
+            attached += 1;
+            continue;
+          }
           const file = toFile(item, i);
           if (!file) continue;
+          markSynthetic(3500);
           const imgsBefore = countImgs();
           const txtBefore = String(scope.textContent || "").length;
           const btnsBefore = scope.querySelectorAll("button").length;
+          const fLow = file.name.toLowerCase();
+          const baseStem = fLow.replace(/\\.[^.]+$/, "");
+          const isGenericName = /^(?:image|img|photo|picture|pic|screenshot|screen|clipboard|paste|capture|file|attachment|untitled|download)[-_\\s]*\\d*$/.test(baseStem);
+          const metaBefore = readScopeMeta();
+          const occBefore = countOcc(metaBefore, fLow);
+          const stem = !isGenericName ? baseStem.slice(0, 8) : "";
+          const stemOccBefore = stem.length >= 3 ? countOcc(metaBefore, stem) : 0;
           const checkAdded = () => {
-            if (item.isImage || file.type.startsWith("image/")) {
+            if (isImgItem) {
               if (countImgs() > imgsBefore) return true;
+              if (scope.querySelectorAll("button").length > btnsBefore) return true;
+              return false;
             }
             const lowNow = readScopeMeta();
-            const fLow = file.name.toLowerCase();
-            const stem = fLow.replace(/\\.[^.]+$/, "").slice(0, 8);
-            if (lowNow.includes(fLow) || (stem.length >= 3 && lowNow.includes(stem))) return true;
+            if (countOcc(lowNow, fLow) > occBefore) return true;
+            if (stem.length >= 3 && countOcc(lowNow, stem) > stemOccBefore) return true;
             return scope.querySelectorAll("button").length > btnsBefore || String(scope.textContent || "").length > txtBefore + 3;
           };
           // 1. Genuine Main-World ClipboardEvent("paste")
           try {
             const dt = new DataTransfer();
             dt.items.add(file);
-            ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
-            if (await waitAdded(checkAdded, 120)) { attached += 1; continue; }
+            const pasteEvt = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt });
+            const notCancelled = ed.dispatchEvent(pasteEvt);
+            const pasteHandled = !notCancelled || Boolean(pasteEvt.defaultPrevented);
+            dispatched += 1;
+            const pasteWaitMs = isImgItem ? (pasteHandled ? 800 : 500) : (pasteHandled ? 500 : 320);
+            if (await waitAdded(checkAdded, pasteWaitMs)) { attached += 1; continue; }
+            // If Antigravity's composer explicitly consumed the image paste event (preventDefault),
+            // never fall through to drop/file-input — async image decoding is still finishing!
+            if (pasteHandled && isImgItem) { attached += 1; continue; }
           } catch (_e) {}
           // 2. Genuine Main-World dragenter + dragover + drop on composer container & scope
           const dropTargets = scope && scope !== cont ? [cont, scope] : [cont];
@@ -10684,8 +11271,12 @@ function createStudioPanel(options) {
               const tgt = dropTargets[dti];
               tgt.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt2 }));
               tgt.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-              tgt.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-              if (await waitAdded(checkAdded, 120)) { attached += 1; dropOk = true; break; }
+              const dropEvt = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt2 });
+              const notCancelledDrop = tgt.dispatchEvent(dropEvt);
+              const dropHandled = !notCancelledDrop || Boolean(dropEvt.defaultPrevented);
+              dispatched += 1;
+              if (await waitAdded(checkAdded, isImgItem ? 500 : 350)) { attached += 1; dropOk = true; break; }
+              if (dropHandled) { attached += 1; dropOk = true; break; }
             } catch (_e) {}
           }
           if (dropOk) continue;
@@ -10701,13 +11292,16 @@ function createStudioPanel(options) {
               else fileInp.files = dt3.files;
               fileInp.dispatchEvent(new Event("input", { bubbles: true }));
               fileInp.dispatchEvent(new Event("change", { bubbles: true }));
-              if (await waitAdded(checkAdded, 110)) { attached += 1; continue; }
+              dispatched += 1;
+              if (await waitAdded(checkAdded, 350)) { attached += 1; continue; }
             }
           } catch (_e) {}
         }
-        return { ok: attached > 0, count: attached };
+        return { ok: attached > 0 || dispatched > 0, count: attached, dispatched, alreadyPresent: false };
       } catch (_err) {
-        return { ok: false, count: 0 };
+        return { ok: false, count: 0, dispatched: 0, alreadyPresent: false };
+      } finally {
+        try { window.__RUDEX_SYNTHETIC_ATTACH_UNTIL__ = Date.now() + 900; } catch (_e) {}
       }
     })()`;
   }
@@ -10826,9 +11420,14 @@ function createStudioPanel(options) {
 
     // Pre-register all restored attachments in Full HD & file caches regardless of injection world
     const validAtts = [];
+    const seenRestoreFileNames = new Set();
     for (let i = 0; i < list.length; i += 1) {
       const a = list[i];
       if (!a || !a.dataUrl) continue;
+      if (a.fileName) {
+        if (seenRestoreFileNames.has(a.fileName)) continue;
+        seenRestoreFileNames.add(a.fileName);
+      }
       const mime = a.mime || "application/octet-stream";
       const fname = a.name || (a.isImage ? `screenshot-${i + 1}.png` : `file-${i + 1}.bin`);
       const sig = draftSigForDataUrl(a.dataUrl);
@@ -10846,73 +11445,80 @@ function createStudioPanel(options) {
     }
     if (validAtts.length === 0) return 0;
 
-    // 0. Main-World attachment injection (genuine Main-World File + DataTransfer across contextIsolation!)
-    if (webFrame && typeof webFrame.executeJavaScript === "function") {
-      try {
-        const mwRes = await webFrame.executeJavaScript(buildMainWorldComposerAttachInjectScript(validAtts), true);
-        if (mwRes && mwRes.count > 0) return mwRes.count;
-      } catch (_e) {}
-    }
+    syntheticAttachUntil = Math.max(syntheticAttachUntil, Date.now() + 3500);
+    try {
+      // 0. Main-World attachment injection (genuine Main-World File + DataTransfer across contextIsolation!)
+      if (webFrame && typeof webFrame.executeJavaScript === "function") {
+        try {
+          const mwRes = await webFrame.executeJavaScript(buildMainWorldComposerAttachInjectScript(validAtts), true);
+          if (mwRes && (mwRes.count > 0 || mwRes.dispatched > 0 || mwRes.alreadyPresent)) {
+            return mwRes.count || mwRes.dispatched || validAtts.length;
+          }
+        } catch (_e) {}
+      }
 
-    if (!DtCtor || !FileCtor) return 0;
-    let attached = 0;
-    const filesToAttach = [];
-    for (let i = 0; i < validAtts.length; i += 1) {
-      const a = validAtts[i];
-      const blob = draftDataUrlToBlob(a.dataUrl, a.mime);
-      if (!blob) continue;
-      const mime = a.mime || blob.type || "application/octet-stream";
-      const fname = a.name;
-      const file = new FileCtor([blob], fname, { type: mime });
-      filesToAttach.push({ file, att: a, mime, fname });
+      if (!DtCtor || !FileCtor) return 0;
+      let attached = 0;
+      const filesToAttach = [];
+      for (let i = 0; i < validAtts.length; i += 1) {
+        const a = validAtts[i];
+        const blob = draftDataUrlToBlob(a.dataUrl, a.mime);
+        if (!blob) continue;
+        const mime = a.mime || blob.type || "application/octet-stream";
+        const fname = a.name;
+        const file = new FileCtor([blob], fname, { type: mime });
+        filesToAttach.push({ file, att: a, mime, fname });
+      }
+      if (filesToAttach.length === 0) return 0;
+      try { if (typeof editable.focus === "function") editable.focus(); } catch (_e) {}
+      for (let i = 0; i < filesToAttach.length; i += 1) {
+        const item = filesToAttach[i];
+        try {
+          const dt = new DtCtor();
+          dt.items.add(item.file);
+          if (item.att.isImage || item.mime.startsWith("image/")) {
+            if (PasteEvt) {
+              editable.dispatchEvent(new PasteEvt("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
+              attached += 1;
+            }
+          } else {
+            const scopeBefore = getComposerAttachmentScope(container);
+            const beforeTextLen = scopeBefore ? String(scopeBefore.textContent || "").length : 0;
+            const beforeBtnCnt = scopeBefore && typeof scopeBefore.querySelectorAll === "function" ? scopeBefore.querySelectorAll("button").length : 0;
+            let sent = false;
+            if (PasteEvt) {
+              editable.dispatchEvent(new PasteEvt("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
+              sent = true;
+            }
+            // Also try drop on composer container ONLY if paste did not visibly add any attachment chip
+            if (DragEvt && container && win && typeof win.setTimeout === "function") {
+              const targetBox = container;
+              const fileObj = item.file;
+              const fnameLow = item.fname.toLowerCase();
+              const baseStem = fnameLow.replace(/\.[^.]+$/, "").slice(0, 12);
+              win.setTimeout(() => {
+                if (state.destroyed) return;
+                const scopeNow = getComposerAttachmentScope(targetBox);
+                const txtNow = scopeNow ? String(scopeNow.textContent || "").toLowerCase() : "";
+                const btnCntNow = scopeNow && typeof scopeNow.querySelectorAll === "function" ? scopeNow.querySelectorAll("button").length : 0;
+                const looksAttached = txtNow.includes(fnameLow) || (baseStem.length >= 4 && txtNow.includes(baseStem)) || btnCntNow > beforeBtnCnt || txtNow.length > beforeTextLen + 4;
+                if (!looksAttached) {
+                  try {
+                    const dt2 = new DtCtor();
+                    dt2.items.add(fileObj);
+                    targetBox.dispatchEvent(new DragEvt("drop", { bubbles: true, cancelable: true, dataTransfer: dt2 }));
+                  } catch (_e) {}
+                }
+              }, 220);
+            }
+            if (sent) attached += 1;
+          }
+        } catch (_e) {}
+      }
+      return attached;
+    } finally {
+      syntheticAttachUntil = Math.max(syntheticAttachUntil, Date.now() + 1000);
     }
-    if (filesToAttach.length === 0) return 0;
-    try { if (typeof editable.focus === "function") editable.focus(); } catch (_e) {}
-    for (let i = 0; i < filesToAttach.length; i += 1) {
-      const item = filesToAttach[i];
-      try {
-        const dt = new DtCtor();
-        dt.items.add(item.file);
-        if (item.att.isImage || item.mime.startsWith("image/")) {
-          if (PasteEvt) {
-            editable.dispatchEvent(new PasteEvt("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
-            attached += 1;
-          }
-        } else {
-          const scopeBefore = getComposerAttachmentScope(container);
-          const beforeTextLen = scopeBefore ? String(scopeBefore.textContent || "").length : 0;
-          const beforeBtnCnt = scopeBefore && typeof scopeBefore.querySelectorAll === "function" ? scopeBefore.querySelectorAll("button").length : 0;
-          let sent = false;
-          if (PasteEvt) {
-            editable.dispatchEvent(new PasteEvt("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
-            sent = true;
-          }
-          // Also try drop on composer container ONLY if paste did not visibly add any attachment chip
-          if (DragEvt && container && win && typeof win.setTimeout === "function") {
-            const targetBox = container;
-            const fileObj = item.file;
-            const fnameLow = item.fname.toLowerCase();
-            const baseStem = fnameLow.replace(/\.[^.]+$/, "").slice(0, 12);
-            win.setTimeout(() => {
-              if (state.destroyed) return;
-              const scopeNow = getComposerAttachmentScope(targetBox);
-              const txtNow = scopeNow ? String(scopeNow.textContent || "").toLowerCase() : "";
-              const btnCntNow = scopeNow && typeof scopeNow.querySelectorAll === "function" ? scopeNow.querySelectorAll("button").length : 0;
-              const looksAttached = txtNow.includes(fnameLow) || (baseStem.length >= 4 && txtNow.includes(baseStem)) || btnCntNow > beforeBtnCnt || txtNow.length > beforeTextLen + 4;
-              if (!looksAttached) {
-                try {
-                  const dt2 = new DtCtor();
-                  dt2.items.add(fileObj);
-                  targetBox.dispatchEvent(new DragEvt("drop", { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-                } catch (_e) {}
-              }
-            }, 90);
-          }
-          if (sent) attached += 1;
-        }
-      } catch (_e) {}
-    }
-    return attached;
   }
 
   function collectComposerSnapshotSync(container, editable) {
@@ -10920,15 +11526,19 @@ function createStudioPanel(options) {
     const scope = getComposerAttachmentScope(container);
     const items = [];
     const usedOrig = new Set();
+    const seenImageSigs = new Set();
+    let domImgCount = 0;
     if (scope && typeof scope.querySelectorAll === "function") {
       const imgs = scope.querySelectorAll("img");
       for (let i = 0; imgs && i < imgs.length && items.length < 6; i += 1) {
         const im = imgs[i];
         if (!isComposerAttachmentImg(im)) continue;
-        let dataUrl = findFullResForThumbnail(im, usedOrig);
+        domImgCount += 1;
+        let dataUrl = findFullResForThumbnail(im, usedOrig, { allowSameRes: true });
         if (!dataUrl || !dataUrl.startsWith("data:image/")) dataUrl = imageElToDataUrl(im);
         const rawSrc = (!dataUrl || !dataUrl.startsWith("data:image/")) ? String((im.getAttribute && im.getAttribute("src")) || im.src || "") : "";
         const sig = dataUrl ? draftSigForDataUrl(dataUrl) : "";
+        if (sig) seenImageSigs.add(sig);
         const cachedFileName = sig ? (draftDataUrlToFileName.get(sig) || "") : "";
         items.push({
           name: `screenshot-${items.length + 1}.png`,
@@ -10941,11 +11551,18 @@ function createStudioPanel(options) {
         });
       }
     }
-    const matchedFiles = collectComposerChipFileMatches(scope, editable, usedOrig);
+    // When DOM <img> thumbnails are present, Pass 1 already captured every attached screenshot —
+    // only match non-image file chips (PDF, docs, archives, code) in Pass 2 so screenshots are NEVER double-captured!
+    const matchedFiles = collectComposerChipFileMatches(scope, editable, usedOrig, {
+      includeImages: domImgCount === 0,
+      domImgCount,
+      usedSigs: seenImageSigs,
+    });
     for (let i = 0; i < matchedFiles.length && items.length < 8; i += 1) {
       const mf = matchedFiles[i].file;
       const isImgChip = Boolean(matchedFiles[i].isImage);
       const sig = draftSigForDataUrl(mf.dataUrl);
+      if (isImgChip && sig && seenImageSigs.has(sig)) continue;
       const cachedFileName = sig ? (draftDataUrlToFileName.get(sig) || "") : "";
       items.push({
         name: mf.name,
@@ -10962,6 +11579,7 @@ function createStudioPanel(options) {
 
   async function resolveSnapshotAttachments(items, reuseFileNames) {
     const out = [];
+    const seenFileNames = new Set();
     for (let i = 0; i < items.length; i += 1) {
       const it = items[i];
       if (!it) continue;
@@ -10973,6 +11591,8 @@ function createStudioPanel(options) {
       const sig = dataUrl ? draftSigForDataUrl(dataUrl) : (it.sig || "");
       const fileName = reuseFileNames && (it.fileName || (sig ? draftDataUrlToFileName.get(sig) : ""));
       if (fileName) {
+        if (seenFileNames.has(fileName)) continue;
+        seenFileNames.add(fileName);
         out.push({ name: it.name, mime: it.mime, isImage: it.isImage, fileName, _sig: sig });
       } else if (dataUrl && dataUrl.startsWith("data:")) {
         out.push({ name: it.name, mime: it.mime, isImage: it.isImage, dataUrl, _sig: sig });
@@ -10999,6 +11619,9 @@ function createStudioPanel(options) {
     if (!editable) return;
     const title = typeof explicitTitle === "string" ? explicitTitle : (state.activeChatTitle || "");
     const snap = collectComposerSnapshotSync(container, editable);
+    if (snap.text && lastLiveEditSendText && Date.now() - liveEditSentAtMs < 6500 && isResidualOfSentText(snap.text, lastLiveEditSendText, false)) {
+      return;
+    }
     const resolvedAtts = await resolveSnapshotAttachments(snap.items, true);
     if (state.destroyed || isRestoringDraft || saveSeq !== draftSaveSeq || Date.now() < draftJustSubmittedUntil) return;
     if (!explicitKey && (state.activeChatKey || "__new__") !== key) return;
@@ -11168,6 +11791,7 @@ function createStudioPanel(options) {
     lastSavedDraftByChat.delete(key);
     draftTextCacheByChat.delete(key);
     lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+    lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
     invokeIpc("agy-studio:clear-composer-draft", { chatKey: key });
   }
 
@@ -11184,7 +11808,7 @@ function createStudioPanel(options) {
     }
   }
 
-  function restoreComposerDraftForChat(chatKey) {
+  function restoreComposerDraftForChat(chatKey, migratedFromKey) {
     if (state.destroyed || state.settings.composerDraftsEnabled === false || !chatKey) return;
     const seq = ++draftRestoreSeq;
     if (draftRestoreTimer && win && typeof win.clearTimeout === "function") {
@@ -11238,6 +11862,12 @@ function createStudioPanel(options) {
       }
       if (!res || !res.ok || !res.draft) {
         draftTextCacheByChat.delete(chatKey);
+        if (earlyInjectedText && !state.userEditedComposerInChat) {
+          const staleFound = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+          if (staleFound && staleFound.editable && cachedText) {
+            clearEditableRobust(staleFound.editable, cachedText, { allowRaw: true, forceKeystroke: false, resetComposition: false });
+          }
+        }
         releaseIfCurrent();
         return;
       }
@@ -11254,6 +11884,11 @@ function createStudioPanel(options) {
       let attempts = 0;
       let rehydrateRetries = 0;
       let stickinessInFlight = false;
+      let attachmentsDispatched = false;
+      let attachmentsDispatchedAt = 0;
+      let attachmentsDispatchedEditable = null;
+      let attachmentsObservedInDom = false;
+      let attachmentRetryCount = 0;
       const runStickinessRecovery = async () => {
         if (stickinessInFlight || earlyInsertPromise || state.destroyed || seq !== draftRestoreSeq || state.activeChatKey !== chatKey) return;
         if (state.userEditedComposerInChat || Date.now() < draftJustSubmittedUntil) return;
@@ -11262,7 +11897,22 @@ function createStudioPanel(options) {
         if (!foundNow || !foundNow.editable) return;
         const curNow = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(foundNow.editable) : "";
         const needText = hasText && curNow.trim().length === 0;
-        const needAtts = hasAtts && !hasComposerAttachments(foundNow.container, foundNow.editable);
+        const hasAttsNow = hasAtts ? hasComposerAttachments(foundNow.container, foundNow.editable) : false;
+        if (hasAttsNow) attachmentsObservedInDom = true;
+        let needAtts = false;
+        if (hasAtts && !hasAttsNow) {
+          if (!attachmentsDispatched) {
+            needAtts = true;
+          } else if (attachmentRetryCount < 1) {
+            const editableRemounted = Boolean(attachmentsDispatchedEditable && foundNow.editable !== attachmentsDispatchedEditable);
+            const elapsedSinceInject = Date.now() - attachmentsDispatchedAt;
+            // Only re-inject attachments if they actually rendered and were wiped by React hydration,
+            // OR the composer editable genuinely remounted after a safe grace window — NEVER while slow PNG decoding is still in flight!
+            if (attachmentsObservedInDom || (editableRemounted && elapsedSinceInject >= 350)) {
+              needAtts = true;
+            }
+          }
+        }
         if (!needText && !needAtts) return;
         // React cold-hydration reset or remounted Lexical/attachments over our restored draft — re-apply cleanly!
         stickinessInFlight = true;
@@ -11273,11 +11923,21 @@ function createStudioPanel(options) {
             await insertTextIntoNativeComposerRich(foundNow.editable, draft.text);
           }
           if (needAtts) {
-            await insertAttachmentsIntoNativeComposer(draft.attachments, foundNow.container, foundNow.editable);
+            attachmentRetryCount += 1;
+            const addedRetry = await insertAttachmentsIntoNativeComposer(draft.attachments, foundNow.container, foundNow.editable);
+            if (addedRetry > 0) {
+              attachmentsDispatched = true;
+              attachmentsDispatchedAt = Date.now();
+              attachmentsDispatchedEditable = foundNow.editable;
+              lastAttInjectedInfo = { editable: foundNow.editable, chatKey, atMs: attachmentsDispatchedAt, count: draft.attachments.length };
+            }
+            if (hasComposerAttachments(foundNow.container, foundNow.editable)) {
+              attachmentsObservedInDom = true;
+            }
           }
         } finally {
           stickinessInFlight = false;
-          if (win && typeof win.setTimeout === "function") win.setTimeout(releaseIfCurrent, needAtts ? 600 : 350);
+          if (win && typeof win.setTimeout === "function") win.setTimeout(releaseIfCurrent, needAtts ? 1100 : 350);
           else releaseIfCurrent();
         }
       };
@@ -11358,8 +12018,27 @@ function createStudioPanel(options) {
           if (hasText && existingTxt.length === 0 && !earlyInjectedText) {
             await insertTextIntoNativeComposerRich(found.editable, draft.text);
           }
-          if (hasAtts && !existingAtt) {
-            await insertAttachmentsIntoNativeComposer(draft.attachments, found.container, found.editable);
+          const recentlyInjectedSameEditable = Boolean(
+            lastAttInjectedInfo.editable === found.editable &&
+            Date.now() - lastAttInjectedInfo.atMs < 2500 &&
+            (lastAttInjectedInfo.chatKey === chatKey || (migratedFromKey && lastAttInjectedInfo.chatKey === migratedFromKey))
+          );
+          if (hasAtts && !existingAtt && !recentlyInjectedSameEditable) {
+            const addedCount = await insertAttachmentsIntoNativeComposer(draft.attachments, found.container, found.editable);
+            if (addedCount > 0) {
+              attachmentsDispatched = true;
+              attachmentsDispatchedAt = Date.now();
+              attachmentsDispatchedEditable = found.editable;
+              lastAttInjectedInfo = { editable: found.editable, chatKey, atMs: attachmentsDispatchedAt, count: draft.attachments.length };
+            }
+            if (hasComposerAttachments(found.container, found.editable)) {
+              attachmentsObservedInDom = true;
+            }
+          } else if (hasAtts && (existingAtt || recentlyInjectedSameEditable)) {
+            attachmentsDispatched = true;
+            attachmentsDispatchedAt = Date.now();
+            attachmentsDispatchedEditable = found.editable;
+            if (existingAtt) attachmentsObservedInDom = true;
           }
           lastSavedDraftByChat.set(chatKey, draft);
           lastKnownComposerSnapByChat.set(chatKey, {
@@ -11377,7 +12056,7 @@ function createStudioPanel(options) {
           });
           scheduleStickinessCheck(found.container, found.editable);
         } finally {
-          if (win && typeof win.setTimeout === "function") win.setTimeout(releaseIfCurrent, hasAtts ? 600 : 360);
+          if (win && typeof win.setTimeout === "function") win.setTimeout(releaseIfCurrent, hasAtts ? 1100 : 360);
           else releaseIfCurrent();
         }
       };
@@ -11416,8 +12095,10 @@ function createStudioPanel(options) {
       draftFollowupTimer = null;
     }
     lastSavedDraftByChat.delete(chatKey);
-    lastKnownComposerSnapByChat.delete(chatKey);
+    lastKnownComposerSnapByChat.set(chatKey, { text: "", items: [], cleared: true });
     draftTextCacheByChat.delete(chatKey);
+    lastDraftObsSig = "";
+    lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
     draftDataUrlToFileName.clear();
     invokeIpc("agy-studio:clear-composer-draft", { chatKey });
 
@@ -11443,7 +12124,7 @@ function createStudioPanel(options) {
       const runConfirmedSweep = (passIdx) => {
         if (state.destroyed || isNormalCancelled()) return;
         const confirmed = isSubmitConfirmed();
-        if (wasVoiceActive && (confirmed || passIdx >= 2)) {
+        if (wasVoiceActive && (confirmed || passIdx >= 2) && findActiveVoiceDictationButton()) {
           stopActiveVoiceDictationIfAny({ abortStream: true });
         }
         if (!confirmed) return;
@@ -12027,6 +12708,7 @@ function createStudioPanel(options) {
           drawerOpen: Boolean(state.isOpen && state.activeTab === "appearance" && state.appearanceDockedRight),
           nudgeStep: state.pickerNudgeStep || 4,
           dragMoveActive: Boolean(state.inspectorDragMoveActive),
+          openDisclosures: state.openDisclosures,
         }
       ));
     }
@@ -12920,6 +13602,16 @@ function createStudioPanel(options) {
     }, Math.max(150, Number(delayMs) || 1800));
   }
 
+  function requestDirectQuotaRpcRefresh() {
+    if (!win || typeof win.postMessage !== "function") return false;
+    try {
+      win.postMessage({ __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } }, "*");
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function triggerQuotaSyncClick(opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const silent = Boolean(o.silent);
@@ -12928,142 +13620,67 @@ function createStudioPanel(options) {
     if (silent) {
       if (quotaSilentSyncInflight || isAgentRunningNow() || state.telemetry.isGenerating || isVoiceDictationActive()) return false;
       if (doc && doc.hidden) return false;
-      if (state.isOpen || state.usagePopOpen || state.agentPopoverOpen || state.contextPopoverOpen || state.liveEditOpen || state.pickerActive) return false;
-      if (now - (state.lastSilentQuotaSyncAt || 0) < 20000) return false;
-      if (now - (state.lastUserTypingAt || 0) < 1400) {
-        if (o.allowDefer !== false && win && typeof win.setTimeout === "function") {
-          scheduleSilentQuotaRefresh(2200, { reason: o.reason || "auto", isFollowup: true });
+      if (now - (state.lastSilentQuotaSyncAt || 0) < 15000) return false;
+    }
+
+    // Pure background refresh via direct read-only RPC replay + DOM/IPC snapshot:
+    // NEVER auto-clicks [data-testid="model-selector-trigger"], eliminating "Tools · Auto" flicker
+    // and unwanted native "Select model" popups.
+    state.lastSilentQuotaSyncAt = now;
+    const spinBtns = [];
+    if (!silent && rootEl && typeof rootEl.querySelectorAll === "function") {
+      try {
+        const found = rootEl.querySelectorAll('[data-action="sync-limits-now"]');
+        for (let i = 0; i < found.length; i += 1) {
+          if (found[i] && found[i].classList) {
+            found[i].classList.add("is-spinning");
+            spinBtns.push(found[i]);
+          }
         }
-        return false;
-      }
-      if (doc && typeof doc.querySelector === "function") {
-        const openNative = doc.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]');
-        if (openNative && !(hostEl && typeof hostEl.contains === "function" && hostEl.contains(openNative))) {
-          return false;
+        if (spinBtns.length > 0 && win && typeof win.setTimeout === "function") {
+          win.setTimeout(() => {
+            for (let i = 0; i < spinBtns.length; i += 1) {
+              try { spinBtns[i].classList.remove("is-spinning"); } catch (_e) {}
+            }
+          }, 700);
         }
-      }
+      } catch (_e) {}
+    }
+
+    const rpcDispatched = requestDirectQuotaRpcRefresh();
+    if (rpcDispatched && !silent) {
+      state.pendingManualQuotaToastAt = now;
     }
 
     const scrapedImmediately = scrapeDomQuotaSnapshot(true);
+    const bannerZeroSynced = syncZeroQuotaFromDomBanner(true);
     invokeIpc("agy-studio:get-quota-summary", { chatKey: state.activeChatKey || "__new__", forceFresh: true }).then((qs) => {
       if (!state.destroyed && qs) {
         applyQuotaSummary(qs);
+        if (!silent && !scrapedImmediately && !bannerZeroSynced && !state.hasObservedQuotaRpc) {
+          const fams = qs.families || {};
+          const hasAny = Boolean(
+            (fams.gemini && (typeof fams.gemini.fiveHourRem === "number" || typeof fams.gemini.weeklyRem === "number")) ||
+            (fams.claudeGpt && (typeof fams.claudeGpt.fiveHourRem === "number" || typeof fams.claudeGpt.weeklyRem === "number"))
+          );
+          if (hasAny) {
+            setToast(state.locale !== "en" ? "Лимиты обновлены" : "Limits refreshed", false);
+          } else if (state.pendingManualQuotaToastAt === now) {
+            setToast(
+              state.locale !== "en"
+                ? "Один раз откройте Настройки → Модели в Antigravity для привязки живых квот"
+                : "Open Settings → Models once in Antigravity to bind live quota sync",
+              false
+            );
+          }
+        }
       }
     });
-    if (scrapedImmediately) {
+    if (scrapedImmediately || bannerZeroSynced) {
       if (!silent) setToast(state.locale !== "en" ? "Лимиты синхронизированы" : "Limits synced", false);
       return true;
     }
-    // Briefly open & read the native model-selector popover (cloaked at opacity:0 so screen never flashes)
-    // to trigger Antigravity's official quota RPC + DOM progress snapshot when idle.
-    if (!quotaSilentSyncInflight && !isAgentRunningNow() && doc && typeof doc.querySelector === "function") {
-      const trig = doc.querySelector('[data-testid="model-selector-trigger"]');
-      const trigDisabled = Boolean(
-        !trig ||
-        trig.disabled ||
-        (typeof trig.getAttribute === "function" && (trig.getAttribute("disabled") !== null || trig.getAttribute("aria-disabled") === "true" || trig.getAttribute("data-disabled") !== null))
-      );
-      const alreadyOpen = Boolean(
-        trig && typeof trig.getAttribute === "function" && (trig.getAttribute("aria-expanded") === "true" || trig.getAttribute("data-state") === "open")
-      );
-      if (!trigDisabled && !alreadyOpen && typeof trig.click === "function") {
-        quotaSilentSyncInflight = true;
-        state.lastSilentQuotaSyncAt = now;
-        const rpcBefore = state.lastRpcQuotaAt || 0;
-        const prevFocused = doc.activeElement || null;
-        const wasFocusedInComposer = Boolean(
-          prevFocused &&
-          prevFocused !== doc.body &&
-          prevFocused !== trig &&
-          (prevFocused.tagName === "TEXTAREA" || prevFocused.tagName === "INPUT" || (typeof prevFocused.getAttribute === "function" && prevFocused.getAttribute("contenteditable") === "true"))
-        );
-        setSilentQuotaSyncCloak(true);
-        try { trig.click(); } catch (_e) {}
-        scheduleQuotaDomScrapeBurst();
-        let finished = false;
-        const finishSync = () => {
-          if (finished) return;
-          finished = true;
-          quotaSilentSyncInflight = false;
-          if (state.destroyed) {
-            setSilentQuotaSyncCloak(false);
-            return;
-          }
-          const gotDom = scrapeDomQuotaSnapshot(true);
-          const gotRpc = (state.lastRpcQuotaAt || 0) > rpcBefore;
-          try {
-            const KeyEv = (win && win.KeyboardEvent) || (typeof KeyboardEvent !== "undefined" ? KeyboardEvent : null);
-            if (KeyEv && typeof doc.dispatchEvent === "function") {
-              doc.dispatchEvent(new KeyEv("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true }));
-            }
-            const stillOpen = Boolean(
-              trig && typeof trig.getAttribute === "function" && (trig.getAttribute("aria-expanded") === "true" || trig.getAttribute("data-state") === "open")
-            );
-            if (stillOpen && typeof trig.click === "function") {
-              trig.click();
-            }
-          } catch (_e) {}
-          if (wasFocusedInComposer && prevFocused && typeof prevFocused.focus === "function" && doc.activeElement !== prevFocused) {
-            try { prevFocused.focus({ preventScroll: true }); } catch (_f) { try { prevFocused.focus(); } catch (_f2) {} }
-          }
-          if (win && typeof win.setTimeout === "function") {
-            silentQuotaCloakTimer = win.setTimeout(() => {
-              silentQuotaCloakTimer = null;
-              setSilentQuotaSyncCloak(false);
-            }, 55);
-          } else {
-            setSilentQuotaSyncCloak(false);
-          }
-          if (!silent && (gotDom || gotRpc)) {
-            setToast(state.locale !== "en" ? "Лимиты синхронизированы с Antigravity" : "Limits synced with Antigravity", false);
-          }
-        };
-        if (win && typeof win.setTimeout === "function") {
-          win.setTimeout(() => {
-            if (finished || state.destroyed) return;
-            const rpcArrived = (state.lastRpcQuotaAt || 0) > rpcBefore;
-            const domOk = scrapeDomQuotaSnapshot(true);
-            if (rpcArrived || domOk) {
-              finishSync();
-            } else {
-              win.setTimeout(() => {
-                if (finished || state.destroyed) return;
-                if ((state.lastRpcQuotaAt || 0) > rpcBefore || scrapeDomQuotaSnapshot(true)) {
-                  finishSync();
-                } else {
-                  win.setTimeout(finishSync, 220);
-                }
-              }, 190);
-            }
-          }, 190);
-        } else {
-          finishSync();
-        }
-        return true;
-      }
-    }
-    if (silent) return false;
-    // Fallback: check if View Usage button exists in DOM to trigger native refresh if user has no snapshot
-    if (doc && typeof doc.querySelectorAll === "function") {
-      const qs = state.quotaSummary;
-      const fams = qs && qs.families ? qs.families : null;
-      const gemRem = fams && fams.gemini ? fams.gemini.fiveHourRem : null;
-      const claRem = fams && fams.claudeGpt ? fams.claudeGpt.fiveHourRem : null;
-      const hasSnap = Boolean(gemRem !== null || claRem !== null);
-      if (!hasSnap) {
-        const btns = doc.querySelectorAll("button, a");
-        for (let i = 0; i < btns.length; i += 1) {
-          const b = btns[i];
-          if (!b || (hostEl && hostEl.contains(b))) continue;
-          const txt = (b.textContent || "").trim().toLowerCase();
-          if (txt === "посмотреть использование" || txt === "view usage") {
-            try { b.click(); } catch (_e) {}
-            break;
-          }
-        }
-      }
-    }
-    return false;
+    return Boolean(rpcDispatched);
   }
 
   function handleHotkeyAction(action) {
@@ -13093,6 +13710,19 @@ function createStudioPanel(options) {
           setToast(state.locale !== "en" ? "Кнопка диктовки не найдена в текущем чате" : "Dictation button not found in current chat", true);
         }
       }
+      return;
+    }
+    if (action === "summonOsContext" || action === "summonOsVoice") {
+      invokeIpc("agy-studio:trigger-os-summon", { withVoice: action === "summonOsVoice" }).then((res) => {
+        if (res && res.ok === false && res.error === "PC_ENGINE_BINARY_MISSING") {
+          setToast(state.locale !== "en" ? "Движок Rudex PC не найден" : "Rudex PC binary not found", true);
+        }
+      });
+      return;
+    }
+    if (action === "openTabPcControl") {
+      refreshPcEngineStatus();
+      setOpen(true, { tab: "pc-control" });
       return;
     }
     if (action === "toggleAgentPopover") {
@@ -13167,7 +13797,15 @@ function createStudioPanel(options) {
     }
     if (action === "toggleDarkLight") {
       const app = spCloneAppearance(state.settings.appearance);
-      const nextId = app.presetId === "claude-code-light" ? "claude-code-dark" : "claude-code-light";
+      const pairMap = {
+        "claude-code-light": "claude-code-dark",
+        "claude-code-dark": "claude-code-light",
+        "codex-light": "codex-dark",
+        "codex-dark": "codex-light",
+        "opencode-light": "opencode-dark",
+        "opencode-dark": "opencode-light",
+      };
+      const nextId = pairMap[app.presetId] || "claude-code-light";
       const found = spFindThemePreset(nextId);
       if (found) {
         app.presetId = found.id;
@@ -13341,6 +13979,8 @@ function createStudioPanel(options) {
       const setSub = actionEl.getAttribute("data-set-sub") || "";
       const widgetSub = actionEl.getAttribute("data-widget-sub") || "";
       const agentSub = actionEl.getAttribute("data-agent-sub") || "";
+      const wsSub = actionEl.getAttribute("data-ws-sub") || "";
+      if (wsSub && state.workshop) state.workshop.sub = wsSub;
       state.settingsSearchQuery = "";
       setOpen(true, {
         tab,
@@ -13911,7 +14551,7 @@ function createStudioPanel(options) {
       const cur = Object.assign({}, state.settings.liveEditInline || {});
       cur.showChatDock = false;
       saveSettingsPatch({ liveEditInline: cur });
-      setToast(state.locale !== "en" ? "Кнопка «Инструменты» скрыта (вернуть: Виджеты → Мини-окно)" : "«Tools» button hidden (restore in Widgets → Mini)", false);
+      setToast(state.locale !== "en" ? "Кнопка «Инструменты» скрыта (вернуть: Агент → Инструменты и правки)" : "«Tools» button hidden (restore in Agent → Tools & Live Edits)", false);
       return;
     }
     if (action === "toggle-quota-auto-bool") {
@@ -14158,6 +14798,26 @@ function createStudioPanel(options) {
       setOpen(true, { tab: "widgets", widgetSub: "limits" });
       return;
     }
+    if (action === "open-limits-widget-settings") {
+      const gearMode = spNormalizeStudioUi(state.settings.studioUi).widgetGearBehavior;
+      if (gearMode === "last-tab") setOpen(true);
+      else setOpen(true, { tab: "widgets", widgetSub: "limits" });
+      return;
+    }
+    if (action === "set-widget-gear-behavior") {
+      const v = actionEl.getAttribute("data-val") === "last-tab" ? "last-tab" : "widget-settings";
+      saveSettingsPatch({ studioUi: { widgetGearBehavior: v } });
+      return;
+    }
+    if (action === "reset-chat-quota") {
+      const key = state.activeChatKey || "__new__";
+      invokeIpc("agy-studio:reset-chat-quota", { chatKey: key, title: state.activeChatTitle || "" }).then((res) => {
+        if (state.destroyed) return;
+        if (res && res.summary) applyQuotaSummary(res.summary);
+        setToast(state.locale !== "en" ? "Расход лимитов этого чата сброшен" : "This chat's quota counter reset", false);
+      });
+      return;
+    }
     if (action === "set-widget-subsection") {
       const v = actionEl.getAttribute("data-val") || "limits";
       state.widgetSubSection = v === "mini" || v === "monitor" ? v : "limits";
@@ -14195,6 +14855,51 @@ function createStudioPanel(options) {
     if (action === "ws-set-scope") {
       state.workshop.scope = actionEl.getAttribute("data-val") || "global";
       renderStructure();
+      return;
+    }
+    if (action === "pc-toggle-field") {
+      const field = actionEl.getAttribute("data-field") || "";
+      if (field) {
+        const curPc = typeof rv5NormalizePcControl === "function"
+          ? rv5NormalizePcControl(state.settings.pcControl)
+          : Object.assign({}, state.settings.pcControl || {});
+        curPc[field] = !curPc[field];
+        state.settings.pcControl = curPc;
+        saveSettingsPatch({ pcControl: curPc });
+        renderStructure();
+      }
+      return;
+    }
+    if (action === "pc-set-cursor") {
+      const val = actionEl.getAttribute("data-val") || "smart";
+      const curPc = typeof rv5NormalizePcControl === "function"
+        ? rv5NormalizePcControl(state.settings.pcControl)
+        : Object.assign({}, state.settings.pcControl || {});
+      curPc.cursorMode = val === "snappy" || val === "human" || val === "turbo" ? val : "smart";
+      state.settings.pcControl = curPc;
+      saveSettingsPatch({ pcControl: curPc });
+      renderStructure();
+      return;
+    }
+    if (action === "pc-test-hud") {
+      invokeIpc("agy-studio:pc-test-hud", {}).then((res) => {
+        if (state.destroyed) return;
+        if (res && res.ok !== false) {
+          setToast(state.locale !== "en" ? "⚡ HUD-плашка показана сверху экрана" : "⚡ HUD pill displayed on top of screen", false);
+        } else {
+          setToast((res && res.error) || "HUD test error", true);
+        }
+      });
+      return;
+    }
+    if (action === "pc-summon-now") {
+      setOpen(false);
+      invokeIpc("agy-studio:trigger-os-summon", { withVoice: false });
+      return;
+    }
+    if (action === "pc-refresh-status") {
+      refreshPcEngineStatus();
+      setToast(state.locale !== "en" ? "Статус движка Rudex PC обновлён" : "Rudex PC engine status refreshed", false);
       return;
     }
     if (action === "ws-set-sub") {
@@ -14356,7 +15061,12 @@ function createStudioPanel(options) {
       });
       return;
     }
-    if (action === "open-settings") { setOpen(true); return; }
+    if (action === "open-settings") {
+      const gearMode = spNormalizeStudioUi(state.settings.studioUi).widgetGearBehavior;
+      if (gearMode === "last-tab") setOpen(true);
+      else setOpen(true, { tab: "widgets", widgetSub: "mini" });
+      return;
+    }
     if (action === "open-persona-tab") { setOpen(true, { tab: "persona", agentSub: "persona" }); return; }
     if (action === "open-export-limits") {
       setOpen(true, { tab: "widgets", widgetSub: "monitor" });
@@ -14396,6 +15106,8 @@ function createStudioPanel(options) {
         invokeIpc("agy-studio:get-quota-summary", { chatKey: state.activeChatKey || "__new__", forceFresh: true }).then((qs) => {
           if (!state.destroyed && qs) applyQuotaSummary(qs);
         });
+      } else if (tab === "pc-control") {
+        refreshPcEngineStatus();
       } else if (tab === "history") {
         refreshInputHistory();
       } else if (tab === "workshop") {
@@ -14440,6 +15152,14 @@ function createStudioPanel(options) {
       saveSettingsPatch({ studioUi: { widgetTheme: actionEl.getAttribute("data-val") || "glass" } });
       return;
     }
+    if (action === "toggle-studio-ui-bool") {
+      const f = actionEl.getAttribute("data-field");
+      if (f === "pinnedResizeEnabled") {
+        const sui = spNormalizeStudioUi(state.settings.studioUi);
+        saveSettingsPatch({ studioUi: { pinnedResizeEnabled: sui.pinnedResizeEnabled === false } });
+      }
+      return;
+    }
     if (action === "set-widget-scale") {
       const sc = actionEl.getAttribute("data-val") || "md";
       const z = sc === "sm" ? 85 : (sc === "lg" ? 120 : 100);
@@ -14476,6 +15196,68 @@ function createStudioPanel(options) {
       saveSettingsPatch({ studioUi: Object.assign({}, DEFAULT_STUDIO_UI) });
       return;
     }
+    if (action === "reset-all-settings") {
+      state.confirmResetAll = true;
+      renderStructure();
+      return;
+    }
+    if (action === "cancel-reset-all-settings") {
+      state.confirmResetAll = false;
+      renderStructure();
+      return;
+    }
+    if (action === "confirm-reset-all-settings") {
+      state.confirmResetAll = false;
+      cleanupTempUploadedMedia();
+      const defApp = spCloneAppearance(spDefaultAppearance());
+      const defGreet = spCloneGreeting(null);
+      const defStudio = Object.assign({}, DEFAULT_STUDIO_UI);
+      const defLimits = typeof RUDEX_LIMITS_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_LIMITS_DEFAULTS) : { enabled: false };
+      const defQa = typeof RUDEX_QUOTA_AUTOMATION_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_QUOTA_AUTOMATION_DEFAULTS) : { notifyOnReset: true, notifyWhenClosed: false, notifySound: true, autoContinueEnabled: false, autoContinueScope: "all", autoContinueChatKeys: [], autoContinueCurrentKey: "", autoContinuePrompt: "", autoContinueRetryFirst: true };
+      const defKb = typeof RUDEX_KEYBINDINGS_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_KEYBINDINGS_DEFAULTS) : {};
+      const defLe = typeof RUDEX_LIVE_EDIT_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS) : { enabled: true, sendKey: "enter", urgentIntercept: false };
+      const defAp = typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false };
+      const defOpt = typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceEnabled: true, voiceVerbatimMode: true, voiceFastFinalize: true, voiceShowBadge: true, voiceTextCleanup: false, webSearchFreshness: true, animMode: "native", animFreezeHidden: false };
+      const defPc = typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: true, backgroundMode: true, allowHostShell: false, hudEnabled: true, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false };
+      state.appearanceDraft = spCloneAppearance(defApp);
+      state.greetingDraft = spCloneGreeting(defGreet);
+      state.appearanceDirty = false;
+      state.appearanceUndoStack = [];
+      state.appearanceRedoStack = [];
+      state.recordingKeybindingId = "";
+      invokeIpc("agy-studio:set-recording-keybinding", { active: false });
+      const optCtrl = ensureRudexOptimizer();
+      if (optCtrl) optCtrl.apply(defOpt, state.locale);
+      saveSettingsPatch({
+        panelEnabled: true,
+        pinned: true,
+        viewMode: "mini",
+        layoutMode: "docked",
+        dockPosition: "bottom-right",
+        miniFields: { status: true, lang: true, tps: true, respTokens: false, chatTokens: false, model: false, quota: false, exportBtn: false },
+        thinkingInRussian: false,
+        workLogInRussian: false,
+        thinkingTranslatorUrl: "",
+        composerDraftsEnabled: true,
+        inputHistoryEnabled: true,
+        autoCheckUpdates: true,
+        zenMode: false,
+        customLabels: [],
+        appearance: defApp,
+        greeting: defGreet,
+        studioUi: defStudio,
+        limitsWidget: defLimits,
+        quotaAutomation: defQa,
+        keybindings: defKb,
+        liveEditInline: defLe,
+        agentProfileDefault: defAp,
+        optimization: defOpt,
+        pcControl: defPc,
+      });
+      setToast(state.locale !== "en" ? "Все настройки сброшены по умолчанию" : "All settings reset to defaults", false);
+      renderStructure();
+      return;
+    }
     if (action === "toggle-appearance-dock") {
       state.appearanceDockedRight = !state.appearanceDockedRight;
       state.appearanceLivePreview = true;
@@ -14502,16 +15284,119 @@ function createStudioPanel(options) {
       renderStructure();
       return;
     }
+    if (action === "open-settings-presets") {
+      setOpen(true, { tab: "settings", subTab: "presets" });
+      return;
+    }
+    if (action === "save-settings-preset") {
+      const inp = modalMountEl ? modalMountEl.querySelector('[data-role="newSettingsPresetInput"]') : null;
+      const rawName = (inp && typeof inp.value === "string" ? inp.value : state.newSettingsPresetName) || "";
+      const cleanName = rawName.trim();
+      if (!cleanName) {
+        setToast(state.locale !== "en" ? "Введите название пресета" : "Enter a preset name", true);
+        return;
+      }
+      const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets.slice(0, 24) : [];
+      const existingIdx = list.findIndex((x) => x && x.name.toLowerCase() === cleanName.toLowerCase());
+      const existingId = existingIdx >= 0 ? list[existingIdx].id : "";
+      const entry = buildCurrentSettingsPresetEntry(cleanName, existingId);
+      if (!entry) return;
+      if (existingIdx >= 0) {
+        entry.createdAt = list[existingIdx].createdAt || entry.createdAt;
+        list[existingIdx] = entry;
+      } else {
+        list.unshift(entry);
+      }
+      state.newSettingsPresetName = "";
+      saveSettingsPatch({ settingsPresets: list.slice(0, 24), activeSettingsPresetId: entry.id });
+      setToast(state.locale !== "en" ? `Пресет «${entry.name}» сохранён` : `Preset "${entry.name}" saved`, false);
+      renderStructure();
+      return;
+    }
+    if (action === "apply-settings-preset") {
+      const pid = actionEl.getAttribute("data-id") || "";
+      if (pid) applySettingsPresetById(pid);
+      return;
+    }
+    if (action === "start-rename-settings-preset") {
+      const pid = actionEl.getAttribute("data-id") || "";
+      const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
+      const item = list.find((x) => x && x.id === pid);
+      if (item) {
+        state.renamingSettingsPresetId = item.id;
+        state.renameSettingsPresetDraft = item.name;
+        renderStructure();
+      }
+      return;
+    }
+    if (action === "cancel-rename-settings-preset") {
+      state.renamingSettingsPresetId = "";
+      state.renameSettingsPresetDraft = "";
+      renderStructure();
+      return;
+    }
+    if (action === "commit-rename-settings-preset") {
+      const pid = actionEl.getAttribute("data-id") || state.renamingSettingsPresetId;
+      const inp = modalMountEl ? modalMountEl.querySelector('[data-role="renameSettingsPresetInput"]') : null;
+      const nextName = String((inp && typeof inp.value === "string" ? inp.value : state.renameSettingsPresetDraft) || "").trim().slice(0, 60);
+      if (!nextName) {
+        setToast(state.locale !== "en" ? "Имя пресета не может быть пустым" : "Preset name cannot be empty", true);
+        return;
+      }
+      const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets.slice() : [];
+      const idx = list.findIndex((x) => x && x.id === pid);
+      if (idx >= 0) {
+        list[idx] = Object.assign({}, list[idx], { name: nextName, updatedAt: Date.now() });
+        state.renamingSettingsPresetId = "";
+        state.renameSettingsPresetDraft = "";
+        saveSettingsPatch({ settingsPresets: list });
+        setToast(state.locale !== "en" ? `Пресет переименован в «${nextName}»` : `Renamed preset to "${nextName}"`, false);
+        renderStructure();
+      }
+      return;
+    }
+    if (action === "update-settings-preset") {
+      const pid = actionEl.getAttribute("data-id") || "";
+      const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets.slice() : [];
+      const idx = list.findIndex((x) => x && x.id === pid);
+      if (idx >= 0) {
+        const updated = buildCurrentSettingsPresetEntry(list[idx].name, list[idx].id);
+        if (updated) {
+          updated.createdAt = list[idx].createdAt || updated.createdAt;
+          list[idx] = updated;
+          saveSettingsPatch({ settingsPresets: list, activeSettingsPresetId: updated.id });
+          setToast(state.locale !== "en" ? `Пресет «${updated.name}» обновлён текущими настройками` : `Updated preset "${updated.name}" with current settings`, false);
+          renderStructure();
+        }
+      }
+      return;
+    }
+    if (action === "delete-settings-preset") {
+      const pid = actionEl.getAttribute("data-id") || "";
+      const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
+      const removed = list.find((x) => x && x.id === pid);
+      const nextList = list.filter((x) => x && x.id !== pid);
+      const nextActive = state.settings.activeSettingsPresetId === pid ? "" : state.settings.activeSettingsPresetId;
+      if (state.renamingSettingsPresetId === pid) {
+        state.renamingSettingsPresetId = "";
+        state.renameSettingsPresetDraft = "";
+      }
+      saveSettingsPatch({ settingsPresets: nextList, activeSettingsPresetId: nextActive });
+      if (removed) {
+        setToast(state.locale !== "en" ? `Пресет «${removed.name}» удалён` : `Deleted preset "${removed.name}"`, false);
+      }
+      renderStructure();
+      return;
+    }
     if (action === "set-settings-subtab") {
       const rawSub = actionEl.getAttribute("data-val") || "system";
-      const sub = ["system", "optimization", "studio", "hotkeys"].indexOf(rawSub) >= 0 ? rawSub : "system";
+      const sub = ["system", "presets", "optimization", "studio", "hotkeys"].indexOf(rawSub) >= 0 ? rawSub : "system";
       state.settingsSubTab = sub;
       if (sub === "system") {
         invokeIpc("agy-studio:get-update-state").then((upd) => {
           if (!state.destroyed && upd) applyUpdateStatus(upd);
         });
       }
-      if (sub === "optimization") refreshPerfDiagnostics();
       renderStructure();
       return;
     }
@@ -15009,16 +15894,17 @@ function createStudioPanel(options) {
         return;
       }
       const isCodex = suite === "codex";
-      const presetId = isCodex ? "obsidian-glass" : "claude-terminal";
+      const presetId = isCodex ? "codex-dark" : "opencode-dark";
       const pr = spFindThemePreset(presetId);
       const sw = pr && pr.vars ? pr.vars : null;
       pushAppearanceUndo();
       state.appearanceDraft.presetId = presetId;
-      state.appearanceDraft.customAccent = true;
-      state.appearanceDraft.accentColor = isCodex ? "#e4e4e7" : "#38bdf8";
+      state.appearanceDraft.customAccent = false;
+      state.appearanceDraft.accentColor = (sw && sw.accentColor) || (isCodex ? "#e4e4e7" : "#fab283");
       if (sw) {
         state.appearanceDraft.canvasBg = sw.canvasBg;
         state.appearanceDraft.cardBg = sw.cardBg;
+        if (sw.sidebarBg) state.appearanceDraft.sidebarBg = sw.sidebarBg;
       }
       state.appearanceDraft.radius = isCodex ? 14 : 6;
       if (state.appearanceDraft.corners) {
@@ -15140,6 +16026,19 @@ function createStudioPanel(options) {
         }
         state.appearanceDraft.canvasBg = pr.vars.canvasBg;
         state.appearanceDraft.cardBg = pr.vars.cardBg;
+        if (pr.id === "liquid-glass") {
+          state.appearanceDraft.glassOpacity = 58;
+          state.appearanceDraft.glassBlur = 22;
+          state.appearanceDraft.messageStyle = "glass";
+        } else if (pr.id === "obsidian-glass") {
+          state.appearanceDraft.glassOpacity = 62;
+          state.appearanceDraft.glassBlur = 20;
+          state.appearanceDraft.messageStyle = "glass";
+        } else if (pr.id === "midnight-neon") {
+          state.appearanceDraft.glassOpacity = 66;
+          state.appearanceDraft.glassBlur = 18;
+          state.appearanceDraft.messageStyle = "glass";
+        }
       }
       markAppearanceDirty();
       renderStructure();
@@ -15366,6 +16265,9 @@ function createStudioPanel(options) {
           c.overlays = pr.all;
           c.inputs = Math.min(24, pr.all);
         }
+        if (state.appearanceDraft.uiStyle && Number(state.appearanceDraft.uiStyle.composerRadius) > 0) {
+          state.appearanceDraft.uiStyle.composerRadius = 0;
+        }
         markAppearanceDirty();
         renderStructure();
       }
@@ -15575,15 +16477,75 @@ function createStudioPanel(options) {
       return;
     }
     if (action === "reset-appearance") {
-      cleanupTempUploadedMedia();
+      const sub = state.appearanceSubTab || "theme";
+      const isRuReset = state.locale !== "en";
       const defApp = spCloneAppearance(spDefaultAppearance());
       const defGreet = spCloneGreeting(null);
-      state.appearanceDraft = spCloneAppearance(defApp);
-      state.greetingDraft = spCloneGreeting(defGreet);
+      if (sub === "greeting") {
+        state.greetingDraft = spCloneGreeting(defGreet);
+        state.appearanceDirty = false;
+        saveSettingsPatch({ greeting: defGreet });
+        syncTranslatorGreeting(defGreet);
+        setToast(isRuReset ? "Приветствие сброшено по умолчанию" : "Greeting reset to defaults", false);
+        renderStructure();
+        return;
+      }
+      pushAppearanceUndo();
+      const nextDraft = spCloneAppearance(state.appearanceDraft);
+      let toastText = tr.appResetMsg;
+      if (sub === "corners") {
+        nextDraft.corners = spCloneAppearance(defApp).corners;
+        nextDraft.radius = defApp.radius;
+        if (nextDraft.uiStyle) nextDraft.uiStyle.composerRadius = 0;
+        toastText = isRuReset ? "Углы сброшены по умолчанию" : "Corners reset to defaults";
+      } else if (sub === "theme") {
+        nextDraft.presetId = defApp.presetId;
+        nextDraft.customAccent = defApp.customAccent;
+        nextDraft.accentColor = defApp.accentColor;
+        nextDraft.canvasBg = defApp.canvasBg;
+        nextDraft.cardBg = defApp.cardBg;
+        nextDraft.customSidebarBg = defApp.customSidebarBg;
+        nextDraft.sidebarBg = defApp.sidebarBg;
+        nextDraft.customBorderColor = defApp.customBorderColor;
+        nextDraft.borderColor = defApp.borderColor;
+        nextDraft.uiPolish = defApp.uiPolish;
+        toastText = isRuReset ? "Тема и цвета сброшены по умолчанию" : "Theme & colors reset to defaults";
+      } else if (sub === "uistyle") {
+        nextDraft.uiStyle = spDefaultUiStyle();
+        toastText = isRuReset ? "Стиль UI сброшен по умолчанию" : "UI style reset to defaults";
+      } else if (sub === "wallpaper") {
+        cleanupTempUploadedMedia();
+        nextDraft.wallpaper = spCloneAppearance(defApp).wallpaper;
+        toastText = isRuReset ? "Обои сброшены по умолчанию" : "Wallpaper reset to defaults";
+      } else if (sub === "surface") {
+        nextDraft.glassOpacity = defApp.glassOpacity;
+        nextDraft.sidebarOpacity = defApp.sidebarOpacity;
+        nextDraft.glassBlur = defApp.glassBlur;
+        nextDraft.messageCardOpacity = defApp.messageCardOpacity;
+        nextDraft.highContrastText = defApp.highContrastText;
+        nextDraft.borderStrength = defApp.borderStrength;
+        nextDraft.borderPreset = defApp.borderPreset;
+        nextDraft.messageStyle = defApp.messageStyle;
+        toastText = isRuReset ? "Стекло и рамки сброшены по умолчанию" : "Glass & borders reset to defaults";
+      } else if (sub === "text") {
+        nextDraft.typography = spCloneAppearance(defApp).typography;
+        toastText = isRuReset ? "Шрифты сброшены по умолчанию" : "Fonts reset to defaults";
+      } else if (sub === "elements") {
+        nextDraft.elementOverrides = [];
+        nextDraft.overridesPaused = false;
+        state.pickerSelected = null;
+        if (typeof renderPickerMount === "function") renderPickerMount();
+        toastText = isRuReset ? "Правки элементов сброшены" : "Element overrides reset";
+      } else {
+        cleanupTempUploadedMedia();
+        Object.assign(nextDraft, defApp);
+      }
+      state.appearanceDraft = spCloneAppearance(nextDraft);
       state.appearanceDirty = false;
       state.appearanceLivePreview = state.isOpen && state.activeTab === "appearance";
-      saveSettingsPatch({ appearance: defApp, greeting: defGreet });
-      setToast(tr.appResetMsg, false);
+      saveSettingsPatch({ appearance: spCloneAppearance(nextDraft) });
+      setToast(toastText, false);
+      renderStructure();
       return;
     }
     if (action === "toggle-export-opt") {
@@ -15672,46 +16634,6 @@ function createStudioPanel(options) {
     }
     if (action === "refresh-perf-diag") {
       refreshPerfDiagnostics();
-      return;
-    }
-    if (action === "select-local-voice-model") {
-      const modelId = actionEl.getAttribute("data-val") || "ru-fast";
-      const curOpt = Object.assign({}, state.settings.optimization || {}, { voiceLocalModel: modelId, voiceEngine: "auto" });
-      state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(curOpt) : curOpt;
-      const optCtrl = ensureRudexOptimizer();
-      if (optCtrl) optCtrl.apply(state.settings.optimization, state.locale);
-      saveSettingsPatch({ optimization: { voiceLocalModel: modelId, voiceEngine: "auto" } });
-      refreshLocalVoiceStatus(modelId);
-      renderStructure();
-      return;
-    }
-    if (action === "install-local-voice") {
-      if (state.localVoice && state.localVoice.installing) return;
-      const modelId = actionEl.getAttribute("data-model") || (state.settings.optimization && state.settings.optimization.voiceLocalModel) || "ru-fast";
-      state.localVoice.installing = true;
-      state.localVoice.progressPct = 2;
-      state.localVoice.progressMsg = state.locale !== "en" ? "Подготовка загрузки..." : "Preparing download...";
-      state.localVoice.error = "";
-      renderStructure();
-      invokeIpc("agy-studio:local-voice-install", { modelId }).then((res) => {
-        if (state.destroyed) return;
-        state.localVoice.installing = false;
-        if (res && res.ok && res.status) {
-          state.localVoice.status = res.status;
-          state.localVoice.progressPct = 100;
-          state.localVoice.progressMsg = "";
-          saveSettingsPatch({ optimization: { voiceLocalModel: modelId, voiceEngine: "auto" } });
-          const optCtrl = ensureRudexOptimizer();
-          if (optCtrl && typeof optCtrl.setLocalVoiceReady === "function") {
-            optCtrl.setLocalVoiceReady(Boolean(res.status.installed));
-          }
-          setToast(state.locale !== "en" ? "Модель установлена и выбрана по умолчанию" : "Model installed and set as default", false);
-        } else {
-          state.localVoice.error = (res && res.error) ? String(res.error) : "Install failed";
-          setToast(state.localVoice.error, true);
-        }
-        renderStructure();
-      });
       return;
     }
     if (action === "clean-caches") {
@@ -15807,6 +16729,9 @@ function createStudioPanel(options) {
       if (!draft.corners) draft.corners = spDefaultAppearance().corners;
       draft.corners[sub] = n;
       if (sub === "all") draft.radius = n;
+      if ((sub === "all" || sub === "composer") && draft.uiStyle && Number(draft.uiStyle.composerRadius) > 0) {
+        draft.uiStyle.composerRadius = 0;
+      }
       labelText = `${n}px`;
       updateLiveCornersPreviewDom();
     } else if (field.startsWith("studioUi.")) {
@@ -16028,6 +16953,8 @@ function createStudioPanel(options) {
     if (tEl.closest('[data-no-drag="1"]') || tEl.closest("button")) return;
 
     if (state.settings.pinned) {
+      const sui = spNormalizeStudioUi(state.settings.studioUi);
+      if (sui.pinnedResizeEnabled === false) return;
       const body = tEl.closest('[data-widget-body="1"]');
       if (!body) return;
       if (widgetResizeState) {
@@ -16042,7 +16969,6 @@ function createStudioPanel(options) {
         : { left: 900, top: 700, width: 240, height: 40 };
       const vw = win && win.innerWidth ? win.innerWidth : 1280;
       const vh = win && win.innerHeight ? win.innerHeight : 800;
-      const sui = spNormalizeStudioUi(state.settings.studioUi);
       const st = {
         pointerId: e.pointerId,
         downX: e.clientX,
@@ -16202,6 +17128,15 @@ function createStudioPanel(options) {
     }
     if (limitsResizeState && limitsMountEl) {
       const rs = limitsResizeState;
+      rs.lastX = e.clientX;
+      rs.lastY = e.clientY;
+      if (!rs.armed) {
+        if (Math.hypot(e.clientX - rs.downX, e.clientY - rs.downY) > RESIZE_CANCEL_MOVE_PX) {
+          cancelPendingResizeHold(rs, limitsMountEl);
+          limitsResizeState = null;
+        }
+        return;
+      }
       const dx = e.clientX - rs.startX;
       const dy = e.clientY - rs.startY;
       if (!rs.moved && Math.hypot(dx, dy) < 4) return;
@@ -16211,6 +17146,7 @@ function createStudioPanel(options) {
         limitsMountEl.classList.add("is-resizing");
       }
       const boxEl = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector(".rx-limits-box") : null;
+      const hudEl = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector('[data-role="limitsResizeHud"]') : null;
       const lw = typeof rv5NormalizeLimitsWidget === "function"
         ? rv5NormalizeLimitsWidget(state.settings.limitsWidget)
         : Object.assign({}, state.settings.limitsWidget);
@@ -16220,7 +17156,9 @@ function createStudioPanel(options) {
         rs.currentScale = nextScale;
         lw.scale = nextScale;
         state.settings.limitsWidget = lw;
-        if (boxEl && boxEl.style) boxEl.style.zoom = (nextScale / 100).toFixed(2);
+        const appFactor = getEffectiveAppFactor();
+        if (boxEl && boxEl.style) boxEl.style.zoom = ((nextScale / 100) / appFactor).toFixed(3);
+        if (hudEl) hudEl.textContent = `${nextScale}%`;
         if (modalMountEl) {
           setLiveSlot(modalMountEl, '[data-live-lim-val="scale"]', `${nextScale}%`, false);
           const inp = modalMountEl.querySelector('[data-limits-field="scale"]');
@@ -16237,6 +17175,7 @@ function createStudioPanel(options) {
           boxEl.style.maxWidth = `${nextW}px`;
         }
         limitsMountEl.style.maxWidth = "";
+        if (hudEl) hudEl.textContent = `${nextW}px`;
         if (modalMountEl) {
           setLiveSlot(modalMountEl, '[data-live-lim-val="width"]', `${nextW}px`, false);
           const inp = modalMountEl.querySelector('[data-limits-field="width"]');
@@ -16332,13 +17271,11 @@ function createStudioPanel(options) {
     if (limitsResizeState) {
       const rs = limitsResizeState;
       limitsResizeState = null;
-      if (limitsMountEl) {
-        if (limitsMountEl.classList && typeof limitsMountEl.classList.remove === "function") limitsMountEl.classList.remove("is-resizing");
-        if (typeof limitsMountEl.releasePointerCapture === "function" && rs.pointerId !== undefined) {
-          try { limitsMountEl.releasePointerCapture(rs.pointerId); } catch (_e) {}
-        }
+      cancelPendingResizeHold(rs, limitsMountEl);
+      if (limitsMountEl && typeof limitsMountEl.releasePointerCapture === "function" && rs.pointerId !== undefined) {
+        try { limitsMountEl.releasePointerCapture(rs.pointerId); } catch (_e) {}
       }
-      if (rs.moved) {
+      if (rs.armed && rs.moved) {
         const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : Object.assign({}, state.settings.limitsWidget);
         if (rs.mode === "scale") lw.scale = rs.currentScale;
         else lw.width = rs.currentWidth;
@@ -16456,6 +17393,10 @@ function createStudioPanel(options) {
         state.newPresetName = target.value || "";
       } else if (role === "newProfileInput") {
         state.newProfileName = target.value || "";
+      } else if (role === "newSettingsPresetInput") {
+        state.newSettingsPresetName = target.value || "";
+      } else if (role === "renameSettingsPresetInput") {
+        state.renameSettingsPresetDraft = target.value || "";
       } else if (role === "settingsSearch") {
         state.settingsSearchQuery = target.value || "";
         const hitsHtml = buildSearchHitsHtml(state.settingsSearchQuery, state.locale !== "en");
@@ -16707,12 +17648,46 @@ function createStudioPanel(options) {
     rootEl.addEventListener("keydown", (e) => {
       const target = e ? e.target : null;
       if (!target || typeof target.getAttribute !== "function") return;
+      if (target.getAttribute("data-role") === "newSettingsPresetInput" && e.key === "Enter" && !e.isComposing) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        const saveBtn = modalMountEl ? modalMountEl.querySelector('[data-action="save-settings-preset"]') : null;
+        if (saveBtn) handleActionClick(saveBtn);
+        return;
+      }
+      if (target.getAttribute("data-role") === "renameSettingsPresetInput" && !e.isComposing) {
+        if (e.key === "Enter") {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          const commitBtn = modalMountEl ? modalMountEl.querySelector('[data-action="commit-rename-settings-preset"]') : null;
+          if (commitBtn) handleActionClick(commitBtn);
+          return;
+        }
+        if (e.key === "Escape") {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          state.renamingSettingsPresetId = "";
+          state.renameSettingsPresetDraft = "";
+          renderStructure();
+          return;
+        }
+      }
       if (target.getAttribute("data-role") === "settingsSearch" && e.key === "Enter" && !e.isComposing) {
         const firstHit = modalMountEl ? modalMountEl.querySelector('[data-role="searchHits"] [data-action="jump-search-hit"]') : null;
         if (firstHit) {
           if (typeof e.preventDefault === "function") e.preventDefault();
           handleActionClick(firstHit);
         }
+        return;
+      }
+      if (target.getAttribute("data-agent-list") && e.key === "Enter" && !e.isComposing) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        const agentListKey = target.getAttribute("data-agent-list");
+        const arr = String(target.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+        delete state.workshop.draft["agentList_" + agentListKey];
+        const keepDef = Boolean(state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats);
+        const next = Object.assign({}, state.chatAgentProfile, { [agentListKey]: arr, applyToNewChats: keepDef });
+        const cnt = typeof rv5CountActiveAgentFeatures === "function" ? rv5CountActiveAgentFeatures(next) : arr.length;
+        next.enabled = cnt > 0;
+        saveChatAgentProfile(next, { setAsDefault: keepDef });
+        setToast(state.locale !== "en" ? "Приоритетные скиллы сохранены" : "Pinned skills saved", false);
         return;
       }
       if (target.getAttribute("data-role") === "liveEditInput" && e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
@@ -16953,6 +17928,7 @@ function createStudioPanel(options) {
       } else if (target.getAttribute("data-agent-list")) {
         const agentListKey = target.getAttribute("data-agent-list");
         const arr = String(target.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+        delete state.workshop.draft["agentList_" + agentListKey];
         const keepDef = Boolean(state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats);
         const next = Object.assign({}, state.chatAgentProfile, { [agentListKey]: arr, applyToNewChats: keepDef });
         const cnt = typeof rv5CountActiveAgentFeatures === "function" ? rv5CountActiveAgentFeatures(next) : arr.length;
@@ -16994,6 +17970,8 @@ function createStudioPanel(options) {
         renderLimitsWidgetMount();
         positionPopover();
         positionChatDock();
+        renderUpdateToast();
+        if (state.usagePopOpen) renderModelUsagePopover();
         if (annotatorCtrl && typeof annotatorCtrl.isOpen === "function" && annotatorCtrl.isOpen() && typeof annotatorCtrl.fitCanvasDisplay === "function") {
           annotatorCtrl.fitCanvasDisplay();
         }
@@ -17047,12 +18025,50 @@ function createStudioPanel(options) {
           triggerFastNavSample();
           return;
         }
+        if (kind === "account-changed") {
+          state.lastQuotaScrapeSig = "";
+          state.lastRpcQuotaAt = 0;
+          state.lastSilentQuotaSyncAt = 0;
+          state.lastLimitsQuotaSig = "";
+          state.lastBannerZeroQuotaSig = "";
+          state.lastBannerZeroQuotaAt = 0;
+          invokeIpc("agy-studio:account-changed", {
+            email: typeof p.email === "string" ? p.email : "",
+            signedOut: Boolean(p.signedOut),
+          }).then((res) => {
+            if (!state.destroyed && res && res.summary) {
+              applyQuotaSummary(res.summary);
+            }
+            if (!state.destroyed && !p.signedOut) {
+              requestDirectQuotaRpcRefresh();
+              if (win && typeof win.setTimeout === "function") {
+                win.setTimeout(() => {
+                  if (!state.destroyed && (state.lastRpcQuotaAt || 0) === 0) {
+                    triggerQuotaSyncClick({ silent: true, reason: "account-switch" });
+                  }
+                }, 1500);
+              }
+            }
+          });
+          return;
+        }
+        if (kind === "quota-refresh-result") {
+          if (p.usedRpc) state.hasObservedQuotaRpc = true;
+          if (p.ok && state.pendingManualQuotaToastAt && Date.now() - state.pendingManualQuotaToastAt < 4000) {
+            state.pendingManualQuotaToastAt = 0;
+            setToast(state.locale !== "en" ? "Лимиты синхронизированы с Antigravity" : "Limits synced with Antigravity", false);
+          }
+          return;
+        }
         if (kind === "quota-rpc") {
           if (!p.gemini && !p.claudeGpt) return;
+          state.hasObservedQuotaRpc = true;
           state.lastRpcQuotaAt = Date.now();
           invokeIpc("agy-studio:sync-quota-snapshot", {
             gemini: p.gemini || null,
             claudeGpt: p.claudeGpt || null,
+            accountEmail: typeof p.accountEmail === "string" ? p.accountEmail : "",
+            isAuthoritative: Boolean(p.isAuthoritative),
             activeChatKey: state.activeChatKey || "__new__",
             source: "official-rpc",
           }).then((res) => {
@@ -17063,6 +18079,8 @@ function createStudioPanel(options) {
           return;
         }
         if (kind === "composer-file" && typeof p.dataUrl === "string" && p.dataUrl.startsWith("data:")) {
+          // Ignore echoes of Rudex's own synthetic attachment restore events
+          if (isRestoringDraft || Date.now() < syntheticAttachUntil) return;
           const mime = String(p.mime || "").toLowerCase();
           const fname = String(p.name || "").trim() || `file-${Date.now()}`;
           const isImg = mime.startsWith("image/") || p.dataUrl.startsWith("data:image/") || /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(fname);
@@ -17367,7 +18385,10 @@ function createStudioPanel(options) {
         const meta = tid + " " + lbl;
         const hasSendAttr = btn.getAttribute("data-rudex-comp-send") === "1";
         const hasSendWord = /\b(?:send|submit|queue|enqueue)\b|отправ|очеред/i.test(meta);
-        const isCancelBtn = !hasSendWord && (tid === "input-cancel-button" || tid === "cancel-invocation-button" || /^(?:cancel|abort|stop|останов|прерв|отмен)/i.test(lbl));
+        const clsStr = typeof btn.className === "string" ? btn.className : "";
+        const isHardCancelTid = tid === "input-cancel-button" || tid === "cancel-invocation-button" || tid === "stop-button" || tid === "cancel-button";
+        const isRedStopBtn = /\b(?:bg-red-|text-red-|destructive)\b/i.test(clsStr) && !hasSendWord;
+        const isCancelBtn = isHardCancelTid || isRedStopBtn || (!hasSendWord && /^(?:cancel|abort|stop|останов|прерв|отмен|прекрат)/i.test(lbl));
         if (isCancelBtn) return;
         if (!hasSendAttr && !hasSendWord && /cancel|abort|отмен|model|mode|attach|upload|plus|add|remove|delete|close|удал|закры/.test(meta)) return;
         if (!hasSendAttr && !hasSendWord && /mic|voice|dictat|record|stop|останов/.test(meta)) return;
@@ -17413,6 +18434,7 @@ function createStudioPanel(options) {
       docPasteHandler = (e) => {
         if (!e || e.__rudexPasteHandled) return;
         e.__rudexPasteHandled = true;
+        if (isRestoringDraft || Date.now() < syntheticAttachUntil) return;
         if (annotatorCtrl && typeof annotatorCtrl.isOpen === "function" && annotatorCtrl.isOpen()) {
           annotatorCtrl.handlePaste(e);
           return;
@@ -17448,7 +18470,7 @@ function createStudioPanel(options) {
           );
           if (inComp) {
             invokeIpc("agy-studio:read-clipboard-image").then((res) => {
-              if (!state.destroyed && res && res.ok && res.dataUrl && res.dataUrl.startsWith("data:image/")) {
+              if (!state.destroyed && !isRestoringDraft && Date.now() >= syntheticAttachUntil && res && res.ok && res.dataUrl && res.dataUrl.startsWith("data:image/")) {
                 cacheOriginalImageDataUrl(res.dataUrl, `clipboard-${Date.now()}.png`, "image/png");
                 if (!isRestoringDraft && Date.now() > draftJustSubmittedUntil) {
                   state.userEditedComposerInChat = true;
@@ -17464,6 +18486,7 @@ function createStudioPanel(options) {
       attachEarlyCaptureHandlers();
 
       docDropHandler = (e) => {
+        if (isRestoringDraft || Date.now() < syntheticAttachUntil) return;
         const files = e && e.dataTransfer && e.dataTransfer.files;
         if (files && files.length) {
           for (let i = 0; i < files.length; i += 1) {
@@ -17478,6 +18501,7 @@ function createStudioPanel(options) {
       doc.addEventListener("drop", docDropHandler, true);
 
       docFileChangeHandler = (e) => {
+        if (isRestoringDraft || Date.now() < syntheticAttachUntil) return;
         const inp = e && e.target;
         if (!inp || inp.tagName !== "INPUT" || inp.type !== "file" || !inp.files) return;
         if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(inp)) return;
@@ -17716,8 +18740,15 @@ function createStudioPanel(options) {
         const tEl = e.target;
         if (!tEl || typeof tEl.closest !== "function" || tEl.closest("button")) return;
         const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : state.settings.limitsWidget;
-        const resizeGrip = tEl.closest('[data-limits-resize="1"]');
-        if (resizeGrip) {
+        const isDockedUi = Boolean(lw && lw.pinned && lw.position !== "floating");
+        if (isDockedUi) {
+          if (lw.pinnedResizeEnabled === false) return;
+          const bodyEl = tEl.closest('[data-limits-resize="1"]') || tEl.closest(".rx-limits-box");
+          if (!bodyEl) return;
+          if (limitsResizeState) {
+            cancelPendingResizeHold(limitsResizeState, limitsMountEl);
+            limitsResizeState = null;
+          }
           if (typeof limitsMountEl.setPointerCapture === "function" && e.pointerId !== undefined) {
             try { limitsMountEl.setPointerCapture(e.pointerId); } catch (_e) {}
           }
@@ -17729,25 +18760,51 @@ function createStudioPanel(options) {
           const isBottomAnchored = effPos === "bottom-right" || effPos === "bottom-left";
           const curW = lw && Number(lw.width) >= 180 ? Math.round(lw.width) : Math.max(180, Math.min(420, Math.round(rect.width || 260)));
           const curScale = lw && Number(lw.scale) ? Math.round(lw.scale) : 100;
-          limitsResizeState = {
+          const rs = {
             pointerId: e.pointerId,
             mode: isPill ? "scale" : "width",
+            downX: e.clientX,
+            downY: e.clientY,
+            lastX: e.clientX,
+            lastY: e.clientY,
             startX: e.clientX,
             startY: e.clientY,
             startWidth: curW,
             currentWidth: curW,
             startScale: curScale,
             currentScale: curScale,
-            signX: isRightAnchored && lw && lw.pinned ? -1 : 1,
-            signY: isBottomAnchored && lw && lw.pinned ? -1 : 1,
+            signX: isRightAnchored ? -1 : 1,
+            signY: isBottomAnchored ? -1 : 1,
+            armed: false,
             moved: false,
+            holdTimer: null,
           };
-          limitsLiveEditUntil = Date.now() + 900;
-          if (typeof e.preventDefault === "function") e.preventDefault();
+          limitsResizeState = rs;
+          if (limitsMountEl.classList && typeof limitsMountEl.classList.add === "function") {
+            limitsMountEl.classList.add("is-resize-holding");
+          }
+          const armLimitsResize = () => {
+            if (limitsResizeState !== rs || state.destroyed || !limitsMountEl) return;
+            rs.holdTimer = null;
+            rs.armed = true;
+            rs.startX = rs.lastX;
+            rs.startY = rs.lastY;
+            limitsLiveEditUntil = Date.now() + 900;
+            if (limitsMountEl.classList) {
+              if (typeof limitsMountEl.classList.remove === "function") limitsMountEl.classList.remove("is-resize-holding");
+              if (typeof limitsMountEl.classList.add === "function") limitsMountEl.classList.add("is-resizing");
+            }
+            const hud = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector('[data-role="limitsResizeHud"]') : null;
+            if (hud) hud.textContent = rs.mode === "scale" ? `${rs.currentScale}%` : `${rs.currentWidth}px`;
+          };
+          if (win && typeof win.setTimeout === "function") {
+            rs.holdTimer = win.setTimeout(armLimitsResize, RESIZE_HOLD_MS);
+          } else {
+            rs.holdTimer = setTimeout(armLimitsResize, RESIZE_HOLD_MS);
+          }
           return;
         }
-        if (lw && lw.pinned) return;
-        if (!tEl.closest('[data-limits-drag="1"]')) return;
+        if (!tEl.closest('[data-limits-drag="1"]') && !tEl.closest(".rx-lim-head")) return;
         if (typeof limitsMountEl.setPointerCapture === "function" && e.pointerId !== undefined) {
           try { limitsMountEl.setPointerCapture(e.pointerId); } catch (_e) {}
         }
@@ -17771,6 +18828,7 @@ function createStudioPanel(options) {
         const tEl = e && e.target;
         if (!tEl || typeof tEl.closest !== "function" || !tEl.closest('[data-limits-resize="1"]')) return;
         const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : Object.assign({}, state.settings.limitsWidget);
+        if (!lw.pinned || lw.position === "floating" || lw.pinnedResizeEnabled === false) return;
         lw.width = 0;
         lw.scale = 100;
         state.settings.limitsWidget = lw;
@@ -17876,7 +18934,12 @@ function createStudioPanel(options) {
         if (state.destroyed) return;
         const tgt = ev && ev.target;
         if (hostEl && tgt && (tgt === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(tgt)))) return;
-        scheduleOverlayDodgeSync(70);
+        scheduleOverlayDodgeSync(55);
+        if (win && typeof win.setTimeout === "function") {
+          win.setTimeout(() => {
+            if (!state.destroyed) syncNativeOverlayDodgeIfChanged();
+          }, 220);
+        }
       };
       doc.addEventListener("click", docOverlayClickHandler, true);
     }
@@ -18064,6 +19127,7 @@ function createStudioPanel(options) {
 
   function setOpen(nextOpen, opts) {
     const next = Boolean(nextOpen);
+    const prevTab = state.activeTab;
     if (next && opts && typeof opts === "object") {
       const reqTab = opts.tab ? String(opts.tab) : "";
       const reqSub = opts.subTab ? String(opts.subTab) : "";
@@ -18106,6 +19170,16 @@ function createStudioPanel(options) {
       if (opts.agentSub) state.agentSubTab = String(opts.agentSub);
       if (opts.appSubTab) state.appearanceSubTab = String(opts.appSubTab);
       if (typeof opts.dockedRight === "boolean") state.appearanceDockedRight = opts.dockedRight;
+    }
+    if (next && prevTab === "appearance" && state.activeTab !== "appearance" && state.appearanceLivePreview) {
+      cleanupTempUploadedMedia();
+      state.appearanceLivePreview = false;
+      state.appearanceDockedRight = false;
+      state.appearanceDraft = spCloneAppearance(state.settings.appearance);
+      state.greetingDraft = spCloneGreeting(state.settings.greeting);
+      state.appearanceDirty = false;
+      applyThemeToHost(state.settings.appearance);
+      syncTranslatorGreeting(state.settings.greeting);
     }
     if (!next && state.recordingKeybindingId) {
       state.recordingKeybindingId = "";
@@ -18228,7 +19302,10 @@ function createStudioPanel(options) {
     quotaScrapeTimers = [];
     navBurstTimers = [];
     settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = null;
-    limitsResizeState = null;
+    if (limitsResizeState) {
+      cancelPendingResizeHold(limitsResizeState, limitsMountEl);
+      limitsResizeState = null;
+    }
     if (dockComposerObserver && typeof dockComposerObserver.disconnect === "function") {
       try { dockComposerObserver.disconnect(); } catch (_e) {}
       dockComposerObserver = null;
@@ -18351,13 +19428,82 @@ function createStudioPanel(options) {
     return false;
   }
 
-  const RATE_LIMIT_TEXT_RE = /model\s+quota\s+limit\s+reached|quota\s+(?:limit\s+)?exceeded|reached\s+your\s+(?:usage|rate|model)\s+limit|rate\s+limit\s+(?:exceeded|reached)|out\s+of\s+quota|usage\s+limit\s+reached|try\s+again\s+(?:in|after)\s+\d|лимит\s+(?:модели|использования|запросов)\s+(?:исчерпан|превышен|достигнут)|исчерпан\s+лимит|превышен\s+лимит|квота\s+исчерпана|попробуйте\s+снова\s+через/i;
+  const RATE_LIMIT_TEXT_RE = /individual\s+quota\s+reached|base\s+model\s+quota\s+reached|model\s+quota\s+limit\s+reached|quota\s+(?:limit\s+)?(?:exceeded|reached)|reached\s+your\s+(?:usage|rate|model)\s+limit|rate\s+limit\s+(?:exceeded|reached)|out\s+of\s+quota|usage\s+limit\s+reached|enable\s+ai\s+credit\s+overages|try\s+again\s+(?:in|after)\s+\d|достигнута\s+квота\s+(?:базовой\s+)?модели|базовая\s+квота\s+вашего\s+тарифа\s+обновится|лимит\s+(?:модели|использования|запросов)\s+(?:исчерпан|превышен|достигнут)|исчерпан\s+лимит|превышен\s+лимит|квота\s+исчерпана|попробуйте\s+снова\s+через/i;
+
+  function parseRateLimitResetFromText(txt, isRu) {
+    const s = String(txt || "");
+    if (!s) return { resetMs: 0, resetText: "", windowKind: "fiveHour" };
+    const now = Date.now();
+    let resetMs = 0;
+
+    // 1) Relative duration: "Resets in 3h12m24s", "in 2d 5h", "через 3ч 12м"
+    const relM = /(?:resets?\s+in|try\s+again\s+in|обновится\s+через|сброс\s+через|через)\s+((?:\d+\s*(?:d|дн(?:я|ей)?|д|h|час(?:а|ов)?|ч|m|мин(?:ут[уы]?)?|м|s|сек(?:унд[уы]?)?|с)\.?\s*){1,4})/i.exec(s);
+    if (relM) {
+      const durStr = relM[1];
+      let ms = 0;
+      const dM = /(\d+)\s*(?:d|дн(?:я|ей)?|д)/i.exec(durStr);
+      const hM = /(\d+)\s*(?:h|час(?:а|ов)?|ч)/i.exec(durStr);
+      const mM = /(\d+)\s*(?:m|мин(?:ут[уы]?)?|м)/i.exec(durStr);
+      const sM = /(\d+)\s*(?:s|сек(?:унд[уы]?)?|с)/i.exec(durStr);
+      if (dM) ms += parseInt(dM[1], 10) * 86400000;
+      if (hM) ms += parseInt(hM[1], 10) * 3600000;
+      if (mM) ms += parseInt(mM[1], 10) * 60000;
+      if (sM) ms += parseInt(sM[1], 10) * 1000;
+      if (ms > 0) resetMs = ms;
+    }
+
+    // 2) Localized date-time: "01.12.2026, 22:43:06" or "2026-12-01 22:43:06"
+    if (resetMs <= 0) {
+      const ruDt = /(\d{2})\.(\d{2})\.(\d{4})[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(s);
+      if (ruDt) {
+        const dt = new Date(
+          parseInt(ruDt[3], 10),
+          parseInt(ruDt[2], 10) - 1,
+          parseInt(ruDt[1], 10),
+          parseInt(ruDt[4], 10),
+          parseInt(ruDt[5], 10),
+          ruDt[6] ? parseInt(ruDt[6], 10) : 0
+        );
+        const diff = dt.getTime() - now;
+        if (Number.isFinite(diff) && diff > 15000 && diff < 10 * 86400000) resetMs = diff;
+      }
+    }
+    if (resetMs <= 0) {
+      const isoDt = /(\d{4})-(\d{2})-(\d{2})[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(s);
+      if (isoDt) {
+        const dt = new Date(
+          parseInt(isoDt[1], 10),
+          parseInt(isoDt[2], 10) - 1,
+          parseInt(isoDt[3], 10),
+          parseInt(isoDt[4], 10),
+          parseInt(isoDt[5], 10),
+          isoDt[6] ? parseInt(isoDt[6], 10) : 0
+        );
+        const diff = dt.getTime() - now;
+        if (Number.isFinite(diff) && diff > 15000 && diff < 10 * 86400000) resetMs = diff;
+      }
+    }
+
+    let resetText = "";
+    if (resetMs > 30000) {
+      const totalMin = Math.max(1, Math.ceil(resetMs / 60000));
+      const days = Math.floor(totalMin / 1440);
+      const hours = Math.floor((totalMin % 1440) / 60);
+      const mins = totalMin % 60;
+      if (days > 0) resetText = isRu ? (hours > 0 ? `${days} д ${hours} ч` : `${days} д`) : (hours > 0 ? `${days}d ${hours}h` : `${days}d`);
+      else if (hours > 0) resetText = isRu ? (mins > 0 ? `${hours} ч ${mins} мин` : `${hours} ч`) : (mins > 0 ? `${hours}h ${mins}m` : `${hours}h`);
+      else resetText = isRu ? `${mins} мин` : `${mins}m`;
+    }
+    const windowKind = resetMs > 6.5 * 3600000 ? "weekly" : "fiveHour";
+    return { resetMs, resetText, windowKind };
+  }
 
   function detectRateLimitInChatDom() {
-    if (!doc || typeof doc.querySelectorAll !== "function") return { detected: false, retryBtn: null };
+    if (!doc || typeof doc.querySelectorAll !== "function") return { detected: false, retryBtn: null, text: "" };
     try {
       const candidates = doc.querySelectorAll('[role="alert"], [data-testid*="error"], [data-testid*="limit"], [data-testid*="quota"], [data-testid="agent-response"], main section, main div');
       let hitContainer = null;
+      let hitText = "";
       const startIdx = Math.max(0, (candidates ? candidates.length : 0) - 90);
       for (let i = (candidates ? candidates.length : 0) - 1; i >= startIdx; i -= 1) {
         const el = candidates[i];
@@ -18367,10 +19513,11 @@ function createStudioPanel(options) {
         if (!txt || txt.length > 520) continue;
         if (RATE_LIMIT_TEXT_RE.test(txt)) {
           hitContainer = el;
+          hitText = txt;
           break;
         }
       }
-      if (!hitContainer) return { detected: false, retryBtn: null };
+      if (!hitContainer) return { detected: false, retryBtn: null, text: "" };
       let retryBtn = null;
       const searchScope = hitContainer.parentElement || hitContainer;
       if (searchScope && typeof searchScope.querySelectorAll === "function") {
@@ -18385,10 +19532,54 @@ function createStudioPanel(options) {
           }
         }
       }
-      return { detected: true, retryBtn };
+      return { detected: true, retryBtn, text: hitText };
     } catch (_e) {
-      return { detected: false, retryBtn: null };
+      return { detected: false, retryBtn: null, text: "" };
     }
+  }
+
+  function syncZeroQuotaFromDomBanner(forceSync, preDetected) {
+    const rl = preDetected || detectRateLimitInChatDom();
+    if (!rl || !rl.detected) return false;
+    const now = Date.now();
+    let fam = classifyModelFamilyLocal(state.telemetry && state.telemetry.modelName);
+    if (fam === "any") fam = classifyModelFamilyLocal(rl.text);
+    if (fam === "any") {
+      const fams = state.quotaSummary && state.quotaSummary.families;
+      const hasGem = Boolean(fams && fams.gemini && (typeof fams.gemini.fiveHourRem === "number" || typeof fams.gemini.weeklyRem === "number"));
+      const hasCl = Boolean(fams && fams.claudeGpt && (typeof fams.claudeGpt.fiveHourRem === "number" || typeof fams.claudeGpt.weeklyRem === "number"));
+      fam = !hasGem && hasCl ? "claudeGpt" : "gemini";
+    }
+    const parsed = parseRateLimitResetFromText(rl.text, state.locale !== "en");
+    const sig = `${fam}|${parsed.windowKind}|${parsed.resetText}|${state.activeChatKey || ""}`;
+    if (!forceSync && sig === state.lastBannerZeroQuotaSig && now - (state.lastBannerZeroQuotaAt || 0) < 25000) {
+      return false;
+    }
+    const existingFam = state.quotaSummary && state.quotaSummary.families && state.quotaSummary.families[fam];
+    const alreadyZero = parsed.windowKind === "weekly"
+      ? (existingFam && existingFam.weeklyRem === 0)
+      : (existingFam && existingFam.fiveHourRem === 0);
+    if (!forceSync && alreadyZero && (!parsed.resetText || (parsed.windowKind === "weekly" ? existingFam.weeklyReset : existingFam.fiveHourReset))) {
+      state.lastBannerZeroQuotaSig = sig;
+      state.lastBannerZeroQuotaAt = now;
+      return false;
+    }
+    state.lastBannerZeroQuotaSig = sig;
+    state.lastBannerZeroQuotaAt = now;
+    const famSnap = parsed.windowKind === "weekly"
+      ? { weeklyRem: 0, weeklyReset: parsed.resetText || "" }
+      : { fiveHourRem: 0, fiveHourReset: parsed.resetText || "" };
+    const snapPayload = {
+      source: "official-rpc",
+      isAuthoritative: false,
+      activeChatKey: state.activeChatKey || "__new__",
+      accountEmail: (state.quotaSummary && state.quotaSummary.accountEmail) || "",
+    };
+    snapPayload[fam] = famSnap;
+    invokeIpc("agy-studio:sync-quota-snapshot", snapPayload).then((res) => {
+      if (!state.destroyed && res && res.summary) applyQuotaSummary(res.summary);
+    });
+    return true;
   }
 
   function trySelectChatInSidebar(targetChatKey, targetTitle) {
@@ -18538,6 +19729,17 @@ function createStudioPanel(options) {
     if (state.destroyed) return;
     if (now - (state.lastRateLimitScanAt || 0) < 2500) return;
     state.lastRateLimitScanAt = now;
+
+    // Always detect Antigravity's active rate-limit banner ("Individual quota reached" / "Достигнута квота базовой модели")
+    // so the Limits widget immediately drops to exact 0% + reset timer even if Auto-Continue is off!
+    let cachedRl = null;
+    if (!(state.telemetry && state.telemetry.isGenerating)) {
+      cachedRl = detectRateLimitInChatDom();
+      if (cachedRl.detected) {
+        syncZeroQuotaFromDomBanner(false, cachedRl);
+      }
+    }
+
     const qa = typeof rv5NormalizeQuotaAutomation === "function"
       ? rv5NormalizeQuotaAutomation(state.settings.quotaAutomation)
       : state.settings.quotaAutomation;
@@ -18562,7 +19764,7 @@ function createStudioPanel(options) {
     if (!curKey || waitingMap[curKey] || (state.telemetry && state.telemetry.isGenerating)) return;
     if (!isChatEligibleForAutoContinue(curKey, qa)) return;
 
-    const rl = detectRateLimitInChatDom();
+    const rl = cachedRl || detectRateLimitInChatDom();
     if (rl.detected) {
       const fam = classifyModelFamilyLocal(state.telemetry && state.telemetry.modelName);
       invokeIpc("agy-studio:arm-auto-continue", {
@@ -18605,6 +19807,45 @@ function createStudioPanel(options) {
     void executeAutoContinueEntry(preferred, cycleKey);
   }
 
+  async function handleOsSummon(payload) {
+    if (state.destroyed || !payload || typeof payload !== "object") return;
+    const comp = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+    if (comp && comp.editable) {
+      try { if (typeof comp.editable.focus === "function") comp.editable.focus(); } catch (_e) {}
+      if (payload.dataUrl && String(payload.dataUrl).startsWith("data:image/")) {
+        const safeProc = String(payload.processName || "window").replace(/[^a-zA-Z0-9_-]/g, "") || "window";
+        await insertAttachmentsIntoNativeComposer(
+          [{
+            name: `winpilot-${safeProc}-${Date.now()}.jpg`,
+            mime: "image/jpeg",
+            isImage: true,
+            dataUrl: String(payload.dataUrl),
+          }],
+          comp.container || comp.editable.parentElement,
+          comp.editable
+        );
+      }
+    }
+    const titleShort = String(payload.windowTitle || payload.processName || "Windows").slice(0, 44);
+    const selCount = Array.isArray(payload.selectedFiles) ? payload.selectedFiles.length : 0;
+    const extra = selCount > 0
+      ? (state.locale !== "en" ? ` (+${selCount} файл.)` : ` (+${selCount} files)`)
+      : "";
+    setToast(
+      state.locale !== "en"
+        ? `⚡ Rudex PC: окно «${titleShort}» подключено к чату${extra}`
+        : `⚡ Rudex PC: attached "${titleShort}"${extra}`,
+      false
+    );
+    if (payload.withVoice) {
+      setTimeout(() => {
+        if (state.destroyed) return;
+        const optCtrl = ensureRudexOptimizer();
+        if (optCtrl) optCtrl.triggerNativeDictation(hostEl);
+      }, 90);
+    }
+  }
+
   function handleNotificationClicked(payload) {
     if (state.destroyed || !payload || typeof payload !== "object") return;
     if (payload.type === "quota-reset" || payload.type === "quota-reset-test") {
@@ -18630,8 +19871,8 @@ function createStudioPanel(options) {
     applyQuotaSummary,
     handleQuotaRestored,
     handleNotificationClicked,
+    handleOsSummon,
     applyUpdateStatus,
-    applyLocalVoiceProgress,
     setViewMode,
     setLocale,
     applyRemoteState,

@@ -85,11 +85,95 @@ const THEME_PRESETS = [
     },
   },
   {
+    id: "codex-dark",
+    nameRu: "Codex · Тёмная",
+    nameEn: "Codex Dark",
+    descRu: "Строгий тёмный графит OpenAI Codex с контрастным белым акцентом и чистыми карточками",
+    descEn: "OpenAI Codex neutral charcoal surfaces with crisp monochrome accent and elevated cards",
+    mode: "dark",
+    badge: "Codex",
+    vars: {
+      accentColor: "#e4e4e7",
+      canvasBg: "#0d0d0f",
+      cardBg: "#17171a",
+      sidebarBg: "#0a0a0c",
+      fgColor: "#f4f4f5",
+      mutedColor: "#9b9ba5",
+      borderColor: "#27272a",
+      glassOpacity: 92,
+      glassBlur: 10,
+      radius: 14,
+    },
+  },
+  {
+    id: "codex-light",
+    nameRu: "Codex · Светлая",
+    nameEn: "Codex Light",
+    descRu: "Чистая светлая палитра OpenAI Codex с мягкими серыми поверхностями и чёрным акцентом",
+    descEn: "Clean OpenAI Codex light palette with crisp neutral surfaces and ink accent",
+    mode: "light",
+    badge: "Codex",
+    vars: {
+      accentColor: "#18181b",
+      canvasBg: "#ffffff",
+      cardBg: "#f7f7f8",
+      sidebarBg: "#f0f0f2",
+      fgColor: "#18181b",
+      mutedColor: "#6b6b76",
+      borderColor: "#e4e4e7",
+      glassOpacity: 96,
+      glassBlur: 8,
+      radius: 14,
+    },
+  },
+  {
+    id: "opencode-dark",
+    nameRu: "OpenCode · Тёмная",
+    nameEn: "OpenCode Dark",
+    descRu: "Фирменная карбоновая палитра OpenCode (#0A0A0A) с тёплым янтарным акцентом #FAB283",
+    descEn: "Authentic OpenCode carbon dark theme (#0A0A0A) with signature #FAB283 peach-amber accent",
+    mode: "dark",
+    badge: "OpenCode",
+    vars: {
+      accentColor: "#fab283",
+      canvasBg: "#0e0e0e",
+      cardBg: "#171717",
+      sidebarBg: "#0a0a0a",
+      fgColor: "#eeeeee",
+      mutedColor: "#8a8a8a",
+      borderColor: "#282828",
+      glassOpacity: 95,
+      glassBlur: 6,
+      radius: 6,
+    },
+  },
+  {
+    id: "opencode-light",
+    nameRu: "OpenCode · Светлая",
+    nameEn: "OpenCode Light",
+    descRu: "Лаконичная светлая тема OpenCode с чёткими рамками и мягким медным акцентом",
+    descEn: "Crisp OpenCode light theme with sharp terminal frames and warm copper accent",
+    mode: "light",
+    badge: "OpenCode",
+    vars: {
+      accentColor: "#c96a38",
+      canvasBg: "#f8f8f8",
+      cardBg: "#ffffff",
+      sidebarBg: "#efefef",
+      fgColor: "#1a1a1a",
+      mutedColor: "#666666",
+      borderColor: "#dcdcdc",
+      glassOpacity: 96,
+      glassBlur: 6,
+      radius: 6,
+    },
+  },
+  {
     id: "liquid-glass",
-    nameRu: "Жидкое стекло (iOS 26)",
-    nameEn: "Liquid Glass (iOS 26)",
-    descRu: "Прозрачные хрустальные линзы с оптическим бликом и глубиной",
-    descEn: "Translucent crystal lenses with optical specular rim & depth",
+    nameRu: "Кристальный сапфир",
+    nameEn: "Sapphire Glass",
+    descRu: "Глубокий синий фон, полупрозрачные карточки и мягкое оптическое размытие",
+    descEn: "Deep sapphire backdrop with translucent frosted glass cards and soft optical blur",
     mode: "dark",
     vars: {
       accentColor: "#0a84ff",
@@ -992,6 +1076,19 @@ function teGetYiq(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000;
 }
 
+function teRelativeLuminance(hex) {
+  const { r, g, b } = teHexToRgb(hex);
+  const lin = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function tePickContrastFg(bgHex, darkFg, lightFg) {
+  return teRelativeLuminance(bgHex) > 0.245 ? (darkFg || "#111216") : (lightFg || "#ffffff");
+}
+
 function teIsLightColor(hex) {
   return teGetYiq(hex) > 145;
 }
@@ -1288,14 +1385,17 @@ function teBuildUiStyleCss(cfg, vars, isLight, hasThemeOverride, hasWallpaper, e
     if (hasThemeOverride || cfg.customAccent) return vars.accentColor;
     if (styleId === "claude-code") return isLight ? "#c15f3c" : "#d97757";
     if (styleId === "codex") return isLight ? "#18181b" : "#f4f4f5";
-    if (styleId === "opencode") return isLight ? "#0f766e" : "#5eead4";
+    if (styleId === "opencode") return isLight ? "#c96a38" : "#fab283";
     return vars.accentColor;
   };
 
   const composerAccent = resolveStyleAccent(us.composer);
   const chatAccent = resolveStyleAccent(us.chat);
   const modelAccent = resolveStyleAccent(us.modelSelector);
-  const compAccentFg = teGetYiq(composerAccent) > 155 ? "#111216" : "#ffffff";
+  const compAccentFg = tePickContrastFg(composerAccent);
+  const isGlassPreset = Boolean(cfg && (cfg.presetId === "liquid-glass" || cfg.presetId === "obsidian-glass" || cfg.presetId === "midnight-neon"));
+  const noBorders = Boolean(cfg && Number(cfg.borderStrength) === 0);
+  const customCorners = teHasCustomCorners(cfg) ? teResolveCornerRadii(cfg) : null;
 
   // === 1. COMPOSER (Message Input — True Structural Platform Layouts) ===
   const compSel = `[data-rudex-theme-composer="1"],
@@ -1324,11 +1424,13 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
     return "";
   };
 
+  const cornerComposerRad = teHasCustomCorners(cfg) ? teResolveCornerRadii(cfg).composer : null;
+
   if (us.composer === "claude-code") {
     // Authentic Claude Code 2026 Split Layout:
     // Top: crisp bordered Reply box (single-line or clean multiline scroll) with return arrow (↵) inside right edge
     // Bottom (outside box, on canvas): + & mic on left, quiet borderless Model + Mode text on right
-    const cRad = us.composerRadius > 0 ? us.composerRadius : 14;
+    const cRad = us.composerRadius > 0 ? us.composerRadius : (cornerComposerRad !== null ? cornerComposerRad : 14);
     const padY = us.composerPadY >= 6 ? us.composerPadY : 9;
     const tyInputSz = cfg && cfg.typography && Number(cfg.typography.inputFontSize) > 0 ? Number(cfg.typography.inputFontSize) : 0;
     const linePx = tyInputSz > 16 ? Math.round(tyInputSz * 1.5) : 24;
@@ -1343,7 +1445,7 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
       : baseCardHex;
     const cBg = hasWallpaper
       ? teHexToRgba(liftedCardHex, Math.min(94, Math.max(78, (cfg && cfg.glassOpacity) || 86)))
-      : liftedCardHex;
+      : (isGlassPreset ? teHexToRgba(liftedCardHex, Math.min(82, Math.max(52, (cfg && cfg.glassOpacity) || 64))) : liftedCardHex);
     const stripBg = hasWallpaper
       ? teHexToRgba(liftedCardHex, Math.min(90, Math.max(74, ((cfg && cfg.glassOpacity) || 86) - 6)))
       : "transparent";
@@ -1729,12 +1831,20 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   min-height: 28px !important;
   padding: 0 7px !important;
   border-radius: 999px !important;
-  background-color: color-mix(in srgb, #ef4444 16%, transparent) !important;
-  border: 1px solid color-mix(in srgb, #ef4444 48%, transparent) !important;
-  color: ${isLight ? "#dc2626" : "#f87171"} !important;
+  background-color: color-mix(in srgb, #22c55e 18%, transparent) !important;
+  border: 1px solid color-mix(in srgb, #22c55e 52%, transparent) !important;
+  color: ${isLight ? "#15803d" : "#4ade80"} !important;
   cursor: pointer !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where(button, [role="button"])[data-rudex-comp-mic-active="1"]:not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) :where(svg, span) {
+  color: ${isLight ? "#15803d" : "#4ade80"} !important;
+}
+html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where(button, [role="button"])[data-rudex-comp-mic-active="1"]:not([hidden]):not(.hidden):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) {
+  background-color: color-mix(in srgb, #ef4444 18%, transparent) !important;
+  border: 1px solid color-mix(in srgb, #ef4444 54%, transparent) !important;
+  color: ${isLight ? "#dc2626" : "#f87171"} !important;
+}
+html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where(button, [role="button"])[data-rudex-comp-mic-active="1"]:not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) :where(svg, span) {
   color: ${isLight ? "#dc2626" : "#f87171"} !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where([data-rudex-comp-plus="1"], [data-rudex-comp-mic="1"]:not([data-rudex-comp-mic-active="1"]), [data-rudex-comp-voice="1"]:not([data-rudex-comp-mic-active="1"])):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg):hover {
@@ -1845,10 +1955,13 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 }`.trim());
   } else if (us.composer === "codex") {
     // OpenAI Codex Desktop 2026: elevated 22px command card with separated footer bar & crisp monochrome send circle
-    const cRad = us.composerRadius > 0 ? us.composerRadius : 22;
+    const cRad = us.composerRadius > 0 ? us.composerRadius : (cornerComposerRad !== null ? cornerComposerRad : 22);
     const padY = us.composerPadY >= 6 ? us.composerPadY : 13;
-    const cBg = hasThemeOverride ? vars.cardBg : (isLight ? "#ffffff" : "#18181b");
-    const cBrd = hasThemeOverride ? strongBrd : (isLight ? "rgba(24, 24, 27, 0.17)" : "rgba(255, 255, 255, 0.15)");
+    const baseCodexBg = hasThemeOverride ? vars.cardBg : (isLight ? "#ffffff" : "#18181b");
+    const cBg = isGlassPreset && !hasWallpaper
+      ? teHexToRgba(baseCodexBg, Math.min(82, Math.max(52, (cfg && cfg.glassOpacity) || 64)))
+      : baseCodexBg;
+    const cBrd = noBorders ? "transparent" : (hasThemeOverride ? strongBrd : (isLight ? "rgba(24, 24, 27, 0.17)" : "rgba(255, 255, 255, 0.15)"));
     const footerBg = isLight ? "rgba(15, 23, 42, 0.028)" : "rgba(255, 255, 255, 0.028)";
     const codexSendBg = isLight ? "#18181b" : "#f4f4f5";
     const codexSendFg = isLight ? "#ffffff" : "#09090b";
@@ -1856,7 +1969,7 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 
     compDecls.push(
       `border-radius: ${cRad}px !important;`,
-      `border: 1.5px solid ${cBrd} !important;`,
+      `border: ${noBorders ? "none" : `1.5px solid ${cBrd}`} !important;`,
       `padding: 0 !important;`,
       `overflow: visible !important;`,
       `box-shadow: ${effShadow || "none"} !important;`,
@@ -1866,7 +1979,7 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
     if (us.composerMaxWidth >= 560) {
       compDecls.push(`max-width: min(100%, ${us.composerMaxWidth}px) !important;`, `width: 100%;`, `margin-inline: auto !important;`);
     }
-    compFocusDecls.push(`border-color: color-mix(in srgb, ${fgCol} 36%, ${cBrd}) !important;`);
+    compFocusDecls.push(`border-color: ${noBorders ? "transparent" : `color-mix(in srgb, ${fgCol} 36%, ${cBrd})`} !important;`);
 
     compBlocks.push(`
 [data-rudex-theme-composer="1"] [data-rudex-comp-stack="1"] {
@@ -1979,30 +2092,37 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   padding: 3px 10px !important;
   font-size: 12px !important;
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *),
-[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic="1"] *):not([data-rudex-comp-mic-active="1"]):not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   border-radius: 999px !important;
   background-color: ${codexSendBg} !important;
   color: ${codexSendFg} !important;
   border: none !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span),
-[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span) {
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:disabled:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]),
+[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i]):disabled:not([data-rudex-comp-voice="1"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]) {
+  opacity: 0.42 !important;
+}
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span),
+[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic="1"] *):not([data-rudex-comp-mic-active="1"]):not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span) {
   color: ${codexSendFg} !important;
 }`.trim());
   } else if (us.composer === "opencode") {
     // OpenCode SST Desktop / TUI 2026: sharp 6px frame, 3px left accent rail, terminal chevron (❯), mono status bar & square key send
-    const cRad = us.composerRadius > 0 ? us.composerRadius : 6;
+    const cRad = us.composerRadius > 0 ? us.composerRadius : (cornerComposerRad !== null ? cornerComposerRad : 6);
     const padY = us.composerPadY >= 6 ? us.composerPadY : 10;
-    const cBg = hasThemeOverride ? vars.cardBg : (isLight ? "#f4f5f7" : "#141518");
-    const cBrd = hasThemeOverride ? vars.borderColor : (isLight ? "rgba(15, 23, 42, 0.18)" : "rgba(255, 255, 255, 0.14)");
+    const baseOcBg = hasThemeOverride ? vars.cardBg : (isLight ? "#f4f5f7" : "#141518");
+    const cBg = isGlassPreset && !hasWallpaper
+      ? teHexToRgba(baseOcBg, Math.min(82, Math.max(52, (cfg && cfg.glassOpacity) || 64)))
+      : baseOcBg;
+    const cBrd = noBorders ? "transparent" : (hasThemeOverride ? vars.borderColor : (isLight ? "rgba(15, 23, 42, 0.18)" : "rgba(255, 255, 255, 0.14)"));
     const barBg = isLight ? "rgba(15, 23, 42, 0.035)" : "rgba(0, 0, 0, 0.22)";
     const effShadow = resolveShadowCss(us.composerShadow, "none");
 
     compDecls.push(
       `border-radius: ${cRad}px !important;`,
-      `border: 1px solid ${cBrd} !important;`,
+      `border: ${noBorders ? "none" : `1px solid ${cBrd}`} !important;`,
       `border-left: 3px solid ${composerAccent} !important;`,
       `padding: 0 !important;`,
       `overflow: visible !important;`,
@@ -2140,17 +2260,21 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   font-family: var(--font-mono, "JetBrains Mono", Consolas, monospace) !important;
 }
 [data-rudex-theme-composer="1"] :where(button, [role="button"]):not([data-testid="model-selector-trigger"]):not([data-rudex-comp-send="1"]):not([role="switch"]):not([role="radio"]):not([class*="rounded-full"]) {
-  border-radius: 5px !important;
+  border-radius: ${customCorners ? customCorners.buttons : 5}px !important;
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *),
-[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
-  border-radius: 5px !important;
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic="1"] *):not([data-rudex-comp-mic-active="1"]):not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  border-radius: ${customCorners ? customCorners.buttons : 5}px !important;
   background-color: ${composerAccent} !important;
   color: ${compAccentFg} !important;
   border: 1px solid color-mix(in srgb, ${composerAccent} 78%, transparent) !important;
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span),
-[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-testid="input-cancel-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span) {
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:disabled:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]),
+[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i]):disabled:not([data-rudex-comp-voice="1"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]) {
+  opacity: 0.42 !important;
+}
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span),
+[data-rudex-theme-composer="1"] button:where([type="submit"], [data-testid*="send"], [aria-label*="Send" i], [aria-label*="Отправ" i], [class~="bg-primary"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic="1"] *):not([data-rudex-comp-mic-active="1"]):not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(svg, span) {
   color: ${compAccentFg} !important;
 }`.trim());
   } else {
@@ -2206,14 +2330,14 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 
   if (us.chat === "claude-code") {
     const bBg = hasThemeOverride ? surfaceSoft : (isLight ? "#ebe8de" : "#2f2e2b");
-    const bBrd = hasThemeOverride ? hairline : (isLight ? "rgba(31, 30, 29, 0.10)" : "rgba(250, 249, 245, 0.10)");
+    const bBrd = noBorders ? "transparent" : (hasThemeOverride ? hairline : (isLight ? "rgba(31, 30, 29, 0.10)" : "rgba(250, 249, 245, 0.10)"));
     bubbleDecls.push(
-      `border-radius: 14px !important;`,
+      `border-radius: ${customCorners ? customCorners.messages : 14}px !important;`,
       `padding: 9px 14px !important;`,
-      `border: 1px solid ${bBrd} !important;`,
+      `border: ${noBorders ? "none" : `1px solid ${bBrd}`} !important;`,
       `box-shadow: none !important;`
     );
-    if (!hasWallpaper) bubbleDecls.push(`background-color: ${bBg} !important;`);
+    if (!hasWallpaper && !isGlassPreset) bubbleDecls.push(`background-color: ${bBg} !important;`);
     if (us.userBubbleMaxWidth <= 0) bubbleDecls.push(`max-width: min(100%, max(74%, 180px), 640px) !important;`, `width: fit-content !important;`);
     agentDecls.push(`line-height: 1.54;`, `letter-spacing: -0.005em;`);
     chatExtraCss = `
@@ -2225,63 +2349,63 @@ main :where([data-testid*="thought"], [data-testid*="thinking"], [data-rudex-zon
   padding-left: 0 !important;
 }
 :where([data-testid="agent-response"], [data-markdown-root]) pre:not(#rudex-studio-host *) {
-  border-radius: 10px !important;
-  border: 1px solid ${hairline} !important;
+  border-radius: ${customCorners ? customCorners.code : 10}px !important;
+  border: ${noBorders ? "none" : `1px solid ${hairline}`} !important;
 }
 :where([data-testid="agent-response"], [data-markdown-root]) code:not(pre code) {
-  border-radius: 5px !important;
+  border-radius: ${customCorners ? customCorners.inlineCode : 5}px !important;
 }`;
   } else if (us.chat === "codex") {
     const bBg = hasThemeOverride ? surfaceSoft : (isLight ? "#f4f4f5" : "#222226");
-    const bBrd = hasThemeOverride ? strongBrd : (isLight ? "rgba(24, 24, 27, 0.14)" : "rgba(255, 255, 255, 0.13)");
+    const bBrd = noBorders ? "transparent" : (hasThemeOverride ? strongBrd : (isLight ? "rgba(24, 24, 27, 0.14)" : "rgba(255, 255, 255, 0.13)"));
     bubbleDecls.push(
-      `border-radius: 18px !important;`,
+      `border-radius: ${customCorners ? customCorners.messages : 18}px !important;`,
       `padding: 10px 16px !important;`,
-      `border: 1px solid ${bBrd} !important;`,
+      `border: ${noBorders ? "none" : `1px solid ${bBrd}`} !important;`,
       isLight ? `box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05) !important;` : `box-shadow: 0 3px 12px rgba(0, 0, 0, 0.24) !important;`
     );
-    if (!hasWallpaper) bubbleDecls.push(`background-color: ${bBg} !important;`);
+    if (!hasWallpaper && !isGlassPreset) bubbleDecls.push(`background-color: ${bBg} !important;`);
     if (us.userBubbleMaxWidth <= 0) bubbleDecls.push(`max-width: min(100%, max(80%, 180px), 700px) !important;`, `width: fit-content !important;`);
     agentDecls.push(`line-height: 1.56;`);
     chatExtraCss = `
-main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-rudex-zone="steps"], [data-rudex-zone="thinking"]):not(#rudex-studio-host *) {
-  border: 1px solid ${hairline} !important;
+main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-rudex-zone="steps"], [data-rudex-zone="thinking"]):not([data-testid*="step-group"] *):not(#rudex-studio-host *) {
+  border: ${noBorders ? "none" : `1px solid ${hairline}`} !important;
   box-shadow: none !important;
-  border-radius: 12px !important;
+  border-radius: ${customCorners ? customCorners.cards : 12}px !important;
   background-color: ${isLight ? "rgba(24, 24, 27, 0.028)" : "rgba(255, 255, 255, 0.03)"} !important;
 }
 :where([data-testid="agent-response"], [data-markdown-root]) pre:not(#rudex-studio-host *) {
-  border-radius: 12px !important;
-  border: 1px solid ${strongBrd} !important;
+  border-radius: ${customCorners ? customCorners.code : 12}px !important;
+  border: ${noBorders ? "none" : `1px solid ${strongBrd}`} !important;
 }`;
   } else if (us.chat === "opencode") {
     const bBg = hasThemeOverride
       ? `color-mix(in srgb, ${chatAccent} ${isLight ? "8%" : "10%"}, ${vars.cardBg})`
       : (isLight ? "#eef1f4" : "#181a1f");
-    const bBrd = hasThemeOverride ? hairline : (isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.11)");
+    const bBrd = noBorders ? "transparent" : (hasThemeOverride ? hairline : (isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.11)"));
     bubbleDecls.push(
-      `border-radius: 6px !important;`,
+      `border-radius: ${customCorners ? customCorners.messages : 6}px !important;`,
       `padding: 9px 14px !important;`,
-      `border: 1px solid ${bBrd} !important;`,
+      `border: ${noBorders ? "none" : `1px solid ${bBrd}`} !important;`,
       `border-left: 3px solid ${chatAccent} !important;`,
       `box-shadow: none !important;`
     );
-    if (!hasWallpaper) bubbleDecls.push(`background-color: ${bBg} !important;`);
+    if (!hasWallpaper && !isGlassPreset) bubbleDecls.push(`background-color: ${bBg} !important;`);
     agentDecls.push(`line-height: 1.54;`);
     chatExtraCss = `
-main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-rudex-zone="steps"], [data-rudex-zone="thinking"]):not(#rudex-studio-host *) {
-  border-radius: 6px !important;
-  border: 1px solid ${hairline} !important;
+main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-rudex-zone="steps"], [data-rudex-zone="thinking"]):not([data-testid*="step-group"] *):not(#rudex-studio-host *) {
+  border-radius: ${customCorners ? customCorners.cards : 6}px !important;
+  border: ${noBorders ? "none" : `1px solid ${hairline}`} !important;
   border-left: 2px solid color-mix(in srgb, ${chatAccent} 62%, transparent) !important;
   box-shadow: none !important;
   background-color: ${isLight ? "rgba(15, 23, 42, 0.026)" : "rgba(255, 255, 255, 0.025)"} !important;
 }
 :where([data-testid="agent-response"], [data-markdown-root]) pre:not(#rudex-studio-host *) {
-  border-radius: 6px !important;
-  border: 1px solid ${strongBrd} !important;
+  border-radius: ${customCorners ? customCorners.code : 6}px !important;
+  border: ${noBorders ? "none" : `1px solid ${strongBrd}`} !important;
 }
 :where([data-testid="agent-response"], [data-markdown-root]) code:not(pre code) {
-  border-radius: 4px !important;
+  border-radius: ${customCorners ? customCorners.inlineCode : 4}px !important;
 }`;
   }
 
@@ -2846,6 +2970,9 @@ ${linkedFallbackCss}
   border-radius: ${c.messages}px !important;
 }
 [data-rudex-theme-composer="1"],
+[data-rudex-theme-composer="1"] > :where(div, form, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-stack="1"]),
+[data-rudex-theme-composer="1"] :where(div, form, section)[class*="rounded-"]:has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-stack="1"]):not(button):not([role="button"]),
+:where(div, form, section)[class*="rounded-"]:has(> [data-rudex-theme-composer="1"]):not(main):not(body):not([data-rudex-bg-shell="1"]):not([data-rudex-comp-wrap="1"]):not(#rudex-studio-host *),
 form:has(textarea):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 [data-testid="composer"]:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
@@ -2939,7 +3066,7 @@ function buildThemeCss(rawAppearance, options) {
         ? `color-mix(in srgb, ${vars.borderColor} 78%, transparent)`
         : (isLight ? `rgba(15, 23, 42, ${Math.min(0.36, Math.round(crispFloorAlpha * 0.85 * 100) / 100)})` : `rgba(255, 255, 255, ${Math.min(0.34, Math.round(crispFloorAlpha * 0.85 * 100) / 100)})`));
   const stepSurfaceBg = isLight ? "rgba(15, 23, 42, 0.03)" : "rgba(255, 255, 255, 0.028)";
-  const primaryFg = teGetYiq(vars.accentColor) > 155 ? "#111216" : "#ffffff";
+  const primaryFg = tePickContrastFg(vars.accentColor);
   const sidebarItemBg = isLight
     ? "rgba(15, 23, 42, 0.045)"
     : "rgba(255, 255, 255, 0.055)";
@@ -3188,8 +3315,11 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
 }
 :where([data-testid="agent-response"], [data-markdown-root]) pre code {
   background-color: transparent !important;
-  color: ${vars.fgColor};
-}
+  color: ${vars.fgColor}${isLight ? " !important" : ""};
+}${isLight ? `
+:where([data-testid="agent-response"], [data-markdown-root]) pre code span[style*="color"] {
+  filter: brightness(0.52) saturate(1.35) !important;
+}` : ""}
 [data-testid="agent-response"] blockquote,
 [data-markdown-root] blockquote {
   border-left: 2px solid ${vars.accentColor} !important;
@@ -3222,6 +3352,9 @@ main a:not(#rudex-studio-host *):not([role="button"]),
   background-color: #ffffff !important;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
+:where([role="switch"][data-state="checked"] > span, [role="switch"][aria-checked="true"] > span, [role="switch"][data-state="checked"] [data-slot="switch-thumb"], [role="switch"][aria-checked="true"] [data-slot="switch-thumb"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  background-color: ${primaryFg} !important;
+}
 :where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"], [class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"]):not(#rudex-studio-host):not(#rudex-studio-host *),
 :where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"], [class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
 :where([role="checkbox"][data-state="checked"], [role="checkbox"][aria-checked="true"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
@@ -3247,13 +3380,13 @@ main a:not(#rudex-studio-host *):not([role="button"]),
   background-color: ${secondaryHex} !important;
   border: 1px solid ${effectiveBorder} !important;
 }
-:where([role="tab"], [data-slot="tabs-trigger"]):not([data-state="active"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+:where([role="tab"], [data-slot="tabs-trigger"]):not([data-state="active"]):not([aria-selected="true"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${vars.mutedColor} !important;
 }
-:where([role="tab"], [data-slot="tabs-trigger"]):not([data-state="active"]):hover:not(#rudex-studio-host):not(#rudex-studio-host *) {
+:where([role="tab"], [data-slot="tabs-trigger"]):not([data-state="active"]):not([aria-selected="true"]):hover:not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${vars.fgColor} !important;
 }
-:where([role="tab"][data-state="active"], [data-slot="tabs-trigger"][data-state="active"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+:where([role="tab"][data-state="active"], [role="tab"][aria-selected="true"], [data-slot="tabs-trigger"][data-state="active"], [data-slot="tabs-trigger"][aria-selected="true"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   background-color: ${vars.cardBg} !important;
   color: ${vars.fgColor} !important;
   box-shadow: inset 0 -2px 0 ${vars.accentColor};
@@ -3272,7 +3405,7 @@ main a:not(#rudex-studio-host *):not([role="button"]),
 /* Light-mode contrast & dark-class neutralization over Antigravity's dark DOM */
 :where(div, span, p, h1, h2, h3, h4, h5, h6, li, button, a, label, td, th, svg):where(
   [class~="text-white"], [class~="dark:text-white"],
-  [class~="text-white/95"], [class~="text-white/90"], [class~="text-white/85"], [class~="text-white/80"], [class~="text-white/75"], [class~="text-white/70"], [class~="dark:text-white/90"], [class~="dark:text-white/80"],
+  [class~="text-white/95"], [class~="text-white/90"], [class~="text-white/85"], [class~="text-white/80"], [class~="text-white/75"], [class~="text-white/70"], [class~="text-white/65"], [class~="dark:text-white/90"], [class~="dark:text-white/80"], [class~="dark:text-white/70"],
   [class~="text-zinc-50"], [class~="text-zinc-100"], [class~="text-zinc-200"], [class~="text-zinc-300"],
   [class~="dark:text-zinc-50"], [class~="dark:text-zinc-100"], [class~="dark:text-zinc-200"], [class~="dark:text-zinc-300"],
   [class~="text-neutral-50"], [class~="text-neutral-100"], [class~="text-neutral-200"], [class~="text-neutral-300"],
@@ -3282,21 +3415,21 @@ main a:not(#rudex-studio-host *):not([role="button"]),
   [class~="text-slate-50"], [class~="text-slate-100"], [class~="text-slate-200"], [class~="text-slate-300"],
   [class~="dark:text-slate-50"], [class~="dark:text-slate-100"], [class~="dark:text-slate-200"], [class~="dark:text-slate-300"],
   [class~="text-stone-100"], [class~="text-stone-200"], [class~="text-stone-300"]
-):not([class~="bg-primary"]):not([class~="dark:bg-primary"]):not([class~="bg-blue-500"]):not([class~="bg-blue-600"]):not([class~="bg-red-500"]):not([class~="bg-red-600"]):not([class~="bg-emerald-500"]):not([class~="bg-emerald-600"]):not([class~="bg-green-600"]):not([class~="bg-black"]):not([data-state="checked"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+):not([class~="bg-primary"]):not([class~="bg-primary"] *):not([class~="dark:bg-primary"]):not([class~="dark:bg-primary"] *):not([class~="bg-blue-500"]):not([class~="bg-blue-500"] *):not([class~="bg-blue-600"]):not([class~="bg-blue-600"] *):not([class~="bg-red-500"]):not([class~="bg-red-500"] *):not([class~="bg-red-600"]):not([class~="bg-red-600"] *):not([class~="bg-destructive"]):not([class~="bg-destructive"] *):not([class~="bg-emerald-500"]):not([class~="bg-emerald-600"]):not([class~="bg-green-500"]):not([class~="bg-green-500"] *):not([class~="bg-green-600"]):not([class~="bg-black"]):not([class~="bg-black"] *):not([data-state="checked"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${vars.fgColor} !important;
 }
 :where(div, span, p, li, button, label, svg):where(
-  [class~="text-white/60"], [class~="text-white/50"], [class~="text-white/40"], [class~="dark:text-white/60"], [class~="dark:text-white/50"],
+  [class~="text-white/60"], [class~="text-white/55"], [class~="text-white/50"], [class~="text-white/45"], [class~="text-white/40"], [class~="text-white/30"], [class~="text-white/25"], [class~="text-white/20"], [class~="dark:text-white/60"], [class~="dark:text-white/50"], [class~="dark:text-white/40"],
   [class~="text-zinc-400"], [class~="text-zinc-500"], [class~="dark:text-zinc-400"], [class~="dark:text-zinc-500"],
   [class~="text-neutral-400"], [class~="text-neutral-500"], [class~="dark:text-neutral-400"], [class~="dark:text-neutral-500"],
   [class~="text-gray-400"], [class~="text-gray-500"], [class~="dark:text-gray-400"], [class~="dark:text-gray-500"],
   [class~="text-slate-400"], [class~="text-slate-500"], [class~="dark:text-slate-400"], [class~="dark:text-slate-500"],
   [class~="text-stone-400"], [class~="text-stone-500"]
-):not(#rudex-studio-host):not(#rudex-studio-host *) {
+):not([class~="bg-primary"] *):not([class~="bg-black"] *):not([class~="bg-red-500"] *):not([class~="bg-destructive"] *):not([class~="bg-green-500"] *):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${vars.mutedColor} !important;
 }
 :where(div, section, button, span, a, li):where(
-  [class~="bg-white/5"], [class~="bg-white/10"], [class~="bg-white/15"], [class~="dark:bg-white/5"], [class~="dark:bg-white/10"], [class~="dark:bg-white/15"],
+  [class~="bg-white/5"], [class~="bg-white/10"], [class~="bg-white/15"], [class~="bg-white/20"], [class~="dark:bg-white/5"], [class~="dark:bg-white/10"], [class~="dark:bg-white/15"], [class~="dark:bg-white/20"],
   [class~="bg-zinc-950/50"], [class~="bg-zinc-950/80"], [class~="bg-zinc-900/50"], [class~="bg-zinc-900/80"], [class~="bg-zinc-900/90"], [class~="dark:bg-zinc-900/50"], [class~="dark:bg-zinc-800/50"], [class~="bg-zinc-800/50"], [class~="bg-zinc-800/80"],
   [class~="bg-neutral-950/50"], [class~="bg-neutral-950/80"], [class~="bg-neutral-900/50"], [class~="bg-neutral-900/80"], [class~="dark:bg-neutral-900/50"], [class~="bg-neutral-800/50"], [class~="bg-neutral-800/80"],
   [class~="bg-gray-900/50"], [class~="bg-gray-900/80"], [class~="bg-slate-900/50"], [class~="bg-slate-900/80"]
@@ -3304,6 +3437,26 @@ main a:not(#rudex-studio-host *):not([role="button"]),
   background-color: ${secondaryHex} !important;
   color: ${vars.fgColor} !important;
 }
+[data-rudex-theme-composer="1"] button:where([data-rudex-comp-voice="1"], [aria-label*="voice mode" i], [aria-label*="голосов" i], [data-testid*="voice" i]):where([class~="bg-white"], [class~="dark:bg-white"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host *) {
+  background-color: ${secondaryHex} !important;
+  color: ${vars.fgColor} !important;
+  border: 1px solid ${effectiveBorder} !important;
+}
+[data-rudex-theme-composer="1"] button:where([data-rudex-comp-voice="1"], [aria-label*="voice mode" i], [aria-label*="голосов" i], [data-testid*="voice" i]):where([class~="bg-white"], [class~="dark:bg-white"]):not([data-rudex-comp-mic-active="1"]) :where(svg, span) {
+  color: ${vars.fgColor} !important;
+}${hasWallpaper ? `
+:where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"], [class~="bg-zinc-900"], [class~="dark:bg-zinc-900"], [class~="bg-neutral-900"], [class~="dark:bg-neutral-900"], [class~="bg-gray-900"], [class~="bg-slate-900"]):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code) {
+  background-color: ${cardRgba} !important;
+  color: ${vars.fgColor} !important;
+}
+:where(div, section, button, span):where([class~="bg-secondary"], [class~="dark:bg-secondary"], [class~="bg-muted"], [class~="dark:bg-muted"], [class~="bg-zinc-800"], [class~="dark:bg-zinc-800"], [class~="bg-neutral-800"], [class~="dark:bg-neutral-800"]):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="switch"]):not(pre):not(code) {
+  background-color: ${teHexToRgba(secondaryHex, Math.min(92, Math.max(66, cardAlpha)))} !important;
+  color: ${vars.fgColor} !important;
+}
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  color: ${vars.fgColor} !important;
+  caret-color: ${vars.accentColor} !important;
+}` : ""}
 :where([data-rudex-bg-sidebar="1"], aside, [data-testid="sidebar"]) :where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-900"], [class~="bg-zinc-950"], [class~="bg-neutral-900"], [class~="bg-neutral-950"], [class~="bg-gray-900"], [class~="bg-slate-900"], [class~="bg-stone-900"]):not(#rudex-studio-host *) {
   background-color: ${activeItemBg} !important;
   color: ${vars.fgColor} !important;
@@ -3544,7 +3697,7 @@ nav[aria-label],
   ${opticalGlassFilter}
 }
 [data-rudex-bg-header="1"],
-header {
+header:not(#rudex-studio-host *) {
   background-color: ${glassSidebarNoWp} !important;
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 100%);
   ${opticalGlassFilter}
@@ -3987,6 +4140,7 @@ div:has(> [contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:
 [data-radix-popper-content-wrapper] > *,
 .agy-overlay {
   background-color: ${popoverBg} !important;
+  color: ${vars.fgColor} !important;
   ${msgStyle === "glass" ? `background-image: ${glassSheenGrad}; border: 1px solid ${glassSpecBorder}; box-shadow: ${glassFresnelShadow}; ${overlayGlassFilter}` : ""}
 }
 `);
@@ -4037,6 +4191,8 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
 
   // Crisp structural block borders across themes (zero layout shift: no forced padding/margin on collapsibles, no double borders on nested sidebar/composer)
   if ((hasThemeOverride || hasBorderColorOverride || hasBorderPreset || cfg.borderStrength !== 50) && cfg.borderStrength > 0) {
+    const keepGlassChrome = Boolean((isGlassTheme || hasWallpaper) && cfg.messageStyle === "glass" && !hasBorderColorOverride && cfg.borderStrength === 50 && !hasBorderPreset);
+    const blockBorderCol = keepGlassChrome ? glassSpecBorder : crispBorderCol;
     const contrastAgentCss = cfg.borderPreset === "contrast" && !hasWallpaper && cfg.messageStyle !== "minimal"
       ? `
 [data-testid="agent-response"] {
@@ -4048,17 +4204,17 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
     chunks.push(`
 [data-testid="user-message-bubble"],
 [data-testid="user-message-content"]:not([data-testid="user-message-bubble"] *) {
-  border: 1px solid ${crispBorderCol} !important;
-  box-shadow: ${isLight ? "0 1px 4px rgba(15, 23, 42, 0.06)" : "0 2px 10px rgba(0, 0, 0, 0.22)"};
+  border: 1px solid ${blockBorderCol} !important;
+  box-shadow: ${keepGlassChrome ? glassFresnelShadow : (isLight ? "0 1px 4px rgba(15, 23, 42, 0.06)" : "0 2px 10px rgba(0, 0, 0, 0.22)")};
 }
 [data-testid="user-message-bubble"] [data-testid="user-message-content"] {
   border: none !important;
   box-shadow: none !important;
 }
 [data-rudex-theme-composer="1"] {
-  border: 1px solid ${crispBorderCol} !important;
+  border: 1px solid ${blockBorderCol} !important;
   outline: none !important;
-  ${isGlassTheme ? "" : "box-shadow: none !important;"}
+  ${keepGlassChrome || isGlassTheme ? "" : "box-shadow: none !important;"}
   --tw-ring-color: transparent !important;
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
@@ -4099,7 +4255,7 @@ main div[tabindex]:focus-visible {
 [data-rudex-bg-sidebar="1"] aside {
   border-right: none !important;
 }
-main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-rudex-zone="steps"], [data-rudex-zone="thinking"]):not(#rudex-studio-host *) {
+main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-rudex-zone="steps"], [data-rudex-zone="thinking"]):not([data-testid*="step-group"] *):not(#rudex-studio-host *) {
   box-shadow: inset 0 0 0 1px ${stepBorderCol};
   background-color: ${stepSurfaceBg};
   border-radius: ${cRadii.cards === 0 ? 0 : Math.max(4, Math.min(10, cRadii.cards))}px;
@@ -4296,6 +4452,9 @@ ${fsTargets.join(", ")} {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 ::-webkit-scrollbar-thumb {
   background: ${isLight ? "rgba(20, 20, 24, 0.22)" : "rgba(255, 255, 255, 0.16)"};
   border-radius: ${thumbRad};
@@ -4310,7 +4469,6 @@ form:has(textarea[placeholder]:focus-within):not([data-rudex-theme-composer="1"]
 .composer-container:focus-within:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])) {
   border-color: color-mix(in srgb, ${vars.fgColor} 26%, ${effectiveBorder}) !important;
   outline: none !important;
-  box-shadow: none !important;
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }${hasThemeOverride || hasWallpaper || hasSidebarOverride ? `
@@ -7676,7 +7834,7 @@ function createThemeEngine(options = {}) {
     }
 
     lastHadThemeOverride = hasThemeOverride;
-    themeScanActive = hasThemeOverride || hasUiStyle || hasSidebarOverride || hasBorderColorOverride;
+    themeScanActive = hasThemeOverride || hasUiStyle || hasSidebarOverride || hasBorderColorOverride || hasCornersOverride;
     emptyRespWatchActive = hasWallpaper || hasThemeOverride || hasSurfaceOverride || hasUiStyle || hasCornersOverride || hasBorderPreset || effectiveConfig.borderStrength !== 50;
     activeThemeIsLight = Boolean(hasThemeOverride && isLight);
     try {
@@ -7691,6 +7849,7 @@ function createThemeEngine(options = {}) {
     }
     if (themeScanActive && !wallpaperActive) {
       if (!ensureShellWatchers()) scanWallpaperShells();
+      else if (hasUntaggedComposerInDoc()) syncComposerPartsNow();
     } else if (emptyRespWatchActive && !themeScanActive && !wallpaperActive) {
       ensureShellWatchers();
     } else if (!themeScanActive && !wallpaperActive && !emptyRespWatchActive) {

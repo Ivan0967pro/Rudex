@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-const { app, ipcMain, webContents, dialog, shell, protocol, BrowserWindow, clipboard, nativeImage, Notification } = require("electron");
+const { app, ipcMain, webContents, dialog, shell, protocol, BaseWindow, BrowserWindow, screen, clipboard, nativeImage, Notification } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -38,6 +38,8 @@ let pluginRemovalPollTimer = null;
 let pluginRemovalDebounceTimer = null;
 let pluginRemovedLive = false;
 let pluginRemovalQuitHooked = false;
+let osSummonPollTimer = null;
+let lastOsSummonId = "";
 let updateStatusState = {
   status: "idle",
   available: false,
@@ -78,6 +80,10 @@ const VALID_APPEARANCE_PRESETS = new Set([
   "claude-code-dark",
   "claude-code-light",
   "claude-terminal",
+  "codex-dark",
+  "codex-light",
+  "opencode-dark",
+  "opencode-light",
   "liquid-glass",
   "obsidian-glass",
   "midnight-neon",
@@ -138,15 +144,17 @@ const DEFAULT_STUDIO_UI = {
   widgetTheme: "glass",
   widgetScale: "md",
   widgetRadius: 999,
-  widgetOpacity: 88,
+  widgetOpacity: 92,
   widgetFont: "inherit",
   widgetFontCustom: "",
   widgetFontSize: 12,
-  studioRadius: 16,
-  studioBlur: 20,
+  studioRadius: 14,
+  studioBlur: 18,
   appScale: 100,
   studioScale: 100,
   widgetZoom: 100,
+  pinnedResizeEnabled: true,
+  widgetGearBehavior: "widget-settings", // "widget-settings" | "last-tab"
 };
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const SAFE_MEDIA_FILE_RE = /^[a-zA-Z0-9._-]{1,120}$/;
@@ -294,6 +302,7 @@ function truncateUtf8Bytes(str, maxBytes) {
 }
 
 function clampNum(val, min, max, fallback) {
+  if (val === null || val === undefined || val === "") return fallback;
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
@@ -587,10 +596,62 @@ function sanitizeStudioUi(raw) {
     appScale: Math.round(clampNum(src.appScale, 70, 150, DEFAULT_STUDIO_UI.appScale)),
     studioScale: Math.round(clampNum(src.studioScale, 75, 140, DEFAULT_STUDIO_UI.studioScale)),
     widgetZoom,
+    pinnedResizeEnabled: src.pinnedResizeEnabled !== false,
+    widgetGearBehavior: src.widgetGearBehavior === "last-tab" ? "last-tab" : "widget-settings",
   };
 }
 
 let zoomHookRegistered = false;
+
+function getAllAppWindows() {
+  const out = [];
+  const seen = new Set();
+  const addList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i += 1) {
+      const w = list[i];
+      if (!w || seen.has(w)) continue;
+      if (typeof w.isDestroyed === "function" && w.isDestroyed()) continue;
+      seen.add(w);
+      out.push(w);
+    }
+  };
+  try {
+    if (BaseWindow && typeof BaseWindow.getAllWindows === "function") addList(BaseWindow.getAllWindows());
+  } catch {}
+  try {
+    if (BrowserWindow && typeof BrowserWindow.getAllWindows === "function") addList(BrowserWindow.getAllWindows());
+  } catch {}
+  return out;
+}
+
+function ensureWindowVisibleOnScreen(win) {
+  if (!win || typeof win.getBounds !== "function" || typeof win.setBounds !== "function") return;
+  try {
+    if (typeof win.isMinimized === "function" && win.isMinimized()) return;
+    if (!screen || typeof screen.getAllDisplays !== "function") return;
+    const displays = screen.getAllDisplays();
+    if (!Array.isArray(displays) || displays.length === 0) return;
+    const b = win.getBounds();
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || b.width <= 0 || b.height <= 0) return;
+    const visible = displays.some((d) => {
+      const wa = d && (d.workArea || d.bounds);
+      if (!wa) return false;
+      const ox = Math.min(b.x + b.width, wa.x + wa.width) - Math.max(b.x, wa.x);
+      const oy = Math.min(b.y + b.height, wa.y + wa.height) - Math.max(b.y, wa.y);
+      return ox >= 64 && oy >= 64;
+    });
+    if (!visible) {
+      const primary = typeof screen.getPrimaryDisplay === "function" ? screen.getPrimaryDisplay() : displays[0];
+      const wa = (primary && (primary.workArea || primary.bounds)) || { x: 0, y: 0, width: 1280, height: 800 };
+      const nw = Math.min(Math.max(500, b.width), wa.width);
+      const nh = Math.min(Math.max(400, b.height), wa.height);
+      const nx = Math.round(wa.x + Math.max(0, (wa.width - nw) / 2));
+      const ny = Math.round(wa.y + Math.max(0, (wa.height - nh) / 2));
+      win.setBounds({ x: nx, y: ny, width: nw, height: nh });
+    }
+  } catch {}
+}
 
 function getHubZoomTargets() {
   const targets = [];
@@ -611,15 +672,10 @@ function getHubZoomTargets() {
     }
   } catch {}
   if (targets.length === 0) {
-    try {
-      if (BrowserWindow && typeof BrowserWindow.getAllWindows === "function") {
-        for (const w of BrowserWindow.getAllWindows()) {
-          if (!w || w.__isWebviewPopupWindow) continue;
-          if (typeof w.isDestroyed === "function" && w.isDestroyed()) continue;
-          pushWc(w.webContents);
-        }
-      }
-    } catch {}
+    for (const w of getAllAppWindows()) {
+      if (!w || w.__isWebviewPopupWindow) continue;
+      if (w.webContents) pushWc(w.webContents);
+    }
   }
   return targets;
 }
@@ -641,10 +697,14 @@ const PRESET_CURTAIN_BG = {
   "claude-code-dark": "#1f1e1d",
   "claude-code-light": "#f5f3ec",
   "claude-terminal": "#141413",
-  "liquid-glass": "#080c16",
-  "obsidian-glass": "#090a0f",
-  "midnight-neon": "#070913",
-  "warm-contrast": "#110f0d",
+  "codex-dark": "#0d0d0f",
+  "codex-light": "#ffffff",
+  "opencode-dark": "#0e0e0e",
+  "opencode-light": "#f8f8f8",
+  "liquid-glass": "#070910",
+  "obsidian-glass": "#09090b",
+  "midnight-neon": "#070814",
+  "warm-contrast": "#12100e",
   "light-paper": "#f2f1ec",
   "emerald-void": "#071210",
   "crimson-noir": "#13090d",
@@ -658,6 +718,10 @@ const PRESET_TITLEBAR_CHROME = {
   "claude-code-dark": { color: "#1a1918", symbolColor: "#faf9f5" },
   "claude-code-light": { color: "#ebe8de", symbolColor: "#1b1a18" },
   "claude-terminal": { color: "#111110", symbolColor: "#eeece2" },
+  "codex-dark": { color: "#0a0a0c", symbolColor: "#f4f4f5" },
+  "codex-light": { color: "#f0f0f2", symbolColor: "#18181b" },
+  "opencode-dark": { color: "#0a0a0a", symbolColor: "#eeeeee" },
+  "opencode-light": { color: "#efefef", symbolColor: "#1a1a1a" },
   "liquid-glass": { color: "#0d111d", symbolColor: "#f5f7ff" },
   "obsidian-glass": { color: "#0d0d11", symbolColor: "#f1f2f6" },
   "midnight-neon": { color: "#0b0d1b", symbolColor: "#eef2ff" },
@@ -670,9 +734,22 @@ const PRESET_TITLEBAR_CHROME = {
   "nordic-frost": { color: "#e2e8f0", symbolColor: "#142033" },
 };
 
+function isHostNativeDark() {
+  try {
+    const elec = require("electron");
+    if (elec && elec.nativeTheme && typeof elec.nativeTheme.shouldUseDarkColors === "boolean") {
+      return elec.nativeTheme.shouldUseDarkColors;
+    }
+  } catch {}
+  return true;
+}
+
 function resolveTitleBarChromeForAppearance(appearanceCfg) {
   const appCfg = sanitizeAppearance(appearanceCfg);
-  const hasWallpaper = Boolean(appCfg.wallpaper && appCfg.wallpaper.type && appCfg.wallpaper.type !== "none");
+  const wp = appCfg.wallpaper;
+  const hasWallpaper = Boolean(
+    wp && wp.type && wp.type !== "none" && (wp.type === "gradient" || Boolean(wp.mediaUrl || wp.mediaFile))
+  );
   const isGlassPreset = appCfg.presetId === "liquid-glass" || appCfg.presetId === "obsidian-glass" || appCfg.presetId === "midnight-neon";
   const calcIsLightHex = (hex) => {
     const clean = String(hex || "").replace(/^#/, "");
@@ -687,6 +764,10 @@ function resolveTitleBarChromeForAppearance(appearanceCfg) {
     const bg = (appCfg.customSidebarBg && appCfg.sidebarBg) ? appCfg.sidebarBg : (appCfg.canvasBg || "#09090b");
     const isLight = calcIsLightHex(bg);
     baseChrome = { color: bg, symbolColor: isLight ? "#141418" : "#f1f2f6" };
+  } else if (appCfg.presetId === "native" && !(appCfg.customSidebarBg && appCfg.sidebarBg)) {
+    baseChrome = isHostNativeDark()
+      ? { color: "#0d0d11", symbolColor: "#ececef" }
+      : { color: "#f3f4f6", symbolColor: "#18181b" };
   } else {
     const presetChrome = PRESET_TITLEBAR_CHROME[appCfg.presetId] || PRESET_TITLEBAR_CHROME.native;
     if (appCfg.customSidebarBg && appCfg.sidebarBg) {
@@ -712,12 +793,15 @@ function applyThemeCurtainToWindows(appearanceCfg) {
       bgColor = appCfg.canvasBg;
     } else if (appCfg.presetId && appCfg.presetId !== "native") {
       bgColor = PRESET_CURTAIN_BG[appCfg.presetId] || "";
+    } else {
+      // Returning from a light theme back to native must reset the Electron window backing color cleanly
+      bgColor = isHostNativeDark() ? "#0d0d11" : "#ffffff";
     }
     const chrome = resolveTitleBarChromeForAppearance(appCfg);
     const utils = require("./utils");
     const wins = utils && typeof utils.getHubWindows === "function"
       ? utils.getHubWindows()
-      : (BrowserWindow && typeof BrowserWindow.getAllWindows === "function" ? BrowserWindow.getAllWindows() : []);
+      : getAllAppWindows();
     for (const w of wins) {
       if (!w || w.__isWebviewPopupWindow || (typeof w.isDestroyed === "function" && w.isDestroyed())) continue;
       if (bgColor) {
@@ -847,6 +931,10 @@ const DEFAULT_LIMITS_WIDGET = {
   show5h: true,
   showWeekly: true,
   showResetTimer: true,
+  resetFormat: "short", // "full" | "short" | "compact"
+  resetPosition: "header", // "header" | "inline" | "below"
+  stylePreset: "auto", // "auto" | "glass" | "minimal" | "solid" | "island" | "neon"
+  pinnedResizeEnabled: true,
   displayMode: "remaining", // "remaining" | "used"
 };
 
@@ -863,32 +951,176 @@ const DEFAULT_KEYBINDINGS = {
   cycleTheme: "Ctrl+Alt+T",
   toggleDarkLight: "Ctrl+Alt+D",
   openTabAgent: "",
+  openTabPcControl: "",
   openTabDesign: "",
   openTabLimits: "",
   openTabWorkshop: "",
   openAnnotator: "Ctrl+Alt+S",
   toggleDictation: "Ctrl+Alt+V",
+  summonOsContext: "Ctrl+Alt+Space",
+  summonOsVoice: "Ctrl+Alt+Shift+Space",
   emergencyResetOverrides: "Ctrl+Alt+Shift+R",
 };
 
+const DEFAULT_PC_CONTROL = {
+  enabled: true,
+  backgroundMode: true,
+  zeroTurnTelemetry: false,
+  allowHostShell: false,
+  hudEnabled: false,
+  cursorMode: "snappy",
+  selfHealSynonyms: true,
+  selfHealOcr: true,
+  globalSummonEnabled: false,
+};
+const VALID_PC_CURSOR_MODES = new Set(["smart", "snappy", "human", "turbo"]);
+const RUDEX_PC_RULE_START = "<!-- RUDEX_PC_START -->";
+const RUDEX_PC_RULE_END = "<!-- RUDEX_PC_END -->";
+const RUDEX_PERSONA_RULE_START = "<!-- RUDEX_PERSONA_START -->";
+const RUDEX_PERSONA_RULE_END = "<!-- RUDEX_PERSONA_END -->";
+
+function mergeAgentsRuleSection(existingText, startMarker, endMarker, newBody) {
+  const src = typeof existingText === "string" ? existingText : "";
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const blockRe = new RegExp(esc(startMarker) + "[\\s\\S]*?" + esc(endMarker), "g");
+  let stripped = src.replace(blockRe, "").trim();
+
+  if (startMarker === RUDEX_PC_RULE_START) {
+    if (!stripped.includes(RUDEX_PERSONA_RULE_START) && !stripped.includes("<user_persona>") && /^#\s*Rudex PC Engine\b/m.test(stripped)) {
+      stripped = "";
+    }
+  } else if (startMarker === RUDEX_PERSONA_RULE_START) {
+    if (stripped.includes(RUDEX_PC_RULE_START) && stripped.includes(RUDEX_PC_RULE_END)) {
+      const m = /<!-- RUDEX_PC_START -->[\s\S]*?<!-- RUDEX_PC_END -->/.exec(stripped);
+      stripped = m ? m[0].trim() : "";
+    } else if (stripped.includes("<user_persona>") || stripped.includes("Стиль общения")) {
+      stripped = "";
+    }
+  }
+
+  const body = typeof newBody === "string" ? newBody.trim() : "";
+  const wrapped = body ? `${startMarker}\n${body}\n${endMarker}` : "";
+  const parts = startMarker === RUDEX_PC_RULE_START
+    ? [wrapped, stripped].filter(Boolean)
+    : [stripped, wrapped].filter(Boolean);
+  return parts.length > 0 ? parts.join("\n\n") + "\n" : "";
+}
+
+function sanitizePcControl(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const cm = typeof src.cursorMode === "string" && VALID_PC_CURSOR_MODES.has(src.cursorMode) ? src.cursorMode : "snappy";
+  return {
+    enabled: src.enabled !== false,
+    backgroundMode: true,
+    zeroTurnTelemetry: src.zeroTurnTelemetry === true,
+    allowHostShell: src.allowHostShell === true,
+    hudEnabled: false,
+    cursorMode: cm,
+    selfHealSynonyms: src.selfHealSynonyms !== false,
+    selfHealOcr: src.selfHealOcr !== false,
+    globalSummonEnabled: false,
+  };
+}
+
+function buildPcControlRuleMarkdown() {
+  // Progressive Disclosure: PC Control instructions live strictly in on-demand skills/rudex-pc/SKILL.md,
+  // NEVER injected into always-on rules/AGENTS.md!
+  return "";
+}
+
+function stopPcEngineDaemonQuietly() {
+  if (process.platform !== "win32") return;
+  try {
+    const pluginRoot = path.join(getPluginsBaseDir(), "rudex");
+    const pcBinPath = path.join(pluginRoot, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe");
+    if (!fs.existsSync(pcBinPath)) return;
+    const { spawn } = require("child_process");
+    const child = spawn(pcBinPath, ["--stop-daemon"], { stdio: "ignore", windowsHide: true, detached: true });
+    if (child && typeof child.unref === "function") child.unref();
+  } catch {}
+}
+
+function buildPcMcpServerEntry(pluginRoot, platformArg) {
+  const plat = platformArg || process.platform;
+  if (plat === "win32") {
+    const pcBinPath = path.join(pluginRoot, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe");
+    if (!fs.existsSync(pcBinPath)) return null;
+    return { command: pcBinPath, args: ["--mcp"] };
+  }
+  const runnerSh = path.join(pluginRoot, "skills", "rudex", "pc-engine", "pc-runner.sh");
+  const unixJs = path.join(pluginRoot, "skills", "rudex", "pc-engine", "rudex-pc-unix.js");
+  if (fs.existsSync(runnerSh) && fs.existsSync(unixJs)) {
+    return { command: "/bin/sh", args: [runnerSh, "--mcp"] };
+  }
+  if (fs.existsSync(unixJs)) {
+    return { command: "node", args: [unixJs, "--mcp"] };
+  }
+  return null;
+}
+
+function syncPcControlRuntime(settingsArg) {
+  try {
+    const userDataDir = path.dirname(getStudioSettingsPath());
+    const s = settingsArg || loadStudioSettings();
+    const pc = sanitizePcControl(s && s.pcControl);
+    writeJsonAtomic(path.join(userDataDir, "rudex_pc_config.json"), pc);
+
+    if (process.platform === "win32") {
+      stopOsSummonWatcher();
+      if (!pc.enabled) stopPcEngineDaemonQuietly();
+    }
+
+    if (isRudexPluginInstalled()) {
+      const pluginRoot = path.join(getPluginsBaseDir(), "rudex");
+      const rulesDir = path.join(pluginRoot, "rules");
+      const pcRulePath = path.join(rulesDir, "AGENTS.md");
+      const legacyPcRulePath = path.join(rulesDir, "rudex-pc.md");
+      if (fs.existsSync(legacyPcRulePath)) {
+        try { fs.unlinkSync(legacyPcRulePath); } catch {}
+      }
+      // Always strip any legacy always-on RUDEX_PC_START..END block from rules/AGENTS.md
+      if (fs.existsSync(pcRulePath)) {
+        const existing = fs.readFileSync(pcRulePath, "utf8");
+        const merged = mergeAgentsRuleSection(existing, RUDEX_PC_RULE_START, RUDEX_PC_RULE_END, "");
+        if (merged) writeFileAtomic(pcRulePath, merged);
+        else try { fs.unlinkSync(pcRulePath); } catch {}
+      }
+
+      // Dynamically manage mcp_config.json on Windows, macOS & Linux: write ONLY when PC Control is enabled; delete when disabled!
+      const mcpPath = path.join(pluginRoot, "mcp_config.json");
+      const mcpEntry = pc.enabled ? buildPcMcpServerEntry(pluginRoot, process.platform) : null;
+      if (mcpEntry) {
+        writeJsonAtomic(mcpPath, {
+          mcpServers: {
+            pc: mcpEntry,
+          },
+        });
+      } else if (fs.existsSync(mcpPath)) {
+        try { fs.unlinkSync(mcpPath); } catch {}
+      }
+    }
+  } catch {}
+}
+
 const DEFAULT_OPTIMIZATION = {
   voiceEnabled: true,
-  voiceEngine: "auto",
-  voiceLocalModel: "ru-fast",
   voiceLangPreset: "auto",
   voiceCustomLangs: "",
   voiceExplicitLang: true,
-  voiceChunkMs: 80,
+  voiceChunkMs: 40,
   voiceDspFilter: true,
   voiceDisableWinIsolation: true,
   voiceAutoGain: true,
+  voiceVerbatimMode: true,
+  voiceFastFinalize: true,
   voicePauseHeavyUi: true,
-  voiceTextCleanup: true,
+  voiceTextCleanup: false,
   voiceShowBadge: true,
-  animMode: "smooth",
-  animFixTransitionAll: true,
-  animContainChat: true,
-  animFreezeHidden: true,
+  webSearchFreshness: false,
+  animMode: "native",
+  animFixTransitionAll: false,
+  animContainChat: false,
+  animFreezeHidden: false,
   gpuAccel: false,
   lsTuningEnabled: false,
   lsMaxProcs: 0,
@@ -899,8 +1131,6 @@ const DEFAULT_OPTIMIZATION = {
   geminiFileCacheProtocol: false,
 };
 const VALID_OPT_VOICE_PRESETS = new Set(["auto", "ru-en", "ru", "en-ru", "en", "uk-ru-en", "custom"]);
-const VALID_OPT_VOICE_ENGINES = new Set(["auto", "local", "cloud"]);
-const VALID_OPT_VOICE_LOCAL_MODELS = new Set(["ru-tone", "ru-fast", "ru-hq", "multi-ru-en", "en-fast"]);
 const VALID_OPT_ANIM_MODES = new Set(["smooth", "snappy", "reduced", "native"]);
 const VALID_OPT_CHUNK_MS = new Set([40, 64, 80, 100]);
 const OPT_BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
@@ -910,26 +1140,19 @@ function sanitizeOptimization(raw) {
   const chunkRaw = Math.round(clampNum(src.voiceChunkMs, 40, 100, DEFAULT_OPTIMIZATION.voiceChunkMs));
   const voiceChunkMs = VALID_OPT_CHUNK_MS.has(chunkRaw) ? chunkRaw : (chunkRaw <= 52 ? 40 : (chunkRaw <= 72 ? 64 : (chunkRaw >= 90 ? 100 : 80)));
   const customLangs = typeof src.voiceCustomLangs === "string"
-    ? src.voiceCustomLangs
-        .split(/[,;\s]+/)
-        .map((s) => s.trim())
-        .filter((s) => OPT_BCP47_RE.test(s))
-        .slice(0, 6)
-        .join(", ")
+    ? Array.from(new Set(
+        src.voiceCustomLangs
+          .split(/[,;\s]+/)
+          .map((s) => s.trim())
+          .filter((s) => OPT_BCP47_RE.test(s))
+          .map((s) => {
+            const parts = s.split("-");
+            return parts.map((p, idx) => (idx === 0 ? p.toLowerCase() : (p.length === 2 ? p.toUpperCase() : p))).join("-");
+          })
+      )).slice(0, 6).join(", ")
     : "";
-  const rawMaxProcs = Number(src.lsMaxProcs);
-  const lsMaxProcs = Number.isFinite(rawMaxProcs) && rawMaxProcs > 0
-    ? Math.round(clampNum(rawMaxProcs, 2, 32, 0))
-    : 0;
-  const rawCapMb = src.chromiumCacheCapMb;
-  const chromiumCacheCapMb =
-    rawCapMb === undefined || rawCapMb === null || rawCapMb === "" || Number(rawCapMb) === 0
-      ? 0
-      : Math.round(clampNum(rawCapMb, 50, 512, 100));
   return {
     voiceEnabled: src.voiceEnabled !== false,
-    voiceEngine: VALID_OPT_VOICE_ENGINES.has(src.voiceEngine) ? src.voiceEngine : DEFAULT_OPTIMIZATION.voiceEngine,
-    voiceLocalModel: VALID_OPT_VOICE_LOCAL_MODELS.has(src.voiceLocalModel) ? src.voiceLocalModel : DEFAULT_OPTIMIZATION.voiceLocalModel,
     voiceLangPreset: VALID_OPT_VOICE_PRESETS.has(src.voiceLangPreset) ? src.voiceLangPreset : DEFAULT_OPTIMIZATION.voiceLangPreset,
     voiceCustomLangs: customLangs,
     voiceExplicitLang: src.voiceExplicitLang !== false,
@@ -937,21 +1160,24 @@ function sanitizeOptimization(raw) {
     voiceDspFilter: src.voiceDspFilter !== false,
     voiceDisableWinIsolation: src.voiceDisableWinIsolation !== false,
     voiceAutoGain: src.voiceAutoGain !== false,
+    voiceVerbatimMode: src.voiceVerbatimMode !== false,
+    voiceFastFinalize: src.voiceFastFinalize !== false,
     voicePauseHeavyUi: src.voicePauseHeavyUi !== false,
-    voiceTextCleanup: src.voiceTextCleanup !== false,
+    voiceTextCleanup: src.voiceTextCleanup === true,
     voiceShowBadge: src.voiceShowBadge !== false,
+    webSearchFreshness: src.webSearchFreshness === true,
     animMode: VALID_OPT_ANIM_MODES.has(src.animMode) ? src.animMode : DEFAULT_OPTIMIZATION.animMode,
-    animFixTransitionAll: src.animFixTransitionAll !== false,
-    animContainChat: src.animContainChat !== false,
-    animFreezeHidden: src.animFreezeHidden !== false,
-    gpuAccel: src.gpuAccel === true,
-    lsTuningEnabled: src.lsTuningEnabled === true,
-    lsMaxProcs,
-    lsFileWatchMaxDirs: Math.round(clampNum(src.lsFileWatchMaxDirs, 4096, 131072, DEFAULT_OPTIMIZATION.lsFileWatchMaxDirs)),
-    lsMaxTrackedWorkspaces: Math.round(clampNum(src.lsMaxTrackedWorkspaces, 10, 64, DEFAULT_OPTIMIZATION.lsMaxTrackedWorkspaces)),
-    storageRamCache: src.storageRamCache === true,
-    chromiumCacheCapMb,
-    geminiFileCacheProtocol: src.geminiFileCacheProtocol === true,
+    animFixTransitionAll: false,
+    animContainChat: false,
+    animFreezeHidden: src.animFreezeHidden === true,
+    gpuAccel: false,
+    lsTuningEnabled: false,
+    lsMaxProcs: 0,
+    lsFileWatchMaxDirs: 32768,
+    lsMaxTrackedWorkspaces: 24,
+    storageRamCache: false,
+    chromiumCacheCapMb: 0,
+    geminiFileCacheProtocol: false,
   };
 }
 
@@ -973,58 +1199,11 @@ function loadPerfCacheMod() {
   return null;
 }
 
-let cachedLocalVoiceMod = null;
-let localVoiceMgr = null;
-let localVoiceQuitHooked = false;
-function loadLocalVoiceMod() {
-  if (cachedLocalVoiceMod) return cachedLocalVoiceMod;
-  const candidates = [
-    path.join(__dirname, "i18nData", "local-voice-engine.js"),
-    path.join(__dirname, "local-voice-engine.js"),
-  ];
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) {
-        cachedLocalVoiceMod = require(p);
-        return cachedLocalVoiceMod;
-      }
-    } catch {}
-  }
-  return null;
-}
-
-function stopLocalVoiceServer() {
+function syncPerfAgentFlag() {
   try {
-    if (localVoiceMgr && typeof localVoiceMgr.stopServer === "function") {
-      localVoiceMgr.stopServer();
-    }
-  } catch {}
-}
-
-function getLocalVoiceManager() {
-  if (localVoiceMgr) return localVoiceMgr;
-  const mod = loadLocalVoiceMod();
-  if (!mod || typeof mod.createLocalVoiceManager !== "function") return null;
-  localVoiceMgr = mod.createLocalVoiceManager({
-    getUserDataDir: () => app.getPath("userData"),
-  });
-  if (!localVoiceQuitHooked && app && typeof app.on === "function") {
-    localVoiceQuitHooked = true;
-    app.on("before-quit", stopLocalVoiceServer);
-    app.on("will-quit", stopLocalVoiceServer);
-  }
-  return localVoiceMgr;
-}
-
-function syncPerfAgentFlag(settingsArg) {
-  try {
-    const s = settingsArg || loadStudioSettings();
-    const opt = s && s.optimization ? s.optimization : DEFAULT_OPTIMIZATION;
-    globalThis.__RUDEX_STORAGE_CACHE__ = opt.storageRamCache === true;
+    globalThis.__RUDEX_STORAGE_CACHE__ = false;
     const flagPath = path.join(app.getPath("userData"), "agy_studio_perf_agent.flag");
-    if (opt.geminiFileCacheProtocol === true) {
-      if (!fs.existsSync(flagPath)) writeFileAtomic(flagPath, "1\n");
-    } else if (fs.existsSync(flagPath)) {
+    if (fs.existsSync(flagPath)) {
       try { fs.unlinkSync(flagPath); } catch {}
     }
   } catch {}
@@ -1138,6 +1317,10 @@ function sanitizeLimitsWidget(raw) {
     show5h: src.show5h !== false,
     showWeekly: src.showWeekly !== false,
     showResetTimer: src.showResetTimer !== false,
+    resetFormat: src.resetFormat === "full" || src.resetFormat === "compact" ? src.resetFormat : "short",
+    resetPosition: src.resetPosition === "inline" || src.resetPosition === "below" ? src.resetPosition : "header",
+    stylePreset: ["auto", "glass", "minimal", "solid", "island", "neon"].includes(src.stylePreset) ? src.stylePreset : "auto",
+    pinnedResizeEnabled: src.pinnedResizeEnabled !== false,
     displayMode: src.displayMode === "used" ? "used" : "remaining",
   };
 }
@@ -1272,7 +1455,18 @@ function profileHasToolPolicy(prof) {
   );
 }
 
+function profileNeedsShellGate(prof) {
+  if (!prof || typeof prof !== "object" || !prof.enabled) return false;
+  return Boolean(
+    prof.safetyMode === "readonly" ||
+    prof.safetyMode === "cautious" ||
+    (Array.isArray(prof.disabledTools) && prof.disabledTools.some((t) => String(t || "").trim() === "run_command"))
+  );
+}
+
 const PRE_TOOL_USE_MATCHER = "search_web|read_url_content|web_search|invoke_subagent|browser_.*|call_mcp_tool|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file";
+const PRE_TOOL_USE_WITH_SHELL_MATCHER = "search_web|read_url_content|web_search|invoke_subagent|browser_.*|call_mcp_tool|run_command|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file";
+const SEARCH_FRESHNESS_MATCHER = "search_web";
 
 function shouldEnablePreToolUseHook(settingsArg, userDataDirArg) {
   try {
@@ -1296,7 +1490,7 @@ function shouldEnablePreToolUseHook(settingsArg, userDataDirArg) {
   return false;
 }
 
-function syncDynamicPreToolUseHook(active, customHooksPath) {
+function syncDynamicPreToolUseHook(active, customHooksPath, options) {
   try {
     const hooksPath = customHooksPath || path.join(getPluginsBaseDir(), "rudex", "hooks.json");
     if (!fs.existsSync(hooksPath)) return false;
@@ -1304,17 +1498,38 @@ function syncDynamicPreToolUseHook(active, customHooksPath) {
     if (!parsed || typeof parsed !== "object") return false;
     const group = parsed["rudex-studio"];
     if (!group || typeof group !== "object") return false;
-    const hasPre = Array.isArray(group.PreToolUse) && group.PreToolUse.length > 0;
+
+    let wantSearchFreshness = false;
+    if (options && typeof options === "object" && typeof options.webSearchFreshness === "boolean") {
+      wantSearchFreshness = options.webSearchFreshness;
+    } else if (!customHooksPath) {
+      try {
+        const st = loadStudioSettings();
+        if (st && st.optimization && st.optimization.webSearchFreshness === true) {
+          wantSearchFreshness = true;
+        }
+      } catch {}
+    }
+
     const wantPre = Boolean(active);
-    if (wantPre === hasPre) return true;
-    if (wantPre) {
+    const wantShellGate = Boolean(options && typeof options === "object" && options.includeRunCommand === true);
+    const desiredMatcher = wantPre
+      ? (wantShellGate ? PRE_TOOL_USE_WITH_SHELL_MATCHER : PRE_TOOL_USE_MATCHER)
+      : (wantSearchFreshness ? SEARCH_FRESHNESS_MATCHER : "");
+    const curList = Array.isArray(group.PreToolUse) ? group.PreToolUse : [];
+    const curMatcher = curList.length === 1 && curList[0] && typeof curList[0].matcher === "string"
+      ? curList[0].matcher
+      : (curList.length > 0 ? "__other__" : "");
+    if (curMatcher === desiredMatcher) return true;
+
+    if (desiredMatcher) {
       const baseCmd =
         (Array.isArray(group.SessionStart) && group.SessionStart[0] && typeof group.SessionStart[0].command === "string" && group.SessionStart[0].command) ||
         (Array.isArray(group.PreInvocation) && group.PreInvocation[0] && typeof group.PreInvocation[0].command === "string" && group.PreInvocation[0].command) ||
         "node ./skills/rudex/scripts/rudex-hook.js";
       group.PreToolUse = [
         {
-          matcher: PRE_TOOL_USE_MATCHER,
+          matcher: desiredMatcher,
           hooks: [
             {
               type: "command",
@@ -1344,21 +1559,32 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     const chats = chatsArg || (store && store.chats) || {};
     const defProf = s && s.agentProfileDefault ? s.agentProfileDefault : null;
     let needAgent = Boolean(defProf && defProf.enabled && defProf.applyToNewChats);
-    let needPolicy = Boolean(defProf && defProf.applyToNewChats && profileHasToolPolicy(defProf));
+    let needPolicy = Boolean(
+      defProf && defProf.applyToNewChats && profileHasToolPolicy(defProf)
+    );
+    let needShellGate = Boolean(
+      defProf && defProf.applyToNewChats && profileNeedsShellGate(defProf)
+    );
     const pendingAp = store && store.pendingNewChatAgentProfile && store.pendingNewChatAgentProfile.profile
       ? store.pendingNewChatAgentProfile.profile
       : null;
     if (pendingAp && pendingAp.enabled) {
       needAgent = true;
       if (profileHasToolPolicy(pendingAp)) needPolicy = true;
+      if (profileNeedsShellGate(pendingAp)) needShellGate = true;
     }
     if (chats && typeof chats === "object") {
+      const nowMs = Date.now();
       for (const k of Object.keys(chats)) {
         const c = chats[k];
         const ap = c && c.agentProfile ? c.agentProfile : null;
         if (ap && ap.enabled) {
-          needAgent = true;
-          if (profileHasToolPolicy(ap)) needPolicy = true;
+          const updated = Number(c.updatedAt) || 0;
+          if (!updated || nowMs - updated < 8 * 60 * 60 * 1000) {
+            needAgent = true;
+            if (profileHasToolPolicy(ap)) needPolicy = true;
+            if (profileNeedsShellGate(ap)) needShellGate = true;
+          }
         }
       }
     }
@@ -1366,7 +1592,10 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     else if (fs.existsSync(agentFlag)) try { fs.unlinkSync(agentFlag); } catch {}
     if (needPolicy) writeFileAtomic(policyFlag, "1\n");
     else if (fs.existsSync(policyFlag)) try { fs.unlinkSync(policyFlag); } catch {}
-    syncDynamicPreToolUseHook(needPolicy || shouldEnablePreToolUseHook(s, userDataDir));
+    syncDynamicPreToolUseHook(needPolicy || shouldEnablePreToolUseHook(s, userDataDir), null, {
+      webSearchFreshness: Boolean(s && s.optimization && s.optimization.webSearchFreshness === true),
+      includeRunCommand: needShellGate,
+    });
   } catch {}
 }
 
@@ -1401,6 +1630,74 @@ function sanitizeLocalTranslatorUrl(raw) {
   } catch {
     return "";
   }
+}
+
+function sanitizeSettingsPresets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < raw.length && out.length < 24; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const name = typeof item.name === "string" ? item.name.trim().slice(0, 60) : "";
+    if (!name) continue;
+    const idRaw = typeof item.id === "string" && item.id.trim() ? item.id.trim().slice(0, 64) : `sp-${i + 1}`;
+    const id = seen.has(idRaw) ? `${idRaw}-${i}` : idRaw;
+    seen.add(id);
+    const snap = item.snapshot && typeof item.snapshot === "object" ? item.snapshot : {};
+    const prev = item.preview && typeof item.preview === "object" ? item.preview : {};
+    const rawDock = snap.dockPosition;
+    const dockAlias = rawDock === "top" ? "top-right" : rawDock === "middle" ? "middle-right" : rawDock === "bottom" ? "bottom-right" : rawDock;
+    const validDock = dockAlias === "bottom-right" || dockAlias === "top-right" || dockAlias === "top-left" || dockAlias === "middle-right" || dockAlias === "bottom-left" || dockAlias === "inline-header" || dockAlias === "hidden" ? dockAlias : "bottom-right";
+    const rawMini = snap.miniFields && typeof snap.miniFields === "object" ? snap.miniFields : {};
+    out.push({
+      id,
+      name,
+      createdAt: toNonNegInt(item.createdAt) || Date.now(),
+      updatedAt: toNonNegInt(item.updatedAt) || Date.now(),
+      preview: {
+        bg: sanitizeHexColor(prev.bg, "#16171b"),
+        accent: sanitizeHexColor(prev.accent, "#3b82f6"),
+        presetId: typeof prev.presetId === "string" ? prev.presetId.slice(0, 40) : "native",
+        uiStyle: typeof prev.uiStyle === "string" ? prev.uiStyle.slice(0, 32) : "antigravity",
+        hasWallpaper: Boolean(prev.hasWallpaper),
+        limitsOn: Boolean(prev.limitsOn),
+        widgetTheme: typeof prev.widgetTheme === "string" ? prev.widgetTheme.slice(0, 24) : "glass",
+      },
+      snapshot: {
+        locale: snap.locale === "en" ? "en" : (snap.locale === "ru" ? "ru" : ""),
+        appearance: sanitizeAppearance(snap.appearance),
+        greeting: sanitizeGreeting(snap.greeting),
+        studioUi: sanitizeStudioUi(snap.studioUi),
+        limitsWidget: sanitizeLimitsWidget(snap.limitsWidget),
+        viewMode: snap.viewMode === "medium" ? "medium" : "mini",
+        layoutMode: snap.layoutMode === "floating" ? "floating" : "docked",
+        dockPosition: validDock,
+        pinned: snap.pinned !== false,
+        miniFields: {
+          status: rawMini.status !== false,
+          lang: rawMini.lang !== false,
+          tps: rawMini.tps !== false,
+          respTokens: Boolean(rawMini.respTokens),
+          chatTokens: Boolean(rawMini.chatTokens),
+          model: Boolean(rawMini.model),
+          quota: Boolean(rawMini.quota),
+          exportBtn: Boolean(rawMini.exportBtn),
+        },
+        thinkingInRussian: snap.thinkingInRussian === true,
+        workLogInRussian: snap.workLogInRussian === true,
+        composerDraftsEnabled: snap.composerDraftsEnabled !== false,
+        inputHistoryEnabled: snap.inputHistoryEnabled !== false,
+        liveEditInline: sanitizeLiveEditInline(snap.liveEditInline),
+        optimization: sanitizeOptimization(snap.optimization),
+        quotaAutomation: sanitizeQuotaAutomation(snap.quotaAutomation),
+        keybindings: sanitizeKeybindings(snap.keybindings),
+        pcControl: sanitizePcControl(snap.pcControl),
+        customLabels: sanitizeCustomLabels(snap.customLabels),
+      },
+    });
+  }
+  return out;
 }
 
 function sanitizeStudioSettings(raw) {
@@ -1466,6 +1763,8 @@ function sanitizeStudioSettings(raw) {
     customPresets: presets,
     appearance: sanitizeAppearance(src.appearance),
     appearanceProfiles: sanitizeAppearanceProfiles(src.appearanceProfiles),
+    settingsPresets: sanitizeSettingsPresets(src.settingsPresets),
+    activeSettingsPresetId: typeof src.activeSettingsPresetId === "string" ? src.activeSettingsPresetId.trim().slice(0, 64) : "",
     greeting: sanitizeGreeting(src.greeting),
     studioUi: sanitizeStudioUi(src.studioUi),
     customLabels: sanitizeCustomLabels(src.customLabels),
@@ -1477,6 +1776,7 @@ function sanitizeStudioSettings(raw) {
     customAgentPresets: sanitizeCustomAgentPresets(src.customAgentPresets),
     quotaAutomation: sanitizeQuotaAutomation(src.quotaAutomation),
     optimization: sanitizeOptimization(src.optimization),
+    pcControl: sanitizePcControl(src.pcControl),
   };
 }
 
@@ -1514,6 +1814,9 @@ function saveStudioSettings(patch) {
   }
   if (pObj.optimization && typeof pObj.optimization === "object") {
     pObj.optimization = Object.assign({}, current.optimization || DEFAULT_OPTIMIZATION, pObj.optimization);
+  }
+  if (pObj.pcControl && typeof pObj.pcControl === "object") {
+    pObj.pcControl = Object.assign({}, current.pcControl || DEFAULT_PC_CONTROL, pObj.pcControl);
   }
   if (pObj.keybindings && typeof pObj.keybindings === "object") {
     pObj.keybindings = Object.assign({}, current.keybindings || DEFAULT_KEYBINDINGS, pObj.keybindings);
@@ -1560,13 +1863,18 @@ function saveStudioSettings(patch) {
     syncAgentProfileFlags(next, loadStudioChats());
   }
   if (pObj.liveEditInline) {
-    syncDynamicPreToolUseHook(shouldEnablePreToolUseHook(next));
+    syncAgentProfileFlags(next, loadStudioChats());
   }
   if (Object.prototype.hasOwnProperty.call(pObj, "thinkingTranslatorUrl")) {
     thinkingTranslatorInstance = null;
   }
   if (pObj.optimization) {
     syncPerfAgentFlag(next);
+    syncAgentProfileFlags(next, loadStudioChats());
+  }
+  if (pObj.pcControl) {
+    syncPcControlRuntime(next);
+    syncAgentProfileFlags(next, loadStudioChats());
   }
   if (pObj.studioUi && Object.prototype.hasOwnProperty.call(pObj.studioUi, "appScale")) {
     applyAppScaleToWindows(next.studioUi.appScale);
@@ -1574,7 +1882,7 @@ function saveStudioSettings(patch) {
   if (pObj.appearance) {
     applyThemeCurtainToWindows(next.appearance);
   }
-  if (pObj.appearance || pObj.appearanceProfiles) {
+  if (pObj.appearance || pObj.appearanceProfiles || pObj.settingsPresets) {
     schedulePruneOrphanedMedia(next);
   }
   if (pObj.autoCheckUpdates === true && current.autoCheckUpdates === false) {
@@ -1597,6 +1905,11 @@ function schedulePruneOrphanedMedia(settings) {
     const profs = Array.isArray(s.appearanceProfiles) ? s.appearanceProfiles : [];
     for (let i = 0; i < profs.length; i += 1) {
       const mf = profs[i] && profs[i].appearance && profs[i].appearance.wallpaper && profs[i].appearance.wallpaper.mediaFile;
+      if (mf) activeFiles.add(mf);
+    }
+    const sPresets = Array.isArray(s.settingsPresets) ? s.settingsPresets : [];
+    for (let i = 0; i < sPresets.length; i += 1) {
+      const mf = sPresets[i] && sPresets[i].snapshot && sPresets[i].snapshot.appearance && sPresets[i].snapshot.appearance.wallpaper && sPresets[i].snapshot.appearance.wallpaper.mediaFile;
       if (mf) activeFiles.add(mf);
     }
     const now = Date.now();
@@ -1686,6 +1999,7 @@ function defaultChatRecord(title) {
     personaStrict: true,
     telemetry: defaultChatTelemetry(),
     quota: defaultChatQuota(),
+    quotaResetAt: 0,
   };
 }
 
@@ -1810,6 +2124,7 @@ function sanitizeChatRecord(raw) {
     agentProfile: src.agentProfile && typeof src.agentProfile === "object" ? sanitizeAgentProfile(src.agentProfile) : null,
     telemetry: sanitizeChatTelemetry(src.telemetry),
     quota: sanitizeChatQuota(src.quota),
+    quotaResetAt: toNonNegInt(src.quotaResetAt),
   };
 }
 
@@ -2002,25 +2317,32 @@ function syncPersonaRuleFile(enabled, text, strictMode) {
   }
 
   const trimmed = enabled ? String(text || "").trim() : "";
+  const existing = fs.existsSync(rulePath) ? fs.readFileSync(rulePath, "utf8") : "";
   if (!trimmed) {
     try {
-      if (fs.existsSync(rulePath)) fs.unlinkSync(rulePath);
+      const mergedWithoutPersona = mergeAgentsRuleSection(existing, RUDEX_PERSONA_RULE_START, RUDEX_PERSONA_RULE_END, "");
+      if (mergedWithoutPersona) {
+        writeFileAtomic(rulePath, mergedWithoutPersona);
+      } else if (fs.existsSync(rulePath)) {
+        fs.unlinkSync(rulePath);
+      }
     } catch (err) {
-      return { ok: false, exists: fs.existsSync(rulePath), byteLength: 0, error: err && err.message ? err.message : String(err), rulePath };
+      return { ok: false, exists: false, byteLength: 0, error: err && err.message ? err.message : String(err), rulePath };
     }
-    return { ok: !fs.existsSync(rulePath), exists: fs.existsSync(rulePath), byteLength: 0, rulePath };
+    return { ok: true, exists: false, byteLength: 0, rulePath };
   }
   const bodyBytes = Buffer.byteLength(trimmed, "utf8");
   if (trimmed && bodyBytes > MAX_PERSONA_BODY_BYTES) {
-    return { ok: false, exists: fs.existsSync(rulePath), byteLength: bodyBytes, error: "EXCEEDS_BYTE_LIMIT", rulePath };
+    return { ok: false, exists: existing.includes("<user_persona>"), byteLength: bodyBytes, error: "EXCEEDS_BYTE_LIMIT", rulePath };
   }
   const content = formatPersonaRuleContent(trimmed, usePlugin, strictMode !== false);
+  const merged = mergeAgentsRuleSection(existing, RUDEX_PERSONA_RULE_START, RUDEX_PERSONA_RULE_END, content);
   try {
-    writeFileAtomic(rulePath, content);
+    writeFileAtomic(rulePath, merged);
     const verified = fs.existsSync(rulePath);
     return { ok: verified, exists: verified, byteLength: Buffer.byteLength(content, "utf8"), rulePath };
   } catch (err) {
-    return { ok: false, exists: fs.existsSync(rulePath), byteLength: bodyBytes, error: err && err.message ? err.message : String(err), rulePath };
+    return { ok: false, exists: existing.includes("<user_persona>"), byteLength: bodyBytes, error: err && err.message ? err.message : String(err), rulePath };
   }
 }
 
@@ -2123,6 +2445,24 @@ function sanitizeQuotaFamilyState(famId, raw) {
   };
 }
 
+function normalizeAccountEmail(raw) {
+  if (typeof raw !== "string") return "";
+  const clean = raw.trim().toLowerCase().slice(0, 180);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean) ? clean : "";
+}
+
+function resetQuotaStoreForAccountChange(store, nextEmail) {
+  if (!store || typeof store !== "object") return store;
+  store.accountEmail = normalizeAccountEmail(nextEmail);
+  store.resetAt = Date.now();
+  store.families = {
+    gemini: defaultQuotaFamilyState("gemini"),
+    claudeGpt: defaultQuotaFamilyState("claudeGpt"),
+  };
+  quotaSummaryCache.at = 0;
+  return store;
+}
+
 function loadQuotaStore() {
   if (quotaStoreCache) return quotaStoreCache;
   try {
@@ -2132,6 +2472,7 @@ function loadQuotaStore() {
       const fams = parsed && typeof parsed === "object" && parsed.families ? parsed.families : {};
       quotaStoreCache = {
         version: 1,
+        accountEmail: normalizeAccountEmail(parsed && parsed.accountEmail),
         resetAt: toNonNegInt(parsed && parsed.resetAt),
         families: {
           gemini: sanitizeQuotaFamilyState("gemini", fams.gemini),
@@ -2143,6 +2484,7 @@ function loadQuotaStore() {
   } catch {}
   quotaStoreCache = {
     version: 1,
+    accountEmail: "",
     resetAt: 0,
     families: {
       gemini: defaultQuotaFamilyState("gemini"),
@@ -2155,6 +2497,7 @@ function loadQuotaStore() {
 function saveQuotaStore(store) {
   const normalized = {
     version: 1,
+    accountEmail: normalizeAccountEmail(store && store.accountEmail),
     resetAt: toNonNegInt(store && store.resetAt),
     families: {
       gemini: sanitizeQuotaFamilyState("gemini", store && store.families ? store.families.gemini : null),
@@ -2534,6 +2877,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
     };
     const prevCached = quotaSummaryCache.value;
     return {
+      accountEmail: store.accountEmail || "",
       families: {
         gemini: buildFastFamily("gemini"),
         claudeGpt: buildFastFamily("claudeGpt"),
@@ -2584,6 +2928,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
     const unitsWeeklyByFam = { gemini: 0, claudeGpt: 0 };
     const units5hByFam = { gemini: 0, claudeGpt: 0 };
     const turnsByFam = { gemini: 0, claudeGpt: 0 };
+    const chatResetWm = Math.max(resetWm, rec.quotaResetAt || 0);
     let lastStepTs = 0;
 
     if (disk) {
@@ -2597,7 +2942,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
       const steps5ByFam = { gemini: 0, claudeGpt: 0 };
       for (let i = 0; i < disk.steps.length; i += 1) {
         const stp = disk.steps[i];
-        if (stp.ts < resetWm) continue;
+        if (stp.ts < chatResetWm) continue;
         const fam = stp.family === "claudeGpt" ? "claudeGpt" : "gemini";
         const famBounds = bounds[fam];
         const snapCut = sinceSnapCutoff[fam];
@@ -2629,20 +2974,22 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
         familyTotals[fam].units5hBeforeSnap += raw5BeforeByFam[fam];
         familyTotals[fam].unitsWeeklySinceSnap += rawWSinceByFam[fam];
         familyTotals[fam].units5hSinceSnap += raw5SinceByFam[fam];
-        turnsByFam[fam] = Math.max(rec.quota[fam].turns || 0, stepsWByFam[fam], steps5ByFam[fam]);
+        const recTurnsValid = (rec.quota[fam].lastTurnAt || 0) >= chatResetWm ? (rec.quota[fam].turns || 0) : 0;
+        turnsByFam[fam] = Math.max(recTurnsValid, stepsWByFam[fam], steps5ByFam[fam]);
       }
     } else {
       for (const fam of ["gemini", "claudeGpt"]) {
         const fqFam = rec.quota[fam];
         const famBounds = bounds[fam];
-        unitsWeeklyByFam[fam] = fqFam.weightedTokens || 0;
+        const recFresh = (fqFam.lastTurnAt || 0) >= chatResetWm;
+        unitsWeeklyByFam[fam] = recFresh && (fqFam.lastTurnAt || 0) >= famBounds.weeklyStartMs ? (fqFam.weightedTokens || 0) : 0;
         const recent = Array.isArray(fqFam.recentTurns) ? fqFam.recentTurns : [];
         for (let i = 0; i < recent.length; i += 1) {
-          if (recent[i].ts >= famBounds.fiveHourStartMs && recent[i].ts >= resetWm) {
+          if (recent[i].ts >= famBounds.fiveHourStartMs && recent[i].ts >= chatResetWm) {
             units5hByFam[fam] += recent[i].wt || 0;
           }
         }
-        turnsByFam[fam] = fqFam.turns || 0;
+        turnsByFam[fam] = recFresh ? (fqFam.turns || 0) : 0;
       }
     }
 
@@ -2660,7 +3007,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
         (rec.quota.claudeGpt.lastTurnAt >= rec.quota.gemini.lastTurnAt || diskLastFam === "claudeGpt"))
         ? "claudeGpt"
         : "gemini";
-    chatMeta.set(key, { rec, disk, lastStepTs, modelName, primaryFamily: resolvedPrimaryFamily, unitsWeeklyByFam, units5hByFam, turnsByFam, turns });
+    chatMeta.set(key, { rec, disk, lastStepTs, chatResetWm, modelName, primaryFamily: resolvedPrimaryFamily, unitsWeeklyByFam, units5hByFam, turnsByFam, turns });
   }
 
   const rates = {};
@@ -2711,19 +3058,25 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
   const rows = [];
   let activeChatSummary = null;
   for (const [key, info] of chatMeta.entries()) {
-    const { rec, disk, lastStepTs, modelName, primaryFamily, unitsWeeklyByFam, units5hByFam, turnsByFam, turns } = info;
+    const { rec, disk, lastStepTs, chatResetWm, modelName, primaryFamily, unitsWeeklyByFam, units5hByFam, turnsByFam, turns } = info;
     const computeFamStats = (famId) => {
       const rateInfo = rates[famId];
       const fq = rec.quota[famId];
+      const famBounds = bounds[famId];
       const uW = unitsWeeklyByFam[famId] || 0;
       const u5 = units5hByFam[famId] || 0;
+      const obsWeeklyValid = (fq.lastTurnAt || 0) >= chatResetWm && (fq.lastTurnAt || 0) >= famBounds.weeklyStartMs;
+      const obs5hValid = (fq.lastTurnAt || 0) >= chatResetWm && (fq.lastTurnAt || 0) >= famBounds.fiveHourStartMs;
       let wPct = 0;
       if (rateInfo.usedWeeklyReal !== null && rateInfo.totW > 0 && uW > 0) {
         wPct = toQuotaPct(rateInfo.usedWeeklyReal * (uW / rateInfo.totW));
       } else if (uW > 0) {
         wPct = toQuotaPct(uW / Math.max(20000, rateInfo.unitsPer1PctWeekly));
       }
-      if (fq.observedWeeklyPct > wPct) wPct = fq.observedWeeklyPct;
+      if (obsWeeklyValid && fq.observedWeeklyPct > wPct) wPct = fq.observedWeeklyPct;
+      if (rateInfo.usedWeeklyReal !== null) {
+        wPct = toQuotaPct(Math.min(rateInfo.usedWeeklyReal, wPct));
+      }
 
       let f5wPct = 0;
       if (rateInfo.used5hReal !== null && rateInfo.tot5 > 0 && u5 > 0) {
@@ -2731,7 +3084,11 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
       } else if (u5 > 0) {
         f5wPct = toQuotaPct(u5 / Math.max(8000, rateInfo.unitsPer1Pct5h));
       }
-      const f5Pct = Math.max(f5wPct, fq.observedFiveHourPct || 0);
+      let f5Pct = Math.max(f5wPct, obs5hValid ? (fq.observedFiveHourPct || 0) : 0);
+      if (rateInfo.used5hReal !== null) {
+        f5wPct = toQuotaPct(Math.min(rateInfo.used5hReal, f5wPct));
+        f5Pct = toQuotaPct(Math.min(rateInfo.used5hReal, f5Pct));
+      }
       return {
         fiveHourPct: toQuotaPct(f5Pct),
         fiveHourWindowPct: toQuotaPct(Math.min(100, f5wPct)),
@@ -2828,6 +3185,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
   };
 
   const result = {
+    accountEmail: store.accountEmail || "",
     families: {
       gemini: buildFamilyDisplay("gemini"),
       claudeGpt: buildFamilyDisplay("claudeGpt"),
@@ -2883,7 +3241,10 @@ function getStudioState(activeChatKey) {
   const rulePath = getPersonaRulePath();
   let personaFileExists = false;
   try {
-    personaFileExists = fs.existsSync(rulePath);
+    if (fs.existsSync(rulePath)) {
+      const rawRule = fs.readFileSync(rulePath, "utf8");
+      personaFileExists = rawRule.includes(RUDEX_PERSONA_RULE_START) || rawRule.includes("<user_persona>");
+    }
   } catch {}
   const result = {
     locale: getLocale(),
@@ -3044,14 +3405,16 @@ function registerStudioMediaProtocol() {
 
 function getFocusedOrFirstWindow() {
   try {
+    if (BaseWindow && typeof BaseWindow.getFocusedWindow === "function") {
+      const fw = BaseWindow.getFocusedWindow();
+      if (fw && !fw.isDestroyed()) return fw;
+    }
     if (BrowserWindow && typeof BrowserWindow.getFocusedWindow === "function") {
       const fw = BrowserWindow.getFocusedWindow();
-      if (fw) return fw;
+      if (fw && !fw.isDestroyed()) return fw;
     }
-    if (BrowserWindow && typeof BrowserWindow.getAllWindows === "function") {
-      const list = BrowserWindow.getAllWindows();
-      if (list && list.length > 0) return list[0];
-    }
+    const list = getAllAppWindows();
+    if (list.length > 0) return list.find((w) => !w.__isWebviewPopupWindow) || list[0];
   } catch {}
   return undefined;
 }
@@ -3147,7 +3510,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "5.5.3");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "5.9.0");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -3481,20 +3844,21 @@ function writePostAppUpdateWatcherWsh(opts = {}) {
     "    if (fso.FileExists(asarPath) && fso.FileExists(metaPath) && hasOrigBackup(resDir) && agyExe && fso.FileExists(agyExe)) {",
     "      var elapsedMs = new Date().getTime() - repatchAt;",
     "      var updatedBootProcs = countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND CommandLine LIKE '%--updated%'\");",
+    "      var uiQuery = \"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%')\";",
     "      if (elapsedMs < 45000 && updatedBootProcs > 0) {",
     "        try { sh.Run('taskkill /IM Antigravity.exe', 0, true); } catch (e0) {}",
     "        for (var w = 0; w < 24; w++) {",
-    "          if (countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe'\") === 0) break;",
+    "          if (countProcs(uiQuery) === 0) break;",
     "          WScript.Sleep(250);",
     "        }",
-    "        if (countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe'\") !== 0) {",
+    "        if (countProcs(uiQuery) !== 0) {",
     "          try { sh.Run('taskkill /F /IM Antigravity.exe', 0, true); } catch (e1) {}",
     "          for (var w2 = 0; w2 < 16; w2++) {",
-    "            if (countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe'\") === 0) break;",
+    "            if (countProcs(uiQuery) === 0) break;",
     "            WScript.Sleep(250);",
     "          }",
     "        }",
-    "        if (countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe'\") === 0) {",
+    "        if (countProcs(uiQuery) === 0) {",
     "          for (var r = 0; r < 10; r++) {",
     "            if (!fso.FileExists(asarPath)) break;",
     "            try { fso.DeleteFile(asarPath, true); } catch (e2) {}",
@@ -3603,7 +3967,6 @@ function writePostAppUpdateWatcherPosix(opts = {}) {
 }
 
 function schedulePostAppUpdateRepatch() {
-  stopLocalVoiceServer();
   if (postAppUpdateScheduled || globalThis.__RUDEX_DISABLED__) return false;
   const installJs = path.join(getPluginsBaseDir(), "rudex", "skills", "rudex", "scripts", "install.js");
   if (!fs.existsSync(installJs)) return false;
@@ -3690,34 +4053,56 @@ function broadcastStudioSettings(state) {
 
 function focusAntigravityWindow(preferredWin, payload) {
   let win = preferredWin && typeof preferredWin.isDestroyed === "function" && !preferredWin.isDestroyed() ? preferredWin : null;
-  if (!win && BrowserWindow && typeof BrowserWindow.getAllWindows === "function") {
+  if (!win) {
     try {
-      const all = BrowserWindow.getAllWindows();
-      win = all.find((w) => w && !w.isDestroyed() && !w.__isWebviewPopupWindow) || all.find((w) => w && !w.isDestroyed()) || null;
+      const utils = require("./utils");
+      if (utils && typeof utils.getLocalHubWindows === "function") {
+        const localWins = utils.getLocalHubWindows();
+        if (Array.isArray(localWins) && localWins.length > 0) {
+          win = localWins.find((w) => w && !w.isDestroyed()) || null;
+        }
+      }
     } catch {}
   }
   if (!win) {
+    const all = getAllAppWindows();
+    win = all.find((w) => w && !w.__isWebviewPopupWindow) || all[0] || null;
+  }
+  if (!win) {
+    try {
+      const utils = require("./utils");
+      const ls = require("./languageServer");
+      if (utils && typeof utils.showOrCreateWindow === "function" && ls && typeof ls.getLsPort === "function") {
+        utils.showOrCreateWindow(ls.getLsPort());
+        return true;
+      }
+    } catch {}
     try { if (app && typeof app.emit === "function") app.emit("activate"); } catch {}
     return false;
   }
   try {
     if (typeof win.isMinimized === "function" && win.isMinimized()) win.restore();
+    ensureWindowVisibleOnScreen(win);
     if (typeof win.show === "function") win.show();
-    if (process.platform === "win32") {
-      const wasTop = typeof win.isAlwaysOnTop === "function" ? win.isAlwaysOnTop() : false;
-      if (!wasTop && typeof win.setAlwaysOnTop === "function") {
-        win.setAlwaysOnTop(true);
-        if (typeof win.focus === "function") win.focus();
-        win.setAlwaysOnTop(false);
-      } else if (typeof win.focus === "function") {
-        win.focus();
-      }
-    } else {
-      if (app && typeof app.focus === "function") app.focus({ steal: true });
-      if (typeof win.focus === "function") win.focus();
+    if (process.platform !== "win32" && app && typeof app.focus === "function") {
+      app.focus({ steal: true });
     }
-    if (payload && win.webContents && !win.webContents.isDestroyed()) {
-      win.webContents.send("agy-studio:notification-clicked", payload);
+    if (typeof win.moveTop === "function") {
+      try { win.moveTop(); } catch {}
+    }
+    if (typeof win.focus === "function") win.focus();
+    let targetWc = win.webContents && !win.webContents.isDestroyed() ? win.webContents : null;
+    if (!targetWc) {
+      try {
+        const utils = require("./utils");
+        if (utils && typeof utils.getHubWebContents === "function") {
+          const hwc = utils.getHubWebContents(win);
+          if (hwc && !hwc.isDestroyed()) targetWc = hwc;
+        }
+      } catch {}
+    }
+    if (payload && targetWc) {
+      targetWc.send("agy-studio:notification-clicked", payload);
     }
     return true;
   } catch {
@@ -3933,7 +4318,7 @@ function buildOfflineQuotaNotifierWsh(opts = {}) {
     "function isAgyRunning() {",
     "  try {",
     "    var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\\\\\.\\\\root\\\\cimv2');",
-    "    return wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe'\").Count > 0;",
+    "    return wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%')\").Count > 0;",
     "  } catch (e) { return false; }",
     "}",
     "try {",
@@ -4275,6 +4660,7 @@ function startQuotaAutomationMonitor() {
     quotaQuitHooked = true;
     app.on("will-quit", () => {
       try { syncWindowsOfflineQuotaTask(false); } catch {}
+      try { stopPcEngineDaemonQuietly(); } catch {}
     });
   }
   setTimeout(() => {
@@ -4905,9 +5291,13 @@ function saveComposerDraft(payload) {
   const rawAtts = Array.isArray(p.attachments) ? p.attachments.slice(0, MAX_DRAFT_ATTACHMENTS) : [];
   const mediaDir = getComposerDraftsMediaDir();
   const savedAtts = [];
+  const seenSavedFileNames = new Set();
   for (let i = 0; i < rawAtts.length; i += 1) {
     const saved = saveAttachmentPayloadToDir(rawAtts[i], mediaDir, "dr", i, []);
-    if (saved) savedAtts.push(saved);
+    if (saved && saved.fileName && !seenSavedFileNames.has(saved.fileName)) {
+      seenSavedFileNames.add(saved.fileName);
+      savedAtts.push(saved);
+    }
   }
   const store = loadComposerDraftsStore();
   if (!text.trim() && savedAtts.length === 0) {
@@ -5532,7 +5922,7 @@ function handlePluginRemovedLive(opts = {}) {
   queueWatcher = null;
   try { if (deliveredWatcher && typeof deliveredWatcher.close === "function") deliveredWatcher.close(); } catch {}
   deliveredWatcher = null;
-  stopLocalVoiceServer();
+  stopOsSummonWatcher();
 
   // 2. Remove stale Rudex runtime flags & legacy persona rule file
   try {
@@ -5637,6 +6027,99 @@ function startPluginRemovalWatcher(opts = {}) {
   }
 }
 
+function consumePendingOsSummonFile() {
+  try {
+    const summonPath = path.join(path.dirname(getStudioSettingsPath()), "rudex_os_summon.json");
+    if (!fs.existsSync(summonPath)) return null;
+    const raw = fs.readFileSync(summonPath, "utf8");
+    try { fs.unlinkSync(summonPath); } catch {}
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    if (parsed.id && parsed.id === lastOsSummonId) return null;
+    if (parsed.id) lastOsSummonId = String(parsed.id);
+    const age = Date.now() - (Number(parsed.createdAt) || 0);
+    if (age > 120000) return null;
+
+    focusAntigravityWindow(null, null);
+    const all = webContents && typeof webContents.getAllWebContents === "function" ? webContents.getAllWebContents() : [];
+    for (let i = 0; i < all.length; i += 1) {
+      if (all[i] && !all[i].isDestroyed()) {
+        try { all[i].send("agy-studio:os-summon", parsed); } catch {}
+      }
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function startOsSummonWatcher() {
+  if (process.platform !== "win32" || osSummonPollTimer) return;
+  osSummonPollTimer = setInterval(() => {
+    if (globalThis.__RUDEX_DISABLED__) return;
+    consumePendingOsSummonFile();
+  }, 220);
+  if (typeof osSummonPollTimer.unref === "function") osSummonPollTimer.unref();
+}
+
+function stopOsSummonWatcher() {
+  if (osSummonPollTimer) {
+    clearInterval(osSummonPollTimer);
+    osSummonPollTimer = null;
+  }
+}
+
+function resolveRudexPcExePath() {
+  const candidates = [
+    path.join(getPluginsBaseDir(), "rudex", "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe"),
+    path.join(__dirname, "..", "pc-engine", "bin", "rudex-pc.exe"),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || "";
+}
+
+function runRudexPcCli(args, timeoutMs = 4000) {
+  if (process.platform !== "win32") return Promise.resolve({ ok: false, error: "WINDOWS_ONLY" });
+  const exe = resolveRudexPcExePath();
+  if (!exe) return Promise.resolve({ ok: false, error: "PC_ENGINE_BINARY_MISSING" });
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(exe, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+      let out = "";
+      if (child.stdout) child.stdout.on("data", (d) => { out += String(d || ""); });
+      const timer = setTimeout(() => {
+        try { child.kill(); } catch {}
+        resolve({ ok: false, error: "TIMEOUT" });
+      }, timeoutMs);
+      child.on("close", () => {
+        clearTimeout(timer);
+        const trimmed = out.trim();
+        if (!trimmed) return resolve({ ok: false, error: "EMPTY_OUTPUT" });
+        try {
+          resolve(JSON.parse(trimmed));
+        } catch {
+          resolve({ ok: true, raw: trimmed });
+        }
+      });
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        resolve({ ok: false, error: err && err.message ? err.message : "SPAWN_ERROR" });
+      });
+    } catch (err) {
+      resolve({ ok: false, error: err && err.message ? err.message : "EXEC_ERROR" });
+    }
+  });
+}
+
+function triggerWinPilotSummon(withVoice) {
+  const args = ["context", "--summon", "true"];
+  if (withVoice) args.push("--with-voice", "true");
+  return runRudexPcCli(args, 4500).then((res) => {
+    const consumed = consumePendingOsSummonFile();
+    return { ok: Boolean(res && res.ok !== false), payload: consumed || res, error: res && res.error ? res.error : "" };
+  });
+}
+
 function registerI18nIpc() {
   if (ipcRegistered) return;
   ipcRegistered = true;
@@ -5667,6 +6150,7 @@ function registerI18nIpc() {
     }
   } catch {}
   const bootSettings = loadStudioSettings();
+  syncPcControlRuntime(bootSettings);
   syncAgentProfileFlags(bootSettings);
   const needsCurtainForAppearance = (appCfg) => Boolean(
     appCfg && (
@@ -6115,7 +6599,10 @@ function registerI18nIpc() {
       return { ok: true, keptForActive: true };
     }
     const profs = Array.isArray(s.appearanceProfiles) ? s.appearanceProfiles : [];
-    const usedInProfile = profs.some((pr) => pr && pr.appearance && pr.appearance.wallpaper && pr.appearance.wallpaper.mediaFile === name);
+    const sPresets = Array.isArray(s.settingsPresets) ? s.settingsPresets : [];
+    const usedInProfile =
+      profs.some((pr) => pr && pr.appearance && pr.appearance.wallpaper && pr.appearance.wallpaper.mediaFile === name) ||
+      sPresets.some((pr) => pr && pr.snapshot && pr.snapshot.appearance && pr.snapshot.appearance.wallpaper && pr.snapshot.appearance.wallpaper.mediaFile === name);
     if (usedInProfile) {
       return { ok: true, keptForProfile: true };
     }
@@ -6175,7 +6662,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "5.5.3",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "5.9.0",
         outPath,
       });
       return res;
@@ -6250,10 +6737,51 @@ function registerI18nIpc() {
     broadcastQuotaSummary(nextSummary);
     return { ok: true, chatKey: key, chatQuota: chats[key].quota, summary: nextSummary };
   });
+  ipcMain.handle("agy-studio:account-changed", (_event, payload) => {
+    const p = payload && typeof payload === "object" ? payload : {};
+    const signedOut = Boolean(p.signedOut);
+    const nextEmail = signedOut ? "" : normalizeAccountEmail(p.email || p.accountEmail);
+    const store = loadQuotaStore();
+    const prevEmail = store.accountEmail || "";
+    const hadAnyQuota = Boolean(
+      store.families.gemini.weeklyRem !== null ||
+      store.families.gemini.fiveHourRem !== null ||
+      store.families.claudeGpt.weeklyRem !== null ||
+      store.families.claudeGpt.fiveHourRem !== null
+    );
+    const switched = signedOut
+      ? Boolean(prevEmail || hadAnyQuota)
+      : Boolean(nextEmail && prevEmail && nextEmail !== prevEmail);
+    if (switched) {
+      resetQuotaStoreForAccountChange(store, nextEmail);
+      saveQuotaStore(store);
+      try { syncWindowsOfflineQuotaTask(signedOut); } catch {}
+      const nextSummary = buildQuotaSummary(lastActiveChatKey, true);
+      broadcastQuotaSummary(nextSummary);
+      return { ok: true, switched: true, accountEmail: store.accountEmail, summary: nextSummary };
+    }
+    if (nextEmail && !prevEmail) {
+      store.accountEmail = nextEmail;
+      saveQuotaStore(store);
+      const nextSummary = buildQuotaSummary(lastActiveChatKey, true);
+      broadcastQuotaSummary(nextSummary);
+      return { ok: true, switched: false, accountEmail: store.accountEmail, summary: nextSummary };
+    }
+    return { ok: true, switched: false, accountEmail: store.accountEmail, summary: buildQuotaSummary(lastActiveChatKey, false) };
+  });
   ipcMain.handle("agy-studio:sync-quota-snapshot", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
     const activeKey = normalizeChatKey(p.activeChatKey || lastActiveChatKey);
     const store = loadQuotaStore();
+    const incomingEmail = normalizeAccountEmail(p.accountEmail);
+    if (incomingEmail) {
+      if (store.accountEmail && store.accountEmail !== incomingEmail) {
+        resetQuotaStoreForAccountChange(store, incomingEmail);
+      } else if (!store.accountEmail) {
+        store.accountEmail = incomingEmail;
+      }
+    }
+    const isAuthoritative = Boolean(p.isAuthoritative);
     const chats = loadStudioChats();
     let chatsDirty = false;
     const now = Date.now();
@@ -6356,8 +6884,9 @@ function registerI18nIpc() {
           }
         }
         famState.fiveHourRem = next5h;
-      } else if (nextWeek !== null && p.source !== "official-rpc") {
-        // Antigravity rendered this family in 1-bucket mode (weekly only, no active 5h bucket): clear stale 5h value so it never shows fake 100%
+      } else if (nextWeek !== null && (isAuthoritative || p.source !== "official-rpc")) {
+        // Full QuotaSummary RPC or Usage settings page explicitly omitted 5h bucket: clear stale 5h value so it never shows fake 100%,
+        // while partial GetUserStatus (clientModelConfigs, source="official-rpc", isAuthoritative=false) NEVER wipes sibling 5h bucket!
         famState.fiveHourRem = null;
         famState.fiveHourReset = "";
         famState.pending5hByChat = {};
@@ -6398,6 +6927,10 @@ function registerI18nIpc() {
           }
         }
         famState.weeklyRem = nextWeek;
+      } else if (next5h !== null && isAuthoritative) {
+        famState.weeklyRem = null;
+        famState.weeklyReset = "";
+        famState.pendingWeeklyByChat = {};
       }
 
       if (typeof snapFam.fiveHourReset === "string" && snapFam.fiveHourReset.trim()) {
@@ -6518,10 +7051,43 @@ function registerI18nIpc() {
     saveQuotaStore(store);
     const chats = loadStudioChats();
     for (const k of Object.keys(chats)) {
-      chats[k] = sanitizeChatRecord(Object.assign({}, chats[k], { quota: defaultChatQuota() }));
+      chats[k] = sanitizeChatRecord(Object.assign({}, chats[k], { quota: defaultChatQuota(), quotaResetAt: resetAt }));
     }
     saveStudioChats(chats);
-    return { ok: true, summary: buildQuotaSummary(p.chatKey || lastActiveChatKey, true) };
+    quotaSummaryCache = { key: "", at: 0, value: null };
+    const nextSummary = buildQuotaSummary(p.chatKey || lastActiveChatKey, true);
+    broadcastQuotaSummary(nextSummary);
+    return { ok: true, summary: nextSummary };
+  });
+  ipcMain.handle("agy-studio:reset-chat-quota", (_event, payload) => {
+    const p = payload && typeof payload === "object" ? payload : {};
+    const key = normalizeChatKey(p.chatKey || lastActiveChatKey);
+    const resetAt = Date.now();
+    const store = loadQuotaStore();
+    for (const famId of ["gemini", "claudeGpt"]) {
+      const fam = store.families && store.families[famId];
+      if (!fam) continue;
+      if (fam.pending5hByChat && Object.prototype.hasOwnProperty.call(fam.pending5hByChat, key)) {
+        delete fam.pending5hByChat[key];
+      }
+      if (fam.pendingWeeklyByChat && Object.prototype.hasOwnProperty.call(fam.pendingWeeklyByChat, key)) {
+        delete fam.pendingWeeklyByChat[key];
+      }
+    }
+    saveQuotaStore(store);
+    if (key && key !== "__new__") {
+      const chats = loadStudioChats();
+      const prev = chats[key] ? sanitizeChatRecord(chats[key]) : defaultChatRecord(typeof p.title === "string" ? p.title : "");
+      chats[key] = sanitizeChatRecord(Object.assign({}, prev, {
+        quota: defaultChatQuota(),
+        quotaResetAt: resetAt,
+      }));
+      saveStudioChats(chats);
+    }
+    quotaSummaryCache = { key: "", at: 0, value: null };
+    const nextSummary = buildQuotaSummary(key, true);
+    broadcastQuotaSummary(nextSummary);
+    return { ok: true, chatKey: key, resetAt, summary: nextSummary };
   });
   ipcMain.handle("agy-studio:get-live-edits", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
@@ -6704,7 +7270,6 @@ function registerI18nIpc() {
         updateStatusState.status = "restarting";
         updateStatusState.error = "";
         broadcastUpdateStatus();
-        stopLocalVoiceServer();
 
         if (process.platform === "win32") {
           const exePath = res.exePath || process.execPath;
@@ -7278,98 +7843,26 @@ function registerI18nIpc() {
       try {
         const s = loadStudioSettings();
         const opt = sanitizeOptimization(s.optimization);
-        const mgr = getLocalVoiceManager();
-        const status = mgr ? mgr.getStatus(opt.voiceLocalModel) : null;
-        const localInstalled = Boolean(status && status.installed);
-        if (mgr && localInstalled && opt.voiceEnabled && opt.voiceEngine !== "cloud") {
-          // Pre-warm local sherpa-onnx streaming server in background so first mic click is <5ms
-          mgr.ensureServer(opt.voiceLocalModel).catch(() => {});
-        }
         event.returnValue = {
           optimization: opt,
-          localVoiceInstalled: localInstalled,
-          localVoiceStatus: status,
         };
       } catch {
-        event.returnValue = { optimization: DEFAULT_OPTIMIZATION, localVoiceInstalled: false, localVoiceStatus: null };
+        event.returnValue = { optimization: DEFAULT_OPTIMIZATION };
       }
-    });
-
-    ipcMain.on("agy-studio:local-voice-cmd", (event, cmdPayload) => {
-      try {
-        const mgr = getLocalVoiceManager();
-        if (!mgr || !cmdPayload || typeof cmdPayload !== "object") return;
-        const sender = event && event.sender ? event.sender : null;
-        const sendEvent = (data) => {
-          try {
-            if (sender && !sender.isDestroyed()) {
-              sender.send("agy-studio:local-voice-event", data);
-            }
-          } catch {}
-        };
-        if (cmdPayload.cmd === "start") {
-          const s = loadStudioSettings();
-          const opt = sanitizeOptimization(s.optimization);
-          const modelId = cmdPayload.modelId || opt.voiceLocalModel || "ru-fast";
-          mgr.startSession({
-            sessionId: cmdPayload.sessionId,
-            streamId: cmdPayload.streamId,
-            modelId,
-            onPartial: (text) => sendEvent({ streamId: cmdPayload.streamId, sessionId: cmdPayload.sessionId, type: "partial", text }),
-            onFinal: (text) => sendEvent({ streamId: cmdPayload.streamId, sessionId: cmdPayload.sessionId, type: "final", text }),
-            onError: (error) => sendEvent({ streamId: cmdPayload.streamId, sessionId: cmdPayload.sessionId, type: "error", error }),
-          }).catch((err) => {
-            sendEvent({ streamId: cmdPayload.streamId, sessionId: cmdPayload.sessionId, type: "error", error: err && err.message ? err.message : String(err) });
-          });
-        } else if (cmdPayload.cmd === "chunk") {
-          mgr.pushChunk(cmdPayload.sessionId, cmdPayload.data);
-        } else if (cmdPayload.cmd === "end") {
-          mgr.endSession(cmdPayload.sessionId);
-        } else if (cmdPayload.cmd === "cancel") {
-          mgr.cancelSession(cmdPayload.sessionId);
-        }
-      } catch {}
     });
   }
-  ipcMain.handle("agy-studio:local-voice-status", (_event, payload) => {
-    try {
-      const mgr = getLocalVoiceManager();
-      if (!mgr) return { ok: false, error: "LOCAL_VOICE_MOD_UNAVAILABLE" };
-      const s = loadStudioSettings();
-      const opt = sanitizeOptimization(s.optimization);
-      const modelId = (payload && payload.modelId) || opt.voiceLocalModel || "ru-fast";
-      const status = mgr.getStatus(modelId);
-      if (status.installed && opt.voiceEnabled && opt.voiceEngine !== "cloud" && (!status.running || status.runningModelId !== modelId)) {
-        mgr.ensureServer(modelId).catch(() => {});
-      }
-      return { ok: true, status };
-    } catch (err) {
-      return { ok: false, error: err && err.message ? err.message : "LOCAL_VOICE_STATUS_FAILED" };
-    }
+  ipcMain.handle("agy-studio:trigger-os-summon", async (_event, payload) => {
+    const withVoice = Boolean(payload && payload.withVoice);
+    return triggerWinPilotSummon(withVoice);
   });
-  ipcMain.handle("agy-studio:local-voice-install", async (_event, payload) => {
-    try {
-      const mgr = getLocalVoiceManager();
-      if (!mgr) return { ok: false, error: "LOCAL_VOICE_MOD_UNAVAILABLE" };
-      const s = loadStudioSettings();
-      const opt = sanitizeOptimization(s.optimization);
-      const modelId = (payload && payload.modelId) || opt.voiceLocalModel || "ru-fast";
-      const broadcastProgress = (prog) => {
-        try {
-          const all = webContents.getAllWebContents();
-          for (let i = 0; i < all.length; i += 1) {
-            if (all[i] && !all[i].isDestroyed()) all[i].send("agy-studio:local-voice-progress", prog);
-          }
-        } catch {}
-      };
-      await mgr.install(modelId, broadcastProgress);
-      // Pre-warm the newly installed default model immediately so switching works without restart
-      mgr.ensureServer(modelId).catch(() => {});
-      const status = mgr.getStatus(modelId);
-      return { ok: true, status };
-    } catch (err) {
-      return { ok: false, error: err && err.message ? err.message : "LOCAL_VOICE_INSTALL_FAILED" };
-    }
+  ipcMain.handle("agy-studio:pc-engine-status", async () => {
+    return runRudexPcCli(["--direct", "status"], 2500);
+  });
+  ipcMain.handle("agy-studio:pc-test-hud", async (_event, payload) => {
+    const msg = payload && typeof payload.text === "string" && payload.text.trim()
+      ? payload.text.trim().slice(0, 60)
+      : (isRu() ? "Связь с рабочим столом активна!" : "Desktop link active!");
+    return runRudexPcCli(["run", "--script", `hud "${msg.replace(/"/g, "'")}" 2200`], 3500);
   });
 }
 
@@ -7392,8 +7885,15 @@ exports.DEFAULT_QUOTA_AUTOMATION = DEFAULT_QUOTA_AUTOMATION;
 exports.sanitizeQuotaAutomation = sanitizeQuotaAutomation;
 exports.DEFAULT_OPTIMIZATION = DEFAULT_OPTIMIZATION;
 exports.sanitizeOptimization = sanitizeOptimization;
+exports.DEFAULT_PC_CONTROL = DEFAULT_PC_CONTROL;
+exports.sanitizePcControl = sanitizePcControl;
+exports.buildPcControlRuleMarkdown = buildPcControlRuleMarkdown;
+exports.buildPcMcpServerEntry = buildPcMcpServerEntry;
+exports.mergeAgentsRuleSection = mergeAgentsRuleSection;
+exports.syncPcControlRuntime = syncPcControlRuntime;
 exports.loadStudioSettings = loadStudioSettings;
 exports.saveStudioSettings = saveStudioSettings;
+exports.sanitizeSettingsPresets = sanitizeSettingsPresets;
 exports.syncPerfAgentFlag = syncPerfAgentFlag;
 exports.PRE_TOOL_USE_MATCHER = PRE_TOOL_USE_MATCHER;
 exports.shouldEnablePreToolUseHook = shouldEnablePreToolUseHook;
@@ -7414,7 +7914,6 @@ exports.registerStudioMediaProtocol = registerStudioMediaProtocol;
 exports.handleStudioMediaProtocolRequest = handleStudioMediaProtocolRequest;
 exports.translateUiString = translateUiString;
 exports.schedulePostAppUpdateRepatch = schedulePostAppUpdateRepatch;
-exports.stopLocalVoiceServer = stopLocalVoiceServer;
 exports.writePostAppUpdateWatcherScript = writePostAppUpdateWatcherScript;
 exports.writePostAppUpdateWatcherWsh = writePostAppUpdateWatcherWsh;
 exports.writePostAppUpdateWatcherPosix = writePostAppUpdateWatcherPosix;

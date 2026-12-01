@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "rudex",
   "displayName": "Rudex",
-  "version": "5.5.6",
-  "description": "Кастомизация и русификация Google Antigravity 2.0 (Windows, macOS, Linux): любые обои, темы, шрифты и правка элементов через «Прицел», быстрый офлайн-голос вместо багованной диктовки, реальные лимиты, черновики и правки на лету.",
+  "version": "5.9.0",
+  "description": "Кастомизация и русификация Google Antigravity 2.0 (Windows, macOS, Linux): темы, обои, пресеты в 1 клик, шрифты, «Прицел», быстрый голос Gemini, точные лимиты, черновики, правки на лету и фоновое управление ПК.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Ivan0967pro",

@@ -5,7 +5,7 @@ set "USER_ARGS=%*"
 setlocal EnableDelayedExpansion
 
 echo ========================================================
-echo   Rudex v5.5.3 -- Installer ^& Antigravity Patcher
+echo   Rudex v5.9.0 -- Installer ^& Antigravity Patcher
 echo ========================================================
 echo.
 
@@ -84,12 +84,12 @@ if !EXIT_CODE! neq 0 (
 )
 
 echo.
-echo Rudex v5.5.3 installed cleanly!
+echo Rudex v5.9.0 installed cleanly!
 if "!WAS_RUNNING!"=="1" if defined AGY_EXE (
   echo Relaunching Antigravity...
   start "" "!AGY_EXE!"
 ) else (
-  echo Launch or restart Antigravity (or run Rudex-Apply-Restart.cmd on Desktop if app.asar was locked) to activate Rudex.
+  echo Launch or restart Antigravity to activate Rudex.
 )
 ping -n 4 127.0.0.1 >nul
 exit /b 0

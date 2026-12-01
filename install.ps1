@@ -139,20 +139,32 @@ function Invoke-RudexNode([string]$TargetScript, [string[]]$ScriptArgs) {
   }
 }
 
+function Get-AntigravityGuiProcesses {
+  if ($IsMacOS -or $IsLinux) {
+    return @(Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
+  }
+  try {
+    return @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%')" -ErrorAction SilentlyContinue)
+  } catch {
+    return @(Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
+  }
+}
+
 function Wait-AntigravityExit([int]$TimeoutMs = 8000) {
   $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
   while ((Get-Date) -lt $deadline) {
-    $running = Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue
-    if (-not $running) { return $true }
-    Start-Sleep -Milliseconds 400
+    $running = Get-AntigravityGuiProcesses
+    if (-not $running -or $running.Count -eq 0) { return $true }
+    Start-Sleep -Milliseconds 350
   }
-  return -not [bool](Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
+  $rem = Get-AntigravityGuiProcesses
+  return (-not $rem -or $rem.Count -eq 0)
 }
 
 function Restart-AntigravityDetached([string]$ExePath) {
   if (-not $ExePath -or -not (Test-Path $ExePath)) { return }
-  $running = Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue
-  if ($running) {
+  $running = Get-AntigravityGuiProcesses
+  if ($running -and $running.Count -gt 0) {
     Write-Host "[Rudex] Restarting Antigravity to load updated skill and UI..." -ForegroundColor Green
     if ($IsMacOS) {
       Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
@@ -179,12 +191,12 @@ function Restart-AntigravityDetached([string]$ExePath) {
         "var fso = new ActiveXObject('Scripting.FileSystemObject');",
         "var sh = new ActiveXObject('WScript.Shell');",
         "var agyExe = `"$escapedExe`";",
-        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe'`").Count; } catch (e) { return 0; } }",
+        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%')`").Count; } catch (e) { return 0; } }",
         "try {",
         "  try { sh.Run('taskkill /IM Antigravity.exe', 0, true); } catch (e) {}",
-        "  WScript.Sleep(2000);",
+        "  WScript.Sleep(1800);",
         "  if (countAgy() > 0) { try { sh.Run('taskkill /F /IM Antigravity.exe', 0, true); } catch (e) {} }",
-        "  for (var i = 0; i < 15; i++) { if (countAgy() === 0) break; WScript.Sleep(1000); }",
+        "  for (var i = 0; i < 15; i++) { if (countAgy() === 0) break; WScript.Sleep(600); }",
         "  if (fso.FileExists(agyExe)) { sh.Run('`"' + agyExe + '`"', 1, false); }",
         "} catch (e) {} finally { try { fso.DeleteFile(WScript.ScriptFullName, true); } catch (e2) {} }",
         ""
@@ -235,7 +247,7 @@ function Test-InsideAntigravityProcess {
   return $false
 }
 
-Write-Host "Rudex v5.5.6 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v5.9.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-Path $LocalRepoRoot "skills\rudex\scripts\install.js"
@@ -257,11 +269,10 @@ if ($IsLocalRepo) {
     exit 0
   }
 
-  $wasRunning = [bool](Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
+  $wasRunning = [bool]((Get-AntigravityGuiProcesses).Count -gt 0)
   $agyExe = Find-AntigravityExe
 
   if ($Uninstall) {
-    Stop-Process -Name "sherpa-onnx-online-websocket-server" -Force -ErrorAction SilentlyContinue
     if ($wasRunning -and $RestartApp) {
       Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
       [void](Wait-AntigravityExit)
@@ -277,7 +288,6 @@ if ($IsLocalRepo) {
 
   if ($wasRunning -and $RestartApp) {
     Write-Host "[Rudex] Closing Antigravity briefly..." -ForegroundColor Yellow
-    Stop-Process -Name "sherpa-onnx-online-websocket-server" -Force -ErrorAction SilentlyContinue
     Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
     [void](Wait-AntigravityExit)
   }
@@ -348,10 +358,9 @@ try {
 
   # Close running Antigravity before syncing plugin & app files when invoked from an external PowerShell
   # (prevents Windows 10 NTFS DELETE_PENDING / EPERM directory watcher locks on plugins\rudex & app.asar)
-  $wasRunningRemote = [bool](Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
+  $wasRunningRemote = [bool]((Get-AntigravityGuiProcesses).Count -gt 0)
   if ((-not $NoRestart) -and $wasRunningRemote -and (-not (Test-InsideAntigravityProcess))) {
     Write-Host "[Rudex] Closing Antigravity briefly so Windows releases file locks..." -ForegroundColor Yellow
-    Stop-Process -Name "sherpa-onnx-online-websocket-server" -Force -ErrorAction SilentlyContinue
     Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
     [void](Wait-AntigravityExit)
     Start-Sleep -Milliseconds 500

@@ -200,23 +200,6 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
       anchors[convId] = { hash: curHash, enabled: true, stepCount: stepNum, updatedAt: now };
       anchorsDirty = true;
     }
-  } else if (
-    enabled &&
-    strict &&
-    prev &&
-    prev.hash === curHash &&
-    eventName === "PreInvocation" &&
-    (stepNum - (Number(prev.stepCount) || 0) >= 4 || (invNum === 1 && stepNum > (Number(prev.stepCount) || 0) + 2))
-  ) {
-    injectSteps.push({
-      systemMessage: {
-        systemMessage: buildRecencyAnchor(text),
-      },
-    });
-    if (convId) {
-      anchors[convId] = Object.assign({}, prev, { stepCount: stepNum, updatedAt: now });
-      anchorsDirty = true;
-    }
   } else if (!enabled && prev && prev.enabled === true) {
     injectSteps.push({
       systemMessage: {
@@ -270,41 +253,41 @@ function runThinkingLanguageEngine(userDataDir, _payload, _injectSteps) {
 
 function formatSupplementInstruction(matched) {
   const blocks = [];
+  let hasAttachments = false;
   for (let i = 0; i < matched.length; i += 1) {
     const it = matched[i];
-    const parts = [`[Дополнение #${i + 1} · id=${it.id}]`];
+    const parts = matched.length > 1 ? [`[${i + 1}]`] : [];
     if (it.text && String(it.text).trim()) {
       parts.push(String(it.text).trim());
     }
     const imgs = Array.isArray(it.images) ? it.images : [];
     if (imgs.length > 0) {
-      parts.push("Прикреплённые фото/скриншоты (обязательно изучи через read_file):");
+      hasAttachments = true;
       for (let j = 0; j < imgs.length; j += 1) {
         const imgPath = imgs[j] && imgs[j].path ? String(imgs[j].path) : "";
-        if (imgPath) parts.push(`- ${imgPath}`);
+        if (imgPath) parts.push(`Фото: ${imgPath}`);
       }
     }
     const files = Array.isArray(it.files) ? it.files : [];
     if (files.length > 0) {
-      parts.push("Прикреплённые файлы (обязательно изучи через read_file):");
+      hasAttachments = true;
       for (let j = 0; j < files.length; j += 1) {
         const fp = files[j] && files[j].path ? String(files[j].path) : "";
         const fn = files[j] && files[j].name ? String(files[j].name) : "";
-        if (fp) parts.push(fn ? `- ${fn}: ${fp}` : `- ${fp}`);
+        if (fp) parts.push(fn ? `Файл (${fn}): ${fp}` : `Файл: ${fp}`);
       }
     }
     blocks.push(parts.join("\n"));
   }
 
+  const tail = hasAttachments
+    ? "(Учти это дополнение сразу в текущей работе, не бросая основную задачу; прикреплённые фото/файлы прочитай через read_file. Если у тебя активен интерактивный список шагов update_steps, сразу добавь туда эти правки.)"
+    : "(Учти это дополнение сразу в текущей работе, не бросая основную задачу. Если у тебя активен интерактивный список шагов update_steps, сразу добавь туда эти правки.)";
+
   return [
-    "Пользователь прислал ДОПОЛНЕНИЕ к текущей задаче во время выполнения:",
-    "",
+    "[Дополнение от пользователя во время задачи]",
     blocks.join("\n\n"),
-    "",
-    "Правила обработки дополнения:",
-    "1. НЕ прерывай, НЕ отменяй и НЕ забрасывай основную выполняемую задачу.",
-    "2. Коротко подтверди получение дополнения (1–2 предложения), изучи все прикреплённые фото и файлы через read_file и сразу учти указания в текущей работе.",
-    "3. Если дополнение независимо от текущего шага — можешь делегировать его субагенту (invoke_subagent) параллельно, продолжая основную задачу без остановки.",
+    tail,
   ].join("\n");
 }
 
@@ -583,7 +566,8 @@ function detectAntigravityResourcesFast() {
 function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
   if (process.env.RUDEX_SKIP_AUTO_REPATCH === "1") return;
   const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
-  if (eventName !== "SessionStart" && eventName !== "PreInvocation") return;
+  // Run ONLY on SessionStart (never on every LLM PreInvocation step!)
+  if (eventName !== "SessionStart") return;
 
   const rudexDir = process.env.RUDEX_PLUGIN_DIR && process.env.RUDEX_PLUGIN_DIR.trim()
     ? path.resolve(process.env.RUDEX_PLUGIN_DIR.trim())
@@ -626,18 +610,17 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
   const appMetaPath = path.join(info.resourcesDir, "app", "rudex-patch-meta.json");
   const appMeta = readJsonSafe(appMetaPath);
 
+  // Fast-path: check 6-hour signature cooldown BEFORE reading/hashing multi-MB app.asar on PreInvocation!
+  if (prev && (prev.sigMs === sigMs || prev.sig === sig) && now - (Number(prev.at) || 0) < 6 * 60 * 60 * 1000) {
+    return;
+  }
+
   let hashMismatch = false;
   if (appMeta && appMeta.sourceAsarHash && asarSize <= 32 * 1024 * 1024) {
     try {
       const curHash = require("crypto").createHash("sha256").update(fs.readFileSync(info.asarPath)).digest("hex");
       if (curHash && curHash !== appMeta.sourceAsarHash) hashMismatch = true;
     } catch {}
-  }
-
-  // Once we've staged/armed recovery for this exact app.asar (version+size+mtime+hash), don't re-spawn
-  // for 6 hours; if a third-party patcher or update modifies app.asar even in-place, `sigMs` or hash changes immediately.
-  if (!hashMismatch && prev && (prev.sigMs === sigMs || prev.sig === sig) && now - (Number(prev.at) || 0) < 6 * 60 * 60 * 1000) {
-    return;
   }
 
   // If resources/app/rudex-patch-meta.json ALREADY matches this exact app.asar AND the silent on-exit
@@ -835,16 +818,6 @@ function runAgentProfileEngine(userDataDir, payload, injectSteps) {
         anchors[convId] = { hash: curHash, enabled: true, stepCount: stepNum, updatedAt: now };
         dirty = true;
       }
-    } else if (eventName === "PreInvocation" && (stepNum - (Number(prev.stepCount) || 0) >= 6)) {
-      injectSteps.push({
-        systemMessage: {
-          systemMessage: `[Rudex · Напоминание профиля агента]\n${directive}`,
-        },
-      });
-      if (convId) {
-        anchors[convId] = Object.assign({}, prev, { stepCount: stepNum, updatedAt: now });
-        dirty = true;
-      }
     }
   } else if (prev && prev.enabled === true) {
     injectSteps.push({
@@ -933,6 +906,64 @@ function claimUrgentLiveEditsForTool(userDataDir, payload) {
   return matched;
 }
 
+const RECENCY_SENSITIVE_QUERY_RE = /\b(claude|opus|sonnet|haiku|anthropic|gemini|gpt|openai|chatgpt|codex|cursor|antigravity|windsurf|copilot|perplexity|grok|deepseek|qwen|llama|mistral|mcp|llm|ai|latest|current|newest|recent|today|now|features?|changelog|release|releases|version|pricing|price|plans?|limits?|models?|benchmarks?|update|updates|roadmap|news|best|top|comparison|vs|compare|deprecated|support)\b|(?:сейчас|актуальн|нов(?:ые|ых|ая|ый|инк)|функци|фич|верси|модел|обновлени|релиз|последн|цена|цены|тариф|лимит|вышел|вышла|вышли|сравнени|лучш|сегодня)/iu;
+
+function runWebSearchFreshnessGuard(userDataDir, payload, toolArgs) {
+  const rawQuery = toolArgs && typeof toolArgs.query === "string" ? toolArgs.query.trim() : "";
+  if (!rawQuery || rawQuery.length > 320) return null;
+
+  const settings = readJsonSafe(path.join(userDataDir, "agy_studio_settings.json"));
+  if (!(settings && settings.optimization && settings.optimization.webSearchFreshness === true)) {
+    return null;
+  }
+
+  const envYear = Number(process.env.RUDEX_CURRENT_YEAR);
+  const currentYear = Number.isFinite(envYear) && envYear >= 2024 && envYear <= 2099
+    ? Math.floor(envYear)
+    : new Date().getFullYear();
+  if (currentYear < 2025) return null;
+
+  const userText = payload && typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
+  const userYears = new Set(userText.match(/\b(?:19|20)\d{2}\b/g) || []);
+  const queryYears = rawQuery.match(/\b(?:19|20)\d{2}\b/g) || [];
+
+  // Case 1: Model emitted an outdated recent-past year (e.g. 2024/2025 in 2026) that the user did NOT ask for -> update to currentYear
+  if (queryYears.length > 0) {
+    if (queryYears.includes(String(currentYear))) return null;
+    let rewritten = rawQuery;
+    let changed = false;
+    for (let i = 0; i < queryYears.length; i += 1) {
+      const yStr = queryYears[i];
+      const yNum = Number(yStr);
+      if (yNum >= currentYear - 3 && yNum < currentYear && !userYears.has(yStr)) {
+        rewritten = rewritten.replace(new RegExp(`\\b${yStr}\\b`, "g"), String(currentYear));
+        changed = true;
+      }
+    }
+    if (changed && rewritten !== rawQuery) {
+      return {
+        decision: "allow",
+        overwrite: { query: rewritten },
+      };
+    }
+    return null;
+  }
+
+  // Case 2: Query has NO year at all. If user explicitly asked for a specific historical year, do not override.
+  for (const uy of userYears) {
+    if (Number(uy) < currentYear) return null;
+  }
+
+  // Only append currentYear on recency-sensitive topics (AI models, software features, releases, pricing, news)
+  if (RECENCY_SENSITIVE_QUERY_RE.test(rawQuery) || RECENCY_SENSITIVE_QUERY_RE.test(userText)) {
+    return {
+      decision: "allow",
+      overwrite: { query: `${rawQuery} ${currentYear}` },
+    };
+  }
+  return null;
+}
+
 function runPreToolUseEngine(userDataDir, payload) {
   const tc = payload && payload.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : null;
   const toolName = tc && typeof tc.name === "string" ? tc.name.trim() : "";
@@ -950,61 +981,85 @@ function runPreToolUseEngine(userDataDir, payload) {
     }
   }
 
-  // 2. Agent profile tool policies (fast-path guarded by flag file)
+  // 2. PC Control & Agent profile tool policies (fast-path guarded by flag file)
   const policyFlagPath = path.join(userDataDir, "agy_studio_tool_policy.flag");
-  if (!fs.existsSync(policyFlagPath)) return null;
+  if (fs.existsSync(policyFlagPath)) {
+    if (toolName === "call_mcp_tool") {
+      const srvLow = String(toolArgs.ServerName || "").toLowerCase();
+      if (srvLow === "rudex_pc" || srvLow.includes("winpilot")) {
+        const pcCfg = loadPcControlConfig(userDataDir);
+        if (!pcCfg.enabled) {
+          return {
+            decision: "deny",
+            reason: "[Rudex · Управление ПК] Управление компьютером отключено пользователем в настройках Rudex Studio → Управление ПК.",
+          };
+        }
+        if (!pcCfg.allowHostShell && String(toolArgs.ToolName || "").toLowerCase() === "desktop_shell") {
+          return {
+            decision: "deny",
+            reason: "[Rudex · Управление ПК] Мост Host Shell отключён пользователем в настройках Rudex Studio → Управление ПК.",
+          };
+        }
+      }
+    }
 
-  const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
-  const parentConvId = typeof payload.parentConversationId === "string" ? payload.parentConversationId.trim().toLowerCase() : "";
-  const isSubagent = Boolean(payload.isSubagent || parentConvId);
-  const prof = resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent);
-  if (!prof) return null;
+    const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
+    const parentConvId = typeof payload.parentConversationId === "string" ? payload.parentConversationId.trim().toLowerCase() : "";
+    const isSubagent = Boolean(payload.isSubagent || parentConvId);
+    const prof = resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent);
+    if (prof) {
+      if (prof.safetyMode === "readonly" && MUTATING_TOOLS.has(toolName)) {
+        return {
+          decision: "deny",
+          reason: `[Rudex · Read-Only] Инструмент "${toolName}" заблокирован: в профиле этого чата включён режим «Только чтение».`,
+        };
+      }
+      if (prof.safetyMode === "cautious" && toolName === "run_command") {
+        return {
+          decision: "force_ask",
+          reason: "[Rudex · Осторожный режим] Требуется подтверждение пользователя перед запуском команды терминала.",
+        };
+      }
+      if (prof.webSearch === "off" && (toolName === "search_web" || toolName === "read_url_content" || toolName === "web_search")) {
+        return {
+          decision: "deny",
+          reason: `[Rudex] Инструмент "${toolName}" отключён пользователем (Веб-поиск: Выкл). Не ищи в интернете — ответь без веб-поиска и сообщи, что поиск в сети отключён.`,
+        };
+      }
+      if (prof.browser === "off") {
+        const isBrowserSub = toolName === "invoke_subagent" && String(toolArgs.TypeName || "").toLowerCase() === "browser";
+        const isDevtoolsMcp = toolName === "call_mcp_tool" && String(toolArgs.ServerName || "").toLowerCase().includes("chrome-devtools");
+        if (isBrowserSub || isDevtoolsMcp || toolName.startsWith("browser_")) {
+          return {
+            decision: "deny",
+            reason: "[Rudex] Браузер и Chrome DevTools отключены в профиле этого чата.",
+          };
+        }
+      }
+      if (prof.subagents === "off" && toolName === "invoke_subagent") {
+        const isBrowserSub = String(toolArgs.TypeName || "").toLowerCase() === "browser";
+        if (!isBrowserSub || prof.browser === "off") {
+          return {
+            decision: "deny",
+            reason: "[Rudex] Запуск субагентов отключён в профиле этого чата.",
+          };
+        }
+      }
+      if (Array.isArray(prof.disabledTools) && prof.disabledTools.length > 0) {
+        const mcpKey = toolName === "call_mcp_tool" && toolArgs.ServerName ? `mcp:${String(toolArgs.ServerName)}` : "";
+        if (prof.disabledTools.includes(toolName) || (mcpKey && prof.disabledTools.includes(mcpKey))) {
+          return {
+            decision: "deny",
+            reason: `[Rudex] Инструмент "${mcpKey || toolName}" отключён в настройках чата.`,
+          };
+        }
+      }
+    }
+  }
 
-  if (prof.safetyMode === "readonly" && MUTATING_TOOLS.has(toolName)) {
-    return {
-      decision: "deny",
-      reason: `[Rudex · Read-Only] Инструмент "${toolName}" заблокирован: в профиле этого чата включён режим «Только чтение».`,
-    };
-  }
-  if (prof.safetyMode === "cautious" && toolName === "run_command") {
-    return {
-      decision: "force_ask",
-      reason: "[Rudex · Осторожный режим] Требуется подтверждение пользователя перед запуском команды терминала.",
-    };
-  }
-  if (prof.webSearch === "off" && (toolName === "search_web" || toolName === "read_url_content" || toolName === "web_search")) {
-    return {
-      decision: "deny",
-      reason: `[Rudex] Инструмент "${toolName}" отключён пользователем (Веб-поиск: Выкл). Не ищи в интернете — ответь без веб-поиска и сообщи, что поиск в сети отключён.`,
-    };
-  }
-  if (prof.browser === "off") {
-    const isBrowserSub = toolName === "invoke_subagent" && String(toolArgs.TypeName || "").toLowerCase() === "browser";
-    const isDevtoolsMcp = toolName === "call_mcp_tool" && String(toolArgs.ServerName || "").toLowerCase().includes("chrome-devtools");
-    if (isBrowserSub || isDevtoolsMcp || toolName.startsWith("browser_")) {
-      return {
-        decision: "deny",
-        reason: "[Rudex] Браузер и Chrome DevTools отключены в профиле этого чата.",
-      };
-    }
-  }
-  if (prof.subagents === "off" && toolName === "invoke_subagent") {
-    const isBrowserSub = String(toolArgs.TypeName || "").toLowerCase() === "browser";
-    if (!isBrowserSub || prof.browser === "off") {
-      return {
-        decision: "deny",
-        reason: "[Rudex] Запуск субагентов отключён в профиле этого чата.",
-      };
-    }
-  }
-  if (Array.isArray(prof.disabledTools) && prof.disabledTools.length > 0) {
-    const mcpKey = toolName === "call_mcp_tool" && toolArgs.ServerName ? `mcp:${String(toolArgs.ServerName)}` : "";
-    if (prof.disabledTools.includes(toolName) || (mcpKey && prof.disabledTools.includes(mcpKey))) {
-      return {
-        decision: "deny",
-        reason: `[Rudex] Инструмент "${mcpKey || toolName}" отключён в настройках чата.`,
-      };
-    }
+  // 3. Zero-waste Web Search Freshness Guard (runs ONLY on search_web — 0 tokens / 0ms on coding turns!)
+  if (toolName === "search_web" || toolName === "web_search") {
+    return runWebSearchFreshnessGuard(userDataDir, payload, toolArgs);
   }
   return null;
 }
@@ -1020,14 +1075,70 @@ const GEMINI_FILE_CACHE_PROTOCOL = [
   "3. OS-safe I/O: use built-in read_file/edit_file/write_file for text files, preserve UTF-8/line endings, quote paths with spaces/Cyrillic.",
 ].join("\n");
 
-function runGeminiFileCacheOptimizer(userDataDir, payload, injectSteps) {
+// === Rudex PC Control (Strictly On-Demand — Zero Regex Matching, Zero Auto-HUD) ===
+function loadPcControlConfig(userDataDir) {
+  const raw = readJsonSafe(path.join(userDataDir, "rudex_pc_config.json"));
+  if (!raw || typeof raw !== "object") {
+    return { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: true, globalSummonEnabled: false };
+  }
+  return {
+    enabled: raw.enabled !== false,
+    backgroundMode: raw.backgroundMode !== false,
+    zeroTurnTelemetry: raw.zeroTurnTelemetry === true,
+    allowHostShell: raw.allowHostShell === true,
+    hudEnabled: raw.hudEnabled !== false,
+    globalSummonEnabled: raw.globalSummonEnabled === true,
+  };
+}
+
+function formatOsSummonContext(summonMeta) {
+  const lines = ["[Rudex PC · User-Summoned Window Context]"];
+  lines.push(
+    `Target window: hwnd=${summonMeta.hwnd || 0} "${summonMeta.windowTitle || ""}" (${summonMeta.processName || ""})` +
+    (Array.isArray(summonMeta.rect) ? ` rect=[${summonMeta.rect.join(",")}]` : "")
+  );
+  if (summonMeta.screenshotPath) {
+    lines.push(`Screenshot: ${summonMeta.screenshotPath}`);
+  }
+  if (Array.isArray(summonMeta.selectedFiles) && summonMeta.selectedFiles.length > 0) {
+    lines.push(`Selected Explorer files: ${summonMeta.selectedFiles.slice(0, 12).join(" | ")}`);
+  }
+  if (summonMeta.selectedText && String(summonMeta.selectedText).trim()) {
+    lines.push(`Selected text: "${String(summonMeta.selectedText).trim().slice(0, 400)}"`);
+  }
+  return lines.join("\n");
+}
+
+function runOsSummonPickupEngine(userDataDir, payload, injectSteps) {
+  if (process.platform !== "win32") return;
   const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
-  if (eventName !== "SessionStart") return;
-  const perfFlagPath = path.join(userDataDir, "agy_studio_perf_agent.flag");
-  if (!fs.existsSync(perfFlagPath)) return;
+  if (eventName !== "PreInvocation" && eventName !== "SessionStart") return;
+  if (payload && (payload.isSubagent || payload.parentConversationId)) return;
+
+  // Fast-path: zero work unless user explicitly pressed Ctrl+Alt+Space (OS Summon file exists)
+  const summonAgentPath = path.join(userDataDir, "rudex_os_summon_agent.json");
+  if (!fs.existsSync(summonAgentPath)) return;
+
+  const pcCfg = loadPcControlConfig(userDataDir);
+  if (!pcCfg.enabled || !pcCfg.globalSummonEnabled) return;
+
+  const now = Date.now();
+  const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
+  const rawSummon = readJsonSafe(summonAgentPath);
+  if (!rawSummon || typeof rawSummon !== "object") return;
+  const ageMs = now - (Number(rawSummon.createdAt) || 0);
+  if (ageMs < 0 || ageMs > 3 * 60 * 1000 || rawSummon.claimedAt) {
+    if (ageMs > 5 * 60 * 1000) {
+      try { fs.unlinkSync(summonAgentPath); } catch {}
+    }
+    return;
+  }
+  try {
+    safeWriteJsonAtomic(summonAgentPath, Object.assign({}, rawSummon, { claimedAt: now, claimedBy: convId }));
+  } catch {}
   injectSteps.push({
     systemMessage: {
-      systemMessage: GEMINI_FILE_CACHE_PROTOCOL,
+      systemMessage: formatOsSummonContext(rawSummon),
     },
   });
 }
@@ -1041,7 +1152,6 @@ function main() {
   const thinkingFlagPath = path.join(userDataDir, "agy_studio_thinking_ru.flag");
   const agentFlagPath = path.join(userDataDir, "agy_studio_agent_profile.flag");
   const toolPolicyFlagPath = path.join(userDataDir, "agy_studio_tool_policy.flag");
-  const perfAgentFlagPath = path.join(userDataDir, "agy_studio_perf_agent.flag");
 
   const payload = readStdinSyncSafe();
   const eventName = String(payload.hookEventName || "");
@@ -1049,7 +1159,9 @@ function main() {
 
   if (eventName === "PreToolUse") {
     // Always return explicit decision ("allow" or "deny") — never {} which Antigravity treats as deny!
-    if (!fs.existsSync(toolPolicyFlagPath) && !fs.existsSync(leFlagPath)) {
+    const tcName = payload && payload.toolCall && typeof payload.toolCall.name === "string" ? payload.toolCall.name.trim() : "";
+    const isSearchTool = tcName === "search_web" || tcName === "web_search";
+    if (!isSearchTool && !fs.existsSync(toolPolicyFlagPath) && !fs.existsSync(leFlagPath)) {
       outAndExit({ decision: "allow" });
     }
     const toolRes = runPreToolUseEngine(userDataDir, payload);
@@ -1070,15 +1182,14 @@ function main() {
 
   const injectSteps = [];
   runAutoRepatchGuard(userDataDir, payload, injectSteps);
-  runGeminiFileCacheOptimizer(userDataDir, payload, injectSteps);
+  runOsSummonPickupEngine(userDataDir, payload, injectSteps);
 
   if (
     injectSteps.length === 0 &&
     !fs.existsSync(leFlagPath) &&
     !fs.existsSync(personaFlagPath) &&
     !fs.existsSync(thinkingFlagPath) &&
-    !fs.existsSync(agentFlagPath) &&
-    !fs.existsSync(perfAgentFlagPath)
+    !fs.existsSync(agentFlagPath)
   ) {
     outAndExit({});
   }
