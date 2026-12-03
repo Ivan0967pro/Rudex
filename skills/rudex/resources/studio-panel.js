@@ -2056,6 +2056,8 @@ function createStudioPanel(options) {
   let popoverMountEl = null;
   let exportDoneTimer = null;
   let overlayDodgeTimer = null;
+  let wcvPortalActive = false;
+  let wcvPortalReassertTimer = null;
   let docOverlayClickHandler = null;
   let modalRenderedOpen = false;
   let updateToastMountEl = null;
@@ -18731,6 +18733,7 @@ function createStudioPanel(options) {
         onNotify: (msg) => {
           setToast(msg, false);
         },
+        onVisibilityChange: () => syncWcvPortalOverlay(),
       });
     }
 
@@ -19125,6 +19128,60 @@ function createStudioPanel(options) {
     }
   }
 
+  function isAnyRudexFullOverlayOpen() {
+    return Boolean(state.isOpen || (annotatorCtrl && typeof annotatorCtrl.isOpen === "function" && annotatorCtrl.isOpen()));
+  }
+
+  function hasNativeHostPortalOverlay() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return false;
+    try {
+      const nodes = doc.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [data-slot="dialog-overlay"]');
+      for (let i = 0; nodes && i < nodes.length; i += 1) {
+        const el = nodes[i];
+        if (!el) continue;
+        if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(el)) continue;
+        if (typeof el.getBoundingClientRect === "function") {
+          const rect = el.getBoundingClientRect();
+          if (rect && rect.width > 0 && rect.height > 0) return true;
+        } else {
+          return true;
+        }
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  function syncWcvPortalOverlay(forceClose) {
+    const wantOpen = !forceClose && isAnyRudexFullOverlayOpen();
+    if (wantOpen) {
+      wcvPortalActive = true;
+      invokeIpc("wcv:set-portal-overlay-open", true);
+      if (wcvPortalReassertTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(wcvPortalReassertTimer);
+        wcvPortalReassertTimer = null;
+      }
+      if (win && typeof win.setTimeout === "function") {
+        wcvPortalReassertTimer = win.setTimeout(() => {
+          wcvPortalReassertTimer = null;
+          if (!state.destroyed && isAnyRudexFullOverlayOpen()) {
+            invokeIpc("wcv:set-portal-overlay-open", true);
+          }
+        }, 140);
+      }
+      return;
+    }
+    if (wcvPortalReassertTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(wcvPortalReassertTimer);
+      wcvPortalReassertTimer = null;
+    }
+    if (wcvPortalActive) {
+      wcvPortalActive = false;
+      if (!hasNativeHostPortalOverlay()) {
+        invokeIpc("wcv:set-portal-overlay-open", false);
+      }
+    }
+  }
+
   function setOpen(nextOpen, opts) {
     const next = Boolean(nextOpen);
     const prevTab = state.activeTab;
@@ -19203,6 +19260,7 @@ function createStudioPanel(options) {
       state.appearanceDockedRight = false;
     }
     state.isOpen = next;
+    syncWcvPortalOverlay();
     if (next && state.activeTab === "appearance") {
       state.appearanceLivePreview = true;
       loadSystemFontsOnce();
@@ -19293,7 +19351,7 @@ function createStudioPanel(options) {
     const extraDebouncedTimers = Object.keys(debouncedSaveTimers).map((k) => debouncedSaveTimers[k]);
     for (const k of Object.keys(debouncedSaveTimers)) delete debouncedSaveTimers[k];
     for (const k of Object.keys(debouncedSavePending)) delete debouncedSavePending[k];
-    for (const timer of [settleTimer, repaintTimer, streamSampleTimer, turnSyncTimer, toastTimer, thinkingScanTimer, draftSaveTimer, draftFollowupTimer, draftRestoreTimer, draftEarlyTextTimer, titleBarBootTimer, inspSaveTimer, limitsSaveTimer, studioUiSaveTimer, quotaAutoSaveTimer, silentQuotaSyncTimer, silentQuotaFollowupTimer, silentQuotaCloakTimer, exportDoneTimer, overlayDodgeTimer].concat(extraDebouncedTimers)) {
+    for (const timer of [settleTimer, repaintTimer, streamSampleTimer, turnSyncTimer, toastTimer, thinkingScanTimer, draftSaveTimer, draftFollowupTimer, draftRestoreTimer, draftEarlyTextTimer, titleBarBootTimer, inspSaveTimer, limitsSaveTimer, studioUiSaveTimer, quotaAutoSaveTimer, silentQuotaSyncTimer, silentQuotaFollowupTimer, silentQuotaCloakTimer, exportDoneTimer, overlayDodgeTimer, wcvPortalReassertTimer].concat(extraDebouncedTimers)) {
       if (timer && win && typeof win.clearTimeout === "function") win.clearTimeout(timer);
     }
     for (const qt of quotaScrapeTimers.concat(navBurstTimers)) {
@@ -19301,7 +19359,8 @@ function createStudioPanel(options) {
     }
     quotaScrapeTimers = [];
     navBurstTimers = [];
-    settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = null;
+    settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = wcvPortalReassertTimer = null;
+    syncWcvPortalOverlay(true);
     if (limitsResizeState) {
       cancelPendingResizeHold(limitsResizeState, limitsMountEl);
       limitsResizeState = null;

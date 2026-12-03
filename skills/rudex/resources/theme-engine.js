@@ -1592,7 +1592,8 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   display: none !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-attach-row="1"] {
-  margin-bottom: 6px !important;
+  padding: 0 !important;
+  margin: 0 0 8px 0 !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-editor-wrap="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not(#rudex-studio-host *) {
@@ -2003,7 +2004,8 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   display: none !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-attach-row="1"] {
-  margin-bottom: 6px !important;
+  padding: 0 !important;
+  margin: 0 0 8px 0 !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-editor-wrap="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not(#rudex-studio-host *) {
@@ -2160,7 +2162,8 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   display: none !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-attach-row="1"] {
-  margin-bottom: 6px !important;
+  padding: 0 !important;
+  margin: 0 0 8px 0 !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-editor-wrap="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not(#rudex-studio-host *) {
@@ -3455,8 +3458,10 @@ main a:not(#rudex-studio-host *):not([role="button"]),
   color: ${vars.fgColor} !important;
 }
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea):not(#rudex-studio-host):not(#rudex-studio-host *) {
-  color: ${vars.fgColor} !important;
   caret-color: ${vars.accentColor} !important;
+}
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([class*="text-transparent"]):not([class*="text-opacity-0"]):not([class*="opacity-0"]):not([class*="color:transparent"]):not([style*="color: transparent"]):not([style*="color:transparent"]):not([data-rudex-transparent-input="1"]), textarea:not([class*="text-transparent"]):not([class*="text-opacity-0"]):not([class*="opacity-0"]):not([class*="color:transparent"]):not([style*="color: transparent"]):not([style*="color:transparent"]):not([data-rudex-transparent-input="1"])):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  color: ${vars.fgColor} !important;
 }` : ""}
 :where([data-rudex-bg-sidebar="1"], aside, [data-testid="sidebar"]) :where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-900"], [class~="bg-zinc-950"], [class~="bg-neutral-900"], [class~="bg-neutral-950"], [class~="bg-gray-900"], [class~="bg-slate-900"], [class~="bg-stone-900"]):not(#rudex-studio-host *) {
   background-color: ${activeItemBg} !important;
@@ -3677,8 +3682,10 @@ div:has(> [contenteditable="true"]):has([data-testid="model-selector-trigger"], 
 }
 ${sidebarFlattenCss}
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea):not(#rudex-studio-host):not(#rudex-studio-host *) {
-  color: ${vars.fgColor} !important;
   caret-color: ${vars.accentColor} !important;
+}
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([class*="text-transparent"]):not([class*="text-opacity-0"]):not([class*="opacity-0"]):not([class*="color:transparent"]):not([style*="color: transparent"]):not([style*="color:transparent"]):not([data-rudex-transparent-input="1"]), textarea:not([class*="text-transparent"]):not([class*="text-opacity-0"]):not([class*="opacity-0"]):not([class*="color:transparent"]):not([style*="color: transparent"]):not([style*="color:transparent"]):not([data-rudex-transparent-input="1"])):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  color: ${vars.fgColor} !important;
 }${cleanAgentCanvasCss}
 `);
       if (isGlassTheme && cfg.messageStyle === "glass") {
@@ -4646,6 +4653,7 @@ function createThemeEngine(options = {}) {
     "data-rudex-comp-mode",
     "data-rudex-comp-send",
     "data-rudex-empty-response",
+    "data-rudex-transparent-input",
   ];
   const COMP_PART_ATTRS = [
     "data-rudex-comp-wrap",
@@ -4936,7 +4944,7 @@ function createThemeEngine(options = {}) {
     if (!doc || typeof doc.querySelectorAll !== "function") return;
     try {
       const marked = doc.querySelectorAll(
-        "[data-rudex-bg-shell], [data-rudex-bg-sidebar], [data-rudex-bg-header], [data-rudex-bg-fade], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-theme-composer], [data-rudex-theme-accent-dot], [data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-sidebar-surface], [data-rudex-comp-wrap], [data-rudex-comp-dock], [data-rudex-comp-stack], [data-rudex-comp-top-row], [data-rudex-comp-input-row], [data-rudex-comp-editor], [data-rudex-comp-editor-wrap], [data-rudex-comp-placeholder], [data-rudex-comp-placeholder-inner], [data-rudex-comp-attach-row], [data-rudex-comp-empty-slot], [data-rudex-comp-toolbar], [data-rudex-comp-group], [data-rudex-comp-plus], [data-rudex-comp-mic], [data-rudex-comp-mic-active], [data-rudex-comp-voice], [data-rudex-comp-model], [data-rudex-comp-mode], [data-rudex-comp-send], [data-rudex-empty-response]"
+        "[data-rudex-bg-shell], [data-rudex-bg-sidebar], [data-rudex-bg-header], [data-rudex-bg-fade], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-theme-composer], [data-rudex-theme-accent-dot], [data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-sidebar-surface], [data-rudex-comp-wrap], [data-rudex-comp-dock], [data-rudex-comp-stack], [data-rudex-comp-top-row], [data-rudex-comp-input-row], [data-rudex-comp-editor], [data-rudex-comp-editor-wrap], [data-rudex-comp-placeholder], [data-rudex-comp-placeholder-inner], [data-rudex-comp-attach-row], [data-rudex-comp-empty-slot], [data-rudex-comp-toolbar], [data-rudex-comp-group], [data-rudex-comp-plus], [data-rudex-comp-mic], [data-rudex-comp-mic-active], [data-rudex-comp-voice], [data-rudex-comp-model], [data-rudex-comp-mode], [data-rudex-comp-send], [data-rudex-empty-response], [data-rudex-transparent-input]"
       );
       for (let i = 0; marked && i < marked.length; i += 1) {
         if (marked[i] && marked[i].style && typeof marked[i].style.removeProperty === "function") {
@@ -5857,6 +5865,54 @@ function createThemeEngine(options = {}) {
         }
       }
       syncObservedComposerResize(Array.from(composerEls));
+
+      try {
+        const allInputs = doc.querySelectorAll("input");
+        for (let i = 0; allInputs && i < allInputs.length; i += 1) {
+          const inp = allInputs[i];
+          if (!inp || isProtectedForThemeNode(inp)) continue;
+          const inpType = typeof inp.getAttribute === "function" ? String(inp.getAttribute("type") || "").toLowerCase() : "";
+          if (inpType === "checkbox" || inpType === "radio" || inpType === "range" || inpType === "hidden" || inpType === "file" || inpType === "button" || inpType === "submit") {
+            continue;
+          }
+          const cls = typeof inp.className === "string" ? inp.className : "";
+          const styleAttr = typeof inp.getAttribute === "function" ? String(inp.getAttribute("style") || "") : "";
+          let isTransp = /(?:^|\s)(?:[a-z0-9_-]+:)*text-(?:transparent|[\w-]+\/0)(?=\s|$)/i.test(cls)
+            || /(?:^|\s)(?:[a-z0-9_-]+:)*opacity-0(?=\s|$)/i.test(cls)
+            || /color\s*:\s*transparent/i.test(styleAttr);
+          if (!isTransp && inp.parentElement && inp.parentElement.children) {
+            const rawVal = String(inp.value || "").trim();
+            if (rawVal) {
+              const sibs = inp.parentElement.children;
+              for (let si = 0; si < sibs.length; si += 1) {
+                const sib = sibs[si];
+                if (!sib || sib === inp) continue;
+                const sTag = String(sib.tagName || "").toUpperCase();
+                if (sTag !== "DIV" && sTag !== "SPAN") continue;
+                const sCls = typeof sib.className === "string" ? sib.className : "";
+                const sAriaHidden = typeof sib.getAttribute === "function" && sib.getAttribute("aria-hidden") === "true";
+                const sStyle = typeof sib.getAttribute === "function" ? String(sib.getAttribute("style") || "") : "";
+                const isOverlay = sAriaHidden
+                  || /\b(?:pointer-events-none|absolute)\b/.test(sCls)
+                  || /pointer-events\s*:\s*none|position\s*:\s*absolute/i.test(sStyle);
+                if (!isOverlay) continue;
+                const sTxt = String(sib.textContent || "").trim();
+                if (sTxt && (sTxt === rawVal || rawVal.includes(sTxt) || sTxt.includes(rawVal))) {
+                  isTransp = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (isTransp) {
+            if (typeof inp.getAttribute !== "function" || inp.getAttribute("data-rudex-transparent-input") !== "1") {
+              if (typeof inp.setAttribute === "function") inp.setAttribute("data-rudex-transparent-input", "1");
+            }
+          } else if (typeof inp.hasAttribute === "function" && inp.hasAttribute("data-rudex-transparent-input")) {
+            inp.removeAttribute("data-rudex-transparent-input");
+          }
+        }
+      } catch (_e) {}
 
       if (alignedComps.length > 0 && win && typeof win.requestAnimationFrame === "function") {
         if (sendAlignRafId && typeof win.cancelAnimationFrame === "function") {

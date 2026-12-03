@@ -15255,3 +15255,41 @@ test("Theme engine isolates real chat composer from command-approval cards and k
   assert.ok(typoCss.includes('textarea:not([class*="font-mono"])'), "UI sans font must not override font-mono textareas");
   assert.ok(typoCss.includes('code, code *, pre, pre *, kbd, samp, [class*="font-mono"], [class*="font-mono"] *'), "Monospace font stack must apply uniformly to font-mono overlays and children");
 });
+
+test("Theme engine spares transparent URL bar inputs, aligns attach rows, and Studio toggles WCV portal overlay", () => {
+  const urlCss = buildThemeCss({
+    presetId: "claude-code-dark",
+    uiStyle: { preset: "claude-code", composer: "claude-code" },
+    wallpaper: { type: "none" },
+  }, { hostIsLight: false });
+  assert.ok(urlCss.includes('caret-color:') && urlCss.includes(':not([class*="text-transparent"])') && urlCss.includes(':not([data-rudex-transparent-input="1"])'), "Forced input text color must exclude transparent/overlay inputs");
+  assert.ok(/\[data-rudex-comp-attach-row="1"\]\s*\{\s*padding:\s*0\s*!important;\s*margin:\s*0 0 8px 0\s*!important;/.test(urlCss), "Composer attach row must reset horizontal padding to avoid double indentation");
+
+  const { doc: sDoc, win: sWin } = createMockDom();
+  const wcvCalls = [];
+  const panel = createStudioPanel({
+    document: sDoc,
+    window: sWin,
+    ipcRenderer: {
+      invoke: async (channel, payload) => {
+        if (channel === "wcv:set-portal-overlay-open") {
+          wcvCalls.push(Boolean(payload));
+        }
+        return { ok: true };
+      },
+      on: () => {},
+      removeListener: () => {},
+    },
+    initialLocale: "ru",
+    buildStyles: buildStudioStyles,
+    telemetryEngine: createTelemetryEngine(),
+  });
+  try {
+    panel.init();
+    panel.setOpen(true);
+    panel.setOpen(false);
+    assert.deepEqual(wcvCalls, [true, false], "Studio panel must notify wcv:set-portal-overlay-open on open and close");
+  } finally {
+    panel.destroy();
+  }
+});
