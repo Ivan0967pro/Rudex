@@ -15154,3 +15154,104 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v5.9.0"));
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v5.9.0"));
 });
+
+test("Theme engine isolates real chat composer from command-approval cards and keeps monospace overlay typography aligned", () => {
+  const { doc: tDoc, win: tWin } = createMockDom();
+  tWin.innerWidth = 1440;
+  tWin.innerHeight = 900;
+  const appRoot = tDoc.createElement("div");
+  appRoot.id = "root";
+  appRoot.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 900 });
+  tDoc.body.appendChild(appRoot);
+
+  const sharedDock = tDoc.createElement("div");
+  sharedDock.getBoundingClientRect = () => ({ left: 320, top: 610, width: 760, height: 270 });
+  sharedDock.style.backgroundColor = "rgb(25, 25, 25)";
+  appRoot.appendChild(sharedDock);
+
+  // Sibling command-approval card containing a monospace command textarea + syntax overlay + option buttons
+  const approvalCard = tDoc.createElement("div");
+  approvalCard.getBoundingClientRect = () => ({ left: 320, top: 610, width: 760, height: 170 });
+  approvalCard.style.backgroundColor = "rgb(38, 38, 36)";
+  const cmdWrap = tDoc.createElement("div");
+  cmdWrap.getBoundingClientRect = () => ({ left: 332, top: 640, width: 736, height: 34 });
+  const cmdInput = tDoc.createElement("textarea");
+  cmdInput.className = "font-mono";
+  cmdInput.getBoundingClientRect = () => ({ left: 332, top: 640, width: 736, height: 34 });
+  const cmdOverlay = tDoc.createElement("div");
+  cmdOverlay.className = "pointer-events-none font-mono";
+  cmdOverlay.textContent = 'gh repo edit owner/repo --description ""';
+  cmdOverlay.getBoundingClientRect = () => ({ left: 332, top: 640, width: 736, height: 34 });
+  cmdWrap.appendChild(cmdInput);
+  cmdWrap.appendChild(cmdOverlay);
+  const approvalChoices = tDoc.createElement("div");
+  approvalChoices.getBoundingClientRect = () => ({ left: 332, top: 682, width: 736, height: 88 });
+  const allowBtn = tDoc.createElement("button");
+  allowBtn.textContent = "1 Yes, allow once";
+  allowBtn.getBoundingClientRect = () => ({ left: 332, top: 682, width: 220, height: 28 });
+  approvalChoices.appendChild(allowBtn);
+  approvalCard.appendChild(cmdWrap);
+  approvalCard.appendChild(approvalChoices);
+  sharedDock.appendChild(approvalCard);
+
+  // Genuine chat composer below the approval card
+  const realComposer = tDoc.createElement("div");
+  realComposer.getBoundingClientRect = () => ({ left: 320, top: 790, width: 760, height: 90 });
+  realComposer.style.backgroundColor = "rgb(48, 48, 48)";
+  const compStack = tDoc.createElement("div");
+  compStack.getBoundingClientRect = () => ({ left: 320, top: 790, width: 760, height: 90 });
+  const inputRow = tDoc.createElement("div");
+  inputRow.getBoundingClientRect = () => ({ left: 320, top: 790, width: 760, height: 48 });
+  const chatInput = tDoc.createElement("div");
+  chatInput.setAttribute("contenteditable", "true");
+  chatInput.getBoundingClientRect = () => ({ left: 334, top: 799, width: 700, height: 24 });
+  inputRow.appendChild(chatInput);
+  const toolbar = tDoc.createElement("div");
+  toolbar.getBoundingClientRect = () => ({ left: 320, top: 846, width: 760, height: 32 });
+  const modelTrig = tDoc.createElement("button");
+  modelTrig.setAttribute("data-testid", "model-selector-trigger");
+  modelTrig.textContent = "Gemini 4 Neon";
+  modelTrig.getBoundingClientRect = () => ({ left: 820, top: 848, width: 140, height: 26 });
+  const sendBtn = tDoc.createElement("button");
+  sendBtn.setAttribute("data-testid", "input-send-button");
+  sendBtn.getBoundingClientRect = () => ({ left: 1030, top: 798, width: 28, height: 28 });
+  toolbar.appendChild(modelTrig);
+  toolbar.appendChild(sendBtn);
+  compStack.appendChild(inputRow);
+  compStack.appendChild(toolbar);
+  realComposer.appendChild(compStack);
+  sharedDock.appendChild(realComposer);
+
+  tWin.getComputedStyle = (el) => ({
+    backgroundColor: (el && el.style && el.style.backgroundColor) || "rgba(0, 0, 0, 0)",
+    backgroundImage: "none",
+    borderTopWidth: "0px",
+    borderTopColor: "transparent",
+    pointerEvents: el && el.classList && el.classList.contains("pointer-events-none") ? "none" : "auto",
+    getPropertyValue: () => "",
+  });
+
+  const engine = createThemeEngine({ document: tDoc, window: tWin });
+  try {
+    engine.apply({
+      presetId: "custom",
+      uiStyle: { preset: "claude-code", composer: "claude-code" },
+      wallpaper: { type: "none" },
+    });
+    assert.equal(realComposer.getAttribute("data-rudex-theme-composer"), "1", "Real chat composer must be tagged");
+    assert.equal(sharedDock.getAttribute("data-rudex-theme-composer"), null, "Shared dock wrapping both cards must never be tagged");
+    assert.equal(approvalCard.getAttribute("data-rudex-theme-composer"), null, "Command-approval card must never be tagged as composer");
+    assert.equal(cmdWrap.getAttribute("data-rudex-comp-input-row"), null, "Command box must not get composer input-row styling");
+    assert.equal(cmdOverlay.getAttribute("data-rudex-comp-placeholder"), null, "Syntax-highlighted command overlay must not be tagged as placeholder");
+    assert.equal(approvalChoices.getAttribute("data-rudex-comp-toolbar"), null, "Approval options list must not be squashed into composer toolbar");
+  } finally {
+    engine.destroy();
+  }
+
+  const typoCss = buildThemeCss({
+    presetId: "claude-code-dark",
+    typography: { uiFont: "claude-sans", monoFont: "claude-mono" },
+  }, { hostIsLight: false });
+  assert.ok(typoCss.includes('textarea:not([class*="font-mono"])'), "UI sans font must not override font-mono textareas");
+  assert.ok(typoCss.includes('code, code *, pre, pre *, kbd, samp, [class*="font-mono"], [class*="font-mono"] *'), "Monospace font stack must apply uniformly to font-mono overlays and children");
+});

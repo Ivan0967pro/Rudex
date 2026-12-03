@@ -1398,9 +1398,10 @@ function teBuildUiStyleCss(cfg, vars, isLight, hasThemeOverride, hasWallpaper, e
   const customCorners = teHasCustomCorners(cfg) ? teResolveCornerRadii(cfg) : null;
 
   // === 1. COMPOSER (Message Input — True Structural Platform Layouts) ===
+  const realCompHas = ':has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-tooltip-id="input-send-button-record-tooltip"])';
   const compSel = `[data-rudex-theme-composer="1"],
-form:has(textarea):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
-form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has(textarea)${realCompHas}:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has([contenteditable="true"])${realCompHas}:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 [data-testid="composer"]:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 .composer-container:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"]))`;
 
@@ -3594,12 +3595,12 @@ header:not(#rudex-studio-host *) {
   isolation: isolate;
 }
 [data-rudex-theme-composer="1"],
-form:has(textarea):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
-form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has(textarea):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has([contenteditable="true"]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 [data-testid="composer"]:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 .composer-container:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
-div:has(> textarea[placeholder]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not(#rudex-studio-host *),
-div:has(> [contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not([data-rudex-bg-shell="1"]):not(main):not(#rudex-studio-host *) {
+div:has(> textarea[placeholder]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not(#rudex-studio-host *),
+div:has(> [contenteditable="true"]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not([data-rudex-bg-shell="1"]):not(main):not(#rudex-studio-host *) {
   background-color: ${vars.cardBg} !important;
   border-color: ${effectiveBorder} !important;
   color: ${vars.fgColor} !important;
@@ -3731,8 +3732,8 @@ header:not(#rudex-studio-host *) {
   margin-bottom: 0 !important;
 }
 [data-rudex-theme-composer="1"],
-form:has(textarea[placeholder]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
-form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has(textarea[placeholder]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has([contenteditable="true"]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 [data-testid="composer"]:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 .composer-container:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])) {
   background-color: ${glassCardNoWp} !important;
@@ -4102,12 +4103,12 @@ header:not(#rudex-studio-host *) {
 }
 ${msgContrastCss}
 [data-rudex-theme-composer="1"],
-form:has(textarea):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
-form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has(textarea):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has([contenteditable="true"]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 [data-testid="composer"]:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 .composer-container:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
-div:has(> textarea[placeholder]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not(#rudex-studio-host *),
-div:has(> [contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not([data-rudex-bg-shell="1"]):not(main):not(#rudex-studio-host *) {
+div:has(> textarea[placeholder]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not(#rudex-studio-host *),
+div:has(> [contenteditable="true"]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not([data-rudex-bg-shell="1"]):not(main):not(#rudex-studio-host *) {
   background-color: ${composerSurfaceBg} !important;
   ${msgStyle === "glass" ? `background-image: ${glassSheenGrad}; box-shadow: ${glassFresnelShadow};` : ""}
   border: ${cfg.borderStrength > 0 ? `1px solid ${composerBorderCol}` : "none"} !important;
@@ -4168,8 +4169,8 @@ div:has(> [contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:
   border: ${cfg.borderStrength > 0 ? `1px solid ${dynamicBorderCol}` : "none"} !important;
 }
 [data-rudex-theme-composer="1"],
-form:has(textarea[placeholder]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
-form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has(textarea[placeholder]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has([contenteditable="true"]):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 [data-testid="composer"]:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 .composer-container:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])) {
   border-radius: ${cRadii.composer}px !important;
@@ -4282,7 +4283,7 @@ main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="
   --default-font-family: ${uiStack} !important;
   --font-ui: ${uiStack} !important;
 }
-body, input, textarea, button, button :where(*:not(code):not(pre):not([class*="font-mono"]):not([class*="codicon"])), [role="button"], [role="button"] :where(*:not(code):not(pre):not([class*="font-mono"]):not([class*="codicon"])), select, label, [role="tooltip"], [role="tooltip"] *, [role="menu"], [role="menu"] *, [role="listbox"], [role="listbox"] *, [data-rudex-theme-composer="1"], [data-rudex-theme-composer="1"] :where(button, span, div, p, label):not([contenteditable="true"]):not([contenteditable="true"] *), [data-rudex-theme-composer="1"] *:not(code):not(pre):not(svg):not(svg *):not(textarea):not([contenteditable="true"]):not([contenteditable="true"] *):not([class*="font-mono"]), :where([class~="font-sans"]):not(#rudex-studio-host):not(#rudex-studio-host *), [data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-content"] {
+body, input:not([class*="font-mono"]), textarea:not([class*="font-mono"]), button, button :where(*:not(code):not(pre):not([class*="font-mono"]):not([class*="codicon"])), [role="button"], [role="button"] :where(*:not(code):not(pre):not([class*="font-mono"]):not([class*="codicon"])), select, label, [role="tooltip"], [role="tooltip"] *, [role="menu"], [role="menu"] *, [role="listbox"], [role="listbox"] *, [data-rudex-theme-composer="1"], [data-rudex-theme-composer="1"] :where(button, span, div, p, label):not([contenteditable="true"]):not([contenteditable="true"] *), [data-rudex-theme-composer="1"] *:not(code):not(pre):not(svg):not(svg *):not(textarea):not([contenteditable="true"]):not([contenteditable="true"] *):not([class*="font-mono"]), :where([class~="font-sans"]):not(#rudex-studio-host):not(#rudex-studio-host *), [data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-content"] {
   font-family: ${uiStack} !important;
   ${isSerifUi ? 'text-rendering: optimizeLegibility; font-feature-settings: "kern" 1, "liga" 1;' : ""}
 }
@@ -4302,7 +4303,7 @@ body, input, textarea, button, button :where(*:not(code):not(pre):not([class*="f
 [data-rudex-theme-composer="1"] :is(textarea, [contenteditable="true"], [contenteditable="true"] *),
 [data-rudex-theme-composer="1"] [data-rudex-comp-placeholder],
 [data-rudex-theme-composer="1"] [data-rudex-comp-placeholder-inner="1"],
-form:not(#rudex-studio-host *) :is(textarea, [contenteditable="true"]),
+form:not(#rudex-studio-host *) :is(textarea:not([class*="font-mono"]), [contenteditable="true"]),
 [data-testid="composer"] :is(textarea, [contenteditable="true"], [contenteditable="true"] *) {
   ${inputStack ? `font-family: ${inputStack} !important;` : ""}
   ${ty.inputFontSize > 0 ? `font-size: ${ty.inputFontSize}px !important;` : ""}
@@ -4351,7 +4352,7 @@ form:not(#rudex-studio-host *) :is(textarea, [contenteditable="true"]),
 
   if (monoStack || ty.codeFontSize > 0) {
     chunks.push(`
-${monoStack ? `:root, html, body {\n  --font-mono: ${monoStack} !important;\n}\n` : ""}code, pre, pre *, kbd, samp, [class*="font-mono"] {
+${monoStack ? `:root, html, body {\n  --font-mono: ${monoStack} !important;\n}\n` : ""}code, code *, pre, pre *, kbd, samp, [class*="font-mono"], [class*="font-mono"] * {
   ${monoStack ? `font-family: ${monoStack} !important;\n  font-variant-ligatures: contextual;` : ""}
   ${ty.codeFontSize > 0 ? `font-size: ${ty.codeFontSize}px !important;` : ""}
 }
@@ -4464,7 +4465,7 @@ ${fsTargets.join(", ")} {
 }
 [data-rudex-theme-composer="1"]:focus-within,
 textarea:focus:not([data-rudex-theme-composer="1"] *),
-form:has(textarea[placeholder]:focus-within):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
+form:has(textarea[placeholder]:focus-within):has([data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 [data-testid="composer"]:focus-within:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 .composer-container:focus-within:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])) {
   border-color: color-mix(in srgb, ${vars.fgColor} 26%, ${effectiveBorder}) !important;
@@ -5246,14 +5247,54 @@ function createThemeEngine(options = {}) {
     return false;
   }
 
+  const REAL_COMPOSER_CTRL_SEL =
+    '[data-testid="model-selector-trigger"], [data-testid="input-send-button"], [data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-tooltip-id="input-send-button-record-tooltip"]';
+
+  function isRealChatComposer(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (typeof el.getAttribute === "function" && el.getAttribute("data-testid") === "composer") return true;
+    if (teHasClass(el, "composer-container")) return true;
+    if (typeof el.querySelector !== "function") return false;
+    try {
+      return Boolean(el.querySelector(REAL_COMPOSER_CTRL_SEL));
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function isNonComposerCard(el, inp) {
+    if (inp && teHasClass(inp, "font-mono")) return true;
+    if (!el || typeof el.querySelector !== "function") return false;
+    try {
+      return Boolean(el.querySelector('[role="radiogroup"], input[type="radio"], pre, code'));
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function hasUntaggedComposerInDoc() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
+      const ctrls = doc.querySelectorAll(REAL_COMPOSER_CTRL_SEL);
+      if (ctrls && ctrls.length > 0) {
+        for (let i = 0; i < ctrls.length && i < 30; i += 1) {
+          const ctrl = ctrls[i];
+          if (!ctrl || isProtectedForThemeNode(ctrl)) continue;
+          if (typeof ctrl.getBoundingClientRect === "function") {
+            const r = ctrl.getBoundingClientRect();
+            if (!r || r.width <= 4 || r.height <= 4) continue;
+          }
+          if (typeof ctrl.closest === "function" && !ctrl.closest('[data-rudex-theme-composer="1"]')) {
+            return true;
+          }
+        }
+        return false;
+      }
       const inputs = doc.querySelectorAll('textarea, [contenteditable="true"]');
       for (let i = 0; inputs && i < inputs.length && i < 20; i += 1) {
         const inp = inputs[i];
         if (!inp || isProtectedForThemeNode(inp)) continue;
-        if (teHasClass(inp, "inputarea") || teHasClass(inp, "ime-text-area")) continue;
+        if (teHasClass(inp, "inputarea") || teHasClass(inp, "ime-text-area") || teHasClass(inp, "font-mono")) continue;
         if (typeof inp.closest === "function" && !inp.closest('[data-rudex-theme-composer="1"]')) {
           return true;
         }
@@ -5292,6 +5333,7 @@ function createThemeEngine(options = {}) {
       const maxComposerW = Math.min(Math.round(vw * 0.94), 1160);
       const maxComposerH = Math.max(480, Math.round(vh * 0.72));
       const breakComposerH = Math.max(540, Math.round(vh * 0.78));
+      const rawCandidates = [];
       for (let i = 0; inputs && i < inputs.length && i < 20; i += 1) {
         const inp = inputs[i];
         if (!inp || isProtectedForThemeNode(inp)) continue;
@@ -5310,6 +5352,28 @@ function createThemeEngine(options = {}) {
             try {
               if (cur.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"]')) break;
             } catch (_e) {}
+            let hasOtherInput = false;
+            try {
+              const nestedInps = cur.querySelectorAll('textarea, [contenteditable="true"]');
+              for (let ni = 0; nestedInps && ni < nestedInps.length; ni += 1) {
+                const other = nestedInps[ni];
+                if (!other || other === inp || isProtectedForThemeNode(other)) continue;
+                if (teHasClass(other, "inputarea") || teHasClass(other, "ime-text-area")) continue;
+                if (
+                  (typeof inp.contains === "function" && inp.contains(other)) ||
+                  (typeof other.contains === "function" && other.contains(inp))
+                ) {
+                  continue;
+                }
+                if (typeof other.getBoundingClientRect === "function") {
+                  const or = other.getBoundingClientRect();
+                  if (!or || or.width < 40 || or.height < 14) continue;
+                }
+                hasOtherInput = true;
+                break;
+              }
+            } catch (_e) {}
+            if (hasOtherInput) break;
           }
           if (typeof cur.getBoundingClientRect === "function") {
             const cr = cur.getBoundingClientRect();
@@ -5334,8 +5398,22 @@ function createThemeEngine(options = {}) {
           depth += 1;
         }
         if (best) {
-          composerEls.add(best);
-          composerInfos.push({ el: best, rect: bestRect, inp });
+          rawCandidates.push({ el: best, rect: bestRect, inp });
+        }
+      }
+
+      let hasDocComposerCtrl = false;
+      try {
+        hasDocComposerCtrl = Boolean(doc.querySelector(REAL_COMPOSER_CTRL_SEL));
+      } catch (_e) {}
+      for (let ci = 0; ci < rawCandidates.length; ci += 1) {
+        const cand = rawCandidates[ci];
+        const ok = hasDocComposerCtrl
+          ? isRealChatComposer(cand.el)
+          : !isNonComposerCard(cand.el, cand.inp);
+        if (ok) {
+          composerEls.add(cand.el);
+          composerInfos.push(cand);
         }
       }
 
