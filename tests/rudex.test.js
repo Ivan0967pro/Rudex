@@ -422,7 +422,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.0.1");
+  assert.equal(pkg.version, "6.0.2");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11409,7 +11409,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.0.1", "plugin.json must be bumped to 6.0.1");
+  assert.equal(pkg.version, "6.0.2", "plugin.json must be bumped to 6.0.2");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14557,7 +14557,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.0.1", "plugin.json must be bumped to 6.0.1");
+  assert.equal(pluginManifest.version, "6.0.2", "plugin.json must be bumped to 6.0.2");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15191,9 +15191,9 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.0.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.0.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.0.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.0.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.0.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.0.2"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -18877,7 +18877,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.0.1");
+  assert.equal(readiness.version, "6.0.2");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -18885,11 +18885,217 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.0.1.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.0.2.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
   } finally {
     fs.rmSync(builtRel.outDir, { recursive: true, force: true });
+  }
+});
+
+// =============================================================================
+// Rudex v6.0.2: Native Waveform Voice Mode ("voice_memo"), Deterministic
+// /GetMendelFlags Lock, Voice-Only Live-Edit Anchoring & Real Screenshots
+// =============================================================================
+test("Rudex v6.0.2: deterministic /GetMendelFlags voice lock (dictation_stt vs voice_memo vs native), live 0ms Mendel refresh, voice-only Live Edit anchoring, and real UI screenshots", async () => {
+  const optMod = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  const themeEngine = require(path.join(RES_DIR, "theme-engine.js"));
+
+  // 1) VALID_VOICE_INPUT_MODES & patchMendelVoiceExperimentsPayload
+  assert.ok(optMod.VALID_VOICE_INPUT_MODES.has("voice_memo"), "VALID_VOICE_INPUT_MODES must include voice_memo");
+  assert.equal(optMod.sanitizeOptimizationSettings({ voiceInputMode: "voice_memo" }).voiceInputMode, "voice_memo");
+
+  const remoteMendelSttOn = {
+    experimentConfig: {
+      experiments: [
+        { keyString: "some-other-flag" },
+        { keyString: "enable-audio-transcription", disabled: false },
+      ],
+    },
+  };
+  const remoteMendelSttOff = {
+    experimentConfig: {
+      experiments: [{ keyString: "some-other-flag" }],
+    },
+  };
+
+  // voice_memo -> forces enable-audio-transcription disabled: true even when remote Mendel flips it ON!
+  const memoRes = optMod.patchMendelVoiceExperimentsPayload(remoteMendelSttOn, "voice_memo", true);
+  assert.equal(memoRes.patched, true);
+  const memoFlag = memoRes.payload.experimentConfig.experiments.find((e) => e.keyString === "enable-audio-transcription");
+  assert.equal(memoFlag.disabled, true, "voice_memo must lock enable-audio-transcription to disabled: true");
+
+  // dictation_stt -> forces enable-audio-transcription disabled: false even when cold-boot / Mendel lacks it!
+  const sttRes = optMod.patchMendelVoiceExperimentsPayload(remoteMendelSttOff, "dictation_stt", true);
+  assert.equal(sttRes.patched, true);
+  const sttFlag = sttRes.payload.experimentConfig.experiments.find((e) => e.keyString === "enable-audio-transcription");
+  assert.equal(sttFlag.disabled, false, "dictation_stt must inject/enable enable-audio-transcription (disabled: false)");
+
+  // native or dictation_stt with voiceEnabled: false -> zero mutation!
+  const nativeCopy = JSON.parse(JSON.stringify(remoteMendelSttOn));
+  assert.equal(optMod.patchMendelVoiceExperimentsPayload(nativeCopy, "native", true).patched, false);
+  assert.deepEqual(nativeCopy, remoteMendelSttOn);
+  assert.equal(optMod.patchMendelVoiceExperimentsPayload(nativeCopy, "dictation_stt", false).patched, false);
+
+  // 2) Main-World fetch + setInterval live Mendel refresh on mode change
+  let mendelFetchCalls = 0;
+  const msgListeners = [];
+  const fakeWin = {
+    location: { href: "https://jetski/index.html" },
+    navigator: {},
+    setInterval() {
+      return 1;
+    },
+    clearInterval() {},
+    setTimeout(fn) {
+      if (typeof fn === "function") fn();
+      return 1;
+    },
+    clearTimeout() {},
+    addEventListener(type, fn) {
+      if (type === "message") msgListeners.push(fn);
+    },
+    fetch: async (url) => {
+      if (String(url).includes("/GetMendelFlags")) {
+        mendelFetchCalls += 1;
+        const body = JSON.stringify({
+          experimentConfig: {
+            experiments: [{ keyString: "enable-audio-transcription", disabled: false }],
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+    Response,
+  };
+  fakeWin.window = fakeWin;
+  fakeWin.globalThis = fakeWin;
+
+  const mwPayload = optMod.buildVoiceMainWorldPayload({
+    voiceEnabled: true,
+    voiceInputMode: "voice_memo",
+  }, "ru");
+  const mwScript = optMod.buildMainWorldVoicePatchScript(mwPayload);
+  vm.createContext(fakeWin);
+  const vmWin = vm.runInContext("window", fakeWin);
+  vm.runInContext(mwScript, fakeWin);
+
+  // Register Antigravity's 5-minute Mendel poll callback
+  let polledFlagDisabled = null;
+  fakeWin.setInterval(async () => {
+    const r = await fakeWin.fetch("https://127.0.0.1:9999/exa.language_server_pb.LanguageServerService/GetMendelFlags", { method: "POST" });
+    const data = await r.json();
+    const f = data.experimentConfig.experiments.find((x) => x.keyString === "enable-audio-transcription");
+    polledFlagDisabled = f ? Boolean(f.disabled) : null;
+  }, 300000);
+
+  const initialMendelRes = await fakeWin.fetch("https://127.0.0.1:9999/exa.language_server_pb.LanguageServerService/GetMendelFlags", { method: "POST" });
+  const initialData = await initialMendelRes.json();
+  assert.equal(initialData.experimentConfig.experiments[0].disabled, true, "Fetch /GetMendelFlags must lock voice_memo to disabled: true");
+
+  // Live switch from voice_memo -> dictation_stt via __rudexVoice: "opt-config" triggers immediate Mendel poll refresh!
+  assert.ok(msgListeners.length > 0, "Main-World script must attach message listener");
+  const prevCalls = mendelFetchCalls;
+  for (const fn of msgListeners) {
+    fn({
+      source: vmWin,
+      data: {
+        __rudexVoice: "opt-config",
+        payload: optMod.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceInputMode: "dictation_stt" }, "ru"),
+      },
+    });
+  }
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok(mendelFetchCalls > prevCalls, "Switching voiceInputMode must trigger immediate live Mendel refresh");
+  assert.equal(polledFlagDisabled, false, "Live switch to dictation_stt must flip enable-audio-transcription to active");
+
+  // 3) Quick Tools popover 1-click microphone mode switcher
+  Object.assign(globalThis, require(path.join(RES_DIR, "rudex-v5-core.js")));
+  const dockMemoHtml = v5Ui.rv5BuildChatDockHtml({
+    isRu: true,
+    popoverOpen: true,
+    voiceInputMode: "voice_memo",
+    personaEnabled: false,
+    liveEdits: [],
+  });
+  assert.ok(dockMemoHtml.includes('data-action="quick-cycle-voice-mode"'), "Quick Tools popover must render 1-click voice mode switcher");
+  assert.ok(dockMemoHtml.includes("Волна ▶"), "Quick Tools popover must display Волна ▶ when voice_memo is active");
+
+  // 4) Delivered Live Edits stay visible on voice-memo / screenshot-only user turns (anchorUserText === "")
+  const { doc } = createMockDom();
+  const chatScroll = doc.createElement("div");
+  doc.body.appendChild(chatScroll);
+
+  // User turn 0 has ONLY a waveform voice memo and zero text (no [data-testid="user-message-content"]!)
+  const userTurn0 = doc.createElement("div");
+  userTurn0.setAttribute("data-testid", "user-message");
+  userTurn0.setAttribute("data-step-index", "4");
+  const audioPill = doc.createElement("div");
+  audioPill.setAttribute("data-testid", "user-message-audio-display");
+  userTurn0.appendChild(audioPill);
+  chatScroll.appendChild(userTurn0);
+
+  const agentResp0 = doc.createElement("div");
+  agentResp0.setAttribute("data-testid", "agent-response");
+  agentResp0.textContent = "Принял голосовое сообщение.";
+  chatScroll.appendChild(agentResp0);
+
+  v5Ui.rv5SyncLiveChatBubbles(doc, {
+    liveEdits: [
+      {
+        id: "le-voice-turn-1",
+        status: "delivered",
+        text: "Почему дополнение пропадало после доставки?",
+        anchorUserText: "",
+        anchorStepIndex: 4,
+        anchorRespIdx: 0,
+      },
+    ],
+    liveEditInline: {
+      showInChat: true,
+      showDeliveredBadge: true,
+      chatBubbleStyle: "native",
+      chatBubblePos: "after-user",
+    },
+    isRu: true,
+    isLight: false,
+  });
+
+  const liveSlots = chatScroll.querySelectorAll("[data-rudex-live-slot]");
+  assert.equal(liveSlots.length, 1, "Delivered Live Edit on a voice-only turn (anchorUserText === '') must remain visible in chat!");
+  assert.ok(liveSlots[0].innerHTML.includes("Почему дополнение пропадало после доставки?"));
+  assert.ok(liveSlots[0].innerHTML.includes("Учтено агентом"));
+  const cbStyle = doc.getElementById("rudex-live-chat-style");
+  assert.ok(cbStyle && cbStyle.textContent.includes("display: inline-flex;"), ".rx-cb-done must use inline-flex so SVG check never wraps above label");
+
+  // 5) Theme engine protects div[data-no-scroll-jump] and themes waveform pills
+  const teSrc = fs.readFileSync(path.join(RES_DIR, "theme-engine.js"), "utf8");
+  assert.ok(teSrc.includes("div[data-no-scroll-jump]"), "Waveform pill container div[data-no-scroll-jump] must be protected in isHardProtectedComposerOverlay");
+  const claudeLightCss = themeEngine.buildThemeCss({
+    presetId: "claude-code-light",
+    uiStyle: { preset: "claude-code", composer: "claude-code" },
+  });
+  assert.ok(claudeLightCss.includes("div[data-no-scroll-jump]:has(> audio)"), "Theme CSS must style native Antigravity waveform pills across light/dark themes");
+
+  // 6) Verify all 6 authentic v6.0.2 PNG screenshots exist and are high-res (> 150 KB each)
+  const expectedShots = [
+    "overview-widget.png",
+    "studio-appearance.png",
+    "studio-typography.png",
+    "studio-monitor.png",
+    "studio-persona.png",
+    "studio-export-quotas.png",
+  ];
+  for (const name of expectedShots) {
+    const p = path.join(REPO_ROOT, "docs", "screenshots", name);
+    assert.ok(fs.existsSync(p), `Missing screenshot: ${name}`);
+    const sz = fs.statSync(p).size;
+    assert.ok(sz > 150000, `Screenshot ${name} looks too small (${sz} bytes)`);
   }
 });

@@ -1166,7 +1166,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.0.1",
+    pluginVersion = "6.0.2",
     outPath = "",
   } = options;
 

@@ -5,7 +5,7 @@ set "USER_ARGS=%*"
 setlocal EnableDelayedExpansion
 
 echo ========================================================
-echo   Rudex v6.0.1 -- Uninstaller (Restore English UI)
+echo   Rudex v6.0.2 -- Uninstaller (Restore English UI)
 echo ========================================================
 echo.
 

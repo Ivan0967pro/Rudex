@@ -1516,7 +1516,7 @@ function rv5RenderWorkshopHtml(wsState, isRu, pinnedSkills, opts) {
  * - Queue capsule auto-hides delivered items after 4 seconds (plus manual ✕ dismiss)
  */
 function rv5BuildChatDockHtml(ctx) {
-  const { agentProfile, defaultProfile, personaEnabled, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted } = ctx;
+  const { agentProfile, defaultProfile, personaEnabled, voiceInputMode, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted } = ctx;
   const hasPersona = Boolean(personaEnabled);
   const ap = rv5NormalizeAgentProfile(agentProfile);
   const le = Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS, liveEditInline || {});
@@ -1621,6 +1621,14 @@ function rv5BuildChatDockHtml(ctx) {
   const verSt = boolLabel(ap.autoVerify);
   const deepSt = boolLabel(ap.deepMode);
   const roSt = ap.enabled && ap.safetyMode === "readonly" ? { text: isRu ? "Вкл" : "On", cls: "is-on" } : { text: isRu ? "Выкл" : "Off", cls: "" };
+  const rawVm = voiceInputMode || "dictation_stt";
+  const micSt = rawVm === "voice_memo"
+    ? { text: isRu ? "Волна ▶" : "Wave ▶", cls: "is-on" }
+    : (rawVm === "native"
+        ? { text: isRu ? "Стандарт" : "Standard", cls: "" }
+        : (rawVm === "audio_clip"
+            ? { text: isRu ? "Клип" : "Clip", cls: "is-on" }
+            : { text: isRu ? "Текст (STT)" : "Text (STT)", cls: "is-on" }));
 
   return `
     ${popoverOpen ? `
@@ -1646,6 +1654,7 @@ function rv5BuildChatDockHtml(ctx) {
           <div class="rx-pop-row"><span>${isRu ? "Автопроверка тестами" : "Auto-Tests"}</span><button type="button" class="rx-pop-pill ${verSt.cls}" data-action="quick-toggle-agent" data-key="autoVerify">${verSt.text}</button></div>
           <div class="rx-pop-row"><span>${isRu ? "Режим «До конца»" : "Finish Deep"}</span><button type="button" class="rx-pop-pill ${deepSt.cls}" data-action="quick-toggle-agent" data-key="deepMode">${deepSt.text}</button></div>
           <div class="rx-pop-row"><span>${isRu ? "Только чтение" : "Read-Only"}</span><button type="button" class="rx-pop-pill ${roSt.cls}" data-action="quick-toggle-agent" data-key="readonly">${roSt.text}</button></div>
+          <div class="rx-pop-row"><span>${isRu ? "Микрофон" : "Microphone"}</span><button type="button" class="rx-pop-pill ${micSt.cls}" data-action="quick-cycle-voice-mode" title="${isRu ? "Переключить режим микрофона: Текст (STT) · Голосовая волна ▶ · Стандарт" : "Cycle mic mode: Text (STT) · Voice Memo Wave ▶ · Standard"}">${micSt.text}</button></div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px">
           <span style="font-size:11.5px;color:var(--rx-muted)">${isRu ? "По умолчанию для новых чатов" : "Default for new chats"}</span>
@@ -1925,8 +1934,12 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
         if (!it || dismissed.has(it.id)) return false;
         if (it.status === "expired" || it.status === "cancelled" || it.superseded === true) return false;
         if (it.status === "pending") return true;
-        // Require stable anchorUserText for delivered edits so virtualized DOM recycling NEVER attaches old edits to a brand-new message!
-        return typeof it.anchorUserText === "string" && it.anchorUserText.trim().length > 0;
+        // Require at least one explicit turn anchor (text, stepIndex, or respIdx) so legacy unanchored edits never attach to random turns,
+        // while voice-memo / screenshot-only turns (where anchorUserText is empty) stay 100% visible after PreInvocation delivery!
+        if (typeof it.anchorUserText === "string" && it.anchorUserText.trim().length > 0) return true;
+        if (typeof it.anchorStepIndex === "number" && it.anchorStepIndex >= 0) return true;
+        if (typeof it.anchorRespIdx === "number" && it.anchorRespIdx >= 0) return true;
+        return false;
       }).slice(-10)
     : [];
 
@@ -1950,7 +1963,7 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
   gap: 6px;
   width: 100%;
   max-width: var(--rudex-chat-max-w, 768px);
-  margin: 8px auto 12px auto;
+  margin: 12px auto 16px auto;
   padding: 0 4px;
   box-sizing: border-box;
   pointer-events: auto;
@@ -1992,12 +2005,12 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
   transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 [${slotAttr}][data-theme="dark"] .rx-cb-bubble.is-native {
-  background: var(--rx-cb-bg, var(--card, #262624)) !important;
+  background: var(--rx-cb-bg, var(--card, #202124)) !important;
   color: var(--rx-cb-fg, var(--foreground, #f4f3ee)) !important;
-  border: var(--rx-cb-border, 1px solid var(--border, rgba(255, 255, 255, 0.11))) !important;
-  border-left: var(--rx-cb-border-left, var(--rx-cb-border, 1px solid var(--border, rgba(255, 255, 255, 0.11)))) !important;
-  border-radius: var(--rx-cb-radius, 16px) !important;
-  box-shadow: var(--rx-cb-shadow, none);
+  border: var(--rx-cb-border, 1px solid var(--border, rgba(255, 255, 255, 0.14))) !important;
+  border-left: var(--rx-cb-border-left, var(--rx-cb-border, 1px solid var(--border, rgba(255, 255, 255, 0.14)))) !important;
+  border-radius: var(--rx-cb-radius, 14px) !important;
+  box-shadow: var(--rx-cb-shadow, 0 2px 10px rgba(0, 0, 0, 0.24));
 }
 [${slotAttr}][data-theme="light"] .rx-cb-bubble.is-native {
   background: var(--rx-cb-bg, var(--card, #ffffff)) !important;
@@ -2090,6 +2103,10 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
   display: inline-block;
 }
 [${slotAttr}] .rx-cb-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
   color: ${isLight ? "#15803d" : "#34d399"} !important;
   font-weight: 600;
 }
@@ -2126,12 +2143,14 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
     if (!r || (r.closest && r.closest("#rudex-studio-host"))) continue;
     resps.push(r);
   }
-  const rawUsers = doc.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="user-message-content"]');
+  const rawUsers = doc.querySelectorAll('[data-testid="user-message"], [data-testid="user-message-bubble"], [data-testid="user-message-content"]');
   const users = [];
   for (let i = 0; rawUsers && i < rawUsers.length; i += 1) {
     const u = rawUsers[i];
     if (!u || (u.closest && u.closest("#rudex-studio-host"))) continue;
-    if (u.getAttribute && u.getAttribute("data-testid") === "user-message-content" && u.closest && u.closest('[data-testid="user-message-bubble"]')) continue;
+    const tid = u.getAttribute ? String(u.getAttribute("data-testid") || "") : "";
+    if (tid === "user-message-bubble" && u.closest && u.closest('[data-testid="user-message"]')) continue;
+    if (tid === "user-message-content" && u.closest && u.closest('[data-testid="user-message"], [data-testid="user-message-bubble"]')) continue;
     users.push(u);
   }
 
@@ -2177,9 +2196,41 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
   };
 
   // Group visible live edits by their exact turn anchor element (matched by user message text so virtualized DOM never shifts old edits onto new messages)
-  const normAnchorTxt = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
-  const userTexts = users.map((u) => normAnchorTxt(u && u.textContent));
-  const findMatchedUserIdx = (targetText) => {
+  const normAnchorTxt = (s) => String(s || "")
+    .replace(/^(?:you said|вы сказали)\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120)
+    .toLowerCase();
+  const extractUserNodeText = (u) => {
+    if (!u) return "";
+    if (typeof u.querySelector === "function") {
+      const cNode = u.querySelector('[data-testid="user-message-content"]');
+      if (cNode) return normAnchorTxt(cNode.textContent);
+    }
+    return normAnchorTxt(u.textContent);
+  };
+  const extractUserStepIndex = (u) => {
+    if (!u || typeof u.getAttribute !== "function") return -1;
+    const direct = u.getAttribute("data-step-index");
+    if (direct !== null && direct !== "" && Number.isFinite(Number(direct))) return Number(direct);
+    if (typeof u.closest === "function") {
+      const wrap = u.closest('[data-testid="user-message"][data-step-index]');
+      if (wrap) {
+        const sv = wrap.getAttribute("data-step-index");
+        if (sv !== null && sv !== "" && Number.isFinite(Number(sv))) return Number(sv);
+      }
+    }
+    return -1;
+  };
+  const userTexts = users.map(extractUserNodeText);
+  const userStepIndices = users.map(extractUserStepIndex);
+  const findMatchedUserIdx = (targetText, targetStepIdx) => {
+    if (typeof targetStepIdx === "number" && targetStepIdx >= 0) {
+      for (let j = userStepIndices.length - 1; j >= 0; j -= 1) {
+        if (userStepIndices[j] === targetStepIdx) return j;
+      }
+    }
     const needle = normAnchorTxt(targetText);
     if (!needle) return -1;
     for (let j = userTexts.length - 1; j >= 0; j -= 1) {
@@ -2201,6 +2252,17 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
     }
     return resps[fallbackIdx] || null;
   };
+  const isUserScrolledOffTopWhileRespVisible = (uNode, rNode) => {
+    if (!uNode || !rNode || typeof uNode.getBoundingClientRect !== "function" || typeof rNode.getBoundingClientRect !== "function") return false;
+    try {
+      const ur = uNode.getBoundingClientRect();
+      const rr = rNode.getBoundingClientRect();
+      if (!ur || !rr || (ur.width === 0 && ur.height === 0) || (rr.width === 0 && rr.height === 0)) return false;
+      return ur.bottom < 36 && rr.bottom > 80;
+    } catch (_e) {
+      return false;
+    }
+  };
   const preferAgent = le.chatBubblePos === "after-agent";
   const groups = new Map(); // key -> { anchorEl, refBubbleEl, items: [] }
   for (let i = 0; i < visibleItems.length; i += 1) {
@@ -2208,24 +2270,43 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
     let anchorEl = null;
     let refBubbleEl = null;
     let slotKey = "";
-    const matchedUserIdx = findMatchedUserIdx(it.anchorUserText);
+    const stepIdx = typeof it.anchorStepIndex === "number" && it.anchorStepIndex >= 0 ? it.anchorStepIndex : -1;
+    const matchedUserIdx = findMatchedUserIdx(it.anchorUserText, stepIdx);
     const hasTextAnchor = typeof it.anchorUserText === "string" && it.anchorUserText.trim().length > 0;
     const rIdx = typeof it.anchorRespIdx === "number" && it.anchorRespIdx >= 0 ? it.anchorRespIdx : -1;
 
-    if (hasTextAnchor) {
-      if (matchedUserIdx >= 0 && users[matchedUserIdx]) {
-        refBubbleEl = users[matchedUserIdx];
-        const nextResp = preferAgent ? findFollowingResp(users[matchedUserIdx], matchedUserIdx) : null;
-        if (preferAgent && nextResp) {
-          anchorEl = nextResp;
-          slotKey = `resp-${matchedUserIdx}`;
-        } else {
-          anchorEl = resolveBlockAnchor(users[matchedUserIdx]);
-          slotKey = `user-${matchedUserIdx}`;
-        }
+    if (matchedUserIdx >= 0 && users[matchedUserIdx]) {
+      const uNode = users[matchedUserIdx];
+      refBubbleEl = (typeof uNode.querySelector === "function" && uNode.querySelector('[data-testid="user-message-bubble"]')) || uNode;
+      const nextResp = findFollowingResp(uNode, rIdx >= 0 ? rIdx : matchedUserIdx);
+      if ((preferAgent && nextResp) || (nextResp && isUserScrolledOffTopWhileRespVisible(uNode, nextResp))) {
+        anchorEl = nextResp;
+        slotKey = `resp-${matchedUserIdx}`;
+      } else {
+        anchorEl = resolveBlockAnchor(uNode);
+        slotKey = `user-${matchedUserIdx}`;
+      }
+    } else if (hasTextAnchor) {
+      // If virtual scroll unmounted an older top user-message while its anchored agent-response is still in DOM, keep delivered bubble visible on that turn!
+      if (it.status !== "pending" && rIdx >= 0 && resps[rIdx]) {
+        anchorEl = resps[rIdx];
+        slotKey = `resp-${rIdx}`;
       } else {
         // Anchored user message was cancelled, edited, or scrolled out of DOM: NEVER hijack a newer unrelated user message!
         continue;
+      }
+    } else if (rIdx >= 0 && resps[rIdx]) {
+      // Voice-memo or screenshot-only user turn (where anchorUserText is empty): stay anchored to its exact turn!
+      const candidateUser = rIdx < users.length ? users[rIdx] : (users.length > 0 ? users[users.length - 1] : null);
+      if (candidateUser) {
+        refBubbleEl = (typeof candidateUser.querySelector === "function" && candidateUser.querySelector('[data-testid="user-message-bubble"]')) || candidateUser;
+      }
+      if (!preferAgent && candidateUser && !isUserScrolledOffTopWhileRespVisible(candidateUser, resps[rIdx])) {
+        anchorEl = resolveBlockAnchor(candidateUser);
+        slotKey = `user-${rIdx}`;
+      } else {
+        anchorEl = resps[rIdx];
+        slotKey = `resp-${rIdx}`;
       }
     } else if (it.status === "pending" && Date.now() - (Number(it.createdAt) || 0) < 15000) {
       if (users.length > 0) refBubbleEl = users[users.length - 1];
@@ -2235,9 +2316,6 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
       } else if (users.length > 0) {
         anchorEl = resolveBlockAnchor(users[users.length - 1]);
         slotKey = `user-${users.length - 1}`;
-      } else if (rIdx >= 0 && resps[rIdx]) {
-        anchorEl = resps[rIdx];
-        slotKey = `resp-${rIdx}`;
       }
     }
     if (!anchorEl) continue;

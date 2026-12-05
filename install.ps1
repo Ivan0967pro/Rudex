@@ -250,7 +250,7 @@ function Test-InsideAntigravityProcess {
   return $false
 }
 
-Write-Host "Rudex v6.0.1 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.0.2 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-Path $LocalRepoRoot "skills\rudex\scripts\install.js"

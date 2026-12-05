@@ -3500,6 +3500,25 @@ main a:not(#rudex-studio-host *):not([role="button"]),
 [data-rudex-theme-composer="1"] button:where([class~="bg-white"], [class~="dark:bg-white"], [class~="bg-zinc-100"], [class~="bg-neutral-100"]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-voice="1"] *):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic="1"] *):not([data-rudex-comp-mic-active="1"]):not([aria-label*="voice" i]):not([aria-label*="голосов" i]):not([title*="voice" i]):not([title*="голосов" i]):not([data-testid*="voice" i]) :where(svg, span) {
   color: ${primaryFg} !important;
 }
+/* Native Antigravity Voice Memo 30-bar waveform pills & active recording bar */
+div[data-no-scroll-jump]:has(> audio),
+div.w-64.h-8:has(button[aria-label="Cancel recording"]),
+div.w-64.h-8:has(button[aria-label="Отменить запись"]) {
+  background-color: ${teHexToRgba(secondaryHex, isLight ? 88 : 74)} !important;
+  border-color: ${effectiveBorder} !important;
+  color: ${vars.fgColor} !important;
+  font-variant-numeric: tabular-nums;
+}
+div[data-no-scroll-jump]:has(> audio) > div > div[class~="bg-foreground"] {
+  background-color: ${vars.accentColor} !important;
+}
+div[data-no-scroll-jump]:has(> audio) > div > div[class~="bg-muted-foreground"] {
+  background-color: ${teHexToRgba(vars.fgColor, isLight ? 38 : 34)} !important;
+}
+div[data-no-scroll-jump]:has(> audio) > span {
+  color: ${vars.mutedColor} !important;
+  font-variant-numeric: tabular-nums;
+}
 `);
     if (isLight) {
       chunks.push(`
@@ -6022,7 +6041,7 @@ function createThemeEngine(options = {}) {
         }
         if (typeof el.closest === "function") {
           try {
-            if (el.closest('[data-testid="holiday-snow-overlay"], [data-testid="holiday-frost-overlay"], [data-rudex-voice-memo-bar="1"]')) {
+            if (el.closest('[data-testid="holiday-snow-overlay"], [data-testid="holiday-frost-overlay"], [data-rudex-voice-memo-bar="1"], div[data-no-scroll-jump]')) {
               return true;
             }
           } catch (_e) {}

@@ -1750,7 +1750,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.0.1", dictEntries: 4072, dynamicRulesCount: 485 };
+    : { version: "6.0.2", dictEntries: 4074, dynamicRulesCount: 485 };
 
   const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
 
@@ -3027,7 +3027,7 @@ function createStudioPanel(options) {
           const srcOpt = rawSettings.optimization;
           const isLegacyV1 = !srcOpt.voiceSchemaV2 && srcOpt.voiceInputMode === "voice_message";
           const rawMode = srcOpt.voiceInputMode === "voice_message" ? "dictation_stt" : srcOpt.voiceInputMode;
-          const nextMode = rawMode === "native" || rawMode === "audio_clip" ? rawMode : "dictation_stt";
+          const nextMode = rawMode === "native" || rawMode === "voice_memo" || rawMode === "audio_clip" ? rawMode : "dictation_stt";
           state.settings.optimization = Object.assign({}, state.settings.optimization, srcOpt, {
             voiceSchemaV2: true,
             voiceInputMode: nextMode,
@@ -4194,6 +4194,7 @@ function createStudioPanel(options) {
         images: mergedImgs,
         files: mergedFiles,
         anchorRespIdx: typeof it.anchorRespIdx === "number" && it.anchorRespIdx >= 0 ? it.anchorRespIdx : (cached && typeof cached.anchorRespIdx === "number" ? cached.anchorRespIdx : -1),
+        anchorStepIndex: typeof it.anchorStepIndex === "number" && it.anchorStepIndex >= 0 ? it.anchorStepIndex : (cached && typeof cached.anchorStepIndex === "number" ? cached.anchorStepIndex : -1),
         anchorUserCount: typeof it.anchorUserCount === "number" && it.anchorUserCount >= 0 ? it.anchorUserCount : (cached && typeof cached.anchorUserCount === "number" ? cached.anchorUserCount : 0),
         anchorUserText: (typeof it.anchorUserText === "string" && it.anchorUserText.trim()) ? it.anchorUserText : ((cached && cached.anchorUserText) || ""),
       });
@@ -4286,6 +4287,7 @@ function createStudioPanel(options) {
       urgent: Boolean(state.inlineUrgent || (state.settings.liveEditInline && state.settings.liveEditInline.urgentIntercept)),
       anchorUserText: msgSnap.lastText || "",
       anchorUserCount: msgSnap.count || 0,
+      anchorStepIndex: typeof msgSnap.lastStepIndex === "number" ? msgSnap.lastStepIndex : -1,
       anchorRespIdx: Math.max(0, respCount - 1),
       images: imgs.map((im) => ({ name: im.name, sourcePath: im.sourcePath || "", dataUrl: im.dataUrl || "" })),
       fallbackAny: !UUID_RE.test(String(draftChatKey || "")),
@@ -4494,9 +4496,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.0.1" },
+          installed: realU.installed || { version: pluginMeta.version || "6.0.2" },
           remote: {
-            version: pluginMeta.version || "6.0.1",
+            version: pluginMeta.version || "6.0.2",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -7477,20 +7479,25 @@ function createStudioPanel(options) {
     ];
 
     const rawVoiceMode = opt.voiceInputMode === "voice_message" ? "dictation_stt" : (opt.voiceInputMode || "dictation_stt");
-    const voiceMode = rawVoiceMode === "native" || rawVoiceMode === "audio_clip" ? rawVoiceMode : "dictation_stt";
+    const voiceMode = rawVoiceMode === "native" || rawVoiceMode === "voice_memo" || rawVoiceMode === "audio_clip" ? rawVoiceMode : "dictation_stt";
     const isSttVoiceMode = voiceMode === "dictation_stt";
+    const isMemoVoiceMode = voiceMode === "voice_memo";
     const isClipVoiceMode = voiceMode === "audio_clip";
     const voiceModeDesc = isRu
       ? (isSttVoiceMode
-          ? "По умолчанию: улучшенный голосовой ввод Antigravity текстом — быстрый старт без задержки Windows, 40 мс DSP, приоритет языка и зелёный таймер записи."
-          : isClipVoiceMode
-            ? "Локальная запись в аудиофайл без облачного STT (прикрепляется клипом в чат и Дополнения)."
-            : "Чистый штатный ввод Antigravity — все голосовые патчи Rudex (DSP, WASAPI, языки, таймер и перехват аудио) полностью отключены. Обновления Google работают напрямую.")
+          ? "По умолчанию: живой ввод речью в текст (без случайных скачков в волну) — быстрый старт микрофона, 40 мс DSP, приоритет языка и зелёный таймер записи."
+          : isMemoVoiceMode
+            ? "Нативные голосовые сообщения Antigravity с дорожкой волны (▶ 0:00 / 0:04 ×) без перескоков обратно в текст; полная поддержка тем, черновиков, истории и дополнений на лету."
+            : isClipVoiceMode
+              ? "Локальная запись в аудиофайл без облачного STT (прикрепляется клипом в чат и Дополнения)."
+              : "Чистый штатный ввод Antigravity — все голосовые патчи Rudex (DSP, WASAPI, языки, таймер и фиксация флага) полностью отключены.")
       : (isSttVoiceMode
-          ? "Default: enhanced Antigravity speech-to-text dictation — fast mic startup without Windows latency, 40 ms DSP, language priority, and green recording timer."
-          : isClipVoiceMode
-            ? "Local audio file recording with zero cloud STT dependency (attaches clip in chat & Live Edits)."
-            : "Pure stock Antigravity voice input — all Rudex voice patches (DSP, WASAPI, language override, timer, audio hooks) are completely bypassed. Google updates work directly.");
+          ? "Default: deterministic speech-to-text dictation (never randomly jumps to waveform) — fast mic startup, 40 ms DSP, language priority, and green recording timer."
+          : isMemoVoiceMode
+            ? "Native Antigravity waveform voice memos (▶ 0:00 / 0:04 ×) locked without jumping back to text; full theme, drafts, history, and Live Edits support."
+            : isClipVoiceMode
+              ? "Local audio file recording with zero cloud STT dependency (attaches clip in chat & Live Edits)."
+              : "Pure stock Antigravity voice input — all Rudex voice patches (DSP, WASAPI, language override, timer, Mendel lock) are completely bypassed.");
     const voiceEnhDisabledStyle = !isSttVoiceMode ? "opacity:0.45;pointer-events:none" : "";
     const voiceSubDisabledStyle = (!opt.voiceEnabled || !isSttVoiceMode) ? "opacity:0.45;pointer-events:none" : "";
     const voiceBadgeInactiveStyle = (!opt.voiceEnabled || !isSttVoiceMode) ? "opacity:0.48;pointer-events:none" : "";
@@ -7508,8 +7515,9 @@ function createStudioPanel(options) {
             </div>
             <div class="subtab-bar is-segmented">
               <button type="button" class="subtab-btn${isSttVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt">${escHtml(isRu ? "Диктовка текстом (рек.)" : "Text Dictation (rec.)")}</button>
+              <button type="button" class="subtab-btn${isMemoVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="voice_memo">${escHtml(isRu ? "Голосовая волна ▶" : "Voice Memo ▶")}</button>
               <button type="button" class="subtab-btn${voiceMode === "native" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="native">${escHtml(isRu ? "Стандарт Antigravity" : "Antigravity Standard")}</button>
-              <button type="button" class="subtab-btn${isClipVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>
+              ${isClipVoiceMode ? `<button type="button" class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>` : ""}
             </div>
           </div>
           <div style="${voiceEnhDisabledStyle}"${!isSttVoiceMode ? ' aria-disabled="true"' : ""}>
@@ -7966,18 +7974,19 @@ function createStudioPanel(options) {
           </div>
           ${(() => {
             const rawCompVoice = opt.voiceInputMode === "voice_message" ? "dictation_stt" : (opt.voiceInputMode || "dictation_stt");
-            const compVoiceMode = rawCompVoice === "native" || rawCompVoice === "audio_clip" ? rawCompVoice : "dictation_stt";
+            const compVoiceMode = rawCompVoice === "native" || rawCompVoice === "voice_memo" || rawCompVoice === "audio_clip" ? rawCompVoice : "dictation_stt";
             const compSttActive = compVoiceMode === "dictation_stt" && opt.voiceEnabled !== false;
             return `
           <div class="row-item opt-row-stack">
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Режим микрофона в поле ввода" : "Composer Microphone Mode")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Улучшенная диктовка текстом (по умолч.), чистый стандарт Antigravity (0 патчей Rudex) или локальная запись в аудиофайл." : "Enhanced text dictation (default), pure stock Antigravity voice (zero Rudex hooks), or local audio clip attachment.")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Диктовка в текст (по умолч.), нативная голосовая волна Antigravity (▶ 0:00) или чистый стандарт Antigravity без патчей Rudex." : "Text dictation (default), native Antigravity waveform voice memo (▶ 0:00), or pure stock Antigravity standard.")}</span>
             </div>
             <div class="subtab-bar is-segmented">
               <button type="button" class="subtab-btn${compVoiceMode === "dictation_stt" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt">${escHtml(isRu ? "Диктовка текстом (рек.)" : "Text Dictation (rec.)")}</button>
+              <button type="button" class="subtab-btn${compVoiceMode === "voice_memo" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="voice_memo">${escHtml(isRu ? "Голосовая волна ▶" : "Voice Memo ▶")}</button>
               <button type="button" class="subtab-btn${compVoiceMode === "native" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="native">${escHtml(isRu ? "Стандарт Antigravity" : "Antigravity Standard")}</button>
-              <button type="button" class="subtab-btn${compVoiceMode === "audio_clip" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>
+              ${compVoiceMode === "audio_clip" ? `<button type="button" class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>` : ""}
             </div>
           </div>
           <div class="row-item" style="${compSttActive ? "" : "opacity:0.48;pointer-events:none"}"${compSttActive ? "" : ' aria-disabled="true"'}>
@@ -8501,7 +8510,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.0.1";
+    const ver = inst.version || pluginMeta.version || "6.0.2";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4068;
     const dynCount = pluginMeta.dynamicRulesCount || 485;
@@ -8901,7 +8910,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.0.1")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.0.2")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -11496,6 +11505,7 @@ function createStudioPanel(options) {
 
   function syncHostVoiceInputModeFlag(mode) {
     const isStt = mode === "dictation_stt";
+    const isMemo = mode === "voice_memo";
     const key = "jetski.developer.customFlagOverrides";
     const ownKey = "rudex.voiceSttFlagOwned";
     let obj = {};
@@ -11520,8 +11530,8 @@ function createStudioPanel(options) {
       }
     } catch (_e) {}
 
-    if (isStt) {
-      obj["enable-audio-transcription"] = true;
+    if (isStt || isMemo) {
+      obj["enable-audio-transcription"] = isStt;
       const serialized = JSON.stringify(obj);
       try {
         if (win && win.localStorage && typeof win.localStorage.setItem === "function") {
@@ -12683,10 +12693,15 @@ button[data-rudex-local-rec-mic="1"] svg {
     const hasExactCtx = Number(tel.exactContextTokens) > 0;
     const usedCtxTok = hasExactCtx ? Number(tel.exactContextTokens) : Number(tel.chatTokens) || 0;
     const hasActivePersona = Boolean(state.chatPersona && state.chatPersona.enabled && state.chatPersona.text && state.chatPersona.text.trim());
+    const curOpt = state.settings.optimization || {};
+    const effDockVoiceMode = curOpt.voiceEnabled !== false
+      ? (curOpt.voiceInputMode === "native" || curOpt.voiceInputMode === "voice_memo" || curOpt.voiceInputMode === "audio_clip" ? curOpt.voiceInputMode : "dictation_stt")
+      : "native";
     const nextHtml = rv5BuildChatDockHtml({
       agentProfile: state.chatAgentProfile,
       defaultProfile: state.settings.agentProfileDefault,
       personaEnabled: hasActivePersona,
+      voiceInputMode: effDockVoiceMode,
       customPresets: state.settings.customAgentPresets || [],
       liveEdits: state.liveEdits || [],
       dismissedIds: state.dismissedLiveEditIds,
@@ -13142,18 +13157,27 @@ button[data-rudex-local-rec-mic="1"] svg {
   function countHostUserMessages() {
     let cnt = 0;
     let lastText = "";
+    let lastStepIndex = -1;
     try {
-      const uNodes = doc && typeof doc.querySelectorAll === "function"
-        ? doc.querySelectorAll('[data-testid="user-message-content"]')
+      const rawNodes = doc && typeof doc.querySelectorAll === "function"
+        ? doc.querySelectorAll('[data-testid="user-message"], [data-testid="user-message-bubble"], [data-testid="user-message-content"]')
         : [];
-      for (let i = 0; uNodes && i < uNodes.length; i += 1) {
-        const u = uNodes[i];
+      for (let i = 0; rawNodes && i < rawNodes.length; i += 1) {
+        const u = rawNodes[i];
         if (!u || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(u))) continue;
+        const tid = typeof u.getAttribute === "function" ? String(u.getAttribute("data-testid") || "") : "";
+        if (tid === "user-message-bubble" && typeof u.closest === "function" && u.closest('[data-testid="user-message"]')) continue;
+        if (tid === "user-message-content" && typeof u.closest === "function" && u.closest('[data-testid="user-message"], [data-testid="user-message-bubble"]')) continue;
         cnt += 1;
-        lastText = String(u.textContent || "");
+        const cEl = tid === "user-message-content"
+          ? u
+          : (typeof u.querySelector === "function" ? u.querySelector('[data-testid="user-message-content"]') : null);
+        lastText = cEl ? String(cEl.textContent || "") : String(u.textContent || "").replace(/^(?:you said|вы сказали)\s*/i, "");
+        const sv = typeof u.getAttribute === "function" ? u.getAttribute("data-step-index") : null;
+        if (sv !== null && sv !== "" && Number.isFinite(Number(sv))) lastStepIndex = Number(sv);
       }
     } catch (_e) {}
-    return { count: cnt, lastText };
+    return { count: cnt, lastText, lastStepIndex };
   }
 
   function buildMainWorldComposerClearScript() {
@@ -13448,7 +13472,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (!b || clickedSet.has(b)) continue;
       clickedSet.add(b);
       const tid = String((b.getAttribute && b.getAttribute("data-testid")) || "").toLowerCase();
-      if (tid === "input-attachment-remove") stockReactBtns.push(b);
+      const lbl = String((b.getAttribute && (b.getAttribute("aria-label") || b.getAttribute("title"))) || "").toLowerCase();
+      const isNativeAudioRm = /^(?:remove audio|удалить аудио)$/i.test(lbl.trim());
+      if (tid === "input-attachment-remove" || isNativeAudioRm) stockReactBtns.push(b);
       else customBtns.push(b);
     }
     // Click non-React-index custom remove buttons immediately
@@ -13763,37 +13789,59 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.hasComposerText = false;
       const urgent = Boolean(state.inlineUrgent || (state.settings.liveEditInline && state.settings.liveEditInline.urgentIntercept));
       let anchorRespIdx = -1;
+      let anchorStepIndex = -1;
       let anchorUserCount = 0;
       let anchorUserText = "";
       try {
-        const paneRoot = (editable && typeof editable.closest === "function" && editable.closest('[data-chat-drop-id], [data-conversation-id], [data-pane-id], main')) || doc;
+        // Climb past the composer box first (Antigravity puts [data-chat-drop-id] on the composer itself!)
+        const outerComp = editable && typeof editable.closest === "function"
+          ? editable.closest('#antigravity\\.agentSidePanelInputBox, [data-testid="agent-input-box"], .surface-composer')
+          : null;
+        const searchStart = (outerComp && outerComp.parentElement) || editable;
+        let paneRoot = (searchStart && typeof searchStart.closest === "function" && searchStart.closest('[data-conversation-id], [data-pane-id], main')) || doc;
+        if (paneRoot !== doc && typeof paneRoot.querySelectorAll === "function" && paneRoot.querySelectorAll('[data-testid="agent-response"]').length === 0) {
+          paneRoot = doc;
+        }
         const rNodes = paneRoot.querySelectorAll('[data-testid="agent-response"]');
         let rCnt = 0;
         for (let i = 0; rNodes && i < rNodes.length; i += 1) {
           if (rNodes[i] && !(hostEl && typeof hostEl.contains === "function" && hostEl.contains(rNodes[i]))) rCnt += 1;
         }
         anchorRespIdx = rCnt > 0 ? rCnt - 1 : -1;
-        const uNodes = paneRoot.querySelectorAll('[data-testid="user-message-content"]');
+        const uNodes = paneRoot.querySelectorAll('[data-testid="user-message"], [data-testid="user-message-bubble"], [data-testid="user-message-content"]');
         let uCnt = 0;
         let lastUserNode = null;
         for (let i = 0; uNodes && i < uNodes.length; i += 1) {
-          if (uNodes[i] && !(hostEl && typeof hostEl.contains === "function" && hostEl.contains(uNodes[i]))) {
-            uCnt += 1;
-            lastUserNode = uNodes[i];
-          }
+          const u = uNodes[i];
+          if (!u || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(u))) continue;
+          const tid = typeof u.getAttribute === "function" ? String(u.getAttribute("data-testid") || "") : "";
+          if (tid === "user-message-bubble" && typeof u.closest === "function" && u.closest('[data-testid="user-message"]')) continue;
+          if (tid === "user-message-content" && typeof u.closest === "function" && u.closest('[data-testid="user-message"], [data-testid="user-message-bubble"]')) continue;
+          uCnt += 1;
+          lastUserNode = u;
         }
         anchorUserCount = uCnt;
         if (lastUserNode) {
-          anchorUserText = String(lastUserNode.textContent || "").replace(/\s+/g, " ").trim().slice(0, 140);
+          const cNode = (typeof lastUserNode.getAttribute === "function" && lastUserNode.getAttribute("data-testid") === "user-message-content")
+            ? lastUserNode
+            : (typeof lastUserNode.querySelector === "function" ? lastUserNode.querySelector('[data-testid="user-message-content"]') : null);
+          if (cNode) {
+            anchorUserText = String(cNode.textContent || "").replace(/\s+/g, " ").trim().slice(0, 140);
+          }
+          const sv = typeof lastUserNode.getAttribute === "function" ? lastUserNode.getAttribute("data-step-index") : null;
+          if (sv !== null && sv !== "" && Number.isFinite(Number(sv))) {
+            anchorStepIndex = Number(sv);
+          }
         }
       } catch (_e) {}
       const previewImgs = images.map((im) => ({ name: im.name, previewDataUrl: im.dataUrl }));
-      const previewFiles = files.map((fl) => ({ name: fl.name, mime: fl.mime }));
+      const previewFiles = files.map((fl) => ({ name: fl.name, mime: fl.mime, previewDataUrl: fl.dataUrl && String(fl.dataUrl).startsWith("data:audio/") ? fl.dataUrl : "" }));
       const tempId = "pending-" + sendNowMs + "-" + Math.random().toString(36).slice(2, 6);
       const localMeta = {
         images: previewImgs,
         files: previewFiles,
         anchorRespIdx,
+        anchorStepIndex,
         anchorUserCount,
         anchorUserText,
         chatKey: submitKey,
@@ -13810,6 +13858,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         files: previewFiles,
         status: "pending",
         anchorRespIdx,
+        anchorStepIndex,
         anchorUserCount,
         anchorUserText,
         createdAt: sendNowMs,
@@ -13825,6 +13874,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         files,
         urgent,
         anchorRespIdx,
+        anchorStepIndex,
         anchorUserCount,
         anchorUserText,
         fallbackAny: !UUID_RE.test(String(submitKey || "")),
@@ -14438,23 +14488,36 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
     }
     const audioClips = findComposerAudioClips(scope);
+    const usedSnapAudioFiles = new Set();
     for (let i = 0; i < audioClips.length && items.length < 8; i += 1) {
       const clip = audioClips[i];
-      const isData = clip.src.startsWith("data:audio/");
+      let clipDataUrl = clip.src.startsWith("data:audio/") ? clip.src : "";
       let audioMime = "audio/webm";
-      if (isData) {
-        const mm = /^data:(audio\/[^;,]+)/i.exec(clip.src);
+      if (clipDataUrl) {
+        const mm = /^data:(audio\/[^;,]+)/i.exec(clipDataUrl);
         if (mm) audioMime = mm[1].toLowerCase();
+      } else {
+        // Native Antigravity waveform pill uses a Main-World blob: URL — match our passive MediaRecorder cache immediately so Drafts & History never lose audio on submit!
+        for (let ci = 0; ci < composerOrigFiles.length; ci += 1) {
+          const cand = composerOrigFiles[ci];
+          if (!cand || usedSnapAudioFiles.has(cand)) continue;
+          if (String(cand.mime || "").toLowerCase().startsWith("audio/") && typeof cand.dataUrl === "string" && cand.dataUrl.startsWith("data:audio/")) {
+            clipDataUrl = cand.dataUrl;
+            audioMime = String(cand.mime || "audio/webm").toLowerCase();
+            usedSnapAudioFiles.add(cand);
+            break;
+          }
+        }
       }
-      const sig = isData ? draftSigForDataUrl(clip.src) : "";
+      const sig = clipDataUrl ? draftSigForDataUrl(clipDataUrl) : "";
       if (sig) seenImageSigs.add(sig);
       const cachedFileName = sig ? (draftDataUrlToFileName.get(sig) || "") : "";
       items.push({
         name: `voice-${i + 1}${audioMimeToExt(audioMime)}`,
         mime: audioMime,
         isImage: false,
-        dataUrl: isData ? clip.src : "",
-        rawSrc: isData ? "" : clip.src,
+        dataUrl: clipDataUrl,
+        rawSrc: clipDataUrl ? "" : clip.src,
         sig,
         fileName: cachedFileName,
       });
@@ -17546,6 +17609,31 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "quick-disable-persona") {
       state.chatPersona.enabled = false;
       persistPersona(false);
+      renderChatDockMount();
+      if (state.isOpen) renderStructure();
+      return;
+    }
+    if (action === "quick-cycle-voice-mode") {
+      const curOpt = Object.assign({}, state.settings.optimization || {});
+      const curMode = curOpt.voiceEnabled === false
+        ? "native"
+        : (curOpt.voiceInputMode === "native" || curOpt.voiceInputMode === "voice_memo" ? curOpt.voiceInputMode : "dictation_stt");
+      const nextMode = curMode === "dictation_stt"
+        ? "voice_memo"
+        : (curMode === "voice_memo" ? "native" : "dictation_stt");
+      const nextOpt = Object.assign({}, curOpt, { voiceEnabled: true, voiceInputMode: nextMode });
+      state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(nextOpt) : nextOpt;
+      const optCtrl = ensureRudexOptimizer();
+      if (optCtrl) optCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale);
+      syncHostVoiceInputModeFlag(nextMode);
+      if (nextMode !== "audio_clip" && (voiceMemoRecState.active || voiceMemoRecState.starting)) {
+        stopLocalVoiceMemoRecording({ cancel: true });
+      }
+      if (nextMode !== "dictation_stt" && optCtrl && typeof optCtrl.setDictating === "function") {
+        state._domDictatingSync = false;
+        optCtrl.setDictating(false);
+      }
+      saveSettingsPatch({ optimization: { voiceEnabled: true, voiceInputMode: nextMode } });
       renderChatDockMount();
       if (state.isOpen) renderStructure();
       return;

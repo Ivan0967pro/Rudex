@@ -1145,7 +1145,7 @@ const DEFAULT_OPTIMIZATION = {
   smartSelfCheck: false,
   protectPersonalChrome: false,
 };
-const VALID_OPT_VOICE_MODES = new Set(["native", "dictation_stt", "audio_clip"]);
+const VALID_OPT_VOICE_MODES = new Set(["native", "dictation_stt", "voice_memo", "audio_clip"]);
 const VALID_OPT_VOICE_PRESETS = new Set(["auto", "ru-en", "ru", "en-ru", "en", "uk-ru-en", "custom"]);
 const VALID_OPT_ANIM_MODES = new Set(["smooth", "snappy", "reduced", "native"]);
 const VALID_OPT_CHUNK_MS = new Set([40, 64, 80, 100]);
@@ -7002,7 +7002,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.0.1",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.0.2",
         outPath,
       });
       return res;
@@ -7494,6 +7494,7 @@ function registerI18nIpc() {
         urgent: Boolean(p.urgent),
         fallbackAny: Boolean((p.fallbackAny && !UUID_EXACT_RE.test(key)) || key === "__new__" || key.startsWith("chat-")),
         anchorRespIdx: typeof p.anchorRespIdx === "number" && Number.isFinite(p.anchorRespIdx) && p.anchorRespIdx >= 0 ? Math.floor(p.anchorRespIdx) : -1,
+        anchorStepIndex: typeof p.anchorStepIndex === "number" && Number.isFinite(p.anchorStepIndex) && p.anchorStepIndex >= 0 ? Math.floor(p.anchorStepIndex) : -1,
         anchorUserCount: typeof p.anchorUserCount === "number" && Number.isFinite(p.anchorUserCount) && p.anchorUserCount >= 0 ? Math.floor(p.anchorUserCount) : -1,
         anchorUserText: typeof p.anchorUserText === "string" ? p.anchorUserText.replace(/\s+/g, " ").trim().slice(0, 140) : "",
         createdAt: now,
