@@ -1,25 +1,19 @@
 ---
 name: rudex-pc
 description: >-
-  Controls and inspects desktop applications across Windows, macOS, and Linux via
-  the rudex_pc MCP server: smart-finds and launches apps/games/launchers (Start Menu,
-  macOS /Applications, Linux .desktop, Steam, Prism/Modrinth, .exe tools) in the
-  background without stealing mouse focus, observes/screenshots/OCRs windows, drives
-  UI actions, routes personal Chrome/YouTube tasks in the background via
-  chrome-devtools, and renders off-screen artwork in Paint/PNG. Activate BOTH when
-  the user asks to open/control desktop apps, games, personal Chrome/YouTube,
-  windows, processes, audio/clipboard, or Paint, AND proactively whenever building,
-  debugging, patching, or verifying a local desktop GUI app (Python/Tkinter/PyQt,
-  Electron, C#/WinForms/WPF, Qt, Tauri, native .exe tools) so you verify the live
-  GUI window yourself instead of asking the user to test manually. Do NOT use for
-  pure CLI/backend code edits (use edit_file/run_command) or anonymous web/localhost
-  browser pages (use browser subagent).
+  Background-first desktop control and live GUI verification across Windows, macOS,
+  and Linux via rudex_pc MCP (launches apps/games, screenshots/UIA/OCR windows with
+  zero mouse hijack, drives UI actions, and draws in Paint). Use when controlling
+  desktop apps/windows/Paint, personal Chrome/YouTube on explicit user request, or
+  verifying a local desktop GUI app (.exe/Python/Electron/Qt/WPF). Never use for
+  CLI-only code or localhost/file:// web previews (use browser subagent).
 ---
 
 # Rudex PC — Background-First Desktop Automation & Live GUI Verification (Windows · macOS · Linux)
 
 > [!IMPORTANT]
 > - **When to use `rudex_pc`:** (1) User asks to launch/control desktop apps, games, personal Chrome/YouTube, windows, processes, clipboard/audio, or MS Paint; **(2) You built, patched, or are debugging a local desktop GUI app (`.exe`, Python/Tkinter, Electron, Qt, WinForms/WPF, Tauri) and need to launch, screenshot, inspect UIA/OCR, or E2E-test its live window yourself** instead of guessing from CLI output or asking the user to click manually.
+> - **Chrome / Browser routing:** Use `chrome-devtools` MCP **ONLY** when the user explicitly asks to act inside their personal Chrome profile (e.g. YouTube, personal logged-in tabs). For **all local web/HTML/3D previews (`localhost`, `127.0.0.1`, `file://`)**, ALWAYS use the built-in isolated `browser` subagent (`invoke_subagent` with `TypeName: "browser"`) so you never touch or expose the user's personal Chrome tabs.
 > - **Zero mouse/focus hijack by default:** Keep `background: true` (default) so the user's cursor and active window are never disturbed. Pass `background: false` (always with `hwnd` or `window`) ONLY when unfocused Electron/Canvas/3D-game input requires foreground focus or the user explicitly asks to show/watch a window.
 > - **Lazy MCP schema rule:** Before your first `call_mcp_tool` with `ServerName: "rudex_pc"`, call `read_file` once on `<appDataDir>/mcp/rudex_pc/<ToolName>.json` (e.g. `desktop_windows.json`, `desktop_observe.json`, `desktop_run.json`, `desktop_paint.json`) to load its exact schema.
 

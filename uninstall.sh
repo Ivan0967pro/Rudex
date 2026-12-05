@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.0.0 -- Uninstaller for macOS & Linux (Restores Stock English UI)
+# Rudex v6.0.1 -- Uninstaller for macOS & Linux (Restores Stock English UI)
 # =============================================================================
 set -e
 
 echo "========================================================"
-echo "  Rudex v6.0.0 -- Uninstaller (Restore English UI)"
+echo "  Rudex v6.0.1 -- Uninstaller (Restore English UI)"
 echo "========================================================"
 echo ""
 
@@ -75,24 +75,31 @@ find_antigravity_bin() {
       fi
     done
   else
+    for cand in \
+      "/opt/google/antigravity/antigravity" \
+      "/opt/antigravity/antigravity" \
+      "/opt/Antigravity/Antigravity" \
+      "/usr/share/antigravity/antigravity" \
+      "/usr/lib/antigravity/antigravity" \
+      "/usr/lib64/antigravity/antigravity" \
+      "$HOME/.local/share/antigravity/antigravity" \
+      "$HOME/.local/share/Antigravity/Antigravity" \
+      "/usr/local/bin/antigravity" \
+      "/usr/bin/antigravity" \
+      "/usr/bin/Antigravity"; do
+      if [ -x "$cand" ]; then
+        if command -v readlink >/dev/null 2>&1; then
+          readlink -f "$cand" 2>/dev/null || printf '%s\n' "$cand"
+        else
+          printf '%s\n' "$cand"
+        fi
+        return 0
+      fi
+    done
     if command -v antigravity >/dev/null 2>&1; then
       command -v antigravity
       return 0
     fi
-    for cand in \
-      "/usr/bin/antigravity" \
-      "/usr/bin/Antigravity" \
-      "/usr/local/bin/antigravity" \
-      "/opt/antigravity/antigravity" \
-      "/opt/Antigravity/Antigravity" \
-      "/opt/google/antigravity/antigravity" \
-      "$HOME/.local/share/antigravity/antigravity" \
-      "$HOME/.local/share/Antigravity/Antigravity"; do
-      if [ -x "$cand" ]; then
-        printf '%s\n' "$cand"
-        return 0
-      fi
-    done
   fi
   return 1
 }

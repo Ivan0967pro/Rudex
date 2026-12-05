@@ -1142,6 +1142,8 @@ const DEFAULT_OPTIMIZATION = {
   storageRamCache: false,
   chromiumCacheCapMb: 0,
   geminiFileCacheProtocol: false,
+  smartSelfCheck: false,
+  protectPersonalChrome: false,
 };
 const VALID_OPT_VOICE_MODES = new Set(["native", "dictation_stt", "audio_clip"]);
 const VALID_OPT_VOICE_PRESETS = new Set(["auto", "ru-en", "ru", "en-ru", "en", "uk-ru-en", "custom"]);
@@ -1200,6 +1202,8 @@ function sanitizeOptimization(raw) {
     storageRamCache: false,
     chromiumCacheCapMb: 0,
     geminiFileCacheProtocol: false,
+    smartSelfCheck: src.smartSelfCheck === true,
+    protectPersonalChrome: src.protectPersonalChrome === true,
   };
 }
 
@@ -1669,14 +1673,18 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     const userDataDir = app.getPath("userData");
     const agentFlag = path.join(userDataDir, "agy_studio_agent_profile.flag");
     const policyFlag = path.join(userDataDir, "agy_studio_tool_policy.flag");
+    const smartCheckFlag = path.join(userDataDir, "agy_studio_smart_check.flag");
     const s = settingsArg || loadStudioSettings();
     const store = storeArg || loadStudioChatsStore();
     const chats = chatsArg || (store && store.chats) || {};
     const defProf = s && s.agentProfileDefault ? s.agentProfileDefault : null;
+    const wantSmartCheck = Boolean(s && s.optimization && s.optimization.smartSelfCheck === true);
+    const wantChromeProtect = Boolean(s && s.optimization && s.optimization.protectPersonalChrome === true);
     let needAgent = Boolean(defProf && defProf.enabled && defProf.applyToNewChats);
     let needPolicy = Boolean(
       (defProf && defProf.applyToNewChats && profileHasToolPolicy(defProf)) ||
-      (s && s.pcControl && s.pcControl.enabled === false)
+      (s && s.pcControl && s.pcControl.enabled === false) ||
+      wantChromeProtect
     );
     let needShellGate = Boolean(
       defProf && defProf.applyToNewChats && profileNeedsShellGate(defProf)
@@ -1729,6 +1737,8 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     else if (fs.existsSync(agentFlag)) try { fs.unlinkSync(agentFlag); } catch {}
     if (needPolicy) writeFileAtomic(policyFlag, "1\n");
     else if (fs.existsSync(policyFlag)) try { fs.unlinkSync(policyFlag); } catch {}
+    if (wantSmartCheck) writeFileAtomic(smartCheckFlag, "1\n");
+    else if (fs.existsSync(smartCheckFlag)) try { fs.unlinkSync(smartCheckFlag); } catch {}
     syncDynamicPreToolUseHook(needPolicy || shouldEnablePreToolUseHook(s, userDataDir), null, {
       webSearchFreshness: Boolean(s && s.optimization && s.optimization.webSearchFreshness === true),
       includeRunCommand: needShellGate || hasUrgentLiveEditGate(s, userDataDir),
@@ -6722,8 +6732,17 @@ function registerI18nIpc() {
     const text = typeof p.personaText === "string" ? p.personaText : "";
     const strictMode = p.strict !== false;
     const presetId = typeof p.personaActivePreset === "string" && p.personaActivePreset ? p.personaActivePreset : "custom";
+    const curGlobal = loadStudioSettings();
+    const settingsPatch = {};
     if (Array.isArray(p.customPresets)) {
-      saveStudioSettings({ customPresets: p.customPresets });
+      settingsPatch.customPresets = p.customPresets;
+    }
+    if (curGlobal.personaEnabled || (curGlobal.personaText && curGlobal.personaText.trim())) {
+      settingsPatch.personaEnabled = false;
+      settingsPatch.personaText = "";
+    }
+    if (Object.keys(settingsPatch).length > 0) {
+      saveStudioSettings(settingsPatch);
     }
     const syncRes = syncPersonaRuleFile(enabled, text, strictMode);
     if (!syncRes.ok) {
@@ -6983,7 +7002,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.0.0",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.0.1",
         outPath,
       });
       return res;
@@ -8369,3 +8388,17 @@ exports.hasRudexPluginFiles = hasRudexPluginFiles;
 exports.restoreStockAppAsarInBackground = restoreStockAppAsarInBackground;
 exports.handlePluginRemovedLive = handlePluginRemovedLive;
 exports.startPluginRemovalWatcher = startPluginRemovalWatcher;
+
+// Self-boot safety net for older/future Antigravity builds where main.js registerIpcHandlers anchor shifted:
+// registerI18nIpc() is idempotent (`if (ipcRegistered) return`), so attaching to app.whenReady() guarantees
+// Rudex IPC handlers always come online cleanly without ever double-registering.
+try {
+  if (app && typeof app.whenReady === "function" && ipcMain && typeof ipcMain.handle === "function") {
+    const readyPromise = app.whenReady();
+    if (readyPromise && typeof readyPromise.then === "function") {
+      readyPromise.then(() => {
+        try { registerI18nIpc(); } catch {}
+      }).catch(() => {});
+    }
+  }
+} catch {}

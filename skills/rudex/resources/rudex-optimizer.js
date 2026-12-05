@@ -40,6 +40,8 @@ const DEFAULT_OPTIMIZATION_SETTINGS = {
   storageRamCache: false,
   chromiumCacheCapMb: 0,
   geminiFileCacheProtocol: false,
+  smartSelfCheck: false,
+  protectPersonalChrome: false,
 };
 
 function rxOptClamp(val, min, max, fallback) {
@@ -134,6 +136,8 @@ function sanitizeOptimizationSettings(raw) {
     storageRamCache: false,
     chromiumCacheCapMb: 0,
     geminiFileCacheProtocol: false,
+    smartSelfCheck: src.smartSelfCheck === true,
+    protectPersonalChrome: src.protectPersonalChrome === true,
   };
 }
 
@@ -1320,6 +1324,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     voiceFastFinalize: false,
     voiceTextCleanup: false,
     locale: "ru",
+    composerDraftsEnabled: true,
     isWindows: /Windows/i.test((_nav && _nav.userAgent) || ""),
     workletSource: "",
   }, ${safeInit});
@@ -2738,7 +2743,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       const MAX_DRAFT_FILE_BYTES = 12 * 1024 * 1024;
       const emitComposerFile = (file) => {
         try {
-          if (isPatchDisabled() || !file || typeof FileReader === "undefined") return;
+          if (isPatchDisabled() || cfg.composerDraftsEnabled === false || !file || typeof FileReader === "undefined") return;
           const blobSrc = file._blob || file;
           const size = Number(file.size || (blobSrc && blobSrc.size)) || 0;
           if (size <= 0 || size > MAX_DRAFT_FILE_BYTES) return;
@@ -2822,7 +2827,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               if (stream && stream.__rudexVoiceMemoStream) return inst;
               // Skip stock Antigravity kDb's 24kbps background STT disaster-recovery recorder so text dictation never emits phantom .webm files
               const bps = options && typeof options === "object" ? Number(options.audioBitsPerSecond) : 0;
-              if (bps === 24000 || cloudStreamsById.size > 0) return inst;
+              if (cfg.composerDraftsEnabled === false || bps === 24000 || cloudStreamsById.size > 0) return inst;
               const chunks = [];
               let totalBytes = 0;
               if (typeof inst.addEventListener === "function") {
@@ -2982,10 +2987,13 @@ function findNativeDictationButton(doc, hostEl) {
   return null;
 }
 
-function buildVoiceMainWorldPayload(rawOpt, locale) {
+function buildVoiceMainWorldPayload(rawOpt, locale, extraOpts) {
   const settings = sanitizeOptimizationSettings(rawOpt);
   const chunkMs = settings.voiceChunkMs;
   const chunkSamples = Math.round((chunkMs / 1000) * 16000);
+  const composerDraftsEnabled = extraOpts && typeof extraOpts.composerDraftsEnabled === "boolean"
+    ? extraOpts.composerDraftsEnabled
+    : (rawOpt && typeof rawOpt.composerDraftsEnabled === "boolean" ? rawOpt.composerDraftsEnabled : true);
   return {
     voiceEnabled: settings.voiceEnabled,
     voiceInputMode: settings.voiceInputMode,
@@ -2999,6 +3007,7 @@ function buildVoiceMainWorldPayload(rawOpt, locale) {
     locale: locale === "en" ? "en" : "ru",
     voiceAutoGain: settings.voiceAutoGain,
     voiceTextCleanup: settings.voiceTextCleanup,
+    composerDraftsEnabled,
     isWindows: typeof navigator !== "undefined" ? /Windows/i.test(navigator.userAgent || "") : false,
     workletSource: buildUpgradedAudioWorkletSource(chunkSamples, settings.voiceDspFilter),
   };
@@ -3015,7 +3024,9 @@ function bootMainWorldVoiceEarly(options = {}) {
   const webFrame = options.webFrame || null;
   const boot = options.boot && typeof options.boot === "object" ? options.boot : {};
   const locale = options.locale === "en" ? "en" : "ru";
-  const payload = buildVoiceMainWorldPayload(boot.optimization, locale);
+  const payload = buildVoiceMainWorldPayload(boot.optimization, locale, {
+    composerDraftsEnabled: boot.composerDraftsEnabled !== false,
+  });
 
   if (win) {
     win.__RUDEX_MAIN_WORLD_VOICE_BOOTED__ = true;
@@ -3040,6 +3051,9 @@ function createRudexOptimizer(options = {}) {
   const webFrame = options.webFrame || null;
 
   let settings = sanitizeOptimizationSettings(options.initialSettings);
+  let composerDraftsEnabled = options.initialSettings && typeof options.initialSettings.composerDraftsEnabled === "boolean"
+    ? options.initialSettings.composerDraftsEnabled
+    : true;
   let locale = options.initialLocale === "en" ? "en" : "ru";
   let styleEl = null;
   let badgeEl = null;
@@ -3055,7 +3069,7 @@ function createRudexOptimizer(options = {}) {
   let destroyed = false;
 
   function buildMainWorldConfig() {
-    return buildVoiceMainWorldPayload(settings, locale);
+    return buildVoiceMainWorldPayload(settings, locale, { composerDraftsEnabled });
   }
 
   function syncMainWorldVoiceConfig() {
@@ -3519,6 +3533,9 @@ function createRudexOptimizer(options = {}) {
   function apply(nextSettings, nextLocale) {
     if (destroyed) return;
     if (nextSettings && typeof nextSettings === "object") {
+      if (typeof nextSettings.composerDraftsEnabled === "boolean") {
+        composerDraftsEnabled = nextSettings.composerDraftsEnabled;
+      }
       settings = sanitizeOptimizationSettings(nextSettings);
     }
     if (nextLocale === "en" || nextLocale === "ru") {

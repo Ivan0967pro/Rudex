@@ -511,7 +511,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   return {
     name: pkg.name || "rudex",
     displayName: pkg.displayName || "Rudex",
-    version: pkg.version || "6.0.0",
+    version: pkg.version || "6.0.1",
     dictEntries,
     dynamicRulesCount,
     commitSha: commitMeta.commitSha,
@@ -1035,7 +1035,22 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       return false;
     })();
     const wantPcDisabledGate = Boolean(parsedSt && parsedSt.pcControl && parsedSt.pcControl.enabled === false);
+    const wantChromeProtect = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.protectPersonalChrome === true);
+    const wantSmartCheck = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.smartSelfCheck === true);
     const wantFreshSearch = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.webSearchFreshness === true);
+    const smartCheckFlag = path.join(userDataDir, "agy_studio_smart_check.flag");
+    try {
+      if (wantSmartCheck) {
+        fs.mkdirSync(userDataDir, { recursive: true });
+        fs.writeFileSync(smartCheckFlag, "1\n", "utf8");
+      } else if (fs.existsSync(smartCheckFlag)) {
+        fs.unlinkSync(smartCheckFlag);
+      }
+      if (wantChromeProtect && !fs.existsSync(toolPolicyFlag)) {
+        fs.mkdirSync(userDataDir, { recursive: true });
+        fs.writeFileSync(toolPolicyFlag, "1\n", "utf8");
+      }
+    } catch (_sf) {}
     const apNeedsShell = (ap) => Boolean(
       ap && ap.enabled && (
         ap.readOnly === true ||
@@ -1071,7 +1086,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
         }
       } catch (_ce) {}
     }
-    if ((fs.existsSync(toolPolicyFlag) || wantUrgent || wantPcDisabledGate) && hooksObj && hooksObj["rudex-studio"]) {
+    if ((fs.existsSync(toolPolicyFlag) || wantUrgent || wantPcDisabledGate || wantChromeProtect) && hooksObj && hooksObj["rudex-studio"]) {
       hooksObj["rudex-studio"].PreToolUse = [
         {
           matcher: wantShellGate
@@ -1201,7 +1216,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
 
   // Write install commit metadata inside ~/.gemini/config/plugins/rudex/.rudex-install-meta.json
   try {
-    let pkgVer = "6.0.0";
+    let pkgVer = "6.0.1";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -1290,6 +1305,7 @@ function hashFileSha256(filePath) {
  */
 function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts = {}) {
   const dryRun = Boolean(opts && opts.dryRun);
+  const hasLiveAsar = Boolean(info.asarPath && fs.existsSync(info.asarPath));
   let cleanAsarPath = info.backups[0] ? info.backups[0].path : "";
   let asarLocked = false;
   let sourceAsarHash = "";
@@ -1297,11 +1313,11 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
   let sourceAsarMtimeSec = 0;
   let sourceAsarSig = "";
 
-  if (dryRun) {
-    if (!cleanAsarPath && fs.existsSync(info.asarPath)) {
-      cleanAsarPath = info.asarPath;
-    }
-  } else if (fs.existsSync(info.asarPath)) {
+  // Determine source ASAR to unpack WITHOUT moving/unlinking live app.asar yet:
+  // If patching or syntax verification fails (e.g. an older legacy Antigravity 1.x shell without dist/main.js),
+  // live app.asar stays 100% untouched on disk so Antigravity can never be left unbootable!
+  let unpackSourcePath = cleanAsarPath;
+  if (hasLiveAsar) {
     try {
       const st = fs.statSync(info.asarPath);
       sourceAsarSize = st.size || 0;
@@ -1309,7 +1325,58 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
       sourceAsarHash = hashFileSha256(info.asarPath);
       sourceAsarSig = `${info.appVersion || "unknown"}:${sourceAsarSize}:${sourceAsarMtimeSec}`;
     } catch (_e) {}
+    if (!unpackSourcePath || !fs.existsSync(unpackSourcePath)) {
+      unpackSourcePath = info.asarPath;
+    } else if (!dryRun && sourceAsarHash) {
+      try {
+        if (hashFileSha256(unpackSourcePath) !== sourceAsarHash) {
+          unpackSourcePath = info.asarPath;
+        }
+      } catch (_e) {
+        unpackSourcePath = info.asarPath;
+      }
+    }
+  }
 
+  if (!unpackSourcePath || !fs.existsSync(unpackSourcePath)) {
+    throw new Error("Neither app.asar nor app.asar.orig-* backup found in Antigravity resources.");
+  }
+
+  if (!sourceAsarHash && !dryRun) {
+    try {
+      const st = fs.statSync(unpackSourcePath);
+      sourceAsarSize = st.size || 0;
+      sourceAsarMtimeSec = Math.floor((st.mtimeMs || 0) / 1000);
+      sourceAsarHash = hashFileSha256(unpackSourcePath);
+    } catch (_e) {}
+  }
+
+  if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
+  fs.mkdirSync(stagingDir, { recursive: true });
+
+  const unpackedCount = unpackAsar(unpackSourcePath, stagingDir);
+  const stampVersion = info.appVersion || "custom";
+  const patchResult = patchElectronShell(stagingDir, preloadSnippet, { stampVersion });
+
+  const distDir = path.join(stagingDir, "dist");
+  copyI18nDataFiles(distDir, RESOURCES_SRC_DIR, SCRIPTS_SRC_DIR);
+  syncProductJsonChecksums(stagingDir);
+
+  const syntaxTargets = [
+    path.join(distDir, "main.js"),
+    path.join(distDir, "i18nMain.js"),
+    path.join(distDir, "preload.js"),
+    path.join(distDir, "i18nData", "dynamic-rules-ru.js"),
+    path.join(distDir, "i18nData", "zip-builder.js"),
+    path.join(distDir, "i18nData", "updater-core.js"),
+    path.join(distDir, "i18nData", "thinking-translator.js"),
+    path.join(distDir, "i18nData", "agy-workshop.js"),
+    path.join(distDir, "i18nData", "perf-cache-engine.js"),
+  ];
+  verifyJsFilesSyntax(syntaxTargets);
+
+  // Stage & syntax verification succeeded! Now safely back up and retire live app.asar.
+  if (!dryRun && hasLiveAsar) {
     const newBackupPath = path.join(info.resourcesDir, `app.asar.orig-${info.appVersion || "unknown"}`);
     if (!fs.existsSync(newBackupPath)) {
       try {
@@ -1352,44 +1419,9 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
       }
       cleanAsarPath = newBackupPath;
     }
+  } else if (!cleanAsarPath) {
+    cleanAsarPath = unpackSourcePath;
   }
-
-  if (!cleanAsarPath || !fs.existsSync(cleanAsarPath)) {
-    throw new Error("Neither app.asar nor app.asar.orig-* backup found in Antigravity resources.");
-  }
-
-  if (!sourceAsarHash && !dryRun) {
-    try {
-      const st = fs.statSync(cleanAsarPath);
-      sourceAsarSize = st.size || 0;
-      sourceAsarMtimeSec = Math.floor((st.mtimeMs || 0) / 1000);
-      sourceAsarHash = hashFileSha256(cleanAsarPath);
-    } catch (_e) {}
-  }
-
-  if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
-  fs.mkdirSync(stagingDir, { recursive: true });
-
-  const unpackedCount = unpackAsar(cleanAsarPath, stagingDir);
-  const stampVersion = info.appVersion || "custom";
-  const patchResult = patchElectronShell(stagingDir, preloadSnippet, { stampVersion });
-
-  const distDir = path.join(stagingDir, "dist");
-  copyI18nDataFiles(distDir, RESOURCES_SRC_DIR, SCRIPTS_SRC_DIR);
-  syncProductJsonChecksums(stagingDir);
-
-  const syntaxTargets = [
-    path.join(distDir, "main.js"),
-    path.join(distDir, "i18nMain.js"),
-    path.join(distDir, "preload.js"),
-    path.join(distDir, "i18nData", "dynamic-rules-ru.js"),
-    path.join(distDir, "i18nData", "zip-builder.js"),
-    path.join(distDir, "i18nData", "updater-core.js"),
-    path.join(distDir, "i18nData", "thinking-translator.js"),
-    path.join(distDir, "i18nData", "agy-workshop.js"),
-    path.join(distDir, "i18nData", "perf-cache-engine.js"),
-  ];
-  verifyJsFilesSyntax(syntaxTargets);
 
   return {
     unpackedCount,
@@ -1907,6 +1939,24 @@ function runInstall(options = {}) {
   const stagingDir = path.join(info.resourcesDir, `.rudex-staging-${process.pid}-${Date.now()}`);
 
   try {
+    let staged;
+    try {
+      staged = buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir);
+    } catch (stageErr) {
+      if (stageErr && stageErr.code === "RUDEX_LEGACY_SHELL") {
+        console.warn(`[Rudex] Legacy Antigravity shell layout detected (${info.appVersion || "old"}): keeping stock app.asar untouched and installing Rudex skills/hooks/MCP plugin safely.`);
+        if (options.syncPlugin !== false) {
+          syncPluginToGlobalConfig(PLUGIN_ROOT);
+        }
+        syncPerfFlagAndLightMaintenance();
+        if (info.exePath) {
+          console.log(`AGY_EXE=${info.exePath}`);
+        }
+        console.log("STATUS=PLUGIN_ONLY_LEGACY_SHELL");
+        return;
+      }
+      throw stageErr;
+    }
     const {
       unpackedCount,
       patchResult,
@@ -1916,7 +1966,7 @@ function runInstall(options = {}) {
       sourceAsarSize,
       sourceAsarMtimeSec,
       sourceAsarSig,
-    } = buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir);
+    } = staged;
     const metaPayload = {
       name: "rudex",
       displayName: pluginMeta.displayName,
@@ -2167,5 +2217,7 @@ module.exports = {
   writeOnExitActivateWsh,
   writeOnExitActivatePosix,
   pruneInstallTempFiles,
+  buildPatchedStaging,
+  runInstall,
   syncPerfFlagAndLightMaintenance,
 };

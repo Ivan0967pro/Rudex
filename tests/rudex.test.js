@@ -422,7 +422,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.0.0");
+  assert.equal(pkg.version, "6.0.1");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11409,7 +11409,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.0.0", "plugin.json must be bumped to 6.0.0");
+  assert.equal(pkg.version, "6.0.1", "plugin.json must be bumped to 6.0.1");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14557,7 +14557,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.0.0", "plugin.json must be bumped to 6.0.0");
+  assert.equal(pluginManifest.version, "6.0.1", "plugin.json must be bumped to 6.0.1");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15191,9 +15191,9 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.0.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.0.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.0.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.0.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.0.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.0.1"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -18527,4 +18527,369 @@ test("UI Polish & Clean Opt-Out: no duplicate S/M buttons, Widgets right-drawer,
     else globalThis.rv5InjectNativeSettingsEntries = prevGlobalNativeInject;
   }
   assert.equal(typeof v5Ui.rv5InjectNativeSettingsEntries, "function");
+});
+
+// =============================================================================
+// Rudex v6.0.1: Opt-In Smart Self-Check, Personal Chrome Guard, Old/Future
+// Antigravity Resilience, Native Opt-Out, Persona Chip & Verified Release Pipeline
+// =============================================================================
+test("Rudex v6.0.1: experimental smartSelfCheck & protectPersonalChrome are OFF by default (0 tokens) and work surgically when enabled", () => {
+  const optMod = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+
+  // 1) Defaults MUST be strictly false so stock Google prompts & Chrome tools stay 100% untouched
+  assert.equal(optMod.DEFAULT_OPTIMIZATION_SETTINGS.smartSelfCheck, false);
+  assert.equal(optMod.DEFAULT_OPTIMIZATION_SETTINGS.protectPersonalChrome, false);
+  const cleanOpt = optMod.sanitizeOptimizationSettings({});
+  assert.equal(cleanOpt.smartSelfCheck, false);
+  assert.equal(cleanOpt.protectPersonalChrome, false);
+  assert.equal(optMod.sanitizeOptimizationSettings({ smartSelfCheck: true }).smartSelfCheck, true);
+  assert.equal(optMod.sanitizeOptimizationSettings({ protectPersonalChrome: true }).protectPersonalChrome, true);
+
+  // Composer drafts opt-out propagates to Main-World payload
+  const draftsOffPayload = optMod.buildVoiceMainWorldPayload({}, "ru", { composerDraftsEnabled: false });
+  assert.equal(draftsOffPayload.composerDraftsEnabled, false);
+
+  const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v601-smartcheck-"));
+  try {
+    const runHook = (payload) => {
+      const r = spawnSync(process.execPath, [hookScript], {
+        input: JSON.stringify(payload),
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpUserData, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse((r.stdout || "{}").trim() || "{}");
+    };
+
+    const conv3d = "11111111-2222-4333-8444-555555555555";
+    const transcript3d = path.join(tmpUserData, "tr-3d.jsonl");
+    fs.writeFileSync(
+      transcript3d,
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nсделай анимированную сцену в html файле где нож режет объемный помидор на доске с 3д\n</USER_REQUEST>",
+      }) + "\n",
+      "utf8"
+    );
+
+    // 2) Default OFF (no flag file) -> 0 tokens injected even on 3D prompt!
+    const offOut = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: conv3d,
+      transcriptPath: transcript3d,
+      initialNumSteps: 1,
+    });
+    assert.deepEqual(offOut, {}, "When smartSelfCheck is OFF by default, hook must return {} (0 tokens)");
+
+    // 3) Enable smartSelfCheck flag -> plain Q&A still injects 0 tokens!
+    fs.writeFileSync(path.join(tmpUserData, "agy_studio_smart_check.flag"), "1\n", "utf8");
+    const qaOut = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: "22222222-2222-4333-8444-555555555555",
+      lastUserInput: "объясни разницу между Map и WeakMap в JavaScript",
+      initialNumSteps: 1,
+    });
+    assert.deepEqual(qaOut, {}, "Plain Q&A must inject 0 tokens even when smartSelfCheck is enabled");
+
+    // 4) 3D task injects multi-angle check ONCE, then deduplicates on next turn (Prompt Cache friendly!)
+    const on3dFirst = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: conv3d,
+      transcriptPath: transcript3d,
+      initialNumSteps: 1,
+    });
+    assert.ok(Array.isArray(on3dFirst.injectSteps) && on3dFirst.injectSteps.length === 1, "3D task must inject single smart self-check");
+    const msg3d = on3dFirst.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(msg3d.includes("+X и -X") && msg3d.includes("2D-текстуре"), "3D self-check must warn against flat texture fake and require +X/-X angles");
+
+    const on3dSecond = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: conv3d,
+      transcriptPath: transcript3d,
+      initialNumSteps: 3,
+    });
+    assert.deepEqual(on3dSecond, {}, "Subsequent 3D turn in same chat must be deduplicated (0 extra tokens)");
+
+    // 5) UI / Screenshot overlap task -> injects live render / rudex_pc desktop_observe check
+    const convUi = "33333333-2222-4333-8444-555555555555";
+    const transcriptUi = path.join(tmpUserData, "tr-ui.jsonl");
+    fs.writeFileSync(
+      transcriptUi,
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nпочини баг, тут текст съехал\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe user has uploaded 1 image(s):\n- C:/brain/.user_uploaded/bug.png\n</ADDITIONAL_METADATA>",
+      }) + "\n",
+      "utf8"
+    );
+    const uiOut = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: convUi,
+      transcriptPath: transcriptUi,
+      initialNumSteps: 1,
+    });
+    assert.ok(Array.isArray(uiOut.injectSteps) && uiOut.injectSteps.length === 1);
+    assert.ok(
+      uiOut.injectSteps[0].systemMessage.systemMessage.includes("desktop_observe") &&
+      uiOut.injectSteps[0].systemMessage.systemMessage.includes("browser"),
+      "UI/screenshot task must remind agent to inspect live render via browser subagent or background rudex_pc desktop_observe"
+    );
+
+    // 6) Git / Release task -> injects origin + GitHub Releases verification
+    const gitOut = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: "44444444-2222-4333-8444-555555555555",
+      lastUserInput: "сделай правки и выпускай обнову на Git 6.0.1",
+      initialNumSteps: 1,
+    });
+    assert.ok(Array.isArray(gitOut.injectSteps) && gitOut.injectSteps.length === 1);
+    assert.ok(gitOut.injectSteps[0].systemMessage.systemMessage.includes("GitHub Releases"));
+
+    // 7) Subagent/worker role must NEVER receive smartSelfCheck injection
+    const subOut = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: "55555555-2222-4333-8444-555555555555",
+      parentConversationId: conv3d,
+      lastUserInput: "проверь 3d сцену и запушь на git",
+      initialNumSteps: 1,
+    });
+    assert.deepEqual(subOut, {}, "Subagents must never be bloated with smartSelfCheck injections");
+
+    // 8) protectPersonalChrome PreToolUse guard
+    fs.writeFileSync(path.join(tmpUserData, "agy_studio_tool_policy.flag"), "1\n", "utf8");
+    fs.writeFileSync(
+      path.join(tmpUserData, "agy_studio_settings.json"),
+      JSON.stringify({ optimization: { protectPersonalChrome: false } }),
+      "utf8"
+    );
+    const allowWhenOff = runHook({
+      hookEventName: "PreToolUse",
+      conversationId: conv3d,
+      toolCall: { name: "call_mcp_tool", args: { ServerName: "chrome-devtools", ToolName: "new_page", Arguments: { url: "http://localhost:8765/" } } },
+    });
+    assert.equal(allowWhenOff.decision, "allow", "When protectPersonalChrome is OFF, localhost in chrome-devtools must not be blocked");
+
+    fs.writeFileSync(
+      path.join(tmpUserData, "agy_studio_settings.json"),
+      JSON.stringify({ optimization: { protectPersonalChrome: true } }),
+      "utf8"
+    );
+    const denyLocalhost = runHook({
+      hookEventName: "PreToolUse",
+      conversationId: conv3d,
+      toolCall: { name: "call_mcp_tool", args: { ServerName: "chrome-devtools", ToolName: "new_page", Arguments: { url: "http://localhost:8765/index.html" } } },
+    });
+    assert.equal(denyLocalhost.decision, "deny", "When protectPersonalChrome is ON, localhost in chrome-devtools must redirect to browser subagent");
+    assert.ok(denyLocalhost.reason.includes("browser"));
+
+    const allowYoutube = runHook({
+      hookEventName: "PreToolUse",
+      conversationId: conv3d,
+      toolCall: { name: "call_mcp_tool", args: { ServerName: "chrome-devtools", ToolName: "new_page", Arguments: { url: "https://www.youtube.com/" } } },
+    });
+    assert.equal(allowYoutube.decision, "allow", "External personal Chrome tasks (e.g. YouTube) must remain allowed");
+  } finally {
+    fs.rmSync(tmpUserData, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety, Snow auto-off, Persona chip & release.js", async () => {
+  const http = require("http");
+  const vm = require("vm");
+  const shellMod = require(path.join(SCRIPTS_DIR, "electron-shell.js"));
+  const installMod = require(path.join(SCRIPTS_DIR, "install.js"));
+  const updaterCore = require(path.join(SCRIPTS_DIR, "updater-core.js"));
+  const releaseMod = require(path.join(SCRIPTS_DIR, "release.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+
+  // 1) patchMainJs survives renamed bundler identifiers, missing "use strict", and app.whenReady() layout
+  const customMainWarnings = [];
+  const customMainSrc = [
+    "const { app, BrowserWindow } = require('electron');",
+    "app.whenReady().then(async () => {",
+    "  const w = new BrowserWindow();",
+    "});",
+  ].join("\n");
+  const patchedCustomMain = shellMod.patchMainJs(customMainSrc, "1.9.0", customMainWarnings);
+  assert.doesNotThrow(() => new vm.Script(patchedCustomMain, { filename: "main-legacy.js" }));
+  assert.ok(patchedCustomMain.includes('require("./i18nMain")'), "patchMainJs must inject i18nMain require even without menu_1/electron_1");
+  assert.ok(patchedCustomMain.includes("i18nMain_1.registerI18nIpc();"), "patchMainJs must attach registerI18nIpc to app.whenReady() when registerIpcHandlers is absent");
+
+  // 2) Legacy Antigravity 1.x ASAR without dist/main.js leaves app.asar 100% untouched on disk!
+  const tmpRes = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-legacy-asar-"));
+  try {
+    // Minimal valid Electron ASAR header containing only out/main.js (no dist/main.js)
+    const bodyBuf = Buffer.from("// legacy 1.x out/main.js\n", "utf8");
+    const headerJson = JSON.stringify({
+      files: { out: { files: { "main.js": { size: bodyBuf.length, offset: "0" } } } },
+    });
+    const strBytes = Buffer.from(headerJson, "utf8");
+    const alignPad = (4 - (strBytes.length % 4)) % 4;
+    const alignedStrLen = strBytes.length + alignPad;
+    const picklePayloadLen = 4 + alignedStrLen;
+    const headerBuf = Buffer.alloc(16 + alignedStrLen);
+    headerBuf.writeUInt32LE(4, 0);
+    headerBuf.writeUInt32LE(8 + picklePayloadLen, 4);
+    headerBuf.writeUInt32LE(4 + picklePayloadLen, 8);
+    headerBuf.writeUInt32LE(strBytes.length, 12);
+    strBytes.copy(headerBuf, 16);
+    const asarFile = path.join(tmpRes, "app.asar");
+    fs.writeFileSync(asarFile, Buffer.concat([headerBuf, bodyBuf]));
+    const stageDir = path.join(tmpRes, "staging");
+
+    let caughtErr = null;
+    try {
+      installMod.buildPatchedStaging(
+        { found: true, resourcesDir: tmpRes, asarPath: asarFile, appDir: path.join(tmpRes, "app"), appVersion: "1.0.0", backups: [] },
+        "// preload",
+        { version: "6.0.1" },
+        stageDir
+      );
+    } catch (err) {
+      caughtErr = err;
+    }
+    assert.ok(caughtErr && caughtErr.code === "RUDEX_LEGACY_SHELL", "Legacy ASAR without dist/main.js must throw RUDEX_LEGACY_SHELL");
+    assert.equal(fs.existsSync(asarFile), true, "Live app.asar MUST remain untouched on disk when staging fails on legacy shell!");
+  } finally {
+    fs.rmSync(tmpRes, { recursive: true, force: true });
+  }
+
+  // 3) Older Antigravity version without Holiday Snow shows Snow toggle OFF & disabled and never writes jetski.seasonalTouches.enabled
+  const { doc: oDoc, win: oWin } = createMockDom();
+  oDoc.body.appendChild(oDoc.createElement("main"));
+  const ipcCalls = [];
+  const oPanel = createStudioPanel({
+    document: oDoc,
+    window: oWin,
+    translator: createDomTranslator({ document: oDoc, window: oWin, initialLocale: "ru" }),
+    telemetryEngine: createTelemetryEngine(),
+    themeEngine: createThemeEngine({ document: oDoc, window: oWin }),
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      on() {},
+      removeListener() {},
+      send() {},
+      sendSync() { return { ok: true }; },
+      invoke: async (ch, payload) => {
+        ipcCalls.push({ ch, payload });
+        if (ch === "storage:get-items") {
+          return { "some.older.antigravity.key": "1" }; // No jetski.seasonalTouches.enabled in older build!
+        }
+        if (ch === "agy-studio:get-state") {
+          return { locale: "ru", settings: { appearance: { presetId: "native", seasonalSnow: true } } };
+        }
+        return { ok: true };
+      },
+    },
+    initialState: {
+      locale: "ru",
+      settings: { appearance: { presetId: "native", seasonalSnow: true } },
+    },
+  });
+  try {
+    oPanel.init();
+    await new Promise((r) => setTimeout(r, 25));
+    oPanel.setOpen(true, { tab: "appearance", appSub: "theme" });
+    const modalHtml = oDoc.getElementById("rudex-studio-host").shadowRoot.querySelector(".modal-mount").innerHTML;
+    assert.ok(modalHtml.includes("Недоступно в вашей версии Antigravity"), "Older Antigravity without snow must display clean unavailable note");
+    assert.ok(modalHtml.includes('data-action="toggle-seasonal-snow"') && modalHtml.includes('aria-checked="false"'), "Snow switch must render OFF on older Antigravity");
+    const snowStorageWrites = ipcCalls.filter((c) => c.ch === "storage:update-items" && c.payload && "jetski.seasonalTouches.enabled" in c.payload);
+    assert.equal(snowStorageWrites.length, 0, "Older Antigravity without snow must not receive jetski.seasonalTouches.enabled writes");
+  } finally {
+    oPanel.destroy();
+  }
+
+  // 4) Persona indicator on composer Tools chip + 1-click disable button in popover
+  const dockHtml = v5Ui.rv5BuildChatDockHtml({
+    agentProfile: { enabled: false },
+    defaultProfile: { enabled: false },
+    personaEnabled: true,
+    liveEdits: [],
+    liveEditInline: { showChatDock: true, dockPlacement: "above-left" },
+    popoverOpen: true,
+    inlineTriggerMounted: false,
+    isRu: true,
+  });
+  assert.ok(dockHtml.includes("Персона"), "Composer Tools chip must show 'Персона' when chat persona is active");
+  assert.ok(dockHtml.includes('data-action="quick-disable-persona"'), "Quick Agent Popover must expose 1-click disable button for active Persona");
+
+  // 5) Updater extracts commitSha from release and falls back to main branch if branch semver > release tag
+  let branchManifestVer = "6.0.1";
+  const srv = http.createServer((req, res) => {
+    const port = srv.address().port;
+    if (req.url.startsWith("/releases/latest")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        tag_name: "v6.0.1",
+        target_commitish: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        assets: [{ name: "rudex-v6.0.1.zip", browser_download_url: `http://127.0.0.1:${port}/rudex-v6.0.1.zip` }],
+      }));
+      return;
+    }
+    if (req.url.startsWith("/plugin.json")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ name: "rudex", version: branchManifestVer }));
+      return;
+    }
+    if (req.url.startsWith("/commit")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        sha: "cafebabecafebabecafebabecafebabecafebabe",
+        commit: { message: "feat: v6.0.2 on main", committer: { date: "2026-12-05T18:00:00Z" } },
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    const port = srv.address().port;
+    const rRel = await updaterCore.checkRemoteRelease({
+      releaseApiUrl: `http://127.0.0.1:${port}/releases/latest`,
+      manifestUrl: `http://127.0.0.1:${port}/plugin.json`,
+      commitApiUrl: `http://127.0.0.1:${port}/commit`,
+    });
+    assert.equal(rRel.ok, true);
+    assert.equal(rRel.remote.source, "release");
+    assert.equal(rRel.remote.version, "6.0.1");
+    assert.equal(rRel.remote.commitSha, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
+    assert.equal(rRel.remote.commitShort, "deadbee");
+
+    // Simulate someone pushing 6.0.2 to main without creating a GitHub Release yet -> updater catches 6.0.2!
+    branchManifestVer = "6.0.2";
+    const rBranchAhead = await updaterCore.checkRemoteRelease({
+      releaseApiUrl: `http://127.0.0.1:${port}/releases/latest`,
+      manifestUrl: `http://127.0.0.1:${port}/plugin.json`,
+      commitApiUrl: `http://127.0.0.1:${port}/commit`,
+      bypassCache: true,
+    });
+    assert.equal(rBranchAhead.ok, true);
+    assert.equal(rBranchAhead.remote.version, "6.0.2", "Updater must fall through to main branch when main semver > stale GitHub Release tag");
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+
+  // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
+  const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
+  assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
+  assert.equal(readiness.version, "6.0.1");
+
+  const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
+    repoRoot: REPO_ROOT,
+    commitSha: "0123456789abcdef0123456789abcdef01234567",
+  });
+  try {
+    assert.equal(builtRel.ok, true);
+    assert.equal(builtRel.zipName, "rudex-v6.0.1.zip");
+    assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
+    assert.ok(fs.existsSync(builtRel.sumsPath));
+    assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
+  } finally {
+    fs.rmSync(builtRel.outDir, { recursive: true, force: true });
+  }
 });

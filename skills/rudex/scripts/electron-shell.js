@@ -168,6 +168,8 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_thinking_ru.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_agent_profile.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_tool_policy.flag") : "",
+                    _userDataDir ? _path.join(_userDataDir, "agy_studio_smart_check.flag") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_smart_check_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_perf_agent.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_live_edits", "pending.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify.js") : "",
@@ -246,7 +248,16 @@ function patchMainJs(src, stampVersion, warnings) {
     } catch {}
 })();`;
 
-  src = replaceExact(src, `"use strict";`, versionGuard, "main.js version guard");
+  if (src.includes(`"use strict";`)) {
+    src = replaceExact(src, `"use strict";`, versionGuard, "main.js version guard");
+  } else if (src.includes(`'use strict';`)) {
+    src = replaceExact(src, `'use strict';`, versionGuard, "main.js version guard (single-quote)");
+  } else if (src.startsWith("#!")) {
+    const nl = src.indexOf("\n");
+    src = nl === -1 ? `${src}\n${versionGuard}` : `${src.slice(0, nl + 1)}${versionGuard}\n${src.slice(nl + 1)}`;
+  } else {
+    src = `${versionGuard}\n${src}`;
+  }
 
   if (src.includes(`const menu_1 = require("./menu");`)) {
     src = replaceExact(
@@ -255,13 +266,22 @@ function patchMainJs(src, stampVersion, warnings) {
       `const menu_1 = require("./menu");\nconst i18nMain_1 = require("./i18nMain");`,
       "main.js require i18nMain"
     );
-  } else {
+  } else if (src.includes(`const electron_1 = require("electron");`)) {
     src = replaceExact(
       src,
       `const electron_1 = require("electron");`,
       `const electron_1 = require("electron");\nconst i18nMain_1 = require("./i18nMain");`,
       "main.js require i18nMain fallback"
     );
+  } else {
+    const reqElectronRe = /^(?:const|let|var)\s+[^\r\n]*require\(["']electron["']\)[^\r\n]*$/m;
+    const reqM = reqElectronRe.exec(src);
+    if (reqM) {
+      const insertPos = reqM.index + reqM[0].length;
+      src = `${src.slice(0, insertPos)}\nconst i18nMain_1 = require("./i18nMain");${src.slice(insertPos)}`;
+    } else {
+      src = replaceExact(src, versionGuard, `${versionGuard}\nconst i18nMain_1 = require("./i18nMain");`, "main.js require i18nMain top fallback");
+    }
   }
 
   const regAnchor = `    const ipc = (0, ipcHandlers_1.registerIpcHandlers)(storageManager, {`;
@@ -273,12 +293,20 @@ function patchMainJs(src, stampVersion, warnings) {
       "main.js registerI18nIpc"
     );
   } else {
-    const regRe = /^(\s*)(?:(?:const|let|var)\s+\w+\s*=\s*)?(?:\(0,\s*ipcHandlers_1\.registerIpcHandlers\)|registerIpcHandlers)\s*\(/m;
+    const regRe = /^(\s*)(?:(?:const|let|var)\s+\w+\s*=\s*)?(?:\(0,\s*[\w$]+\.registerIpcHandlers\)|[\w$]+\.registerIpcHandlers|registerIpcHandlers)\s*\(/m;
     const regMatch = regRe.exec(src);
     if (regMatch) {
       src = src.slice(0, regMatch.index) + `${regMatch[1]}i18nMain_1.registerI18nIpc();\n` + src.slice(regMatch.index);
     } else {
-      throw new Error("Patch target not found: main.js registerI18nIpc");
+      const readyRe = /(\bapp\.whenReady\(\)\.then\s*\(\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{)/m;
+      const readyMatch = readyRe.exec(src);
+      if (readyMatch) {
+        const pos = readyMatch.index + readyMatch[0].length;
+        src = `${src.slice(0, pos)}\n    i18nMain_1.registerI18nIpc();${src.slice(pos)}`;
+        warnings.push("main.js registerIpcHandlers anchor shifted; attached registerI18nIpc to app.whenReady()");
+      } else {
+        warnings.push("main.js registerIpcHandlers anchor not found; relying on i18nMain self-boot whenReady fallback");
+      }
     }
   }
 
@@ -1852,21 +1880,26 @@ function patchElectronShell(appDir, preloadSnippet, options = {}) {
   const warnings = [];
   const patchedFiles = [];
 
+  const mainPath = path.join(distDir, "main.js");
+  if (!fs.existsSync(mainPath)) {
+    const legacyErr = new Error(`Required core file not found: ${mainPath}`);
+    legacyErr.code = "RUDEX_LEGACY_SHELL";
+    throw legacyErr;
+  }
+  const preloadPath = path.join(distDir, "preload.js");
+  if (!fs.existsSync(preloadPath)) {
+    const legacyErr = new Error(`Required core file not found: ${preloadPath}`);
+    legacyErr.code = "RUDEX_LEGACY_SHELL";
+    throw legacyErr;
+  }
+
   fs.writeFileSync(path.join(distDir, "i18nMain.js"), I18N_MAIN_SOURCE, "utf8");
   patchedFiles.push("i18nMain.js");
 
-  const mainPath = path.join(distDir, "main.js");
-  if (!fs.existsSync(mainPath)) {
-    throw new Error(`Required core file not found: ${mainPath}`);
-  }
   const mainOrig = fs.readFileSync(mainPath, "utf8");
   fs.writeFileSync(mainPath, patchMainJs(mainOrig, stampVersion, warnings), "utf8");
   patchedFiles.push("main.js");
 
-  const preloadPath = path.join(distDir, "preload.js");
-  if (!fs.existsSync(preloadPath)) {
-    throw new Error(`Required core file not found: ${preloadPath}`);
-  }
   const preloadOrig = fs.readFileSync(preloadPath, "utf8");
   fs.writeFileSync(preloadPath, patchPreloadJs(preloadOrig, preloadSnippet), "utf8");
   patchedFiles.push("preload.js");

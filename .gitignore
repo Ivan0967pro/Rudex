@@ -4,7 +4,4 @@ Thumbs.db
 Apply-Russian-And-Restart.cmd
 *.old.*
 rudex-pc.old*
-amano-aquascape/
-amano-nature-aquarium/
-aquarium/
-nature-aquarium/
+dist-release/

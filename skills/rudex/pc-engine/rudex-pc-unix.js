@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 "use strict";
 
+// Prevent Electron's virtual ASAR fs wrapper from intercepting paths when run via ELECTRON_RUN_AS_NODE=1
+process.noAsar = true;
+
 /**
  * Rudex PC Engine v7.3 — Cross-Platform Background-First MCP Server (macOS & Linux)
  * Zero external npm dependencies (pure Node.js built-ins: fs, path, os, zlib, child_process).

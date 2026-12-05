@@ -569,23 +569,54 @@ async function checkRemoteRelease(opts = {}) {
             }
             if (bulletTitles.length > 0) releaseSummary = bulletTitles.join(" · ");
           }
-          return {
-            ok: true,
-            etag: (relRes.headers && relRes.headers.etag) || "",
-            remote: {
-              version: relVersion,
-              tagName,
-              commitSha: "",
-              commitShort: "",
-              commitDate: String(data.published_at || data.created_at || ""),
-              commitMessage: String(releaseSummary || data.name || tagName).slice(0, 140),
-              htmlUrl: typeof data.html_url === "string" ? data.html_url : "",
-              archiveUrl,
-              sha256,
-              checksumUrl,
-              source: "release",
-            },
-          };
+          const relCommitSha =
+            extractCommitShaFromText(data.target_commitish) ||
+            extractCommitShaFromText(data.body) ||
+            "";
+
+          // Guard against main-branch version drift: if production check (or explicit manifestUrl) shows
+          // a strictly higher semver in main/plugin.json than the latest GitHub Release tag, fall through to branch!
+          let branchIsAheadOfRelease = false;
+          if (opts.manifestUrl || relUrl === API_LATEST_RELEASE_URL) {
+            try {
+              const probeManifestUrl = opts.manifestUrl || RAW_MANIFEST_URL;
+              const probeUrl = bypassCache
+                ? `${probeManifestUrl}${probeManifestUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
+                : probeManifestUrl;
+              const mRes = await httpGetBuffer(probeUrl, {
+                timeoutMs: Math.min(timeoutMs, 6000),
+                accept: "application/json",
+                maxBytes: 256 * 1024,
+              });
+              if (mRes && mRes.status >= 200 && mRes.status < 300) {
+                const mPkg = JSON.parse(mRes.body.toString("utf8"));
+                const branchVer = mPkg && typeof mPkg.version === "string" ? mPkg.version.trim() : "";
+                if (branchVer && compareSemver(branchVer, relVersion) > 0) {
+                  branchIsAheadOfRelease = true;
+                }
+              }
+            } catch (_probeErr) {}
+          }
+
+          if (!branchIsAheadOfRelease) {
+            return {
+              ok: true,
+              etag: (relRes.headers && relRes.headers.etag) || "",
+              remote: {
+                version: relVersion,
+                tagName,
+                commitSha: relCommitSha,
+                commitShort: relCommitSha ? relCommitSha.slice(0, 7) : "",
+                commitDate: String(data.published_at || data.created_at || ""),
+                commitMessage: String(releaseSummary || data.name || tagName).slice(0, 140),
+                htmlUrl: typeof data.html_url === "string" ? data.html_url : "",
+                archiveUrl,
+                sha256,
+                checksumUrl,
+                source: "release",
+              },
+            };
+          }
         }
       }
     } catch (_relErr) {}

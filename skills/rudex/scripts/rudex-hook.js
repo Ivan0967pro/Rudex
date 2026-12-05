@@ -1103,7 +1103,7 @@ function buildAgentProfileDirective(prof, pcEnabled, opts) {
     lines.push("- ВЕБ-ПОИСК (СТРОГО ВЫКЛ): search_web и read_url_content ЗАБЛОКИРОВАНЫ пользователем для этого чата. Работай строго офлайн, не пытайся искать в сети и явно скажи пользователю, если для ответа нужен интернет.");
   }
   if (!forSubagent && (browserMode === "verify" || browserMode === "always" || browserMode === "on")) {
-    lines.push("- БРАУЗЕР (ВКЛ): после изменений в UI/веб-страницах проверяй визуальный результат через браузерного субагента или Chrome DevTools.");
+    lines.push("- БРАУЗЕР (ВКЛ): после правок UI/вёрстки/3D проверяй реальный рендер через изолированного субагента browser (для 3D/Canvas/SVG — минимум с 2 противоположных ракурсов +X/-X, чтобы не пропустить скрытые артефакты).");
   } else if (browserMode === "off") {
     lines.push("- БРАУЗЕР (СТРОГО ВЫКЛ): браузерный субагент и Chrome DevTools ЗАБЛОКИРОВАНЫ пользователем для этого чата.");
   }
@@ -1115,8 +1115,8 @@ function buildAgentProfileDirective(prof, pcEnabled, opts) {
   if (!forSubagent && prof.autoVerify) {
     lines.push(
       pcEnabled !== false
-        ? "- АВТОПРОВЕРКА (ВКЛ): перед завершением ответа обязательно запускай релевантные тесты, сборку или проверку синтаксиса; для локальных десктопных GUI-приложений (.exe/Python/Qt/Electron/WinForms) проверяй живое окно через rudex_pc (desktop_windows / desktop_observe / desktop_run с background: true)."
-        : "- АВТОПРОВЕРКА (ВКЛ): перед завершением ответа обязательно запускай релевантные тесты, сборку или проверку синтаксиса."
+        ? "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; при правке UI, перекрытий или бага со скриншота визуально проверяй реальный рендер (веб/3D через субагент browser с разных ракурсов; десктопные GUI-окна через rudex_pc desktop_observe с background: true); при git push / релизе сверяй origin и GitHub Releases."
+        : "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; при правке веб-UI/3D визуально проверяй рендер через субагент browser; при git push / релизе сверяй origin и GitHub Releases."
     );
   }
   if (!forSubagent && prof.deepMode) {
@@ -1575,6 +1575,22 @@ function runPreToolUseEngine(userDataDir, payload) {
             reason: "[Rudex · Управление ПК] Мост Host Shell отключён пользователем в настройках Rudex Studio → Управление ПК.",
           };
         }
+      } else if (srvLow === "chrome-devtools") {
+        const mcpToolLow = String(toolArgs.ToolName || "").toLowerCase();
+        if (mcpToolLow === "new_page" || mcpToolLow === "navigate_page") {
+          const mcpArgs = toolArgs.Arguments && typeof toolArgs.Arguments === "object" ? toolArgs.Arguments : {};
+          const rawUrl = String(mcpArgs.url || mcpArgs.Url || "").trim();
+          const isLocalPreviewUrl = /^(?:https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:\/|$)|file:\/\/)/i.test(rawUrl);
+          if (isLocalPreviewUrl) {
+            const stCfg = readJsonSafe(path.join(userDataDir, "agy_studio_settings.json"));
+            if (stCfg && stCfg.optimization && stCfg.optimization.protectPersonalChrome === true) {
+              return {
+                decision: "deny",
+                reason: "[Rudex · Защита личного Chrome] Локальные превью (localhost / 127.0.0.1 / file://) запрещено открывать в личном браузере Chrome пользователя через chrome-devtools. Используй встроенный изолированный субагент browser (invoke_subagent с TypeName: \"browser\").",
+              };
+            }
+          }
+        }
       }
     }
 
@@ -1685,7 +1701,146 @@ const GEMINI_FILE_CACHE_PROTOCOL = [
   "3. OS-safe I/O: use built-in read_file/edit_file/write_file for text files, preserve UTF-8/line endings, quote paths with spaces/Cyrillic.",
 ].join("\n");
 
-// === Rudex PC Control (Strictly On-Demand — Zero Regex Matching, Zero Auto-HUD) ===
+// === Experimental Smart Blind-Spot Self-Check (OFF by default — 0 tokens unless explicitly enabled by user) ===
+function extractLatestUserTurnFast(payload) {
+  let text = typeof (payload && payload.lastUserInput) === "string" ? payload.lastUserInput : "";
+  let hasImage = false;
+  const transcriptPath = payload && typeof payload.transcriptPath === "string" ? payload.transcriptPath.trim() : "";
+  if (transcriptPath) {
+    let fd = null;
+    try {
+      if (fs.existsSync(transcriptPath)) {
+        fd = fs.openSync(transcriptPath, "r");
+        const st = fs.fstatSync(fd);
+        const total = st.size || 0;
+        if (total > 0) {
+          const readLen = Math.min(total, 28672);
+          const buf = Buffer.allocUnsafe(readLen);
+          const bytesRead = fs.readSync(fd, buf, 0, readLen, total - readLen);
+          const tail = buf.subarray(0, bytesRead).toString("utf8");
+          const lines = tail.split(/\r?\n/);
+          for (let i = lines.length - 1; i >= 0; i -= 1) {
+            const ln = lines[i].trim();
+            if (!ln || (!ln.includes('"USER_EXPLICIT"') && !ln.includes('"USER_INPUT"'))) continue;
+            try {
+              const obj = JSON.parse(ln);
+              if (obj && (obj.source === "USER_EXPLICIT" || obj.type === "USER_INPUT")) {
+                const rawContent = typeof obj.content === "string" ? obj.content : "";
+                const reqM = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(rawContent);
+                if (!text && reqM && reqM[1]) text = reqM[1].trim();
+                else if (!text && rawContent) text = rawContent;
+                if (
+                  (Array.isArray(obj.media) && obj.media.length > 0) ||
+                  /The user has uploaded \d+ image|\.user_uploaded\//i.test(rawContent)
+                ) {
+                  hasImage = true;
+                }
+                break;
+              }
+            } catch {}
+          }
+        }
+      }
+    } catch {
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  }
+  if (!hasImage && typeof (payload && payload.lastUserInput) === "string") {
+    if (/\.user_uploaded\/|The user has uploaded \d+ image/i.test(payload.lastUserInput)) {
+      hasImage = true;
+    }
+  }
+  return { text: String(text || "").trim(), hasImage };
+}
+
+function classifySmartCheckCategories(userText, hasImage) {
+  const txt = String(userText || "");
+  if (!txt && !hasImage) return [];
+  const cats = [];
+  if (/(?:^|[^\p{L}\p{N}_])(?:three\.?js|webgl|3d|3д|shader|шейдер\w*|canvas|svg|mesh|меш\w*|blender|блендер\w*|орбит\w*|ракурс\w*|объемн\w+|объёмн\w+|анимац\w*\s+сцен\w*)(?=$|[^\p{L}\p{N}_])/iu.test(txt)) {
+    cats.push("scene3d");
+  }
+  if (
+    hasImage ||
+    /(?:^|[^\p{L}\p{N}_])(?:интерфейс\w*|виджет\w*|вёрстк\w*|верстк\w*|налеза\w*|перекрыва\w*|съеха\w*|сломан\w*\s+текст|скрин\w*|кнопк\w*|панел\w*|шапк\w*|окн[оаеу]|css|ui|layout|overlap\w*|clipp\w*|z-index|modal|popover|gui|tkinter|pyqt|wpf|winforms|electron)(?=$|[^\p{L}\p{N}_])/iu.test(txt)
+  ) {
+    cats.push("ui");
+  }
+  if (
+    /(?:^|[^\p{L}\p{N}_])(?:git|github|гит|гитхаб\w*|релиз\w*|release|gh\s+release|sha256sums)(?=$|[^\p{L}\p{N}_])/iu.test(txt) ||
+    /(?:запуш\w*|залей\w*|отправ\w*|выпускай\w*|выпусти\w*|опубликуй\w*)\s+(?:[^\n]{0,40}\s+)?(?:на\s+)?(?:git|github|гит|релиз|обнов\w*)/iu.test(txt)
+  ) {
+    cats.push("git");
+  }
+  return cats;
+}
+
+function runSmartSelfCheckEngine(userDataDir, payload, injectSteps) {
+  const flagPath = path.join(userDataDir, "agy_studio_smart_check.flag");
+  if (!fs.existsSync(flagPath)) return;
+
+  const role = classifyConversationRole(payload);
+  if (role.isChildOrWorker) return;
+
+  const convId = role.convId;
+  const prof = resolveEffectiveAgentProfile(userDataDir, convId, role.parentConvId, false, {
+    eventName: String(payload.hookEventName || ""),
+    stepNum: Number(payload.initialNumSteps) || 0,
+  });
+  if (prof && (prof.readOnly === true || prof.safetyMode === "readonly")) return;
+
+  const { text, hasImage } = extractLatestUserTurnFast(payload);
+  const matchedCats = classifySmartCheckCategories(text, hasImage);
+  if (matchedCats.length === 0) return;
+
+  const anchorsPath = path.join(userDataDir, "studio_smart_check_anchors.json");
+  const storeRaw = readJsonSafe(anchorsPath);
+  const anchors = storeRaw && storeRaw.anchors && typeof storeRaw.anchors === "object" ? storeRaw.anchors : {};
+  const prevRec = convId && anchors[convId] && typeof anchors[convId] === "object" ? anchors[convId] : null;
+  const alreadySent = new Set(prevRec && Array.isArray(prevRec.cats) ? prevRec.cats : []);
+
+  const newCats = matchedCats.filter((c) => !alreadySent.has(c));
+  if (newCats.length === 0) return;
+
+  const pcCfg = loadPcControlConfig(userDataDir);
+  const rules = ["[Rudex · Экспериментальная самопроверка слепых зон]"];
+  for (let i = 0; i < newCats.length; i += 1) {
+    const c = newCats[i];
+    if (c === "scene3d") {
+      rules.push("- 3D / Canvas / SVG: не имитируй объёмные детали плоским рисунком в 2D-текстуре; проверь сцену минимум с 2 противоположных ракурсов (+X и -X, включая обратную сторону и стыки мешей) во встроенном изолированном субагенте browser.");
+    } else if (c === "ui") {
+      rules.push(
+        pcCfg.enabled
+          ? "- Визуальная проверка UI: при правке вёрстки, перекрытий виджетов или бага со скриншота не гадай по числам в коде — проверь живой рендер (веб/HTML во встроенном субагенте browser; десктопное окно через rudex_pc desktop_observe screenshot/crop/uia с background:true без перехвата мыши)."
+          : "- Визуальная проверка UI: при правке вёрстки, перекрытий элементов или бага со скриншота не гадай по числам в коде — открой и проверь реальный рендер через встроенный субагент browser."
+      );
+    } else if (c === "git") {
+      rules.push("- Git и релизы: после git push проверь git status -sb и совпадение HEAD с origin; если репозиторий использует GitHub Releases (gh release / .zip / SHA256SUMS / release.js), обязательно выпусти и проверь сам релиз с ассетами, а не только ветку.");
+    }
+  }
+
+  injectSteps.push({
+    systemMessage: {
+      systemMessage: rules.join("\n"),
+    },
+  });
+
+  if (convId) {
+    const mergedCats = Array.from(new Set([...alreadySent, ...newCats]));
+    anchors[convId] = { cats: mergedCats, updatedAt: Date.now() };
+    const keys = Object.keys(anchors);
+    if (keys.length > 80) {
+      keys
+        .sort((a, b) => (Number(anchors[a].updatedAt) || 0) - (Number(anchors[b].updatedAt) || 0))
+        .slice(0, keys.length - 60)
+        .forEach((k) => { delete anchors[k]; });
+    }
+    try { safeWriteJsonAtomic(anchorsPath, { version: 1, anchors }); } catch {}
+  }
+}
 function loadPcControlConfig(userDataDir) {
   const raw = readJsonSafe(path.join(userDataDir, "rudex_pc_config.json"));
   if (!raw || typeof raw !== "object") {
@@ -1851,12 +2006,14 @@ function main() {
   runAutoRepatchGuard(userDataDir, payload, injectSteps);
   runOsSummonPickupEngine(userDataDir, payload, injectSteps);
 
+  const smartCheckFlagPath = path.join(userDataDir, "agy_studio_smart_check.flag");
   if (
     injectSteps.length === 0 &&
     !fs.existsSync(leFlagPath) &&
     !fs.existsSync(personaFlagPath) &&
     !fs.existsSync(thinkingFlagPath) &&
-    !fs.existsSync(agentFlagPath)
+    !fs.existsSync(agentFlagPath) &&
+    !fs.existsSync(smartCheckFlagPath)
   ) {
     outAndExit({});
   }
@@ -1864,6 +2021,7 @@ function main() {
   runPersonaEngine(userDataDir, payload, injectSteps);
   runThinkingLanguageEngine(userDataDir, payload, injectSteps);
   runAgentProfileEngine(userDataDir, payload, injectSteps);
+  runSmartSelfCheckEngine(userDataDir, payload, injectSteps);
   runLiveEditsEngine(userDataDir, payload, injectSteps);
 
   if (injectSteps.length > 0) {

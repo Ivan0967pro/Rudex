@@ -60,29 +60,35 @@ if [ "$(uname -s)" = "Darwin" ]; then
     fi
   done
 else
-  if command -v antigravity >/dev/null 2>&1; then
-    AGY_BIN="$(command -v antigravity)"
-  fi
-  if [ -z "$AGY_BIN" ] || [ ! -x "$AGY_BIN" ]; then
-    for cand in \
-      "/usr/bin/antigravity" \
-      "/usr/bin/Antigravity" \
-      "/usr/local/bin/antigravity" \
-      "/opt/antigravity/antigravity" \
-      "/opt/Antigravity/Antigravity" \
-      "/opt/google/antigravity/antigravity" \
-      "$HOME/.local/share/antigravity/antigravity" \
-      "$HOME/.local/share/Antigravity/Antigravity"; do
-      if [ -x "$cand" ]; then
-        AGY_BIN="$cand"
-        break
+  for cand in \
+    "/opt/google/antigravity/antigravity" \
+    "/opt/antigravity/antigravity" \
+    "/opt/Antigravity/Antigravity" \
+    "/usr/share/antigravity/antigravity" \
+    "/usr/lib/antigravity/antigravity" \
+    "/usr/lib64/antigravity/antigravity" \
+    "$HOME/.local/share/antigravity/antigravity" \
+    "$HOME/.local/share/Antigravity/Antigravity" \
+    "/usr/local/bin/antigravity" \
+    "/usr/bin/antigravity" \
+    "/usr/bin/Antigravity"; do
+    if [ -x "$cand" ]; then
+      if command -v readlink >/dev/null 2>&1; then
+        resolved="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+      else
+        resolved="$cand"
       fi
-    done
+      AGY_BIN="$resolved"
+      break
+    fi
+  done
+  if { [ -z "$AGY_BIN" ] || [ ! -x "$AGY_BIN" ]; } && command -v antigravity >/dev/null 2>&1; then
+    AGY_BIN="$(command -v antigravity)"
   fi
 fi
 
 if [ -n "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
-  ELECTRON_RUN_AS_NODE=1 exec "$AGY_BIN" "$SERVER_JS" "$@"
+  ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 exec "$AGY_BIN" "$SERVER_JS" "$@"
 fi
 
 exit 1

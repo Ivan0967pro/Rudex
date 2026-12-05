@@ -543,8 +543,9 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
  * Tab 1: Clean Agent Hub — Simple Auto-by-default Toggles + New-Chat Default + Inline Live Edits + Persona.
  */
 function rv5RenderAgentHubTabHtml(ctx) {
-  const { agentProfile, defaultProfile, customPresets, liveEditInline, personaHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
+  const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
   const openDisc = openDisclosures && typeof openDisclosures === "object" ? openDisclosures : {};
+  const opt = optimization && typeof optimization === "object" ? optimization : {};
   const ap = rv5NormalizeAgentProfile(agentProfile);
   const le = Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS, liveEditInline || {});
   const isDefaultForNew = Boolean(defaultProfile && defaultProfile.applyToNewChats && defaultProfile.enabled);
@@ -781,6 +782,29 @@ function rv5RenderAgentHubTabHtml(ctx) {
           </div>
         </div>
       </details>
+    </div>
+
+    <div class="section-group">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="section-label">${isRu ? "Экспериментальные функции агента (по умолчанию ВЫКЛ)" : "Experimental Agent Features (OFF by default)"}</span>
+        <span class="nav-badge">${isRu ? "0 токенов в покое" : "0 idle tokens"}</span>
+      </div>
+      <div class="card">
+        <div class="row-item">
+          <div class="row-info">
+            <span class="row-title">${isRu ? "Умная проверка слепых зон (UI / 3D / ПК / Git)" : "Smart Blind-Spot Self-Check (UI / 3D / PC / Git)"}</span>
+            <span class="row-desc">${isRu ? "По умолчанию выключена (чистые инструкции Google). При включении добавляет 1 кэшируемую подсказку (~75 токенов, 0 лишних шагов) только в задачах с вёрсткой/скриншотами, 3D-ракурсами (+X/-X) и GitHub-релизами." : "Off by default (100% stock Google prompts). When on, adds a single cached ~75-token check (0 extra turns) only on UI/screenshot, 3D multi-angle, and GitHub Release tasks."}</span>
+          </div>
+          <button type="button" class="switch${opt.smartSelfCheck === true ? " is-on" : ""}" role="switch" aria-checked="${opt.smartSelfCheck === true ? "true" : "false"}" data-action="toggle-opt" data-key="smartSelfCheck"><span class="switch-thumb"></span></button>
+        </div>
+        <div class="row-item">
+          <div class="row-info">
+            <span class="row-title">${isRu ? "Защита личного Chrome от локальных превью (localhost)" : "Protect Personal Chrome from localhost Previews"}</span>
+            <span class="row-desc">${isRu ? "Не даёт агенту открывать localhost / file:// во вкладках личного Chrome через chrome-devtools, направляя превью во встроенный изолированный браузер." : "Prevents opening localhost / file:// previews in your personal Chrome via chrome-devtools, routing them to the built-in isolated browser subagent."}</span>
+          </div>
+          <button type="button" class="switch${opt.protectPersonalChrome === true ? " is-on" : ""}" role="switch" aria-checked="${opt.protectPersonalChrome === true ? "true" : "false"}" data-action="toggle-opt" data-key="protectPersonalChrome"><span class="switch-thumb"></span></button>
+        </div>
+      </div>
     </div>
   `;
 
@@ -1492,7 +1516,8 @@ function rv5RenderWorkshopHtml(wsState, isRu, pinnedSkills, opts) {
  * - Queue capsule auto-hides delivered items after 4 seconds (plus manual ✕ dismiss)
  */
 function rv5BuildChatDockHtml(ctx) {
-  const { agentProfile, defaultProfile, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted } = ctx;
+  const { agentProfile, defaultProfile, personaEnabled, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted } = ctx;
+  const hasPersona = Boolean(personaEnabled);
   const ap = rv5NormalizeAgentProfile(agentProfile);
   const le = Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS, liveEditInline || {});
   const dismissed = dismissedIds || new Set();
@@ -1567,8 +1592,11 @@ function rv5BuildChatDockHtml(ctx) {
     }
   }
 
-  const activeTags = typeof rv5SummarizeActiveToggles === "function" ? rv5SummarizeActiveToggles(ap, isRu) : [];
-  const isCustomActive = ap.enabled && activeTags.length > 0;
+  const baseTags = typeof rv5SummarizeActiveToggles === "function" ? rv5SummarizeActiveToggles(ap, isRu) : [];
+  const activeTags = hasPersona
+    ? [isRu ? "Персона" : "Persona"].concat(baseTags)
+    : baseTags;
+  const isCustomActive = Boolean((ap.enabled && baseTags.length > 0) || hasPersona);
   let chipLabel = isRu ? "Инструменты · Авто" : "Tools · Auto";
   if (isCustomActive) {
     chipLabel = activeTags.length <= 2
@@ -1600,10 +1628,16 @@ function rv5BuildChatDockHtml(ctx) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
           <strong style="font-size:12px;color:var(--rx-fg-strong)">${isRu ? "Инструменты агента" : "Agent Tools"}</strong>
           <div style="display:flex;gap:4px">
-            ${isCustomActive ? `<button type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px" data-action="reset-agent-auto">${isRu ? "Авто" : "Reset"}</button>` : ""}
+            ${(ap.enabled && baseTags.length > 0) ? `<button type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px" data-action="reset-agent-auto">${isRu ? "Авто" : "Reset"}</button>` : ""}
             <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px" data-action="open-agent-full">${isRu ? "Все ↗" : "All ↗"}</button>
           </div>
         </div>
+        ${hasPersona ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:7px;background:color-mix(in srgb, var(--rx-accent, #3b82f6) 13%, transparent);border:1px solid color-mix(in srgb, var(--rx-accent, #3b82f6) 32%, transparent)">
+            <span style="font-size:11.5px;font-weight:600;color:var(--rx-fg-strong)">${isRu ? "Персона активна в чате" : "Persona active in chat"}</span>
+            <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 7px;font-size:11px" data-action="quick-disable-persona">${isRu ? "Выключить" : "Disable"}</button>
+          </div>
+        ` : ""}
         <div class="rx-pop-toggles">
           <div class="rx-pop-row"><span>${isRu ? "Субагенты" : "Subagents"}</span><button type="button" class="rx-pop-pill ${subSt.cls}" data-action="quick-toggle-agent" data-key="subagents">${subSt.text}</button></div>
           <div class="rx-pop-row"><span>${isRu ? "Веб-поиск" : "Web Search"}</span><button type="button" class="rx-pop-pill ${webSt.cls}" data-action="quick-toggle-agent" data-key="webSearch">${webSt.text}</button></div>

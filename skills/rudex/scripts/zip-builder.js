@@ -1166,7 +1166,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.0.0",
+    pluginVersion = "6.0.1",
     outPath = "",
   } = options;
 
@@ -1477,6 +1477,7 @@ async function buildChatExportArchive(options = {}) {
 }
 
 const RELEASE_TOP_FILES = [
+  ".gitattributes",
   "plugin.json",
   "hooks.json",
   "README.md",
@@ -1512,13 +1513,25 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
     if (!fs.existsSync(full)) continue;
     const st = fs.statSync(full);
     if (st.isFile()) {
-      entries.push({
-        name: withPrefix(topFile),
-        filePath: full,
-        size: st.size,
-        mtime: st.mtime,
-        executable: /\.sh$/i.test(topFile),
-      });
+      const isSh = /\.sh$/i.test(topFile);
+      if (isSh) {
+        const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"), "utf8");
+        entries.push({
+          name: withPrefix(topFile),
+          data: lfData,
+          size: lfData.length,
+          mtime: st.mtime,
+          executable: true,
+        });
+      } else {
+        entries.push({
+          name: withPrefix(topFile),
+          filePath: full,
+          size: st.size,
+          mtime: st.mtime,
+          executable: false,
+        });
+      }
     }
   }
 
@@ -1533,13 +1546,25 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
         walkDir(full, rel);
       } else if (ent.isFile()) {
         const st = fs.statSync(full);
-        entries.push({
-          name: withPrefix(rel),
-          filePath: full,
-          size: st.size,
-          mtime: st.mtime,
-          executable: isExecutableEntryName(rel),
-        });
+        const isSh = /\.sh$/i.test(rel);
+        if (isSh) {
+          const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"), "utf8");
+          entries.push({
+            name: withPrefix(rel),
+            data: lfData,
+            size: lfData.length,
+            mtime: st.mtime,
+            executable: true,
+          });
+        } else {
+          entries.push({
+            name: withPrefix(rel),
+            filePath: full,
+            size: st.size,
+            mtime: st.mtime,
+            executable: isExecutableEntryName(rel),
+          });
+        }
       }
     }
   };

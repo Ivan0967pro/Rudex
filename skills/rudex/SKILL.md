@@ -37,6 +37,12 @@ Run from the Rudex plugin/repository root (or resolve `install.js` relative to t
   ```bash
   node skills/rudex/scripts/uninstall.js
   ```
+- **Publish a verified GitHub Release (`git push` + tag + `rudex-vX.Y.Z.zip` + `SHA256SUMS.txt`):**
+  ```bash
+  node skills/rudex/scripts/release.js --dry-run
+  node skills/rudex/scripts/release.js
+  ```
+  > **Important:** Rudex's built-in updater checks GitHub Releases (`/releases/latest`) first. Whenever the user asks to push or publish a Rudex update to Git/GitHub, **always** publish the full GitHub Release via `release.js` (not just `git push origin main`) and verify `gh release list` / `checkRemoteRelease`.
 
 ## Output Handling
 

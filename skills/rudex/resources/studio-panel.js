@@ -1750,7 +1750,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.0.0", dictEntries: 4072, dynamicRulesCount: 485 };
+    : { version: "6.0.1", dictEntries: 4072, dynamicRulesCount: 485 };
 
   const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
 
@@ -1951,7 +1951,7 @@ function createStudioPanel(options) {
       agentProfileDefault: typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false },
       customAgentPresets: [],
       quotaAutomation: typeof RUDEX_QUOTA_AUTOMATION_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_QUOTA_AUTOMATION_DEFAULTS) : { notifyOnReset: true, notifyWhenClosed: false, notifySound: true, autoContinueEnabled: false, autoContinueScope: "all", autoContinueChatKeys: [], autoContinueCurrentKey: "", autoContinuePrompt: "", autoContinueRetryFirst: true },
-      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: true, voiceChunkMs: 40, voiceDspFilter: true, voiceDisableWinIsolation: true, voiceAutoGain: true, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false },
+      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: true, voiceChunkMs: 40, voiceDspFilter: true, voiceDisableWinIsolation: true, voiceAutoGain: true, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false, smartSelfCheck: false, protectPersonalChrome: false },
       pcControl: typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false },
     },
     pcStatus: null,
@@ -2749,7 +2749,7 @@ function createStudioPanel(options) {
         ? sanitizeOptimizationSettings(mergedOpt)
         : mergedOpt;
       const optCtrl = ensureRudexOptimizer();
-      if (optCtrl) optCtrl.apply(state.settings.optimization, state.locale);
+      if (optCtrl) optCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale);
       if (typeof patch.optimization.voiceInputMode === "string" || typeof patch.optimization.voiceEnabled === "boolean") {
         syncHostVoiceInputModeFlag(state.settings.optimization.voiceEnabled !== false ? state.settings.optimization.voiceInputMode : "native");
       }
@@ -3040,7 +3040,7 @@ function createStudioPanel(options) {
           state.settings.optimization.voiceCustomLangs = prevCustomLangs;
         }
         const optCtrl = ensureRudexOptimizer();
-        if (optCtrl) optCtrl.apply(state.settings.optimization, state.locale);
+        if (optCtrl) optCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale);
         const effVoiceMode = state.settings.optimization.voiceEnabled !== false ? state.settings.optimization.voiceInputMode : "native";
         syncHostVoiceInputModeFlag(effVoiceMode);
         if (state.settings.optimization.voiceInputMode !== "audio_clip" && (voiceMemoRecState.active || voiceMemoRecState.starting)) {
@@ -4494,9 +4494,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.0.0" },
+          installed: realU.installed || { version: pluginMeta.version || "6.0.1" },
           remote: {
-            version: pluginMeta.version || "6.0.0",
+            version: pluginMeta.version || "6.0.1",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6570,20 +6570,28 @@ function createStudioPanel(options) {
       <div class="section-group">
         <span class="section-label">${escHtml(isRu ? "Сезонные эффекты Antigravity" : "Antigravity Seasonal Effects")}</span>
         <div class="card">
-          <div class="row-item">
+          ${(() => {
+            const snowAvail = isHostSnowAvailable();
+            const effSnowOn = snowAvail && draft.seasonalSnow !== false;
+            const snowDesc = snowAvail
+              ? (isRu ? "Снег и морозные узоры на окне ввода — синхронизируется с кнопкой «Скрыть снег» и подстраивается под выбранную тему." : "Snowfall and frost corners on the composer — synced 2-way with Antigravity's Hide snow control and adapted to every theme.")
+              : (isRu ? "Недоступно в вашей версии Antigravity — отключено автоматически, ничего не перехватывается." : "Not available in your Antigravity version — automatically off with zero interference.");
+            return `
+          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Зимнее оформление и снег" : "Holiday Snow & Corner Frost")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Снег и морозные узоры на окне ввода — синхронизируется с кнопкой «Скрыть снег» и подстраивается под выбранную тему." : "Snowfall and frost corners on the composer — synced 2-way with Antigravity's Hide snow control and adapted to every theme.")}</span>
+              <span class="row-desc">${escHtml(snowDesc)}</span>
             </div>
-            <button type="button" class="switch${draft.seasonalSnow !== false ? " is-on" : ""}" role="switch" aria-checked="${draft.seasonalSnow !== false ? "true" : "false"}" data-action="toggle-seasonal-snow" aria-label="${escAttr(isRu ? "Зимнее оформление и снег" : "Holiday Snow & Corner Frost")}"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${effSnowOn ? " is-on" : ""}" role="switch" aria-checked="${effSnowOn ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-seasonal-snow" aria-label="${escAttr(isRu ? "Зимнее оформление и снег" : "Holiday Snow & Corner Frost")}"><span class="switch-thumb"></span></button>
           </div>
-          <div class="row-item">
+          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}</span>
               <span class="row-desc">${escHtml(isRu ? "Прячет всплывающую плашку «Скрыть снег ×» над окном ввода и защищает снег от случайного отключения кликом." : "Hides the floating «Hide snow ×» pill above the composer and prevents accidental clicks from disabling snow.")}</span>
             </div>
-            <button type="button" class="switch${draft.hideSnowDismissBtn === true ? " is-on" : ""}" role="switch" aria-checked="${draft.hideSnowDismissBtn === true ? "true" : "false"}" data-action="toggle-hide-snow-btn" aria-label="${escAttr(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}"><span class="switch-thumb"></span></button>
-          </div>
+            <button type="button" class="switch${snowAvail && draft.hideSnowDismissBtn === true ? " is-on" : ""}" role="switch" aria-checked="${snowAvail && draft.hideSnowDismissBtn === true ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-hide-snow-btn" aria-label="${escAttr(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}"><span class="switch-thumb"></span></button>
+          </div>`;
+          })()}
         </div>
       </div>
 
@@ -7550,6 +7558,14 @@ function createStudioPanel(options) {
           ${optToggle("animFreezeHidden", isRu ? "Приостанавливать анимации при свёрнутом окне" : "Pause Animations When Window Is Minimized", isRu ? "Экономит заряд и GPU, когда Antigravity свёрнут." : "Saves battery & GPU while Antigravity is minimized.")}
         </div>
       </div>
+
+      <div class="section-group" data-opt-sec="opt-sec-experimental">
+        <span class="section-label">${isRu ? "Экспериментальные функции агента (по умолчанию ВЫКЛ)" : "Experimental Agent Features (OFF by default)"}</span>
+        <div class="card">
+          ${optToggle("smartSelfCheck", isRu ? "Умная проверка слепых зон (UI / 3D / ПК / Git)" : "Smart Blind-Spot Self-Check (UI / 3D / PC / Git)", isRu ? "По умолчанию выключена, чтобы системные инструкции моделей Google работали в чистом виде и свободно обновлялись. При включении добавляет 1 кэшируемую подсказку (~75 токенов, 0 доп. шагов) только в задачах с вёрсткой/скриншотами, 3D-ракурсами (+X/-X) и релизами Git." : "Off by default so stock Google model instructions remain 100% untouched. When enabled, adds a cached ~75-token check (0 extra turns) only on UI/screenshot, 3D multi-angle, and Git release tasks.")}
+          ${optToggle("protectPersonalChrome", isRu ? "Защищать личный Chrome от локальных превью (localhost)" : "Protect Personal Chrome from localhost Previews", isRu ? "По умолчанию выключена. При включении перенаправляет localhost / 127.0.0.1 / file:// из chrome-devtools во встроенный изолированный субагент browser, не затрагивая ваши личные вкладки Chrome." : "Off by default. When enabled, redirects localhost / 127.0.0.1 / file:// from chrome-devtools to the built-in isolated browser subagent so your personal Chrome tabs stay untouched.")}
+        </div>
+      </div>
     `;
   }
 
@@ -7661,7 +7677,7 @@ function createStudioPanel(options) {
     syncHostSeasonalSnowStorage(nextApp.seasonalSnow !== false);
     syncTranslatorGreeting(nextGr);
     const presetOptCtrl = ensureRudexOptimizer();
-    if (presetOptCtrl) presetOptCtrl.apply(state.settings.optimization, (snap.locale === "ru" || snap.locale === "en") ? snap.locale : state.locale);
+    if (presetOptCtrl) presetOptCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), (snap.locale === "ru" || snap.locale === "en") ? snap.locale : state.locale);
     const presetOpt = state.settings.optimization || {};
     syncHostVoiceInputModeFlag(presetOpt.voiceEnabled !== false ? (presetOpt.voiceInputMode || "dictation_stt") : "native");
     if (translator && typeof translator.setCustomLabels === "function") {
@@ -7797,8 +7813,9 @@ function createStudioPanel(options) {
     const le = Object.assign({}, typeof RUDEX_LIVE_EDIT_DEFAULTS !== "undefined" ? RUDEX_LIVE_EDIT_DEFAULTS : {}, s.liveEditInline || {});
     const opt = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(s.optimization) : (s.optimization || {});
     const curApp = state.appearanceLivePreview ? state.appearanceDraft : s.appearance;
-    const snowOn = !(curApp && curApp.seasonalSnow === false);
-    const hideSnowBtn = Boolean(curApp && curApp.hideSnowDismissBtn === true);
+    const snowAvail = isHostSnowAvailable();
+    const snowOn = snowAvail && !(curApp && curApp.seasonalSnow === false);
+    const hideSnowBtn = snowAvail && Boolean(curApp && curApp.hideSnowDismissBtn === true);
     const tpsHidden = s.dockPosition === "hidden" || Boolean(lw.enabled && lw.onlyLimitsMode);
     const tpsSlot = tpsHidden ? "hidden" : (s.layoutMode === "floating" ? "floating" : normalizeDockPosition(s.dockPosition));
     const limSlot = !lw.enabled ? "hidden" : (lw.position === "floating" ? "floating" : (lw.position === "inline-header" || lw.layout === "inline-header" ? "inline-header" : (lw.position || "top-right")));
@@ -7919,19 +7936,19 @@ function createStudioPanel(options) {
       <div class="section-group">
         <span class="section-label">${escHtml(isRu ? "Элементы вокруг окна ввода и снег" : "Composer Extras & Holiday Snow")}</span>
         <div class="card">
-          <div class="row-item">
+          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Зимнее оформление и снег Antigravity" : "Antigravity Holiday Snow & Frost")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Синхронизирован с родной кнопкой «Скрыть снег». Автоматически сочетается со всеми темами и стилями ввода." : "Synced 2-way with native Hide snow button. Harmonized with every theme and composer style.")}</span>
+              <span class="row-desc">${escHtml(snowAvail ? (isRu ? "Синхронизирован с родной кнопкой «Скрыть снег». Автоматически сочетается со всеми темами и стилями ввода." : "Synced 2-way with native Hide snow button. Harmonized with every theme and composer style.") : (isRu ? "Недоступно в вашей версии Antigravity — отключено автоматически." : "Not available in your Antigravity version — automatically off."))}</span>
             </div>
-            <button type="button" class="switch${snowOn ? " is-on" : ""}" role="switch" aria-checked="${snowOn ? "true" : "false"}" data-action="toggle-seasonal-snow"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${snowOn ? " is-on" : ""}" role="switch" aria-checked="${snowOn ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-seasonal-snow"><span class="switch-thumb"></span></button>
           </div>
-          <div class="row-item">
+          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}</span>
               <span class="row-desc">${escHtml(isRu ? "Убирает всплывающую надпись «Скрыть снег ×» над окном ввода и не даёт случайно выключить снег кликом." : "Hides the floating «Hide snow ×» pill above the composer so snow is never accidentally dismissed.")}</span>
             </div>
-            <button type="button" class="switch${hideSnowBtn ? " is-on" : ""}" role="switch" aria-checked="${hideSnowBtn ? "true" : "false"}" data-action="toggle-hide-snow-btn"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${hideSnowBtn ? " is-on" : ""}" role="switch" aria-checked="${hideSnowBtn ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-hide-snow-btn"><span class="switch-thumb"></span></button>
           </div>
           <div class="row-item">
             <div class="row-info">
@@ -8484,7 +8501,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.0.0";
+    const ver = inst.version || pluginMeta.version || "6.0.1";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4068;
     const dynCount = pluginMeta.dynamicRulesCount || 485;
@@ -8802,6 +8819,7 @@ function createStudioPanel(options) {
             defaultProfile: state.settings.agentProfileDefault,
             customPresets: state.settings.customAgentPresets || [],
             liveEditInline: state.settings.liveEditInline,
+            optimization: state.settings.optimization,
             personaHtml: renderPersonaTab(),
             isRu,
             newAgentPresetName: state.newAgentPresetName,
@@ -8883,7 +8901,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.0.0")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.0.1")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -11454,7 +11472,23 @@ function createStudioPanel(options) {
   let storageChangedHandler = null;
   let inspectorCardDragState = null;
 
+  function isHostSnowAvailable() {
+    if (options && options.hostCapabilities && options.hostCapabilities.seasonalSnow === false) return false;
+    try {
+      if (doc && typeof doc.querySelector === "function") {
+        const domSnow = doc.querySelector('[data-testid="holiday-snow-overlay"]:not([data-rudex-synth-snow="1"]), [data-testid="holiday-frost-overlay"], [data-testid="holiday-frost-dismiss-button"]');
+        if (domSnow) return true;
+      }
+      if (win && win.localStorage && typeof win.localStorage.getItem === "function") {
+        if (win.localStorage.getItem("jetski.seasonalTouches.enabled") !== null) return true;
+      }
+    } catch (_e) {}
+    if (state.hostStorageSnowAbsent === true) return false;
+    return true;
+  }
+
   function syncHostSeasonalSnowStorage(enabled) {
+    if (!isHostSnowAvailable()) return;
     invokeIpc("storage:update-items", {
       "jetski.seasonalTouches.enabled": enabled ? "true" : "false",
     });
@@ -12367,8 +12401,12 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     const ap = typeof rv5NormalizeAgentProfile === "function" ? rv5NormalizeAgentProfile(state.chatAgentProfile) : (state.chatAgentProfile || {});
     const isRu = state.locale !== "en";
-    const activeTags = typeof rv5SummarizeActiveToggles === "function" ? rv5SummarizeActiveToggles(ap, isRu) : [];
-    const isCustomActive = Boolean(ap.enabled && activeTags.length > 0);
+    const baseTags = typeof rv5SummarizeActiveToggles === "function" ? rv5SummarizeActiveToggles(ap, isRu) : [];
+    const hasActivePersona = Boolean(state.chatPersona && state.chatPersona.enabled && state.chatPersona.text && state.chatPersona.text.trim());
+    const activeTags = hasActivePersona
+      ? [isRu ? "Персона" : "Persona"].concat(baseTags)
+      : baseTags;
+    const isCustomActive = Boolean((ap.enabled && baseTags.length > 0) || hasActivePersona);
     let label = isRu ? "Инструменты" : "Tools";
     if (isCustomActive) {
       label = activeTags.length === 1 ? activeTags[0] : `${activeTags[0]} +${activeTags.length - 1}`;
@@ -12644,9 +12682,11 @@ button[data-rudex-local-rec-mic="1"] svg {
     const tel = state.telemetry || {};
     const hasExactCtx = Number(tel.exactContextTokens) > 0;
     const usedCtxTok = hasExactCtx ? Number(tel.exactContextTokens) : Number(tel.chatTokens) || 0;
+    const hasActivePersona = Boolean(state.chatPersona && state.chatPersona.enabled && state.chatPersona.text && state.chatPersona.text.trim());
     const nextHtml = rv5BuildChatDockHtml({
       agentProfile: state.chatAgentProfile,
       defaultProfile: state.settings.agentProfileDefault,
+      personaEnabled: hasActivePersona,
       customPresets: state.settings.customAgentPresets || [],
       liveEdits: state.liveEdits || [],
       dismissedIds: state.dismissedLiveEditIds,
@@ -17503,6 +17543,13 @@ button[data-rudex-local-rec-mic="1"] svg {
       saveChatAgentProfile(clean, { setAsDefault: keepDef });
       return;
     }
+    if (action === "quick-disable-persona") {
+      state.chatPersona.enabled = false;
+      persistPersona(false);
+      renderChatDockMount();
+      if (state.isOpen) renderStructure();
+      return;
+    }
     if (action === "quick-toggle-agent") {
       const k = actionEl.getAttribute("data-key");
       const keepDef = Boolean(state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats);
@@ -18464,7 +18511,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "toggle-composer-drafts") {
-      saveSettingsPatch({ composerDraftsEnabled: state.settings.composerDraftsEnabled === false });
+      const nextDrafts = state.settings.composerDraftsEnabled === false;
+      saveSettingsPatch({ composerDraftsEnabled: nextDrafts });
+      const optCtrl = ensureRudexOptimizer();
+      if (optCtrl) optCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: nextDrafts }), state.locale);
       return;
     }
     if (action === "toggle-input-history") {
@@ -19687,7 +19737,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         curOpt[key] = nextVal;
         state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(curOpt) : curOpt;
         const optCtrl = ensureRudexOptimizer();
-        if (optCtrl) optCtrl.apply(state.settings.optimization, state.locale);
+        if (optCtrl) optCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale);
         if (key === "voiceEnabled") {
           syncHostVoiceInputModeFlag(nextVal ? state.settings.optimization.voiceInputMode : "native");
           if (!nextVal && optCtrl && typeof optCtrl.setDictating === "function") {
@@ -19710,7 +19760,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         const curOpt = Object.assign({}, state.settings.optimization || {}, { [key]: val });
         state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(curOpt) : curOpt;
         const optCtrl = ensureRudexOptimizer();
-        if (optCtrl) optCtrl.apply(state.settings.optimization, state.locale);
+        if (optCtrl) optCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale);
         if (key === "voiceInputMode") {
           const effVoiceMode = state.settings.optimization.voiceEnabled !== false ? state.settings.optimization.voiceInputMode : "native";
           syncHostVoiceInputModeFlag(effVoiceMode);
@@ -22282,14 +22332,20 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     attachDomEvents();
     // 2-way sync with Antigravity native Holiday Snow storage key ("jetski.seasonalTouches.enabled")
+    // On older Antigravity versions without Holiday Snow, mark hostStorageSnowAbsent so Snow UI shows OFF cleanly with zero interference.
     if (ipc && typeof ipc.invoke === "function") {
       invokeIpc("storage:get-items").then((items) => {
         if (state.destroyed || !items || typeof items !== "object") return;
         if (Object.prototype.hasOwnProperty.call(items, "jetski.seasonalTouches.enabled")) {
+          state.hostStorageSnowAbsent = false;
           const hostSnowOn = String(items["jetski.seasonalTouches.enabled"]) !== "false";
           if (state.settings && state.settings.appearance && state.settings.appearance.seasonalSnow !== hostSnowOn) {
             setSeasonalSnowEnabled(hostSnowOn, true);
           }
+        } else if (Object.keys(items).length > 0) {
+          state.hostStorageSnowAbsent = true;
+          if (state.isOpen) renderStructure();
+          positionChatDock();
         }
       });
     }
@@ -22297,6 +22353,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       storageChangedHandler = (_ev, changes) => {
         if (state.destroyed || !changes || typeof changes !== "object") return;
         if (Object.prototype.hasOwnProperty.call(changes, "jetski.seasonalTouches.enabled")) {
+          state.hostStorageSnowAbsent = false;
           const hostSnowOn = String(changes["jetski.seasonalTouches.enabled"]) !== "false";
           if (state.settings && state.settings.appearance && state.settings.appearance.seasonalSnow !== hostSnowOn) {
             setSeasonalSnowEnabled(hostSnowOn, true);
@@ -22312,7 +22369,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     ensureInlineToolsHostStyle();
     const bootOpt = ensureRudexOptimizer();
-    if (bootOpt) bootOpt.apply(state.settings.optimization, state.locale);
+    if (bootOpt) bootOpt.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale);
     const presetOpt = state.settings.optimization || {};
     syncHostVoiceInputModeFlag(presetOpt.voiceEnabled !== false ? (presetOpt.voiceInputMode || "dictation_stt") : "native");
     renderStructure();

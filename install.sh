@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.0.0 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
+# Rudex v6.0.1 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
 # Local usage:  ./install.sh [--dry-run|--status|--plugin-only|--uninstall|--no-restart|--force]
 # Remote usage: curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 # =============================================================================
@@ -11,7 +11,7 @@ REPO_NAME="Rudex"
 BRANCH="${RUDEX_BRANCH:-main}"
 
 echo "========================================================"
-echo "  Rudex v6.0.0 -- Installer & Antigravity Patcher"
+echo "  Rudex v6.0.1 -- Installer & Antigravity Patcher"
 echo "========================================================"
 echo ""
 
@@ -71,24 +71,31 @@ find_antigravity_bin() {
       fi
     done
   else
+    for cand in \
+      "/opt/google/antigravity/antigravity" \
+      "/opt/antigravity/antigravity" \
+      "/opt/Antigravity/Antigravity" \
+      "/usr/share/antigravity/antigravity" \
+      "/usr/lib/antigravity/antigravity" \
+      "/usr/lib64/antigravity/antigravity" \
+      "$HOME/.local/share/antigravity/antigravity" \
+      "$HOME/.local/share/Antigravity/Antigravity" \
+      "/usr/local/bin/antigravity" \
+      "/usr/bin/antigravity" \
+      "/usr/bin/Antigravity"; do
+      if [ -x "$cand" ]; then
+        if command -v readlink >/dev/null 2>&1; then
+          readlink -f "$cand" 2>/dev/null || printf '%s\n' "$cand"
+        else
+          printf '%s\n' "$cand"
+        fi
+        return 0
+      fi
+    done
     if command -v antigravity >/dev/null 2>&1; then
       command -v antigravity
       return 0
     fi
-    for cand in \
-      "/usr/bin/antigravity" \
-      "/usr/bin/Antigravity" \
-      "/usr/local/bin/antigravity" \
-      "/opt/antigravity/antigravity" \
-      "/opt/Antigravity/Antigravity" \
-      "/opt/google/antigravity/antigravity" \
-      "$HOME/.local/share/antigravity/antigravity" \
-      "$HOME/.local/share/Antigravity/Antigravity"; do
-      if [ -x "$cand" ]; then
-        printf '%s\n' "$cand"
-        return 0
-      fi
-    done
   fi
   return 1
 }
@@ -388,7 +395,7 @@ else
 fi
 
 echo ""
-echo "[Rudex] Rudex v6.0.0 installed cleanly!"
+echo "[Rudex] Rudex v6.0.1 installed cleanly!"
 
 if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   echo "[Rudex] Relaunching Antigravity..."
