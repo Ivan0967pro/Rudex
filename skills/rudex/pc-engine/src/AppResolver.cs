@@ -623,6 +623,49 @@ namespace WinPilot
             catch { }
         }
 
+        public static bool ResolveShortcutTarget(string lnkPath, out string targetPath, out string args, out string workDir)
+        {
+            targetPath = null;
+            args = "";
+            workDir = "";
+            if (string.IsNullOrEmpty(lnkPath) || !lnkPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(lnkPath))
+                return false;
+            object wsh = null;
+            object shortcut = null;
+            try
+            {
+                Type wshType = Type.GetTypeFromProgID("WScript.Shell");
+                if (wshType == null) return false;
+                wsh = Activator.CreateInstance(wshType);
+                shortcut = wshType.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, wsh, new object[] { lnkPath });
+                if (shortcut == null) return false;
+                Type scType = shortcut.GetType();
+                string tp = scType.InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, shortcut, null) as string;
+                string ar = scType.InvokeMember("Arguments", System.Reflection.BindingFlags.GetProperty, null, shortcut, null) as string;
+                string wd = scType.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.GetProperty, null, shortcut, null) as string;
+                if (!string.IsNullOrEmpty(tp) && File.Exists(tp))
+                {
+                    targetPath = tp;
+                    args = ar ?? "";
+                    workDir = wd ?? "";
+                    return true;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (shortcut != null && System.Runtime.InteropServices.Marshal.IsComObject(shortcut))
+                {
+                    try { System.Runtime.InteropServices.Marshal.ReleaseComObject(shortcut); } catch { }
+                }
+                if (wsh != null && System.Runtime.InteropServices.Marshal.IsComObject(wsh))
+                {
+                    try { System.Runtime.InteropServices.Marshal.ReleaseComObject(wsh); } catch { }
+                }
+            }
+            return false;
+        }
+
         private static string CompactStr(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";

@@ -39,9 +39,9 @@ namespace WinPilot
             if (c == '{') return ParseObj(s, ref i);
             if (c == '[') return ParseArr(s, ref i);
             if (c == '"') return ParseStr(s, ref i);
-            if (c == 't') { i += 4; return true; }
-            if (c == 'f') { i += 5; return false; }
-            if (c == 'n') { i += 4; return null; }
+            if (c == 't') { i = (i + 4 <= s.Length) ? (i + 4) : s.Length; return true; }
+            if (c == 'f') { i = (i + 5 <= s.Length) ? (i + 5) : s.Length; return false; }
+            if (c == 'n') { i = (i + 4 <= s.Length) ? (i + 4) : s.Length; return null; }
             return ParseNum(s, ref i);
         }
 
@@ -53,17 +53,19 @@ namespace WinPilot
             {
                 SkipWs(s, ref i);
                 if (i < s.Length && s[i] == '}') { i++; return map; }
+                if (i >= s.Length || s[i] != '"') return null;
                 string key = ParseStr(s, ref i);
                 SkipWs(s, ref i);
-                if (i < s.Length && s[i] == ':') i++;
+                if (i >= s.Length || s[i] != ':') return null;
+                i++;
                 object val = ParseValue(s, ref i);
                 map[key] = val;
                 SkipWs(s, ref i);
                 if (i < s.Length && s[i] == ',') { i++; continue; }
                 if (i < s.Length && s[i] == '}') { i++; return map; }
-                break;
+                return null;
             }
-            return map;
+            return null;
         }
 
         private static List<object> ParseArr(string s, ref int i)
@@ -221,6 +223,11 @@ namespace WinPilot
 
         private static void WriteString(StringBuilder sb, string s)
         {
+            if (s == null)
+            {
+                sb.Append("null");
+                return;
+            }
             sb.Append('"');
             for (int i = 0; i < s.Length; i++)
             {
@@ -239,6 +246,22 @@ namespace WinPilot
                         {
                             sb.Append("\\u");
                             sb.Append(((int)c).ToString("x4"));
+                        }
+                        else if (char.IsHighSurrogate(c))
+                        {
+                            if (i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                            {
+                                sb.Append(c);
+                                sb.Append(s[++i]);
+                            }
+                            else
+                            {
+                                sb.Append("\\ufffd");
+                            }
+                        }
+                        else if (char.IsLowSurrogate(c))
+                        {
+                            sb.Append("\\ufffd");
                         }
                         else
                         {
@@ -264,7 +287,11 @@ namespace WinPilot
             object v;
             if (!d.TryGetValue(key, out v) || v == null) return defVal;
             if (v is bool) return (bool)v;
-            string s = Convert.ToString(v, CultureInfo.InvariantCulture);
+            if (v is int || v is long || v is double || v is float)
+                return Convert.ToDouble(v, CultureInfo.InvariantCulture) != 0.0;
+            string s = Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+            if (s == "1") return true;
+            if (s == "0") return false;
             bool b;
             if (bool.TryParse(s, out b)) return b;
             return defVal;

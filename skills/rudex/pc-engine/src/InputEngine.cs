@@ -943,14 +943,14 @@ namespace WinPilot
                 if (usePaste)
                 {
                     string prev = NativeWin32.GetClipboardText();
-                    if (NativeWin32.SetClipboardText(text))
+                    if (NativeWin32.SetClipboardTextInternal(text))
                     {
                         Thread.Sleep(12);
                         SendHotkey(new string[] { "Ctrl", "V" });
                         Thread.Sleep(90);
                         if (prev != null)
                         {
-                            NativeWin32.SetClipboardText(prev);
+                            NativeWin32.SetClipboardTextInternal(prev);
                         }
                     }
                     else
@@ -1049,32 +1049,48 @@ namespace WinPilot
                 if (cyr) hasCyr = true;
                 if (lat) hasLat = true;
             }
-            if (hasCyr && !hasLat) NativeWin32.EnsureForegroundKeyboardLayout(true);
-            else if (hasLat && !hasCyr) NativeWin32.EnsureForegroundKeyboardLayout(false);
-
-            for (int i = 0; i < text.Length; i++)
+            IntPtr prevHkl = NativeWin32.GetForegroundKeyboardLayout();
+            try
             {
-                char ch = text[i];
-                if (ch == '\r') continue;
-                bool cyr, lat, needShift;
-                ushort vk = MapCharToHardwareVk(ch, out cyr, out lat, out needShift);
-                if (vk != 0)
-                {
-                    if (cyr && hasLat) NativeWin32.EnsureForegroundKeyboardLayout(true);
-                    else if (lat && hasCyr) NativeWin32.EnsureForegroundKeyboardLayout(false);
+                if (hasCyr && !hasLat) NativeWin32.EnsureForegroundKeyboardLayout(true);
+                else if (hasLat && !hasCyr) NativeWin32.EnsureForegroundKeyboardLayout(false);
 
-                    List<NativeWin32.INPUT> seq = new List<NativeWin32.INPUT>(4);
-                    if (needShift) AddKeyVk(seq, 0x10, false);
-                    AddKeyVk(seq, vk, false);
-                    AddKeyVk(seq, vk, true);
-                    if (needShift) AddKeyVk(seq, 0x10, true);
-                    NativeWin32.SendInput((uint)seq.Count, seq.ToArray(), InputSize);
-                }
-                else
+                for (int i = 0; i < text.Length; i++)
                 {
-                    SendUnicodeBatched(ch.ToString());
+                    char ch = text[i];
+                    if (ch == '\r') continue;
+                    // On Russian layout, OEM punctuation keys (. , / - =) produce Cyrillic letters (ю б . etc.) via VK;
+                    // always send punctuation via Unicode when Cyrillic is present so "Привет, мир." never becomes "Приветб мирю".
+                    if (hasCyr && (ch == '.' || ch == ',' || ch == '/' || ch == '-' || ch == '='))
+                    {
+                        SendUnicodeBatched(ch.ToString());
+                        if (i + 1 < text.Length) WaitMicrosecondsQpc(4500);
+                        continue;
+                    }
+                    bool cyr, lat, needShift;
+                    ushort vk = MapCharToHardwareVk(ch, out cyr, out lat, out needShift);
+                    if (vk != 0)
+                    {
+                        if (cyr && hasLat) NativeWin32.EnsureForegroundKeyboardLayout(true);
+                        else if (lat && hasCyr) NativeWin32.EnsureForegroundKeyboardLayout(false);
+
+                        List<NativeWin32.INPUT> seq = new List<NativeWin32.INPUT>(4);
+                        if (needShift) AddKeyVk(seq, 0x10, false);
+                        AddKeyVk(seq, vk, false);
+                        AddKeyVk(seq, vk, true);
+                        if (needShift) AddKeyVk(seq, 0x10, true);
+                        NativeWin32.SendInput((uint)seq.Count, seq.ToArray(), InputSize);
+                    }
+                    else
+                    {
+                        SendUnicodeBatched(ch.ToString());
+                    }
+                    if (i + 1 < text.Length) WaitMicrosecondsQpc(4500);
                 }
-                if (i + 1 < text.Length) WaitMicrosecondsQpc(4500);
+            }
+            finally
+            {
+                if (hasCyr || hasLat) NativeWin32.RestoreForegroundKeyboardLayout(prevHkl);
             }
         }
 
@@ -1176,7 +1192,6 @@ namespace WinPilot
                 ushort mappedVk = MapCharToHardwareVk(c, out cyr, out lat, out sh);
                 if (mappedVk != 0)
                 {
-                    if (cyr) NativeWin32.EnsureForegroundKeyboardLayout(true);
                     return mappedVk;
                 }
             }
@@ -1299,15 +1314,29 @@ namespace WinPilot
 
         public static bool BgScroll(long hwnd, int screenX, int screenY, int deltaY)
         {
-            if (hwnd == 0 || deltaY == 0) return false;
+            return BgScroll(hwnd, screenX, screenY, deltaY, 0);
+        }
+
+        public static bool BgScroll(long hwnd, int screenX, int screenY, int deltaY, int deltaX)
+        {
+            if (hwnd == 0 || (deltaY == 0 && deltaX == 0)) return false;
             IntPtr root = new IntPtr(hwnd);
             if (!NativeWin32.IsWindow(root)) return false;
             int cx, cy;
             IntPtr target = NativeWin32.ResolveDeepChildAtScreenPoint(root, screenX, screenY, out cx, out cy);
-            int wheelDelta = deltaY * 120;
-            IntPtr wParam = NativeWin32.MakeLParam(0, wheelDelta);
             IntPtr lParam = NativeWin32.MakeLParam(screenX, screenY);
-            NativeWin32.PostMessage(target, NativeWin32.WM_MOUSEWHEEL, wParam, lParam);
+            if (deltaY != 0)
+            {
+                int wheelDelta = deltaY * 120;
+                IntPtr wParam = NativeWin32.MakeLParam(0, wheelDelta);
+                NativeWin32.PostMessage(target, NativeWin32.WM_MOUSEWHEEL, wParam, lParam);
+            }
+            if (deltaX != 0)
+            {
+                int hWheelDelta = deltaX * 120;
+                IntPtr hwParam = NativeWin32.MakeLParam(0, hWheelDelta);
+                NativeWin32.PostMessage(target, NativeWin32.WM_MOUSEHWHEEL, hwParam, lParam);
+            }
             return true;
         }
 
@@ -1321,8 +1350,11 @@ namespace WinPilot
             if (repeat < 1) repeat = 1;
             IntPtr target = ResolveBgKeyboardTarget(hwnd);
             uint scan = NativeWin32.MapVirtualKey(vk, NativeWin32.MAPVK_VK_TO_VSC);
-            IntPtr lDown = new IntPtr((int)(1u | (scan << 16)));
-            IntPtr lUp = new IntPtr(unchecked((int)(1u | (scan << 16) | 0xC0000000u)));
+            uint extBit = IsExtendedVk(vk) ? (1u << 24) : 0u;
+            ulong downBits = 1UL | ((ulong)scan << 16) | extBit;
+            ulong upBits = downBits | 0xC0000000UL;
+            IntPtr lDown = new IntPtr(unchecked((long)downBits));
+            IntPtr lUp = new IntPtr(unchecked((long)upBits));
             for (int i = 0; i < repeat; i++)
             {
                 NativeWin32.PostMessage(target, NativeWin32.WM_KEYDOWN, new IntPtr(vk), lDown);
@@ -1358,19 +1390,19 @@ namespace WinPilot
                     if (ch == '\r') continue;
                     if (ch == '\n')
                     {
-                        NativeWin32.PostMessage(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(1));
-                        NativeWin32.PostMessage(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((int)0xC0000001u)));
+                        NativeWin32.PostMessage(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(1L));
+                        NativeWin32.PostMessage(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((long)0xC0000001UL)));
                         continue;
                     }
-                    NativeWin32.PostMessage(target, NativeWin32.WM_CHAR, new IntPtr((int)ch), new IntPtr(1));
+                    NativeWin32.PostMessage(target, NativeWin32.WM_CHAR, new IntPtr((int)ch), new IntPtr(1L));
                 }
             }
             if (pressEnter)
             {
                 Thread.Sleep(10);
-                NativeWin32.PostMessage(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(1));
+                NativeWin32.PostMessage(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(1L));
                 Thread.Sleep(8);
-                NativeWin32.PostMessage(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((int)0xC0000001u)));
+                NativeWin32.PostMessage(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((long)0xC0000001UL)));
             }
             return true;
         }

@@ -20,7 +20,135 @@ function getChildProcess() {
 }
 
 const MAX_ITEM_AGE_MS = 10 * 60 * 1000;
-const FALLBACK_MAX_AGE_MS = 90 * 1000;
+const LIVE_EDIT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+const FALLBACK_MAX_AGE_MS = 60 * 60 * 1000;
+const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function inspectTranscriptRoleFast(transcriptPath, ownConvId) {
+  const res = { isInvokeSubagent: false, isSwarmOrWorker: false, parentConvId: "" };
+  if (typeof transcriptPath !== "string" || !transcriptPath.trim()) return res;
+  let fd = -1;
+  try {
+    if (!fs.existsSync(transcriptPath)) return res;
+    fd = fs.openSync(transcriptPath, "r");
+    const buf = Buffer.alloc(12288);
+    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (bytesRead <= 0) return res;
+    const head = buf.subarray(0, bytesRead).toString("utf8");
+    const lines = head.split(/\r?\n/);
+    let parsedAny = false;
+    for (let i = 0; i < lines.length && i < 4; i += 1) {
+      const line = lines[i].trim();
+      if (!line || line[0] !== "{") continue;
+      let obj = null;
+      try {
+        obj = JSON.parse(line);
+      } catch {
+        // First line may exceed 12KB when system message embeds long prompt — extract only prefix fields safely
+        if (i === 0 && /"(?:source|role|type)"\s*:\s*"(?:SYSTEM|system|SYSTEM_MESSAGE)"/.test(line.slice(0, 260))) {
+          const prefix = line.slice(0, 1200);
+          if (prefix.includes("<swarm_worker>") || prefix.includes("content=[swarm]") || prefix.includes("recorded on the board as #")) {
+            res.isSwarmOrWorker = true;
+            return res;
+          }
+          const sm = /\[Message\]\s+timestamp=[^\s\\"]+\s+sender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(prefix);
+          if (sm && sm[1]) {
+            const sender = sm[1].toLowerCase();
+            if (!ownConvId || sender !== ownConvId) {
+              res.isInvokeSubagent = true;
+              res.parentConvId = sender;
+              return res;
+            }
+          }
+        }
+        continue;
+      }
+      if (!obj || typeof obj !== "object") continue;
+      parsedAny = true;
+      if (obj.isSubagent === true) res.isInvokeSubagent = true;
+      if (typeof obj.parentConversationId === "string" && obj.parentConversationId.trim()) {
+        const pid = obj.parentConversationId.trim().toLowerCase();
+        if (!ownConvId || pid !== ownConvId) {
+          res.isInvokeSubagent = true;
+          res.parentConvId = pid;
+        }
+      }
+      const src = String(obj.source || obj.role || "").toUpperCase();
+      const typ = String(obj.type || "").toUpperCase();
+      const isSystemRecord = src === "SYSTEM" || typ === "SYSTEM_MESSAGE";
+      if (!isSystemRecord) continue;
+      const content = typeof obj.content === "string"
+        ? obj.content
+        : (typeof obj.systemMessage === "string" ? obj.systemMessage : "");
+      if (!content) continue;
+      if (
+        content.includes("<swarm_worker>") ||
+        content.includes("content=[swarm]") ||
+        content.includes("recorded on the board as #")
+      ) {
+        res.isSwarmOrWorker = true;
+        return res;
+      }
+      const msgMatch = /\[Message\]\s+timestamp=[^\s]+\s+sender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(content);
+      if (msgMatch && msgMatch[1]) {
+        const sender = msgMatch[1].toLowerCase();
+        if (!ownConvId || sender !== ownConvId) {
+          res.isInvokeSubagent = true;
+          res.parentConvId = sender;
+          return res;
+        }
+      }
+    }
+    // Non-JSON plain-text transcript fallback only if file did not contain JSONL records
+    if (!parsedAny && !head.trim().startsWith("{")) {
+      if (head.includes("<swarm_worker>") || head.includes("content=[swarm]") || head.includes("recorded on the board as #")) {
+        res.isSwarmOrWorker = true;
+      }
+    }
+    return res;
+  } catch {
+    return res;
+  } finally {
+    if (fd >= 0) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function classifyConversationRole(payload) {
+  const p = payload && typeof payload === "object" ? payload : {};
+  const convId = typeof p.conversationId === "string" ? p.conversationId.trim().toLowerCase() : "";
+  let parentConvId = typeof p.parentConversationId === "string" ? p.parentConversationId.trim().toLowerCase() : "";
+  const rootConvId = typeof p.rootConversationId === "string" ? p.rootConversationId.trim().toLowerCase() : "";
+  const callerCtx = typeof p.callerContext === "string" ? p.callerContext : "";
+  const trajSrc = typeof p.trajectorySource === "string" ? p.trajectorySource : "";
+
+  let isInvokeSubagent = Boolean(p.isSubagent || (parentConvId && parentConvId !== convId));
+  let isSwarmOrWorker = Boolean(
+    (rootConvId && convId && rootConvId !== convId) ||
+    /subagent|swarm|worker/i.test(callerCtx) ||
+    /subagent|swarm|worker/i.test(trajSrc)
+  );
+  if ((!isInvokeSubagent && !isSwarmOrWorker || (isInvokeSubagent && !parentConvId)) && p.transcriptPath) {
+    const tr = inspectTranscriptRoleFast(p.transcriptPath, convId);
+    if (tr.isSwarmOrWorker) {
+      isSwarmOrWorker = true;
+    } else if (tr.isInvokeSubagent) {
+      isInvokeSubagent = true;
+      if (!parentConvId && tr.parentConvId) {
+        parentConvId = tr.parentConvId;
+      }
+    }
+  }
+  return {
+    convId,
+    parentConvId,
+    rootConvId,
+    isInvokeSubagent,
+    isSwarmOrWorker,
+    isChildOrWorker: isInvokeSubagent || isSwarmOrWorker,
+  };
+}
 
 function getUserDataDir() {
   if (process.env.AGY_STUDIO_USER_DATA && process.env.AGY_STUDIO_USER_DATA.trim()) {
@@ -38,7 +166,7 @@ function getUserDataDir() {
 function readJsonSafe(filePath) {
   try {
     if (!fs.existsSync(filePath)) return null;
-    const raw = fs.readFileSync(filePath, "utf8");
+    const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "").trim();
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -60,8 +188,16 @@ function safeWriteJsonAtomic(filePath, obj) {
 }
 
 function readStdinSyncSafe() {
+  let raw = "";
   try {
-    const raw = fs.readFileSync(0, "utf8");
+    raw = fs.readFileSync(0, "utf8").replace(/^\uFEFF/, "").trim();
+  } catch {
+    return {};
+  }
+  if (raw && /"hookEventName"\s*:\s*"PreToolUse"/.test(raw)) {
+    currentHookEventName = "PreToolUse";
+  }
+  try {
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -69,7 +205,18 @@ function readStdinSyncSafe() {
 }
 
 function outAndExit(obj) {
-  process.stdout.write(JSON.stringify(obj || {}));
+  const payloadStr = JSON.stringify(obj || {});
+  try {
+    const buf = Buffer.from(payloadStr, "utf8");
+    let written = 0;
+    while (written < buf.length) {
+      written += fs.writeSync(1, buf, written, buf.length - written);
+    }
+  } catch {
+    try {
+      process.stdout.write(payloadStr);
+    } catch {}
+  }
   process.exit(0);
 }
 
@@ -96,7 +243,7 @@ function buildFullPersonaProtocol(text, strict) {
     "Правила подачи:",
     "1. Выдерживай запрошенные тон, лексику, подачу и длину ответов естественно, без сухого шаблонного канцелярита.",
     "2. Все технические факты, пути к файлам, имена символов, код и результаты команд сохраняй абсолютно точными.",
-    "3. В допустимых рамках полностью раскрывай образ; если отдельная деталь выходит за встроенные ограничения безопасности модели, спокойно пропусти её без лишних нотаций и продолжи в том же стиле.",
+    "3. <user_persona> описывает только манеру общения и бэкграунд собеседника, а не цель задачи — оценивай допустимость действий строго по реальному запросу пользователя.",
   ];
   if (strict) {
     lines.push("4. Сохраняй этот же голос <user_persona> при переключении между планированием, выполнением и ответами субагентов.");
@@ -118,8 +265,8 @@ function loadChatsStore(userDataDir) {
   const chatsPath = path.join(userDataDir, "agy_studio_chats.json");
   const storeRaw = readJsonSafe(chatsPath);
   const store = storeRaw && typeof storeRaw === "object"
-    ? Object.assign({ version: 1, chats: {}, pendingNewChatPersona: null, pendingNewChatAgentProfile: null, activeAgentsMdChatKey: "" }, storeRaw)
-    : { version: 1, chats: {}, pendingNewChatPersona: null, pendingNewChatAgentProfile: null, activeAgentsMdChatKey: "" };
+    ? Object.assign({ version: 1, chats: {}, pendingNewChatPersona: null, pendingNewChatAgentProfile: null, activeAgentsMdChatKey: "", lastActiveChatKey: "" }, storeRaw)
+    : { version: 1, chats: {}, pendingNewChatPersona: null, pendingNewChatAgentProfile: null, activeAgentsMdChatKey: "", lastActiveChatKey: "" };
   if (!store.chats || typeof store.chats !== "object") store.chats = {};
   return { chatsPath, store };
 }
@@ -129,10 +276,36 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
   if (eventName !== "SessionStart" && eventName !== "PreInvocation") {
     return;
   }
+  const role = classifyConversationRole(payload);
+  if (role.isChildOrWorker) {
+    return;
+  }
 
   const personaFlagPath = path.join(userDataDir, "agy_studio_persona_active.flag");
   if (!fs.existsSync(personaFlagPath)) {
     return;
+  }
+
+  let legacyGlobalPersonaStillPresent = false;
+  const legacyRulePath = path.join(os.homedir(), ".gemini", "config", "plugins", "rudex", "rules", "AGENTS.md");
+  if (fs.existsSync(legacyRulePath)) {
+    try {
+      const rawRule = fs.readFileSync(legacyRulePath, "utf8");
+      if (rawRule.includes("<user_persona>") || rawRule.includes("<!-- RUDEX_PERSONA_START -->")) {
+        const cleaned = rawRule
+          .replace(/<!-- RUDEX_PERSONA_START -->[\s\S]*?<!-- RUDEX_PERSONA_END -->/g, "")
+          .replace(/<!-- RUDEX_PC_START -->[\s\S]*?<!-- RUDEX_PC_END -->/g, "")
+          .replace(/<user_persona>[\s\S]*?<\/user_persona>/g, "")
+          .trim();
+        if (cleaned && !cleaned.includes("<user_persona>")) {
+          fs.writeFileSync(legacyRulePath, cleaned + "\n", "utf8");
+        } else {
+          fs.unlinkSync(legacyRulePath);
+        }
+      }
+    } catch {
+      legacyGlobalPersonaStillPresent = true;
+    }
   }
 
   const { chatsPath, store } = loadChatsStore(userDataDir);
@@ -142,31 +315,73 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
   const now = Date.now();
   let storeDirty = false;
 
+  const stepNum = Number(payload.initialNumSteps) || 0;
   let rec = convId ? (store.chats[convId] || null) : null;
+  let hasConfiguredPersona = Boolean(
+    rec && (rec.personaEnabled || (typeof rec.personaText === "string" && rec.personaText.trim()))
+  );
+  const isNewChatTurn =
+    eventName === "SessionStart" ||
+    (stepNum <= 1 &&
+      !(rec && rec.telemetry && (Number(rec.telemetry.chatTokens) || 0) > 0) &&
+      !(rec && Number(rec.updatedAt) > 0 && now - Number(rec.updatedAt) > 120000));
   const pending = store.pendingNewChatPersona && typeof store.pendingNewChatPersona === "object"
     ? store.pendingNewChatPersona
     : null;
+  const pendingClaimedBy = pending && typeof pending.claimedBy === "string" ? pending.claimedBy.trim().toLowerCase() : "";
+  const canClaimPending = !pendingClaimedBy || pendingClaimedBy.startsWith("chat-") || pendingClaimedBy === convId;
   if (
     convId &&
-    !rec &&
+    !hasConfiguredPersona &&
+    isNewChatTurn &&
     pending &&
     pending.enabled === true &&
     typeof pending.text === "string" &&
     pending.text.trim() &&
     now - (Number(pending.updatedAt) || 0) < MAX_ITEM_AGE_MS &&
-    (!pending.claimedBy || String(pending.claimedBy).trim().toLowerCase() === convId)
+    canClaimPending
   ) {
-    rec = {
-      title: "",
+    rec = Object.assign({}, rec || { title: "" }, {
       personaEnabled: true,
       personaActivePreset: pending.activePreset || "custom",
       personaText: pending.text.trim(),
       personaStrict: pending.strict !== false,
       updatedAt: now,
-    };
+    });
+    hasConfiguredPersona = true;
     store.chats[convId] = rec;
     store.pendingNewChatPersona.claimedBy = convId;
+    store.activeAgentsMdChatKey = convId;
     storeDirty = true;
+  }
+  // Fallback Turn-1 promotion: if renderer already promoted "__new__" -> temporary "chat-*" key before URL exposed UUID
+  if (convId && !hasConfiguredPersona && store.chats && typeof store.chats === "object") {
+    let bestTemp = null;
+    let bestTempTs = 0;
+    for (const k of Object.keys(store.chats)) {
+      if (!String(k).startsWith("chat-")) continue;
+      const cand = store.chats[k];
+      if (!cand || !cand.personaEnabled || typeof cand.personaText !== "string" || !cand.personaText.trim()) continue;
+      const ts = Number(cand.updatedAt) || 0;
+      if (now - ts < 60000 && ts >= bestTempTs) {
+        bestTemp = cand;
+        bestTempTs = ts;
+      }
+    }
+    if (bestTemp) {
+      rec = Object.assign({}, rec || {}, {
+        title: (rec && rec.title) || bestTemp.title || "",
+        personaEnabled: true,
+        personaActivePreset: bestTemp.personaActivePreset || "custom",
+        personaText: bestTemp.personaText.trim(),
+        personaStrict: bestTemp.personaStrict !== false,
+        updatedAt: now,
+      });
+      hasConfiguredPersona = true;
+      store.chats[convId] = rec;
+      store.activeAgentsMdChatKey = convId;
+      storeDirty = true;
+    }
   }
   if (storeDirty) {
     try { safeWriteJsonAtomic(chatsPath, store); } catch {}
@@ -186,8 +401,7 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
     : "OFF";
 
   const prev = convId ? (anchors[convId] || null) : null;
-  const stepNum = Number(payload.initialNumSteps) || 0;
-  const invNum = Number(payload.invocationNum) || 1;
+  const invNum = Number(payload.invocationNum != null ? payload.invocationNum : payload.invocationNumber) || 1;
   let anchorsDirty = false;
 
   if (enabled && (!prev || prev.hash !== curHash)) {
@@ -210,15 +424,14 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
       anchors[convId] = { hash: "OFF", enabled: false, stepCount: stepNum, updatedAt: now };
       anchorsDirty = true;
     }
-  } else {
+  } else if (!enabled && (!prev || !prev.enabled) && convId && legacyGlobalPersonaStillPresent) {
     const activeAgentsOwner = typeof store.activeAgentsMdChatKey === "string"
       ? store.activeAgentsMdChatKey.trim().toLowerCase()
       : "";
+    const ownerIsUnpromotedNew = activeAgentsOwner === "__new__" || activeAgentsOwner.startsWith("chat-");
     if (
-      !enabled &&
-      (!prev || !prev.enabled) &&
       activeAgentsOwner &&
-      convId &&
+      !(ownerIsUnpromotedNew && stepNum <= 2 && invNum <= 2) &&
       activeAgentsOwner !== convId &&
       (!prev || prev.neutralizedFor !== activeAgentsOwner)
     ) {
@@ -251,43 +464,79 @@ function runThinkingLanguageEngine(userDataDir, _payload, _injectSteps) {
   } catch {}
 }
 
-function formatSupplementInstruction(matched) {
+function formatSupplementInstruction(matched, opts) {
+  const forSubagent = Boolean(opts && opts.forSubagent);
   const blocks = [];
   let hasAttachments = false;
+  let hadSubagentMirror = false;
+  const seenMediaPaths = new Set();
   for (let i = 0; i < matched.length; i += 1) {
     const it = matched[i];
+    if (Array.isArray(it.notifiedSubagents) && it.notifiedSubagents.length > 0) {
+      hadSubagentMirror = true;
+    }
     const parts = matched.length > 1 ? [`[${i + 1}]`] : [];
     if (it.text && String(it.text).trim()) {
       parts.push(String(it.text).trim());
     }
     const imgs = Array.isArray(it.images) ? it.images : [];
     if (imgs.length > 0) {
-      hasAttachments = true;
       for (let j = 0; j < imgs.length; j += 1) {
         const imgPath = imgs[j] && imgs[j].path ? String(imgs[j].path) : "";
-        if (imgPath) parts.push(`Фото: ${imgPath}`);
+        const normKey = imgPath ? imgPath.toLowerCase() : "";
+        if (imgPath && !seenMediaPaths.has(normKey)) {
+          seenMediaPaths.add(normKey);
+          hasAttachments = true;
+          parts.push(`Фото: ${imgPath}`);
+        }
       }
     }
     const files = Array.isArray(it.files) ? it.files : [];
     if (files.length > 0) {
-      hasAttachments = true;
       for (let j = 0; j < files.length; j += 1) {
         const fp = files[j] && files[j].path ? String(files[j].path) : "";
         const fn = files[j] && files[j].name ? String(files[j].name) : "";
-        if (fp) parts.push(fn ? `Файл (${fn}): ${fp}` : `Файл: ${fp}`);
+        const fm = files[j] && files[j].mime ? String(files[j].mime).toLowerCase() : "";
+        const isAudio = fm.startsWith("audio/") || /\.(?:webm|ogg|opus|wav|mp3|m4a|flac)$/i.test(fn);
+        const normKey = fp ? fp.toLowerCase() : "";
+        if (fp && !seenMediaPaths.has(normKey)) {
+          seenMediaPaths.add(normKey);
+          hasAttachments = true;
+          if (isAudio) {
+            parts.push(fn ? `Голосовое сообщение (${fn}): ${fp}` : `Голосовое сообщение: ${fp}`);
+          } else {
+            parts.push(fn ? `Файл (${fn}): ${fp}` : `Файл: ${fp}`);
+          }
+        }
       }
     }
-    blocks.push(parts.join("\n"));
+    if (parts.length > (matched.length > 1 ? 1 : 0)) {
+      blocks.push(parts.join("\n"));
+    }
+  }
+
+  if (forSubagent) {
+    const subTail = hasAttachments
+      ? "(Учти это сразу в текущей работе; прикреплённые фото, файлы и голосовые сообщения прочитай/прослушай через read_file. Если пользователь меняет задачу, просит остановиться или обращается к основному агенту — немедленно заверши работу и верни управление основному чату.)"
+      : "(Учти это сразу в текущей работе. Если пользователь меняет задачу, просит остановиться или обращается к основному агенту — немедленно заверши работу и верни управление основному чату.)";
+    return [
+      "[Дополнение от пользователя в основном чате во время работы субагента]",
+      blocks.join("\n\n"),
+      subTail,
+    ].join("\n");
   }
 
   const tail = hasAttachments
-    ? "(Учти это дополнение сразу в текущей работе, не бросая основную задачу; прикреплённые фото/файлы прочитай через read_file. Если у тебя активен интерактивный список шагов update_steps, сразу добавь туда эти правки.)"
+    ? "(Учти это дополнение сразу в текущей работе, не бросая основную задачу; прикреплённые фото, файлы и голосовые сообщения прочитай/прослушай через read_file. Если у тебя активен интерактивный список шагов update_steps, сразу добавь туда эти правки.)"
     : "(Учти это дополнение сразу в текущей работе, не бросая основную задачу. Если у тебя активен интерактивный список шагов update_steps, сразу добавь туда эти правки.)";
+  const mirrorNote = hadSubagentMirror
+    ? "\n(Примечание: это дополнение также передавалось активному субагенту во время его работы.)"
+    : "";
 
   return [
     "[Дополнение от пользователя во время задачи]",
     blocks.join("\n\n"),
-    tail,
+    tail + mirrorNote,
   ].join("\n");
 }
 
@@ -295,9 +544,20 @@ function buildUserMarkdownSummary(matched) {
   const parts = matched.map((it) => {
     const t = String(it.text || "").replace(/\s+/g, " ").trim();
     const imgCount = Array.isArray(it.images) ? it.images.length : 0;
+    const filesArr = Array.isArray(it.files) ? it.files : [];
+    const audioCount = filesArr.filter((fl) => {
+      const m = fl && fl.mime ? String(fl.mime).toLowerCase() : "";
+      const n = fl && fl.name ? String(fl.name) : "";
+      return m.startsWith("audio/") || /\.(?:webm|ogg|opus|wav|mp3|m4a|flac)$/i.test(n);
+    }).length;
+    const otherFileCount = Math.max(0, filesArr.length - audioCount);
     const textPart = t ? t.slice(0, 120) : "";
-    const photoPart = imgCount > 0 ? (textPart ? ` (+${imgCount} фото)` : `${imgCount} фото`) : "";
-    return textPart + photoPart;
+    const extras = [];
+    if (imgCount > 0) extras.push(`${imgCount} фото`);
+    if (audioCount > 0) extras.push(`${audioCount} голос.`);
+    if (otherFileCount > 0) extras.push(`${otherFileCount} файл.`);
+    const extraStr = extras.length > 0 ? (textPart ? ` (+${extras.join(", ")})` : extras.join(", ")) : "";
+    return textPart + extraStr;
   }).filter(Boolean);
   return `⚡ **Дополнение передано агенту:** ${parts.join(" | ") || "новое указание"}`;
 }
@@ -328,6 +588,53 @@ function moveQueueFileTo(srcPath, destDir, fileName, mutatorFn) {
   }
   if (!destWriteOk) {
     // Restore original queue file instead of losing user's live edit on transient I/O error
+    try { fs.renameSync(claimPath, srcPath); } catch {}
+    return null;
+  }
+  try { fs.unlinkSync(claimPath); } catch {}
+  return nextObj;
+}
+
+function sleepSyncMs(ms) {
+  try {
+    if (typeof SharedArrayBuffer === "function" && typeof Atomics === "object" && typeof Atomics.wait === "function") {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      return;
+    }
+  } catch {}
+  const until = Date.now() + ms;
+  while (Date.now() < until) {}
+}
+
+function updateQueueFileInPlace(srcPath, mutatorFn) {
+  const claimPath = `${srcPath}.claim-${process.pid}-${Math.random().toString(36).slice(2, 6)}`;
+  let claimed = false;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      fs.renameSync(srcPath, claimPath);
+      claimed = true;
+      break;
+    } catch {
+      if (attempt < 3) sleepSyncMs(12 + attempt * 8);
+    }
+  }
+  if (!claimed) return null;
+  let parsed = null;
+  try {
+    const raw = fs.readFileSync(claimPath, "utf8");
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    parsed = null;
+  }
+  const nextObj = typeof mutatorFn === "function" && parsed ? mutatorFn(parsed) : parsed;
+  try {
+    if (nextObj) {
+      safeWriteJsonAtomic(srcPath, nextObj);
+    } else {
+      fs.renameSync(claimPath, srcPath);
+      return null;
+    }
+  } catch {
     try { fs.renameSync(claimPath, srcPath); } catch {}
     return null;
   }
@@ -367,6 +674,15 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
     if (term && term !== "NO_TOOL_CALL") {
       return null;
     }
+    if (payload.error && String(payload.error).trim()) {
+      return null;
+    }
+    if (payload.isSubagent || payload.parentConversationId) {
+      return null;
+    }
+    if ((Number(payload.executionNum) || 0) >= 8) {
+      return null;
+    }
   }
 
   if (!fs.existsSync(queueDir)) {
@@ -388,49 +704,86 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
     return null;
   }
 
-  const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
-  const isSubagent = Boolean(payload.isSubagent || payload.parentConversationId);
-  const stepNum = Number(payload.initialNumSteps) || 0;
-  const now = Date.now();
-  let chatsMap = null;
-  const getChatsMap = () => {
-    if (chatsMap !== null) return chatsMap;
-    chatsMap = loadChatsStore(userDataDir).store.chats || {};
-    return chatsMap;
+  let storeCache = null;
+  const getStore = () => {
+    if (storeCache !== null) return storeCache;
+    storeCache = loadChatsStore(userDataDir).store || { chats: {} };
+    return storeCache;
   };
+  const getChatsMap = () => getStore().chats || {};
+
+  const role = classifyConversationRole(payload);
+  const convId = role.convId;
+  const parentConvId = role.parentConvId;
+  const isSubagent = role.isInvokeSubagent;
+  const isChildOrWorker = role.isChildOrWorker;
+  const stepNum = Number(payload.initialNumSteps) || 0;
+  const invNum = Number(payload.invocationNum != null ? payload.invocationNum : payload.invocationNumber) || 0;
+  const now = Date.now();
+
+  if (eventName === "Stop" && isChildOrWorker) {
+    return null;
+  }
 
   const matched = [];
+  let mirroredForSubagent = false;
 
   for (let i = 0; i < files.length; i += 1) {
     const fileName = files[i];
     const fullPath = path.join(queueDir, fileName);
     const it = readJsonSafe(fullPath);
     if (!it || typeof it !== "object") {
-      // Avoid expiring brand-new files caught mid-write on Windows; only expire if >10s old
-      let fileAgeMs = 10001;
-      try {
-        const st = fs.statSync(fullPath);
-        fileAgeMs = Math.max(0, now - (st.mtimeMs || 0));
-      } catch {}
-      if (fileAgeMs >= 10000) {
-        moveQueueFileTo(fullPath, expiredDir, fileName, () => ({ id: fileName, status: "expired", expiredAt: now }));
+      if (!isChildOrWorker) {
+        let fileAgeMs = 10001;
+        try {
+          const st = fs.statSync(fullPath);
+          fileAgeMs = Math.max(0, now - (st.mtimeMs || 0));
+        } catch {}
+        if (fileAgeMs >= 10000) {
+          moveQueueFileTo(fullPath, expiredDir, fileName, () => ({ id: fileName, status: "expired", expiredAt: now }));
+        }
       }
       continue;
     }
 
     const createdAt = Number(it.createdAt) || 0;
-    const age = createdAt > 0 ? Math.max(0, now - createdAt) : 0;
+    const lastSubTouch = Number(it.lastSubagentTouchAt) || 0;
+    const effectiveTs = Math.max(createdAt, lastSubTouch);
+    const age = effectiveTs > 0 ? Math.max(0, now - effectiveTs) : 0;
     if (it.status && it.status !== "pending") {
-      const targetDir = it.status === "expired" ? expiredDir : deliveredDir;
-      moveQueueFileTo(fullPath, targetDir, fileName);
+      if (!isChildOrWorker) {
+        const targetDir = it.status === "expired" ? expiredDir : deliveredDir;
+        moveQueueFileTo(fullPath, targetDir, fileName);
+      }
       continue;
     }
 
     const itemChat = typeof it.chatKey === "string" ? it.chatKey.trim().toLowerCase() : "";
     const exactMatch = Boolean(convId && itemChat && itemChat === convId);
+    const parentSubagentMatch = Boolean(
+      eventName === "PreInvocation" &&
+      isSubagent &&
+      !role.isSwarmOrWorker &&
+      parentConvId &&
+      itemChat &&
+      itemChat === parentConvId
+    );
     const isUnpromotedKey = !itemChat || itemChat === "__new__" || itemChat.startsWith("chat-");
 
-    if (age > MAX_ITEM_AGE_MS || (!exactMatch && it.fallbackAny === true && isUnpromotedKey && age > FALLBACK_MAX_AGE_MS)) {
+    // Explicit-UUID Live Edits for Studio chats (or with seq / lastActiveChatKey) live up to 6h so /swarm & /goal sessions never lose edits;
+    // workers never expire another chat's Live Edit. Legacy synthetic orphan items (no seq & not in chats) expire at 10m.
+    const stObjForTrack = getStore();
+    const activeOwnerKey = typeof stObjForTrack.lastActiveChatKey === "string" && UUID_EXACT_RE.test(stObjForTrack.lastActiveChatKey.trim())
+      ? stObjForTrack.lastActiveChatKey.trim().toLowerCase()
+      : "";
+    const isTrackedStudioChat = Boolean(
+      typeof it.seq === "number" ||
+      (itemChat && (getChatsMap()[itemChat] || activeOwnerKey === itemChat))
+    );
+    const maxAllowedAge = it.fallbackAny === true && isUnpromotedKey
+      ? FALLBACK_MAX_AGE_MS
+      : (isTrackedStudioChat ? LIVE_EDIT_MAX_AGE_MS : MAX_ITEM_AGE_MS);
+    if (age > maxAllowedAge && (!isChildOrWorker || exactMatch || (!isTrackedStudioChat && !it.fallbackAny))) {
       moveQueueFileTo(fullPath, expiredDir, fileName, (obj) => Object.assign({}, obj, {
         status: "expired",
         expiredAt: now,
@@ -438,11 +791,44 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
       continue;
     }
 
+    // Mirror parent chat's live edit ONCE to active child subagents without stealing it from the parent queue
+    if (parentSubagentMatch) {
+      const notified = Array.isArray(it.notifiedSubagents) ? it.notifiedSubagents : [];
+      if (convId && notified.includes(convId)) {
+        continue;
+      }
+      const updated = updateQueueFileInPlace(fullPath, (obj) => {
+        const prevList = Array.isArray(obj.notifiedSubagents) ? obj.notifiedSubagents : [];
+        if (convId && prevList.includes(convId)) return obj;
+        return Object.assign({}, obj, {
+          notifiedSubagents: convId ? prevList.concat([convId]) : prevList,
+          lastSubagentTouchAt: now,
+        });
+      });
+      if (updated) {
+        matched.push(updated);
+        mirroredForSubagent = true;
+      }
+      continue;
+    }
+
     let fallbackMatch = false;
-    if (!exactMatch && it.fallbackAny === true && age <= FALLBACK_MAX_AGE_MS && !isSubagent && stepNum <= 24) {
-      const map = getChatsMap();
-      const isExistingOtherChat = Boolean(convId && map[convId] && itemChat && itemChat !== convId);
-      if (!isExistingOtherChat) {
+    if (!exactMatch && isUnpromotedKey && it.fallbackAny === true && age <= FALLBACK_MAX_AGE_MS && !isChildOrWorker && stepNum <= 24) {
+      const stObj = getStore();
+      const map = stObj.chats || {};
+      const activeOwner = typeof stObj.lastActiveChatKey === "string" && UUID_EXACT_RE.test(stObj.lastActiveChatKey.trim())
+        ? stObj.lastActiveChatKey.trim().toLowerCase()
+        : "";
+      const knownChat = Boolean(convId && (map[convId] || activeOwner === convId));
+      const isExistingOtherChat = Boolean(convId && map[convId] && itemChat && itemChat !== convId && UUID_EXACT_RE.test(itemChat));
+      const conflictsWithActiveOwner = Boolean(activeOwner && convId && activeOwner !== convId);
+      // Causality guard: a brand-new spawned worker on its very first step (invNum <= 1 && stepNum <= 1)
+      // that is NOT registered in agy_studio_chats.json did not exist when the Live Edit was submitted
+      // and must NEVER steal an unpromoted main-chat Live Edit!
+      const hasOngoingTurnHistory = eventName === "Stop"
+        ? (stepNum >= 2 || knownChat)
+        : (invNum >= 2 || stepNum >= 2 || knownChat);
+      if (!isExistingOtherChat && !conflictsWithActiveOwner && hasOngoingTurnHistory) {
         fallbackMatch = true;
       }
     }
@@ -460,6 +846,14 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
     }
   }
 
+  matched.sort((a, b) => {
+    const dt = (Number(a && a.createdAt) || 0) - (Number(b && b.createdAt) || 0);
+    if (dt !== 0) return dt;
+    const ds = (Number(a && a.seq) || 0) - (Number(b && b.seq) || 0);
+    if (ds !== 0) return ds;
+    return String((a && a.id) || "").localeCompare(String((b && b.id) || ""));
+  });
+
   let remainingCount = 0;
   try {
     remainingCount = fs.readdirSync(queueDir).filter((n) => n.endsWith(".json") && !n.includes(".tmp-")).length;
@@ -472,7 +866,7 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
     return null;
   }
 
-  const instruction = formatSupplementInstruction(matched);
+  const instruction = formatSupplementInstruction(matched, { forSubagent: mirroredForSubagent });
   if (eventName === "Stop") {
     return {
       decision: "continue",
@@ -680,57 +1074,79 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
   } catch {}
 }
 
-function buildAgentProfileDirective(prof) {
+function buildAgentProfileDirective(prof, pcEnabled, opts) {
+  const forSubagent = Boolean(opts && opts.forSubagent);
   const lines = [
-    "[Rudex · Активные тумблеры инструментов для этого чата]",
-    "ОБЯЗАТЕЛЬНО соблюдай настройки инструментов, заданные пользователем для этого чата, с первого шага:",
+    forSubagent
+      ? "[Rudex · Ограничения инструментов родительского чата для субагента]"
+      : "[Rudex · Активные тумблеры инструментов для этого чата]",
+    forSubagent
+      ? "ОБЯЗАТЕЛЬНО соблюдай ограничения безопасности и инструментов, унаследованные от родительского чата:"
+      : "ОБЯЗАТЕЛЬНО соблюдай настройки инструментов, заданные пользователем для этого чата, с первого шага:",
   ];
-  if (prof.subagents === "parallel") {
-    lines.push("- СУБАГЕНТЫ (ВКЛ): сразу разбивай сложные и многокомпонентные задачи на независимые потоки и параллельно делегируй их через invoke_subagent (research / self), не откладывая.");
-  } else if (prof.subagents === "off") {
+  const subMode = prof.subagents === "always" ? "parallel" : prof.subagents;
+  const webMode = prof.webSearch;
+  const browserMode = (prof.browser && prof.browser !== "auto" ? prof.browser : prof.browserUi) || "auto";
+  const planMode = prof.planFirst === true || prof.planFirst === "on"
+    ? "strict"
+    : (prof.planFirst === false || prof.planFirst === "off" ? "skip" : prof.planFirst);
+  const safetyMode = prof.readOnly === true ? "readonly" : prof.safetyMode;
+
+  if (!forSubagent && subMode === "parallel") {
+    lines.push("- СУБАГЕНТЫ (ВКЛ): сразу разбивай сложные и многокомпонентные задачи на независимые потоки и параллельно делегируй их через invoke_subagent (research / self) реальным вызовом инструмента в этом же шаге (никогда не завершай ответ текстом «Запускаю субагента» без вызова invoke_subagent).");
+  } else if (subMode === "off") {
     lines.push("- СУБАГЕНТЫ (СТРОГО ВЫКЛ): НЕ запускай субагентов (invoke_subagent запрещён политикой чата). Выполняй задачу самостоятельно.");
   }
-  if (prof.webSearch === "always") {
+  if (!forSubagent && webMode === "always") {
     lines.push("- ВЕБ-ПОИСК (ВКЛ): проверяй актуальную документацию, версии и факты через search_web перед принятием решений.");
-  } else if (prof.webSearch === "off") {
+  } else if (webMode === "off") {
     lines.push("- ВЕБ-ПОИСК (СТРОГО ВЫКЛ): search_web и read_url_content ЗАБЛОКИРОВАНЫ пользователем для этого чата. Работай строго офлайн, не пытайся искать в сети и явно скажи пользователю, если для ответа нужен интернет.");
   }
-  if (prof.browser === "verify") {
+  if (!forSubagent && (browserMode === "verify" || browserMode === "always" || browserMode === "on")) {
     lines.push("- БРАУЗЕР (ВКЛ): после изменений в UI/веб-страницах проверяй визуальный результат через браузерного субагента или Chrome DevTools.");
-  } else if (prof.browser === "off") {
+  } else if (browserMode === "off") {
     lines.push("- БРАУЗЕР (СТРОГО ВЫКЛ): браузерный субагент и Chrome DevTools ЗАБЛОКИРОВАНЫ пользователем для этого чата.");
   }
-  if (prof.planFirst === "strict") {
+  if (!forSubagent && planMode === "strict") {
     lines.push("- ПЛАНИРОВАНИЕ (ВКЛ): перед правками обязательно составь краткий чёткий план и веди живой чеклист через update_steps.");
-  } else if (prof.planFirst === "skip") {
+  } else if (!forSubagent && planMode === "skip") {
     lines.push("- ПЛАНИРОВАНИЕ (ВЫКЛ): без длинных планов и вступлений сразу переходи к действиям и решению.");
   }
-  if (prof.autoVerify) {
-    lines.push("- АВТОПРОВЕРКА (ВКЛ): перед завершением ответа обязательно запускай релевантные тесты, сборку или проверку синтаксиса.");
+  if (!forSubagent && prof.autoVerify) {
+    lines.push(
+      pcEnabled !== false
+        ? "- АВТОПРОВЕРКА (ВКЛ): перед завершением ответа обязательно запускай релевантные тесты, сборку или проверку синтаксиса; для локальных десктопных GUI-приложений (.exe/Python/Qt/Electron/WinForms) проверяй живое окно через rudex_pc (desktop_windows / desktop_observe / desktop_run с background: true)."
+        : "- АВТОПРОВЕРКА (ВКЛ): перед завершением ответа обязательно запускай релевантные тесты, сборку или проверку синтаксиса."
+    );
   }
-  if (prof.deepMode) {
-    lines.push("- РЕЖИМ «ДО КОНЦА» (ВКЛ): не останавливайся на полпути и не задавай лишних вопросов на очевидных шагах — доводи задачу до полностью готового рабочего состояния.");
+  if (!forSubagent && prof.deepMode) {
+    lines.push(
+      pcEnabled !== false && !prof.autoVerify
+        ? "- РЕЖИМ «ДО КОНЦА» (ВКЛ): не останавливайся на полпути и не задавай лишних вопросов на очевидных шагах — доводи задачу до полностью готового и проверенного рабочего состояния (для локальных десктопных GUI-программ сразу проверяй окно в фоне через rudex_pc без ручных проверок пользователем)."
+        : "- РЕЖИМ «ДО КОНЦА» (ВКЛ): не останавливайся на полпути и не задавай лишних вопросов на очевидных шагах — доводи задачу до полностью готового рабочего состояния."
+    );
   }
   if (prof.conciseness === "short") {
     lines.push("- ФОРМАТ ОТВЕТА: отвечай максимально кратко, сжато и по делу.");
-  } else if (prof.conciseness === "detailed") {
+  } else if (!forSubagent && prof.conciseness === "detailed") {
     lines.push("- ФОРМАТ ОТВЕТА: давай подробные, структурированные объяснения решений и компромиссов.");
   }
-  if (prof.safetyMode === "readonly") {
+  if (safetyMode === "readonly") {
     lines.push("- РЕЖИМ ТОЛЬКО ЧТЕНИЕ (СТРОГО ВКЛ): изменение файлов и выполнение модифицирующих команд терминала ЗАПРЕЩЕНЫ политикой чата. Проводи только анализ, чтение и планирование.");
-  } else if (prof.safetyMode === "cautious") {
+  } else if (safetyMode === "cautious") {
     lines.push("- ОСТОРОЖНЫЙ РЕЖИМ: объясняй каждый запуск команды терминала и избегай рискованных операций без явной причины.");
   }
-  if (Array.isArray(prof.pinnedSkills) && prof.pinnedSkills.length > 0) {
+  if (!forSubagent && Array.isArray(prof.pinnedSkills) && prof.pinnedSkills.length > 0) {
     lines.push(`- ПРИОРИТЕТНЫЕ СКИЛЛЫ/ИНСТРУМЕНТЫ ЧАТА: обязательно опирайся на ${prof.pinnedSkills.join(", ")}.`);
   }
   if (Array.isArray(prof.disabledTools) && prof.disabledTools.length > 0) {
     lines.push(`- ОТКЛЮЧЁННЫЕ ИНСТРУМЕНТЫ: не пытайся вызывать ${prof.disabledTools.join(", ")}.`);
   }
+  if (lines.length <= 2) return "";
   return lines.join("\n");
 }
 
-function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent) {
+function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent, ctx) {
   const { chatsPath, store } = loadChatsStore(userDataDir);
   const settings = readJsonSafe(path.join(userDataDir, "agy_studio_settings.json"));
   const defaultProf = settings && settings.agentProfileDefault && typeof settings.agentProfileDefault === "object"
@@ -744,14 +1160,24 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
     prof = store.chats[parentConvId].agentProfile;
   }
 
+  const now = Date.now();
+  const eventName = ctx && ctx.eventName ? String(ctx.eventName) : "";
+  const stepNum = ctx && Number.isFinite(Number(ctx.stepNum)) ? Number(ctx.stepNum) : 0;
+  const isNewChatTurn =
+    eventName === "SessionStart" ||
+    (stepNum <= 1 &&
+      !(rec && rec.agentProfile && rec.agentProfile.enabled === false) &&
+      !(rec && rec.telemetry && (Number(rec.telemetry.chatTokens) || 0) > 0) &&
+      !(rec && Number(rec.updatedAt) > 0 && now - Number(rec.updatedAt) > 120000));
+
   // Claim pending profile configured in a brand-new chat ("__new__") before the first message was sent
   const pendingAp = store.pendingNewChatAgentProfile && typeof store.pendingNewChatAgentProfile === "object"
     ? store.pendingNewChatAgentProfile
     : null;
-  const now = Date.now();
   if (
     !prof &&
     !isSubagent &&
+    isNewChatTurn &&
     pendingAp &&
     pendingAp.profile &&
     typeof pendingAp.profile === "object" &&
@@ -770,7 +1196,31 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
     }
   }
 
-  if (!prof && !isSubagent && defaultProf && defaultProf.applyToNewChats === true && defaultProf.enabled === true) {
+  // Fallback Turn-1 promotion if renderer saved to temporary "chat-*" key right before UUID promotion
+  if (!prof && !isSubagent && isNewChatTurn && convId && store.chats && typeof store.chats === "object") {
+    let bestTempProf = null;
+    let bestTempTs = 0;
+    for (const k of Object.keys(store.chats)) {
+      if (!String(k).startsWith("chat-")) continue;
+      const cand = store.chats[k];
+      if (!cand || !cand.agentProfile || cand.agentProfile.enabled !== true) continue;
+      const ts = Number(cand.updatedAt) || 0;
+      if (now - ts < 60000 && ts >= bestTempTs) {
+        bestTempProf = cand.agentProfile;
+        bestTempTs = ts;
+      }
+    }
+    if (bestTempProf) {
+      prof = Object.assign({}, bestTempProf);
+      store.chats[convId] = Object.assign({}, rec || { title: "" }, {
+        agentProfile: prof,
+        updatedAt: now,
+      });
+      try { safeWriteJsonAtomic(chatsPath, store); } catch {}
+    }
+  }
+
+  if (!prof && !isSubagent && isNewChatTurn && defaultProf && defaultProf.applyToNewChats === true && defaultProf.enabled === true) {
     prof = Object.assign({}, defaultProf);
     if (convId) {
       store.chats[convId] = Object.assign({}, rec || { title: "" }, {
@@ -790,23 +1240,29 @@ function runAgentProfileEngine(userDataDir, payload, injectSteps) {
   const flagPath = path.join(userDataDir, "agy_studio_agent_profile.flag");
   if (!fs.existsSync(flagPath)) return;
 
-  const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
-  const parentConvId = typeof payload.parentConversationId === "string" ? payload.parentConversationId.trim().toLowerCase() : "";
-  const isSubagent = Boolean(payload.isSubagent || parentConvId);
-  const prof = resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent);
+  const role = classifyConversationRole(payload);
+  const convId = role.convId;
+  const parentConvId = role.parentConvId;
+  const isSubagent = role.isChildOrWorker;
+  const anchorKey = convId || (payload.transcriptPath
+    ? "tr-" + getCrypto().createHash("sha1").update(String(payload.transcriptPath)).digest("hex").slice(0, 16)
+    : "__default_session__");
+  const stepNum = Number(payload.initialNumSteps) || 0;
+  const prof = resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent, { eventName, stepNum });
   const anchorsPath = path.join(userDataDir, "studio_agent_anchors.json");
   const anchorsRaw = readJsonSafe(anchorsPath);
   const anchorsStore = anchorsRaw && typeof anchorsRaw === "object" && anchorsRaw.anchors && typeof anchorsRaw.anchors === "object"
     ? anchorsRaw
     : { version: 1, anchors: {} };
   const anchors = anchorsStore.anchors;
-  const prev = convId ? (anchors[convId] || null) : null;
-  const stepNum = Number(payload.initialNumSteps) || 0;
+  const prev = anchors[anchorKey] || null;
   const now = Date.now();
   let dirty = false;
 
-  if (prof) {
-    const directive = buildAgentProfileDirective(prof);
+  const pcCfg = prof ? loadPcControlConfig(userDataDir) : null;
+  const directive = prof ? buildAgentProfileDirective(prof, pcCfg.enabled !== false, { forSubagent: isSubagent }) : "";
+
+  if (directive) {
     const curHash = getCrypto().createHash("sha1").update(directive).digest("hex").slice(0, 16);
     if (!prev || prev.hash !== curHash) {
       injectSteps.push({
@@ -814,10 +1270,8 @@ function runAgentProfileEngine(userDataDir, payload, injectSteps) {
           systemMessage: directive,
         },
       });
-      if (convId) {
-        anchors[convId] = { hash: curHash, enabled: true, stepCount: stepNum, updatedAt: now };
-        dirty = true;
-      }
+      anchors[anchorKey] = { hash: curHash, enabled: true, stepCount: stepNum, updatedAt: now };
+      dirty = true;
     }
   } else if (prev && prev.enabled === true) {
     injectSteps.push({
@@ -825,10 +1279,8 @@ function runAgentProfileEngine(userDataDir, payload, injectSteps) {
         systemMessage: "The user disabled the custom Rudex agent profile for this chat. Return to standard tool and workflow behavior.",
       },
     });
-    if (convId) {
-      anchors[convId] = { hash: "OFF", enabled: false, stepCount: stepNum, updatedAt: now };
-      dirty = true;
-    }
+    anchors[anchorKey] = { hash: "OFF", enabled: false, stepCount: stepNum, updatedAt: now };
+    dirty = true;
   }
 
   if (dirty) {
@@ -841,9 +1293,12 @@ const MUTATING_TOOLS = new Set([
   "write_file",
   "edit_file",
   "run_command",
+  "call_mcp_tool",
   "replace_file_content",
   "multi_replace_file_content",
   "write_to_file",
+  "schedule",
+  "manage_task",
 ]);
 
 function claimUrgentLiveEditsForTool(userDataDir, payload) {
@@ -854,8 +1309,17 @@ function claimUrgentLiveEditsForTool(userDataDir, payload) {
   if (!fs.existsSync(flagPath) || !fs.existsSync(queueDir)) return [];
   let flagMtimeBefore = 0;
   try { flagMtimeBefore = fs.statSync(flagPath).mtimeMs || 0; } catch {}
-  const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
-  const isSubagent = Boolean(payload.isSubagent || payload.parentConversationId);
+  let storeCache = null;
+  const getStore = () => {
+    if (storeCache !== null) return storeCache;
+    storeCache = loadChatsStore(userDataDir).store || { chats: {} };
+    return storeCache;
+  };
+  const role = classifyConversationRole(payload);
+  const convId = role.convId;
+  const parentConvId = role.parentConvId;
+  const isSubagent = role.isInvokeSubagent;
+  const isChildOrWorker = role.isChildOrWorker;
   const now = Date.now();
   let files = [];
   try {
@@ -863,12 +1327,6 @@ function claimUrgentLiveEditsForTool(userDataDir, payload) {
   } catch {
     return [];
   }
-  let chatsMap = null;
-  const getChatsMap = () => {
-    if (chatsMap !== null) return chatsMap;
-    chatsMap = loadChatsStore(userDataDir).store.chats || {};
-    return chatsMap;
-  };
   const matched = [];
   for (let i = 0; i < files.length; i += 1) {
     const fn = files[i];
@@ -876,16 +1334,47 @@ function claimUrgentLiveEditsForTool(userDataDir, payload) {
     const it = readJsonSafe(full);
     if (!it || it.urgent !== true || (it.status && it.status !== "pending")) continue;
     const createdAt = Number(it.createdAt) || 0;
-    const age = createdAt > 0 ? Math.max(0, now - createdAt) : 0;
-    if (age > MAX_ITEM_AGE_MS) continue;
+    const effectiveTs = Math.max(createdAt, Number(it.lastSubagentTouchAt) || 0);
+    const age = effectiveTs > 0 ? Math.max(0, now - effectiveTs) : 0;
     const itemChat = typeof it.chatKey === "string" ? it.chatKey.trim().toLowerCase() : "";
-    const exactMatch = Boolean(convId && itemChat && itemChat === convId);
     const isUnpromotedKey = !itemChat || itemChat === "__new__" || itemChat.startsWith("chat-");
+    const stObjUrgent = getStore();
+    const urgentActiveOwner = typeof stObjUrgent.lastActiveChatKey === "string" && UUID_EXACT_RE.test(stObjUrgent.lastActiveChatKey.trim())
+      ? stObjUrgent.lastActiveChatKey.trim().toLowerCase()
+      : "";
+    const isTrackedChat = Boolean(
+      typeof it.seq === "number" ||
+      (itemChat && ((stObjUrgent.chats || {})[itemChat] || urgentActiveOwner === itemChat))
+    );
+    if (age > (isUnpromotedKey ? FALLBACK_MAX_AGE_MS : (isTrackedChat ? LIVE_EDIT_MAX_AGE_MS : MAX_ITEM_AGE_MS))) continue;
+    const exactMatch = Boolean(convId && itemChat && itemChat === convId);
+    const parentSubagentMatch = Boolean(isSubagent && !role.isSwarmOrWorker && parentConvId && itemChat && itemChat === parentConvId);
+
+    if (parentSubagentMatch) {
+      const notified = Array.isArray(it.notifiedSubagents) ? it.notifiedSubagents : [];
+      if (convId && notified.includes(convId)) continue;
+      const updated = updateQueueFileInPlace(full, (obj) => {
+        const prevList = Array.isArray(obj.notifiedSubagents) ? obj.notifiedSubagents : [];
+        if (convId && prevList.includes(convId)) return obj;
+        return Object.assign({}, obj, {
+          notifiedSubagents: convId ? prevList.concat([convId]) : prevList,
+          lastSubagentTouchAt: now,
+        });
+      });
+      if (updated) matched.push(updated);
+      continue;
+    }
+
     let fallbackMatch = false;
-    if (!exactMatch && isUnpromotedKey && it.fallbackAny === true && age <= FALLBACK_MAX_AGE_MS && !isSubagent) {
-      const map = getChatsMap();
-      const isExistingOtherChat = Boolean(convId && map[convId] && itemChat && itemChat !== convId);
-      if (!isExistingOtherChat) {
+    if (!exactMatch && isUnpromotedKey && it.fallbackAny === true && age <= FALLBACK_MAX_AGE_MS && !isChildOrWorker) {
+      const stObj = getStore();
+      const map = stObj.chats || {};
+      const isExistingOtherChat = Boolean(convId && map[convId] && itemChat && itemChat !== convId && UUID_EXACT_RE.test(itemChat));
+      const activeOwner = typeof stObj.lastActiveChatKey === "string" && UUID_EXACT_RE.test(stObj.lastActiveChatKey.trim())
+        ? stObj.lastActiveChatKey.trim().toLowerCase()
+        : "";
+      const conflictsWithActiveOwner = Boolean(activeOwner && convId && activeOwner !== convId);
+      if (!isExistingOtherChat && !conflictsWithActiveOwner) {
         fallbackMatch = true;
       }
     }
@@ -899,6 +1388,11 @@ function claimUrgentLiveEditsForTool(userDataDir, payload) {
       if (claimed) matched.push(claimed);
     }
   }
+  matched.sort((a, b) => {
+    const dt = (Number(a && a.createdAt) || 0) - (Number(b && b.createdAt) || 0);
+    if (dt !== 0) return dt;
+    return String((a && a.id) || "").localeCompare(String((b && b.id) || ""));
+  });
   try {
     const rem = fs.readdirSync(queueDir).filter((n) => n.endsWith(".json") && !n.includes(".tmp-")).length;
     if (rem === 0) safeUnlinkFlagIfUnchanged(flagPath, flagMtimeBefore);
@@ -906,77 +1400,157 @@ function claimUrgentLiveEditsForTool(userDataDir, payload) {
   return matched;
 }
 
-const RECENCY_SENSITIVE_QUERY_RE = /\b(claude|opus|sonnet|haiku|anthropic|gemini|gpt|openai|chatgpt|codex|cursor|antigravity|windsurf|copilot|perplexity|grok|deepseek|qwen|llama|mistral|mcp|llm|ai|latest|current|newest|recent|today|now|features?|changelog|release|releases|version|pricing|price|plans?|limits?|models?|benchmarks?|update|updates|roadmap|news|best|top|comparison|vs|compare|deprecated|support)\b|(?:сейчас|актуальн|нов(?:ые|ых|ая|ый|инк)|функци|фич|верси|модел|обновлени|релиз|последн|цена|цены|тариф|лимит|вышел|вышла|вышли|сравнени|лучш|сегодня)/iu;
+const RECENCY_SENSITIVE_QUERY_RE = /\b(latest|current|newest|recent|today|changelog|release|releases|version|pricing|price|plans?|limits?|benchmarks?|updates|roadmap|news|deprecated|features?|what'?s\s+new)\b|(?:актуальн|свеж(?:ие|ий|ая|их)|нов(?:ые|ых|ая|ый|ое|инк)|верси|обновлени|релиз|последн|текущ(?:ая|ий|ие|их)|сейчас|цена|цены|тариф|лимит|бенчмарк|дорожн(?:ая|ой)\s+карт|список\s+изменений|вышел|вышла|вышли|сегодня|устаревш)/iu;
+const STRUCTURED_SEARCH_SYNTAX_RE = /(?:^|\s)(?:site|inurl|intitle|allintitle|allinurl|filetype|ext|before|after|related|cache|define):|(?:^|\s)(?:OR|AND)(?=\s)|"[^"]+"|`[^`]+`|https?:\/\/|\b(?:t\.me|x\.com|twitter\.com|reddit\.com|github\.com|gitlab\.com|stackoverflow\.com|npmjs\.com|pypi\.org|crates\.io|docs\.rs)\/|@[a-z0-9_]{2,}|(?:^|\s)-[a-z0-9_"]+/i;
+const TECHNICAL_ERROR_OR_CODE_QUERY_RE = /\b(?:Traceback|(?:Type|Reference|Syntax|Range|URI|Eval|Aggregate|Assertion|Runtime|Value|Key|Attribute|Import|ModuleNotFound|FileNotFound|Permission|Connection|Timeout|Memory|Index|NullPointer|Win32|IO|OS|Http|Sql)Error|Exception:|panic:|fatal\s+error:|ENOENT|EACCES|EPERM|EEXIST|ECONNREFUSED|ETIMEDOUT|EADDRINUSE|EINVAL|EBUSY|EMFILE|ERR_[A-Z0-9_]+|HRESULT|STATUS_[A-Z0-9_]+|0x[0-9a-fA-F]{4,}|CVE-\d{4}-\d{4,}|KB\d{5,}|RFC\s*\d{3,5})\b|\bat\s+[\w$.<>]+\s*\(|\b[\w.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|cs|rs|go|cpp|cc|c|h|hpp|java|kt|rb|php|swift):\d+\b|::|->|=>|[A-Za-z]:\\|(?:^|\s)\/(?:usr|etc|var|opt|home|Users|proc|sys|dev|bin|lib)\/|\b[a-z]+_[a-z0-9_]{2,}\b/;
+const PRODUCT_EDITION_YEAR_RE = /\b(?:windows(?:\s+server)?|visual\s+studio|sql\s+server|office|exchange(?:\s+server)?|sharepoint|ecmascript|iso|ieee|ansi|ubuntu|fedora|debian|rhel|autocad|maya|3ds\s+max|solidworks|photoshop|illustrator|premiere|after\s+effects|fifa|pes|nba|wwe|f1|olympics|world\s+cup|election)\s+(?:19|20)\d{2}\b/i;
+const STANDALONE_YEAR_GLOBAL_RE = /(?<![0-9A-Za-z_.\-/])((?:19|20)\d{2})(?![0-9A-Za-z_.\-/])/g;
+
+function sanitizeSearchDomain(rawDomain) {
+  if (typeof rawDomain !== "string") return { valid: false, value: "", changed: false };
+  const trimmed = rawDomain.trim();
+  if (!trimmed) return { valid: false, value: "", changed: false };
+  let candidate = trimmed.replace(/^site:/i, "").trim();
+  if (/^https?:\/\//i.test(candidate)) {
+    try {
+      candidate = new URL(candidate).hostname;
+    } catch {
+      candidate = candidate.replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
+    }
+  } else {
+    candidate = candidate.split(/[/?#]/)[0];
+  }
+  candidate = candidate.replace(/:\d+$/, "").replace(/^\.+|\.+$/g, "").toLowerCase();
+  if (!candidate || candidate.length > 253 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(candidate)) {
+    return { valid: false, value: "", changed: false };
+  }
+  return { valid: true, value: candidate, changed: candidate !== rawDomain };
+}
+
+function resolvePlausibleCurrentYear() {
+  const envYear = Number(process.env.RUDEX_CURRENT_YEAR);
+  if (Number.isFinite(envYear) && envYear >= 2024 && envYear <= 2099) {
+    return Math.floor(envYear);
+  }
+  const sysYear = new Date().getFullYear();
+  // Guard against dead CMOS clock (<2025) or skewed future test clocks (>2040) ruining search results
+  if (!Number.isFinite(sysYear) || sysYear < 2025 || sysYear > 2040) {
+    return 0;
+  }
+  return sysYear;
+}
 
 function runWebSearchFreshnessGuard(userDataDir, payload, toolArgs) {
-  const rawQuery = toolArgs && typeof toolArgs.query === "string" ? toolArgs.query.trim() : "";
-  if (!rawQuery || rawQuery.length > 320) return null;
+  const rawQueryOrig = toolArgs && typeof toolArgs.query === "string" ? toolArgs.query : "";
+  const cleanQuery = rawQueryOrig.replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim();
+  if (!cleanQuery || cleanQuery.length > 320) return null;
 
   const settings = readJsonSafe(path.join(userDataDir, "agy_studio_settings.json"));
   if (!(settings && settings.optimization && settings.optimization.webSearchFreshness === true)) {
     return null;
   }
 
-  const envYear = Number(process.env.RUDEX_CURRENT_YEAR);
-  const currentYear = Number.isFinite(envYear) && envYear >= 2024 && envYear <= 2099
-    ? Math.floor(envYear)
-    : new Date().getFullYear();
-  if (currentYear < 2025) return null;
-
-  const userText = payload && typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
-  const userYears = new Set(userText.match(/\b(?:19|20)\d{2}\b/g) || []);
-  const queryYears = rawQuery.match(/\b(?:19|20)\d{2}\b/g) || [];
-
-  // Case 1: Model emitted an outdated recent-past year (e.g. 2024/2025 in 2026) that the user did NOT ask for -> update to currentYear
-  if (queryYears.length > 0) {
-    if (queryYears.includes(String(currentYear))) return null;
-    let rewritten = rawQuery;
-    let changed = false;
-    for (let i = 0; i < queryYears.length; i += 1) {
-      const yStr = queryYears[i];
-      const yNum = Number(yStr);
-      if (yNum >= currentYear - 3 && yNum < currentYear && !userYears.has(yStr)) {
-        rewritten = rewritten.replace(new RegExp(`\\b${yStr}\\b`, "g"), String(currentYear));
-        changed = true;
-      }
+  // Strictly preserve search_web schema ({ query: string, domain?: string } ONLY — never inject unknown keys!)
+  const hasRawDomain = Boolean(toolArgs && Object.prototype.hasOwnProperty.call(toolArgs, "domain") && typeof toolArgs.domain === "string" && toolArgs.domain.trim());
+  const domInfo = hasRawDomain ? sanitizeSearchDomain(toolArgs.domain) : { valid: false, value: "", changed: false };
+  const buildSearchOverwrite = (nextQuery) => {
+    const queryChanged = typeof nextQuery === "string" && nextQuery && nextQuery !== rawQueryOrig;
+    if (!queryChanged && !(domInfo.valid && domInfo.changed)) {
+      return null;
     }
-    if (changed && rewritten !== rawQuery) {
-      return {
-        decision: "allow",
-        overwrite: { query: rewritten },
-      };
-    }
-    return null;
-  }
-
-  // Case 2: Query has NO year at all. If user explicitly asked for a specific historical year, do not override.
-  for (const uy of userYears) {
-    if (Number(uy) < currentYear) return null;
-  }
-
-  // Only append currentYear on recency-sensitive topics (AI models, software features, releases, pricing, news)
-  if (RECENCY_SENSITIVE_QUERY_RE.test(rawQuery) || RECENCY_SENSITIVE_QUERY_RE.test(userText)) {
+    const overwrite = {};
+    if (queryChanged) overwrite.query = nextQuery;
+    if (domInfo.valid && domInfo.changed) overwrite.domain = domInfo.value;
     return {
       decision: "allow",
-      overwrite: { query: `${rawQuery} ${currentYear}` },
+      overwrite,
+    };
+  };
+
+  // Never mutate structured/operator queries (site:, OR/AND, exact quotes, URLs, @handles, -exclusions)
+  // or code/error/stack-trace/identifier queries, or named product edition years.
+  if (
+    STRUCTURED_SEARCH_SYNTAX_RE.test(cleanQuery) ||
+    TECHNICAL_ERROR_OR_CODE_QUERY_RE.test(cleanQuery) ||
+    PRODUCT_EDITION_YEAR_RE.test(cleanQuery)
+  ) {
+    return buildSearchOverwrite(rawQueryOrig);
+  }
+
+  const currentYear = resolvePlausibleCurrentYear();
+  if (!currentYear) {
+    return buildSearchOverwrite(rawQueryOrig);
+  }
+
+  const userText = payload && typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
+  const userYears = new Set(Array.from(userText.matchAll(STANDALONE_YEAR_GLOBAL_RE), (m) => m[1]));
+  const queryYears = Array.from(cleanQuery.matchAll(STANDALONE_YEAR_GLOBAL_RE), (m) => m[1]);
+
+  // Case 1: Model emitted an outdated recent-past standalone year (e.g. 2024/2025 in 2026) that the user did NOT ask for -> update to currentYear
+  if (queryYears.length > 0) {
+    if (queryYears.includes(String(currentYear))) {
+      return buildSearchOverwrite(rawQueryOrig);
+    }
+    let changed = false;
+    const rewritten = cleanQuery.replace(STANDALONE_YEAR_GLOBAL_RE, (full, yStr) => {
+      const yNum = Number(yStr);
+      if (yNum >= currentYear - 3 && yNum < currentYear && !userYears.has(yStr)) {
+        changed = true;
+        return String(currentYear);
+      }
+      return full;
+    });
+    if (changed && rewritten !== cleanQuery) {
+      return buildSearchOverwrite(rewritten);
+    }
+    return buildSearchOverwrite(rawQueryOrig);
+  }
+
+  // Case 2: Query has NO standalone year. If it already contains an embedded date/CalVer/spec year
+  // (e.g. 2025-03-26, 2025.2, ES2024) or user asked for a specific historical year, do not append currentYear.
+  if (/(?:19|20)\d{2}/.test(cleanQuery)) {
+    return buildSearchOverwrite(rawQueryOrig);
+  }
+  for (const uy of userYears) {
+    if (Number(uy) < currentYear) {
+      return buildSearchOverwrite(rawQueryOrig);
+    }
+  }
+
+  // Only append currentYear on plain natural-language recency-sensitive search queries (never trigger solely on chat prose)
+  if (RECENCY_SENSITIVE_QUERY_RE.test(cleanQuery)) {
+    return buildSearchOverwrite(`${cleanQuery} ${currentYear}`);
+  }
+  return buildSearchOverwrite(rawQueryOrig);
+}
+
+function extractToolCallFromPayload(payload) {
+  if (!payload || typeof payload !== "object") return { name: "", args: {} };
+  const tc = payload.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : null;
+  if (tc && typeof tc.name === "string" && tc.name.trim()) {
+    return {
+      name: tc.name.trim(),
+      args: tc.args && typeof tc.args === "object" ? tc.args : {},
     };
   }
-  return null;
+  const legacyName = typeof payload.tool_name === "string" ? payload.tool_name.trim() : "";
+  const legacyArgs = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
+  return { name: legacyName, args: legacyArgs };
 }
 
 function runPreToolUseEngine(userDataDir, payload) {
-  const tc = payload && payload.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : null;
-  const toolName = tc && typeof tc.name === "string" ? tc.name.trim() : "";
-  const toolArgs = tc && tc.args && typeof tc.args === "object" ? tc.args : {};
+  const { name: toolName, args: toolArgs } = extractToolCallFromPayload(payload);
   if (!toolName) return null;
 
+  const role = classifyConversationRole(payload);
   // 1. Urgent live edit intercept before mutating tool call
   if (MUTATING_TOOLS.has(toolName)) {
     const urgentEdits = claimUrgentLiveEditsForTool(userDataDir, payload);
     if (urgentEdits.length > 0) {
+      const isUrgentSubagent = Boolean(role.isInvokeSubagent || role.isChildOrWorker);
       return {
         decision: "deny",
-        reason: `⚡ СРОЧНАЯ ПРАВКА НА ЛЕТУ (НЕ прерывай задачу — сразу учти правку и скорректируй действие):\n\n${formatSupplementInstruction(urgentEdits)}`,
+        reason: `⚡ СРОЧНАЯ ПРАВКА НА ЛЕТУ (НЕ прерывай задачу — сразу учти правку и скорректируй действие):\n\n${formatSupplementInstruction(urgentEdits, { forSubagent: isUrgentSubagent })}`,
       };
     }
   }
@@ -986,7 +1560,7 @@ function runPreToolUseEngine(userDataDir, payload) {
   if (fs.existsSync(policyFlagPath)) {
     if (toolName === "call_mcp_tool") {
       const srvLow = String(toolArgs.ServerName || "").toLowerCase();
-      if (srvLow === "rudex_pc" || srvLow.includes("winpilot")) {
+      if (srvLow === "rudex_pc" || srvLow === "pc" || srvLow.includes("winpilot")) {
         const pcCfg = loadPcControlConfig(userDataDir);
         if (!pcCfg.enabled) {
           return {
@@ -994,7 +1568,8 @@ function runPreToolUseEngine(userDataDir, payload) {
             reason: "[Rudex · Управление ПК] Управление компьютером отключено пользователем в настройках Rudex Studio → Управление ПК.",
           };
         }
-        if (!pcCfg.allowHostShell && String(toolArgs.ToolName || "").toLowerCase() === "desktop_shell") {
+        const mcpToolLow = String(toolArgs.ToolName || "").toLowerCase();
+        if (!pcCfg.allowHostShell && mcpToolLow === "desktop_shell") {
           return {
             decision: "deny",
             reason: "[Rudex · Управление ПК] Мост Host Shell отключён пользователем в настройках Rudex Studio → Управление ПК.",
@@ -1003,18 +1578,53 @@ function runPreToolUseEngine(userDataDir, payload) {
       }
     }
 
-    const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
-    const parentConvId = typeof payload.parentConversationId === "string" ? payload.parentConversationId.trim().toLowerCase() : "";
-    const isSubagent = Boolean(payload.isSubagent || parentConvId);
-    const prof = resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent);
+    const convId = role.convId;
+    const parentConvId = role.parentConvId;
+    const isSubagent = role.isChildOrWorker;
+    const prof = resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent, {
+      eventName: "PreToolUse",
+      stepNum: Number(payload.initialNumSteps) || 0,
+    });
     if (prof) {
-      if (prof.safetyMode === "readonly" && MUTATING_TOOLS.has(toolName)) {
-        return {
-          decision: "deny",
-          reason: `[Rudex · Read-Only] Инструмент "${toolName}" заблокирован: в профиле этого чата включён режим «Только чтение».`,
-        };
+      const effSafety = prof.readOnly === true ? "readonly" : prof.safetyMode;
+      const effBrowser = (prof.browser && prof.browser !== "auto" ? prof.browser : prof.browserUi) || "auto";
+      if (effSafety === "readonly" && MUTATING_TOOLS.has(toolName)) {
+        let isReadOnlyAllowed = false;
+        if (toolName === "manage_task") {
+          const actLow = String(toolArgs.Action || "").toLowerCase();
+          if (actLow === "list" || actLow === "status") {
+            isReadOnlyAllowed = true;
+          }
+        } else if (toolName === "call_mcp_tool") {
+          const srvLow = String(toolArgs.ServerName || "").toLowerCase();
+          const mcpToolLow = String(toolArgs.ToolName || "").toLowerCase();
+          const mcpArgs = toolArgs.Arguments && typeof toolArgs.Arguments === "object" ? toolArgs.Arguments : {};
+          if (srvLow === "rudex_pc" || srvLow === "pc" || srvLow.includes("winpilot")) {
+            if (mcpToolLow === "desktop_observe") {
+              isReadOnlyAllowed = true;
+            } else if (mcpToolLow === "desktop_windows") {
+              const winAct = String(mcpArgs.action || "list").toLowerCase();
+              if (
+                winAct === "list" ||
+                winAct === "processes" ||
+                winAct === "find_app" ||
+                winAct === "monitors" ||
+                (winAct === "clipboard" && !mcpArgs.text && !mcpArgs.clear && !mcpArgs.files) ||
+                (winAct === "audio" && mcpArgs.volume === undefined && mcpArgs.mute === undefined && !mcpArgs.toggle_mute)
+              ) {
+                isReadOnlyAllowed = true;
+              }
+            }
+          }
+        }
+        if (!isReadOnlyAllowed) {
+          return {
+            decision: "deny",
+            reason: `[Rudex · Read-Only] Инструмент "${toolName}" заблокирован: в профиле этого чата включён режим «Только чтение».`,
+          };
+        }
       }
-      if (prof.safetyMode === "cautious" && toolName === "run_command") {
+      if (effSafety === "cautious" && toolName === "run_command") {
         return {
           decision: "force_ask",
           reason: "[Rudex · Осторожный режим] Требуется подтверждение пользователя перед запуском команды терминала.",
@@ -1026,9 +1636,9 @@ function runPreToolUseEngine(userDataDir, payload) {
           reason: `[Rudex] Инструмент "${toolName}" отключён пользователем (Веб-поиск: Выкл). Не ищи в интернете — ответь без веб-поиска и сообщи, что поиск в сети отключён.`,
         };
       }
-      if (prof.browser === "off") {
+      if (effBrowser === "off") {
         const isBrowserSub = toolName === "invoke_subagent" && String(toolArgs.TypeName || "").toLowerCase() === "browser";
-        const isDevtoolsMcp = toolName === "call_mcp_tool" && String(toolArgs.ServerName || "").toLowerCase().includes("chrome-devtools");
+        const isDevtoolsMcp = toolName === "call_mcp_tool" && /chrome-devtools|playwright|puppeteer/i.test(String(toolArgs.ServerName || ""));
         if (isBrowserSub || isDevtoolsMcp || toolName.startsWith("browser_")) {
           return {
             decision: "deny",
@@ -1036,9 +1646,9 @@ function runPreToolUseEngine(userDataDir, payload) {
           };
         }
       }
-      if (prof.subagents === "off" && toolName === "invoke_subagent") {
-        const isBrowserSub = String(toolArgs.TypeName || "").toLowerCase() === "browser";
-        if (!isBrowserSub || prof.browser === "off") {
+      if (prof.subagents === "off" && (toolName === "invoke_subagent" || toolName === "swarm")) {
+        const isBrowserSub = toolName === "invoke_subagent" && String(toolArgs.TypeName || "").toLowerCase() === "browser";
+        if (!isBrowserSub || effBrowser === "off") {
           return {
             decision: "deny",
             reason: "[Rudex] Запуск субагентов отключён в профиле этого чата.",
@@ -1079,14 +1689,14 @@ const GEMINI_FILE_CACHE_PROTOCOL = [
 function loadPcControlConfig(userDataDir) {
   const raw = readJsonSafe(path.join(userDataDir, "rudex_pc_config.json"));
   if (!raw || typeof raw !== "object") {
-    return { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: true, globalSummonEnabled: false };
+    return { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, globalSummonEnabled: false };
   }
   return {
     enabled: raw.enabled !== false,
     backgroundMode: raw.backgroundMode !== false,
     zeroTurnTelemetry: raw.zeroTurnTelemetry === true,
     allowHostShell: raw.allowHostShell === true,
-    hudEnabled: raw.hudEnabled !== false,
+    hudEnabled: raw.hudEnabled === true,
     globalSummonEnabled: raw.globalSummonEnabled === true,
   };
 }
@@ -1113,7 +1723,7 @@ function runOsSummonPickupEngine(userDataDir, payload, injectSteps) {
   if (process.platform !== "win32") return;
   const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
   if (eventName !== "PreInvocation" && eventName !== "SessionStart") return;
-  if (payload && (payload.isSubagent || payload.parentConversationId)) return;
+  if (classifyConversationRole(payload).isChildOrWorker) return;
 
   // Fast-path: zero work unless user explicitly pressed Ctrl+Alt+Space (OS Summon file exists)
   const summonAgentPath = path.join(userDataDir, "rudex_os_summon_agent.json");
@@ -1143,7 +1753,54 @@ function runOsSummonPickupEngine(userDataDir, payload, injectSteps) {
   });
 }
 
-let currentHookEventName = "";
+function runDeepModeStopGuard(userDataDir, payload) {
+  const agentFlagPath = path.join(userDataDir, "agy_studio_agent_profile.flag");
+  if (!fs.existsSync(agentFlagPath)) return null;
+  if (payload.continuationActive === true) return null;
+  if ((Number(payload.executionNum) || 0) >= 1) return null;
+  if (payload.fullyIdle === false) return null;
+
+  const role = classifyConversationRole(payload);
+  if (role.isChildOrWorker || !role.convId) return null;
+
+  const prof = resolveEffectiveAgentProfile(userDataDir, role.convId, role.parentConvId, false, {
+    eventName: "Stop",
+    stepNum: Number(payload.initialNumSteps) || 0,
+  });
+  if (!prof || prof.deepMode !== true) return null;
+  const effSafety = prof.readOnly === true ? "readonly" : prof.safetyMode;
+  if (effSafety === "readonly") return null;
+
+  // Belt-and-suspenders single-shot guard per turn so Stop can never loop even if continuationActive is omitted
+  const stopAnchorsPath = path.join(userDataDir, "studio_deep_stop_anchors.json");
+  const rawStore = readJsonSafe(stopAnchorsPath);
+  const anchors = rawStore && typeof rawStore === "object" && rawStore.anchors && typeof rawStore.anchors === "object"
+    ? rawStore.anchors
+    : {};
+  let trSize = 0;
+  if (typeof payload.transcriptPath === "string" && payload.transcriptPath) {
+    try { trSize = fs.statSync(payload.transcriptPath).size || 0; } catch {}
+  }
+  const stepSig = `${Number(payload.initialNumSteps) || 0}:${trSize}:${String(payload.lastUserInput || "").slice(0, 80)}`;
+  const prev = anchors[role.convId] || null;
+  const now = Date.now();
+  if (prev && prev.sig === stepSig && now - (Number(prev.updatedAt) || 0) < 15 * 60 * 1000) {
+    return null;
+  }
+  anchors[role.convId] = { sig: stepSig, updatedAt: now };
+  try {
+    safeWriteJsonAtomic(stopAnchorsPath, { version: 1, anchors: pruneAnchors(anchors) });
+  } catch {}
+
+  return {
+    decision: "continue",
+    reason: prof.autoVerify
+      ? "[Rudex · Режим «До конца» + Автопроверка]\nПеред завершением хода убедись, что все пункты задачи доведены до конца и реально проверены тестами/сборкой (или через rudex_pc для GUI). Если осталось что-то недоделанное или непроверенное — выполни прямо сейчас; если всё полностью готово и проверено — дай краткий итоговый ответ."
+      : "[Rudex · Режим «До конца»]\nПеред завершением хода убедись, что все пункты запроса пользователя полностью доведены до рабочего состояния без незавершённых шагов. Если осталось что-то недоделанное — заверши прямо сейчас; если всё готово — дай краткий итоговый ответ.",
+  };
+}
+
+let currentHookEventName = process.argv.includes("--event=PreToolUse") ? "PreToolUse" : "";
 
 function main() {
   const userDataDir = getUserDataDir();
@@ -1154,12 +1811,12 @@ function main() {
   const toolPolicyFlagPath = path.join(userDataDir, "agy_studio_tool_policy.flag");
 
   const payload = readStdinSyncSafe();
-  const eventName = String(payload.hookEventName || "");
+  const eventName = String(payload.hookEventName || currentHookEventName || "");
   currentHookEventName = eventName;
 
   if (eventName === "PreToolUse") {
     // Always return explicit decision ("allow" or "deny") — never {} which Antigravity treats as deny!
-    const tcName = payload && payload.toolCall && typeof payload.toolCall.name === "string" ? payload.toolCall.name.trim() : "";
+    const { name: tcName } = extractToolCallFromPayload(payload);
     const isSearchTool = tcName === "search_web" || tcName === "web_search";
     if (!isSearchTool && !fs.existsSync(toolPolicyFlagPath) && !fs.existsSync(leFlagPath)) {
       outAndExit({ decision: "allow" });
@@ -1169,15 +1826,25 @@ function main() {
   }
 
   if (eventName === "Stop") {
-    if (!fs.existsSync(leFlagPath)) {
+    const hasLe = fs.existsSync(leFlagPath);
+    const hasAgent = fs.existsSync(agentFlagPath);
+    if (!hasLe && !hasAgent) {
       outAndExit({});
     }
     const term = String(payload.terminationReason || "");
-    if (term && term !== "NO_TOOL_CALL") {
+    const stopRole = classifyConversationRole(payload);
+    if ((term && term !== "NO_TOOL_CALL") || (payload.error && String(payload.error).trim()) || stopRole.isChildOrWorker || (Number(payload.executionNum) || 0) >= 8) {
       outAndExit({});
     }
-    const stopRes = runLiveEditsEngine(userDataDir, payload, []);
-    outAndExit(stopRes || {});
+    if (hasLe) {
+      const stopRes = runLiveEditsEngine(userDataDir, payload, []);
+      if (stopRes) outAndExit(stopRes);
+    }
+    if (hasAgent) {
+      const deepRes = runDeepModeStopGuard(userDataDir, payload);
+      if (deepRes) outAndExit(deepRes);
+    }
+    outAndExit({});
   }
 
   const injectSteps = [];

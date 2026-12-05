@@ -12,8 +12,21 @@ namespace WinPilot
 {
     public static class PipeDaemon
     {
-        public const string PipeName = "rudex_pc_v1";
+        public static readonly string PipeName = "rudex_pc_v1_" + SanitizePipeToken(Environment.UserName);
         private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(15);
+
+        private static string SanitizePipeToken(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "user";
+            StringBuilder sb = new StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length && sb.Length < 32; i++)
+            {
+                char c = raw[i];
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+                    sb.Append(c);
+            }
+            return sb.Length > 0 ? sb.ToString() : "user";
+        }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct STARTUPINFO
@@ -89,17 +102,17 @@ namespace WinPilot
             CommandRouter router = new CommandRouter();
             router.InitRuntimeIfConfigured();
             long lastActivityTicks = DateTime.UtcNow.Ticks;
-            bool stopping = false;
+            int stoppingFlag = 0;
 
             Thread watchdog = new Thread(delegate()
             {
-                while (!stopping)
+                while (Volatile.Read(ref stoppingFlag) == 0)
                 {
                     Thread.Sleep(5000);
                     long last = Interlocked.Read(ref lastActivityTicks);
                     if (DateTime.UtcNow - new DateTime(last, DateTimeKind.Utc) > IdleTimeout)
                     {
-                        stopping = true;
+                        Volatile.Write(ref stoppingFlag, 1);
                         try
                         {
                             using (NamedPipeClientStream poke = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut))
@@ -115,41 +128,51 @@ namespace WinPilot
             watchdog.IsBackground = true;
             watchdog.Start();
 
-            while (!stopping)
+            try
             {
-                NamedPipeServerStream server = new NamedPipeServerStream(
-                    PipeName,
-                    PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
-
-                try
+                while (Volatile.Read(ref stoppingFlag) == 0)
                 {
-                    server.WaitForConnection();
-                    Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
-                    if (stopping)
+                    NamedPipeServerStream server = new NamedPipeServerStream(
+                        PipeName,
+                        PipeDirection.InOut,
+                        NamedPipeServerStream.MaxAllowedServerInstances,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous);
+
+                    try
                     {
-                        server.Dispose();
-                        break;
-                    }
+                        server.WaitForConnection();
+                        Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
+                        if (Volatile.Read(ref stoppingFlag) != 0)
+                        {
+                            server.Dispose();
+                            break;
+                        }
 
-                    // Handle client inline or on pool thread; serialize COM-friendly work cleanly
-                    HandleClient(server, router, ref stopping, ref lastActivityTicks);
+                        // Handle client inline or on pool thread; serialize COM-friendly work cleanly
+                        HandleClient(server, router, ref stoppingFlag, ref lastActivityTicks);
+                    }
+                    catch
+                    {
+                        try { server.Dispose(); } catch { }
+                    }
                 }
-                catch
-                {
-                    try { server.Dispose(); } catch { }
-                }
+            }
+            finally
+            {
+                Volatile.Write(ref stoppingFlag, 1);
+                try { ShellSessionManager.KillAllSessions(); } catch { }
+                try { router.StopRadar(); } catch { }
+                try { LiveHudOverlay.Hide(); } catch { }
             }
             return 0;
         }
 
-        private static void HandleClient(NamedPipeServerStream server, CommandRouter router, ref bool stopping, ref long lastActivityTicks)
+        private static void HandleClient(NamedPipeServerStream server, CommandRouter router, ref int stoppingFlag, ref long lastActivityTicks)
         {
             using (server)
-            using (StreamReader reader = new StreamReader(server, new UTF8Encoding(false)))
-            using (StreamWriter writer = new StreamWriter(server, new UTF8Encoding(false)))
+            using (StreamReader reader = new StreamReader(server, new UTF8Encoding(false), false, 4096, true))
+            using (StreamWriter writer = new StreamWriter(server, new UTF8Encoding(false), 4096, true))
             {
                 writer.AutoFlush = true;
                 string line = reader.ReadLine();
@@ -160,7 +183,7 @@ namespace WinPilot
                 string tool = JsonLite.GetStr(req, "tool", "");
                 if (tool == "__shutdown")
                 {
-                    stopping = true;
+                    Volatile.Write(ref stoppingFlag, 1);
                     Dictionary<string, object> ack = new Dictionary<string, object>();
                     ack["ok"] = true;
                     ack["stopping"] = true;

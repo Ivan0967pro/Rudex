@@ -652,6 +652,8 @@ const FONT_PRESETS = {
 const DEFAULT_APPEARANCE = {
   presetId: "native",
   uiPolish: true,
+  seasonalSnow: true,
+  hideSnowDismissBtn: false,
   customAccent: false,
   accentColor: "#3b82f6",
   canvasBg: "#070708",
@@ -1108,7 +1110,10 @@ function teValidMediaUrl(raw) {
   if (typeof raw !== "string") return "";
   const s = raw.trim();
   if (!s) return "";
-  if (s.startsWith("rudex-media://local/") || s.startsWith("agy-media://local/")) {
+  if (s.startsWith("rudex-media://local/")) {
+    return ("agy-media://local/" + s.slice("rudex-media://local/".length)).slice(0, 240);
+  }
+  if (s.startsWith("agy-media://local/")) {
     return s.slice(0, 240);
   }
   if (s.startsWith("blob:") && s.length <= 240 && !/[\s"'<>]/.test(s)) return s;
@@ -1369,24 +1374,23 @@ function teBuildUiStyleCss(cfg, vars, isLight, hasThemeOverride, hasWallpaper, e
     ? Math.max(0, Math.round(effectiveBlurPxArg))
     : Math.max(0, Math.round(teClamp(cfg && cfg.glassBlur, 0, 36, 12)));
   const rules = [];
-  const fgCol = hasThemeOverride ? vars.fgColor : (isLight ? "#18181b" : "#f4f4f5");
-  const mutedCol = hasThemeOverride ? vars.mutedColor : (isLight ? "#52525b" : "#a1a1aa");
-  const hairline = isLight ? "rgba(24, 24, 27, 0.13)" : "rgba(255, 255, 255, 0.12)";
-  const strongBrd = isLight ? "rgba(24, 24, 27, 0.22)" : "rgba(255, 255, 255, 0.18)";
-  const hoverBg = isLight ? "rgba(24, 24, 27, 0.06)" : "rgba(255, 255, 255, 0.07)";
+  const fgCol = hasThemeOverride ? vars.fgColor : (isLight ? "#111114" : "#f4f4f6");
+  const mutedCol = hasThemeOverride ? vars.mutedColor : (isLight ? "#6e6f78" : "#87888f");
+  const hairline = isLight ? "rgba(10, 10, 12, 0.08)" : "rgba(255, 255, 255, 0.085)";
+  const strongBrd = isLight ? "rgba(10, 10, 12, 0.14)" : "rgba(255, 255, 255, 0.12)";
+  const hoverBg = isLight ? "rgba(10, 10, 12, 0.05)" : "rgba(255, 255, 255, 0.075)";
   const surfaceSoft = hasThemeOverride
     ? teMixHex(vars.cardBg, isLight ? vars.fgColor : "#ffffff", isLight ? 0.045 : 0.06)
-    : (isLight ? "#f3f2ee" : "#222226");
+    : (isLight ? "#f4f4f6" : "#16161b");
   const pillHoverBg = hasThemeOverride
     ? teMixHex(surfaceSoft, isLight ? "#000000" : "#ffffff", isLight ? 0.05 : 0.07)
-    : (isLight ? "#e9e7e2" : "#2b2b30");
+    : (isLight ? "#eaeaf0" : "#1f1f24");
 
   const resolveStyleAccent = (styleId) => {
     if (hasThemeOverride || cfg.customAccent) return vars.accentColor;
-    if (styleId === "claude-code") return isLight ? "#c15f3c" : "#d97757";
-    if (styleId === "codex") return isLight ? "#18181b" : "#f4f4f5";
     if (styleId === "opencode") return isLight ? "#c96a38" : "#fab283";
-    return vars.accentColor;
+    if (styleId === "codex") return isLight ? "#111114" : "#f4f4f6";
+    return isLight ? "#2f75c3" : "#2f71e3";
   };
 
   const composerAccent = resolveStyleAccent(us.composer);
@@ -1437,8 +1441,8 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
     const boxH = padY * 2 + 2 + linePx;
     const idleArrowBottom = Math.max(9, Math.round((padY * 2 + linePx - 16) / 2));
     const sendFallbackTop = Math.max(6, Math.round((boxH - 28) / 2));
-    const baseCardHex = hasThemeOverride ? vars.cardBg : (isLight ? "#faf9f5" : "#262624");
-    const canvasYiq = hasThemeOverride ? teGetYiq(vars.canvasBg) : (isLight ? 245 : 22);
+    const baseCardHex = hasThemeOverride ? vars.cardBg : (isLight ? "#ffffff" : "#131317");
+    const canvasYiq = hasThemeOverride ? teGetYiq(vars.canvasBg) : (isLight ? 245 : 10);
     const cardYiq = teGetYiq(baseCardHex);
     const liftedCardHex = hasThemeOverride && Math.abs(cardYiq - canvasYiq) < 14
       ? teMixHex(baseCardHex, isLight ? "#000000" : "#ffffff", isLight ? 0.03 : 0.045)
@@ -1449,18 +1453,18 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
     const stripBg = hasWallpaper
       ? teHexToRgba(liftedCardHex, Math.min(90, Math.max(74, ((cfg && cfg.glassOpacity) || 86) - 6)))
       : "transparent";
-    const stripBrd = isLight ? "rgba(31, 30, 29, 0.14)" : "rgba(250, 249, 245, 0.13)";
+    const stripBrd = isLight ? "rgba(10, 10, 12, 0.10)" : "rgba(255, 255, 255, 0.095)";
     const stripBlurPx = hasWallpaper ? Math.max(10, effectiveBlurPx || 12) : 0;
     const toolbarIconCol = hasWallpaper
       ? `color-mix(in srgb, ${fgCol} ${isLight ? "76%" : "82%"}, ${mutedCol})`
       : mutedCol;
     const cBrd = hasThemeOverride
       ? `color-mix(in srgb, ${fgCol} ${isLight ? "14%" : "15%"}, ${vars.borderColor})`
-      : (isLight ? "rgba(31, 30, 29, 0.16)" : "rgba(250, 249, 245, 0.16)");
+      : (isLight ? "rgba(10, 10, 12, 0.12)" : "rgba(255, 255, 255, 0.095)");
     const effShadow = resolveShadowCss(us.composerShadow, "none");
     const ccSendIconMask = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='9 10 4 15 9 20'/%3E%3Cpath d='M20 4v7a4 4 0 0 1-4 4H4'/%3E%3C/svg%3E")`;
     const ccVoiceAuto = 'button:where([aria-label*="voice mode" i], [aria-label*="live voice" i], [aria-label*="голосов" i], [title*="voice mode" i], [title*="голосов" i], [data-testid*="voice" i]):not([data-rudex-comp-mic-active="1"]):not([aria-pressed="true"]):not([hidden]):not(.hidden):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg)';
-    const ccSendAuto = 'button:where([type="submit"], [data-testid="send-button"], [data-testid="input-send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [aria-label*="send" i], [aria-label*="отправ" i]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]):not([data-rudex-comp-plus="1"]):not([aria-label*="voice" i]):not([aria-label*="голосов" i]):not(#rudex-studio-host):not(#rudex-studio-host *)';
+    const ccSendAuto = 'button:where([type="submit"], .agy-send-button, [data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="input-send-button"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [aria-label*="send" i], [aria-label*="отправ" i]):not([data-rudex-comp-voice="1"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]):not([data-rudex-comp-plus="1"]):not([aria-label*="voice" i]):not([aria-label*="голосов" i]):not(#rudex-studio-host):not(#rudex-studio-host *)';
 
     compDecls.push(
       `position: relative !important;`,
@@ -1494,7 +1498,7 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
   margin-bottom: 0 !important;
   min-height: 0 !important;
   gap: 0 !important;
-  border-radius: 0 !important;
+  border-radius: ${cRad}px !important;
   box-sizing: border-box !important;
   overflow: visible !important;
 }
@@ -1521,25 +1525,36 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
 [data-rudex-theme-composer="1"] [data-rudex-comp-stack="1"]:not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) {
   position: static !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"]:empty {
+[data-rudex-theme-composer="1"] [data-testid="holiday-frost-overlay"] {
+  top: var(--rudex-frost-top, 0px) !important;
+  bottom: auto !important;
+  height: var(--rudex-frost-h, calc(100% - 34px)) !important;
+  border-radius: ${cRad}px !important;
+  overflow: hidden !important;
+  z-index: 2 !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"]:empty,
+[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]):not(:has(button, a, img, svg, input, [role="button"])) {
   display: none !important;
   padding: 0 !important;
   margin: 0 !important;
   border: none !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]) {
+  position: relative !important;
+  z-index: 5 !important;
   ${hasWallpaper ? `display: inline-flex !important;
   align-items: center !important;
   width: fit-content !important;
   max-width: 100% !important;
   padding: 3px 10px !important;
-  margin: 0 0 6px 0 !important;
+  margin: 0 0 11px 0 !important;
   background-color: ${stripBg} !important;
   border: 1px solid ${stripBrd} !important;
   border-radius: ${Math.min(cRad, 10)}px !important;
   backdrop-filter: blur(${stripBlurPx}px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(${stripBlurPx}px) saturate(150%) !important;` : `padding: 0 2px 6px !important;
-  margin: 0 !important;`}
+  -webkit-backdrop-filter: blur(${stripBlurPx}px) saturate(150%) !important;` : `padding: 0 2px 2px !important;
+  margin: 0 0 11px 0 !important;`}
 }
 ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"] :where(button, a, span, svg) {
@@ -1556,21 +1571,21 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   background-color: ${cBg} !important;
   border: 1px solid ${cBrd} !important;
   border-radius: ${cRad}px !important;
-  padding: ${padY}px 12px ${padY}px 14px !important;
+  padding: ${padY}px 4px ${padY}px 14px !important;
   box-shadow: ${effShadow || "none"} !important;
   overflow: visible !important;
   ${hasWallpaper && effectiveBlurPx > 0 ? `backdrop-filter: blur(${effectiveBlurPx}px) saturate(160%); -webkit-backdrop-filter: blur(${effectiveBlurPx}px) saturate(160%);` : ""}
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"]:is(textarea, [contenteditable="true"], [role="textbox"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) {
-  padding: ${padY}px 44px ${padY}px 14px !important;
+  padding: ${padY}px 42px ${padY}px 14px !important;
   overflow-y: auto !important;
   max-height: min(40vh, 280px) !important;
 }
 [data-rudex-theme-composer="1"]:not(:has([data-rudex-comp-send="1"], button[type="submit"], [data-testid="send-button"], [data-testid="input-send-button"])) [data-rudex-comp-input-row="1"]:not(textarea):not([contenteditable="true"]):not([role="textbox"])::after {
   content: "";
   position: absolute;
-  right: 16px;
+  right: 19px;
   bottom: ${idleArrowBottom}px;
   width: 16px;
   height: 16px;
@@ -1587,7 +1602,7 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   align-items: stretch !important;
   gap: 0 !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-empty-slot="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-empty-slot="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]) {
   display: none !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-attach-row="1"] {
@@ -1661,10 +1676,10 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] [data-rudex-comp-placeholder="row"] {
   position: absolute !important;
-  inset: ${padY}px 48px auto 14px !important;
+  inset: ${padY}px 41px auto 14px !important;
   top: ${padY}px !important;
   left: 14px !important;
-  right: 48px !important;
+  right: 41px !important;
   bottom: auto !important;
   transform: none !important;
   padding: 0 !important;
@@ -1692,6 +1707,10 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) {
   position: static !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   transform: none !important;
@@ -1705,9 +1724,9 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   overflow: visible !important;
   ${hasWallpaper ? `padding: 3px 8px !important;
   margin: 5px 0 0 0 !important;
-  height: 36px !important;
   min-height: 36px !important;
-  max-height: 36px !important;
+  height: 32px !important;
+  max-height: 32px !important;
   background-color: ${stripBg} !important;
   background-image: none !important;
   border: 1px solid ${stripBrd} !important;
@@ -1715,7 +1734,6 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   box-shadow: 0 2px 10px rgba(0, 0, 0, ${isLight ? "0.08" : "0.20"}) !important;` : `padding: 4px 2px 0 !important;
   margin: 0 !important;
   height: 32px !important;
-  min-height: 32px !important;
   max-height: 32px !important;
   background: transparent !important;
   background-color: transparent !important;
@@ -1727,6 +1745,7 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   margin-top: 0 !important;
   margin-bottom: 0 !important;
 }
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] [data-rudex-comp-group="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-group="1"] {
   display: contents !important;
 }
@@ -1767,8 +1786,8 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] [data-rudex-comp-voice="1"]:not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) svg[fill="none"] :where(path, rect, circle, line, polyline, polygon):not([stroke="none"]) {
   stroke: currentColor !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] [data-rudex-comp-voice="1"]:not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) :where(div, span),
-[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] ${ccVoiceAuto} :where(div, span) {
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] [data-rudex-comp-voice="1"]:not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) :where(div, span):not([class~="bg-current"]),
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] ${ccVoiceAuto} :where(div, span):not([class~="bg-current"]) {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -1839,6 +1858,9 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where(button, [role="button"])[data-rudex-comp-mic-active="1"]:not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) :where(svg, span) {
   color: ${isLight ? "#15803d" : "#4ade80"} !important;
 }
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where(button, [role="button"])[data-rudex-comp-mic-active="1"]:not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) [class~="bg-current"] {
+  background-color: currentColor !important;
+}
 html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where(button, [role="button"])[data-rudex-comp-mic-active="1"]:not([hidden]):not(.hidden):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) {
   background-color: color-mix(in srgb, #ef4444 18%, transparent) !important;
   border: 1px solid color-mix(in srgb, #ef4444 54%, transparent) !important;
@@ -1874,6 +1896,12 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   align-items: center !important;
   box-sizing: border-box !important;
 }
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"])) [data-rudex-comp-mode="1"] {
+  margin-left: auto !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"], [data-rudex-comp-mode="1"])) [data-rudex-inline-tools="1"] {
+  margin-left: auto !important;
+}
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"] :where(button, [role="button"]) {
   order: 21 !important;
@@ -1897,10 +1925,37 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"]:hover {
   background-color: ${hoverBg} !important;
 }
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"] {
+  order: 22 !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 7px !important;
+  border-radius: 7px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  color: ${mutedCol} !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  box-sizing: border-box !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:hover,
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-open="1"] {
+  background-color: ${hoverBg} !important;
+  color: ${fgCol} !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-active="1"] {
+  background-color: color-mix(in srgb, ${composerAccent} 14%, transparent) !important;
+  border-color: color-mix(in srgb, ${composerAccent} 34%, transparent) !important;
+  color: ${fgCol} !important;
+}
 [data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not(#rudex-studio-host):not(#rudex-studio-host *),
 [data-rudex-theme-composer="1"] ${ccSendAuto} {
   position: absolute !important;
-  right: 10px !important;
+  right: 13px !important;
   top: var(--rudex-cc-send-top, ${sendFallbackTop}px) !important;
   z-index: 5 !important;
   width: 28px !important;
@@ -1957,11 +2012,11 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
     // OpenAI Codex Desktop 2026: elevated 22px command card with separated footer bar & crisp monochrome send circle
     const cRad = us.composerRadius > 0 ? us.composerRadius : (cornerComposerRad !== null ? cornerComposerRad : 22);
     const padY = us.composerPadY >= 6 ? us.composerPadY : 13;
-    const baseCodexBg = hasThemeOverride ? vars.cardBg : (isLight ? "#ffffff" : "#18181b");
+    const baseCodexBg = hasThemeOverride ? vars.cardBg : (isLight ? "#ffffff" : "#131317");
     const cBg = isGlassPreset && !hasWallpaper
       ? teHexToRgba(baseCodexBg, Math.min(82, Math.max(52, (cfg && cfg.glassOpacity) || 64)))
       : baseCodexBg;
-    const cBrd = noBorders ? "transparent" : (hasThemeOverride ? strongBrd : (isLight ? "rgba(24, 24, 27, 0.17)" : "rgba(255, 255, 255, 0.15)"));
+    const cBrd = noBorders ? "transparent" : (hasThemeOverride ? strongBrd : (isLight ? "rgba(10, 10, 12, 0.12)" : "rgba(255, 255, 255, 0.095)"));
     const footerBg = isLight ? "rgba(15, 23, 42, 0.028)" : "rgba(255, 255, 255, 0.028)";
     const codexSendBg = isLight ? "#18181b" : "#f4f4f5";
     const codexSendFg = isLight ? "#ffffff" : "#09090b";
@@ -1986,19 +2041,19 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   gap: 0 !important;
   padding: 0 !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]) {
   padding: 9px 16px 6px !important;
   border-bottom: 1px solid ${hairline} !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] {
   position: relative !important;
-  padding: ${padY}px 18px ${Math.max(8, padY - 2)}px !important;
+  padding: ${padY}px 6px ${Math.max(8, padY - 2)}px 18px !important;
   display: flex !important;
   flex-direction: column !important;
   justify-content: center !important;
   gap: 0 !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-empty-slot="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-empty-slot="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]) {
   display: none !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-attach-row="1"] {
@@ -2020,8 +2075,9 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   width: 100% !important;
   min-width: 0 !important;
   min-height: 22px !important;
-  padding: 0 !important;
+  padding: 0 12px 0 0 !important;
   margin: 0 !important;
+  box-sizing: border-box !important;
   line-height: 1.5 !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] :where([contenteditable="true"], [role="textbox"]) > :where(p, div) {
@@ -2032,10 +2088,10 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] [data-rudex-comp-placeholder="wrap"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-editor-wrap="1"] > :where(div, span, p):where(.pointer-events-none, [class*="pointer-events-none"], [class*="placeholder"], .absolute, [style*="pointer-events: none"]):not(.sr-only):not([class~="sr-only"]):not([hidden]):not(.hidden):not([contenteditable="true"]):not([role="textbox"]):not(:has(button, [role="button"], img, video, svg, canvas)) {
   position: absolute !important;
-  inset: 0 0 auto 0 !important;
+  inset: 0 12px auto 0 !important;
   top: 0 !important;
   left: 0 !important;
-  right: 0 !important;
+  right: 12px !important;
   bottom: auto !important;
   transform: none !important;
   padding: 0 !important;
@@ -2076,6 +2132,11 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   line-height: 1.5 !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
   padding: 8px 14px !important;
   border-top: 1px solid ${hairline} !important;
   background-color: ${footerBg} !important;
@@ -2112,11 +2173,11 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
     // OpenCode SST Desktop / TUI 2026: sharp 6px frame, 3px left accent rail, terminal chevron (❯), mono status bar & square key send
     const cRad = us.composerRadius > 0 ? us.composerRadius : (cornerComposerRad !== null ? cornerComposerRad : 6);
     const padY = us.composerPadY >= 6 ? us.composerPadY : 10;
-    const baseOcBg = hasThemeOverride ? vars.cardBg : (isLight ? "#f4f5f7" : "#141518");
+    const baseOcBg = hasThemeOverride ? vars.cardBg : (isLight ? "#f6f6f8" : "#131317");
     const cBg = isGlassPreset && !hasWallpaper
       ? teHexToRgba(baseOcBg, Math.min(82, Math.max(52, (cfg && cfg.glassOpacity) || 64)))
       : baseOcBg;
-    const cBrd = noBorders ? "transparent" : (hasThemeOverride ? vars.borderColor : (isLight ? "rgba(15, 23, 42, 0.18)" : "rgba(255, 255, 255, 0.14)"));
+    const cBrd = noBorders ? "transparent" : (hasThemeOverride ? vars.borderColor : (isLight ? "rgba(10, 10, 12, 0.12)" : "rgba(255, 255, 255, 0.095)"));
     const barBg = isLight ? "rgba(15, 23, 42, 0.035)" : "rgba(0, 0, 0, 0.22)";
     const effShadow = resolveShadowCss(us.composerShadow, "none");
 
@@ -2140,14 +2201,14 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   gap: 0 !important;
   padding: 0 !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]) {
   padding: 7px 12px 5px !important;
   border-bottom: 1px solid ${hairline} !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] {
   position: relative !important;
   min-height: 42px !important;
-  padding: ${padY}px 13px ${padY}px 28px !important;
+  padding: ${padY}px 5px ${padY}px 28px !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"]:not(textarea):not([contenteditable="true"]):not([role="textbox"]) {
   display: flex !important;
@@ -2155,7 +2216,7 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   justify-content: center !important;
   gap: 0 !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-empty-slot="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-empty-slot="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]) {
   display: none !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-attach-row="1"] {
@@ -2177,8 +2238,9 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   width: 100% !important;
   min-width: 0 !important;
   min-height: 22px !important;
-  padding: 0 !important;
+  padding: 0 8px 0 0 !important;
   margin: 0 !important;
+  box-sizing: border-box !important;
   line-height: 1.5 !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] :where([contenteditable="true"], [role="textbox"]) > :where(p, div) {
@@ -2189,10 +2251,10 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] [data-rudex-comp-placeholder="wrap"],
 [data-rudex-theme-composer="1"] [data-rudex-comp-editor-wrap="1"] > :where(div, span, p):where(.pointer-events-none, [class*="pointer-events-none"], [class*="placeholder"], .absolute, [style*="pointer-events: none"]):not(.sr-only):not([class~="sr-only"]):not([hidden]):not(.hidden):not([contenteditable="true"]):not([role="textbox"]):not(:has(button, [role="button"], img, video, svg, canvas)) {
   position: absolute !important;
-  inset: 0 0 auto 0 !important;
+  inset: 0 8px auto 0 !important;
   top: 0 !important;
   left: 0 !important;
-  right: 0 !important;
+  right: 8px !important;
   bottom: auto !important;
   transform: none !important;
   padding: 0 !important;
@@ -2249,6 +2311,11 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   user-select: none;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
   padding: 6px 11px !important;
   border-top: 1px solid ${hairline} !important;
   background-color: ${barBg} !important;
@@ -2294,7 +2361,7 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
     // Strip Antigravity's native inner card frame on default native theme when a custom platform composer is active
     rules.push(`
 [data-rudex-theme-composer="1"] :where(textarea, [contenteditable="true"], [role="textbox"]),
-[data-rudex-theme-composer="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-input-row="1"]) {
+[data-rudex-theme-composer="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-input-row="1"]):not([data-testid^="holiday-"]) {
   background-color: transparent !important;
   background-image: none !important;
   border: none !important;
@@ -2304,6 +2371,34 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   --tw-ring-color: transparent !important;
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
+}`.trim());
+  }
+
+  if (us.composer !== "antigravity") {
+    const compThumbRad = customCorners && customCorners.base === 0 ? "0px" : "999px";
+    rules.push(`
+[data-rudex-theme-composer="1"]::-webkit-scrollbar,
+[data-rudex-theme-composer="1"] ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+[data-rudex-theme-composer="1"]::-webkit-scrollbar-track,
+[data-rudex-theme-composer="1"] ::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 4px;
+}
+[data-rudex-theme-composer="1"]::-webkit-scrollbar-corner,
+[data-rudex-theme-composer="1"] ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+[data-rudex-theme-composer="1"]::-webkit-scrollbar-thumb,
+[data-rudex-theme-composer="1"] ::-webkit-scrollbar-thumb {
+  background: ${isLight ? "rgba(20, 20, 24, 0.22)" : "rgba(255, 255, 255, 0.16)"};
+  border-radius: ${compThumbRad};
+}
+[data-rudex-theme-composer="1"]::-webkit-scrollbar-thumb:hover,
+[data-rudex-theme-composer="1"] ::-webkit-scrollbar-thumb:hover {
+  background: ${isLight ? "rgba(20, 20, 24, 0.36)" : "rgba(255, 255, 255, 0.28)"};
 }`.trim());
   }
 
@@ -2329,8 +2424,8 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
     : (us.chat === "opencode" ? "full" : (us.chat === "claude-code" || us.chat === "codex" ? "right" : "preset"));
 
   if (us.chat === "claude-code") {
-    const bBg = hasThemeOverride ? surfaceSoft : (isLight ? "#ebe8de" : "#2f2e2b");
-    const bBrd = noBorders ? "transparent" : (hasThemeOverride ? hairline : (isLight ? "rgba(31, 30, 29, 0.10)" : "rgba(250, 249, 245, 0.10)"));
+    const bBg = hasThemeOverride ? surfaceSoft : (isLight ? "#f1f1f4" : "#1a1a20");
+    const bBrd = noBorders ? "transparent" : (hasThemeOverride ? hairline : (isLight ? "rgba(10, 10, 12, 0.08)" : "rgba(255, 255, 255, 0.085)"));
     bubbleDecls.push(
       `border-radius: ${customCorners ? customCorners.messages : 14}px !important;`,
       `padding: 9px 14px !important;`,
@@ -2356,8 +2451,8 @@ main :where([data-testid*="thought"], [data-testid*="thinking"], [data-rudex-zon
   border-radius: ${customCorners ? customCorners.inlineCode : 5}px !important;
 }`;
   } else if (us.chat === "codex") {
-    const bBg = hasThemeOverride ? surfaceSoft : (isLight ? "#f4f4f5" : "#222226");
-    const bBrd = noBorders ? "transparent" : (hasThemeOverride ? strongBrd : (isLight ? "rgba(24, 24, 27, 0.14)" : "rgba(255, 255, 255, 0.13)"));
+    const bBg = hasThemeOverride ? surfaceSoft : (isLight ? "#f4f4f6" : "#1a1a20");
+    const bBrd = noBorders ? "transparent" : (hasThemeOverride ? strongBrd : (isLight ? "rgba(10, 10, 12, 0.10)" : "rgba(255, 255, 255, 0.095)"));
     bubbleDecls.push(
       `border-radius: ${customCorners ? customCorners.messages : 18}px !important;`,
       `padding: 10px 16px !important;`,
@@ -2678,9 +2773,13 @@ function normalizeAppearance(raw) {
     ? Math.round(teClamp(rawRate, 0.25, 2.0, 1) * 100) / 100
     : 1;
 
+  const snowRaw = src.seasonalSnow !== undefined ? src.seasonalSnow : src.holidaySnow;
+
   return {
     presetId,
     uiPolish: src.uiPolish !== false,
+    seasonalSnow: snowRaw !== false,
+    hideSnowDismissBtn: src.hideSnowDismissBtn === true,
     customAccent: Boolean(src.customAccent),
     accentColor: teValidHex(src.accentColor, DEFAULT_APPEARANCE.accentColor),
     canvasBg: teValidHex(src.canvasBg, DEFAULT_APPEARANCE.canvasBg),
@@ -3029,7 +3128,9 @@ function buildThemeCss(rawAppearance, options) {
   const hasSurfaceOverride =
     hasCornersOverride || hasBorderPreset || cfg.radius !== 12 || cfg.borderStrength !== 50 || cfg.messageStyle !== "glass";
 
-  if (!hasThemeOverride && !hasAccentOverride && !hasSidebarOverride && !hasBorderColorOverride && !hasWallpaper && !hasCustomTypo && !hasSurfaceOverride && !hasUiStyle && !hasElementOverrides && !cfg.uiPolish) {
+  const hasSeasonalSnowOff = cfg.seasonalSnow === false;
+  const hasHideSnowBtn = cfg.hideSnowDismissBtn === true;
+  if (!hasThemeOverride && !hasAccentOverride && !hasSidebarOverride && !hasBorderColorOverride && !hasWallpaper && !hasCustomTypo && !hasSurfaceOverride && !hasUiStyle && !hasElementOverrides && !cfg.uiPolish && !hasSeasonalSnowOff && !hasHideSnowBtn) {
     return "";
   }
 
@@ -3437,12 +3538,12 @@ main a:not(#rudex-studio-host *):not([role="button"]),
   background-color: ${secondaryHex} !important;
   color: ${vars.fgColor} !important;
 }
-[data-rudex-theme-composer="1"] button:where([data-rudex-comp-voice="1"], [aria-label*="voice mode" i], [aria-label*="голосов" i], [data-testid*="voice" i]):where([class~="bg-white"], [class~="dark:bg-white"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host *) {
+[data-rudex-theme-composer="1"] button:where([data-rudex-comp-voice="1"], [aria-label*="voice mode" i], [aria-label*="голосов" i], [data-testid*="voice" i]):where([class~="bg-white"], [class~="dark:bg-white"]):not(.agy-send-button):not([data-testid^="send-button"]):not([data-testid^="holiday-"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host *) {
   background-color: ${secondaryHex} !important;
   color: ${vars.fgColor} !important;
   border: 1px solid ${effectiveBorder} !important;
 }
-[data-rudex-theme-composer="1"] button:where([data-rudex-comp-voice="1"], [aria-label*="voice mode" i], [aria-label*="голосов" i], [data-testid*="voice" i]):where([class~="bg-white"], [class~="dark:bg-white"]):not([data-rudex-comp-mic-active="1"]) :where(svg, span) {
+[data-rudex-theme-composer="1"] button:where([data-rudex-comp-voice="1"], [aria-label*="voice mode" i], [aria-label*="голосов" i], [data-testid*="voice" i]):where([class~="bg-white"], [class~="dark:bg-white"]):not(.agy-send-button):not([data-testid^="send-button"]):not([data-testid^="holiday-"]):not([data-rudex-comp-mic-active="1"]) :where(svg, span) {
   color: ${vars.fgColor} !important;
 }${hasWallpaper ? `
 :where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"], [class~="bg-zinc-900"], [class~="dark:bg-zinc-900"], [class~="bg-neutral-900"], [class~="dark:bg-neutral-900"], [class~="bg-gray-900"], [class~="bg-slate-900"]):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code) {
@@ -3606,7 +3707,8 @@ div:has(> [contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:
 }
 [data-rudex-theme-composer="1"] :where(textarea, [contenteditable="true"], [role="textbox"]):not([data-rudex-comp-input-row="1"]),
 [data-rudex-theme-composer="1"] :where(form, [data-testid="composer"], .composer-container):not([data-rudex-comp-input-row="1"]),
-[data-rudex-theme-composer="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-input-row="1"]) {
+[data-rudex-theme-composer="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-input-row="1"])${(cfg.uiStyle && cfg.uiStyle.composer) !== "claude-code" ? `,
+[data-rudex-theme-composer="1"] > .surface-composer-card` : ""} {
   background-color: transparent !important;
   background-image: none !important;
   border: none !important;
@@ -4117,7 +4219,8 @@ div:has(> [contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:
 }
 [data-rudex-theme-composer="1"] :where(textarea, [contenteditable="true"], [role="textbox"]):not([data-rudex-comp-input-row="1"]),
 [data-rudex-theme-composer="1"] :where(form, [data-testid="composer"], .composer-container):not([data-rudex-comp-input-row="1"]),
-[data-rudex-theme-composer="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-input-row="1"]) {
+[data-rudex-theme-composer="1"] :where(div, section):has(:is(textarea, [contenteditable="true"], [role="textbox"])):not([data-rudex-comp-input-row="1"])${(cfg.uiStyle && cfg.uiStyle.composer) !== "claude-code" ? `,
+[data-rudex-theme-composer="1"] > .surface-composer-card` : ""} {
   background-color: transparent !important;
   background-image: none !important;
   border: none !important;
@@ -4219,7 +4322,16 @@ form:has([contenteditable="true"]):not([data-rudex-theme-composer="1"] *):not(:h
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
   --tw-ring-offset-color: transparent !important;
+}${((cfg.uiStyle && cfg.uiStyle.composer) !== "claude-code") ? `
+[data-rudex-theme-composer="1"].surface-composer {
+  padding: 0 !important;
 }
+[data-rudex-theme-composer="1"] > .surface-composer-card {
+  background-color: transparent !important;
+  background-image: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}` : ""}
 :where(div, form, section):has(> [data-rudex-theme-composer="1"]) {
   outline: none !important;
   box-shadow: none !important;
@@ -4462,6 +4574,16 @@ ${fsTargets.join(", ")} {
 ::-webkit-scrollbar-thumb:hover {
   background: ${isLight ? "rgba(20, 20, 24, 0.36)" : "rgba(255, 255, 255, 0.28)"};
 }
+[data-rudex-theme-composer="1"]::-webkit-scrollbar,
+[data-rudex-theme-composer="1"] ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+[data-rudex-theme-composer="1"]::-webkit-scrollbar-track,
+[data-rudex-theme-composer="1"] ::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 4px;
+}
 [data-rudex-theme-composer="1"]:focus-within,
 textarea:focus:not([data-rudex-theme-composer="1"] *),
 form:has(textarea[placeholder]:focus-within):not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
@@ -4484,7 +4606,7 @@ form:has(textarea[placeholder]:focus-within):not([data-rudex-theme-composer="1"]
     if (uiStyleCss) chunks.push(uiStyleCss);
   }
 
-  if (hasThemeOverride || hasWallpaper || hasUiStyle) {
+  if (hasThemeOverride || hasWallpaper) {
     // High-specificity (3,1,1) end-of-stylesheet overrides placed AFTER all border/bg/uiStyle rules:
     // 1) Strips dark rectangle boxes behind header breadcrumb titles & action buttons (beats (2,X,0) bg-black/bg-card rules!)
     // 2) Strips ALL timeline dot capsule borders, rings, shadows & background fills — leaves ONLY the crisp accent dot!
@@ -4597,6 +4719,167 @@ html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-testi
     chunks.push(overridesCss);
   }
 
+  // Antigravity Holiday Snow & Frost harmony + 2-way toggle + responsive narrow-window Send button guard
+  const snowDismissBg = hasThemeOverride
+    ? teHexToRgba(vars.cardBg, isLight ? 94 : 88)
+    : (isLight ? "rgba(255, 255, 255, 0.92)" : "rgba(24, 24, 29, 0.90)");
+  const snowLightOnDarkHost = Boolean(isLight && !opts.hostIsLight);
+  const activeCompPreset = (cfg.uiStyle && cfg.uiStyle.composer) || "antigravity";
+  const hasActiveWp = Boolean(cfg.wallpaper && cfg.wallpaper.type && cfg.wallpaper.type !== "none");
+  const isUnifiedOuterComposer = activeCompPreset !== "claude-code" && Boolean(
+    hasThemeOverride || hasActiveWp || hasSurfaceOverride || activeCompPreset !== "antigravity"
+    || hasBorderColorOverride || hasBorderPreset || cfg.borderStrength !== 50 || hasCornersOverride
+  );
+  const unifiedOuterComposerCss = isUnifiedOuterComposer
+    ? `
+[data-rudex-theme-composer="1"].surface-composer {
+  position: relative !important;
+  isolation: isolate !important;
+  padding: 0 !important;
+}
+[data-rudex-theme-composer="1"] > .surface-composer-card {
+  position: static !important;
+  isolation: auto !important;
+  border-radius: inherit !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+[data-rudex-theme-composer="1"].surface-composer > [data-testid="input-box-bottom-toolbar"]:not(:empty) {
+  position: relative;
+  z-index: 1;
+  border-bottom: 1px solid ${isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(255, 255, 255, 0.06)"};
+}`
+    : (activeCompPreset !== "claude-code" ? `
+.surface-composer-card {
+  isolation: isolate;
+}` : "");
+  const snowStyleAdjustCss = activeCompPreset === "claude-code"
+    ? `
+[data-rudex-theme-composer="1"] > .surface-composer-card {
+  isolation: auto !important;
+}
+[data-rudex-theme-composer="1"] > [data-testid="holiday-snow-overlay"] {
+  z-index: 4 !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"] {
+  isolation: isolate;
+}`
+    : "";
+  const snowLightFilterCss = snowLightOnDarkHost
+    ? `
+[data-testid="holiday-snow-overlay"] canvas,
+[data-testid="holiday-frost-overlay"] canvas {
+  filter: hue-rotate(195deg) saturate(2.15) brightness(0.68) drop-shadow(0 1px 1px rgba(62, 118, 182, 0.28)) !important;
+}`
+    : "";
+
+  const snowDismissCss = (hasThemeOverride || hasActiveWp || activeCompPreset !== "antigravity")
+    ? `
+[data-testid="holiday-frost-dismiss-button"] {
+  background-color: ${snowDismissBg} !important;
+  border-color: ${effectiveBorder} !important;
+  color: ${vars.fgColor} !important;
+  backdrop-filter: blur(10px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(140%) !important;
+  z-index: 6 !important;
+}`
+    : `
+[data-testid="holiday-frost-dismiss-button"] {
+  z-index: 6 !important;
+}`;
+
+  chunks.push(`
+html[data-rudex-snow="off"] [data-testid="holiday-snow-overlay"],
+html[data-rudex-snow="off"] [data-testid="holiday-frost-overlay"] {
+  display: none !important;
+}
+html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-frost-dismiss-button"],
+html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
+  display: none !important;
+  pointer-events: none !important;
+}
+[data-testid="input-box-bottom-toolbar"]:empty,
+[data-rudex-comp-top-row="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]):empty,
+[data-rudex-comp-top-row="1"]:not([data-testid="holiday-snow-overlay"]):not([data-testid="holiday-frost-overlay"]):not(:has(button, a, img, svg, input, [role="button"])) {
+  display: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+}
+.surface-composer,
+#antigravity\\.agentSidePanelInputBox,
+[data-rudex-theme-composer="1"] {
+  overflow: visible !important;
+}${unifiedOuterComposerCss}
+[data-testid="holiday-snow-overlay"] {
+  pointer-events: none !important;
+  top: var(--rudex-snow-y, 4px) !important;
+}
+[data-testid="holiday-frost-overlay"] {
+  pointer-events: none !important;
+  border-radius: inherit !important;
+  overflow: hidden !important;
+}${snowDismissCss}${snowStyleAdjustCss}${snowLightFilterCss}
+/* Narrow / non-fullscreen composer toolbar & Send button anti-break guard */
+[data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"]:not(#rudex-studio-host *),
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(#rudex-studio-host *) {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
+}
+.agy-composer-footer {
+  display: flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+.agy-composer-footer:not([data-rudex-comp-toolbar="1"]) {
+  justify-content: space-between !important;
+}
+.agy-composer-footer > div:first-child:not([data-rudex-comp-group="1"]):not([data-rudex-comp-plus="1"]) {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+}
+.agy-composer-footer > div:first-child:not([data-rudex-comp-group="1"]) :where([data-testid="model-selector-trigger"], [data-rudex-comp-mode="1"]) {
+  min-width: 0 !important;
+  flex-shrink: 1 !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+.agy-composer-footer > div:last-child:not([data-rudex-comp-group="1"]) {
+  flex-shrink: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+}
+.agy-send-button,
+[data-testid="send-button"],
+[data-testid="send-button-loading"],
+[data-testid="send-button-pending"],
+[data-testid="input-cancel-button"],
+[data-testid="cancel-invocation-button"],
+[data-rudex-theme-composer="1"] [data-rudex-comp-send="1"] {
+  flex-shrink: 0 !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  pointer-events: auto !important;
+  visibility: visible !important;
+}
+:where([role="menuitem"], [role="option"]):not(#rudex-studio-host *) {
+  gap: 8px;
+}
+:where([data-slot="dropdown-menu-shortcut"], [data-slot="menubar-shortcut"], [data-slot="context-menu-shortcut"], [data-slot="command-shortcut"], [role="menuitem"] kbd, [role="option"] kbd):not(#rudex-studio-host *) {
+  margin-left: auto;
+  padding-left: 10px;
+  flex-shrink: 0;
+}
+`);
+
   return chunks.join("\n").trim();
 }
 
@@ -4671,9 +4954,9 @@ function createThemeEngine(options = {}) {
   const SHELL_SCAN_THROTTLE_MS = 350;
   const SHELL_SKIP_TAGS = new Set(["PRE", "CODE", "BUTTON", "INPUT", "TEXTAREA", "FORM", "SVG", "IMG", "VIDEO", "CANVAS", "SCRIPT", "STYLE"]);
   const SHELL_SKIP_ROLES = new Set(["dialog", "alertdialog", "menu", "listbox", "tooltip"]);
-  const SHELL_SKIP_TESTIDS = new Set(["user-message-content", "agent-response"]);
-  const MUTATION_IGNORE_SELECTOR = '[data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-browser-hole], #rudex-studio-host, #rudex-bg';
-  const PROTECTED_OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-radix-popper-content-wrapper], [data-radix-focus-guard], [data-slot*="dialog"], [data-slot*="overlay"], [data-slot*="backdrop"], .agy-overlay, [data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-markdown-root], [data-browser-hole], #rudex-studio-host, #rudex-bg';
+  const SHELL_SKIP_TESTIDS = new Set(["user-message-content", "agent-response", "holiday-snow-overlay", "holiday-frost-overlay", "holiday-snow-ridge-hit", "holiday-frost-dismiss-button"]);
+  const MUTATION_IGNORE_SELECTOR = '[data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid*="thought"], [data-testid*="thinking"], [data-testid*="step-group"], [data-testid*="tool-call"], [data-testid="holiday-snow-overlay"], [data-testid="holiday-frost-overlay"], [data-browser-hole], #rudex-studio-host, #rudex-bg';
+  const PROTECTED_OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-radix-popper-content-wrapper], [data-radix-focus-guard], [data-slot*="dialog"], [data-slot*="overlay"], [data-slot*="backdrop"], .agy-overlay, [data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="holiday-snow-overlay"], [data-testid="holiday-frost-overlay"], [data-testid="holiday-snow-ridge-hit"], [data-testid="holiday-frost-dismiss-button"], [data-markdown-root], [data-browser-hole], #rudex-studio-host, #rudex-bg';
 
   let currentConfig = normalizeAppearance(DEFAULT_APPEARANCE);
   let styleNode = null;
@@ -4840,6 +5123,301 @@ function createThemeEngine(options = {}) {
     }
   }
 
+  function syncFrostCanvasWithOverlay(comp) {
+    if (!comp || typeof comp.querySelector !== "function" || !win || typeof win.requestAnimationFrame !== "function") return;
+    if ((currentConfig && currentConfig.seasonalSnow === false) || (doc && doc.hidden === true)) return;
+    try {
+      const frostEl = comp.querySelector('[data-testid="holiday-frost-overlay"]');
+      const frostCanvas = frostEl && typeof frostEl.querySelector === "function" ? frostEl.querySelector("canvas") : null;
+      const cardEl = comp.querySelector(".surface-composer-card");
+      if (!frostEl || !frostCanvas || !cardEl || !cardEl.style || typeof cardEl.style.setProperty !== "function") return;
+      const fw = Number(frostEl.clientWidth) || 0;
+      const fh = Number(frostEl.clientHeight) || 0;
+      const cw = parseFloat(frostCanvas.style && frostCanvas.style.width) || Number(frostCanvas.clientWidth) || 0;
+      const ch = parseFloat(frostCanvas.style && frostCanvas.style.height) || Number(frostCanvas.clientHeight) || 0;
+      if (fw > 0 && fh > 0 && (Math.abs(fw - cw) > 1 || Math.abs(fh - ch) > 1)) {
+        const syncKey = `${fw}x${fh}`;
+        if (frostEl.__rudexFrostSynced === syncKey) return;
+        frostEl.__rudexFrostSynced = syncKey;
+        isWritingInternalStyle = true;
+        try {
+          cardEl.style.setProperty("padding-bottom", "4.5px", "important");
+        } finally {
+          isWritingInternalStyle = false;
+        }
+        win.requestAnimationFrame(() => {
+          if (!cardEl || !cardEl.style || typeof cardEl.style.removeProperty !== "function") return;
+          isWritingInternalStyle = true;
+          try {
+            cardEl.style.removeProperty("padding-bottom");
+          } finally {
+            isWritingInternalStyle = false;
+          }
+        });
+      }
+    } catch (_e) {}
+  }
+
+  function syncComposerSnowFrostVars(comp, inputRow) {
+    if (!comp || !comp.style || typeof comp.style.setProperty !== "function" || typeof comp.getBoundingClientRect !== "function") return;
+    if (doc && doc.hidden === true) return;
+    if (currentConfig && currentConfig.seasonalSnow === false) {
+      if (
+        comp.style.getPropertyValue("--rudex-snow-y")
+        || comp.style.getPropertyValue("--rudex-frost-top")
+        || comp.style.getPropertyValue("--rudex-frost-h")
+      ) {
+        isWritingInternalStyle = true;
+        try {
+          if (typeof comp.style.removeProperty === "function") {
+            comp.style.removeProperty("--rudex-snow-y");
+            comp.style.removeProperty("--rudex-frost-top");
+            comp.style.removeProperty("--rudex-frost-h");
+          }
+        } finally {
+          isWritingInternalStyle = false;
+        }
+      }
+      return;
+    }
+    const activeComp = (currentConfig && currentConfig.uiStyle && currentConfig.uiStyle.composer) || "antigravity";
+    // For Antigravity, Codex, and OpenCode composers, .surface-composer itself IS the outer bordered frame:
+    // keep snow strictly flush on .surface-composer's outer top edge (default 4px -> -0.4px) and frost at inset: 0!
+    // Never offset snow downward for New Chat's top scope bar or an uncollapsed beforeCard strip.
+    if (activeComp !== "claude-code") {
+      if (
+        comp.style.getPropertyValue("--rudex-snow-y")
+        || comp.style.getPropertyValue("--rudex-frost-top")
+        || comp.style.getPropertyValue("--rudex-frost-h")
+      ) {
+        isWritingInternalStyle = true;
+        try {
+          if (typeof comp.style.removeProperty === "function") {
+            comp.style.removeProperty("--rudex-snow-y");
+            comp.style.removeProperty("--rudex-frost-top");
+            comp.style.removeProperty("--rudex-frost-h");
+          }
+        } finally {
+          isWritingInternalStyle = false;
+        }
+      }
+      syncFrostCanvasWithOverlay(comp);
+      return;
+    }
+    const compRect = comp.getBoundingClientRect();
+    if (!compRect || compRect.height < 20) return;
+    const boxEl = inputRow && typeof inputRow.getBoundingClientRect === "function"
+      ? inputRow
+      : ((typeof comp.querySelector === "function" && comp.querySelector(".surface-composer-card")) || comp);
+    const boxRect = boxEl && typeof boxEl.getBoundingClientRect === "function" ? boxEl.getBoundingClientRect() : compRect;
+    if (!boxRect || boxRect.height < 20) return;
+    const offsetTop = Math.max(0, Math.round(boxRect.top - compRect.top));
+    const snowY = `${offsetTop + 4}px`;
+    const frostTop = `${offsetTop}px`;
+    const frostH = `${Math.max(28, Math.round(boxRect.height))}px`;
+    if (
+      comp.style.getPropertyValue("--rudex-snow-y") !== snowY
+      || comp.style.getPropertyValue("--rudex-frost-top") !== frostTop
+      || comp.style.getPropertyValue("--rudex-frost-h") !== frostH
+    ) {
+      isWritingInternalStyle = true;
+      try {
+        comp.style.setProperty("--rudex-snow-y", snowY);
+        comp.style.setProperty("--rudex-frost-top", frostTop);
+        comp.style.setProperty("--rudex-frost-h", frostH);
+      } finally {
+        isWritingInternalStyle = false;
+      }
+    }
+    syncFrostCanvasWithOverlay(comp);
+  }
+
+  function removeSyntheticComposerSnow(keepSet) {
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    try {
+      const nodes = doc.querySelectorAll('[data-rudex-synth-snow="1"]');
+      for (let i = 0; nodes && i < nodes.length; i += 1) {
+        const sn = nodes[i];
+        if (!sn) continue;
+        if (keepSet && sn.parentElement && keepSet.has(sn.parentElement)) continue;
+        isWritingInternalStyle = true;
+        try {
+          if (typeof sn.remove === "function") sn.remove();
+          else if (sn.parentNode) sn.parentNode.removeChild(sn);
+        } finally {
+          isWritingInternalStyle = false;
+        }
+      }
+    } catch (_e) {}
+  }
+
+  function paintSecondarySnowRidge(canvas, widthPx) {
+    if (!canvas || typeof canvas.getContext !== "function") return;
+    const cw = Math.max(80, Math.round(widthPx));
+    const ch = 22;
+    const dpr = Math.min(2, Math.max(1, Number(win && win.devicePixelRatio) || 1));
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    if (canvas.style) {
+      // Match stock Antigravity lEd snow geometry (-101px top + 96px baseline = -5px relative to snow overlay)
+      canvas.style.cssText = "position:absolute;left:0;top:-20px;width:100%;height:22px;pointer-events:none;display:block;";
+    }
+    try {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, cw, ch);
+
+      const baseY = 15.0;
+      const edgePad = Math.min(22, Math.max(10, Math.round(cw * 0.035)));
+      const ridgeYAt = (x) => {
+        const edgeT = x < edgePad
+          ? x / edgePad
+          : (x > cw - edgePad ? Math.max(0, (cw - x) / edgePad) : 1);
+        const smoothEdge = edgeT * edgeT * (3 - 2 * edgeT);
+        const wave =
+          3.4 +
+          1.9 * Math.sin(x * 0.031 + 0.7) +
+          1.2 * Math.sin(x * 0.073 + 2.1) +
+          0.65 * Math.cos(x * 0.145 + 0.4);
+        return baseY - wave * smoothEdge;
+      };
+
+      ctx.beginPath();
+      ctx.moveTo(2, baseY);
+      for (let x = 2; x <= cw - 2; x += 2) {
+        ctx.lineTo(x, ridgeYAt(x));
+      }
+      ctx.lineTo(cw - 2, baseY + 1.2);
+      ctx.lineTo(2, baseY + 1.2);
+      ctx.closePath();
+
+      const grad = ctx.createLinearGradient(0, baseY - 8, 0, baseY + 2);
+      grad.addColorStop(0, "rgba(255, 255, 255, 0.97)");
+      grad.addColorStop(0.65, "rgba(235, 244, 255, 0.94)");
+      grad.addColorStop(1, "rgba(206, 224, 246, 0.88)");
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.beginPath();
+      for (let x = 3; x <= cw - 3; x += 2) {
+        const ry = ridgeYAt(x);
+        if (x === 3) ctx.moveTo(x, ry);
+        else ctx.lineTo(x, ry);
+      }
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      const flakeCount = Math.min(18, Math.max(6, Math.floor(cw / 42)));
+      for (let fi = 0; fi < flakeCount; fi += 1) {
+        const fx = Math.round(edgePad + ((fi + 0.5) / flakeCount) * (cw - edgePad * 2));
+        const seed = Math.abs(Math.sin((fi + 1) * 12.9898) * 43758.5453) % 1;
+        const fy = ridgeYAt(fx) - 2.2 - seed * 4.8;
+        const fr = 0.85 + (seed * 0.9);
+        ctx.beginPath();
+        ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.45 + seed * 0.42).toFixed(2)})`;
+        ctx.fill();
+      }
+      ctx.restore();
+    } catch (_e) {}
+  }
+
+  function syncSecondaryComposerSnow(composers) {
+    if (!doc || typeof doc.querySelector !== "function") return;
+    if ((doc.hidden === true) || (currentConfig && currentConfig.seasonalSnow === false)) {
+      if (currentConfig && currentConfig.seasonalSnow === false) {
+        removeSyntheticComposerSnow(null);
+      }
+      return;
+    }
+    if (doc.documentElement && typeof doc.documentElement.getAttribute === "function" && doc.documentElement.getAttribute("data-rudex-snow") === "off") {
+      removeSyntheticComposerSnow(null);
+      return;
+    }
+    const hasNativeSnowOverlayIn = (root) => {
+      if (!root || typeof root.querySelectorAll !== "function") return false;
+      const list = root.querySelectorAll('[data-testid="holiday-snow-overlay"]');
+      for (let k = 0; list && k < list.length; k += 1) {
+        const el = list[k];
+        if (el && typeof el.getAttribute === "function" && el.getAttribute("data-rudex-synth-snow") !== "1") {
+          return true;
+        }
+      }
+      return false;
+    };
+    const hasNativeSnowInDoc = hasNativeSnowOverlayIn(doc);
+    if (!hasNativeSnowInDoc || !Array.isArray(composers) || composers.length === 0) {
+      removeSyntheticComposerSnow(null);
+      return;
+    }
+    const validSecondarySet = new Set();
+    for (let i = 0; i < composers.length; i += 1) {
+      const comp = composers[i];
+      if (!comp || typeof comp.querySelector !== "function" || typeof comp.getBoundingClientRect !== "function") continue;
+      if (hasNativeSnowOverlayIn(comp)) continue;
+      // Never inject a second snow ridge if an enclosing native composer / agent-input-box already renders real snow
+      if (typeof comp.closest === "function") {
+        const outerScope = comp.closest('[data-testid="agent-input-box"], .surface-composer, #antigravity\\.agentSidePanelInputBox');
+        if (outerScope && hasNativeSnowOverlayIn(outerScope)) {
+          continue;
+        }
+        if (comp.closest('.agy-floating-composer-pill, [data-testid="aux-pane-floating-composer"][data-mode="collapsed"]')) {
+          continue;
+        }
+      }
+      // Require an actual composer shell (with action controls or semantic surface-composer class), never a bare inner text wrapper
+      const isRealComposerShell =
+        comp.id === "antigravity.agentSidePanelInputBox" ||
+        teHasClass(comp, "surface-composer") ||
+        Boolean(comp.querySelector('.agy-composer-footer, [data-rudex-comp-toolbar="1"], button, [role="button"]'));
+      if (!isRealComposerShell) continue;
+      const cr = comp.getBoundingClientRect();
+      if (!cr || cr.width < 120 || cr.height < 36) continue;
+      validSecondarySet.add(comp);
+
+      let snowEl = comp.querySelector('[data-rudex-synth-snow="1"]');
+      let canvasEl = snowEl && typeof snowEl.querySelector === "function" ? snowEl.querySelector("canvas") : null;
+      if (!snowEl && typeof doc.createElement === "function") {
+        isWritingInternalStyle = true;
+        try {
+          const ccs = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(comp) : null;
+          if (ccs && ccs.position === "static" && comp.style) {
+            comp.style.position = "relative";
+          }
+          snowEl = doc.createElement("div");
+          snowEl.setAttribute("data-testid", "holiday-snow-overlay");
+          snowEl.setAttribute("data-rudex-synth-snow", "1");
+          snowEl.setAttribute("data-rudex-snow", "secondary");
+          snowEl.setAttribute("data-rudex-ignore", "1");
+          snowEl.setAttribute("aria-hidden", "true");
+          if (snowEl.style) {
+            snowEl.style.cssText = "position:absolute;left:0;right:0;top:var(--rudex-snow-y, 4px);height:18px;pointer-events:none;z-index:4;overflow:visible;";
+          }
+          canvasEl = doc.createElement("canvas");
+          canvasEl.setAttribute("aria-hidden", "true");
+          snowEl.appendChild(canvasEl);
+          if (comp.firstChild) comp.insertBefore(snowEl, comp.firstChild);
+          else comp.appendChild(snowEl);
+        } catch (_e) {
+          snowEl = null;
+        } finally {
+          isWritingInternalStyle = false;
+        }
+      }
+      if (snowEl && canvasEl) {
+        const wRounded = Math.round(cr.width);
+        if (snowEl.__rudexSnowW !== wRounded) {
+          snowEl.__rudexSnowW = wRounded;
+          paintSecondarySnowRidge(canvasEl, wRounded);
+        }
+      }
+    }
+    removeSyntheticComposerSnow(validSecondarySet);
+  }
+
   function syncObservedComposerResize(composers) {
     if (!win || typeof win.ResizeObserver !== "function") return;
     const nextEls = new Set();
@@ -4849,6 +5427,8 @@ function createThemeEngine(options = {}) {
       nextEls.add(c);
       const ir = typeof c.querySelector === "function" ? c.querySelector('[data-rudex-comp-input-row="1"]') : null;
       if (ir) nextEls.add(ir);
+      const tr = typeof c.querySelector === "function" ? c.querySelector('[data-rudex-comp-top-row="1"]') : null;
+      if (tr) nextEls.add(tr);
     }
     if (nextEls.size === 0) {
       if (compResizeObserver) {
@@ -4874,6 +5454,7 @@ function createThemeEngine(options = {}) {
               const sendEl = comp.querySelector('[data-rudex-comp-send="1"]');
               const topPx = computeCcSendTopPx(comp, inRow, sendEl, null);
               if (topPx !== null) applyCompSendTop(comp, topPx);
+              syncComposerSnowFrostVars(comp, inRow);
             }
           };
           if (win && typeof win.requestAnimationFrame === "function") {
@@ -4940,8 +5521,39 @@ function createThemeEngine(options = {}) {
       for (let i = 0; marked && i < marked.length; i += 1) {
         if (marked[i] && marked[i].style && typeof marked[i].style.removeProperty === "function") {
           marked[i].style.removeProperty("--rudex-cc-send-top");
+          marked[i].style.removeProperty("--rudex-snow-y");
+          marked[i].style.removeProperty("--rudex-frost-top");
+          marked[i].style.removeProperty("--rudex-frost-h");
         }
         clearShellAttrsOnElement(marked[i]);
+      }
+    } catch (_e) {}
+  }
+
+  function clearComposerOnlyShellAttrs() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    try {
+      const comps = doc.querySelectorAll("[data-rudex-theme-composer]");
+      for (let i = 0; comps && i < comps.length; i += 1) {
+        const c = comps[i];
+        if (!c) continue;
+        if (c.style && typeof c.style.removeProperty === "function") {
+          c.style.removeProperty("--rudex-cc-send-top");
+          c.style.removeProperty("--rudex-snow-y");
+          c.style.removeProperty("--rudex-frost-top");
+          c.style.removeProperty("--rudex-frost-h");
+        }
+        if (typeof c.removeAttribute === "function") c.removeAttribute("data-rudex-theme-composer");
+      }
+      const parts = doc.querySelectorAll(
+        "[data-rudex-comp-wrap], [data-rudex-comp-dock], [data-rudex-comp-stack], [data-rudex-comp-top-row], [data-rudex-comp-input-row], [data-rudex-comp-editor], [data-rudex-comp-editor-wrap], [data-rudex-comp-placeholder], [data-rudex-comp-placeholder-inner], [data-rudex-comp-attach-row], [data-rudex-comp-empty-slot], [data-rudex-comp-toolbar], [data-rudex-comp-group], [data-rudex-comp-plus], [data-rudex-comp-mic], [data-rudex-comp-mic-active], [data-rudex-comp-voice], [data-rudex-comp-model], [data-rudex-comp-mode], [data-rudex-comp-send]"
+      );
+      for (let i = 0; parts && i < parts.length; i += 1) {
+        const p = parts[i];
+        if (!p || typeof p.removeAttribute !== "function") continue;
+        for (let a = 0; a < COMP_PART_ATTRS.length; a += 1) {
+          if (p.hasAttribute(COMP_PART_ATTRS[a])) p.removeAttribute(COMP_PART_ATTRS[a]);
+        }
       }
     } catch (_e) {}
   }
@@ -5235,6 +5847,8 @@ function createThemeEngine(options = {}) {
     if (teHasClass(node, "agy-overlay")) return true;
     if (typeof node.getAttribute === "function") {
       if (node.getAttribute(IGNORE_ATTR) === "1") return true;
+      const tid = String(node.getAttribute("data-testid") || "");
+      if (tid.startsWith("holiday-")) return true;
       const role = node.getAttribute("role");
       if (role && SHELL_SKIP_ROLES.has(role)) return true;
     }
@@ -5289,7 +5903,7 @@ function createThemeEngine(options = {}) {
 
     try {
       const inputs = doc.querySelectorAll('textarea, [contenteditable="true"]');
-      const maxComposerW = Math.min(Math.round(vw * 0.94), 1160);
+      const maxComposerW = Math.max(vw, 1280);
       const maxComposerH = Math.max(480, Math.round(vh * 0.72));
       const breakComposerH = Math.max(540, Math.round(vh * 0.78));
       for (let i = 0; inputs && i < inputs.length && i < 20; i += 1) {
@@ -5300,12 +5914,47 @@ function createThemeEngine(options = {}) {
           const irCheck = inp.getBoundingClientRect();
           if (irCheck && (irCheck.width < 40 || irCheck.height < 14)) continue;
         }
-        let cur = inp.parentElement;
-        let depth = 0;
         let best = null;
         let bestRect = null;
-        while (cur && cur.nodeType === 1 && depth < 8) {
+        // 1) Exact native Antigravity composer root (.surface-composer / #antigravity.agentSidePanelInputBox) ALWAYS wins
+        //    so inner rounded wrappers (like Lexical's `<div class="w-full rounded-lg">`) can NEVER hijack the composer root.
+        if (typeof inp.closest === "function") {
+          let exactNative = null;
+          try {
+            exactNative = inp.closest('#antigravity\\.agentSidePanelInputBox, .surface-composer');
+          } catch (_ce) {
+            exactNative = inp.closest(".surface-composer");
+          }
+          if (
+            exactNative &&
+            exactNative !== doc.body &&
+            exactNative !== rootTarget &&
+            !isProtectedForThemeNode(exactNative)
+          ) {
+            let containsChatFeed = false;
+            try {
+              containsChatFeed = typeof exactNative.querySelector === "function" && Boolean(exactNative.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"]'));
+            } catch (_e) {}
+            if (!containsChatFeed) {
+              const nr = typeof exactNative.getBoundingClientRect === "function" ? exactNative.getBoundingClientRect() : null;
+              if (!nr || (nr.width >= 150 && nr.width <= maxComposerW && nr.height >= 36)) {
+                best = exactNative;
+                bestRect = nr;
+              }
+            }
+          }
+        }
+        // 2) Heuristic ancestor walk for non-native / synthetic composer fixtures
+        let cur = best ? null : inp.parentElement;
+        let depth = 0;
+        let bestIsFramedCard = false;
+        while (cur && cur.nodeType === 1 && depth < 9) {
           if (cur === doc.body || cur === rootTarget || isProtectedForThemeNode(cur)) break;
+          if (typeof cur.hasAttribute === "function") {
+            if (cur.hasAttribute("data-side-panel-composer") || teHasClass(cur, "outer-subagent-footer")) break;
+            const curTid = String(cur.getAttribute("data-testid") || "");
+            if (curTid === "subagent-tab-composer" || curTid === "side-question-tab-composer") break;
+          }
           if (typeof cur.querySelector === "function") {
             try {
               if (cur.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"]')) break;
@@ -5316,17 +5965,40 @@ function createThemeEngine(options = {}) {
             const alreadyComposer = typeof cur.hasAttribute === "function" && cur.hasAttribute("data-rudex-theme-composer");
             if (!alreadyComposer && cr && cr.height > breakComposerH) break;
             const isInnerPart = typeof cur.hasAttribute === "function" && cur.hasAttribute("data-rudex-comp-input-row");
-            if (!isInnerPart && cr && cr.width >= 200 && cr.width <= maxComposerW && cr.height >= 36 && (alreadyComposer || cr.height <= maxComposerH)) {
+            const isExactNativeComposer =
+              cur.id === "antigravity.agentSidePanelInputBox" ||
+              teHasClass(cur, "surface-composer");
+            if (!isInnerPart && cr && cr.width >= 150 && cr.width <= maxComposerW && cr.height >= 36 && (alreadyComposer || isExactNativeComposer || cr.height <= maxComposerH)) {
               const isSemanticComposer =
+                isExactNativeComposer ||
                 String(cur.tagName || "").toUpperCase() === "FORM" ||
                 (typeof cur.getAttribute === "function" && cur.getAttribute("data-testid") === "composer") ||
                 teHasClass(cur, "composer-container");
               const ccs = win.getComputedStyle(cur);
-              const hasBorder = ccs && ccs.borderTopWidth && parseFloat(ccs.borderTopWidth) > 0 && teParseBgAlpha(ccs.borderTopColor) >= 0.04;
+              const bTop = ccs && ccs.borderTopWidth ? parseFloat(ccs.borderTopWidth) : 0;
+              const bBot = ccs && ccs.borderBottomWidth ? parseFloat(ccs.borderBottomWidth) : 0;
+              const bLeft = ccs && ccs.borderLeftWidth ? parseFloat(ccs.borderLeftWidth) : 0;
+              const hasBorder = bTop > 0 && teParseBgAlpha(ccs.borderTopColor) >= 0.04;
               const radiusPx = ccs && ccs.borderTopLeftRadius ? parseFloat(ccs.borderTopLeftRadius) : 0;
+              // Only treat a framed box as a complete composer card if it actually contains composer buttons/controls
+              // (so a buttonless rounded wrapper around the editor like `rounded-lg` never stops the walk early).
+              const curHasButtons = typeof cur.querySelector === "function" && Boolean(cur.querySelector('button, [role="button"]'));
+              const isFramedCard = curHasButtons && ((Number.isFinite(radiusPx) && radiusPx >= 6) || (hasBorder && bBot > 0 && bLeft > 0));
+              if (
+                bestIsFramedCard &&
+                !isExactNativeComposer &&
+                !isSemanticComposer &&
+                !alreadyComposer &&
+                (!Number.isFinite(radiusPx) || radiusPx < 2) &&
+                (bBot === 0 || (bestRect && cr.width > bestRect.width + 48))
+              ) {
+                break;
+              }
               if (alreadyComposer || isSemanticComposer || hasComputedBgFill(ccs) || hasBorder || (Number.isFinite(radiusPx) && radiusPx >= 8)) {
                 best = cur;
                 bestRect = cr;
+                if (isFramedCard) bestIsFramedCard = true;
+                if (isExactNativeComposer) break;
               }
             }
           }
@@ -5340,8 +6012,36 @@ function createThemeEngine(options = {}) {
       }
 
       // Pass C2: Semantic annotation of composer sub-parts (input row, bottom toolbar, +, mic, voice, mode, send)
+      const isHardProtectedComposerOverlay = (el) => {
+        if (!el || el.nodeType !== 1) return true;
+        if (isProtectedForThemeNode(el)) return true;
+        if (typeof el.getAttribute === "function") {
+          if (el.getAttribute("data-rudex-voice-memo-bar") === "1") return true;
+          const tid = String(el.getAttribute("data-testid") || "");
+          if (tid.startsWith("holiday-")) return true;
+        }
+        if (typeof el.closest === "function") {
+          try {
+            if (el.closest('[data-testid="holiday-snow-overlay"], [data-testid="holiday-frost-overlay"], [data-rudex-voice-memo-bar="1"]')) {
+              return true;
+            }
+          } catch (_e) {}
+        }
+        return false;
+      };
+      const isComposerOverlayNode = (el, keepA, keepB) => {
+        if (isHardProtectedComposerOverlay(el)) return true;
+        if (keepA && (el === keepA || (typeof el.contains === "function" && el.contains(keepA)))) return false;
+        if (keepB && (el === keepB || (typeof el.contains === "function" && el.contains(keepB)))) return false;
+        const cls = typeof el.className === "string" ? el.className : "";
+        const hasTxt = Boolean(String(el.textContent || "").trim());
+        if (!hasTxt && /\binset-0\b/.test(cls) && (/\bpointer-events-none\b/.test(cls) || (typeof el.getAttribute === "function" && el.getAttribute("aria-hidden") === "true"))) {
+          return true;
+        }
+        return false;
+      };
       const markCompPart = (el, attr, val) => {
-        if (!el || el.nodeType !== 1) return;
+        if (!el || el.nodeType !== 1 || isHardProtectedComposerOverlay(el)) return;
         compPartSet.add(el);
         if (!compDesiredAttrs.has(el)) compDesiredAttrs.set(el, new Set());
         compDesiredAttrs.get(el).add(attr);
@@ -5379,7 +6079,7 @@ function createThemeEngine(options = {}) {
         if (!comp || !inp || typeof comp.querySelectorAll !== "function") continue;
         const modelTrig = comp.querySelector('[data-testid="model-selector-trigger"]');
         const allBtns = Array.from(comp.querySelectorAll('button, [role="button"]')).filter((b) => {
-          if (!b || b === inp) return false;
+          if (!b || b === inp || isHardProtectedComposerOverlay(b)) return false;
           if (typeof b.getBoundingClientRect !== "function") return true;
           const r = b.getBoundingClientRect();
           return r && r.width > 4 && r.height > 4;
@@ -5388,16 +6088,30 @@ function createThemeEngine(options = {}) {
         if (!anchorBtn && allBtns.length > 0) {
           let bestB = null;
           let bestTop = -Infinity;
+          let bestNonSendB = null;
+          let bestNonSendTop = -Infinity;
           for (let bi = 0; bi < allBtns.length; bi += 1) {
             const b = allBtns[bi];
             const br = typeof b.getBoundingClientRect === "function" ? b.getBoundingClientRect() : null;
             const topVal = br ? br.top : 0;
+            const bTid = String((b && b.getAttribute && b.getAttribute("data-testid")) || "").toLowerCase();
+            const isSendCand = Boolean(
+              (b && b.getAttribute && b.getAttribute("data-rudex-comp-send") === "1") ||
+              bTid === "send-button" ||
+              bTid === "send-button-loading" ||
+              bTid === "input-cancel-button" ||
+              bTid === "cancel-invocation-button"
+            );
+            if (!isSendCand && topVal >= bestNonSendTop) {
+              bestNonSendTop = topVal;
+              bestNonSendB = b;
+            }
             if (topVal >= bestTop) {
               bestTop = topVal;
               bestB = b;
             }
           }
-          anchorBtn = bestB;
+          anchorBtn = bestNonSendB || bestB;
         }
         if (!anchorBtn) continue;
 
@@ -5487,7 +6201,7 @@ function createThemeEngine(options = {}) {
                 seenEditorBranch = true;
                 continue;
               }
-              if (placeholderSet.has(ch)) continue;
+              if (placeholderSet.has(ch) || isComposerOverlayNode(ch, inp, anchorBtn)) continue;
               const hasMediaOrCtrl = typeof ch.querySelector === "function" && Boolean(ch.querySelector('button, [role="button"], img, video, svg, canvas, input, textarea'));
               const chTxt = String(ch.textContent || "").trim();
               if (!hasMediaOrCtrl && !chTxt) {
@@ -5542,7 +6256,7 @@ function createThemeEngine(options = {}) {
                 passedBranch = true;
                 continue;
               }
-              if (!ch || ch === toolbar || ch === inputRow) continue;
+              if (!ch || ch === toolbar || ch === inputRow || isComposerOverlayNode(ch, inp, anchorBtn)) continue;
               const chHasMediaOrCtrl = typeof ch.querySelector === "function" && Boolean(ch.querySelector('button, [role="button"], a, img, video, svg, canvas, input, select'));
               const chTxt = String(ch.textContent || "").trim();
               const chCs = typeof win.getComputedStyle === "function" ? win.getComputedStyle(ch) : null;
@@ -5564,7 +6278,13 @@ function createThemeEngine(options = {}) {
         }
 
         const barBtns = Array.from(toolbar.querySelectorAll('button, [role="button"]')).filter((b) => {
-          if (!b) return false;
+          if (!b || isHardProtectedComposerOverlay(b)) return false;
+          if (typeof b.getAttribute === "function") {
+            const tid = String(b.getAttribute("data-testid") || "");
+            if (tid === "send-button" || tid === "send-button-loading" || tid === "input-cancel-button" || tid === "cancel-invocation-button" || teHasClass(b, "agy-send-button")) {
+              return true;
+            }
+          }
           if (typeof b.getBoundingClientRect !== "function") return true;
           const r = b.getBoundingClientRect();
           return r && r.width > 4 && r.height > 4;
@@ -5583,7 +6303,7 @@ function createThemeEngine(options = {}) {
         const isMicLabel = (meta) =>
           !isVoiceModeLabel(meta) &&
           !isSendActionLabel(meta) &&
-          /mic|dictat|voice\s*record|speech|transcrib|(?:start|stop|cancel|toggle)\s+(?:voice\s+)?record|(?:mute|unmute|switch)\s+mic|микроф|диктов|запис[а-яё]*\s*голос|голосов[а-яё]*\s*ввод|распознав|(?:начать|остановить|отменить|переключить)\s+запис/i.test(meta.tid + " " + meta.al + " " + meta.txt);
+          /mic|dictat|voice\s*record|record\s+voice|voice\s*memo|speech|transcrib|(?:start|stop|cancel|toggle)\s+(?:voice\s+)?record|(?:mute|unmute|switch)\s+mic|микроф|диктов|запис[а-яё]*\s*голос|голосов[а-яё]*\s*(?:ввод|сообщ|замет)|распознав|(?:начать|остановить|отменить|переключить)\s+запис/i.test(meta.tid + " " + meta.al + " " + meta.txt);
         const isExplicitAgentCancel = (b, meta) => {
           if (!b) return false;
           const tid = meta.tid;
@@ -5611,6 +6331,7 @@ function createThemeEngine(options = {}) {
         const isExplicitSend = (b, meta) => {
           if (!b || b === modelTrig) return false;
           if (isExplicitAgentCancel(b, meta)) return true;
+          if (teHasClass(b, "agy-send-button") || meta.tid === "send-button" || meta.tid === "send-button-loading" || meta.tid === "send-button-pending") return true;
           if (isSendActionLabel(meta) && !isPlusLabel(meta) && !isVoiceModeLabel(meta)) return true;
           if (isPlusLabel(meta) || isMicLabel(meta) || isVoiceModeLabel(meta) || isRecordingActiveBtn(b, meta)) return false;
           if (b.getAttribute && String(b.getAttribute("type") || "").toLowerCase() === "submit") return true;
@@ -5638,6 +6359,7 @@ function createThemeEngine(options = {}) {
         for (let bi = 0; bi < barBtns.length; bi += 1) {
           const b = barBtns[bi];
           if (b === sendBtn || b === modelTrig) continue;
+          if (typeof b.getAttribute === "function" && b.getAttribute("data-rudex-inline-tools") === "1") continue;
           const br = typeof b.getBoundingClientRect === "function" ? b.getBoundingClientRect() : null;
           const meta = getBtnMeta(b);
           const txt = meta.txt;
@@ -5665,6 +6387,9 @@ function createThemeEngine(options = {}) {
             continue;
           }
           if (!txt) {
+            if (teHasClass(b, "agy-send-button") || meta.tid === "send-button" || meta.tid === "send-button-loading" || meta.tid === "input-cancel-button") {
+              continue;
+            }
             const isWhiteCircle = teHasClass(b, "bg-white") || teHasClass(b, "dark:bg-white");
             if (!isWhiteCircle && micEntries.length === 0) {
               micEntries.push({ btn: b, active: false });
@@ -5677,14 +6402,27 @@ function createThemeEngine(options = {}) {
           if (!btn) return null;
           let slot = btn;
           let p = btn.parentElement;
+          const btnTxt = String(btn.textContent || "").trim();
           while (p && p !== toolbar && toolbar.contains(p)) {
             const subBtns = typeof p.querySelectorAll === "function" ? p.querySelectorAll('button, [role="button"]') : null;
-            if (subBtns && subBtns.length === 1) {
-              slot = p;
-              p = p.parentElement;
-              continue;
+            if (!subBtns || subBtns.length !== 1) break;
+            // Never swallow a multi-child toolbar cluster containing non-button chips (e.g. Subagent badge alongside `+`)
+            const pTxt = String(p.textContent || "").trim();
+            if (pTxt !== btnTxt) break;
+            let hasOtherVisibleChild = false;
+            if (p.children && p.children.length > 1) {
+              for (let ci = 0; ci < p.children.length; ci += 1) {
+                const ch = p.children[ci];
+                if (!ch || ch === slot || (typeof ch.contains === "function" && ch.contains(slot))) continue;
+                const tag = String(ch.tagName || "").toUpperCase();
+                if (tag === "INPUT" || tag === "STYLE" || tag === "SCRIPT" || tag === "SVG" || tag === "PATH") continue;
+                hasOtherVisibleChild = true;
+                break;
+              }
             }
-            break;
+            if (hasOtherVisibleChild) break;
+            slot = p;
+            p = p.parentElement;
           }
           return slot;
         };
@@ -5742,7 +6480,12 @@ function createThemeEngine(options = {}) {
         if (pc && !composerEls.has(pc)) {
           if (pc.style && typeof pc.style.removeProperty === "function") {
             isWritingInternalStyle = true;
-            try { pc.style.removeProperty("--rudex-cc-send-top"); } finally { isWritingInternalStyle = false; }
+            try {
+              pc.style.removeProperty("--rudex-cc-send-top");
+              pc.style.removeProperty("--rudex-snow-y");
+              pc.style.removeProperty("--rudex-frost-top");
+              pc.style.removeProperty("--rudex-frost-h");
+            } finally { isWritingInternalStyle = false; }
           }
           if (typeof pc.removeAttribute === "function") pc.removeAttribute("data-rudex-theme-composer");
         }
@@ -5768,17 +6511,22 @@ function createThemeEngine(options = {}) {
         }
       }
 
-      // Compute & apply exact Send arrow vertical offset AFTER styled attributes are in place
+      // Compute & apply exact Send arrow & Snow/Frost vertical offsets AFTER styled attributes are in place
       const alignedComps = [];
       for (let i = 0; i < compLayoutMeta.length; i += 1) {
         const lm = compLayoutMeta[i];
         const topPx = computeCcSendTopPx(lm.comp, lm.inputRow, lm.sendBtn, lm.inp);
         if (topPx !== null) {
           applyCompSendTop(lm.comp, topPx);
+        }
+        if (lm.comp && lm.inputRow) {
           alignedComps.push(lm.comp);
         }
+        syncComposerSnowFrostVars(lm.comp, lm.inputRow);
       }
-      syncObservedComposerResize(Array.from(composerEls));
+      const composerList = Array.from(composerEls);
+      syncSecondaryComposerSnow(composerList);
+      syncObservedComposerResize(composerList);
 
       if (alignedComps.length > 0 && win && typeof win.requestAnimationFrame === "function") {
         if (sendAlignRafId && typeof win.cancelAnimationFrame === "function") {
@@ -5795,6 +6543,7 @@ function createThemeEngine(options = {}) {
             const sendEl = comp.querySelector('[data-rudex-comp-send="1"]');
             const topPx = computeCcSendTopPx(comp, inRow, sendEl, null);
             if (topPx !== null) applyCompSendTop(comp, topPx);
+            syncComposerSnowFrostVars(comp, inRow);
           }
         });
       }
@@ -5802,7 +6551,7 @@ function createThemeEngine(options = {}) {
     } finally {
       isSyncingComposer = false;
     }
-    return { composerEls, composerInfos };
+    return { composerEls, composerInfos, compPartSet };
   }
 
   function scanWallpaperShells() {
@@ -5828,6 +6577,7 @@ function createThemeEngine(options = {}) {
     const headerElSet = new Set();
     const plans = [];
     let composerEls = new Set();
+    let compPartSet = new Set();
 
     const isLikelyComposerContainer = (node) => {
       if (!node || node.nodeType !== 1) return false;
@@ -6061,6 +6811,7 @@ function createThemeEngine(options = {}) {
       const isProtectedForTheme = isProtectedForThemeNode;
       const syncedComp = syncComposerPartsNow(rootTarget, vw, vh);
       composerEls = syncedComp.composerEls;
+      compPartSet = syncedComp.compPartSet || compPartSet;
       const composerInfos = syncedComp.composerInfos;
 
       // Remove dark scroll-fade gradient bars above/around the composer so wallpaper & custom themes stay clean
@@ -6527,12 +7278,20 @@ function createThemeEngine(options = {}) {
     }
 
     // Phase 2 (Write-only): batch attribute updates after all reads finish (composer tags already written in syncComposerPartsNow)
+    const hasProtectedCompAttr = (el) => {
+      if (!el || typeof el.hasAttribute !== "function") return false;
+      if (el.hasAttribute("data-rudex-theme-composer")) return true;
+      for (let ca = 0; ca < COMP_PART_ATTRS.length; ca += 1) {
+        if (el.hasAttribute(COMP_PART_ATTRS[ca])) return true;
+      }
+      return false;
+    };
     for (let i = 0; i < plans.length; i += 1) {
       const p = plans[i];
-      if (composerEls.has(p.el)) continue;
+      if (composerEls.has(p.el) || compPartSet.has(p.el) || hasProtectedCompAttr(p.el)) continue;
       if (p.attr && (p.hasBg || (typeof p.el.hasAttribute === "function" && p.el.hasAttribute(p.attr)))) {
         setExclusiveShellAttr(p.el, p.attr);
-      } else if (!(typeof p.el.hasAttribute === "function" && p.el.hasAttribute("data-rudex-theme-composer"))) {
+      } else {
         clearShellAttrsOnElement(p.el);
       }
     }
@@ -7760,7 +8519,7 @@ function createThemeEngine(options = {}) {
   function resolveEffectiveHostIsLight(cfg) {
     if (cfg.presetId !== "native") return false;
     const existing = doc && typeof doc.getElementById === "function" ? doc.getElementById(STYLE_ID) : styleNode;
-    if (existing && lastHadThemeOverride && typeof existing.disabled === "boolean") {
+    if (existing && (lastHadThemeOverride || (existing.textContent && existing.textContent.trim())) && typeof existing.disabled === "boolean") {
       existing.disabled = true;
       const detected = detectHostIsLight(doc, win);
       existing.disabled = false;
@@ -7804,7 +8563,21 @@ function createThemeEngine(options = {}) {
       ? teResolveThemeVars(effectiveConfig).mode === "light"
       : hostIsLight;
 
-    if (!hasThemeOverride && !hasAccentOverride && !hasSidebarOverride && !hasBorderColorOverride && !hasWallpaper && !hasCustomTypo && !hasSurfaceOverride && !hasUiStyle && !hasElementOverrides && !effectiveConfig.uiPolish) {
+    const hasSeasonalSnowOff = effectiveConfig.seasonalSnow === false;
+    const hasHideSnowBtn = effectiveConfig.hideSnowDismissBtn === true;
+    if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
+      try {
+        doc.documentElement.setAttribute("data-rudex-snow", hasSeasonalSnowOff ? "off" : "on");
+        doc.documentElement.setAttribute("data-rudex-hide-snow-btn", hasHideSnowBtn ? "1" : "0");
+      } catch (_e) {}
+    }
+
+    if (hasSeasonalSnowOff) {
+      removeSyntheticComposerSnow(null);
+    }
+
+    if (!hasThemeOverride && !hasAccentOverride && !hasSidebarOverride && !hasBorderColorOverride && !hasWallpaper && !hasCustomTypo && !hasSurfaceOverride && !hasUiStyle && !hasElementOverrides && !effectiveConfig.uiPolish && !hasSeasonalSnowOff && !hasHideSnowBtn) {
+      removeSyntheticComposerSnow(null);
       if (wallpaperActive || themeScanActive || emptyRespWatchActive) {
         wallpaperActive = false;
         themeScanActive = false;
@@ -7849,12 +8622,13 @@ function createThemeEngine(options = {}) {
     }
     if (themeScanActive && !wallpaperActive) {
       if (!ensureShellWatchers()) scanWallpaperShells();
-      else if (hasUntaggedComposerInDoc()) syncComposerPartsNow();
+      else syncComposerPartsNow();
     } else if (emptyRespWatchActive && !themeScanActive && !wallpaperActive) {
+      clearComposerOnlyShellAttrs();
       ensureShellWatchers();
     } else if (!themeScanActive && !wallpaperActive && !emptyRespWatchActive) {
       clearWallpaperShells();
-    } else if ((themeScanActive || wallpaperActive) && hasUntaggedComposerInDoc()) {
+    } else if (themeScanActive || wallpaperActive) {
       syncComposerPartsNow();
     }
     return currentConfig;
@@ -7913,9 +8687,16 @@ function createThemeEngine(options = {}) {
       lastCssText = "";
       lastHadThemeOverride = false;
       clearWallpaperShells();
+      removeSyntheticComposerSnow(null);
       removeStyleNode();
       removeFontLinkNode();
       removeBgLayer();
+      if (doc && doc.documentElement && typeof doc.documentElement.removeAttribute === "function") {
+        try {
+          doc.documentElement.removeAttribute("data-rudex-snow");
+          doc.documentElement.removeAttribute("data-rudex-hide-snow-btn");
+        } catch (_e) {}
+      }
     },
   };
 }

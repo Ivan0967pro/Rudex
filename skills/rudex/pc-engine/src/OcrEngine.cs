@@ -275,6 +275,7 @@ namespace WinPilot
             {
                 T result = default(T);
                 Exception err = null;
+                int disposed = 0;
                 op.Completed = delegate(IAsyncOperation<T> asyncInfo, AsyncStatus status)
                 {
                     try
@@ -285,9 +286,21 @@ namespace WinPilot
                             err = asyncInfo.ErrorCode;
                     }
                     catch (Exception ex) { err = ex; }
-                    finally { mre.Set(); }
+                    finally
+                    {
+                        if (System.Threading.Interlocked.CompareExchange(ref disposed, 0, 0) == 0)
+                        {
+                            try { mre.Set(); } catch (ObjectDisposedException) { }
+                        }
+                    }
                 };
-                mre.Wait(10000);
+                bool signaled = mre.Wait(10000);
+                System.Threading.Interlocked.Exchange(ref disposed, 1);
+                if (!signaled)
+                {
+                    try { op.Cancel(); } catch { }
+                    throw new TimeoutException("WinRT OCR operation timed out");
+                }
                 if (err != null) throw err;
                 return result;
             }

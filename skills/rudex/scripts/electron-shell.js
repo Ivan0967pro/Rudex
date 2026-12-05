@@ -98,6 +98,7 @@ function patchMainJs(src, stampVersion, warnings) {
             const _homeDir = _os.homedir();
             const _installJs = _path.join(_homeDir, ".gemini", "config", "plugins", "rudex", "skills", "rudex", "scripts", "install.js");
             let _repatched = false;
+            let _stagedForExitActivator = false;
             if (_fs.existsSync(_installJs)) {
                 try {
                     const _r = require("child_process").spawnSync(process.execPath, [_installJs, "--no-sync-plugin", "--on-exit-activate"], {
@@ -106,7 +107,25 @@ function patchMainJs(src, stampVersion, warnings) {
                         timeout: 30000,
                         windowsHide: true,
                     });
-                    if (_r && _r.status === 0 && !String(_r.stdout || "").includes("LOCKED_NEEDS_ACTIVATOR")) _repatched = true;
+                    const _out = String((_r && _r.stdout) || "");
+                    if (_r && _r.status === 0) {
+                        if (!_out.includes("LOCKED_NEEDS_ACTIVATOR")) {
+                            _repatched = true;
+                        } else {
+                            // install.js already deployed the freshly patched resources/app and armed the on-exit activator;
+                            // verify meta matches current app.asar so we NEVER rename freshly patched resources/app to .rudex-outdated-*!
+                            try {
+                                const _freshMeta = _fs.existsSync(_metaPath) ? JSON.parse(_fs.readFileSync(_metaPath, "utf8")) : null;
+                                const _curAsarSt = _fs.existsSync(_asarPath) ? _fs.statSync(_asarPath) : null;
+                                if (_freshMeta && (
+                                    (_cur && _freshMeta.stampVersion === _cur) ||
+                                    (_curAsarSt && _freshMeta.sourceAsarSize === (_curAsarSt.size || 0))
+                                )) {
+                                    _stagedForExitActivator = true;
+                                }
+                            } catch {}
+                        }
+                    }
                 } catch {}
             }
             if (_repatched) {
@@ -115,16 +134,22 @@ function patchMainJs(src, stampVersion, warnings) {
                 _app.exit(0);
                 return;
             }
-            try {
-                _fs.renameSync(_appDir, _appDir + ".rudex-outdated-" + _STAMP);
-                if (process.env) process.env.RUDEX_REPATCH_ATTEMPT = "1";
-                _app.relaunch();
-                _app.exit(0);
-                return;
-            } catch {
-                // On Windows, if resources/app cannot be renamed while running, disable Rudex cleanly
-                // for this launch so stock Antigravity always opens normally instead of crashing.
+            if (_stagedForExitActivator) {
+                // Keep freshly patched resources/app intact for the armed on-exit activator;
+                // disable Rudex hooks for this single transitional process so Antigravity opens cleanly.
                 globalThis.__RUDEX_DISABLED__ = true;
+            } else {
+                try {
+                    _fs.renameSync(_appDir, _appDir + ".rudex-outdated-" + _STAMP);
+                    if (process.env) process.env.RUDEX_REPATCH_ATTEMPT = "1";
+                    _app.relaunch();
+                    _app.exit(0);
+                    return;
+                } catch {
+                    // On Windows, if resources/app cannot be renamed while running, disable Rudex cleanly
+                    // for this launch so stock Antigravity always opens normally instead of crashing.
+                    globalThis.__RUDEX_DISABLED__ = true;
+                }
             }
         }
 
@@ -134,7 +159,8 @@ function patchMainJs(src, stampVersion, warnings) {
             const _homeDir = _os.homedir();
             const _rudexDir = _path.join(_homeDir, ".gemini", "config", "plugins", "rudex");
             const _hasPlugin = _fs.existsSync(_path.join(_rudexDir, "plugin.json")) &&
-                _fs.existsSync(_path.join(_rudexDir, "skills", "rudex", "SKILL.md"));
+                (_fs.existsSync(_path.join(_rudexDir, "skills", "rudex", "SKILL.md")) ||
+                 _fs.existsSync(_path.join(_rudexDir, "skills", "rudex", "SKILL.md.disabled")));
             if (!_hasPlugin) {
                 const _userDataDir = (() => { try { return _app.getPath("userData"); } catch { return ""; } })();
                 const _staleFlags = [
@@ -183,16 +209,16 @@ function patchMainJs(src, stampVersion, warnings) {
                     _backups.sort((x, y) => _cmpVer(y.version, x.version));
                 } catch {}
 
-                const _asarPath = _path.join(_resDir, "app.asar");
+        const _asarCheckPath = _path.join(_resDir, "app.asar");
                 const _hasValidAsar = () => {
-                    try { return _fs.existsSync(_asarPath) && _fs.statSync(_asarPath).size > 0; } catch { return false; }
+                    try { return _fs.existsSync(_asarCheckPath) && _fs.statSync(_asarCheckPath).size > 0; } catch { return false; }
                 };
 
                 if (!_hasValidAsar() && _backups.length > 0) {
                     const _tmpAsar = _path.join(_resDir, "app.asar.rudex-restore.tmp");
                     try {
                         _fs.copyFileSync(_backups[0].path, _tmpAsar);
-                        if (_fs.statSync(_tmpAsar).size > 0) _fs.renameSync(_tmpAsar, _asarPath);
+                        if (_fs.statSync(_tmpAsar).size > 0) _fs.renameSync(_tmpAsar, _asarCheckPath);
                     } catch {
                         try { if (_fs.existsSync(_tmpAsar)) _fs.unlinkSync(_tmpAsar); } catch {}
                     }
@@ -238,20 +264,35 @@ function patchMainJs(src, stampVersion, warnings) {
     );
   }
 
-  src = replaceExact(
-    src,
-    `    const ipc = (0, ipcHandlers_1.registerIpcHandlers)(storageManager, {`,
-    `    i18nMain_1.registerI18nIpc();\n    const ipc = (0, ipcHandlers_1.registerIpcHandlers)(storageManager, {`,
-    "main.js registerI18nIpc"
-  );
+  const regAnchor = `    const ipc = (0, ipcHandlers_1.registerIpcHandlers)(storageManager, {`;
+  if (src.includes(regAnchor)) {
+    src = replaceExact(
+      src,
+      regAnchor,
+      `    i18nMain_1.registerI18nIpc();\n` + regAnchor,
+      "main.js registerI18nIpc"
+    );
+  } else {
+    const regRe = /^(\s*)(?:(?:const|let|var)\s+\w+\s*=\s*)?(?:\(0,\s*ipcHandlers_1\.registerIpcHandlers\)|registerIpcHandlers)\s*\(/m;
+    const regMatch = regRe.exec(src);
+    if (regMatch) {
+      src = src.slice(0, regMatch.index) + `${regMatch[1]}i18nMain_1.registerI18nIpc();\n` + src.slice(regMatch.index);
+    } else {
+      throw new Error("Patch target not found: main.js registerI18nIpc");
+    }
+  }
 
   src = tryReplaceExact(
     src,
     `electron_1.app.on('web-contents-created', (_event, contents) => {`,
     `electron_1.app.on('web-contents-created', (_event, contents) => {
-    if (!globalThis.__RUDEX_DISABLED__ &&
-        !(0, scriptJail_1.isScriptJailSession)(contents.session) &&
-        !(0, captureWindow_1.isBrowserStreamSession)(contents.session)) {
+    let _rudexSkipSession = false;
+    try {
+        if (typeof scriptJail_1 !== 'undefined' && scriptJail_1 && typeof scriptJail_1.isScriptJailSession === 'function' && scriptJail_1.isScriptJailSession(contents.session)) _rudexSkipSession = true;
+        if (!_rudexSkipSession && typeof captureWindow_1 !== 'undefined' && captureWindow_1 && typeof captureWindow_1.isBrowserStreamSession === 'function' && captureWindow_1.isBrowserStreamSession(contents.session)) _rudexSkipSession = true;
+        if (!_rudexSkipSession && typeof mcpAppViews_1 !== 'undefined' && mcpAppViews_1 && typeof mcpAppViews_1.isMcpAppViewSession === 'function' && mcpAppViews_1.isMcpAppViewSession(contents.session)) _rudexSkipSession = true;
+    } catch {}
+    if (!globalThis.__RUDEX_DISABLED__ && !_rudexSkipSession) {
         contents.on('before-input-event', (event, input) => {
             const notAltGr = !(Array.isArray(input.modifiers) && input.modifiers.includes('altgraph'));
             if (!notAltGr || input.type !== 'keyDown' || input.isAutoRepeat) return;
@@ -670,6 +711,16 @@ function patchMenuJs(src, warnings) {
     "menu.js require i18nMain",
     (text, warns) => {
       let out = text;
+      out = tryReplaceExact(
+        out,
+        `        id: 'hub-toggle-devtools',
+        label: item.label || 'Toggle Developer Tools',`,
+        `        id: 'hub-toggle-devtools',
+        label: i18nMain_1.tr('Инструменты разработчика', item.label || 'Toggle Developer Tools'),`,
+        "menu.js Toggle Developer Tools label",
+        warns
+      ).text;
+
       const helperStep = tryReplaceExact(
         out,
         `function configureViewZoomMenu(appMenu) {
@@ -683,6 +734,14 @@ function configureViewZoomMenu(appMenu) {
         warns
       );
       out = helperStep.text;
+      if (helperStep.applied && out.includes(`const editSubmenu = appMenu.items?.find((item) => item.label === 'Edit')?.submenu;`)) {
+        out = replaceExact(
+          out,
+          `const editSubmenu = appMenu.items?.find((item) => item.label === 'Edit')?.submenu;`,
+          `const editSubmenu = findSubmenuItem(appMenu, 'Edit', 'Правка')?.submenu;`,
+          "menu.js configureEditMenu edit lookup"
+        );
+      }
 
       out = tryReplaceExact(
         out,
@@ -774,13 +833,33 @@ function configureViewZoomMenu(appMenu) {
         warns
       ).text;
 
-      out = tryReplaceExact(
-        out,
-        `    else {
+      if (out.includes(`    replaceSubmenuItems(viewSubmenu, nextItems);\n}`) || out.includes(`    replaceSubmenuItems(viewSubmenu, nextItems);\r\n}`)) {
+        const sepTarget = out.includes(`    replaceSubmenuItems(viewSubmenu, nextItems);\r\n}`)
+          ? `    replaceSubmenuItems(viewSubmenu, nextItems);\r\n}`
+          : `    replaceSubmenuItems(viewSubmenu, nextItems);\n}`;
+        out = replaceExact(
+          out,
+          sepTarget,
+          `    if (!nextItems.some((i) => i.id === 'agy-toggle-locale')) {
+        nextItems.push(new electron_1.MenuItem({ type: 'separator' }));
+        nextItems.push(new electron_1.MenuItem({
+            id: 'agy-toggle-locale',
+            label: i18nMain_1.tr('Язык интерфейса: Русский (RU / EN) — Ctrl+Alt+L', 'Interface Language: English (RU / EN) — Ctrl+Alt+L'),
+            click: () => i18nMain_1.toggleLocale(),
+        }));
+    }
+    replaceSubmenuItems(viewSubmenu, nextItems);
+}`,
+          "menu.js append toggle locale item (44.9+)"
+        );
+      } else {
+        out = tryReplaceExact(
+          out,
+          `    else {
         viewSubmenu.items.splice(0, viewSubmenu.items.length, ...nextItems);
     }
 }`,
-        `    else {
+          `    else {
         viewSubmenu.items.splice(0, viewSubmenu.items.length, ...nextItems);
     }
     if (!viewSubmenu.items.some((i) => i.id === 'agy-toggle-locale')) {
@@ -792,9 +871,10 @@ function configureViewZoomMenu(appMenu) {
         }));
     }
 }`,
-        "menu.js append toggle locale item",
-        warns
-      ).text;
+          "menu.js append toggle locale item",
+          warns
+        ).text;
+      }
 
       out = tryReplaceExact(
         out,
@@ -900,6 +980,7 @@ i18nMain_1.onLocaleChange(() => {
     setL('hub-reset-zoom', 'Масштаб 100%', 'Actual Size');
     setL('hub-zoom-in', 'Увеличить', 'Zoom In');
     setL('hub-zoom-out', 'Уменьшить', 'Zoom Out');
+    setL('hub-toggle-devtools', 'Инструменты разработчика', 'Toggle Developer Tools');
     setL('connect-to-wsl', 'Подключиться к WSL', 'Connect to WSL');
     setL('wsl-reopen-locally', 'Открыть локально', 'Reopen Locally');
     setL('agy-toggle-locale', 'Язык интерфейса: Русский (RU / EN) — Ctrl+Alt+L', 'Interface Language: English (RU / EN) — Ctrl+Alt+L');
@@ -1733,175 +1814,6 @@ function patchRemoteManagerJs(src, warnings) {
   );
 }
 
-function patchLanguageServerJs(src, warnings) {
-  if (src.includes("RUDEX_LS_TUNING")) return src;
-  return tryReplaceExact(
-    src,
-    `        // Disable implicit cd4a.config.json discovery/watch, usage telemetry, and
-        // detached npm update checks in Hub-spawned chrome-devtools-mcp processes.
-        env['CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY'] = '1';
-        env['CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS'] = '1';
-        env['CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS'] = '1';`,
-    `        // Disable implicit cd4a.config.json discovery/watch, usage telemetry, and
-        // detached npm update checks in Hub-spawned chrome-devtools-mcp processes.
-        env['CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY'] = '1';
-        env['CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS'] = '1';
-        env['CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS'] = '1';
-        // RUDEX_LS_TUNING: lift GOMAXPROCS=4 cap, widen file watcher & workspace cache, tune Go GC + libuv I/O
-        if (!globalThis.__RUDEX_DISABLED__ && !wsl) {
-            try {
-                const _perfMod = require("./i18nData/perf-cache-engine.js");
-                let _optCfg = {};
-                try {
-                    const _sp = path_1.default.join(electron_1.app.getPath('userData'), 'agy_studio_settings.json');
-                    if (fs.existsSync(_sp)) {
-                        const _raw = JSON.parse(fs.readFileSync(_sp, 'utf8'));
-                        if (_raw && _raw.optimization && typeof _raw.optimization === 'object') _optCfg = _raw.optimization;
-                    }
-                } catch {}
-                const _lsTune = _perfMod.computeOptimalLsTuning(_optCfg);
-                if (_lsTune && _lsTune.enabled) {
-                    for (let _ti = 0; _ti < _lsTune.args.length; _ti += 1) {
-                        const _flag = _lsTune.args[_ti];
-                        const _flagKey = _flag.split('=')[0];
-                        if (!args.some((a) => typeof a === 'string' && a.startsWith(_flagKey))) {
-                            args.push(_flag);
-                        }
-                    }
-                    for (const [_ek, _ev] of Object.entries(_lsTune.env || {})) {
-                        if (!env[_ek]) env[_ek] = _ev;
-                    }
-                }
-            } catch {}
-        }`,
-    "languageServer.js Rudex LS performance tuning",
-    warnings
-  ).text;
-}
-
-function patchStorageJs(src, warnings) {
-  if (src.includes("RUDEX_STORAGE_RAM_CACHE")) return src;
-  let out = src;
-  const ctorStep = tryReplaceExact(
-    out,
-    `        /** The last rename stayed refused through its retries. */
-        this.renameRefused = false;`,
-    `        /** The last rename stayed refused through its retries. */
-        this.renameRefused = false;
-        // RUDEX_STORAGE_RAM_CACHE
-        this._rudexCache = null;`,
-    "storage.js init RAM cache",
-    warnings
-  );
-  if (!ctorStep.applied) return src;
-  out = ctorStep.text;
-
-  out = tryReplaceExact(
-    out,
-    `    getItemsSync() {
-        try {
-            const s = (0, fs_1.existsSync)(this.storagePath)
-                ? (0, fs_1.readFileSync)(this.storagePath, 'utf-8').trim()
-                : '';
-            const p = s ? JSON.parse(s) : null;
-            return this.withDefaults(p && typeof p === 'object' && !Array.isArray(p)
-                ? p
-                : {});
-        }
-        catch (e) {
-            console.error('Error reading storage items synchronously:', e);
-            return this.withDefaults({});
-        }
-    }`,
-    `    getItemsSync() {
-        try {
-            if (!(0, fs_1.existsSync)(this.storagePath)) {
-                this._rudexCache = null;
-                return this.withDefaults({});
-            }
-            let _st = null;
-            if (globalThis.__RUDEX_STORAGE_CACHE__ === true) {
-                try { _st = (0, fs_1.statSync)(this.storagePath); } catch {}
-                if (_st && this._rudexCache && this._rudexCache.mtimeMs === _st.mtimeMs && this._rudexCache.ctimeMs === _st.ctimeMs && this._rudexCache.size === _st.size && this._rudexCache.ino === _st.ino) {
-                    return this.withDefaults(this._rudexCache.items);
-                }
-            }
-            const s = (0, fs_1.readFileSync)(this.storagePath, 'utf-8').trim();
-            const p = s ? JSON.parse(s) : null;
-            const obj = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
-            if (_st && globalThis.__RUDEX_STORAGE_CACHE__ === true) {
-                this._rudexCache = { mtimeMs: _st.mtimeMs, ctimeMs: _st.ctimeMs, size: _st.size, ino: _st.ino, items: obj };
-            }
-            return this.withDefaults(obj);
-        }
-        catch (e) {
-            console.error('Error reading storage items synchronously:', e);
-            return this.withDefaults({});
-        }
-    }`,
-    "storage.js getItemsSync RAM cache",
-    warnings
-  ).text;
-
-  out = tryReplaceExact(
-    out,
-    `    async readRawItems() {
-        if (!(0, fs_1.existsSync)(this.storagePath)) {
-            return { items: {}, corrupt: false };
-        }
-        let content;`,
-    `    async readRawItems() {
-        if (!(0, fs_1.existsSync)(this.storagePath)) {
-            this._rudexCache = null;
-            return { items: {}, corrupt: false };
-        }
-        let _st = null;
-        if (globalThis.__RUDEX_STORAGE_CACHE__ === true) {
-            try {
-                _st = (0, fs_1.statSync)(this.storagePath);
-                if (_st && this._rudexCache && this._rudexCache.mtimeMs === _st.mtimeMs && this._rudexCache.ctimeMs === _st.ctimeMs && this._rudexCache.size === _st.size && this._rudexCache.ino === _st.ino) {
-                    return { items: { ...this._rudexCache.items }, corrupt: false };
-                }
-            } catch {}
-        }
-        let content;`,
-    "storage.js readRawItems RAM cache",
-    warnings
-  ).text;
-
-  out = tryReplaceExact(
-    out,
-    `            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                return { items: parsed, corrupt: false };
-            }`,
-    `            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                if (_st && globalThis.__RUDEX_STORAGE_CACHE__ === true) {
-                    this._rudexCache = { mtimeMs: _st.mtimeMs, ctimeMs: _st.ctimeMs, size: _st.size, ino: _st.ino, items: parsed };
-                }
-                return { items: { ...parsed }, corrupt: false };
-            }`,
-    "storage.js readRawItems store RAM cache",
-    warnings
-  ).text;
-
-  out = tryReplaceExact(
-    out,
-    `            this.emitter.emit('changed', changes);`,
-    `            this._rudexCache = null;
-            try {
-                if (globalThis.__RUDEX_STORAGE_CACHE__ === true) {
-                    const _wst = (0, fs_1.statSync)(this.storagePath);
-                    this._rudexCache = { mtimeMs: _wst.mtimeMs, ctimeMs: _wst.ctimeMs, size: _wst.size, ino: _wst.ino, items: { ...currentItems } };
-                }
-            } catch {}
-            this.emitter.emit('changed', changes);`,
-    "storage.js invalidate/refresh RAM cache on write",
-    warnings
-  ).text;
-
-  return out;
-}
-
 function patchCustomSchemeJs(src, warnings) {
   if (src.includes("scheme: 'agy-media'") || src.includes('scheme: "agy-media"')) return src;
   return tryReplaceExact(
@@ -1994,8 +1906,6 @@ module.exports = {
   I18N_MAIN_SOURCE,
   patchElectronShell,
   patchMainJs,
-  patchLanguageServerJs,
-  patchStorageJs,
   patchUpdaterJs,
   patchIpcHandlersJs,
 };

@@ -103,12 +103,34 @@ namespace WinPilot
             string action = JsonLite.GetStr(args, "action", "paint").Trim().ToLowerInvariant();
             if (action == "inspect" || action == "calibrate")
             {
+                if (ShouldUseBackgroundPaintMode(args))
+                {
+                    int bw = Math.Max(200, Math.Min(2560, JsonLite.GetInt(args, "width", 1280)));
+                    int bh = Math.Max(150, Math.Min(1600, JsonLite.GetInt(args, "height", 760)));
+                    Dictionary<string, object> bgRes = new Dictionary<string, object>();
+                    bgRes["mode"] = "background";
+                    bgRes["zero_cursor_hijack"] = true;
+                    bgRes["canvas_rect"] = new int[] { 0, 0, bw, bh };
+                    bgRes["note"] = "Background mode renders off-screen; call action='paint' or action='draw' directly without inspect/clear.";
+                    return bgRes;
+                }
                 bool clear = JsonLite.GetBool(args, "clear", false);
                 PaintUiMap ui = InspectAndPreparePaint(uia, clear, true);
                 return BuildInspectResponse(ui);
             }
             if (action == "clear")
             {
+                if (ShouldUseBackgroundPaintMode(args))
+                {
+                    int bw = Math.Max(200, Math.Min(2560, JsonLite.GetInt(args, "width", 1280)));
+                    int bh = Math.Max(150, Math.Min(1600, JsonLite.GetInt(args, "height", 760)));
+                    Dictionary<string, object> bgRes = new Dictionary<string, object>();
+                    bgRes["mode"] = "background";
+                    bgRes["zero_cursor_hijack"] = true;
+                    bgRes["cleared"] = true;
+                    bgRes["canvas_rect"] = new int[] { 0, 0, bw, bh };
+                    return bgRes;
+                }
                 PaintUiMap ui = InspectAndPreparePaint(uia, true, true);
                 Dictionary<string, object> res = BuildInspectResponse(ui);
                 res["cleared"] = true;
@@ -116,6 +138,25 @@ namespace WinPilot
             }
             if (action == "setup" || action == "set_brush" || action == "set_color" || action == "set_tool")
             {
+                if (ShouldUseBackgroundPaintMode(args))
+                {
+                    string bTool = JsonLite.GetStr(args, "tool", "brush").ToLowerInvariant();
+                    string bHex = JsonLite.GetStr(args, "hex", JsonLite.GetStr(args, "color", ""));
+                    int br = JsonLite.GetInt(args, "r", -1);
+                    int bg = JsonLite.GetInt(args, "g", -1);
+                    int bb = JsonLite.GetInt(args, "b", -1);
+                    if (!string.IsNullOrEmpty(bHex)) ParseHexColor(bHex, out br, out bg, out bb);
+                    Dictionary<string, object> bgRes = new Dictionary<string, object>();
+                    bgRes["mode"] = "background";
+                    bgRes["zero_cursor_hijack"] = true;
+                    bgRes["tool"] = bTool;
+                    bgRes["active_color"] = (br >= 0 && bg >= 0 && bb >= 0)
+                        ? string.Format(CultureInfo.InvariantCulture, "#{0:X2}{1:X2}{2:X2}", br, bg, bb)
+                        : bHex;
+                    bgRes["active_size"] = JsonLite.GetInt(args, "size", 6);
+                    bgRes["active_opacity"] = JsonLite.GetInt(args, "opacity", 100);
+                    return bgRes;
+                }
                 PaintUiMap ui = InspectAndPreparePaint(uia, JsonLite.GetBool(args, "clear", false), false);
                 string tool = JsonLite.GetStr(args, "tool", "brush").ToLowerInvariant();
                 SelectPaintTool(ui, tool);
@@ -270,7 +311,8 @@ namespace WinPilot
             {
                 ProcessStartInfo psi = new ProcessStartInfo("mspaint.exe");
                 psi.UseShellExecute = true;
-                Process.Start(psi);
+                Process startedPaint = Process.Start(psi);
+                if (startedPaint != null) { try { startedPaint.Dispose(); } catch { } }
                 Stopwatch wsw = Stopwatch.StartNew();
                 while (wsw.ElapsedMilliseconds < 7000)
                 {
@@ -1161,8 +1203,8 @@ namespace WinPilot
             bool openInPaint = JsonLite.GetBool(args, "open_in_paint", true);
 
             PaintUiMap ui = null;
-            int availW = JsonLite.GetInt(args, "max_width", 1370);
-            int availH = JsonLite.GetInt(args, "max_height", 795);
+            int availW = JsonLite.GetInt(args, "max_width", JsonLite.GetInt(args, "width", 1370));
+            int availH = JsonLite.GetInt(args, "max_height", JsonLite.GetInt(args, "height", 795));
 
             if (!previewOnly && !bgMode)
             {
@@ -1173,7 +1215,7 @@ namespace WinPilot
             }
 
             Stopwatch csw = Stopwatch.StartNew();
-            CompiledPainting plan = CompilePrecisionMasterpiece(imgPath, availW, availH, style, paletteSize, detail, outDir);
+            CompiledPainting plan = CompilePrecisionMasterpiece(imgPath, availW, availH, style, paletteSize, detail, outDir, !bgMode);
             csw.Stop();
 
             double estSec = Math.Round(plan.Palette.Count * 0.30 + plan.TotalStrokes * 0.0092 + plan.TotalPoints * 0.00014, 1);
@@ -1191,9 +1233,12 @@ namespace WinPilot
             res["total_points"] = plan.TotalPoints;
             res["mean_delta_e"] = Math.Round(plan.MeanDeltaE, 2);
             res["compile_ms"] = csw.ElapsedMilliseconds;
-            res["preview_path"] = plan.PreviewPath;
-            res["zoom_path"] = plan.ZoomPath;
-            res["estimated_draw_sec"] = estSec;
+            if (!bgMode)
+            {
+                res["preview_path"] = plan.PreviewPath;
+                res["zoom_path"] = plan.ZoomPath;
+                res["estimated_draw_sec"] = estSec;
+            }
 
             if (previewOnly)
             {
@@ -1237,17 +1282,23 @@ namespace WinPilot
                 File.WriteAllText(reqPath, JsonLite.Serialize(wArgs), new UTF8Encoding(false));
 
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "cmd.exe";
-                psi.Arguments = "/d /s /c \"\"" + exePath + "\" --direct desktop_paint --stdin < \"" + reqPath + "\" > \"" + outPath + "\" 2>&1\"";
+                psi.FileName = exePath;
+                psi.Arguments = "--direct desktop_paint --req-file \"" + reqPath + "\" --out-file \"" + outPath + "\"";
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
                 Process wp = Process.Start(psi);
+                int workerPid = 0;
+                if (wp != null)
+                {
+                    try { workerPid = wp.Id; } catch { }
+                    try { wp.Dispose(); } catch { }
+                }
 
                 int recTimer = Math.Max(30, (int)Math.Ceiling(estSec) + 5);
                 Dictionary<string, object> initSt = new Dictionary<string, object>();
                 initSt["status"] = "running";
-                initSt["pid"] = wp != null ? wp.Id : 0;
+                initSt["pid"] = workerPid;
                 initSt["percent"] = 0;
                 initSt["strokes_drawn"] = 0;
                 initSt["total_strokes"] = plan.TotalStrokes;
@@ -1259,7 +1310,7 @@ namespace WinPilot
 
                 res["status"] = "running_async";
                 res["async"] = true;
-                res["pid"] = wp != null ? wp.Id : 0;
+                res["pid"] = workerPid;
                 res["recommended_timer_sec"] = recTimer;
                 res["next_step"] = "Call schedule(DurationSeconds=" + recTimer + ") ONCE without polling, then call desktop_paint({\"action\":\"status\"}) to get result_path.";
                 return res;
@@ -1420,9 +1471,12 @@ namespace WinPilot
         // upcoming layers, serpentine boustrophedon fills, and 1px razor-sharp final details/linework!
         // ============================================================================================
         private static CompiledPainting CompilePrecisionMasterpiece(
-            string srcPath, int maxW, int maxH, string style, int paletteSize, string detail, string outDir)
+            string srcPath, int maxW, int maxH, string style, int paletteSize, string detail, string outDir, bool savePreviewFiles)
         {
-            Bitmap refBmp;
+            Bitmap refBmp = null;
+            Bitmap simBmp = null;
+            try
+            {
             using (Bitmap raw = (Bitmap)Bitmap.FromFile(srcPath))
             {
                 double sc = Math.Min((double)maxW / Math.Max(1, raw.Width), (double)maxH / Math.Max(1, raw.Height));
@@ -1618,7 +1672,7 @@ namespace WinPilot
             }
 
             // Simulate exact MS Paint brush widths on white canvas & compute objective Mean ΔE vs Reference!
-            Bitmap simBmp = new Bitmap(W, H, PixelFormat.Format24bppRgb);
+            simBmp = new Bitmap(W, H, PixelFormat.Format24bppRgb);
             using (Graphics sg = Graphics.FromImage(simBmp))
             {
                 sg.Clear(Color.White);
@@ -1627,14 +1681,21 @@ namespace WinPilot
             RenderGroupsOnBitmap(simBmp, allGroups);
 
             double meanDe = ComputeMeanDeltaE(simBmp, refL, refA, refLabB, W, H);
-            string stamp = DateTime.UtcNow.ToString("HHmmss_fff");
-            string previewPath = Path.Combine(outDir, "paint_preview_" + stamp + ".png");
-            string zoomPath = Path.Combine(outDir, "paint_zoom_" + stamp + ".png");
-            SaveSideBySidePreview(refBmp, simBmp, edgeMag, previewPath, zoomPath);
+            string previewPath = "";
+            string zoomPath = "";
+            if (savePreviewFiles)
+            {
+                string stamp = DateTime.UtcNow.ToString("HHmmss_fff");
+                previewPath = Path.Combine(outDir, "paint_preview_" + stamp + ".png");
+                zoomPath = Path.Combine(outDir, "paint_zoom_" + stamp + ".png");
+                SaveSideBySidePreview(refBmp, simBmp, edgeMag, previewPath, zoomPath);
+            }
             ThreadPool.QueueUserWorkItem(delegate { ScreenCapture.CleanupOldShots(); });
 
             refBmp.Dispose();
+            refBmp = null;
             simBmp.Dispose();
+            simBmp = null;
 
             CompiledPainting cp = new CompiledPainting();
             cp.OutW = W;
@@ -1656,6 +1717,12 @@ namespace WinPilot
             cp.PreviewPath = previewPath;
             cp.ZoomPath = zoomPath;
             return cp;
+            }
+            finally
+            {
+                if (refBmp != null) { try { refBmp.Dispose(); } catch { } }
+                if (simBmp != null) { try { simBmp.Dispose(); } catch { } }
+            }
         }
 
         private static int[,] AssignPaletteWithSmoothFeathering(

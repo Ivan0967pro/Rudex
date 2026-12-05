@@ -5,7 +5,7 @@ set "USER_ARGS=%*"
 setlocal EnableDelayedExpansion
 
 echo ========================================================
-echo   Rudex v5.5.3 -- Uninstaller (Restore English UI)
+echo   Rudex v6.0.0 -- Uninstaller (Restore English UI)
 echo ========================================================
 echo.
 
@@ -35,9 +35,16 @@ if not errorlevel 1 (
   exit /b 1
 )
 
+set "NO_RESTART=0"
+for %%A in (%*) do (
+  if /I "%%~A"=="--no-restart" set "NO_RESTART=1"
+)
+
 set "WAS_RUNNING=0"
-tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >nul
-if not errorlevel 1 set "WAS_RUNNING=1"
+if "!NO_RESTART!"=="0" (
+  tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >nul
+  if not errorlevel 1 set "WAS_RUNNING=1"
+)
 
 if "!WAS_RUNNING!"=="1" (
   echo Closing Antigravity before restoring stock English UI...

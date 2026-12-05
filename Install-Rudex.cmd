@@ -5,7 +5,7 @@ set "USER_ARGS=%*"
 setlocal EnableDelayedExpansion
 
 echo ========================================================
-echo   Rudex v5.9.0 -- Installer ^& Antigravity Patcher
+echo   Rudex v6.0.0 -- Installer ^& Antigravity Patcher
 echo ========================================================
 echo.
 
@@ -41,10 +41,21 @@ tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >n
 if not errorlevel 1 set "WAS_RUNNING=1"
 
 set "FORCE_CLOSE=0"
+set "READONLY_OR_NORESTART=0"
 for %%A in (%*) do (
   if /I "%%~A"=="--force" set "FORCE_CLOSE=1"
   if /I "%%~A"=="-f" set "FORCE_CLOSE=1"
+  if /I "%%~A"=="--dry-run" set "READONLY_OR_NORESTART=1"
+  if /I "%%~A"=="--status" set "READONLY_OR_NORESTART=1"
+  if /I "%%~A"=="--check" set "READONLY_OR_NORESTART=1"
+  if /I "%%~A"=="--diagnostics" set "READONLY_OR_NORESTART=1"
+  if /I "%%~A"=="--clean-cache" set "READONLY_OR_NORESTART=1"
+  if /I "%%~A"=="--print-resources" set "READONLY_OR_NORESTART=1"
+  if /I "%%~A"=="--plugin-only" set "READONLY_OR_NORESTART=1"
+  if /I "%%~A"=="--no-restart" set "READONLY_OR_NORESTART=1"
 )
+
+if "!READONLY_OR_NORESTART!"=="1" set "WAS_RUNNING=0"
 
 if "!WAS_RUNNING!"=="1" (
   if "!FORCE_CLOSE!"=="1" (
@@ -83,8 +94,9 @@ if !EXIT_CODE! neq 0 (
   exit /b !EXIT_CODE!
 )
 
+if "!READONLY_OR_NORESTART!"=="1" exit /b 0
 echo.
-echo Rudex v5.9.0 installed cleanly!
+echo Rudex v6.0.0 installed cleanly!
 if "!WAS_RUNNING!"=="1" if defined AGY_EXE (
   echo Relaunching Antigravity...
   start "" "!AGY_EXE!"

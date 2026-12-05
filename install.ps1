@@ -1,9 +1,11 @@
 param(
   [switch]$DryRun,
   [switch]$Status,
+  [switch]$Check,
   [switch]$Uninstall,
   [switch]$RemovePlugin,
   [switch]$RestartApp,
+  [switch]$NoRestart,
   [switch]$PluginOnly
 )
 
@@ -38,6 +40,7 @@ function Find-AntigravityExe {
     $candidates += "/usr/local/bin/antigravity"
     $candidates += "/opt/antigravity/antigravity"
     $candidates += "/opt/Antigravity/Antigravity"
+    $candidates += "/opt/google/antigravity/antigravity"
     if ($homeDir) {
       $candidates += (Join-Path $homeDir ".local/share/antigravity/antigravity")
     }
@@ -247,13 +250,13 @@ function Test-InsideAntigravityProcess {
   return $false
 }
 
-Write-Host "Rudex v5.9.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.0.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-Path $LocalRepoRoot "skills\rudex\scripts\install.js"
   $UninstallJs = Join-Path $LocalRepoRoot "skills\rudex\scripts\uninstall.js"
 
-  if ($Status) {
+  if ($Status -or $Check) {
     $null = Invoke-RudexNode $InstallJs @("--status")
     exit 0
   }
@@ -323,7 +326,7 @@ if ($IsLocalRepo) {
 
 # Remote 1-line PowerShell installer mode (irm ... | iex)
 $DoPluginOnly = $PluginOnly -or ($env:RUDEX_PLUGIN_ONLY -eq "1")
-$NoRestart = ($env:RUDEX_NO_RESTART -eq "1")
+$SkipRestart = $NoRestart -or ($env:RUDEX_NO_RESTART -eq "1")
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -359,7 +362,7 @@ try {
   # Close running Antigravity before syncing plugin & app files when invoked from an external PowerShell
   # (prevents Windows 10 NTFS DELETE_PENDING / EPERM directory watcher locks on plugins\rudex & app.asar)
   $wasRunningRemote = [bool]((Get-AntigravityGuiProcesses).Count -gt 0)
-  if ((-not $NoRestart) -and $wasRunningRemote -and (-not (Test-InsideAntigravityProcess))) {
+  if ((-not $SkipRestart) -and $wasRunningRemote -and (-not (Test-InsideAntigravityProcess))) {
     Write-Host "[Rudex] Closing Antigravity briefly so Windows releases file locks..." -ForegroundColor Yellow
     Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
     [void](Wait-AntigravityExit)
@@ -381,13 +384,13 @@ try {
   $exeToUse = if ($agyExeOut) { $agyExeOut } else { Find-AntigravityExe }
 
   if ($installStatus -eq "LOCKED_NEEDS_ACTIVATOR" -and $activatorPath -and (Test-Path $activatorPath)) {
-    if ($NoRestart) {
+    if ($SkipRestart) {
       Write-Host "[Rudex] Skill files installed, but app.asar is locked by running Antigravity. Close Antigravity and run `"$activatorPath`" (or re-run this command)." -ForegroundColor Yellow
       return
     }
     Write-Host "[Rudex] Activating Rudex UI and restarting Antigravity..." -ForegroundColor Green
     Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$activatorPath`"") -WindowStyle Hidden
-  } elseif ((-not $NoRestart) -and $exeToUse -and (Test-Path $exeToUse)) {
+  } elseif ((-not $SkipRestart) -and $exeToUse -and (Test-Path $exeToUse)) {
     Restart-AntigravityDetached $exeToUse
   }
 

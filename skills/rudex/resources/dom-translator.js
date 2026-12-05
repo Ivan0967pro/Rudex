@@ -271,8 +271,24 @@ function createDomTranslator(options) {
       return true;
     }
     const ce = getAttrSafe(el, "contenteditable");
-    if (!skipInputTextareaTagCheck && (ce === "true" || ce === "")) return true;
-    if (hasClassSafe(el, "xterm") || hasClassSafe(el, "monaco-editor") || hasClassSafe(el, "katex") || hasClassSafe(el, "mermaid")) {
+    if (
+      !skipInputTextareaTagCheck &&
+      ((typeof ce === "string" && ce.toLowerCase() !== "false") ||
+        getAttrSafe(el, "data-lexical-editor") === "true" ||
+        getAttrSafe(el, "role") === "textbox")
+    ) {
+      return true;
+    }
+    if (
+      hasClassSafe(el, "xterm") ||
+      hasClassSafe(el, "xterm-screen") ||
+      hasClassSafe(el, "xterm-accessibility") ||
+      hasClassSafe(el, "monaco-editor") ||
+      hasClassSafe(el, "view-lines") ||
+      hasClassSafe(el, "cm-editor") ||
+      hasClassSafe(el, "katex") ||
+      hasClassSafe(el, "mermaid")
+    ) {
       return true;
     }
     const tid = getAttrSafe(el, "data-testid");
@@ -528,8 +544,18 @@ function createDomTranslator(options) {
     if (/^(?:https?:|wss?:|ws:|file:|mailto:|data:|blob:)/i.test(trimmed)) return true;
     if (/^[A-Za-z]:\\/.test(trimmed)) return true;
     if (/^\/(?:Users|home|var|etc|tmp|usr|opt|mnt|Volumes|Applications|System|Library)(?:\/|$)/.test(trimmed)) return true;
-    if (/^[a-z0-9_.-]+\.(?:js|ts|tsx|jsx|css|html|json|md|py|go|rs|pb|png|svg|exe|dll|sh|ps1|yml|yaml|toml|lock)$/i.test(trimmed)) return true;
+    if (/^[a-z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|css|scss|html|htm|json|md|py|go|rs|pb|png|jpg|jpeg|webp|gif|svg|exe|dll|sh|ps1|yml|yaml|toml|lock|cs|java|cpp|cc|c|h|hpp|rb|php|sql|xml|csv|txt|log|env|vue|svelte|pdf|zip)$/i.test(trimmed)) return true;
     return false;
+  }
+
+  const negDynCache = new Set();
+  function applyDynamicCached(str) {
+    if (negDynCache.has(str)) return null;
+    const hit = applyDynamic(str);
+    if (hit) return hit;
+    if (negDynCache.size >= 600) negDynCache.clear();
+    negDynCache.add(str);
+    return null;
   }
 
   function translateTrimmed(trimmed) {
@@ -539,10 +565,10 @@ function createDomTranslator(options) {
     const norm = normalizePunct(trimmed);
     const fromPunct = punctMap.get(norm);
     if (fromPunct !== undefined) return fromPunct;
-    const dynDirect = applyDynamic(trimmed);
+    const dynDirect = applyDynamicCached(trimmed);
     if (dynDirect) return dynDirect;
     if (norm !== trimmed) {
-      const dynNorm = applyDynamic(norm);
+      const dynNorm = applyDynamicCached(norm);
       if (dynNorm) return dynNorm;
     }
     if (trimmed.length >= 4 && !/^[a-z][a-z0-9_-]*$/.test(trimmed)) {
@@ -765,24 +791,132 @@ function createDomTranslator(options) {
     }
   }
 
-  function processDocumentTitle() {
-    if (!doc || typeof doc.title !== "string") return;
-    const cur = doc.title;
-    if (originalDocTitle === null || (cur !== lastWrittenDocTitle && cur !== originalDocTitle)) {
-      originalDocTitle = cur;
+  function processDocumentTitleFor(targetDoc, stateObj) {
+    if (!targetDoc || typeof targetDoc.title !== "string") return;
+    const cur = targetDoc.title;
+    if (stateObj.orig === null || (cur !== stateObj.last && cur !== stateObj.orig)) {
+      stateObj.orig = cur;
     }
     if (currentLocale === "en") {
-      if (originalDocTitle !== null && cur !== originalDocTitle) {
-        lastWrittenDocTitle = originalDocTitle;
-        doc.title = originalDocTitle;
+      if (stateObj.orig !== null && cur !== stateObj.orig) {
+        stateObj.last = stateObj.orig;
+        targetDoc.title = stateObj.orig;
       }
       return;
     }
-    const nextTitle = translatePreservingWhitespace(originalDocTitle);
+    const nextTitle = translatePreservingWhitespace(stateObj.orig);
     if (nextTitle !== null && cur !== nextTitle) {
-      lastWrittenDocTitle = nextTitle;
-      doc.title = nextTitle;
+      stateObj.last = nextTitle;
+      targetDoc.title = nextTitle;
     }
+  }
+
+  const mainTitleState = { orig: originalDocTitle, last: lastWrittenDocTitle };
+  const extraDocTitleStates = new WeakMap();
+
+  function processDocumentTitle() {
+    mainTitleState.orig = originalDocTitle;
+    mainTitleState.last = lastWrittenDocTitle;
+    processDocumentTitleFor(doc, mainTitleState);
+    originalDocTitle = mainTitleState.orig;
+    lastWrittenDocTitle = mainTitleState.last;
+  }
+
+  function processExtraDocumentTitle(extraDoc) {
+    if (!extraDoc || extraDoc === doc || typeof extraDoc.title !== "string") return;
+    let st = extraDocTitleStates.get(extraDoc);
+    if (!st) {
+      st = { orig: null, last: null };
+      extraDocTitleStates.set(extraDoc, st);
+    }
+    processDocumentTitleFor(extraDoc, st);
+  }
+
+  // Extra roots (open ShadowRoots + same-origin iframe documents) for Swarm/sidecar panels
+  const extraRoots = new Set();
+  const observedExtraRoots = new WeakSet();
+  const observedIframes = new WeakSet();
+  const subObservers = new Set();
+  const subObserverEntries = new Map();
+  let restoreAttachShadow = null;
+
+  function pruneDetachedExtraRoots() {
+    if (subObserverEntries.size <= 12) return;
+    for (const [rootRef, subMo] of subObserverEntries.entries()) {
+      let detached = false;
+      try {
+        if (rootRef.nodeType === 11 && rootRef.host && rootRef.host.isConnected === false) detached = true;
+        else if (rootRef.nodeType === 9 && rootRef.defaultView === null) detached = true;
+      } catch (_e) {
+        detached = true;
+      }
+      if (detached) {
+        try { subMo.disconnect(); } catch (_e) {}
+        subObservers.delete(subMo);
+        subObserverEntries.delete(rootRef);
+        extraRoots.delete(rootRef);
+      }
+    }
+  }
+
+  function ensureExtraRootObserver(extraRoot, ownerDoc) {
+    if (!extraRoot || observedExtraRoots.has(extraRoot)) return;
+    pruneDetachedExtraRoots();
+    const hostWin = (ownerDoc && ownerDoc.defaultView) || win;
+    const MO =
+      (hostWin && typeof hostWin.MutationObserver === "function" && hostWin.MutationObserver) ||
+      (win && typeof win.MutationObserver === "function" && win.MutationObserver) ||
+      (typeof MutationObserver === "function" ? MutationObserver : null);
+    if (!MO) return;
+    observedExtraRoots.add(extraRoot);
+    try {
+      const subMo = new MO((mutations) => handleMutations(mutations, ownerDoc || doc));
+      const observeTarget = extraRoot.nodeType === 9 ? (extraRoot.documentElement || extraRoot.body || extraRoot) : extraRoot;
+      if (observeTarget) {
+        subMo.observe(observeTarget, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: TRANSLATABLE_ATTRS,
+        });
+        subObservers.add(subMo);
+        subObserverEntries.set(extraRoot, subMo);
+      }
+    } catch (_e) {}
+  }
+
+  function syncIframeDocument(iframeEl) {
+    if (!iframeEl || iframeEl.nodeType !== 1) return;
+    if (isHardExcludedElement(iframeEl, false)) return;
+    try {
+      const idoc = iframeEl.contentDocument;
+      if (!idoc || idoc === doc) return;
+      const iroot = idoc.body || idoc.documentElement;
+      if (!iroot) return;
+      extraRoots.add(idoc);
+      if (idoc.documentElement && typeof idoc.documentElement.setAttribute === "function") {
+        idoc.documentElement.setAttribute("lang", currentLocale);
+      }
+      if (observer) {
+        ensureExtraRootObserver(idoc, idoc);
+      }
+      walkSubtree(iroot);
+      processExtraDocumentTitle(idoc);
+    } catch (_e) {
+      // Cross-origin or sandboxed iframe — safely ignore
+    }
+  }
+
+  function registerIframeElement(iframeEl) {
+    if (!iframeEl || iframeEl.nodeType !== 1) return;
+    if (!observedIframes.has(iframeEl) && typeof iframeEl.addEventListener === "function") {
+      observedIframes.add(iframeEl);
+      iframeEl.addEventListener("load", () => {
+        syncIframeDocument(iframeEl);
+      });
+    }
+    syncIframeDocument(iframeEl);
   }
 
   function walkSubtree(root) {
@@ -796,15 +930,30 @@ function createDomTranslator(options) {
     if (root.nodeType === 1) {
       // Never descend into excluded subtrees or their ShadowRoot (e.g. #rudex-studio-host, code/pre, monaco, xterm)
       if (isHardExcludedElement(root, false)) {
-        // Still allow placeholder/aria-label attributes on input/textarea directly, without walking children
+        // Still allow placeholder/aria-label attributes on input/textarea/editable directly, without walking children
         const tag = root.tagName ? root.tagName.toUpperCase() : "";
-        if (tag === "INPUT" || tag === "TEXTAREA" || getAttrSafe(root, "contenteditable") === "true") {
+        const ce = getAttrSafe(root, "contenteditable");
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          (typeof ce === "string" && ce.toLowerCase() !== "false") ||
+          getAttrSafe(root, "role") === "textbox"
+        ) {
           processElementAttributes(root);
         }
         return;
       }
       processElementAttributes(root);
+      const rTag = root.tagName ? root.tagName.toUpperCase() : "";
+      if (rTag === "IFRAME") {
+        registerIframeElement(root);
+        return;
+      }
       if (root.shadowRoot) {
+        extraRoots.add(root.shadowRoot);
+        if (observer) {
+          ensureExtraRootObserver(root.shadowRoot, root.ownerDocument || doc);
+        }
         walkSubtree(root.shadowRoot);
       }
       if (root.childNodes && root.childNodes.length >= 2) {
@@ -854,13 +1003,31 @@ function createDomTranslator(options) {
         if (getAttrSafe(cur, "data-rudex-ignore") === "1" || getAttrSafe(cur, "data-agy-ru-ignore") === "1") return true;
         const tid = getAttrSafe(cur, "data-testid");
         if (tid === "user-message-content" || tid === "live-transcript") return true;
-        if (getAttrSafe(cur, "data-lexical-editor") === "true" || getAttrSafe(cur, "data-rudex-comp-mic-active") === "1") return true;
+        if (
+          getAttrSafe(cur, "data-lexical-editor") === "true" ||
+          getAttrSafe(cur, "data-rudex-comp-mic-active") === "1" ||
+          getAttrSafe(cur, "role") === "textbox"
+        ) {
+          return true;
+        }
         const tag = cur.tagName ? cur.tagName.toUpperCase() : "";
         if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SVG" || tag === "CANVAS" || tag === "CODE" || tag === "PRE" || tag === "SCRIPT" || tag === "STYLE") {
           return true;
         }
         const ce = getAttrSafe(cur, "contenteditable");
-        if (ce === "true" || ce === "") return true;
+        if (typeof ce === "string" && ce.toLowerCase() !== "false") return true;
+        if (
+          hasClassSafe(cur, "monaco-editor") ||
+          hasClassSafe(cur, "view-lines") ||
+          hasClassSafe(cur, "xterm") ||
+          hasClassSafe(cur, "xterm-screen") ||
+          hasClassSafe(cur, "xterm-accessibility") ||
+          hasClassSafe(cur, "cm-editor") ||
+          hasClassSafe(cur, "katex") ||
+          hasClassSafe(cur, "mermaid")
+        ) {
+          return true;
+        }
       }
       cur = cur.parentElement || cur.parentNode;
       depth += 1;
@@ -868,12 +1035,16 @@ function createDomTranslator(options) {
     return false;
   }
 
+  const dirtyExtraDocs = new Set();
+
   function flushPending() {
     flushScheduled = false;
     const nodes = Array.from(pendingNodes);
     const attrs = Array.from(pendingAttrElements);
+    const extraTitleDocs = Array.from(dirtyExtraDocs);
     const shouldCheckTitle = titleDirty || (doc && typeof doc.title === "string" && doc.title !== lastCheckedDocTitle);
     titleDirty = false;
+    dirtyExtraDocs.clear();
     pendingNodes.clear();
     pendingAttrElements.clear();
 
@@ -887,6 +1058,9 @@ function createDomTranslator(options) {
       processDocumentTitle();
       if (doc && typeof doc.title === "string") lastCheckedDocTitle = doc.title;
     }
+    for (let i = 0; i < extraTitleDocs.length; i++) {
+      processExtraDocumentTitle(extraTitleDocs[i]);
+    }
   }
 
   function scheduleFlush() {
@@ -899,67 +1073,104 @@ function createDomTranslator(options) {
     }
   }
 
+  function handleMutations(mutations, ownerDoc) {
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      if (m.type === "characterData") {
+        const t = m.target;
+        if (t && t.nodeType === 3) {
+          if (textLastWritten.get(t) === t.nodeValue) continue;
+          if (isInsideFastIgnoredSubtree(t) || isInsideMarkdownProse(t)) continue;
+          pendingNodes.add(t);
+        }
+      } else if (m.type === "attributes") {
+        const el = m.target;
+        if (el && el.nodeType === 1) {
+          const lastMap = attrLastWritten.get(el);
+          const attrName = m.attributeName;
+          if (lastMap && attrName && lastMap.get(attrName) === getAttrSafe(el, attrName)) {
+            continue;
+          }
+          if (el.id === "rudex-studio-host" || el.id === "agy-ru-studio-host") continue;
+          pendingAttrElements.add(el);
+        }
+      } else if (m.type === "childList") {
+        if (m.target && m.target.nodeType === 1 && m.target.tagName === "TITLE") {
+          if (ownerDoc && ownerDoc !== doc) {
+            dirtyExtraDocs.add(ownerDoc);
+          } else {
+            titleDirty = true;
+          }
+          scheduleFlush();
+          continue;
+        }
+        if (isInsideFastIgnoredSubtree(m.target)) continue;
+        const targetInMarkdown = isInsideMarkdownProse(m.target);
+        let addedTextNode = false;
+        if (m.addedNodes) {
+          for (let j = 0; j < m.addedNodes.length; j++) {
+            const an = m.addedNodes[j];
+            if (!an) continue;
+            if (targetInMarkdown) {
+              if (an.nodeType === 3) continue;
+              if (an.nodeType === 1) {
+                const aTag = an.tagName ? an.tagName.toUpperCase() : "";
+                const isBtn = aTag === "BUTTON" || getAttrSafe(an, "role") === "button";
+                const hasBtn = !isBtn && typeof an.querySelector === "function" && Boolean(an.querySelector('button, [role="button"]'));
+                if (!isBtn && !hasBtn) continue;
+              }
+            }
+            if (an.nodeType === 3) addedTextNode = true;
+            pendingNodes.add(an);
+          }
+        }
+        if (addedTextNode && !targetInMarkdown && m.target && m.target.nodeType === 1 && m.target.childNodes && m.target.childNodes.length >= 2 && m.target.childNodes.length <= 6) {
+          pendingNodes.add(m.target);
+        }
+      }
+    }
+    if (pendingNodes.size > 0 || pendingAttrElements.size > 0 || dirtyExtraDocs.size > 0) {
+      scheduleFlush();
+    }
+  }
+
+  function installAttachShadowHook() {
+    if (restoreAttachShadow) return;
+    const ElProto = win && win.Element && win.Element.prototype;
+    if (!ElProto || typeof ElProto.attachShadow !== "function") return;
+    const origAttach = ElProto.attachShadow;
+    if (origAttach.__rudexHooked) return;
+    const wrappedAttach = function attachShadowWrapped(initOpts) {
+      const sr = origAttach.apply(this, arguments);
+      try {
+        if (sr && initOpts && initOpts.mode === "open" && this && !isHardExcludedElement(this, false)) {
+          extraRoots.add(sr);
+          ensureExtraRootObserver(sr, this.ownerDocument || doc);
+          pendingNodes.add(sr);
+          scheduleFlush();
+        }
+      } catch (_e) {}
+      return sr;
+    };
+    wrappedAttach.__rudexHooked = true;
+    try {
+      ElProto.attachShadow = wrappedAttach;
+      restoreAttachShadow = () => {
+        try {
+          if (ElProto.attachShadow === wrappedAttach) {
+            ElProto.attachShadow = origAttach;
+          }
+        } catch (_e) {}
+      };
+    } catch (_e) {}
+  }
+
   function startObserver() {
     if (observer || (typeof win.MutationObserver !== "function" && typeof MutationObserver !== "function")) {
       return;
     }
     const MO = win.MutationObserver || MutationObserver;
-    observer = new MO((mutations) => {
-      for (let i = 0; i < mutations.length; i++) {
-        const m = mutations[i];
-        if (m.type === "characterData") {
-          const t = m.target;
-          if (t && t.nodeType === 3) {
-            if (textLastWritten.get(t) === t.nodeValue) continue;
-            if (isInsideFastIgnoredSubtree(t) || isInsideMarkdownProse(t)) continue;
-            pendingNodes.add(t);
-          }
-        } else if (m.type === "attributes") {
-          const el = m.target;
-          if (el && el.nodeType === 1) {
-            const lastMap = attrLastWritten.get(el);
-            const attrName = m.attributeName;
-            if (lastMap && attrName && lastMap.get(attrName) === getAttrSafe(el, attrName)) {
-              continue;
-            }
-            if (el.id === "rudex-studio-host" || el.id === "agy-ru-studio-host") continue;
-            pendingAttrElements.add(el);
-          }
-        } else if (m.type === "childList") {
-          if (m.target && m.target.nodeType === 1 && m.target.tagName === "TITLE") {
-            titleDirty = true;
-            scheduleFlush();
-            continue;
-          }
-          if (isInsideFastIgnoredSubtree(m.target)) continue;
-          const targetInMarkdown = isInsideMarkdownProse(m.target);
-          let addedTextNode = false;
-          if (m.addedNodes) {
-            for (let j = 0; j < m.addedNodes.length; j++) {
-              const an = m.addedNodes[j];
-              if (!an) continue;
-              if (targetInMarkdown) {
-                if (an.nodeType === 3) continue;
-                if (an.nodeType === 1) {
-                  const aTag = an.tagName ? an.tagName.toUpperCase() : "";
-                  const isBtn = aTag === "BUTTON" || getAttrSafe(an, "role") === "button";
-                  const hasBtn = !isBtn && typeof an.querySelector === "function" && Boolean(an.querySelector('button, [role="button"]'));
-                  if (!isBtn && !hasBtn) continue;
-                }
-              }
-              if (an.nodeType === 3) addedTextNode = true;
-              pendingNodes.add(an);
-            }
-          }
-          if (addedTextNode && !targetInMarkdown && m.target && m.target.nodeType === 1 && m.target.childNodes && m.target.childNodes.length >= 2 && m.target.childNodes.length <= 6) {
-            pendingNodes.add(m.target);
-          }
-        }
-      }
-      if (pendingNodes.size > 0 || pendingAttrElements.size > 0) {
-        scheduleFlush();
-      }
-    });
+    observer = new MO((mutations) => handleMutations(mutations, doc));
 
     const target = doc.documentElement || doc.body || doc;
     if (target) {
@@ -970,6 +1181,11 @@ function createDomTranslator(options) {
         attributes: true,
         attributeFilter: TRANSLATABLE_ATTRS,
       });
+    }
+    installAttachShadowHook();
+    for (const er of Array.from(extraRoots)) {
+      const ownerD = er.nodeType === 9 ? er : (er.host && er.host.ownerDocument) || doc;
+      ensureExtraRootObserver(er, ownerD);
     }
   }
 
@@ -986,6 +1202,35 @@ function createDomTranslator(options) {
       walkSubtree(root);
     }
     processDocumentTitle();
+
+    for (const er of Array.from(extraRoots)) {
+      if (!er) {
+        extraRoots.delete(er);
+        continue;
+      }
+      if (er.nodeType === 11 && er.host) {
+        if (er.host.isConnected === false || isHardExcludedElement(er.host, false)) {
+          extraRoots.delete(er);
+          continue;
+        }
+        walkSubtree(er);
+      } else if (er.nodeType === 9) {
+        try {
+          if (!er.defaultView) {
+            extraRoots.delete(er);
+            continue;
+          }
+          if (er.documentElement && typeof er.documentElement.setAttribute === "function") {
+            er.documentElement.setAttribute("lang", currentLocale);
+          }
+          const subRoot = er.body || er.documentElement;
+          if (subRoot) walkSubtree(subRoot);
+          processExtraDocumentTitle(er);
+        } catch (_e) {
+          extraRoots.delete(er);
+        }
+      }
+    }
   }
 
   function setLocale(nextLocale) {
@@ -1058,16 +1303,35 @@ function createDomTranslator(options) {
     startObserver();
   }
 
+  function start(nextLocale) {
+    if (nextLocale === "ru" || nextLocale === "en") {
+      currentLocale = nextLocale;
+    }
+    init();
+  }
+
   function destroy() {
     clearAllGreetingAttrs();
     if (observer) {
       observer.disconnect();
       observer = null;
     }
+    for (const subMo of subObservers) {
+      try {
+        subMo.disconnect();
+      } catch (_e) {}
+    }
+    subObservers.clear();
+    extraRoots.clear();
+    if (restoreAttachShadow) {
+      restoreAttachShadow();
+      restoreAttachShadow = null;
+    }
   }
 
   return {
     init,
+    start,
     destroy,
     setLocale,
     getLocale,

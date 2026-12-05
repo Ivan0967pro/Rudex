@@ -50,6 +50,10 @@ namespace WinPilot
         public const uint WM_MBUTTONDOWN = 0x0207;
         public const uint WM_MBUTTONUP = 0x0208;
         public const uint WM_MOUSEWHEEL = 0x020A;
+        public const uint WM_MOUSEHWHEEL = 0x020E;
+        public const uint GA_ROOT = 2;
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+        public const uint TH32CS_SNAPPROCESS = 0x00000002;
         public const uint MK_LBUTTON = 0x0001;
         public const uint MK_RBUTTON = 0x0002;
         public const uint MK_MBUTTON = 0x0010;
@@ -210,7 +214,7 @@ namespace WinPilot
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetWindowTextLength(IntPtr hWnd);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -247,8 +251,15 @@ namespace WinPilot
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        public const uint SMTO_ABORTIFHUNG = 0x0002;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd, uint Msg, IntPtr wParam, string lParam,
+            uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
         [DllImport("user32.dll")]
         public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
@@ -256,10 +267,88 @@ namespace WinPilot
         [DllImport("user32.dll")]
         public static extern IntPtr ChildWindowFromPointEx(IntPtr hwndParent, POINT pt, uint uFlags);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetParent(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern uint RegisterClipboardFormat(string lpszFormat);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct PROCESSENTRY32
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool Process32First(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool Process32Next(IntPtr hSnapshot, ref PROCESSENTRY32 lppe);
+
+        public static int GetWindowDpiSafe(IntPtr hwnd)
+        {
+            try
+            {
+                if (hwnd != IntPtr.Zero)
+                {
+                    uint d = GetDpiForWindow(hwnd);
+                    if (d >= 48 && d <= 480) return (int)d;
+                }
+            }
+            catch { }
+            return 96;
+        }
+
         public static IntPtr MakeLParam(int loWord, int hiWord)
         {
-            int val = (hiWord << 16) | (loWord & 0xFFFF);
-            return new IntPtr(val);
+            uint packed = (((uint)hiWord & 0xFFFFu) << 16) | ((uint)loWord & 0xFFFFu);
+            if (IntPtr.Size == 8) return new IntPtr((long)packed);
+            return new IntPtr(unchecked((int)packed));
         }
 
         public static IntPtr ResolveDeepChildAtScreenPoint(IntPtr rootHwnd, int screenX, int screenY, out int clientX, out int clientY)
@@ -277,7 +366,7 @@ namespace WinPilot
                 cPt.X = screenX;
                 cPt.Y = screenY;
                 if (!ScreenToClient(cur, ref cPt)) break;
-                IntPtr child = ChildWindowFromPointEx(cur, cPt, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+                IntPtr child = ChildWindowFromPointEx(cur, cPt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
                 if (child == IntPtr.Zero || child == cur) break;
                 cur = child;
                 POINT nextPt;
@@ -289,6 +378,43 @@ namespace WinPilot
                     clientY = nextPt.Y;
                 }
             }
+
+            // Chromium/Electron/Telegram D3D swapchain surface ("Intermediate D3D Window") ignores posted mouse/key messages:
+            // redirect to sibling Chrome_RenderWidgetHostHWND or parent window so background input lands on the real input HWND!
+            try
+            {
+                StringBuilder sbCurCls = new StringBuilder(128);
+                GetClassName(cur, sbCurCls, sbCurCls.Capacity);
+                string curCls = sbCurCls.ToString();
+                if (curCls.IndexOf("Intermediate D3D", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    IntPtr parent = GetParent(cur);
+                    IntPtr searchRoot = (parent != IntPtr.Zero && IsWindow(parent)) ? parent : rootHwnd;
+                    IntPtr renderHost = IntPtr.Zero;
+                    EnumChildWindows(searchRoot, delegate(IntPtr sib, IntPtr lp)
+                    {
+                        if (!IsWindowVisible(sib)) return true;
+                        StringBuilder sbSib = new StringBuilder(128);
+                        GetClassName(sib, sbSib, sbSib.Capacity);
+                        if (sbSib.ToString().IndexOf("Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            renderHost = sib;
+                            return false;
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+                    cur = renderHost != IntPtr.Zero ? renderHost : searchRoot;
+                    POINT fixPt;
+                    fixPt.X = screenX;
+                    fixPt.Y = screenY;
+                    if (ScreenToClient(cur, ref fixPt))
+                    {
+                        clientX = fixPt.X;
+                        clientY = fixPt.Y;
+                    }
+                }
+            }
+            catch { }
             return cur;
         }
 
@@ -433,6 +559,9 @@ namespace WinPilot
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GlobalUnlock(IntPtr hMem);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr GlobalFree(IntPtr hMem);
+
         [DllImport("winmm.dll")]
         public static extern uint timeBeginPeriod(uint uPeriod);
 
@@ -559,6 +688,34 @@ namespace WinPilot
             catch { }
         }
 
+        public static IntPtr GetForegroundKeyboardLayout()
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return IntPtr.Zero;
+                int pid;
+                uint tid = GetWindowThreadProcessId(fg, out pid);
+                return GetKeyboardLayout(tid);
+            }
+            catch { return IntPtr.Zero; }
+        }
+
+        public static void RestoreForegroundKeyboardLayout(IntPtr hkl)
+        {
+            if (hkl == IntPtr.Zero) return;
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+                int pid;
+                uint tid = GetWindowThreadProcessId(fg, out pid);
+                if (GetKeyboardLayout(tid) == hkl) return;
+                PostMessage(fg, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, hkl);
+            }
+            catch { }
+        }
+
         public static void EnsureForegroundKeyboardLayout(bool wantRussian)
         {
             try
@@ -660,7 +817,11 @@ namespace WinPilot
                         IntPtr hMem = GlobalAlloc(GMEM_MOVEABLE, new UIntPtr((uint)totalBytes));
                         if (hMem == IntPtr.Zero) return false;
                         IntPtr pMem = GlobalLock(hMem);
-                        if (pMem == IntPtr.Zero) return false;
+                        if (pMem == IntPtr.Zero)
+                        {
+                            GlobalFree(hMem);
+                            return false;
+                        }
                         try
                         {
                             // DROPFILES: pFiles=20, pt=(0,0), fNC=0, fWide=1
@@ -675,7 +836,12 @@ namespace WinPilot
                         {
                             GlobalUnlock(hMem);
                         }
-                        return SetClipboardData(CF_HDROP, hMem) != IntPtr.Zero;
+                        if (SetClipboardData(CF_HDROP, hMem) == IntPtr.Zero)
+                        {
+                            GlobalFree(hMem);
+                            return false;
+                        }
+                        return true;
                     }
                     finally
                     {
@@ -724,7 +890,9 @@ namespace WinPilot
         public static void ResetFailSafeBaseline()
         {
             POINT pt;
-            _cursorStartedInCorner = GetCursorPos(out pt) && pt.X <= 2 && pt.Y <= 2;
+            int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            _cursorStartedInCorner = GetCursorPos(out pt) && pt.X <= vx + 2 && pt.Y <= vy + 2;
         }
 
         public static string CheckFailSafe(bool checkEscape)
@@ -732,13 +900,15 @@ namespace WinPilot
             POINT pt;
             if (GetCursorPos(out pt))
             {
+                int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+                int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
                 if (_cursorStartedInCorner)
                 {
-                    if (pt.X > 12 || pt.Y > 12) _cursorStartedInCorner = false;
+                    if (pt.X > vx + 12 || pt.Y > vy + 12) _cursorStartedInCorner = false;
                 }
-                else if (pt.X <= 2 && pt.Y <= 2)
+                else if (pt.X <= vx + 2 && pt.Y <= vy + 2)
                 {
-                    return "Cursor moved to emergency top-left corner (0,0)";
+                    return "Cursor moved to emergency top-left corner";
                 }
             }
             if (checkEscape)
@@ -794,8 +964,9 @@ namespace WinPilot
                 if (cls == "Progman" || cls == "Windows.UI.Core.CoreWindow" && title == "Windows Input Experience")
                     return true;
 
+                bool isMin = IsIconic(hWnd);
                 RECT r = GetAccurateWindowRect(hWnd);
-                if (r.Right - r.Left < 40 || r.Bottom - r.Top < 30) return true;
+                if (!isMin && (r.Right - r.Left < 40 || r.Bottom - r.Top < 30)) return true;
 
                 int pid;
                 GetWindowThreadProcessId(hWnd, out pid);
@@ -817,7 +988,7 @@ namespace WinPilot
                 wi.Right = r.Right;
                 wi.Bottom = r.Bottom;
                 wi.IsForeground = (hWnd == fg);
-                wi.IsMinimized = IsIconic(hWnd);
+                wi.IsMinimized = isMin;
                 wi.IsMaximized = IsZoomed(hWnd);
                 result.Add(wi);
                 return true;
@@ -837,14 +1008,24 @@ namespace WinPilot
                 }
                 if (IsWindow(new IntPtr(hwnd)))
                 {
-                    RECT r = GetAccurateWindowRect(new IntPtr(hwnd));
+                    IntPtr hPtr = new IntPtr(hwnd);
+                    RECT r = GetAccurateWindowRect(hPtr);
                     StringBuilder sb = new StringBuilder(256);
-                    GetWindowText(new IntPtr(hwnd), sb, 256);
+                    GetWindowText(hPtr, sb, 256);
+                    StringBuilder sbCls = new StringBuilder(128);
+                    GetClassName(hPtr, sbCls, 128);
+                    int pid;
+                    GetWindowThreadProcessId(hPtr, out pid);
                     WindowInfo wi = new WindowInfo();
                     wi.Hwnd = hwnd;
                     wi.Title = sb.ToString();
+                    wi.ClassName = sbCls.ToString();
+                    wi.Pid = pid;
+                    wi.ProcessName = FastGetProcessName(pid);
                     wi.Left = r.Left; wi.Top = r.Top; wi.Right = r.Right; wi.Bottom = r.Bottom;
                     wi.IsForeground = (GetForegroundWindow().ToInt64() == hwnd);
+                    wi.IsMinimized = IsIconic(hPtr);
+                    wi.IsMaximized = IsZoomed(hPtr);
                     return wi;
                 }
                 return null;
@@ -878,13 +1059,17 @@ namespace WinPilot
                 {
                     AddUnique(res, "telegram"); AddUnique(res, "телеграм");
                 }
-                else if (q == "хром" || q == "гугл" || q == "браузер" || q == "chrome")
+                else if (q == "хром" || q == "гугл" || q == "chrome")
                 {
-                    AddUnique(res, "chrome"); AddUnique(res, "google chrome"); AddUnique(res, "msedge"); AddUnique(res, "browser"); AddUnique(res, "firefox");
+                    AddUnique(res, "chrome"); AddUnique(res, "google chrome");
+                }
+                else if (q == "браузер" || q == "browser")
+                {
+                    AddUnique(res, "chrome"); AddUnique(res, "google chrome"); AddUnique(res, "msedge"); AddUnique(res, "firefox"); AddUnique(res, "browser");
                 }
                 else if (q == "ютуб" || q == "youtube")
                 {
-                    AddUnique(res, "youtube"); AddUnique(res, "chrome"); AddUnique(res, "msedge");
+                    AddUnique(res, "youtube");
                 }
                 else if (q == "яндекс" || q == "yandex")
                 {
@@ -967,41 +1152,37 @@ namespace WinPilot
             List<string> cands = ExpandWindowQueryAliases(trimmed);
             bool wantsAntigravity = trimmed.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
 
-            // Pass 0 & 1: ALWAYS prefer non-Antigravity windows first (Antigravity auto-titles chats e.g. "YouTube..." / "Wordle...")!
-            for (int agyPass = 0; agyPass < 2; agyPass++)
+            // Never fall back to host Antigravity unless explicitly requested (host chat titles can match "YouTube", "Chrome", etc.)
+            bool allowAgy = wantsAntigravity;
+            for (int c = 0; c < cands.Count; c++)
             {
-                bool allowAgy = (agyPass == 1) || wantsAntigravity;
-                for (int c = 0; c < cands.Count; c++)
+                string q = cands[c];
+                for (int i = 0; i < wins.Count; i++)
                 {
-                    string q = cands[c];
-                    for (int i = 0; i < wins.Count; i++)
+                    string t = (wins[i].Title ?? "").ToLowerInvariant().Replace('ё', 'е');
+                    string p = (wins[i].ProcessName ?? "").ToLowerInvariant();
+                    if (!allowAgy && IsHostAntigravityProcess(wins[i].Pid, p)) continue;
+                    if (t == q || p == q)
                     {
-                        string t = (wins[i].Title ?? "").ToLowerInvariant().Replace('ё', 'е');
-                        string p = (wins[i].ProcessName ?? "").ToLowerInvariant();
-                        if (!allowAgy && p.Contains("antigravity")) continue;
-                        if (t == q || p == q)
-                        {
-                            if (p == "mspaint" && t == "popuphost") continue;
-                            return wins[i];
-                        }
+                        if (p == "mspaint" && t == "popuphost") continue;
+                        return wins[i];
                     }
                 }
-                for (int c = 0; c < cands.Count; c++)
+            }
+            for (int c = 0; c < cands.Count; c++)
+            {
+                string q = cands[c];
+                for (int i = 0; i < wins.Count; i++)
                 {
-                    string q = cands[c];
-                    for (int i = 0; i < wins.Count; i++)
+                    string t = (wins[i].Title ?? "").ToLowerInvariant().Replace('ё', 'е');
+                    string p = (wins[i].ProcessName ?? "").ToLowerInvariant();
+                    if (!allowAgy && IsHostAntigravityProcess(wins[i].Pid, p)) continue;
+                    if (t.Contains(q) || p.Contains(q))
                     {
-                        string t = (wins[i].Title ?? "").ToLowerInvariant().Replace('ё', 'е');
-                        string p = (wins[i].ProcessName ?? "").ToLowerInvariant();
-                        if (!allowAgy && p.Contains("antigravity")) continue;
-                        if (t.Contains(q) || p.Contains(q))
-                        {
-                            if (p == "mspaint" && t == "popuphost") continue;
-                            return wins[i];
-                        }
+                        if (p == "mspaint" && t == "popuphost") continue;
+                        return wins[i];
                     }
                 }
-                if (wantsAntigravity) break;
             }
             return null;
         }
@@ -1097,6 +1278,36 @@ namespace WinPilot
 
         public static bool SetClipboardText(string text)
         {
+            return SetClipboardTextCore(text, false);
+        }
+
+        public static bool SetClipboardTextInternal(string text)
+        {
+            return SetClipboardTextCore(text, true);
+        }
+
+        public static bool ClearClipboard()
+        {
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                if (OpenClipboard(IntPtr.Zero))
+                {
+                    try
+                    {
+                        return EmptyClipboard();
+                    }
+                    finally
+                    {
+                        CloseClipboard();
+                    }
+                }
+                Thread.Sleep(10);
+            }
+            return false;
+        }
+
+        private static bool SetClipboardTextCore(string text, bool excludeFromHistory)
+        {
             if (text == null) text = "";
             for (int attempt = 0; attempt < 5; attempt++)
             {
@@ -1109,7 +1320,11 @@ namespace WinPilot
                         IntPtr hMem = GlobalAlloc(GMEM_MOVEABLE, new UIntPtr((uint)bytes));
                         if (hMem == IntPtr.Zero) return false;
                         IntPtr pMem = GlobalLock(hMem);
-                        if (pMem == IntPtr.Zero) return false;
+                        if (pMem == IntPtr.Zero)
+                        {
+                            GlobalFree(hMem);
+                            return false;
+                        }
                         try
                         {
                             Marshal.Copy(text.ToCharArray(), 0, pMem, text.Length);
@@ -1119,7 +1334,16 @@ namespace WinPilot
                         {
                             GlobalUnlock(hMem);
                         }
-                        if (SetClipboardData(CF_UNICODETEXT, hMem) == IntPtr.Zero) return false;
+                        if (SetClipboardData(CF_UNICODETEXT, hMem) == IntPtr.Zero)
+                        {
+                            GlobalFree(hMem);
+                            return false;
+                        }
+                        if (excludeFromHistory)
+                        {
+                            SetClipboardDwordFlag("ExcludeClipboardContentFromMonitorProcessing", 0);
+                            SetClipboardDwordFlag("CanIncludeInClipboardHistory", 0);
+                        }
                         return true;
                     }
                     finally
@@ -1130,6 +1354,513 @@ namespace WinPilot
                 Thread.Sleep(10);
             }
             return false;
+        }
+
+        private static void SetClipboardDwordFlag(string formatName, int value)
+        {
+            try
+            {
+                uint fmt = RegisterClipboardFormat(formatName);
+                if (fmt == 0) return;
+                IntPtr hFlag = GlobalAlloc(GMEM_MOVEABLE, new UIntPtr(4u));
+                if (hFlag == IntPtr.Zero) return;
+                IntPtr pFlag = GlobalLock(hFlag);
+                if (pFlag == IntPtr.Zero)
+                {
+                    GlobalFree(hFlag);
+                    return;
+                }
+                try
+                {
+                    Marshal.WriteInt32(pFlag, 0, value);
+                }
+                finally
+                {
+                    GlobalUnlock(hFlag);
+                }
+                if (SetClipboardData(fmt, hFlag) == IntPtr.Zero)
+                {
+                    GlobalFree(hFlag);
+                }
+            }
+            catch { }
+        }
+
+        public static Dictionary<string, object> GetClipboardRichInfo()
+        {
+            Dictionary<string, object> info = new Dictionary<string, object>();
+            string text = GetClipboardText() ?? "";
+            List<string> files = GetClipboardFiles();
+            bool hasImage = IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_DIB);
+            info["text"] = text;
+            info["text_length"] = text.Length;
+            info["files"] = files;
+            info["files_count"] = files.Count;
+            info["has_image"] = hasImage;
+            if (hasImage)
+            {
+                string savedPath = null;
+                int imgW = 0, imgH = 0;
+                try
+                {
+                    Thread sta = new Thread(delegate ()
+                    {
+                        try
+                        {
+                            if (System.Windows.Forms.Clipboard.ContainsImage())
+                            {
+                                using (System.Drawing.Image img = System.Windows.Forms.Clipboard.GetImage())
+                                {
+                                    if (img != null)
+                                    {
+                                        System.IO.Directory.CreateDirectory(ScreenCapture.TempDir);
+                                        string outPng = System.IO.Path.Combine(ScreenCapture.TempDir, "clipboard_img_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
+                                        img.Save(outPng, System.Drawing.Imaging.ImageFormat.Png);
+                                        savedPath = outPng;
+                                        imgW = img.Width;
+                                        imgH = img.Height;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    });
+                    sta.SetApartmentState(ApartmentState.STA);
+                    sta.IsBackground = true;
+                    sta.Start();
+                    sta.Join(1500);
+                }
+                catch { }
+                if (!string.IsNullOrEmpty(savedPath))
+                {
+                    info["image_path"] = savedPath;
+                    info["image_width"] = imgW;
+                    info["image_height"] = imgH;
+                }
+            }
+            return info;
+        }
+
+        public static List<object> GetMonitorsInfo()
+        {
+            List<object> list = new List<object>();
+            try
+            {
+                System.Windows.Forms.Screen[] screens = System.Windows.Forms.Screen.AllScreens;
+                for (int i = 0; i < screens.Length; i++)
+                {
+                    System.Windows.Forms.Screen sc = screens[i];
+                    System.Drawing.Rectangle b = sc.Bounds;
+                    System.Drawing.Rectangle w = sc.WorkingArea;
+                    int dpi = 96;
+                    try
+                    {
+                        POINT pt;
+                        pt.X = b.Left + b.Width / 2;
+                        pt.Y = b.Top + b.Height / 2;
+                        IntPtr hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                        uint dx, dy;
+                        if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, 0, out dx, out dy) == 0 && dx >= 48 && dx <= 480)
+                        {
+                            dpi = (int)dx;
+                        }
+                    }
+                    catch { }
+                    Dictionary<string, object> row = new Dictionary<string, object>();
+                    row["index"] = i;
+                    row["device"] = sc.DeviceName ?? "";
+                    row["primary"] = sc.Primary;
+                    row["bounds"] = new int[] { b.Left, b.Top, b.Width, b.Height };
+                    row["work_area"] = new int[] { w.Left, w.Top, w.Width, w.Height };
+                    row["dpi"] = dpi;
+                    list.Add(row);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        private static string GetRealWindowsVersionString()
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey rk = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (rk != null)
+                    {
+                        string prod = Convert.ToString(rk.GetValue("ProductName", "")) ?? "";
+                        string disp = Convert.ToString(rk.GetValue("DisplayVersion", rk.GetValue("ReleaseId", ""))) ?? "";
+                        string buildStr = Convert.ToString(rk.GetValue("CurrentBuildNumber", rk.GetValue("CurrentBuild", ""))) ?? "";
+                        int buildNum = 0;
+                        int.TryParse(buildStr, out buildNum);
+                        if (buildNum >= 22000 && prod.IndexOf("Windows 10", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            prod = prod.Replace("Windows 10", "Windows 11");
+                        }
+                        if (!string.IsNullOrEmpty(prod))
+                        {
+                            string ver = prod.Trim();
+                            if (!string.IsNullOrEmpty(disp)) ver += " " + disp.Trim();
+                            if (buildNum > 0) ver += " (Build " + buildNum.ToString() + ")";
+                            return ver;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return Environment.OSVersion.VersionString;
+        }
+
+        public static Dictionary<string, object> GetSystemInfo()
+        {
+            Dictionary<string, object> info = new Dictionary<string, object>();
+            info["os"] = GetRealWindowsVersionString();
+            info["machine"] = Environment.MachineName;
+            info["cpu_cores"] = Environment.ProcessorCount;
+            try
+            {
+                MEMORYSTATUSEX mem = new MEMORYSTATUSEX();
+                mem.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+                if (GlobalMemoryStatusEx(ref mem))
+                {
+                    info["memory_total_mb"] = (long)(mem.ullTotalPhys / (1024UL * 1024UL));
+                    info["memory_avail_mb"] = (long)(mem.ullAvailPhys / (1024UL * 1024UL));
+                    info["memory_load_pct"] = (int)mem.dwMemoryLoad;
+                }
+            }
+            catch { }
+            try
+            {
+                System.Windows.Forms.PowerStatus ps = System.Windows.Forms.SystemInformation.PowerStatus;
+                info["power_line"] = ps.PowerLineStatus.ToString().ToLowerInvariant();
+                if (ps.BatteryLifePercent >= 0f && ps.BatteryLifePercent <= 1f)
+                {
+                    info["battery_pct"] = (int)Math.Round(ps.BatteryLifePercent * 100.0f);
+                }
+                info["battery_charging"] = (ps.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.Charging) != 0;
+            }
+            catch { }
+            try
+            {
+                List<object> drives = new List<object>();
+                System.IO.DriveInfo[] allDrives = System.IO.DriveInfo.GetDrives();
+                for (int i = 0; i < allDrives.Length; i++)
+                {
+                    try
+                    {
+                        System.IO.DriveInfo d = allDrives[i];
+                        if (!d.IsReady || d.DriveType != System.IO.DriveType.Fixed) continue;
+                        Dictionary<string, object> dr = new Dictionary<string, object>();
+                        dr["name"] = d.Name;
+                        dr["label"] = d.VolumeLabel ?? "";
+                        dr["free_gb"] = Math.Round(d.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 1);
+                        dr["total_gb"] = Math.Round(d.TotalSize / (1024.0 * 1024.0 * 1024.0), 1);
+                        drives.Add(dr);
+                    }
+                    catch { }
+                }
+                info["drives"] = drives;
+            }
+            catch { }
+            info["monitors"] = GetMonitorsInfo();
+            return info;
+        }
+
+        private static HashSet<int> _cachedHostAncestorPids;
+        private static readonly object _hostAncestorLock = new object();
+
+        public static HashSet<int> GetHostAncestorPids()
+        {
+            if (_cachedHostAncestorPids != null) return _cachedHostAncestorPids;
+            lock (_hostAncestorLock)
+            {
+                if (_cachedHostAncestorPids != null) return _cachedHostAncestorPids;
+                HashSet<int> anc = new HashSet<int>();
+                try
+                {
+                    int selfPid = Process.GetCurrentProcess().Id;
+                    anc.Add(selfPid);
+                    Dictionary<int, int> parentMap = new Dictionary<int, int>();
+                    IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                    if (snap != IntPtr.Zero && snap.ToInt64() != -1L)
+                    {
+                        try
+                        {
+                            PROCESSENTRY32 pe = new PROCESSENTRY32();
+                            pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+                            if (Process32First(snap, ref pe))
+                            {
+                                do
+                                {
+                                    parentMap[unchecked((int)pe.th32ProcessID)] = unchecked((int)pe.th32ParentProcessID);
+                                } while (Process32Next(snap, ref pe));
+                            }
+                        }
+                        finally
+                        {
+                            CloseHandle(snap);
+                        }
+                    }
+                    int cur = selfPid;
+                    for (int hop = 0; hop < 16; hop++)
+                    {
+                        int ppid;
+                        if (!parentMap.TryGetValue(cur, out ppid) || ppid <= 4 || anc.Contains(ppid)) break;
+                        anc.Add(ppid);
+                        cur = ppid;
+                    }
+                }
+                catch { }
+                _cachedHostAncestorPids = anc;
+                return anc;
+            }
+        }
+
+        public static bool IsHostAntigravityProcess(int pid, string procName)
+        {
+            if (pid > 0 && GetHostAncestorPids().Contains(pid)) return true;
+            string p = (procName ?? "").Trim();
+            if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                p = p.Substring(0, p.Length - 4);
+            // Match exact host "Antigravity" (Antigravity.exe), NOT external standalone "Antigravity IDE" (Antigravity IDE.exe)
+            return string.Equals(p, "antigravity", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static HashSet<int> GetProtectedHostPids(int selfPid)
+        {
+            HashSet<int> protectedSet = new HashSet<int>();
+            protectedSet.Add(selfPid);
+            Dictionary<int, int> parentMap = new Dictionary<int, int>();
+            Dictionary<int, string> nameMap = new Dictionary<int, string>();
+            IntPtr snap = IntPtr.Zero;
+            try
+            {
+                snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                if (snap != IntPtr.Zero && snap.ToInt64() != -1L)
+                {
+                    PROCESSENTRY32 pe = new PROCESSENTRY32();
+                    pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+                    if (Process32First(snap, ref pe))
+                    {
+                        do
+                        {
+                            int pid = unchecked((int)pe.th32ProcessID);
+                            int ppid = unchecked((int)pe.th32ParentProcessID);
+                            string exe = (pe.szExeFile ?? "").ToLowerInvariant();
+                            parentMap[pid] = ppid;
+                            nameMap[pid] = exe;
+                            if (exe.Contains("antigravity") || exe.Contains("language_server") || exe.Contains("rudex-pc"))
+                            {
+                                protectedSet.Add(pid);
+                            }
+                        } while (Process32Next(snap, ref pe));
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (snap != IntPtr.Zero && snap.ToInt64() != -1L) CloseHandle(snap);
+            }
+
+            // Walk ancestor chain of selfPid up to 16 hops so host Node/Electron/Antigravity processes are untouchable
+            int cur = selfPid;
+            for (int hop = 0; hop < 16; hop++)
+            {
+                int ppid;
+                if (!parentMap.TryGetValue(cur, out ppid) || ppid <= 4 || protectedSet.Contains(ppid)) break;
+                protectedSet.Add(ppid);
+                cur = ppid;
+            }
+
+            // Also protect direct children of Antigravity / selfPid
+            foreach (KeyValuePair<int, int> kv in parentMap)
+            {
+                if (protectedSet.Contains(kv.Value))
+                {
+                    string pName;
+                    if (nameMap.TryGetValue(kv.Value, out pName) &&
+                        (pName.Contains("antigravity") || pName.Contains("language_server") || kv.Value == selfPid))
+                    {
+                        protectedSet.Add(kv.Key);
+                    }
+                }
+            }
+            return protectedSet;
+        }
+
+        [ComImport]
+        [Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IVirtualDesktopManager
+        {
+            [PreserveSig]
+            int IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow, [MarshalAs(UnmanagedType.Bool)] out bool onCurrentDesktop);
+        }
+
+        private static readonly Guid ClsidVirtualDesktopManager = new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A");
+
+        public static bool IsWindowOnCurrentVirtualDesktop(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return true;
+            object vdmObj = null;
+            try
+            {
+                Type vdmType = Type.GetTypeFromCLSID(ClsidVirtualDesktopManager);
+                if (vdmType == null) return true;
+                vdmObj = Activator.CreateInstance(vdmType);
+                IVirtualDesktopManager vdm = vdmObj as IVirtualDesktopManager;
+                if (vdm == null) return true;
+                bool onCurrent = true;
+                int hr = vdm.IsWindowOnCurrentVirtualDesktop(hwnd, out onCurrent);
+                return hr == 0 ? onCurrent : true;
+            }
+            catch
+            {
+                return true;
+            }
+            finally
+            {
+                if (vdmObj != null && Marshal.IsComObject(vdmObj)) { try { Marshal.ReleaseComObject(vdmObj); } catch { } }
+            }
+        }
+
+        [ComImport]
+        [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMDeviceEnumerator
+        {
+            [PreserveSig]
+            int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+            [PreserveSig]
+            int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+        }
+
+        [ComImport]
+        [Guid("D666063F-1587-4E43-81F1-B948E807363F")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMDevice
+        {
+            [PreserveSig]
+            int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+        }
+
+        [ComImport]
+        [Guid("5CDF2C82-841E-4546-9722-0CF74078229A")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioEndpointVolume
+        {
+            [PreserveSig] int RegisterControlChangeNotify(IntPtr pNotify);
+            [PreserveSig] int UnregisterControlChangeNotify(IntPtr pNotify);
+            [PreserveSig] int GetChannelCount(out uint pnChannelCount);
+            [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+            [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+            [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
+            [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
+            [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+            [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+            [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+            [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+        }
+
+        private static readonly Guid ClsidMMDeviceEnumerator = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
+        private static readonly Guid IidAudioEndpointVolume = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
+
+        private static bool WithDefaultAudioEndpoint(Action<IAudioEndpointVolume> action)
+        {
+            object enumObj = null;
+            IMMDevice dev = null;
+            object volObj = null;
+            try
+            {
+                Type enumType = Type.GetTypeFromCLSID(ClsidMMDeviceEnumerator);
+                if (enumType == null) return false;
+                enumObj = Activator.CreateInstance(enumType);
+                IMMDeviceEnumerator enumerator = enumObj as IMMDeviceEnumerator;
+                if (enumerator == null) return false;
+                if (enumerator.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return false;
+                Guid iid = IidAudioEndpointVolume;
+                if (dev.Activate(ref iid, 23, IntPtr.Zero, out volObj) != 0 || volObj == null) return false;
+                IAudioEndpointVolume vol = volObj as IAudioEndpointVolume;
+                if (vol == null) return false;
+                action(vol);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (volObj != null && Marshal.IsComObject(volObj)) { try { Marshal.ReleaseComObject(volObj); } catch { } }
+                if (dev != null && Marshal.IsComObject(dev)) { try { Marshal.ReleaseComObject(dev); } catch { } }
+                if (enumObj != null && Marshal.IsComObject(enumObj)) { try { Marshal.ReleaseComObject(enumObj); } catch { } }
+            }
+        }
+
+        public static Dictionary<string, object> GetAudioState()
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            int volPct = -1;
+            bool muted = false;
+            bool ok = WithDefaultAudioEndpoint(delegate (IAudioEndpointVolume vol)
+            {
+                float scalar;
+                if (vol.GetMasterVolumeLevelScalar(out scalar) == 0)
+                {
+                    volPct = (int)Math.Round(Math.Max(0.0f, Math.Min(1.0f, scalar)) * 100.0f);
+                }
+                bool m;
+                if (vol.GetMute(out m) == 0) muted = m;
+            });
+            res["available"] = ok;
+            res["volume_percent"] = volPct;
+            res["muted"] = muted;
+            return res;
+        }
+
+        public static bool SetMasterVolume(int percent)
+        {
+            int clamped = Math.Max(0, Math.Min(100, percent));
+            float scalar = clamped / 100.0f;
+            bool ok = false;
+            WithDefaultAudioEndpoint(delegate (IAudioEndpointVolume vol)
+            {
+                Guid ctx = Guid.Empty;
+                ok = (vol.SetMasterVolumeLevelScalar(scalar, ref ctx) == 0);
+            });
+            return ok;
+        }
+
+        public static bool SetMasterMute(bool muted)
+        {
+            bool ok = false;
+            WithDefaultAudioEndpoint(delegate (IAudioEndpointVolume vol)
+            {
+                Guid ctx = Guid.Empty;
+                ok = (vol.SetMute(muted, ref ctx) == 0);
+            });
+            return ok;
+        }
+
+        public static bool ToggleMasterMute(out bool nowMuted)
+        {
+            bool targetMute = false;
+            bool ok = false;
+            WithDefaultAudioEndpoint(delegate (IAudioEndpointVolume vol)
+            {
+                bool cur;
+                if (vol.GetMute(out cur) == 0)
+                {
+                    targetMute = !cur;
+                    Guid ctx = Guid.Empty;
+                    ok = (vol.SetMute(targetMute, ref ctx) == 0);
+                }
+            });
+            nowMuted = targetMute;
+            return ok;
         }
 
         public static string GetControlText(IntPtr hWnd)
@@ -1152,12 +1883,29 @@ namespace WinPilot
             return "";
         }
 
+        private static bool IsModernUiClassName(string clsUpper)
+        {
+            if (string.IsNullOrEmpty(clsUpper)) return false;
+            return clsUpper.Contains("DIRECTUIHWND") ||
+                   clsUpper.Contains("CHROME_WIDGETWIN") ||
+                   clsUpper.Contains("CHROME_RENDERWIDGETHOSTHWND") ||
+                   clsUpper.Contains("WINDOWS.UI.CORE") ||
+                   clsUpper.Contains("MICROSOFT.UI.CONTENT") ||
+                   clsUpper.Contains("HWNDWRAPPER") ||
+                   clsUpper.Contains("SYSLISTVIEW32") ||
+                   clsUpper.Contains("SYSTREEVIEW32") ||
+                   clsUpper.Contains("QT5") ||
+                   clsUpper.Contains("QT6");
+        }
+
         public static List<ElementInfo> TryWin32FastObserve(WindowInfo win, int maxElements, out int interactiveCount)
         {
             interactiveCount = 0;
             List<ElementInfo> list = new List<ElementInfo>();
             if (win == null || win.Hwnd == 0) return list;
+            if (IsModernUiClassName((win.ClassName ?? "").ToUpperInvariant())) return list;
 
+            bool hasModernChild = false;
             int seq = 1;
             int inter = 0;
             EnumChildWindows(new IntPtr(win.Hwnd), delegate(IntPtr ch, IntPtr lParam)
@@ -1168,6 +1916,11 @@ namespace WinPilot
                 StringBuilder clsSb = new StringBuilder(128);
                 GetClassName(ch, clsSb, clsSb.Capacity);
                 string cls = clsSb.ToString().ToUpperInvariant();
+                if (IsModernUiClassName(cls))
+                {
+                    hasModernChild = true;
+                    return false;
+                }
 
                 RECT rc;
                 if (!GetWindowRect(ch, out rc)) return true;
@@ -1274,6 +2027,12 @@ namespace WinPilot
                 return true;
             }, IntPtr.Zero);
 
+            if (hasModernChild)
+            {
+                interactiveCount = 0;
+                list.Clear();
+                return list;
+            }
             interactiveCount = inter;
             return list;
         }

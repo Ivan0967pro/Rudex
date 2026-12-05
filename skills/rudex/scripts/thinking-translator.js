@@ -5,6 +5,8 @@ const https = require("https");
 const { URL } = require("url");
 
 const CLIENTS5_URL = "https://clients5.google.com/translate_a/t";
+const SHARED_HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: 4 });
+const SHARED_HTTPS_AGENT = new https.Agent({ keepAlive: true, maxSockets: 4 });
 
 function isLoopbackUrl(urlStr) {
   const s = String(urlStr || "").trim();
@@ -54,10 +56,13 @@ function protectInlineTokens(text) {
 function restoreInlineTokens(translated, tokens) {
   const list = Array.isArray(tokens) ? tokens : [];
   if (list.length === 0) return String(translated || "");
-  return String(translated || "").replace(/\bRUDX(\d+)Z\b/gi, (full, idxStr) => {
-    const idx = parseInt(idxStr, 10);
-    return Number.isInteger(idx) && idx >= 0 && idx < list.length ? list[idx] : full;
-  });
+  return String(translated || "").replace(
+    /(?<![A-Za-z0-9\u0400-\u04FF])[RР][UУ][DД][XХ]\s*(\d+)\s*[ZЗ](?![A-Za-z0-9\u0400-\u04FF])/gi,
+    (full, idxStr) => {
+      const idx = parseInt(idxStr, 10);
+      return Number.isInteger(idx) && idx >= 0 && idx < list.length ? list[idx] : full;
+    }
+  );
 }
 
 function splitLongPiece(piece, maxLen) {
@@ -154,11 +159,13 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
       return;
     }
 
-    const client = parsed.protocol === "http:" ? http : https;
+    const isHttp = parsed.protocol === "http:";
+    const client = isHttp ? http : https;
     const req = client.request(
       parsed,
       {
         method: "GET",
+        agent: isHttp ? SHARED_HTTP_AGENT : SHARED_HTTPS_AGENT,
         headers: {
           "User-Agent": "Mozilla/5.0",
           Accept: "application/json, text/plain, */*",
@@ -205,7 +212,7 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
 async function translateChunkClients5Single(chunk, opts = {}) {
   const base = opts.clients5Url || CLIENTS5_URL;
   const sep = base.includes("?") ? "&" : "?";
-  const urlStr = `${base}${sep}client=dict-chrome-ex&sl=en&tl=ru&q=${encodeURIComponent(chunk)}`;
+  const urlStr = `${base}${sep}client=dict-chrome-ex&sl=auto&tl=ru&q=${encodeURIComponent(chunk)}`;
   const data = await httpJsonGet(urlStr, opts.timeoutMs || 8000);
   if (Array.isArray(data)) {
     if (typeof data[0] === "string") {
@@ -250,11 +257,13 @@ function httpJsonPost(urlStr, payloadObj, timeoutMs = 8000) {
     }
 
     const bodyBuf = Buffer.from(JSON.stringify(payloadObj || {}), "utf8");
-    const client = parsed.protocol === "http:" ? http : https;
+    const isHttp = parsed.protocol === "http:";
+    const client = isHttp ? http : https;
     const req = client.request(
       parsed,
       {
         method: "POST",
+        agent: isHttp ? SHARED_HTTP_AGENT : SHARED_HTTPS_AGENT,
         headers: {
           "Content-Type": "application/json",
           "Content-Length": bodyBuf.length,
@@ -322,6 +331,7 @@ function createThinkingTranslator(opts = {}) {
   const cache = new Map();
   const inflight = new Map();
   const recentErrors = new Map();
+  let rateLimitedUntil = 0;
 
   function setCached(key, val) {
     if (cache.has(key)) cache.delete(key);
@@ -343,8 +353,12 @@ function createThinkingTranslator(opts = {}) {
       return { orig, translated: cached, ok: true, cached: true };
     }
 
+    const nowMs = Date.now();
+    if (rateLimitedUntil > nowMs) {
+      return { orig, translated: orig, ok: false, error: "RATE_LIMITED_COOLDOWN" };
+    }
     const errAt = recentErrors.get(orig);
-    if (errAt && Date.now() - errAt < cooldownMs) {
+    if (errAt && nowMs - errAt < cooldownMs) {
       return { orig, translated: orig, ok: false, error: "COOLDOWN" };
     }
 
@@ -398,6 +412,10 @@ function createThinkingTranslator(opts = {}) {
         setCached(orig, restored);
         return { orig, translated: restored, ok: true };
       } catch (err) {
+        const errMsg = err && err.message ? String(err.message) : "TRANSLATE_FAILED";
+        if (/HTTP\s+(?:429|503)\b/.test(errMsg)) {
+          rateLimitedUntil = Date.now() + Math.max(30000, cooldownMs);
+        }
         if (recentErrors.has(orig)) recentErrors.delete(orig);
         recentErrors.set(orig, Date.now());
         while (recentErrors.size > 500) {
@@ -408,7 +426,7 @@ function createThinkingTranslator(opts = {}) {
           orig,
           translated: orig,
           ok: false,
-          error: err && err.message ? err.message : "TRANSLATE_FAILED",
+          error: errMsg,
         };
       } finally {
         inflight.delete(orig);

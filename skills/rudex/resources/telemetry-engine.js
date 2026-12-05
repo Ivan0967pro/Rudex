@@ -6,7 +6,7 @@
  * as well as under Node unit tests.
  */
 
-const TEL_CODE_PUNCT_CHARS = "{}[]()=<>:;,./\\|+-*&^%$#@!~`";
+const TEL_CODE_PUNCT_CHARS = "{}[]()=<>:;,./\\|+-*&^%$#@!~`\"'?";
 const TEL_CODE_PUNCT_TABLE = new Uint8Array(128);
 for (let i = 0; i < TEL_CODE_PUNCT_CHARS.length; i += 1) {
   const code = TEL_CODE_PUNCT_CHARS.charCodeAt(i);
@@ -22,10 +22,17 @@ const TEL_SKIPPED_TAGS = new Set([
   "NOSCRIPT",
 ]);
 
-const TEL_THINKING_RE = /(?:Thought|Thinking|Думал|Думает)[^0-9]{0,12}(\d+(?:[.,]\d+)?)\s*(?:s|с)/i;
+const TEL_THINKING_RE = /(?:Thought|Thinking|Думал|Думает)[^0-9]{0,12}(?:(\d+)\s*(?:час(?:а|ов)?|hrs?|h|ч)\s*)?(?:(\d+)\s*(?:мин(?:ут[уы]?)?|mins?|m|м)\s*)?(?:(\d+(?:[.,]\d+)?)\s*(?:сек(?:унд[уы]?)?|secs?|s|с))?/i;
+
+// Non-decoding gap threshold (ms): pauses > 1.2s with zero token growth (tool execution,
+// subagent wait, or next-step TTFT/thinking) close the current decode burst so wall-clock
+// tool/thinking waits NEVER dilute pure token generation speed (TPS).
+const TEL_BURST_GAP_MS = 1200;
 
 /**
- * Fast single-pass O(n) char-code token estimator with script/code buckets.
+ * Calibrated single-pass O(n) BPE / SentencePiece token estimator across
+ * Cyrillic (~2.65 letters/tok + word-merged spaces), ASCII/code (subword camelCase/snake_case
+ * splits + collapsed indentation runs), digits, CJK, and UTF-16 astral symbols.
  */
 function estimateTokensFloat(text) {
   if (!text || typeof text !== "string") return 0;
@@ -34,14 +41,48 @@ function estimateTokensFloat(text) {
 
   let cjkCount = 0;
   let cyrCount = 0;
+  let astralCount = 0;
   let otherNonAscii = 0;
   let codePunctCount = 0;
   let digitCount = 0;
-  let asciiOtherCount = 0;
+  let asciiWordCount = 0;
+  let subwordSplits = 0;
+  let newlineCount = 0;
+  let spaceRun = 0;
+  let spaceTokens = 0;
+  // 0=other, 1=asciiLower, 2=asciiUpper, 3=digit, 4=underscore
+  let prevClass = 0;
 
   for (let i = 0; i < trimmed.length; i += 1) {
     const c = trimmed.charCodeAt(i);
+    if (c === 13) continue; // ignore \r in \r\n
+    if (c === 32 || c === 9) {
+      spaceRun += c === 9 ? 2 : 1;
+      prevClass = 0;
+      continue;
+    }
+    if (spaceRun > 0) {
+      // Single spaces merge into leading ▁word tokens in SentencePiece/BPE ~85% of the time;
+      // multi-space code indentation runs compress ~8 spaces per token.
+      spaceTokens += spaceRun === 1 ? 0.15 : (0.45 + (spaceRun - 2) / 8.0);
+      spaceRun = 0;
+    }
+    if (c === 10) {
+      newlineCount += 1;
+      prevClass = 0;
+      continue;
+    }
+
     if (c > 127) {
+      prevClass = 0;
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < trimmed.length) {
+        const low = trimmed.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          i += 1;
+          astralCount += 1;
+          continue;
+        }
+      }
       if (
         (c >= 0x3000 && c <= 0x9fff) ||
         (c >= 0xac00 && c <= 0xd7af) ||
@@ -54,21 +95,45 @@ function estimateTokensFloat(text) {
         otherNonAscii += 1;
       }
     } else if (c >= 48 && c <= 57) {
+      if (prevClass === 1 || prevClass === 2) subwordSplits += 1;
       digitCount += 1;
+      prevClass = 3;
+    } else if (c === 95) {
+      // '_' in snake_case identifiers
+      codePunctCount += 1;
+      prevClass = 4;
     } else if (TEL_CODE_PUNCT_TABLE[c] === 1) {
       codePunctCount += 1;
+      prevClass = 0;
+    } else if (c >= 65 && c <= 90) {
+      if (prevClass === 1 || prevClass === 3 || prevClass === 4) subwordSplits += 1;
+      asciiWordCount += 1;
+      prevClass = 2;
+    } else if (c >= 97 && c <= 122) {
+      if (prevClass === 3 || prevClass === 4) subwordSplits += 1;
+      asciiWordCount += 1;
+      prevClass = 1;
     } else {
-      asciiOtherCount += 1;
+      asciiWordCount += 1;
+      prevClass = 0;
     }
+  }
+
+  if (spaceRun > 0) {
+    spaceTokens += spaceRun === 1 ? 0.15 : (0.45 + (spaceRun - 2) / 8.0);
   }
 
   return (
     cjkCount / 1.5 +
-    cyrCount / 3.0 +
+    cyrCount / 2.65 +
+    astralCount * 1.1 +
     otherNonAscii / 2.2 +
     codePunctCount / 2.4 +
-    digitCount / 2.5 +
-    asciiOtherCount / 4.0
+    digitCount / 2.6 +
+    asciiWordCount / 4.05 +
+    subwordSplits * 0.12 +
+    newlineCount * 0.35 +
+    spaceTokens
   );
 }
 
@@ -200,6 +265,72 @@ function extractVisibleResponseText(el) {
   return chunks.join("");
 }
 
+function telCollectThinkingBodyText(node, chunks) {
+  if (!node) return;
+  if (node.nodeType === 3) {
+    const val = node.nodeValue;
+    if (val) chunks.push(val);
+    return;
+  }
+  if (telIsElementNode(node)) {
+    const tag = String(node.tagName || "").toUpperCase();
+    // Skip <summary> ("Thought for 2.4s") and non-content chrome inside <details>
+    if (tag === "SUMMARY" || tag === "BUTTON" || tag === "SVG" || tag === "STYLE" || tag === "SCRIPT" || tag === "NOSCRIPT") {
+      return;
+    }
+    if (telGetAttr(node, "data-rudex-ignore") === "1" || telGetAttr(node, "data-agy-ru-ignore") === "1") {
+      return;
+    }
+    const children = node.childNodes;
+    if (children && typeof children.length === "number") {
+      for (let i = 0; i < children.length; i += 1) {
+        telCollectThinkingBodyText(children[i], chunks);
+      }
+    } else if (typeof node.textContent === "string") {
+      chunks.push(node.textContent);
+    }
+  }
+}
+
+/**
+ * Layout-free thinking body extractor (reads expanded <details> / thought blocks outside markdown roots,
+ * excluding <summary> duration labels).
+ */
+function extractThinkingText(el) {
+  if (!el || typeof el.querySelectorAll !== "function") return "";
+  try {
+    const nodes = el.querySelectorAll('details, [data-testid*="thought"], [data-testid*="thinking"]');
+    if (!nodes || nodes.length === 0) return "";
+    const parts = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const n = nodes[i];
+      if (!n || telHasMarkdownRootAncestor(n, el)) continue;
+      // Avoid double-counting nested matching nodes
+      let nested = false;
+      let p = n.parentNode;
+      while (p && p !== el) {
+        if (telIsElementNode(p)) {
+          const pTag = String(p.tagName || "").toUpperCase();
+          const pTid = String(telGetAttr(p, "data-testid") || "").toLowerCase();
+          if (pTag === "DETAILS" || pTid.includes("thought") || pTid.includes("thinking")) {
+            nested = true;
+            break;
+          }
+        }
+        p = p.parentNode;
+      }
+      if (nested) continue;
+      const chunks = [];
+      telCollectThinkingBodyText(n, chunks);
+      const txt = chunks.join("").trim();
+      if (txt) parts.push(txt);
+    }
+    return parts.join("\n");
+  } catch (_e) {
+    return "";
+  }
+}
+
 function telGetRawNodeText(node) {
   if (!node) return "";
   if (typeof node.textContent === "string") return node.textContent;
@@ -227,9 +358,12 @@ function extractThinkingSeconds(lastRespEl) {
       const txt = telGetRawNodeText(node);
       if (!txt) continue;
       const m = TEL_THINKING_RE.exec(txt);
-      if (m) {
-        const sec = parseFloat(m[1].replace(",", "."));
-        if (Number.isFinite(sec) && sec > 0) return sec;
+      if (m && (m[1] || m[2] || m[3])) {
+        const hrs = m[1] ? parseInt(m[1], 10) : 0;
+        const mins = m[2] ? parseInt(m[2], 10) : 0;
+        const secs = m[3] ? parseFloat(m[3].replace(",", ".")) : 0;
+        const totalSec = (Number.isFinite(hrs) ? hrs * 3600 : 0) + (Number.isFinite(mins) ? mins * 60 : 0) + (Number.isFinite(secs) ? secs : 0);
+        if (Number.isFinite(totalSec) && totalSec > 0) return totalSec;
       }
     }
     return 0;
@@ -266,10 +400,12 @@ function createEmptyTelemetry() {
     lastAvgTps: 0,
     peakTps: 0,
     lastDurSec: 0,
+    lastDecodeSec: 0,
     lastThinkingSec: 0,
     respTokens: 0,
     chatTokens: 0,
     exactRespTokens: 0,
+    exactVisibleTokens: 0,
     exactContextTokens: 0,
     exactCacheTokens: 0,
     contextLabel: "",
@@ -280,8 +416,18 @@ function createEmptyTelemetry() {
     firstGrowthAt: 0,
     lastGrowthAt: 0,
     preTokenAt: 0,
+    lastIdleTickAt: 0,
     seedSliceMs: 0,
     activeStreamMs: 0,
+    completedBurstsMs: 0,
+    burstStartAt: 0,
+    burstLastAt: 0,
+    burstFirstDelta: 0,
+    burstRestTokens: 0,
+    burstTicks: 0,
+    burstPreGapMs: 0,
+    burstClosed: false,
+    observedDecodeRate: 0,
     lastSparkAt: 0,
     turnStartFloatTok: 0,
     prevFloatTok: 0,
@@ -319,12 +465,15 @@ function sanitizeTelemetryRecord(raw) {
         .map((h) => {
           const avgTps = telToNonNegInt(h.avgTps);
           const peakTps = telToNonNegInt(h.peakTps);
+          const durSec = telToNonNegFloat(h.durSec);
           return {
             model: typeof h.model === "string" ? h.model.slice(0, 96) : "",
             tokens: telToNonNegInt(h.tokens),
             exactOutputTokens: telToNonNegInt(h.exactOutputTokens),
+            exactVisibleTokens: telToNonNegInt(h.exactVisibleTokens),
             exact: Boolean(h.exact),
-            durSec: telToNonNegFloat(h.durSec),
+            durSec,
+            decodeSec: telToNonNegFloat(h.decodeSec != null ? h.decodeSec : durSec),
             avgTps,
             peakTps,
             at: typeof h.at === "string" ? h.at.slice(0, 20) : "",
@@ -359,15 +508,18 @@ function sanitizeTelemetryRecord(raw) {
   }
 
   peakTps = Math.max(peakTps, lastAvgTps);
+  const lastDecodeSec = telToNonNegFloat(src.lastDecodeSec != null ? src.lastDecodeSec : lastDurSec);
 
   return {
     lastAvgTps,
     peakTps,
     lastDurSec,
+    lastDecodeSec,
     lastThinkingSec: telToNonNegFloat(src.lastThinkingSec),
     respTokens,
     chatTokens: telToNonNegInt(src.chatTokens),
     exactRespTokens: telToNonNegInt(src.exactRespTokens),
+    exactVisibleTokens: telToNonNegInt(src.exactVisibleTokens),
     exactContextTokens: telToNonNegInt(src.exactContextTokens),
     exactCacheTokens: telToNonNegInt(src.exactCacheTokens),
     contextLabel: typeof src.contextLabel === "string" ? src.contextLabel.slice(0, 48) : "",
@@ -412,9 +564,91 @@ function telSyncMetadataFromSnap(tel, snap) {
 }
 
 function telPushSparkSample(tel, val, hiNow) {
-  tel.samples.push(Math.max(0, Math.round(val)));
+  const clean = typeof val === "number" && Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+  tel.samples.push(clean);
   if (tel.samples.length > 24) tel.samples.shift();
   tel.lastSparkAt = hiNow;
+}
+
+/**
+ * Computes pure generation decode duration (ms) for the currently active burst,
+ * excluding TTFT/thinking before the burst and inferring the opening chunk's decode
+ * slice from the burst's own observed intra-burst decode rate `burstRestTokens / span`.
+ */
+function telComputeBurstDurationMs(tel) {
+  const ticks = Number(tel.burstTicks) || 0;
+  if (ticks <= 0) return 0;
+
+  const firstTok = Math.max(0, Number(tel.burstFirstDelta) || 0);
+  const restTok = Math.max(0, Number(tel.burstRestTokens) || 0);
+  const preGap = Math.max(0, Number(tel.burstPreGapMs) || 0);
+
+  if (ticks >= 2) {
+    const spanMs = Math.max(0, (Number(tel.burstLastAt) || 0) - (Number(tel.burstStartAt) || 0));
+    if (spanMs >= 150 && restTok >= 1.5) {
+      const intraRate = Math.min(450, Math.max(4, restTok / (spanMs / 1000)));
+      let firstSliceMs = firstTok > 0
+        ? Math.min(1200, Math.max(20, (firstTok / intraRate) * 1000))
+        : 0;
+      if (preGap > 0 && preGap < firstSliceMs) {
+        firstSliceMs = Math.max(20, preGap);
+      }
+      return spanMs + firstSliceMs;
+    }
+    const shortSeed = preGap > 0 && preGap <= 600 ? Math.max(80, preGap) : 160;
+    return Math.max(180, spanMs + shortSeed);
+  }
+
+  // Single-tick burst (`ticks === 1`)
+  const knownRate = Number(tel.observedDecodeRate) || 0;
+  if (knownRate >= 4 && firstTok > 0) {
+    const estMs = Math.min(2000, Math.max(60, (firstTok / knownRate) * 1000));
+    return preGap > 0 && preGap < estMs ? Math.max(60, preGap) : estMs;
+  }
+  if (preGap > 0 && preGap <= 2000) {
+    return Math.max(80, preGap);
+  }
+  return Math.min(800, Math.max(180, Number(tel.seedSliceMs) || 220));
+}
+
+/**
+ * Closes and banks the active streaming burst before a tool-wait / thinking pause.
+ */
+function telCloseActiveBurst(tel) {
+  const ticks = Number(tel.burstTicks) || 0;
+  if (ticks <= 0 || tel.burstClosed) return;
+
+  const burstMs = telComputeBurstDurationMs(tel);
+  tel.completedBurstsMs = Math.max(0, Number(tel.completedBurstsMs) || 0) + burstMs;
+
+  if (ticks >= 2) {
+    const spanMs = Math.max(0, (Number(tel.burstLastAt) || 0) - (Number(tel.burstStartAt) || 0));
+    const restTok = Math.max(0, Number(tel.burstRestTokens) || 0);
+    if (spanMs >= 150 && restTok >= 1.5) {
+      const rate = Math.min(450, Math.max(4, restTok / (spanMs / 1000)));
+      tel.observedDecodeRate = tel.observedDecodeRate > 0
+        ? tel.observedDecodeRate * 0.35 + rate * 0.65
+        : rate;
+    }
+  }
+
+  tel.burstStartAt = 0;
+  tel.burstLastAt = 0;
+  tel.burstFirstDelta = 0;
+  tel.burstRestTokens = 0;
+  tel.burstTicks = 0;
+  tel.burstPreGapMs = 0;
+  tel.burstClosed = true;
+  tel.activeStreamMs = tel.completedBurstsMs;
+  tel.seedSliceMs = 0;
+}
+
+function telTotalPureDecodeMs(tel) {
+  const bankedMs = Math.max(0, Number(tel.completedBurstsMs) || 0);
+  const activeMs = tel.burstClosed ? 0 : telComputeBurstDurationMs(tel);
+  const sum = bankedMs + activeMs;
+  if (sum > 0) return sum;
+  return Math.max(0, (Number(tel.activeStreamMs) || 0) + (Number(tel.seedSliceMs) || 0));
 }
 
 function telResetTurnAccumulators(tel, baselineTok, hiNow) {
@@ -429,6 +663,15 @@ function telResetTurnAccumulators(tel, baselineTok, hiNow) {
   tel.lastGrowthAt = 0;
   tel.seedSliceMs = 0;
   tel.activeStreamMs = 0;
+  tel.completedBurstsMs = 0;
+  tel.burstStartAt = 0;
+  tel.burstLastAt = 0;
+  tel.burstFirstDelta = 0;
+  tel.burstRestTokens = 0;
+  tel.burstTicks = 0;
+  tel.burstPreGapMs = 0;
+  tel.burstClosed = false;
+  tel.observedDecodeRate = 0;
   tel.lastSparkAt = 0;
   tel.growthTicks = 0;
   tel.bankedTurnTokens = 0;
@@ -436,6 +679,7 @@ function telResetTurnAccumulators(tel, baselineTok, hiNow) {
   tel.unconfirmedFirstTok = 0;
   tel.activeRespEl = null;
   tel.preTokenAt = hiNow;
+  tel.lastIdleTickAt = hiNow;
   tel.prevFloatTok = baselineTok;
   tel.prevRawFloatTok = baselineTok;
   tel.turnStartFloatTok = baselineTok;
@@ -443,8 +687,9 @@ function telResetTurnAccumulators(tel, baselineTok, hiNow) {
 }
 
 /**
- * Stateful telemetry engine with WeakMap message-token cache, rolling-window TPS,
- * multi-bubble banking, hydration/2-step guards, and exact transcript reconciliation.
+ * Stateful telemetry engine with WeakMap message-token cache, multi-burst pure-decode TPS
+ * (excluding TTFT, thinking waits, and inter-step tool execution pauses), multi-bubble banking,
+ * hydration/2-step guards, and exact transcript BPE reconciliation.
  */
 function createTelemetryEngine(options = {}) {
   const opts = options && typeof options === "object" ? options : {};
@@ -511,10 +756,14 @@ function createTelemetryEngine(options = {}) {
     let entry = null;
     if (totalGained >= 2 && (tel.growthTicks >= 2 || totalGained >= 6)) {
       const singleTick = (tel.growthTicks || 0) <= 1;
-      const rawSec = ((tel.activeStreamMs || 0) + (tel.seedSliceMs || 0)) / 1000;
-      const durSec = Math.max(singleTick ? 0.45 : 0.15, rawSec);
-      const avgTps = Math.max(1, Math.round(totalGained / durSec));
-      const isHydrationSpike = singleTick && avgTps > 200;
+      const pureDecodeMs = telTotalPureDecodeMs(tel);
+      const rawSec = pureDecodeMs / 1000;
+      const durSec = Math.max(singleTick ? 0.45 : 0.18, rawSec);
+      const rawAvg = totalGained / durSec;
+      const avgTps = Number.isFinite(rawAvg) && rawAvg > 0
+        ? Math.min(480, Math.max(1, Math.round(rawAvg)))
+        : 0;
+      const isHydrationSpike = (singleTick && avgTps > 200) || avgTps <= 0;
 
       if (!isHydrationSpike) {
         const durRounded = Number(durSec.toFixed(2));
@@ -529,6 +778,7 @@ function createTelemetryEngine(options = {}) {
 
         tel.lastAvgTps = avgTps;
         tel.lastDurSec = durRounded;
+        tel.lastDecodeSec = durRounded;
         tel.lastThinkingSec = snapThinking || elapsedThinking;
         tel.peakTps = Math.max(tel.peakTps || 0, avgTps);
         if (tel.samples.length === 0 && avgTps > 0) {
@@ -539,8 +789,10 @@ function createTelemetryEngine(options = {}) {
           model: tel.modelName || snap.modelName || unknownModelLabel || "Unknown",
           tokens: Math.max(1, Math.round(totalGained)),
           exactOutputTokens: 0,
+          exactVisibleTokens: 0,
           exact: false,
           durSec: durRounded,
+          decodeSec: durRounded,
           avgTps,
           peakTps: tel.peakTps,
           at: typeof opts.formatTime === "function" ? opts.formatTime() : telFormatTimeAt(opts.now),
@@ -563,29 +815,29 @@ function createTelemetryEngine(options = {}) {
 
     if (delta > 0) {
       tel.tpsWindow.push({ t: hiNow, tok: totalGained });
-      tel.tpsWindow = tel.tpsWindow.filter((entry) => hiNow - entry.t <= 1800);
+      tel.tpsWindow = tel.tpsWindow.filter((entry) => hiNow - entry.t <= 1600);
 
       const winLen = tel.tpsWindow.length;
       const spanMs = winLen >= 2 ? (tel.tpsWindow[winLen - 1].t - tel.tpsWindow[0].t) : 0;
-      const activeSec = Math.max(0.25, ((tel.activeStreamMs || 0) + (tel.seedSliceMs || 0)) / 1000);
-      const cumTps = totalGained / activeSec;
+      const pureDecodeSec = Math.max(0.25, telTotalPureDecodeMs(tel) / 1000);
+      const cumTps = Math.min(350, Math.max(0, totalGained / pureDecodeSec));
 
       let instTps;
-      if (spanMs >= 180) {
+      if (spanMs >= 160) {
         const first = tel.tpsWindow[0];
         const last = tel.tpsWindow[winLen - 1];
-        const windowTps = Math.max(0, (last.tok - first.tok) / (spanMs / 1000));
+        const windowTps = Math.min(400, Math.max(0, (last.tok - first.tok) / (spanMs / 1000)));
         instTps = windowTps * 0.72 + cumTps * 0.28;
-      } else if (winLen === 1 && tel.growthTicks >= 2 && gapSinceLastGrowth > 1800) {
-        const resumeTps = Math.min(320, delta / 0.25);
-        instTps = resumeTps * 0.65 + cumTps * 0.35;
+      } else if (winLen === 1 && tel.observedDecodeRate > 0 && gapSinceLastGrowth > TEL_BURST_GAP_MS) {
+        instTps = tel.observedDecodeRate * 0.65 + cumTps * 0.35;
       } else {
         instTps = Math.min(320, cumTps);
       }
 
       const prevTps = tel.currentTps > 0 ? tel.currentTps : 0;
-      const smoothed = prevTps > 0 ? Math.round(prevTps * 0.35 + instTps * 0.65) : Math.round(instTps);
-      tel.currentTps = Math.max(0, smoothed);
+      const rawSmoothed = prevTps > 0 ? prevTps * 0.35 + instTps * 0.65 : instTps;
+      const smoothed = Number.isFinite(rawSmoothed) ? Math.round(rawSmoothed) : 0;
+      tel.currentTps = Math.max(0, Math.min(450, smoothed));
       tel.lastActiveTps = tel.currentTps;
 
       if ((tel.growthTicks >= 2 && totalGained >= 4) || (tel.growthTicks === 1 && totalGained >= 6 && tel.currentTps <= 200)) {
@@ -597,8 +849,8 @@ function createTelemetryEngine(options = {}) {
       tel.dirty = true;
     } else if (tel.currentTps > 0 && idleSinceGrowth > 450) {
       const baseTps = tel.lastActiveTps > 0 ? tel.lastActiveTps : tel.currentTps;
-      const decayed = Math.round(baseTps * Math.exp(-(idleSinceGrowth - 450) / 1400));
-      tel.currentTps = decayed < 1 ? 0 : decayed;
+      const decayed = Math.round(baseTps * Math.exp(-(idleSinceGrowth - 450) / 1200));
+      tel.currentTps = Number.isFinite(decayed) && decayed >= 1 ? decayed : 0;
       if (tel.firstGrowthAt && (!tel.lastSparkAt || hiNow - tel.lastSparkAt >= 350)) {
         telPushSparkSample(tel, tel.currentTps, hiNow);
       }
@@ -636,6 +888,7 @@ function createTelemetryEngine(options = {}) {
         tel.highWaterBubbleTok = effectiveTok;
         tel.turnStartFloatTok = effectiveTok;
         tel.preTokenAt = hiNow;
+        tel.lastIdleTickAt = hiNow;
         tel.unconfirmedGrowthTicks = 0;
         tel.unconfirmedFirstTok = 0;
         tel.phase = "idle";
@@ -650,6 +903,7 @@ function createTelemetryEngine(options = {}) {
         tel.unconfirmedFirstTok = effectiveTok;
         tel.prevFloatTok = effectiveTok;
         tel.preTokenAt = hiNow;
+        tel.lastIdleTickAt = hiNow;
         tel.phase = "idle";
         tel.isGenerating = false;
         commitSnapCounters(tel, snap, counts.resp, counts.user, counts.respTok, snapFloatTok);
@@ -761,7 +1015,7 @@ function createTelemetryEngine(options = {}) {
     );
 
     if (newRespAppeared) {
-      if (!tel.wasGenerating || (!snap.hasCancelBtn && !snap.isGenerating && tel.activeStreamMs > 0)) {
+      if (!tel.wasGenerating || (!snap.hasCancelBtn && !snap.isGenerating && telTotalPureDecodeMs(tel) > 0)) {
         if (tel.wasGenerating) {
           pendingFinalizedTurn = finalizeTurn(
             tel,
@@ -777,6 +1031,11 @@ function createTelemetryEngine(options = {}) {
         tel.bankedTurnTokens =
           (tel.bankedTurnTokens || 0) +
           Math.max(0, (tel.highWaterBubbleTok || 0) - (tel.turnStartFloatTok || 0));
+        // If the new post-tool response bubble appeared empty (Step 2 thinking), close & bank Burst 1 immediately
+        if (snapFloatTok === 0) {
+          telCloseActiveBurst(tel);
+          tel.lastIdleTickAt = hiNow;
+        }
         tel.prevFloatTok = 0;
         tel.prevRawFloatTok = 0;
         tel.turnStartFloatTok = 0;
@@ -828,7 +1087,19 @@ function createTelemetryEngine(options = {}) {
       };
     }
 
-    // 5. Active timing & rolling window TPS
+    // 5. Self-heal if caller promoted a brand-new chat on Turn 1 before delegating to processTick
+    if (tel.wasGenerating && tel.firstGrowthAt > 0 && (tel.burstTicks || 0) === 0 && (tel.completedBurstsMs || 0) === 0 && !tel.burstClosed) {
+      const priorGained = Math.max(0, (tel.prevFloatTok || 0) - (tel.turnStartFloatTok || 0));
+      if (priorGained > 0) {
+        tel.burstStartAt = tel.firstGrowthAt;
+        tel.burstLastAt = tel.lastGrowthAt || tel.firstGrowthAt;
+        tel.burstFirstDelta = priorGained;
+        tel.burstRestTokens = 0;
+        tel.burstTicks = 1;
+      }
+    }
+
+    // 6. Active multi-burst pure-decode timing & rolling window TPS
     const sameActiveOrStreaming = Boolean(
       snap.isGenerating ||
       snap.hasCancelBtn ||
@@ -838,47 +1109,103 @@ function createTelemetryEngine(options = {}) {
       ? Math.max(0, effectiveTok - (tel.prevFloatTok || 0))
       : 0;
 
-    let gapSinceLastGrowth = 0;
-    if (delta > 0) {
-      if (!tel.firstGrowthAt) {
-        tel.firstGrowthAt = hiNow;
-        tel.seedSliceMs = Math.min(320, Math.max(80, tel.preTokenAt > 0 ? hiNow - tel.preTokenAt : 160));
-        tel.activeStreamMs = 0;
-        tel.samples = [];
-      } else if (tel.lastGrowthAt > 0) {
-        gapSinceLastGrowth = hiNow - tel.lastGrowthAt;
-        if (gapSinceLastGrowth > 0 && gapSinceLastGrowth <= 2200) {
-          tel.activeStreamMs += gapSinceLastGrowth;
-        } else if (gapSinceLastGrowth > 2200) {
-          tel.activeStreamMs += 120;
-        }
-      }
-      tel.lastGrowthAt = hiNow;
-      tel.growthTicks = (tel.growthTicks || 0) + 1;
-    } else if (!tel.firstGrowthAt) {
-      tel.preTokenAt = hiNow;
-    }
-
-    const idleSinceGrowth = tel.lastGrowthAt > 0 ? hiNow - tel.lastGrowthAt : Infinity;
-    const graceMs = snap.hasCancelBtn ? 1500 : (snap.isGenerating ? 900 : 320);
-    const effectiveGenerating =
-      !snap.hasCancelBtn && tel.lastGrowthAt > 0 && idleSinceGrowth > 2200
-        ? false
-        : Boolean(snap.isGenerating || (tel.lastGrowthAt > 0 && idleSinceGrowth <= graceMs));
-
-    if (effectiveGenerating && !tel.wasGenerating) {
+    if (!tel.wasGenerating && (snap.isGenerating || delta > 0)) {
       tel.turnStartMs = hiNow;
       tel.turnStartFloatTok = newRespAppeared ? 0 : (tel.prevFloatTok || 0);
       tel.bankedTurnTokens = 0;
+      tel.completedBurstsMs = 0;
+      tel.burstStartAt = 0;
+      tel.burstLastAt = 0;
+      tel.burstFirstDelta = 0;
+      tel.burstRestTokens = 0;
+      tel.burstTicks = 0;
+      tel.burstPreGapMs = 0;
+      tel.burstClosed = false;
+      tel.observedDecodeRate = 0;
+      tel.firstGrowthAt = 0;
+      tel.lastGrowthAt = 0;
+      tel.activeStreamMs = 0;
+      tel.seedSliceMs = 0;
+      tel.growthTicks = 0;
       tel.tpsWindow = [];
       tel.peakTps = 0;
       tel.currentTps = 0;
+      tel.lastActiveTps = 0;
       tel.exactRespTokens = 0;
+      tel.exactVisibleTokens = 0;
       tel.exactContextTokens = 0;
       tel.exactCacheTokens = 0;
       tel.lastSparkAt = 0;
-      tel.growthTicks = delta > 0 ? 1 : 0;
+      if (delta === 0) {
+        tel.preTokenAt = hiNow;
+        tel.lastIdleTickAt = hiNow;
+      }
     }
+
+    let gapSinceLastGrowth = 0;
+    if (delta > 0) {
+      gapSinceLastGrowth = tel.lastGrowthAt > 0 ? Math.max(0, hiNow - tel.lastGrowthAt) : 0;
+      const needNewBurst = (tel.burstTicks || 0) <= 0 || Boolean(tel.burstClosed) || gapSinceLastGrowth > TEL_BURST_GAP_MS;
+
+      if (needNewBurst) {
+        if ((tel.burstTicks || 0) > 0 && !tel.burstClosed) {
+          telCloseActiveBurst(tel);
+        }
+        const refIdle = tel.lastIdleTickAt > 0 ? tel.lastIdleTickAt : tel.preTokenAt;
+        const rawPreGap = refIdle > 0 && hiNow >= refIdle ? hiNow - refIdle : 0;
+        // Only trust pre-burst idle tick gap when <= 2s AND no prior growth happened >2s ago without an idle tick in between
+        const validShortPreGap =
+          rawPreGap > 0 &&
+          rawPreGap <= 2000 &&
+          (tel.lastGrowthAt <= 0 || refIdle >= tel.lastGrowthAt);
+        tel.burstPreGapMs = validShortPreGap ? rawPreGap : 0;
+        tel.burstStartAt = hiNow;
+        tel.burstLastAt = hiNow;
+        tel.burstFirstDelta = delta;
+        tel.burstRestTokens = 0;
+        tel.burstTicks = 1;
+        tel.burstClosed = false;
+        // Reset sliding window so a preceding tool-wait pause never drags down live TPS!
+        tel.tpsWindow = [];
+      } else {
+        tel.burstLastAt = hiNow;
+        tel.burstRestTokens = (tel.burstRestTokens || 0) + delta;
+        tel.burstTicks = (tel.burstTicks || 0) + 1;
+      }
+
+      if (!tel.firstGrowthAt) {
+        tel.firstGrowthAt = hiNow;
+        tel.samples = [];
+      }
+      tel.lastGrowthAt = hiNow;
+      tel.growthTicks = (tel.growthTicks || 0) + 1;
+      tel.activeStreamMs = telTotalPureDecodeMs(tel);
+      tel.seedSliceMs = 0;
+    } else {
+      tel.lastIdleTickAt = hiNow;
+      if (!tel.firstGrowthAt) {
+        tel.preTokenAt = hiNow;
+      }
+      if ((tel.burstTicks || 0) > 0 && !tel.burstClosed) {
+        const curIdle = tel.lastGrowthAt > 0 ? hiNow - tel.lastGrowthAt : 0;
+        if (curIdle > TEL_BURST_GAP_MS || snap.isThinking === true) {
+          telCloseActiveBurst(tel);
+        }
+      }
+    }
+
+    const idleSinceGrowth = tel.lastGrowthAt > 0 ? hiNow - tel.lastGrowthAt : Infinity;
+    const idleSinceTurnStart = tel.turnStartMs > 0 ? hiNow - tel.turnStartMs : 0;
+    const graceMs = snap.hasCancelBtn ? 1500 : (snap.isGenerating ? 900 : 320);
+    // Keep multi-step turns alive across tool execution waits (e.g. 10s-90s run_command / subagent)
+    // while snap.isGenerating is true, even when Antigravity hides input-cancel-button in Queue mode!
+    const stuckWithoutCancel =
+      !snap.hasCancelBtn &&
+      !snap.isThinking &&
+      (tel.lastGrowthAt > 0 ? idleSinceGrowth > 180000 : idleSinceTurnStart > 180000);
+    const effectiveGenerating = stuckWithoutCancel
+      ? false
+      : Boolean(snap.isGenerating || (tel.lastGrowthAt > 0 && idleSinceGrowth <= graceMs));
 
     let finalizedTurn = pendingFinalizedTurn;
     if (effectiveGenerating) {
@@ -920,6 +1247,9 @@ function createTelemetryEngine(options = {}) {
     const outTok = telToNonNegInt(
       exact.outputTokens != null ? exact.outputTokens : exact.exactRespTokens
     );
+    const visOutTok = telToNonNegInt(
+      exact.visibleOutputTokens != null ? exact.visibleOutputTokens : exact.exactVisibleTokens
+    );
     const ctxTok = telToNonNegInt(
       exact.contextTokens != null
         ? exact.contextTokens
@@ -932,6 +1262,7 @@ function createTelemetryEngine(options = {}) {
     );
 
     tel.exactRespTokens = outTok;
+    if (visOutTok > 0) tel.exactVisibleTokens = visOutTok;
     tel.exactContextTokens = ctxTok;
     tel.exactCacheTokens = cacheTok;
 
@@ -958,8 +1289,27 @@ function createTelemetryEngine(options = {}) {
       !tsStale;
 
     if (isRecent && outTok > 0 && Array.isArray(tel.history) && tel.history.length > 0 && tel.history[0]) {
-      tel.history[0].exact = true;
-      tel.history[0].exactOutputTokens = outTok;
+      const h0 = tel.history[0];
+      h0.exact = true;
+      h0.exactOutputTokens = outTok;
+      if (visOutTok > 0) {
+        h0.exactVisibleTokens = visOutTok;
+        // Reconcile lastAvgTps against server-calibrated visible BPE token count when transcript has flushed the full turn
+        const domTok = Number(h0.tokens) || 0;
+        const decodeSec = Number(h0.decodeSec || h0.durSec) || 0;
+        if (
+          decodeSec >= 0.25 &&
+          domTok >= 4 &&
+          visOutTok >= domTok * 0.45 &&
+          visOutTok <= domTok * 2.5
+        ) {
+          const exactAvg = Math.min(480, Math.max(1, Math.round(visOutTok / decodeSec)));
+          h0.avgTps = exactAvg;
+          tel.lastAvgTps = exactAvg;
+          tel.peakTps = Math.max(tel.peakTps || 0, exactAvg);
+          h0.peakTps = Math.max(h0.peakTps || 0, exactAvg);
+        }
+      }
     }
 
     tel.dirty = true;
@@ -978,6 +1328,7 @@ if (typeof module !== "undefined" && module.exports) {
     estimateTokensFloat,
     estimateTokens,
     extractVisibleResponseText,
+    extractThinkingText,
     extractThinkingSeconds,
     createEmptyTelemetry,
     sanitizeTelemetryRecord,

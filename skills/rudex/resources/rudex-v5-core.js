@@ -245,6 +245,9 @@ const RUDEX_LIVE_EDIT_DEFAULTS = {
   sendKey: "enter",
   urgentIntercept: false,
   showChatDock: true,
+  dockPlacement: "inline", // "inline" | "above-left" | "above-right" | "compact-icon"
+  dockOffsetY: 6,
+  showImageEditBtn: true,
   showContextMeter: false,
   showInChat: true,
   showDeliveredBadge: true,
@@ -533,7 +536,7 @@ function rv5HexToRgba(hex, pct) {
   const r = parseInt(h.slice(0, 2), 16);
   const g = parseInt(h.slice(2, 4), 16);
   const b = parseInt(h.slice(4, 6), 16);
-  const a = Math.max(0.15, Math.min(1, (Number(pct) || 88) / 100));
+  const a = Math.max(0.15, Math.min(1, (Number.isFinite(Number(pct)) ? Number(pct) : 88) / 100));
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
@@ -587,9 +590,11 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
   const widthCss = Number(cfg.width) >= 180 && cfg.layout !== "pill" && cfg.layout !== "inline-header" && cfg.position !== "inline-header"
     ? `width:${Math.round(cfg.width)}px;min-width:${Math.round(cfg.width)}px;max-width:${Math.round(cfg.width)}px;`
     : "";
+  const bgOpPct = Number.isFinite(Number(cfg.bgOpacity)) ? Math.max(20, Math.min(100, Math.round(Number(cfg.bgOpacity)))) : 90;
   const bgCss = cfg.bgColor
     ? `background:${rv5HexToRgba(cfg.bgColor, cfg.bgOpacity)};`
-    : `background:color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) ${Math.max(20, Math.min(100, Math.round(cfg.bgOpacity || 90)))}%, transparent);`;
+    : `background:color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) ${bgOpPct}%, transparent);`;
+  const customCls = `${cfg.bgColor ? " has-custom-bg" : ""}${cfg.textColor ? " has-custom-fg" : ""}${cfg.borderColor ? " has-custom-border" : ""}`;
   const customVars = [
     fontStack ? `font-family:${fontStack};` : "",
     `font-size:${cfg.fontSize}px;`,
@@ -632,7 +637,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
     if (cfg.resetFormat === "full") {
       return isRu
         ? s
-            .replace(/(\d+)\s*(?:дн(?:я|ей)?\.?|д\.?|days?|d)(?=$|[\s.,·|/])/gi, "$1 дн")
+            .replace(/(\d+)\s*(?:день|дн(?:я|ей)?\.?|д\.?|days?|d)(?=$|[\s.,·|/])/gi, "$1 дн")
             .replace(/(\d+)\s*(?:час(?:а|ов)?\.?|ч\.?|hours?|hrs?|h)(?=$|[\s.,·|/])/gi, "$1 ч")
             .replace(/(\d+)\s*(?:мин(?:ут[уы]?)?\.?|м\.?|minutes?|mins?|m)(?=$|[\s.,·|/])/gi, "$1 мин")
             .replace(/\s+/g, " ")
@@ -645,7 +650,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
             .trim();
     }
     const compact = s
-      .replace(/(\d+)\s*(?:дн(?:я|ей)?\.?|д\.?|days?|d)(?=$|[\s.,·|/])/gi, isRu ? "$1д" : "$1d")
+      .replace(/(\d+)\s*(?:день|дн(?:я|ей)?\.?|д\.?|days?|d)(?=$|[\s.,·|/])/gi, isRu ? "$1д" : "$1d")
       .replace(/(\d+)\s*(?:час(?:а|ов)?\.?|ч\.?|hours?|hrs?|h)(?=$|[\s.,·|/])/gi, isRu ? "$1ч" : "$1h")
       .replace(/(\d+)\s*(?:мин(?:ут[уы]?)?\.?|м\.?|minutes?|mins?|m)(?=$|[\s.,·|/])/gi, isRu ? "$1м" : "$1m")
       .replace(/\s+/g, " ")
@@ -667,18 +672,22 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
     const effLay = cfg.position === "inline-header" ? "inline-header" : cfg.layout;
     const chunks = rows.map((r) => {
       const parts = [];
-      if (cfg.showWeekly) {
+      const has5 = typeof r.data.fiveHourRem === "number" && Number.isFinite(r.data.fiveHourRem);
+      const hasW = typeof r.data.weeklyRem === "number" && Number.isFinite(r.data.weeklyRem);
+      const showWPill = cfg.showWeekly && (hasW || !has5);
+      const show5Pill = cfg.show5h && (has5 || !hasW);
+      if (showWPill) {
         const c = barCol(r.data.weeklyRem);
         parts.push(`<span class="rx-lim-kv"${r.data.weeklyEstimated ? ` title="${estHint}"` : ""}><i class="rx-lim-dot" style="background:${c}"></i>${labelWk} <b>${fmtVal(r.data.weeklyRem, r.data.weeklyEstimated)}</b></span>`);
       }
-      if (cfg.show5h) {
+      if (show5Pill) {
         const c = barCol(r.data.fiveHourRem);
         parts.push(`<span class="rx-lim-kv"${r.data.fiveHourEstimated ? ` title="${estHint}"` : ""}><i class="rx-lim-dot" style="background:${c}"></i>${label5h} <b>${fmtVal(r.data.fiveHourRem, r.data.fiveHourEstimated)}</b></span>`);
       }
       return `<span class="rx-lim-fam"><strong>${rv5EscapeHtml(r.label)}</strong> ${parts.join(" · ")}</span>`;
     }).join('<span class="rx-lim-sep">|</span>');
     return `
-      <div class="rx-limits-box is-${rv5EscapeHtml(effLay)}${styleCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
+      <div class="rx-limits-box is-${rv5EscapeHtml(effLay)}${styleCls}${customCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
         ${isPreview || isDockedUi ? "" : `<span class="rx-lim-drag" data-limits-drag="1" title="${isRu ? "Перетащить" : "Drag"}">⋮⋮</span>`}
         ${chunks}
         ${isPreview ? "" : `
@@ -693,7 +702,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
   }
 
   return `
-    <div class="rx-limits-box is-${rv5EscapeHtml(cfg.layout)}${styleCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
+    <div class="rx-limits-box is-${rv5EscapeHtml(cfg.layout)}${styleCls}${customCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
       <div class="rx-lim-head" ${isPreview || isDockedUi ? "" : 'data-limits-drag="1"'}>
         <span class="rx-lim-title">${isPreview || isDockedUi ? "" : '<span class="rx-lim-drag">⋮⋮</span> '}${isRu ? "Лимиты Antigravity" : "Antigravity Limits"}${isPreview && !hasReal ? ` <em style="font-style:normal;opacity:.55;font-weight:400;font-size:.85em">(${isRu ? "пример" : "sample"})</em>` : ""}</span>
         ${isPreview ? "" : `
@@ -944,26 +953,62 @@ function rv5FindNativeComposer(doc) {
     if (/\b(?:inputarea|ime-text-area)\b/.test(cls)) return true;
     return false;
   };
+  const winRef = doc.defaultView || (typeof window !== "undefined" ? window : null);
+  const isNodeVisiblyRendered = (el) => {
+    if (!el) return false;
+    try {
+      let cur = el;
+      for (let d = 0; cur && cur.nodeType === 1 && cur !== doc.body && d < 10; d += 1) {
+        if (typeof cur.hasAttribute === "function" && (cur.hasAttribute("hidden") || cur.getAttribute("aria-hidden") === "true")) {
+          return false;
+        }
+        if (winRef && typeof winRef.getComputedStyle === "function") {
+          const cs = winRef.getComputedStyle(cur);
+          if (cs) {
+            if (cs.display === "none" || cs.visibility === "hidden") return false;
+            const op = parseFloat(cs.opacity);
+            if (Number.isFinite(op) && op <= 0.05) return false;
+            if (d === 0 && cs.pointerEvents === "none") return false;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    } catch (_e) {}
+    return true;
+  };
   const isVisibleRect = (el) => {
     if (!el || typeof el.getBoundingClientRect !== "function") return true;
     const r = el.getBoundingClientRect();
     if (!r) return true;
-    // Allow mock DOM rects (0x0 default in tests without layout), reject explicitly collapsed hidden nodes only when other visible ones exist
-    return r.width > 0 && r.height > 0;
+    if (!(r.width > 0 && r.height > 0)) return false;
+    if (!isNodeVisiblyRendered(el)) return false;
+    const vw = Number(winRef && winRef.innerWidth) || 0;
+    const vh = Number(winRef && winRef.innerHeight) || 0;
+    if (vw > 100 && vh > 100) {
+      if (r.right <= 4 || r.left >= vw - 4 || r.bottom <= 4 || r.top >= vh + 40) return false;
+    }
+    return true;
   };
   const walkToComposerContainer = (editableNode) => {
     if (!editableNode) return null;
-    const direct = typeof editableNode.closest === "function"
-      ? editableNode.closest('[data-rudex-theme-composer="1"], form, [data-testid="composer"], .composer-container')
-      : null;
-    if (direct) return direct;
+    if (typeof editableNode.closest === "function") {
+      let exactNative = null;
+      try {
+        exactNative = editableNode.closest('#antigravity\\.agentSidePanelInputBox, .surface-composer');
+      } catch (_nErr) {
+        exactNative = editableNode.closest(".surface-composer");
+      }
+      if (exactNative) return exactNative;
+      const direct = editableNode.closest('[data-rudex-theme-composer="1"], form, [data-testid="composer"], .composer-container');
+      if (direct) return direct;
+    }
     let cur = editableNode.parentElement;
     let best = editableNode.parentElement;
     let d = 0;
     while (cur && cur.nodeType === 1 && cur !== doc.body && cur.tagName !== "MAIN" && d < 6) {
       if (typeof cur.querySelector === "function") {
         if (cur.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"]')) break;
-        if (cur.querySelector('[data-testid="model-selector-trigger"], button[type="submit"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]')) {
+        if (cur.querySelector('.agy-send-button, [data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="model-selector-trigger"], button[type="submit"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]')) {
           best = cur;
           break;
         }
@@ -974,44 +1019,90 @@ function rv5FindNativeComposer(doc) {
     return best;
   };
 
-  // 1) Prefer the composer that currently holds focus (critical when multiple tabs/panes or stale hidden composers exist!)
+  // 1) Prefer the composer that currently holds focus (including buttons like [data-rudex-inline-tools="1"] inside it!)
   const activeEl = doc.activeElement;
   if (activeEl && typeof activeEl.closest === "function") {
     const activeEd = activeEl.closest('textarea, [contenteditable="true"], [role="textbox"]');
     if (activeEd && !isSkippedEditable(activeEd)) {
       const activeCont = walkToComposerContainer(activeEd);
-      if (activeCont) return { container: activeCont, editable: activeEd };
+      if (activeCont && isVisibleRect(activeCont)) return { container: activeCont, editable: activeEd };
+    }
+    let activeComp = null;
+    try {
+      activeComp = activeEl.closest('#antigravity\\.agentSidePanelInputBox, .surface-composer') || activeEl.closest('[data-rudex-theme-composer="1"]');
+    } catch (_cErr) {
+      activeComp = activeEl.closest(".surface-composer") || activeEl.closest('[data-rudex-theme-composer="1"]');
+    }
+    if (activeComp && isVisibleRect(activeComp) && typeof activeComp.querySelector === "function") {
+      const edInside = activeComp.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
+      if (edInside && !isSkippedEditable(edInside)) {
+        return { container: activeComp, editable: edInside };
+      }
     }
   }
 
-  // 2) Scan all tagged composers, preferring visible ones
+  // 2) Scan native Antigravity & tagged composers, scoring visible on-screen main composers above narrow side/subagent panes
   let container = null;
   let editable = null;
   if (typeof doc.querySelectorAll === "function") {
-    const tagged = doc.querySelectorAll('[data-rudex-theme-composer="1"]');
+    let tagged = null;
+    try {
+      tagged = doc.querySelectorAll('#antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"]');
+    } catch (_selErr) {
+      tagged = doc.querySelectorAll('[data-rudex-theme-composer="1"]');
+    }
     let fallbackTagged = null;
     let fallbackContOnly = null;
+    let bestVisible = null;
+    let bestScore = -Infinity;
+    const vw = Number(winRef && winRef.innerWidth) || 0;
     for (let i = tagged.length - 1; i >= 0; i -= 1) {
-      const candCont = tagged[i];
+      let candCont = tagged[i];
       if (!candCont || typeof candCont.querySelector !== "function") continue;
+      if (
+        candCont.id !== "antigravity.agentSidePanelInputBox" &&
+        !(candCont.classList && candCont.classList.contains("surface-composer")) &&
+        typeof candCont.closest === "function"
+      ) {
+        try {
+          const outerNative = candCont.closest('#antigravity\\.agentSidePanelInputBox, .surface-composer');
+          if (outerNative) candCont = outerNative;
+        } catch (_oErr) {}
+      }
       if (!fallbackContOnly) fallbackContOnly = candCont;
       const candEd = candCont.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
       if (!candEd || isSkippedEditable(candEd)) continue;
       if (!fallbackTagged) fallbackTagged = { container: candCont, editable: candEd };
       if (isVisibleRect(candCont) && isVisibleRect(candEd)) {
-        container = candCont;
-        editable = candEd;
-        break;
+        const cr = typeof candCont.getBoundingClientRect === "function" ? candCont.getBoundingClientRect() : null;
+        const w = cr && cr.width > 0 ? cr.width : 400;
+        const isRightSideNarrow = Boolean(vw > 400 && cr && cr.left > vw * 0.65 && w < 420);
+        const hasMainFooter = Boolean(candCont.querySelector(".agy-composer-footer"));
+        const hasModelOrPerm = Boolean(candCont.querySelector('[data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"]'));
+        const isSubagentComp = Boolean(
+          candCont.querySelector('[title="Subagent"]') ||
+          /message subagent|напишите субагенту/i.test(String(candCont.textContent || ""))
+        );
+        const hasToolsBtn = Boolean(candCont.querySelector('[data-rudex-inline-tools="1"]'));
+        const leftBias = cr && Number.isFinite(cr.left) ? -Math.round(cr.left * 0.05) : 0;
+        const score = w + (isRightSideNarrow ? -2000 : 1200) + (hasMainFooter ? 600 : 0) + (hasModelOrPerm ? 900 : 0) + (isSubagentComp ? -1500 : 0) + (hasToolsBtn ? 250 : 0) + leftBias;
+        if (score > bestScore) {
+          bestScore = score;
+          bestVisible = { container: candCont, editable: candEd };
+        }
       }
     }
-    if (!editable && fallbackTagged) {
+    if (bestVisible) {
+      container = bestVisible.container;
+      editable = bestVisible.editable;
+    } else if (!editable && fallbackTagged) {
       container = fallbackTagged.container;
       editable = fallbackTagged.editable;
     } else if (!container && fallbackContOnly) {
       container = fallbackContOnly;
     }
   } else {
-    container = doc.querySelector('[data-rudex-theme-composer="1"]');
+    container = doc.querySelector('#antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"]') || doc.querySelector('[data-rudex-theme-composer="1"]');
     editable = container ? container.querySelector('textarea, [contenteditable="true"], [role="textbox"]') : null;
   }
 
@@ -1063,6 +1154,7 @@ function rv5ClearEditableText(editable, win, opts) {
       editable.dispatchEvent(new ((win && win.Event) || Event)("input", { bubbles: true }));
     } else {
       const ownerDoc = editable.ownerDocument || (win && win.document) || null;
+      const isLexical = Boolean(editable.getAttribute && editable.getAttribute("data-lexical-editor") === "true");
       if (typeof editable.focus === "function") editable.focus();
       let clearedViaExec = false;
       const hasExecCmd = Boolean(ownerDoc && typeof ownerDoc.execCommand === "function");
@@ -1073,22 +1165,27 @@ function rv5ClearEditableText(editable, win, opts) {
           range.selectNodeContents(editable);
           sel.removeAllRanges();
           sel.addRange(range);
+          try {
+            const Evt = (win && win.Event) || (typeof Event !== "undefined" ? Event : null);
+            if (Evt && typeof ownerDoc.dispatchEvent === "function") {
+              ownerDoc.dispatchEvent(new Evt("selectionchange"));
+            }
+          } catch (_se) {}
         } else if (hasExecCmd) {
           ownerDoc.execCommand("selectAll", false, null);
         }
-        const InpEvt = (win && win.InputEvent) || (typeof InputEvent !== "undefined" ? InputEvent : null);
-        if (InpEvt) {
-          editable.dispatchEvent(new InpEvt("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
-        }
-        if (hasExecCmd) {
+        // NEVER dispatch synthetic beforeinput("deleteContentBackward") on Lexical or browsers with execCommand:
+        // Lexical ignores DOM selection until async selectionchange commits, causing 1-char-per-pass truncation!
+        if (hasExecCmd && !isLexical) {
           if (rv5ReadEditableText(editable).length > 0) {
             ownerDoc.execCommand("selectAll", false, null);
-            ownerDoc.execCommand("delete", false, null);
+            const canDelete = !sel || sel.isCollapsed !== true;
+            if (canDelete) ownerDoc.execCommand("delete", false, null);
           }
         }
         clearedViaExec = rv5ReadEditableText(editable).length === 0;
       } catch (_ex) {}
-      if (!clearedViaExec && (!skipRawFallback || !hasExecCmd)) {
+      if (!clearedViaExec && !isLexical && (!skipRawFallback || !hasExecCmd)) {
         editable.textContent = "";
         const InpEvt2 = (win && win.InputEvent) || (typeof InputEvent !== "undefined" ? InputEvent : null);
         if (InpEvt2) {
@@ -1117,29 +1214,42 @@ function rv5BuildExtraShadowCss() {
   pointer-events: auto;
   user-select: none;
   max-width: calc(100vw - 24px);
-  transition: right 0.14s ease, left 0.14s ease, top 0.14s ease, opacity 0.14s ease;
+  transition: opacity 0.14s ease;
 }
 .rx-limits-mount.is-overlay-hidden {
   opacity: 0 !important;
   pointer-events: none !important;
 }
-.rx-limits-mount.is-dragging {
+.rx-limits-mount.is-dragging,
+.rx-limits-mount.is-dragging *,
+.rx-inspector-card.is-dragging,
+.rx-inspector-card.is-dragging * {
   transition: none !important;
+  animation: none !important;
+  user-select: none !important;
+}
+.rx-limits-mount.is-dragging,
+.rx-inspector-card.is-dragging {
+  will-change: transform, left, top;
 }
 .rx-limits-mount.pos-top-right { top: 76px; right: 18px; }
+.rx-limits-mount.pos-top-center { top: 76px; left: 50%; }
 .rx-limits-mount.pos-top-left { top: 76px; left: 268px; }
 .rx-limits-mount.pos-bottom-right { bottom: 14px; right: 18px; }
 .rx-limits-mount.pos-bottom-left { bottom: 14px; left: 268px; }
-.rx-limits-mount.pos-inline-header { top: 34px; right: 204px; }
+.rx-limits-mount.pos-inline-header { top: 34px; right: 204px; max-width: calc(100vw - 380px); }
 .rx-limits-box {
   position: relative;
   box-sizing: border-box;
   max-width: 100%;
   overflow: hidden;
-  background: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 90%, transparent);
+  background-color: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 94%, transparent);
+  background-image: var(--rx-widget-bg-grad, linear-gradient(180deg, rgba(255, 255, 255, 0.042) 0%, rgba(255, 255, 255, 0.008) 42%, rgba(0, 0, 0, 0.08) 100%));
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
   color: var(--rx-theme-fg-strong, var(--rx-fg-strong));
   border: 1px solid var(--rx-theme-border-strong, var(--rx-border-strong));
-  box-shadow: var(--rx-widget-shadow);
+  box-shadow: inset 0 1px 0 var(--rx-card-sheen, rgba(255, 255, 255, 0.085)), var(--rx-widget-shadow);
   font-family: var(--rx-font-ui);
   transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
 }
@@ -1168,38 +1278,51 @@ function rv5BuildExtraShadowCss() {
   z-index: 6;
 }
 .rx-limits-mount.is-resizing .rx-lim-resize-hud { display: inline-flex; align-items: center; }
+.rx-limits-box.is-style-minimal:not(.has-custom-bg) { background: transparent !important; }
+.rx-limits-box.is-style-minimal:not(.has-custom-border) { border-color: color-mix(in srgb, var(--rx-theme-border-strong, var(--rx-border-strong)) 55%, transparent) !important; }
 .rx-limits-box.is-style-minimal {
-  background: transparent !important;
-  border-color: color-mix(in srgb, var(--rx-theme-border-strong, var(--rx-border-strong)) 55%, transparent) !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+.rx-limits-box.is-style-glass:not(.has-custom-bg) { background: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 72%, transparent) !important; }
+.rx-limits-box.is-style-glass:not(.has-custom-border) { border-color: color-mix(in srgb, var(--rx-theme-fg-strong, var(--rx-fg-strong)) 16%, transparent) !important; }
 .rx-limits-box.is-style-glass {
-  background: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 72%, transparent) !important;
-  border-color: color-mix(in srgb, var(--rx-theme-fg-strong, var(--rx-fg-strong)) 16%, transparent) !important;
   backdrop-filter: blur(20px) saturate(170%) !important;
   -webkit-backdrop-filter: blur(20px) saturate(170%) !important;
 }
+.rx-limits-box.is-style-solid:not(.has-custom-bg) { background: var(--rx-theme-surface, var(--rx-surface)) !important; }
 .rx-limits-box.is-style-solid {
-  background: var(--rx-theme-surface, var(--rx-surface)) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+.rx-limits-box.is-style-island:not(.has-custom-bg) { background: #09090c !important; }
+.rx-limits-box.is-style-island:not(.has-custom-fg) { color: #f4f4f6 !important; }
+.rx-limits-box.is-style-island:not(.has-custom-border) { border-color: rgba(255, 255, 255, 0.14) !important; }
 .rx-limits-box.is-style-island {
-  background: #09090c !important;
-  color: #f4f4f6 !important;
-  border-color: rgba(255, 255, 255, 0.14) !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48) !important;
 }
+.rx-limits-box.is-style-neon:not(.has-custom-bg) { background: rgba(8, 10, 20, 0.90) !important; }
+.rx-limits-box.is-style-neon:not(.has-custom-fg) { color: #eef2ff !important; }
+.rx-limits-box.is-style-neon:not(.has-custom-border) { border-color: color-mix(in srgb, var(--rx-accent) 68%, transparent) !important; }
 .rx-limits-box.is-style-neon {
-  background: rgba(8, 10, 20, 0.90) !important;
-  color: #eef2ff !important;
-  border-color: color-mix(in srgb, var(--rx-accent) 68%, transparent) !important;
   box-shadow: 0 0 18px color-mix(in srgb, var(--rx-accent) 26%, transparent), 0 8px 22px rgba(0, 0, 0, 0.45) !important;
 }
+.rx-limits-box.is-style-island .rx-lim-btn,
+.rx-limits-box.is-style-neon .rx-lim-btn {
+  color: rgba(244, 244, 246, 0.72);
+}
+.rx-limits-box.is-style-island .rx-lim-btn:hover,
+.rx-limits-box.is-style-neon .rx-lim-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+.rx-limits-box.is-style-island .rx-lim-track,
+.rx-limits-box.is-style-neon .rx-lim-track {
+  background: rgba(255, 255, 255, 0.16);
+}
 .rx-lim-bar-line.has-inline-reset {
-  grid-template-columns: 30px minmax(48px, 1fr) auto 38px;
+  grid-template-columns: minmax(30px, auto) minmax(48px, 1fr) auto minmax(38px, auto);
 }
 .rx-lim-reset-inline {
   font-size: 0.78em;
@@ -1221,8 +1344,8 @@ function rv5BuildExtraShadowCss() {
   position: absolute;
   right: 2px;
   bottom: 2px;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   cursor: nwse-resize;
   opacity: 0.22;
   border-radius: 3px;
@@ -1234,6 +1357,13 @@ function rv5BuildExtraShadowCss() {
 .rx-lim-resize-grip:hover, .rx-limits-mount.is-resizing .rx-lim-resize-grip { opacity: 1; color: var(--rx-accent); }
 .rx-limits-box.is-docked-ui {
   box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.12);
+}
+.rx-limits-box.is-pill.is-docked-ui:has(.rx-lim-resize-grip) {
+  padding-right: 15px;
+}
+.rx-limits-box.is-bars.is-docked-ui:has(.rx-lim-resize-grip),
+.rx-limits-box.is-card.is-docked-ui:has(.rx-lim-resize-grip) {
+  padding-bottom: 13px;
 }
 .rx-limits-box.is-floating-ui {
   box-shadow: var(--rx-widget-shadow);
@@ -1249,13 +1379,26 @@ function rv5BuildExtraShadowCss() {
   white-space: normal;
 }
 .rx-limits-box.is-inline-header {
-  min-height: 28px;
-  padding: 2px 9px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 6px 0 9px;
+  border-radius: 7px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 86%, transparent);
+  border-color: color-mix(in srgb, var(--rx-theme-border-strong, var(--rx-border-strong)) 78%, transparent);
+}
+.rx-limits-box.is-inline-header .rx-lim-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
 }
 .rx-limits-box.is-bars, .rx-limits-box.is-card {
-  min-width: min(224px, 100%);
-  max-width: min(440px, calc(100vw - 32px));
+  min-width: min(216px, 100%);
+  max-width: min(420px, calc(100vw - 32px));
   padding: 10px 12px;
+  border-radius: min(var(--rx-widget-radius), 16px);
 }
 .rx-lim-head {
   display: flex;
@@ -1300,7 +1443,7 @@ function rv5BuildExtraShadowCss() {
 .rx-lim-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rx-lim-name { font-weight: 600; font-size: 0.92em; }
 .rx-lim-reset { display: inline-flex; align-items: center; gap: 3px; font-size: 0.82em; opacity: 0.65; }
-.rx-lim-bar-line { display: grid; grid-template-columns: 32px minmax(64px, 1fr) 44px; align-items: center; gap: 6px; }
+.rx-lim-bar-line { display: grid; grid-template-columns: minmax(32px, auto) minmax(64px, 1fr) minmax(44px, auto); align-items: center; gap: 6px; }
 .rx-lim-lbl { font-size: 0.84em; opacity: 0.68; }
 .rx-lim-track { height: 5px; border-radius: 999px; background: var(--rx-border-strong); overflow: hidden; }
 .rx-lim-fill { height: 100%; border-radius: 999px; transition: width 0.22s ease; }
@@ -1328,6 +1471,9 @@ function rv5BuildExtraShadowCss() {
   min-width: 0;
   pointer-events: none;
 }
+.rx-chat-dock-row.is-align-right {
+  justify-content: flex-end;
+}
 .rx-dock-right {
   display: inline-flex;
   align-items: center;
@@ -1341,8 +1487,8 @@ function rv5BuildExtraShadowCss() {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
+  gap: 5px;
+  height: 28px;
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
@@ -1350,19 +1496,25 @@ function rv5BuildExtraShadowCss() {
   white-space: nowrap;
   padding: 0 10px;
   border-radius: var(--rx-comp-radius, 9px);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   font-family: var(--rx-comp-font, var(--rx-font-ui));
-  border: 1px solid var(--rx-comp-border, color-mix(in srgb, var(--rx-theme-fg-strong, var(--rx-fg-strong)) 14%, var(--rx-theme-border-strong, var(--rx-border-strong))));
-  background-color: var(--rx-comp-bg, var(--rx-theme-surface, var(--rx-surface)));
-  background-image: var(--rx-comp-bg-image, none);
-  color: var(--rx-comp-fg, color-mix(in srgb, var(--rx-theme-fg-strong, var(--rx-fg-strong)) 88%, var(--rx-theme-muted, var(--rx-muted))));
-  backdrop-filter: blur(var(--rx-comp-blur, 12px)) saturate(150%);
-  -webkit-backdrop-filter: blur(var(--rx-comp-blur, 12px)) saturate(150%);
-  box-shadow: var(--rx-comp-shadow, 0 1px 4px rgba(0, 0, 0, 0.14));
+  border: 1px solid var(--rx-comp-border, rgba(255, 255, 255, 0.085));
+  background-color: var(--rx-comp-bg, #131317);
+  background-image: var(--rx-comp-bg-image, linear-gradient(180deg, rgba(255, 255, 255, 0.042) 0%, rgba(255, 255, 255, 0.008) 42%, rgba(0, 0, 0, 0.08) 100%));
+  color: var(--rx-comp-fg, #bcbdc6);
+  backdrop-filter: blur(var(--rx-comp-blur, 20px)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--rx-comp-blur, 20px)) saturate(160%);
+  box-shadow: var(--rx-comp-shadow, inset 0 1px 0 rgba(255, 255, 255, 0.085), 0 8px 24px -8px rgba(0, 0, 0, 0.52));
   cursor: pointer;
-  opacity: 1;
-  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease, border-radius 0.14s ease;
+  opacity: 0.98;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease, border-radius 0.14s ease, transform 0.12s ease;
+}
+.rx-agent-chip.is-compact-icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 9999px;
 }
 .studio-root[data-comp-style="opencode"] .rx-agent-chip {
   border-left: 2px solid var(--rx-accent);
@@ -1371,22 +1523,50 @@ function rv5BuildExtraShadowCss() {
 .studio-root[data-app-theme="light"] .rx-agent-chip,
 .studio-root[data-app-theme="light"] .rx-dock-tool-btn,
 .studio-root[data-app-theme="light"] .rx-ctx-pill {
-  border-color: var(--rx-comp-border, color-mix(in srgb, var(--rx-theme-fg-strong, #141418) 14%, var(--rx-theme-border-strong, rgba(15, 23, 42, 0.16))));
-  background-color: var(--rx-comp-bg, var(--rx-theme-surface, #f8f9fb));
-  background-image: var(--rx-comp-bg-image, none);
-  color: var(--rx-comp-fg, var(--rx-theme-fg-strong, #141418));
-  box-shadow: var(--rx-comp-shadow, 0 1px 4px rgba(15, 23, 42, 0.08));
+  border-color: var(--rx-comp-border, rgba(10, 10, 12, 0.08));
+  background-color: var(--rx-comp-bg, #ffffff);
+  background-image: var(--rx-comp-bg-image, linear-gradient(180deg, #ffffff 0%, #fafafa 100%));
+  color: var(--rx-comp-fg, #3f3f46);
+  box-shadow: var(--rx-comp-shadow, inset 0 1px 0 #ffffff, 0 8px 20px -8px rgba(16, 32, 80, 0.14), 0 1px 4px rgba(16, 32, 80, 0.05));
 }
 .rx-agent-chip:hover, .rx-dock-tool-btn:hover, .rx-ctx-pill:hover {
   opacity: 1;
   color: var(--rx-comp-fg, var(--rx-theme-fg-strong, var(--rx-fg-strong)));
-  border-color: color-mix(in srgb, var(--rx-accent) 44%, var(--rx-comp-border, var(--rx-theme-border-strong, var(--rx-border-strong))));
+  border-color: rgba(255, 255, 255, 0.15);
+}
+.studio-root[data-app-theme="light"] .rx-agent-chip:hover,
+.studio-root[data-app-theme="light"] .rx-dock-tool-btn:hover,
+.studio-root[data-app-theme="light"] .rx-ctx-pill:hover {
+  border-color: rgba(10, 10, 12, 0.16);
 }
 .rx-agent-chip.is-active {
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24), 0 0 0 1px color-mix(in srgb, var(--rx-accent) 30%, transparent);
+  color: var(--rx-comp-fg, var(--rx-theme-fg-strong, var(--rx-fg-strong)));
+  border-color: color-mix(in srgb, var(--rx-accent) 42%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.085), 0 6px 18px -6px rgba(0, 0, 0, 0.45);
 }
 .studio-root[data-app-theme="light"] .rx-agent-chip.is-active {
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12), 0 0 0 1px color-mix(in srgb, var(--rx-accent) 26%, transparent);
+  border-color: color-mix(in srgb, var(--rx-accent) 36%, transparent);
+  box-shadow: inset 0 1px 0 #ffffff, 0 6px 16px -6px rgba(16, 32, 80, 0.14);
+}
+.rx-agent-icon {
+  width: 13.5px;
+  height: 13.5px;
+  flex-shrink: 0;
+  opacity: 0.85;
+  transition: color 0.14s ease, opacity 0.14s ease;
+}
+.rx-agent-chip:hover .rx-agent-icon,
+.rx-agent-chip.is-active .rx-agent-icon {
+  opacity: 1;
+}
+.rx-agent-chip.is-active .rx-agent-icon {
+  color: var(--rx-accent);
+}
+.rx-agent-chev {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.6;
 }
 .rx-agent-dot {
   width: 6px;
@@ -2089,8 +2269,9 @@ function rv5BuildExtraShadowCss() {
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 62px);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   z-index: 2147483642;
-  padding: 12px 13px;
+  padding: 12px 10px 12px 13px;
   border-radius: var(--rx-r-lg, 12px);
   background: var(--rx-glass-strong);
   backdrop-filter: blur(18px);
@@ -2105,6 +2286,20 @@ function rv5BuildExtraShadowCss() {
 }
 .rx-inspector-card.is-drawer-open {
   right: calc(min(478px, 100vw - 28px) * var(--rx-studio-zoom, 1) + 28px);
+}
+.rx-inspector-card.is-flipped-left {
+  right: auto !important;
+  left: 18px !important;
+}
+.rx-inspector-card.is-custom-pos {
+  transition: none !important;
+}
+.rx-insp-header-drag {
+  cursor: grab;
+  user-select: none;
+}
+.rx-insp-header-drag:active {
+  cursor: grabbing;
 }
 @media (max-width: 960px) {
   .rx-inspector-card.is-drawer-open {
@@ -2466,8 +2661,6 @@ function rv5BuildExtraShadowCss() {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: auto;
   padding: 20px;
   background-color: var(--rx-bg);
@@ -2606,6 +2799,7 @@ function rv5BuildExtraShadowCss() {
   word-break: break-word;
   max-height: 132px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   user-select: text;
 }
 .rx-hist-atts {
@@ -2647,17 +2841,20 @@ function rv5BuildExtraShadowCss() {
 .rx-agent-popover::-webkit-scrollbar,
 .rx-ctx-popover::-webkit-scrollbar,
 .rx-hist-text::-webkit-scrollbar,
-.rx-ac-chat-list::-webkit-scrollbar { width: 5px; height: 5px; }
+.rx-ac-chat-list::-webkit-scrollbar,
+.rx-ann-stage::-webkit-scrollbar { width: 5px; height: 5px; }
 .rx-inspector-card::-webkit-scrollbar-track,
 .rx-agent-popover::-webkit-scrollbar-track,
 .rx-ctx-popover::-webkit-scrollbar-track,
 .rx-hist-text::-webkit-scrollbar-track,
-.rx-ac-chat-list::-webkit-scrollbar-track { background: transparent; }
+.rx-ac-chat-list::-webkit-scrollbar-track,
+.rx-ann-stage::-webkit-scrollbar-track { background: transparent; margin-block: 5px; }
 .rx-inspector-card::-webkit-scrollbar-thumb,
 .rx-agent-popover::-webkit-scrollbar-thumb,
 .rx-ctx-popover::-webkit-scrollbar-thumb,
 .rx-hist-text::-webkit-scrollbar-thumb,
-.rx-ac-chat-list::-webkit-scrollbar-thumb { background: var(--rx-border-strong); border-radius: 999px; }
+.rx-ac-chat-list::-webkit-scrollbar-thumb,
+.rx-ann-stage::-webkit-scrollbar-thumb { background: var(--rx-border-strong); border-radius: 999px; }
 .rx-hist-att-info {
   display: flex;
   flex-direction: column;

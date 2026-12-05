@@ -47,7 +47,8 @@ namespace WinPilot
             }
             if (action == "read" || action == "output")
             {
-                string readId = JsonLite.GetStr(args, "session", JsonLite.GetStr(args, "session_id", ""));
+                string readId = JsonLite.GetStr(args, "session", JsonLite.GetStr(args, "session_id", "default"));
+                if (string.IsNullOrEmpty(readId)) readId = "default";
                 int waitMs = JsonLite.GetInt(args, "timeout_ms", JsonLite.GetInt(args, "wait_ms", 120));
                 string pat = JsonLite.GetStr(args, "early_return_pattern", null);
                 return ReadSessionOutput(readId, waitMs, pat);
@@ -239,6 +240,7 @@ namespace WinPilot
                     {
                         return existing;
                     }
+                    if (existing != null && existing.Proc != null) { try { existing.Proc.Dispose(); } catch { } }
                     _sessions.Remove(sessionId);
                 }
 
@@ -460,7 +462,7 @@ namespace WinPilot
             res["pid"] = pid;
             res["alive"] = alive;
             res["exit_code"] = exitCode;
-            res["timed_out"] = (exitReason == "timeout" && !alive);
+            res["timed_out"] = (exitReason == "timeout" && alive);
             res["exit_reason"] = exitReason;
             res["first_byte_ms"] = Interlocked.Read(ref s.FirstByteMs);
             res["stdout"] = TruncateSafe(finalOut.TrimEnd('\r', '\n'), 16000);
@@ -481,6 +483,12 @@ namespace WinPilot
                     s.LastByteUtcTicks = DateTime.UtcNow.Ticks;
                     if (s.OutBuf.Length > 0) s.OutBuf.Append('\n');
                     s.OutBuf.Append(e.Data);
+                    if (s.OutBuf.Length > 524288)
+                    {
+                        int drop = s.OutBuf.Length - 262144;
+                        s.OutBuf.Remove(0, drop);
+                        s.ReadPosOut = Math.Max(0, s.ReadPosOut - drop);
+                    }
                 }
             };
             p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
@@ -493,6 +501,12 @@ namespace WinPilot
                     s.LastByteUtcTicks = DateTime.UtcNow.Ticks;
                     if (s.ErrBuf.Length > 0) s.ErrBuf.Append('\n');
                     s.ErrBuf.Append(e.Data);
+                    if (s.ErrBuf.Length > 262144)
+                    {
+                        int drop = s.ErrBuf.Length - 131072;
+                        s.ErrBuf.Remove(0, drop);
+                        s.ReadPosErr = Math.Max(0, s.ReadPosErr - drop);
+                    }
                 }
             };
         }
@@ -525,6 +539,11 @@ namespace WinPilot
                 }
                 for (int i = 0; i < staleKeys.Count; i++)
                 {
+                    ManagedSession stale;
+                    if (_sessions.TryGetValue(staleKeys[i], out stale) && stale != null && stale.Proc != null)
+                    {
+                        try { stale.Proc.Dispose(); } catch { }
+                    }
                     _sessions.Remove(staleKeys[i]);
                 }
             }
@@ -543,8 +562,6 @@ namespace WinPilot
                 ProcessStartInfo psi = new ProcessStartInfo("taskkill", "/PID " + pid.ToString(CultureInfo.InvariantCulture) + " /T /F");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
-                psi.RedirectStandardOutput = true;
-                psi.RedirectStandardError = true;
                 using (Process tk = Process.Start(psi))
                 {
                     if (tk != null) tk.WaitForExit(2000);

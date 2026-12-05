@@ -1,24 +1,27 @@
 ---
 name: rudex-pc
 description: >-
-  Controls desktop applications across Windows, macOS, and Linux: smart-finds
-  and launches installed apps/games/launchers (Start Menu, macOS /Applications,
-  Linux .desktop, Steam, Minecraft/Prism/Modrinth, etc.) in the background
-  without stealing the mouse, routes personal browser/YouTube tasks into the
-  user's real Chrome in the background via chrome-devtools, manages windows and
-  processes, and renders off-screen artwork in Paint/PNG via the rudex_pc MCP
-  server. Use ONLY when the user explicitly asks to open/launch or interact with
-  desktop apps/games, their personal browser/YouTube (my recommendations, play
-  video for me), GUI windows, processes, mouse/keyboard actions, or draw in
-  Paint. Do NOT use for coding, file edits, terminal commands (use run_command),
-  or anonymous web research/localhost testing (use the built-in browser subagent).
+  Controls and inspects desktop applications across Windows, macOS, and Linux via
+  the rudex_pc MCP server: smart-finds and launches apps/games/launchers (Start Menu,
+  macOS /Applications, Linux .desktop, Steam, Prism/Modrinth, .exe tools) in the
+  background without stealing mouse focus, observes/screenshots/OCRs windows, drives
+  UI actions, routes personal Chrome/YouTube tasks in the background via
+  chrome-devtools, and renders off-screen artwork in Paint/PNG. Activate BOTH when
+  the user asks to open/control desktop apps, games, personal Chrome/YouTube,
+  windows, processes, audio/clipboard, or Paint, AND proactively whenever building,
+  debugging, patching, or verifying a local desktop GUI app (Python/Tkinter/PyQt,
+  Electron, C#/WinForms/WPF, Qt, Tauri, native .exe tools) so you verify the live
+  GUI window yourself instead of asking the user to test manually. Do NOT use for
+  pure CLI/backend code edits (use edit_file/run_command) or anonymous web/localhost
+  browser pages (use browser subagent).
 ---
 
-# Rudex PC — Cross-Platform Background-First Desktop & Personal Browser Automation (Windows · macOS · Linux)
+# Rudex PC — Background-First Desktop Automation & Live GUI Verification (Windows · macOS · Linux)
 
 > [!IMPORTANT]
-> Only use `rudex_pc` tools when the user explicitly asks to launch/control desktop apps, games, windows, processes, or MS Paint on their PC. Never use it for normal coding tasks or file edits.
-> **NEVER steal the user's physical mouse or foreground focus** unless the user explicitly asks to show/fullscreen a window or watch live physical cursor actions!
+> - **When to use `rudex_pc`:** (1) User asks to launch/control desktop apps, games, personal Chrome/YouTube, windows, processes, clipboard/audio, or MS Paint; **(2) You built, patched, or are debugging a local desktop GUI app (`.exe`, Python/Tkinter, Electron, Qt, WinForms/WPF, Tauri) and need to launch, screenshot, inspect UIA/OCR, or E2E-test its live window yourself** instead of guessing from CLI output or asking the user to click manually.
+> - **Zero mouse/focus hijack by default:** Keep `background: true` (default) so the user's cursor and active window are never disturbed. Pass `background: false` (always with `hwnd` or `window`) ONLY when unfocused Electron/Canvas/3D-game input requires foreground focus or the user explicitly asks to show/watch a window.
+> - **Lazy MCP schema rule:** Before your first `call_mcp_tool` with `ServerName: "rudex_pc"`, call `read_file` once on `<appDataDir>/mcp/rudex_pc/<ToolName>.json` (e.g. `desktop_windows.json`, `desktop_observe.json`, `desktop_run.json`, `desktop_paint.json`) to load its exact schema.
 
 ## Smart Task Routing & Fastest-Layer Priority (Zero Mouse Hijack)
 
@@ -34,10 +37,10 @@ Always pick the **fastest, lowest-friction layer** from top to bottom — **neve
      - For personal feed / logged-in pages (like *"мои рекомендации YouTube"*): briefly tell the user to open `chrome://inspect/#remote-debugging` in Chrome and toggle **Allow remote debugging for this browser instance** (1 click) so you can control their personal Chrome 100% in the background without touching their mouse.
 3. **Anonymous Web Research / Checking Public Pages / Testing `localhost`:**
    - Use the built-in `browser` subagent (or `search_web`) so you don't clutter the user's personal Chrome tabs.
-4. **Windows Desktop Apps, Games & Launchers (`Minecraft` → `Prism Launcher`, `Steam`, `Telegram`, `Discord`, `Paint`):**
-   - Use `rudex_pc` (`desktop_windows` `launch` / `find_app`, `desktop_observe`, `desktop_run`, `desktop_paint`) with `background: true` (default) so newly launched windows stay tucked quietly behind the user's active window (`background_style: "behind"` default, or `"minimized"` if requested) instead of jumping over Telegram.
-5. **Physical Mouse / Keyboard (`background: false` or `desktop_windows({ action: "focus" })`):**
-   - **Last resort ONLY** when no command, CDP, or background UIA3 layer can reach the target (e.g., walking/playing inside Minecraft or a 3D/DirectInput game, or when the user explicitly asks to show/fullscreen a window or watch live brush strokes).
+4. **Desktop GUI Apps Under Development/Test & Installed Apps/Games (`DePatch`, Tkinter/Qt/Electron/WinForms `.exe`, `Minecraft` → `Prism Launcher`, `Steam`, `Telegram`, `Paint`):**
+   - Use `rudex_pc` (`desktop_windows` `launch` / `list` / `find_app`, `desktop_observe`, `desktop_run`, `desktop_paint`) with `background: true` (default) so newly launched windows stay tucked quietly behind the user's active window (`background_style: "behind"` default, or `"minimized"` if requested) while you inspect UIA/OCR/screenshots and click UIA controls in the background.
+5. **Foreground Input Fallback (`background: false` with `hwnd` / `window`):**
+   - **Last resort ONLY** when background UIA3/`PostMessage` cannot drive the target (e.g., typing/clicking inside an unfocused Electron/Chromium/custom-canvas widget with no UIA `Value`/`Invoke` pattern, 3D/DirectInput games, or when the user asks to show/fullscreen/watch live actions). Always bind `hwnd` or `window` so `rudex_pc` focuses that exact window and blocks input if another window occludes the target point.
 
 ## Background-First Architecture (Zero Mouse Hijack by Default)
 
@@ -47,32 +50,39 @@ Always pick the **fastest, lowest-friction layer** from top to bottom — **neve
 
 ## Available MCP Tools (`ServerName: "rudex_pc"`)
 
-1. **`desktop_run`** — Execute a semicolon-separated GUI DSL script with optional `background` and `after` verification in the same call:
-   - Parameters: `{ script, background?: boolean, after?: "none"|"observe"|"colors"|"ocr"|"som"|"scan"|"screenshot"|"diff"|"snapshot", after_wait_ms?: number, hud?: boolean }`
+1. **`desktop_run`** — Execute a semicolon-separated GUI DSL script with optional target binding (`window`/`hwnd`), `background` (default `true`, strictly zero mouse/focus hijack), and `after` verification in one call:
+   - Parameters: `{ script, window?: string, hwnd?: number, background?: boolean, after?: "none"|"observe"|"colors"|"ocr"|"som"|"scan"|"screenshot"|"diff"|"snapshot", after_wait_ms?: number }`
    - Common verbs:
-     - `switch "<window>"`, `open <app|path|url>`, `explorer <path>`, `select_file <path>`
-     - `click_name "<label>"`, `click_id <id>`, `click_ocr "<text>"`, `click x y`, `double_click x y`, `right_click x y`, `drag x1 y1 x2 y2`
-     - `type "<text>" [clear] [enter]`, `keys "<text>" [enter]`, `hotkey Ctrl+L`, `scroll -8`
-     - `goto "<url>"`, `new_tab "<url>"`, `media <play|pause|next|prev|mute|vol_up|vol_down>`
+     - `switch "<window>"`, `open <app|path|url>`, `explorer <path>`, `select_file <path>`, `fill_dialog "<path>"`
+     - `click_name "<label>"`, `click_id <id>`, `scroll_into_view <id>`, `click_ocr "<text>"`, `click x y`, `double_click x y`, `right_click x y`, `drag x1 y1 x2 y2`
+     - `type "<text>" [clear] [enter]`, `keys "<text>" [enter]`, `hotkey Ctrl+L`, `scroll -8 [h|x y]`
+     - `goto "<url>"`, `new_tab "<url>"`, `media <play|pause|next|prev|mute|vol_up|vol_down>`, `volume <0..100|+N|-N>`, `mute [on|off|toggle]`
      - `wait "<win>" [ms]`, `wait_ocr "<text>" [ms]`, `wait_settle [ms]`
-2. **`desktop_observe`** — Inspect a window (including unfocused/covered windows) or screen region via `view`:
+   - In background mode (`background: true`), foreground-only physical actions (`drag`, `move`, `hold`, `game_click`, etc.) are safely refused with an actionable hint instead of hijacking the user's cursor.
+2. **`desktop_observe`** — Inspect a window (including unfocused/covered windows) or system state via `view`:
    - `view: "uia"` (default): fast UIA3 element list with `[1..N]` IDs and coordinates (`window`, `hwnd`, `mode`, `filter`, `diff`, `sample_colors`, `max_elements`).
    - `view: "ocr"`: native WinRT RU/EN OCR with `[O1..On]` clickable IDs (`lang: "ru"|"en-US"`, optional `x, y, width, height`).
-   - `view: "screenshot"`: JPEG screenshot with optional Set-of-Mark badges (`som`, `grid`, `full_screen`, `inline`).
-   - `view: "crop"`: 1:1 zoomed region (`x, y, width, height`).
-   - `view: "context"`: active window, open Explorer folders, clipboard.
+   - `view: "screenshot"`: clean JPEG screenshot by default (`som: false`, `grid: false`, `inline: false`). Pass `som: true` / `grid: true` only when coordinate overlays are needed; read the returned `path` via `read_file`.
+   - `view: "crop"`: clean 1:1 zoomed region (`x, y, width, height`, background-safe when `hwnd` or `window` is passed; `grid: false` by default).
+   - `view: "context"`: active window, open Explorer folders, clipboard, and Chrome CDP (`9222`) availability.
+   - `view: "clipboard"`: full clipboard text, file list, or saved PNG path for clipboard images.
+   - `view: "audio"`: master volume percentage and mute state.
+   - `view: "system"`: RAM, CPU cores, battery, fixed drives, and monitors with per-monitor DPI.
    - `view: "snapshot"`: visible windows list + active window UIA + preview.
-3. **`desktop_windows`** — Smart app/game launcher + windows & processes manager:
-   - `{ action: "list"|"find_app"|"launch"|"processes"|"kill_process"|"focus"|"minimize"|"maximize"|"restore"|"close"|"move", window?, hwnd?, pid?, target?, args?, limit?, background?, background_style?: "behind"|"minimized" }`
-   - Prefer `desktop_windows({ action: "launch", target: "<app or game name>" })` to open any Windows app/game: it automatically resolves Start Menu shortcuts, `%LOCALAPPDATA%\Programs`, Registry, Steam libraries, and alternative launchers (e.g., `"Minecraft"` → `Prism Launcher` / `Modrinth` / `MultiMC` / `CurseForge` / `Minecraft Launcher`). Use `action: "find_app"` to inspect candidates first.
+3. **`desktop_windows`** — Smart app/game launcher + windows, displays, clipboard, audio & processes manager:
+   - `{ action: "list"|"find_app"|"launch"|"processes"|"kill_process"|"focus"|"minimize"|"maximize"|"restore"|"close"|"move"|"snap"|"monitors"|"clipboard"|"audio", window?, hwnd?, pid?, target?, args?, limit?, background?, background_style?: "behind"|"minimized", side?: "left"|"right"|"top"|"bottom"|"top-left"|"top-right"|"bottom-left"|"bottom-right"|"center"|"maximize", monitor?: number, text?: string, clear?: boolean, volume?: number, mute?: boolean, toggle_mute?: boolean }`
+   - Prefer `desktop_windows({ action: "launch", target: "<app or game name>" })` to open any Windows app/game: it resolves Start Menu shortcuts, `%LOCALAPPDATA%\Programs`, Registry, Steam libraries, and alternative launchers (e.g., `"Minecraft"` → `Prism Launcher` / `Modrinth` / `MultiMC` / `CurseForge` / `Minecraft Launcher`). Use `action: "find_app"` to inspect candidates first.
 4. **`desktop_paint`** — Draw or paint in Windows 11 Microsoft Paint:
    - `{ action: "paint"|"status"|"preview"|"inspect"|"clear"|"setup"|"draw", mode?: "auto"|"background"|"live_strokes", image_path?, style?, detail?, palette_size?, width?, height?, open_in_paint?, clear?, commands? }`
-   - For detailed MS Paint workflows, read [paint-studio.md](references/paint-studio.md).
-5. **`desktop_shell`** *(optional, only exposed when the user explicitly enables Host PowerShell in Rudex Studio → Управление ПК)* — Run unsandboxed Windows PowerShell commands outside the IDE sandbox when requested.
+   - For MS Paint workflows, read [paint-studio.md](references/paint-studio.md).
+5. **`desktop_shell`** *(disabled by default; only exposed when the user explicitly sets `"allowHostShell": true` in `%APPDATA%\Antigravity\rudex_pc_config.json`)* — Run unsandboxed Windows PowerShell commands outside the IDE sandbox when requested.
 
 ## Best Practices
 
-- Prefer `desktop_observe` (`view: "uia"` or `"ocr"`) before clicking blindly, or chain actions with `desktop_run` + `after: "observe"`.
-- Keep `background: true` (default) so the user can keep using their mouse freely while you work in a target window; only pass `background: false` or call `desktop_windows({ action: "focus" })` if the user asked to show/fullscreen it or background input had no effect.
-- Always check the result of each step before declaring completion; do not invent element coordinates.
-- If `rudex_pc` returns that PC Control is disabled, ask the user to enable it in **Rudex Studio → Управление ПК** (re-enabling takes effect immediately once the server is running; if `rudex_pc` is not listed at all, enable it and restart Antigravity).
+- Load `<appDataDir>/mcp/rudex_pc/<ToolName>.json` via `read_file` once before calling `call_mcp_tool` (`ServerName: "rudex_pc"`).
+- Prefer `desktop_observe` (`view: "uia"` or `"ocr"`) before clicking, or chain actions + verification in one call via `desktop_run` with `after: "observe"|"ocr"|"screenshot"`, `wait "<win>"`, `wait_ocr "<text>"`, or `wait_settle` — **never** spin `Start-Sleep` loops in `run_command` to wait on GUI windows.
+- **Never send stale raw `click x y` to live/messaging apps (e.g. Telegram, Discord):** the user may switch chats while you work. Prefer `click_ocr "<text>"` or `click_name "<label>"` (which safely fails instead of clicking a wrong chat/message), or re-verify the window with `desktop_observe` immediately before clicking.
+- Leave `inline: false`, `som: false`, and `grid: false` (defaults) for `screenshot`/`crop` unless you specifically need an overlay — read the returned `path` directly with `read_file`.
+- Keep `background: true` (default) so the user can keep using their mouse freely while you work in a target window; only pass `background: false` (with `hwnd`/`window` bound!) if the user asked to show/fullscreen it or an Electron/Canvas/game surface ignored background input.
+- Always verify live GUI state after changes before declaring completion; never ask the user to manually open/click a local desktop GUI app you can verify yourself via `rudex_pc`.
+- If `rudex_pc` returns that PC Control is disabled, ask the user to enable it in **Rudex Studio → Управление ПК** (takes effect immediately; if `rudex_pc` is not mounted at all, enable it and restart Antigravity).

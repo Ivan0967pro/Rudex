@@ -221,6 +221,24 @@ function analyzeAppStorageBloat(userDataDir, geminiDir) {
     const knownIds = collectKnownConversationIds(geminiDir);
     // Only mark keys stale when we actually discovered the conversations directory
     const canVerify = knownIds.size > 0;
+    if (canVerify) {
+      // Never prune layout keys actively referenced by live multi-pane index or aux-pane session state
+      for (const liveKey of [`${LAYOUT_KEY_PREFIX}index`, "aux-pane-v2-session", "aux-pane-session"]) {
+        const liveVal = parsed[liveKey];
+        let liveText = "";
+        if (typeof liveVal === "string") {
+          liveText = liveVal;
+        } else if (liveVal && typeof liveVal === "object") {
+          try { liveText = JSON.stringify(liveVal); } catch {}
+        }
+        if (liveText) {
+          const refUuids = liveText.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || [];
+          for (let r = 0; r < refUuids.length; r += 1) {
+            knownIds.add(refUuids[r].toLowerCase());
+          }
+        }
+      }
+    }
     for (let i = 0; i < keys.length; i += 1) {
       const k = keys[i];
       if (!k.startsWith(LAYOUT_KEY_PREFIX) || k === `${LAYOUT_KEY_PREFIX}index`) continue;
@@ -244,6 +262,17 @@ function pruneStaleAppStorage(options = {}) {
   const userDataDir = options.userDataDir;
   const geminiDir = options.geminiDir || path.join(os.homedir(), ".gemini", "antigravity");
   const dryRun = Boolean(options.dryRun);
+  if (!userDataDir || typeof userDataDir !== "string") {
+    return {
+      ok: false,
+      dryRun,
+      error: "NO_USER_DATA_DIR",
+      removedKeys: 0,
+      bytesBefore: 0,
+      bytesAfter: 0,
+      freedBytes: 0,
+    };
+  }
   const storagePath = path.join(userDataDir, "app_storage.json");
 
   const analysis = analyzeAppStorageBloat(userDataDir, geminiDir);
@@ -261,6 +290,17 @@ function pruneStaleAppStorage(options = {}) {
   try {
     const raw = fs.readFileSync(storagePath, "utf8");
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        dryRun,
+        error: "MALFORMED_APP_STORAGE",
+        removedKeys: 0,
+        bytesBefore: analysis.bytes,
+        bytesAfter: analysis.bytes,
+        freedBytes: 0,
+      };
+    }
     const bytesBefore = Buffer.byteLength(raw, "utf8");
     for (let i = 0; i < analysis.staleLayoutKeys.length; i += 1) {
       delete parsed[analysis.staleLayoutKeys[i]];
@@ -270,13 +310,24 @@ function pruneStaleAppStorage(options = {}) {
     if (!dryRun) {
       const bakPath = `${storagePath}.rudex-bak`;
       try { fs.copyFileSync(storagePath, bakPath); } catch {}
-      const tmpPath = `${storagePath}.rudex-prune-${process.pid}.tmp`;
+      const tmpPath = `${storagePath}.tmp-prune-${process.pid}-${Date.now()}`;
       fs.writeFileSync(tmpPath, nextRaw, "utf8");
-      try {
-        fs.renameSync(tmpPath, storagePath);
-      } catch {
-        fs.writeFileSync(storagePath, nextRaw, "utf8");
-        try { fs.unlinkSync(tmpPath); } catch {}
+      let renamed = false;
+      for (let attempt = 0; attempt < 3 && !renamed; attempt += 1) {
+        try {
+          fs.renameSync(tmpPath, storagePath);
+          renamed = true;
+        } catch (renErr) {
+          const code = renErr && renErr.code ? String(renErr.code) : "";
+          if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") break;
+        }
+      }
+      if (!renamed) {
+        try {
+          fs.writeFileSync(storagePath, nextRaw, "utf8");
+        } finally {
+          try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+        }
       }
     }
     return {
@@ -344,10 +395,15 @@ function samplePromptCacheMetrics(geminiDir, maxFiles = 20) {
       } else {
         const fd = fs.openSync(c.lp, "r");
         try {
-          const tailLen = Math.min(c.size, 384 * 1024);
+          const offset = Math.max(0, c.size - Math.min(c.size, 384 * 1024));
+          const tailLen = c.size - offset;
           const buf = Buffer.alloc(tailLen);
-          fs.readSync(fd, buf, 0, tailLen, c.size - tailLen);
+          fs.readSync(fd, buf, 0, tailLen, offset);
           text = buf.toString("utf8");
+          if (offset > 0) {
+            const firstNl = text.indexOf("\n");
+            if (firstNl !== -1) text = text.slice(firstNl + 1);
+          }
         } finally {
           fs.closeSync(fd);
         }
@@ -356,9 +412,10 @@ function samplePromptCacheMetrics(geminiDir, maxFiles = 20) {
       let chatHasTurn = false;
       for (let j = 0; j < lines.length; j += 1) {
         const line = lines[j];
-        if (!line || line.indexOf("cache_read_tokens") === -1) continue;
+        if (!line || (line.indexOf("cache_read_tokens") === -1 && line.indexOf("input_tokens") === -1)) continue;
         try {
           const obj = JSON.parse(line);
+          if (!obj || typeof obj !== "object" || (obj.source && obj.source !== "MODEL")) continue;
           const inTok = Number(obj.input_tokens) || 0;
           const cacheTok = Number(obj.cache_read_tokens) || 0;
           const outTok = Number(obj.output_tokens) || 0;
@@ -459,7 +516,7 @@ function inspectCacheDiagnostics(options = {}) {
   };
 }
 
-function emptyDirContentsSafe(dirPath, stats) {
+function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex) {
   if (!dirPath || !fs.existsSync(dirPath)) return;
   let entries;
   try {
@@ -472,9 +529,13 @@ function emptyDirContentsSafe(dirPath, stats) {
     const full = path.join(dirPath, ent.name);
     if (ent.isSymbolicLink()) continue;
     if (ent.isDirectory()) {
-      emptyDirContentsSafe(full, stats);
+      emptyDirContentsSafe(full, stats, preserveLivePosixIndex);
       try { fs.rmdirSync(full); } catch {}
     } else if (ent.isFile()) {
+      if (preserveLivePosixIndex && (ent.name === "index" || ent.name === "the-real-index" || ent.name === "LOCK")) {
+        stats.skippedLocked += 1;
+        continue;
+      }
       let sz = 0;
       try { sz = fs.statSync(full).size || 0; } catch {}
       try {
@@ -498,13 +559,17 @@ function cleanSafeCaches(options = {}) {
   const includeChromium = options.includeChromium !== false;
   const includePartitions = options.includePartitions !== false;
   const includeRudexTemp = options.includeRudexTemp !== false;
+  const isLiveElectronPosix = Boolean(
+    process.platform !== "win32" &&
+    (options.appRunning || (process.versions && process.versions.electron))
+  );
 
   const stats = { ok: true, freedBytes: 0, removedFiles: 0, skippedLocked: 0 };
   if (!userDataDir || !fs.existsSync(userDataDir)) return stats;
 
   if (includeChromium) {
     for (let i = 0; i < SAFE_CHROMIUM_CACHE_DIRS.length; i += 1) {
-      emptyDirContentsSafe(path.join(userDataDir, SAFE_CHROMIUM_CACHE_DIRS[i]), stats);
+      emptyDirContentsSafe(path.join(userDataDir, SAFE_CHROMIUM_CACHE_DIRS[i]), stats, isLiveElectronPosix);
     }
   }
 
@@ -516,7 +581,7 @@ function cleanSafeCaches(options = {}) {
         for (let i = 0; i < parts.length; i += 1) {
           if (!parts[i].isDirectory()) continue;
           for (let j = 0; j < SAFE_PARTITION_SUBDIRS.length; j += 1) {
-            emptyDirContentsSafe(path.join(partRoot, parts[i].name, SAFE_PARTITION_SUBDIRS[j]), stats);
+            emptyDirContentsSafe(path.join(partRoot, parts[i].name, SAFE_PARTITION_SUBDIRS[j]), stats, isLiveElectronPosix);
           }
         }
       } catch {}

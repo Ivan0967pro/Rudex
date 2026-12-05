@@ -1,5 +1,7 @@
 "use strict";
 
+process.noAsar = true;
+
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -489,6 +491,8 @@ function parseGithubAtomFeed(xmlText) {
 async function checkRemoteRelease(opts = {}) {
   const bypassCache = Boolean(opts.bypassCache);
   const timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : 15000;
+  const prevEtag = !bypassCache && typeof opts.prevEtag === "string" ? opts.prevEtag : "";
+  const prevRemote = opts.prevRemote && typeof opts.prevRemote === "object" ? opts.prevRemote : null;
   const tryReleaseApi =
     Boolean(opts.releaseApiUrl) ||
     (!opts.manifestUrl && !opts.commitApiUrl && opts.channel !== "dev");
@@ -499,8 +503,17 @@ async function checkRemoteRelease(opts = {}) {
       const relRes = await httpGetBuffer(relUrl, {
         timeoutMs,
         accept: "application/vnd.github+json",
+        ifNoneMatch: prevEtag && prevRemote && prevRemote.source === "release" ? prevEtag : undefined,
         maxBytes: 2 * 1024 * 1024,
       });
+      if (relRes && relRes.status === 304 && prevRemote) {
+        return {
+          ok: true,
+          notModified: true,
+          etag: (relRes.headers && relRes.headers.etag) || prevEtag,
+          remote: prevRemote,
+        };
+      }
       if (relRes && relRes.status >= 200 && relRes.status < 300) {
         const data = JSON.parse(relRes.body.toString("utf8"));
         if (data && !data.draft && typeof data.tag_name === "string" && data.tag_name.trim()) {
@@ -586,8 +599,6 @@ async function checkRemoteRelease(opts = {}) {
   const atomFeedUrl = typeof opts.atomFeedUrl === "string"
     ? opts.atomFeedUrl
     : (commitApiUrl === API_COMMIT_URL ? ATOM_FEED_URL : "");
-  const prevEtag = !bypassCache && typeof opts.prevEtag === "string" ? opts.prevEtag : "";
-  const prevRemote = opts.prevRemote && typeof opts.prevRemote === "object" ? opts.prevRemote : null;
 
   const [manSettled, apiSettled] = await Promise.allSettled([
     httpGetBuffer(manifestUrl, { timeoutMs, accept: "application/json", maxBytes: 1024 * 1024 }),
@@ -723,7 +734,15 @@ function findPluginRootInDir(rootDir, maxDepth = 2) {
       try {
         const pluginJson = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
         if (pluginJson && pluginJson.name === "rudex") {
-          return { sourceDir: cur.dir, installJsPath, pluginJson };
+          return {
+            sourceDir: cur.dir,
+            installJsPath,
+            pluginJson,
+            hasPcEngine:
+              fs.existsSync(path.join(cur.dir, "skills", "rudex", "pc-engine", "rudex-pc-unix.js")) ||
+              fs.existsSync(path.join(cur.dir, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe")),
+            hasRudexPcSkill: fs.existsSync(path.join(cur.dir, "skills", "rudex-pc", "SKILL.md")),
+          };
         }
       } catch (_e) {}
     }
@@ -739,6 +758,26 @@ function findPluginRootInDir(rootDir, maxDepth = 2) {
     }
   }
   return null;
+}
+
+const UPDATER_CRC_TABLE = (() => {
+  const tbl = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    tbl[i] = c >>> 0;
+  }
+  return tbl;
+})();
+
+function computeBufferCrc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    c = UPDATER_CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
 }
 
 /**
@@ -796,12 +835,15 @@ function extractZipPureNode(zipPath, destDir) {
     }
     const flags = buf.readUInt16LE(offset + 8);
     if ((flags & 1) !== 0) {
-      throw new Error("Encrypted ZIP entry not supported");
+      const e = new Error("Encrypted ZIP entry not supported");
+      e.fatal = true;
+      throw e;
     }
     const method = buf.readUInt16LE(offset + 10);
     if (method !== 0 && method !== 8) {
       throw new Error(`Unsupported ZIP compression method: ${method}`);
     }
+    const expectedCrc = buf.readUInt32LE(offset + 16);
     const compSize = buf.readUInt32LE(offset + 20);
     const uncompSize = buf.readUInt32LE(offset + 24);
     const nameLen = buf.readUInt16LE(offset + 28);
@@ -815,11 +857,15 @@ function extractZipPureNode(zipPath, destDir) {
     offset += 46 + nameLen + extraLen + commentLen;
 
     if (!normName || normName.startsWith("/") || /^[a-zA-Z]:/.test(normName)) {
-      throw new Error(`Unsafe absolute ZIP entry blocked: ${rawName}`);
+      const e = new Error(`Unsafe absolute ZIP entry blocked: ${rawName}`);
+      e.fatal = true;
+      throw e;
     }
     const target = path.resolve(resolvedDest, normName);
     if (target !== resolvedDest && !target.startsWith(resolvedDest + path.sep)) {
-      throw new Error(`Unsafe ZIP path traversal blocked: ${rawName}`);
+      const e = new Error(`Unsafe ZIP path traversal blocked: ${rawName}`);
+      e.fatal = true;
+      throw e;
     }
 
     const unixMode = (extAttrs >>> 16) & 0o177777;
@@ -831,7 +877,9 @@ function extractZipPureNode(zipPath, destDir) {
 
     totalUncompressed += uncompSize;
     if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
-      throw new Error("ZIP archive exceeds maximum allowed uncompressed size");
+      const e = new Error("ZIP archive exceeds maximum allowed uncompressed size");
+      e.fatal = true;
+      throw e;
     }
 
     if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
@@ -845,10 +893,22 @@ function extractZipPureNode(zipPath, destDir) {
     }
     const compSlice = buf.subarray(dataStart, dataStart + compSize);
     const data = method === 0 ? compSlice : zlib.inflateRawSync(compSlice);
+    if (uncompSize > 0 && ((flags & 0x08) === 0 || expectedCrc !== 0)) {
+      const actualCrc = computeBufferCrc32(data);
+      if (actualCrc !== expectedCrc) {
+        const e = new Error(`Corrupted ZIP entry CRC-32 mismatch: ${normName}`);
+        e.fatal = true;
+        throw e;
+      }
+    }
 
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, data);
-    if (process.platform !== "win32" && (unixMode & 0o111) !== 0) {
+    const needsExecPerm =
+      (unixMode & 0o111) !== 0 ||
+      /\.sh$/i.test(normName) ||
+      /(?:^|\/)(?:rudex-pc-unix|install|uninstall|rudex-hook)\.js$/i.test(normName);
+    if (process.platform !== "win32" && needsExecPerm) {
       try { fs.chmodSync(target, 0o755); } catch (_e) {}
     }
     extractedCount += 1;
@@ -884,10 +944,13 @@ function extractZipArchive(zipPath, destDir) {
   try {
     extractZipPureNode(resolvedZip, resolvedDest);
     extractedPure = true;
-  } catch (_pureErr) {
+  } catch (pureErr) {
     try {
       if (fs.existsSync(resolvedDest)) fs.rmSync(resolvedDest, { recursive: true, force: true });
     } catch (_c) {}
+    if (pureErr && pureErr.fatal) {
+      throw pureErr;
+    }
   }
 
   if (!extractedPure) {
@@ -1143,7 +1206,7 @@ function writeUpdaterRestartWsh(exePath, opts = {}) {
     "function countAgy() {",
     "  try {",
     "    var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\\\\\.\\\\root\\\\cimv2');",
-    "    var procs = wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%')\");",
+    "    var procs = wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--%' AND CommandLine LIKE '%Antigravity.exe%'))\");",
     "    return procs.Count;",
     "  } catch (e) { return 0; }",
     "}",
@@ -1232,9 +1295,9 @@ async function installUpdateFromZip(opts = {}) {
     let verifiedSha256 = false;
     if (expectedSha256) {
       onProgress("verifying");
-      const check = verifyFileSha256(zipPath, expectedSha256);
-      if (!check.ok) {
-        throw new Error(`Update archive SHA-256 checksum mismatch (expected ${check.expected}, got ${check.actual})`);
+      const normExpected = String(expectedSha256).trim().toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(normExpected) || archiveSha256 !== normExpected) {
+        throw new Error(`Update archive SHA-256 checksum mismatch (expected ${normExpected}, got ${archiveSha256})`);
       }
       verifiedSha256 = true;
     } else if (requireChecksum) {
@@ -1259,7 +1322,9 @@ async function installUpdateFromZip(opts = {}) {
     const resDir = opts.resourcesDir || process.resourcesPath || "";
     if (resDir) childEnv.ANTIGRAVITY_RESOURCES_DIR = String(resDir);
 
-    const runRes = spawnSync(runtimePath, [installJsPath, "--sync-plugin"], {
+    const instArgs = [installJsPath, "--sync-plugin"];
+    if (opts.onExitActivate) instArgs.push("--on-exit-activate");
+    const runRes = spawnSync(runtimePath, instArgs, {
       env: childEnv,
       encoding: "utf8",
       timeout: 90000,
@@ -1314,6 +1379,7 @@ module.exports = {
   httpGetBuffer,
   httpDownloadToFile,
   checkRemoteRelease,
+  findPluginRootInDir,
   extractZipPureNode,
   extractZipArchive,
   writeUpdaterRestartScript,

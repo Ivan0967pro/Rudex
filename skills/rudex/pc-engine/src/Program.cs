@@ -53,13 +53,22 @@ namespace WinPilot
             }
 
             string tool = NormalizeToolName(args[offset]);
-            Dictionary<string, object> toolArgs = ParseCliArgs(args, offset + 1);
+            string outFile = null;
+            Dictionary<string, object> toolArgs = ParseCliArgs(args, offset + 1, out outFile);
 
             if (direct)
             {
                 CommandRouter router = new CommandRouter();
                 Dictionary<string, object> res = router.Execute(tool, toolArgs);
-                Console.WriteLine(JsonLite.Serialize(res));
+                string serialized = JsonLite.Serialize(res);
+                if (!string.IsNullOrEmpty(outFile))
+                {
+                    try { System.IO.File.WriteAllText(outFile, serialized, new UTF8Encoding(false)); } catch { }
+                }
+                else
+                {
+                    Console.WriteLine(serialized);
+                }
                 return JsonLite.GetBool(res, "ok", false) ? 0 : 1;
             }
             else
@@ -78,8 +87,9 @@ namespace WinPilot
             return "desktop_" + n;
         }
 
-        private static Dictionary<string, object> ParseCliArgs(string[] args, int start)
+        private static Dictionary<string, object> ParseCliArgs(string[] args, int start, out string outFile)
         {
+            outFile = null;
             if (start >= args.Length) return new Dictionary<string, object>();
             string maybeJson = args[start].Trim();
             if (maybeJson == "--stdin")
@@ -90,6 +100,21 @@ namespace WinPilot
                     Dictionary<string, object> parsedStdin = JsonLite.ParseObject(stdinJson);
                     if (parsedStdin != null) return parsedStdin;
                 }
+            }
+            if (maybeJson == "--req-file" && start + 1 < args.Length)
+            {
+                string reqFile = args[start + 1];
+                for (int k = start + 2; k < args.Length - 1; k++)
+                {
+                    if (args[k] == "--out-file") { outFile = args[k + 1]; break; }
+                }
+                if (System.IO.File.Exists(reqFile))
+                {
+                    string fileJson = System.IO.File.ReadAllText(reqFile, new UTF8Encoding(false));
+                    Dictionary<string, object> parsedFile = JsonLite.ParseObject(fileJson);
+                    if (parsedFile != null) return parsedFile;
+                }
+                return new Dictionary<string, object>();
             }
             if (maybeJson.StartsWith("{", StringComparison.Ordinal))
             {

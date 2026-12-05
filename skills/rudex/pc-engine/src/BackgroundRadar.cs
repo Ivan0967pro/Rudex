@@ -80,11 +80,15 @@ namespace WinPilot
         {
             if (w == null) return false;
             string p = (w.ProcessName ?? "").ToLowerInvariant();
-            if (p.Contains("antigravity")) return true;
+            if (NativeWin32.IsHostAntigravityProcess(w.Pid, p)) return true;
             if (p == "osk" || p == "tabtip" || p == "textinputhost") return true;
             if ((w.Right - w.Left) < 420 && (w.Bottom - w.Top) < 320) return true;
-            string t = (w.Title ?? "");
-            return t.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (p.Length == 0)
+            {
+                string t = (w.Title ?? "");
+                return t.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            return false;
         }
 
         public List<WindowInfo> GetFreshWindows(int maxAgeMs, out bool hit)
@@ -143,18 +147,24 @@ namespace WinPilot
                 }
                 if (NativeWin32.IsWindow(new IntPtr(hwnd)))
                 {
-                    NativeWin32.RECT r = NativeWin32.GetAccurateWindowRect(new IntPtr(hwnd));
+                    IntPtr hPtr = new IntPtr(hwnd);
+                    NativeWin32.RECT r = NativeWin32.GetAccurateWindowRect(hPtr);
                     System.Text.StringBuilder sb = new System.Text.StringBuilder(256);
-                    NativeWin32.GetWindowText(new IntPtr(hwnd), sb, 256);
+                    NativeWin32.GetWindowText(hPtr, sb, 256);
+                    System.Text.StringBuilder sbCls = new System.Text.StringBuilder(128);
+                    NativeWin32.GetClassName(hPtr, sbCls, 128);
                     int pid;
-                    NativeWin32.GetWindowThreadProcessId(new IntPtr(hwnd), out pid);
+                    NativeWin32.GetWindowThreadProcessId(hPtr, out pid);
                     WindowInfo wi = new WindowInfo();
                     wi.Hwnd = hwnd;
                     wi.Pid = pid;
                     wi.ProcessName = NativeWin32.FastGetProcessName(pid);
+                    wi.ClassName = sbCls.ToString();
                     wi.Title = sb.ToString();
                     wi.Left = r.Left; wi.Top = r.Top; wi.Right = r.Right; wi.Bottom = r.Bottom;
                     wi.IsForeground = (NativeWin32.GetForegroundWindow().ToInt64() == hwnd);
+                    wi.IsMinimized = NativeWin32.IsIconic(hPtr);
+                    wi.IsMaximized = NativeWin32.IsZoomed(hPtr);
                     return wi;
                 }
                 return null;

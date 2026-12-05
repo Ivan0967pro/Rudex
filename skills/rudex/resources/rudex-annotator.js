@@ -184,6 +184,8 @@ function createScreenshotAnnotator(options) {
     drawing: null,
     pendingTextPos: null,
     loading: false,
+    attaching: false,
+    captureSeq: 0,
     sourceCtx: null,
     zoom: 1,
     natW: 0,
@@ -275,14 +277,15 @@ function createScreenshotAnnotator(options) {
     if (!canvasEl || !st.baseImage) return "";
     redrawCanvas();
     try {
-      return canvasEl.toDataURL("image/png");
-    } catch (_e) {
-      return st.baseDataUrl || "";
-    }
+      const png = canvasEl.toDataURL("image/png");
+      if (typeof png === "string" && png.startsWith("data:image/")) return png;
+    } catch (_e) {}
+    return st.baseDataUrl && String(st.baseDataUrl).startsWith("data:image/") ? st.baseDataUrl : "";
   }
 
   function loadImageDataUrl(dataUrl) {
     if (!dataUrl || typeof dataUrl !== "string") return;
+    const seq = ++st.captureSeq;
     st.loading = true;
     st.statusMsg = "";
     render();
@@ -295,6 +298,7 @@ function createScreenshotAnnotator(options) {
     }
     const img = new ImgCtor();
     img.onload = () => {
+      if (!st.open || seq !== st.captureSeq) return;
       st.loading = false;
       st.baseImage = img;
       st.baseDataUrl = dataUrl;
@@ -306,6 +310,7 @@ function createScreenshotAnnotator(options) {
       render();
     };
     img.onerror = () => {
+      if (!st.open || seq !== st.captureSeq) return;
       st.loading = false;
       st.statusMsg = isRu() ? "Не удалось загрузить изображение" : "Failed to load image";
       render();
@@ -314,38 +319,50 @@ function createScreenshotAnnotator(options) {
   }
 
   function captureCleanWindow() {
+    const seq = ++st.captureSeq;
     st.loading = true;
     // Temporarily hide annotator backdrop so we capture Antigravity cleanly beneath it
     if (mountEl) mountEl.style.visibility = "hidden";
     const runCap = () => {
-      invokeIpc("agy-studio:capture-window-screenshot").then((res) => {
+      if (!st.open || seq !== st.captureSeq) {
         if (mountEl) mountEl.style.visibility = "";
-        st.loading = false;
-        if (res && res.ok && res.dataUrl) {
-          loadImageDataUrl(res.dataUrl);
-        } else {
-          st.statusMsg = isRu() ? "Снимок окна недоступен — вставьте Ctrl+V или выберите файл" : "Window capture unavailable — paste Ctrl+V or choose a file";
-          render();
-        }
-      });
+        return;
+      }
+      Promise.resolve(invokeIpc("agy-studio:capture-window-screenshot"))
+        .catch(() => null)
+        .then((res) => {
+          if (mountEl) mountEl.style.visibility = "";
+          if (!st.open || seq !== st.captureSeq) return;
+          st.loading = false;
+          if (res && res.ok && res.dataUrl) {
+            loadImageDataUrl(res.dataUrl);
+          } else {
+            st.statusMsg = isRu() ? "Снимок окна недоступен — вставьте Ctrl+V или выберите файл" : "Window capture unavailable — paste Ctrl+V or choose a file";
+            render();
+          }
+        });
     };
     if (win && typeof win.setTimeout === "function") win.setTimeout(runCap, 65);
     else runCap();
   }
 
   function loadFromClipboard() {
+    const seq = ++st.captureSeq;
     st.loading = true;
     render();
-    return invokeIpc("agy-studio:read-clipboard-image").then((res) => {
-      st.loading = false;
-      if (res && res.ok && res.dataUrl) {
-        loadImageDataUrl(res.dataUrl);
-        return true;
-      }
-      st.statusMsg = isRu() ? "В буфере обмена нет картинки" : "No image in clipboard";
-      render();
-      return false;
-    });
+    return Promise.resolve(invokeIpc("agy-studio:read-clipboard-image"))
+      .catch(() => null)
+      .then((res) => {
+        if (!st.open || seq !== st.captureSeq) return false;
+        st.loading = false;
+        if (res && res.ok && res.dataUrl) {
+          loadImageDataUrl(res.dataUrl);
+          return true;
+        }
+        st.statusMsg = isRu() ? "В буфере обмена нет картинки" : "No image in clipboard";
+        render();
+        return false;
+      });
   }
 
   function findComposerAttachmentDataUrl() {
@@ -382,23 +399,30 @@ function createScreenshotAnnotator(options) {
       return;
     }
     // Auto-source priority: 1) Clipboard image -> 2) Composer attached image -> 3) Live Antigravity window capture
-    invokeIpc("agy-studio:read-clipboard-image").then((res) => {
-      if (!st.open) return;
-      if (res && res.ok && res.dataUrl) {
-        loadImageDataUrl(res.dataUrl);
-        return;
-      }
-      const compImg = findComposerAttachmentDataUrl();
-      if (compImg) {
-        loadImageDataUrl(compImg);
-        return;
-      }
-      captureCleanWindow();
-    });
+    const openSeq = ++st.captureSeq;
+    Promise.resolve(invokeIpc("agy-studio:read-clipboard-image"))
+      .catch(() => null)
+      .then((res) => {
+        if (!st.open || openSeq !== st.captureSeq) return;
+        if (res && res.ok && res.dataUrl) {
+          loadImageDataUrl(res.dataUrl);
+          return;
+        }
+        const compImg = findComposerAttachmentDataUrl();
+        if (compImg) {
+          loadImageDataUrl(compImg);
+          return;
+        }
+        captureCleanWindow();
+      });
   }
 
   function close() {
+    st.captureSeq += 1;
     st.open = false;
+    st.loading = false;
+    st.attaching = false;
+    if (mountEl) mountEl.style.visibility = "";
     st.drawing = null;
     st.pendingTextPos = null;
     st.sourceCtx = null;
@@ -489,15 +513,25 @@ function createScreenshotAnnotator(options) {
         if (!box || typeof box.querySelectorAll !== "function") continue;
         // Never step up to a shared gallery row containing multiple <img> thumbnails — otherwise we could delete the wrong screenshot!
         if (s > 0 && box.querySelectorAll("img").length > 1) continue;
+        // Prefer Antigravity's explicit remove button testid so we NEVER click input-attachment-open!
+        const explicitRemove = typeof box.querySelector === "function"
+          ? box.querySelector('[data-testid="input-attachment-remove"]')
+          : null;
+        if (explicitRemove && !explicitRemove.hasAttribute("data-rudex-img-edit-btn") && typeof explicitRemove.click === "function") {
+          explicitRemove.click();
+          return;
+        }
         const btns = box.querySelectorAll("button");
         for (let i = 0; i < btns.length; i += 1) {
           const b = btns[i];
           if (!b || b.hasAttribute("data-rudex-img-edit-btn")) continue;
+          const tid = String((b.getAttribute && b.getAttribute("data-testid")) || "").toLowerCase();
+          if (tid === "input-attachment-open") continue;
           // Never click a preview/lightbox trigger button that wraps the <img> itself
           if (srcCtx.sourceImgEl && typeof b.contains === "function" && b.contains(srcCtx.sourceImgEl)) continue;
           if (typeof b.querySelector === "function" && b.querySelector("img")) continue;
           const lbl = String((b.getAttribute && (b.getAttribute("aria-label") || b.getAttribute("title"))) || b.textContent || "").toLowerCase();
-          if (btns.length <= 2 || /remove|delete|close|удал|убра|закры|×|✕/.test(lbl)) {
+          if (tid === "input-attachment-remove" || /remove|delete|close|удал|убра|закры|×|✕/.test(lbl) || (btns.length === 1 && !/^open\b|^откры/i.test(lbl))) {
             if (typeof b.click === "function") b.click();
             return;
           }
@@ -507,8 +541,10 @@ function createScreenshotAnnotator(options) {
   }
 
   function handleAttachToChat() {
+    if (st.attaching) return;
     const dataUrl = exportPngDataUrl();
     if (!dataUrl) return;
+    st.attaching = true;
     const note = st.noteText.trim();
     const srcCtx = st.sourceCtx;
     Promise.resolve(invokeIpc("agy-studio:write-clipboard-image", { dataUrl }))
@@ -532,6 +568,7 @@ function createScreenshotAnnotator(options) {
         } else {
           doPaste();
         }
+        st.attaching = false;
         close();
       });
   }
@@ -539,12 +576,15 @@ function createScreenshotAnnotator(options) {
   function handleCopyOnly() {
     const dataUrl = exportPngDataUrl();
     if (!dataUrl) return;
-    invokeIpc("agy-studio:write-clipboard-image", { dataUrl }).then((res) => {
-      st.statusMsg = res && res.ok
-        ? (isRu() ? "Скопировано в буфер обмена (Ctrl+V в чат)" : "Copied to clipboard")
-        : (isRu() ? "Ошибка копирования" : "Copy failed");
-      render();
-    });
+    Promise.resolve(invokeIpc("agy-studio:write-clipboard-image", { dataUrl }))
+      .catch(() => ({ ok: false }))
+      .then((res) => {
+        if (!st.open) return;
+        st.statusMsg = res && res.ok
+          ? (isRu() ? "Скопировано в буфер обмена (Ctrl+V в чат)" : "Copied to clipboard")
+          : (isRu() ? "Ошибка копирования" : "Copy failed");
+        render();
+      });
   }
 
   function handleSendLive() {
@@ -718,10 +758,10 @@ function createScreenshotAnnotator(options) {
 
           ${st.pendingTextPos ? `
             <div style="display:flex;align-items:center;gap:8px;padding:7px 14px;border-top:1px solid var(--rx-border);background:var(--rx-surface)">
-              <span style="font-size:11.5px;color:var(--rx-muted)">${ru ? "Подпись на скрин:" : "Text label:"}</span>
-              <input type="text" class="text-input" style="flex:1" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
-              <button type="button" class="btn btn-sm btn-primary" data-ann-act="commit-text">${ru ? "Добавить" : "Add"}</button>
-              <button type="button" class="btn btn-sm" data-ann-act="cancel-text">${annIconSvg("close", 12)}</button>
+              <span style="font-size:11.5px;color:var(--rx-muted);flex-shrink:0;white-space:nowrap">${ru ? "Подпись на скрин:" : "Text label:"}</span>
+              <input type="text" class="text-input" style="flex:1;min-width:0" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
+              <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-ann-act="commit-text">${ru ? "Добавить" : "Add"}</button>
+              <button type="button" class="btn btn-sm" style="flex-shrink:0" data-ann-act="cancel-text">${annIconSvg("close", 12)}</button>
             </div>
           ` : ""}
 
@@ -734,7 +774,7 @@ function createScreenshotAnnotator(options) {
               </div>
               ${dimText ? `<span class="rx-ann-dims">${annEscapeHtml(dimText)}</span>` : ""}
             </div>
-            ${st.statusMsg ? `<span style="font-size:11.5px;color:var(--rx-accent)">${annEscapeHtml(st.statusMsg)}</span>` : ""}
+            ${st.statusMsg ? `<span style="font-size:11.5px;color:var(--rx-accent);flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${annEscapeHtml(st.statusMsg)}">${annEscapeHtml(st.statusMsg)}</span>` : ""}
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
               <button type="button" class="btn btn-sm" data-ann-act="copy" ${st.baseImage ? "" : "disabled"}>${annIconSvg("clipboard", 12)}<span>${ru ? "Копировать" : "Copy"}</span></button>
               <button type="button" class="btn btn-sm btn-primary" data-ann-act="attach" ${st.baseImage ? "" : "disabled"}>${annIconSvg("check", 12)}<span>${ru ? "Готово · Вставить в чат" : "Done · Attach"}</span></button>
@@ -777,25 +817,43 @@ function createScreenshotAnnotator(options) {
     }
   }
 
+  function syncToolbarSelectionInPlace() {
+    if (!mountEl || typeof mountEl.querySelectorAll !== "function") return false;
+    const tBtns = mountEl.querySelectorAll("[data-ann-tool]");
+    for (let i = 0; i < tBtns.length; i += 1) {
+      if (tBtns[i].classList) tBtns[i].classList.toggle("is-active", tBtns[i].getAttribute("data-ann-tool") === st.tool);
+    }
+    const cBtns = mountEl.querySelectorAll("[data-ann-color]");
+    for (let i = 0; i < cBtns.length; i += 1) {
+      if (cBtns[i].classList) cBtns[i].classList.toggle("is-active", cBtns[i].getAttribute("data-ann-color") === st.color);
+    }
+    const sBtns = mountEl.querySelectorAll("[data-ann-size]");
+    for (let i = 0; i < sBtns.length; i += 1) {
+      if (sBtns[i].classList) sBtns[i].classList.toggle("is-active", sBtns[i].getAttribute("data-ann-size") === st.sizeId);
+    }
+    return tBtns.length > 0;
+  }
+
   function handleClick(e) {
     if (!st.open || !e || !e.target || typeof e.target.closest !== "function") return;
     const toolBtn = e.target.closest("[data-ann-tool]");
     if (toolBtn) {
       st.tool = toolBtn.getAttribute("data-ann-tool") || "pencil";
+      const hadPendingText = Boolean(st.pendingTextPos);
       st.pendingTextPos = null;
-      render();
+      if (hadPendingText || !syncToolbarSelectionInPlace()) render();
       return;
     }
     const colBtn = e.target.closest("[data-ann-color]");
     if (colBtn) {
       st.color = colBtn.getAttribute("data-ann-color") || "#ef4444";
-      render();
+      if (!syncToolbarSelectionInPlace()) render();
       return;
     }
     const szBtn = e.target.closest("[data-ann-size]");
     if (szBtn) {
       st.sizeId = szBtn.getAttribute("data-ann-size") || "m";
-      render();
+      if (!syncToolbarSelectionInPlace()) render();
       return;
     }
     const actEl = e.target.closest("[data-ann-act]");

@@ -1,14 +1,22 @@
 #!/bin/sh
 # =============================================================================
-# Rudex v5.5.3 -- POSIX Hook Runner for macOS & Linux
-# Finds Node.js (including GUI-hidden Homebrew/nvm/volta/mise/asdf) or falls
+# Rudex v6.0 -- POSIX Hook Runner for macOS & Linux
+# Finds Node.js (including GUI-hidden Homebrew/nvm/volta/mise/asdf/fnm) or falls
 # back to Antigravity's bundled Electron runtime with ELECTRON_RUN_AS_NODE=1.
 # =============================================================================
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 HOOK_JS="$SCRIPT_DIR/rudex-hook.js"
 
+FALLBACK_JSON='{}'
+for _arg in "$@"; do
+  if [ "$_arg" = "--event=PreToolUse" ]; then
+    FALLBACK_JSON='{"decision":"allow"}'
+    break
+  fi
+done
+
 if [ ! -f "$HOOK_JS" ]; then
-  printf '{}\n'
+  printf '%s\n' "$FALLBACK_JSON"
   exit 0
 fi
 
@@ -24,6 +32,8 @@ find_node_bin() {
     "$HOME/.volta/bin/node" \
     "$HOME/.asdf/shims/node" \
     "$HOME/.mise/shims/node" \
+    "$HOME/.local/share/fnm/aliases/default/bin/node" \
+    "$HOME/.fnm/aliases/default/bin/node" \
     "$HOME/.local/bin/node"; do
     if [ -x "$cand" ]; then
       printf '%s\n' "$cand"
@@ -86,5 +96,5 @@ if [ -n "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
   ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 exec "$AGY_BIN" "$HOOK_JS" "$@"
 fi
 
-printf '{}\n'
+printf '%s\n' "$FALLBACK_JSON"
 exit 0

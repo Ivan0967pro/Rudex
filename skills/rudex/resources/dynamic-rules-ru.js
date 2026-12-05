@@ -21,11 +21,12 @@ function ruPlural(n, one, few, many) {
 
 function translateCompactDuration(str) {
   return String(str)
-    .replace(/<1m\b/g, "<1 мин")
-    .replace(/(\d+)\s*d\b/g, "$1 д")
-    .replace(/(\d+)\s*h\b/g, "$1 ч")
-    .replace(/(\d+)\s*m\b/g, "$1 мин")
-    .replace(/(\d+)\s*s\b/g, "$1 с");
+    .replace(/<1m(?![a-z])/gi, "<1 мин")
+    .replace(/(\d+)\s*d(?![a-z])/gi, "$1 д")
+    .replace(/(\d+)\s*h(?![a-z])/gi, "$1 ч")
+    .replace(/(\d+)\s*m(?![a-z])/gi, "$1 мин")
+    .replace(/(\d+)\s*s(?![a-z])/gi, "$1 с")
+    .replace(/(\d+\s*(?:д|ч|мин|с))(?=\d)/g, "$1 ");
 }
 
 function translateTimeUnit(n, unit, accusative) {
@@ -325,7 +326,7 @@ const EFFORT_RU = {
 const DYNAMIC_RULES = [
   // 1. Thinking & working timers
   {
-    re: /^Thought for (\d+)s$/,
+    re: /^Thought for (\d+(?:[.,]\d+)?)s$/,
     fn: (_, n) => `Думал ${n} с`,
   },
   {
@@ -411,7 +412,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Resets in (.+)$/i,
-    fn: (_, dur) => `Сбросится через ${translateCompactDuration(dur)}`,
+    fn: (_, dur) => `Сбросится через ${translateCompactDuration(translateEnglishDurationList(dur, true))}`,
   },
   {
     re: /^just now$/i,
@@ -772,7 +773,14 @@ const DYNAMIC_RULES = [
   {
     re: /^Stop (\d+) ([^?]+)\?$/,
     fn: (_, n, what) => {
-      const singular = /ss$/i.test(what) ? what : what.replace(/s$/, "");
+      const low = String(what || "").trim().toLowerCase();
+      if (/^process(?:es)?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "процесс", "процесса", "процессов")}?`;
+      if (/^subagents?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "субагента", "субагентов", "субагентов")}?`;
+      if (/^agents?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "агента", "агентов", "агентов")}?`;
+      if (/^tasks?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "задачу", "задачи", "задач")}?`;
+      if (/^commands?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "команду", "команды", "команд")}?`;
+      if (/^workers?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "воркера", "воркеров", "воркеров")}?`;
+      const singular = /(?:ss|us|is)$/i.test(what) ? what : (/(?:ch|sh|x|s)es$/i.test(what) ? what.slice(0, -2) : what.replace(/s$/, ""));
       return `Остановить ${n} ${translateEntityType(singular, "acc")}?`;
     },
   },
@@ -1981,7 +1989,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Running for (.+)$/,
-    fn: (_, d) => `Выполняется ${translateCompactDuration(d)}`,
+    fn: (_, d) => `Выполняется ${translateCompactDuration(translateEnglishDurationList(d, true))}`,
   },
   {
     re: /^Stopped voice chat · (.+)$/,
@@ -2432,9 +2440,87 @@ const DYNAMIC_RULES = [
   },
 ];
 
+const SWARM_DYNAMIC_RULES = [
+  {
+    re: /^(\d+)\s+Swarm\s+Agents?$/i,
+    fn: (_, n) => `${n} ${ruPlural(n, "агент роя", "агента роя", "агентов роя")}`,
+  },
+  {
+    re: /^Active\s+(\d+)$/i,
+    fn: (_, n) => `Активно ${n}`,
+  },
+  {
+    re: /^Done\s+(\d+)$/i,
+    fn: (_, n) => `Готово ${n}`,
+  },
+  {
+    re: /^View\s+all\s+(\d+)\s+messages?$/i,
+    fn: (_, n) => `Показать все сообщения (${n})`,
+  },
+  {
+    re: /^(?:last\s+)?seen\s+(\d+)\s*(s|m|h|d|w)\s+ago$/i,
+    fn: (_, n, u) => {
+      const unitMap = { s: "с", m: "мин", h: "ч", d: "д", w: "нед" };
+      return `в сети ${n} ${unitMap[String(u || "").toLowerCase()] || u} назад`;
+    },
+  },
+  {
+    re: /^Waiting\s+on\s+(@[\w.-]+|\d+)$/i,
+    fn: (_, who) => (/^\d+$/.test(who) ? `Ожидает: ${who}` : `Ожидает ${who}`),
+  },
+  {
+    re: /^(\d+)\s+of\s+(\d+)\s+tasks?\s+done$/i,
+    fn: (_, doneN, totalN) => `Выполнено задач: ${doneN} из ${totalN}`,
+  },
+  {
+    re: /^Up\s+next\s*[·•]\s*(\d+)$/i,
+    fn: (_, n) => `Далее · ${n}`,
+  },
+  {
+    re: /^(\d+)\s+posts?$/i,
+    fn: (_, n) => `${n} ${ruPlural(n, "запись", "записи", "записей")}`,
+  },
+  {
+    re: /^Show\s+(\d+)\s+earlier\s+posts?\s*\((\d+)\s+older\)$/i,
+    fn: (_, k, older) => `Показать ещё ${k} (${older} старых)`,
+  },
+  {
+    re: /^Loading\s+earlier\s+posts[….]*\s*\((\d+)\s+older\)$/i,
+    fn: (_, older) => `Загрузка старых записей… (${older})`,
+  },
+  {
+    re: /^Retry\s+loading\s+(\d+)\s+earlier\s+posts?$/i,
+    fn: (_, k) => `Повторить загрузку (${k})`,
+  },
+  {
+    re: /^Go\s+to\s+#(\d+)(?:\s*\(([^)]+)\))?$/i,
+    fn: (_, seq, who) => (who ? `Перейти к #${seq} (${who})` : `Перейти к #${seq}`),
+  },
+  {
+    re: /^From\s+(@[\w.-]+)$/,
+    fn: (_, who) => `От ${who}`,
+  },
+  {
+    re: /^To\s+(@[\w.-]+)$/,
+    fn: (_, who) => `Кому: ${who}`,
+  },
+  {
+    re: /^Started (\d+) subagents?$/i,
+    fn: (_, n) => `${ruPlural(n, "Запущен", "Запущено", "Запущено")} ${n} ${ruPlural(n, "субагент", "субагента", "субагентов")}`,
+  },
+];
+
 function applyDynamicRules(text) {
   for (let i = 0; i < DYNAMIC_RULES.length; i++) {
     const rule = DYNAMIC_RULES[i];
+    const m = rule.re.exec(text);
+    if (m) {
+      const res = rule.fn(...m);
+      if (res) return res;
+    }
+  }
+  for (let i = 0; i < SWARM_DYNAMIC_RULES.length; i++) {
+    const rule = SWARM_DYNAMIC_RULES[i];
     const m = rule.re.exec(text);
     if (m) {
       const res = rule.fn(...m);

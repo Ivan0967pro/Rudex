@@ -52,13 +52,35 @@ function writeFileAtomic(filePath, content) {
   }
 }
 
+function resolveRealOrParent(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const tail = [];
+  let cur = resolved;
+  for (let depth = 0; depth < 32; depth += 1) {
+    try {
+      if (fs.existsSync(cur)) {
+        const realBase = fs.realpathSync(cur);
+        return tail.length > 0 ? path.join(realBase, ...tail.reverse()) : realBase;
+      }
+    } catch {
+      break;
+    }
+    const parent = path.dirname(cur);
+    if (!parent || parent === cur) break;
+    tail.push(path.basename(cur));
+    cur = parent;
+  }
+  return resolved;
+}
+
 function isPathInside(candidatePath, allowedRoots) {
-  const resolved = path.resolve(candidatePath);
+  if (!candidatePath || typeof candidatePath !== "string") return false;
+  const resolved = resolveRealOrParent(candidatePath);
   const normCand = process.platform === "win32" ? resolved.toLowerCase() : resolved;
   for (let i = 0; i < allowedRoots.length; i += 1) {
     const root = allowedRoots[i];
     if (!root) continue;
-    const r = path.resolve(root);
+    const r = resolveRealOrParent(root);
     const normRoot = process.platform === "win32" ? r.toLowerCase() : r;
     if (normCand === normRoot || normCand.startsWith(normRoot + path.sep)) {
       return true;
@@ -98,13 +120,20 @@ function parseMarkdownFrontmatter(raw) {
   const meta = {};
   const lines = m[1].split(/\r?\n/);
   let curKey = "";
+  let blockStyle = "";
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
+    if (/^\s*#/.test(line)) continue;
     const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line);
     if (kv) {
       curKey = kv[1].trim();
+      blockStyle = "";
       const val = kv[2].trim();
-      if (val === ">" || val === ">-" || val === "|" || val === "|-") {
+      if (val === ">" || val === ">-") {
+        blockStyle = "folded";
+        meta[curKey] = "";
+      } else if (val === "|" || val === "|-") {
+        blockStyle = "literal";
         meta[curKey] = "";
       } else if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
         try {
@@ -118,7 +147,10 @@ function parseMarkdownFrontmatter(raw) {
         meta[curKey] = val;
       }
     } else if (curKey && /^\s+/.test(line)) {
-      meta[curKey] = (meta[curKey] ? meta[curKey] + " " : "") + line.trim();
+      const joiner = blockStyle === "literal" ? "\n" : " ";
+      meta[curKey] = (meta[curKey] ? meta[curKey] + joiner : "") + line.trim();
+    } else if (curKey && blockStyle === "literal" && line === "" && meta[curKey]) {
+      meta[curKey] += "\n";
     }
   }
   return { meta, body: m[2] || "" };
@@ -207,7 +239,7 @@ function scanSkillsInDir(skillsRoot, scope, pluginName, out) {
   }
 }
 
-function readMcpServersFromFile(filePath, scope, out) {
+function readMcpServersFromFile(filePath, scope, out, pluginName = "") {
   const data = readJsonSafe(filePath);
   if (!data || typeof data !== "object") return;
   const map = data.mcpServers && typeof data.mcpServers === "object" ? data.mcpServers : data;
@@ -215,9 +247,10 @@ function readMcpServersFromFile(filePath, scope, out) {
     if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
     if (!cfg.command && !cfg.url && !cfg.serverUrl && !cfg.httpUrl) continue;
     out.push({
-      id: `${scope}:${name}`,
+      id: pluginName ? `${scope}:${pluginName}:${name}` : `${scope}:${name}`,
       name,
       scope,
+      plugin: pluginName || "",
       path: filePath,
       command: typeof cfg.command === "string" ? cfg.command : "",
       args: Array.isArray(cfg.args) ? cfg.args.map(String) : [],
@@ -320,6 +353,7 @@ function listCustomizations(options = {}) {
         hasHooks: fs.existsSync(path.join(pDir, "hooks.json")),
       });
       scanSkillsInDir(path.join(pDir, "skills"), "plugin", pName, skills);
+      readMcpServersFromFile(path.join(pDir, "mcp_config.json"), "plugin", mcpServers, pName);
       const pHooks = readJsonSafe(path.join(pDir, "hooks.json"));
       if (pHooks && typeof pHooks === "object") {
         for (const [hName, hCfg] of Object.entries(pHooks)) {
@@ -407,6 +441,16 @@ function saveRule(payload = {}) {
   }
 
   if (!isPathInside(targetPath, allowedRoots)) {
+    return { ok: false, error: "PATH_NOT_ALLOWED" };
+  }
+  if (!/\.md(?:\.disabled)?$/i.test(path.basename(targetPath))) {
+    return { ok: false, error: "INVALID_RULE_FILE" };
+  }
+  try {
+    if (fs.existsSync(targetPath) && fs.lstatSync(targetPath).isSymbolicLink()) {
+      return { ok: false, error: "PATH_NOT_ALLOWED" };
+    }
+  } catch {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
 
@@ -570,10 +614,14 @@ function readMcpConfigStrict(cfgPath) {
 }
 
 function saveMcpServer(payload = {}) {
+  if (payload.scope === "plugin") {
+    return { ok: false, error: "PLUGIN_MCP_READONLY" };
+  }
   const scope = payload.scope === "workspace" ? "workspace" : "global";
   const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath.trim() : "";
   const name = typeof payload.name === "string" ? payload.name.trim().slice(0, 80) : "";
-  if (!name || /[^a-zA-Z0-9._-]/.test(name)) {
+  const RESERVED_MCP_KEYS = new Set(["mcpServers", "__proto__", "constructor", "prototype"]);
+  if (!name || RESERVED_MCP_KEYS.has(name) || /[^a-zA-Z0-9._-]/.test(name)) {
     return { ok: false, error: "INVALID_MCP_NAME" };
   }
   const cfgPath = resolveMcpConfigPath(scope, workspacePath);
@@ -640,11 +688,15 @@ function saveMcpServer(payload = {}) {
 }
 
 function deleteMcpServer(payload = {}) {
+  if (payload.scope === "plugin") {
+    return { ok: false, error: "PLUGIN_MCP_READONLY" };
+  }
   const scope = payload.scope === "workspace" ? "workspace" : "global";
   const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath.trim() : "";
   const name = typeof payload.name === "string" ? payload.name.trim() : "";
   const cfgPath = resolveMcpConfigPath(scope, workspacePath);
-  if (!name || !cfgPath || !isPathInside(cfgPath, getAllowedRoots(workspacePath))) {
+  const RESERVED_MCP_KEYS = new Set(["mcpServers", "__proto__", "constructor", "prototype"]);
+  if (!name || RESERVED_MCP_KEYS.has(name) || !cfgPath || !isPathInside(cfgPath, getAllowedRoots(workspacePath))) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
   const readRes = readMcpConfigStrict(cfgPath);

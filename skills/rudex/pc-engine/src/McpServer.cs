@@ -7,31 +7,109 @@ namespace WinPilot
 {
     public static class McpServer
     {
+        private static string ReadMcpMessage(Stream stdinStream, Encoding utf8NoBom, ref bool useContentLengthFraming)
+        {
+            while (true)
+            {
+                string line = ReadAsciiOrUtf8Line(stdinStream, utf8NoBom);
+                if (line == null) return null;
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0) continue;
+                bool isHeader =
+                    trimmed.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.StartsWith("Content-Type:", StringComparison.OrdinalIgnoreCase);
+                if (isHeader)
+                {
+                    useContentLengthFraming = true;
+                    int contentLen = -1;
+                    bool validLen = false;
+                    string hdrLine = trimmed;
+                    while (true)
+                    {
+                        if (hdrLine.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string numStr = hdrLine.Substring("Content-Length:".Length).Trim();
+                            validLen = int.TryParse(numStr, out contentLen) && contentLen >= 0 && contentLen <= 16 * 1024 * 1024;
+                        }
+                        string nextHdr = ReadAsciiOrUtf8Line(stdinStream, utf8NoBom);
+                        if (nextHdr == null) return null;
+                        hdrLine = nextHdr.Trim();
+                        if (hdrLine.Length == 0) break;
+                    }
+                    if (!validLen || contentLen <= 0) continue;
+                    byte[] body = new byte[contentLen];
+                    int readTotal = 0;
+                    while (readTotal < contentLen)
+                    {
+                        int n = stdinStream.Read(body, readTotal, contentLen - readTotal);
+                        if (n <= 0) break;
+                        readTotal += n;
+                    }
+                    if (readTotal < contentLen) return null;
+                    return utf8NoBom.GetString(body, 0, readTotal);
+                }
+                return trimmed;
+            }
+        }
+
+        private static string ReadAsciiOrUtf8Line(Stream s, Encoding enc)
+        {
+            List<byte> buf = new List<byte>(256);
+            while (true)
+            {
+                int b = s.ReadByte();
+                if (b < 0)
+                {
+                    if (buf.Count == 0) return null;
+                    break;
+                }
+                if (b == '\n') break;
+                if (b != '\r') buf.Add((byte)b);
+            }
+            return enc.GetString(buf.ToArray());
+        }
+
         public static int Run()
         {
             UTF8Encoding utf8NoBom = new UTF8Encoding(false);
             CommandRouter router = new CommandRouter();
             router.InitRuntimeIfConfigured();
-            TextReader stdin = new StreamReader(Console.OpenStandardInput(), utf8NoBom);
-            TextWriter stdout = new StreamWriter(Console.OpenStandardOutput(), utf8NoBom);
+            Stream stdinStream = Console.OpenStandardInput();
+            Stream stdoutStream = Console.OpenStandardOutput();
+            bool useContentLengthFraming = false;
+            bool lastAllowHostShell = PcConfig.Current.AllowHostShell;
+            bool initialized = false;
 
             string line;
             try
             {
-            while ((line = stdin.ReadLine()) != null)
+            while ((line = ReadMcpMessage(stdinStream, utf8NoBom, ref useContentLengthFraming)) != null)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 Dictionary<string, object> msg = null;
                 object id = null;
+                bool hasIdKey = false;
                 try
                 {
                     msg = JsonLite.ParseObject(line);
-                    if (msg == null) continue;
-                    msg.TryGetValue("id", out id);
+                    if (msg == null)
+                    {
+                        WriteError(stdoutStream, utf8NoBom, useContentLengthFraming, null, -32700, "Parse error: invalid JSON");
+                        continue;
+                    }
+                    hasIdKey = msg.TryGetValue("id", out id);
                     string method = JsonLite.GetStr(msg, "method", "");
 
-                    // Notifications have no id or start with notifications/
-                    if (id == null && method.StartsWith("notifications/", StringComparison.Ordinal))
+                    // Emit notifications/tools/list_changed if allowHostShell changed live between calls
+                    bool curAllowHostShell = PcConfig.Current.AllowHostShell;
+                    if (initialized && curAllowHostShell != lastAllowHostShell)
+                    {
+                        lastAllowHostShell = curAllowHostShell;
+                        WriteNotification(stdoutStream, utf8NoBom, useContentLengthFraming, "notifications/tools/list_changed");
+                    }
+
+                    // JSON-RPC 2.0 notifications omit "id" (or use notifications/* with null id) and must NOT receive a response
+                    if (!hasIdKey || (id == null && method.StartsWith("notifications/", StringComparison.Ordinal)))
                         continue;
 
                     if (method == "initialize")
@@ -47,6 +125,7 @@ namespace WinPilot
                         serverInfo["version"] = "7.2.0";
 
                         Dictionary<string, object> toolsCap = new Dictionary<string, object>();
+                        toolsCap["listChanged"] = true;
                         Dictionary<string, object> caps = new Dictionary<string, object>();
                         caps["tools"] = toolsCap;
 
@@ -55,17 +134,19 @@ namespace WinPilot
                         result["capabilities"] = caps;
                         result["serverInfo"] = serverInfo;
                         result["instructions"] = BuildServerInstructions();
-                        WriteResponse(stdout, id, result);
+                        initialized = true;
+                        lastAllowHostShell = PcConfig.Current.AllowHostShell;
+                        WriteResponse(stdoutStream, utf8NoBom, useContentLengthFraming, id, result);
                     }
                     else if (method == "ping")
                     {
-                        WriteResponse(stdout, id, new Dictionary<string, object>());
+                        WriteResponse(stdoutStream, utf8NoBom, useContentLengthFraming, id, new Dictionary<string, object>());
                     }
                     else if (method == "tools/list")
                     {
                         Dictionary<string, object> result = new Dictionary<string, object>();
                         result["tools"] = BuildToolSchemas();
-                        WriteResponse(stdout, id, result);
+                        WriteResponse(stdoutStream, utf8NoBom, useContentLengthFraming, id, result);
                     }
                     else if (method == "tools/call")
                     {
@@ -101,21 +182,21 @@ namespace WinPilot
                         Dictionary<string, object> callResult = new Dictionary<string, object>();
                         callResult["content"] = content;
                         callResult["isError"] = !ok;
-                        WriteResponse(stdout, id, callResult);
+                        WriteResponse(stdoutStream, utf8NoBom, useContentLengthFraming, id, callResult);
                     }
                     else
                     {
-                        if (id != null)
+                        if (hasIdKey)
                         {
-                            WriteError(stdout, id, -32601, "Method not found: " + method);
+                            WriteError(stdoutStream, utf8NoBom, useContentLengthFraming, id, -32601, "Method not found: " + method);
                         }
                     }
                 }
                 catch (Exception ex)
                 {
-                    if (id != null)
+                    if (hasIdKey)
                     {
-                        WriteError(stdout, id, -32603, ex.Message);
+                        WriteError(stdoutStream, utf8NoBom, useContentLengthFraming, id, -32603, ex.Message);
                     }
                     else
                     {
@@ -133,17 +214,41 @@ namespace WinPilot
             return 0;
         }
 
-        private static void WriteResponse(TextWriter stdout, object id, object result)
+        private static void WriteFramed(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, string json)
+        {
+            byte[] payload = utf8NoBom.GetBytes(json);
+            if (useContentLength)
+            {
+                byte[] header = Encoding.ASCII.GetBytes("Content-Length: " + payload.Length.ToString() + "\r\n\r\n");
+                stdoutStream.Write(header, 0, header.Length);
+                stdoutStream.Write(payload, 0, payload.Length);
+            }
+            else
+            {
+                stdoutStream.Write(payload, 0, payload.Length);
+                stdoutStream.WriteByte((byte)'\n');
+            }
+            stdoutStream.Flush();
+        }
+
+        private static void WriteResponse(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, object id, object result)
         {
             Dictionary<string, object> resp = new Dictionary<string, object>();
             resp["jsonrpc"] = "2.0";
             resp["id"] = id;
             resp["result"] = result;
-            stdout.WriteLine(JsonLite.Serialize(resp));
-            stdout.Flush();
+            WriteFramed(stdoutStream, utf8NoBom, useContentLength, JsonLite.Serialize(resp));
         }
 
-        private static void WriteError(TextWriter stdout, object id, int code, string message)
+        private static void WriteNotification(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, string method)
+        {
+            Dictionary<string, object> notif = new Dictionary<string, object>();
+            notif["jsonrpc"] = "2.0";
+            notif["method"] = method;
+            WriteFramed(stdoutStream, utf8NoBom, useContentLength, JsonLite.Serialize(notif));
+        }
+
+        private static void WriteError(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, object id, int code, string message)
         {
             Dictionary<string, object> err = new Dictionary<string, object>();
             err["code"] = code;
@@ -152,17 +257,12 @@ namespace WinPilot
             resp["jsonrpc"] = "2.0";
             resp["id"] = id;
             resp["error"] = err;
-            stdout.WriteLine(JsonLite.Serialize(resp));
-            stdout.Flush();
+            WriteFramed(stdoutStream, utf8NoBom, useContentLength, JsonLite.Serialize(resp));
         }
 
         private static string BuildServerInstructions()
         {
-            return "Rudex PC Windows Desktop Automation v7.2 (Background-First — does NOT hijack user's physical mouse by default). Use ONLY when the user explicitly asks to interact with Windows desktop apps, GUI windows, processes, or MS Paint.\n" +
-                   "- `desktop_run`: chained DSL (`switch`, `open`, `click_name`, `click_id`, `click_ocr`, `click x y`, `type`, `keys`, `hotkey`, `scroll`, `explorer`, `media`, `wait_settle`) with optional `background` (default from user config: true -> uses UIA3 + Win32 PostMessage without stealing cursor/focus; pass `background: false` only when foreground physical input is explicitly needed) and `after` verify.\n" +
-                   "- `desktop_observe`: inspect ANY window (even covered/background via PrintWindow + UIA3) via `view` (`uia` default | `ocr` | `screenshot` | `crop` | `context` | `snapshot`).\n" +
-                   "- `desktop_windows`: list windows/processes (`list`|`processes`|`kill_process`), or `launch`, `focus`, `minimize`, `maximize`, `restore`, `move`, `close`.\n" +
-                   "- `desktop_paint`: draw or paint in Windows MS Paint. Default `mode: \"background\"` renders the full painterly/vector artwork off-screen and opens it directly in MS Paint with ZERO cursor hijack (~1s); pass `mode: \"live_strokes\"` only if the user explicitly wants to watch live physical mouse strokes.";
+            return "Rudex PC v7.2 (Windows, zero-hijack background-first). Use for desktop apps/games, OS state (windows/processes/audio/clipboard/monitors), MS Paint, AND live verification/E2E testing of local desktop GUI apps (Python/Tkinter, Electron, Qt, WinForms/WPF, .exe tools). Keep background:true (default) for zero mouse/focus steal; pass background:false with hwnd/window only when unfocused Electron/Canvas/game input requires foreground focus.";
         }
 
         private static List<object> BuildToolSchemas()
@@ -170,25 +270,27 @@ namespace WinPilot
             List<object> tools = new List<object>();
 
             tools.Add(Tool("desktop_run",
-                "Execute a semicolon-separated Windows GUI DSL script with optional post-action verification (`after`). Respects user's Background-First setting (UIA3 + Win32 PostMessage without stealing physical mouse) unless `background: false` is passed. Verbs: switch \"app\"; open <app|url>; click_name \"Label\"; click_id <id>; click_ocr \"Text\"; click x y; double_click x y; right_click x y; drag x1 y1 x2 y2; type \"text\" [clear] [enter]; keys \"text\" [enter]; hotkey Ctrl+L; scroll -8; goto \"url\"; new_tab \"url\"; explorer <path>; select_file <path>; media <play|pause|next|prev|mute|vol_up|vol_down>; wait \"win\" [ms]; wait_ocr \"text\" [ms]; wait_settle [ms]; hold Ctrl+W 1000; look dx dy [ms].",
+                "Execute a semicolon-separated Windows GUI DSL script with optional post-action verify (`after`). Strictly background-first (UIA3 + Win32 PostMessage, zero physical mouse/focus hijack) unless `background: false`. Verbs: switch \"app\"; open <app|url>; click_name \"Label\"; click_id <id>; click_ocr \"Text\"; click x y; double_click x y; right_click x y; type \"text\" [clear] [enter]; keys \"text\" [enter]; hotkey <key>; scroll <dy>; scroll_into_view <id>; fill_dialog \"<path>\"; goto \"url\"; new_tab \"url\"; explorer <path>; select_file <path>; media <play|pause|next|prev|mute|unmute|vol_up|vol_down>; volume <0..100>; mute <on|off|toggle>; clip_get; clip_set \"txt\"; wait \"win\" [ms]; wait_ocr \"text\" [ms]; wait_settle [ms].",
                 Props(
                     Prop("script", "string", "Semicolon-separated DSL script, e.g. switch \"notepad\"; type \"hello\" enter"),
-                    Prop("background", "boolean", "If true (default when Background Mode is enabled), acts on target window via UIA3/PostMessage without stealing user's mouse or focus. Set false only if foreground physical cursor is explicitly required."),
-                    Prop("after", "string", "Optional verification in same call: none (default) | observe | colors | ocr | som | scan | screenshot | diff | snapshot"),
+                    Prop("window", "string", "Optional window title/process to bind before running script"),
+                    Prop("hwnd", "integer", "Optional exact window handle to bind before running script"),
+                    Prop("background", "boolean", "Default true: background-only UIA3/PostMessage with zero cursor/focus hijack. Set false only if foreground physical input is explicitly required."),
+                    Prop("after", "string", "Optional post-action verify: none (default) | observe | colors | ocr | som | scan | screenshot | diff | snapshot"),
                     Prop("after_wait_ms", "integer", "Max wait_visual_change ms before after-verify"),
-                    Prop("compact_trace", "boolean", "Return compact summary stats (default true)")
+                    Prop("compact_trace", "boolean", "Return compact summary + data step outputs (default true)")
                 ), new string[] { "script" }));
 
             tools.Add(Tool("desktop_observe",
-                "Observe a Windows desktop window (works even on background/unfocused windows without stealing focus) or screen region. Supports `view`: `uia` (default, fast UIA3 element tree with [1..N] IDs), `ocr` (WinRT RU/EN text with [O1..On] IDs), `screenshot` (JPEG with optional Set-of-Mark & grid), `crop` (1:1 zoomed region), `context` (active window, Explorer folders, clipboard), or `snapshot` (windows list + UIA + preview).",
+                "Observe a Windows desktop window (works on covered/background windows without stealing focus), screen region, or OS state. Views: `uia` (default, UIA3 element tree with [1..N] IDs), `ocr` (WinRT RU/EN text with [O1..On]), `screenshot` (JPEG + coord_scale when scaled), `crop` (1:1 region), `context` (active window, Explorer, Chrome CDP ready, clipboard), `snapshot`, `clipboard` (full text, files, image PNG), `audio` (master volume %, muted), `system` (battery, RAM, CPU, disks, monitors).",
                 Props(
-                    Prop("view", "string", "uia (default) | ocr | screenshot | crop | context | snapshot"),
+                    Prop("view", "string", "uia (default) | ocr | screenshot | crop | context | snapshot | clipboard | audio | system"),
                     Prop("window", "string", "Window title or process substring (supports RU/EN aliases)"),
                     Prop("hwnd", "integer", "Exact window handle"),
                     Prop("mode", "string", "For uia: all | interactive_only"),
                     Prop("filter", "string", "Optional substring filter on element Name/Type/Value"),
                     Prop("diff", "boolean", "For uia: return only changed elements since last observe"),
-                    Prop("sample_colors", "boolean", "For uia: sample element background RGB hex"),
+                    Prop("sample_colors", "boolean", "For uia: sample element background coarse color tag"),
                     Prop("max_elements", "integer", "Max elements to return (default 150)"),
                     Prop("lang", "string", "For ocr: ru (default) | en-US"),
                     Prop("x", "integer", "Region X (for ocr/crop)"),
@@ -196,27 +298,37 @@ namespace WinPilot
                     Prop("width", "integer", "Region width (for ocr/crop)"),
                     Prop("height", "integer", "Region height (for ocr/crop)"),
                     Prop("full_screen", "boolean", "For screenshot: capture full virtual desktop"),
-                    Prop("som", "boolean", "For screenshot: overlay Set-of-Mark badges"),
-                    Prop("grid", "boolean", "For screenshot: overlay coordinate grid"),
-                    Prop("inline", "boolean", "For screenshot: return inline JPEG image in MCP response")
+                    Prop("som", "boolean", "For screenshot: overlay Set-of-Mark badges (default false)"),
+                    Prop("grid", "boolean", "For screenshot/crop: overlay coordinate grid (default false)"),
+                    Prop("grid_step", "integer", "For crop: optional coordinate grid step in px (default 0 = off)"),
+                    Prop("inline", "boolean", "For screenshot/crop: attach base64 JPEG inline (default false)")
                 ), null));
 
             tools.Add(Tool("desktop_windows",
-                "List visible Windows desktop windows or running processes, smart-find/launch installed apps, games & launchers (Start Menu, Programs, Registry, Steam, Minecraft/Prism/Modrinth aliases), focus/minimize/maximize/restore/move/close a window, or terminate a user process.",
+                "Manage Windows desktop windows, apps, processes, monitors, clipboard, and system audio cleanly in the background.",
                 Props(
-                    Prop("action", "string", "list (default) | find_app | launch | processes | kill_process | focus | minimize | maximize | restore | close | move"),
+                    Prop("action", "string", "list (default) | find_app | launch | processes | kill_process | focus | minimize | maximize | restore | close | move | snap | monitors | clipboard | audio"),
                     Prop("window", "string", "Substring of window title or process name"),
                     Prop("hwnd", "integer", "Exact window handle"),
                     Prop("pid", "integer", "Process ID (for kill_process)"),
-                    Prop("target", "string", "App/game name (auto-resolves Start Menu, Steam & launchers e.g. 'Minecraft' -> Prism Launcher), executable path, URL, or process name"),
+                    Prop("target", "string", "App/game name (auto-resolves Start Menu, Steam & launchers), exe path, URL, or process name"),
                     Prop("args", "string", "Optional launch arguments"),
                     Prop("limit", "integer", "Max items for find_app/processes"),
-                    Prop("x", "integer", "Window X position (for action='move')"),
-                    Prop("y", "integer", "Window Y position (for action='move')"),
-                    Prop("width", "integer", "Window width in px (for action='move')"),
-                    Prop("height", "integer", "Window height in px (for action='move')"),
-                    Prop("background", "boolean", "When launching, keep focus on user's current window (e.g. Telegram) without stealing focus"),
-                    Prop("background_style", "string", "When background=true on launch: behind (default, tucked behind user's active window and still UIA-clickable) | minimized (starts minimized)")
+                    Prop("x", "integer", "Window X position (for move)"),
+                    Prop("y", "integer", "Window Y position (for move)"),
+                    Prop("width", "integer", "Window width in px (for move)"),
+                    Prop("height", "integer", "Window height in px (for move)"),
+                    Prop("position", "string", "For snap: left | right | top | bottom | top_left | top_right | bottom_left | bottom_right | center | maximize"),
+                    Prop("side", "string", "Alias for position on snap"),
+                    Prop("monitor", "integer", "Optional 0-based monitor index (for snap)"),
+                    Prop("volume", "integer", "Master volume percent 0..100 (for audio)"),
+                    Prop("mute", "boolean", "Mute state true/false (for audio)"),
+                    Prop("toggle_mute", "boolean", "Toggle master mute state (for audio)"),
+                    Prop("text", "string", "Clipboard text to set (for clipboard)"),
+                    Prop("clear", "boolean", "Clear clipboard contents (for clipboard)"),
+                    PropArray("files", "string", "Clipboard file paths to set (for clipboard)"),
+                    Prop("background", "boolean", "Keep focus on user's current window without stealing focus (default true)"),
+                    Prop("background_style", "string", "When background=true on launch: behind (default) | minimized")
                 ), null));
 
             tools.Add(Tool("desktop_paint",

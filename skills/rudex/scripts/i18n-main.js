@@ -4,7 +4,7 @@ const { app, ipcMain, webContents, dialog, shell, protocol, BaseWindow, BrowserW
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { spawn } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 
 let cachedLocale = null;
 let ipcRegistered = false;
@@ -15,6 +15,7 @@ let lastLiveEditHotkeyAt = 0;
 let lastActiveChatKey = "__new__";
 
 let studioSettingsCache = null;
+let studioSettingsMtimeMs = -1;
 let studioChatsCache = null;
 let studioChatsMtimeMs = -1;
 let quotaStoreCache = null;
@@ -59,8 +60,10 @@ const MAX_PERSONA_BODY_BYTES = 23000;
 const MAX_STORED_CHATS = 120;
 const FIVE_HOUR_MS = 5 * 60 * 60 * 1000;
 const SEVEN_DAY_MS = 7 * 24 * 60 * 60 * 1000;
-const LIVE_EDIT_MAX_AGE_MS = 10 * 60 * 1000;
-const LIVE_EDIT_FALLBACK_MAX_AGE_MS = 90 * 1000;
+const LIVE_EDIT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+const LIVE_EDIT_FALLBACK_MAX_AGE_MS = 60 * 60 * 1000;
+let liveEditSeqCounter = 0;
+let liveEditMediaSeqCounter = 0;
 
 const transcriptSummaryCache = new Map();
 const UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -181,6 +184,8 @@ const DEFAULT_GREETING = {
 const DEFAULT_APPEARANCE = {
   presetId: "native",
   uiPolish: true,
+  seasonalSnow: true,
+  hideSnowDismissBtn: false,
   customAccent: false,
   accentColor: "#3b82f6",
   canvasBg: "#070708",
@@ -314,8 +319,12 @@ function sanitizeHexColor(val, fallback) {
 
 function sanitizeMediaUrl(val) {
   if (typeof val !== "string") return "";
-  const s = val.trim();
-  if (!s || (!s.startsWith("agy-media://local/") && !s.startsWith("rudex-media://local/"))) return "";
+  let s = val.trim();
+  if (!s) return "";
+  if (s.startsWith("rudex-media://local/")) {
+    s = "agy-media://local/" + s.slice("rudex-media://local/".length);
+  }
+  if (!s.startsWith("agy-media://local/")) return "";
   return s.slice(0, 240);
 }
 
@@ -493,6 +502,8 @@ function sanitizeAppearance(raw) {
   return {
     presetId,
     uiPolish: src.uiPolish !== false,
+    seasonalSnow: src.seasonalSnow !== false,
+    hideSnowDismissBtn: src.hideSnowDismissBtn === true,
     customAccent: Boolean(src.customAccent),
     accentColor: sanitizeHexColor(src.accentColor, DEFAULT_APPEARANCE.accentColor),
     canvasBg: sanitizeHexColor(src.canvasBg, DEFAULT_APPEARANCE.canvasBg),
@@ -1034,7 +1045,7 @@ function stopPcEngineDaemonQuietly() {
     const pluginRoot = path.join(getPluginsBaseDir(), "rudex");
     const pcBinPath = path.join(pluginRoot, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe");
     if (!fs.existsSync(pcBinPath)) return;
-    const { spawn } = require("child_process");
+    const { spawn, execFileSync } = require("child_process");
     const child = spawn(pcBinPath, ["--stop-daemon"], { stdio: "ignore", windowsHide: true, detached: true });
     if (child && typeof child.unref === "function") child.unref();
   } catch {}
@@ -1103,7 +1114,9 @@ function syncPcControlRuntime(settingsArg) {
 }
 
 const DEFAULT_OPTIMIZATION = {
+  voiceSchemaV2: true,
   voiceEnabled: true,
+  voiceInputMode: "dictation_stt",
   voiceLangPreset: "auto",
   voiceCustomLangs: "",
   voiceExplicitLang: true,
@@ -1111,8 +1124,8 @@ const DEFAULT_OPTIMIZATION = {
   voiceDspFilter: true,
   voiceDisableWinIsolation: true,
   voiceAutoGain: true,
-  voiceVerbatimMode: true,
-  voiceFastFinalize: true,
+  voiceVerbatimMode: false,
+  voiceFastFinalize: false,
   voicePauseHeavyUi: true,
   voiceTextCleanup: false,
   voiceShowBadge: true,
@@ -1130,6 +1143,7 @@ const DEFAULT_OPTIMIZATION = {
   chromiumCacheCapMb: 0,
   geminiFileCacheProtocol: false,
 };
+const VALID_OPT_VOICE_MODES = new Set(["native", "dictation_stt", "audio_clip"]);
 const VALID_OPT_VOICE_PRESETS = new Set(["auto", "ru-en", "ru", "en-ru", "en", "uk-ru-en", "custom"]);
 const VALID_OPT_ANIM_MODES = new Set(["smooth", "snappy", "reduced", "native"]);
 const VALID_OPT_CHUNK_MS = new Set([40, 64, 80, 100]);
@@ -1137,6 +1151,12 @@ const OPT_BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
 
 function sanitizeOptimization(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
+  const isLegacyV1 = !src.voiceSchemaV2 && src.voiceInputMode === "voice_message";
+  const rawMode = src.voiceInputMode === "voice_message" ? "dictation_stt" : src.voiceInputMode;
+  const voiceInputMode = VALID_OPT_VOICE_MODES.has(rawMode) ? rawMode : DEFAULT_OPTIMIZATION.voiceInputMode;
+  const voiceVerbatimMode = isLegacyV1 ? false : src.voiceVerbatimMode === true;
+  const voiceFastFinalize = isLegacyV1 ? false : src.voiceFastFinalize === true;
+  const voiceShowBadge = src.voiceShowBadge !== false;
   const chunkRaw = Math.round(clampNum(src.voiceChunkMs, 40, 100, DEFAULT_OPTIMIZATION.voiceChunkMs));
   const voiceChunkMs = VALID_OPT_CHUNK_MS.has(chunkRaw) ? chunkRaw : (chunkRaw <= 52 ? 40 : (chunkRaw <= 72 ? 64 : (chunkRaw >= 90 ? 100 : 80)));
   const customLangs = typeof src.voiceCustomLangs === "string"
@@ -1152,7 +1172,9 @@ function sanitizeOptimization(raw) {
       )).slice(0, 6).join(", ")
     : "";
   return {
+    voiceSchemaV2: true,
     voiceEnabled: src.voiceEnabled !== false,
+    voiceInputMode,
     voiceLangPreset: VALID_OPT_VOICE_PRESETS.has(src.voiceLangPreset) ? src.voiceLangPreset : DEFAULT_OPTIMIZATION.voiceLangPreset,
     voiceCustomLangs: customLangs,
     voiceExplicitLang: src.voiceExplicitLang !== false,
@@ -1160,11 +1182,11 @@ function sanitizeOptimization(raw) {
     voiceDspFilter: src.voiceDspFilter !== false,
     voiceDisableWinIsolation: src.voiceDisableWinIsolation !== false,
     voiceAutoGain: src.voiceAutoGain !== false,
-    voiceVerbatimMode: src.voiceVerbatimMode !== false,
-    voiceFastFinalize: src.voiceFastFinalize !== false,
+    voiceVerbatimMode,
+    voiceFastFinalize,
     voicePauseHeavyUi: src.voicePauseHeavyUi !== false,
     voiceTextCleanup: src.voiceTextCleanup === true,
-    voiceShowBadge: src.voiceShowBadge !== false,
+    voiceShowBadge,
     webSearchFreshness: src.webSearchFreshness === true,
     animMode: VALID_OPT_ANIM_MODES.has(src.animMode) ? src.animMode : DEFAULT_OPTIMIZATION.animMode,
     animFixTransitionAll: false,
@@ -1214,6 +1236,9 @@ const DEFAULT_LIVE_EDIT_INLINE = {
   sendKey: "enter", // "enter" | "ctrl+enter" | "button-only"
   urgentIntercept: false,
   showChatDock: true,
+  dockPlacement: "inline", // "inline" | "above-left" | "above-right" | "compact-icon"
+  dockOffsetY: 6,
+  showImageEditBtn: true,
   showContextMeter: false,
   showInChat: true,
   showDeliveredBadge: true,
@@ -1279,7 +1304,7 @@ function sanitizeQuotaAutomation(raw) {
 }
 
 const VALID_LIMITS_LAYOUTS = new Set(["pill", "bars", "card", "inline-header"]);
-const VALID_LIMITS_POSITIONS = new Set(["top-right", "top-left", "bottom-right", "bottom-left", "inline-header", "floating"]);
+const VALID_LIMITS_POSITIONS = new Set(["top-right", "top-center", "top-left", "bottom-right", "bottom-left", "inline-header", "floating"]);
 const VALID_LIMITS_FAMILIES = new Set(["active", "both", "gemini", "claudeGpt"]);
 const VALID_AGENT_SUBAGENTS = new Set(["off", "auto", "parallel"]);
 const VALID_AGENT_WEB = new Set(["off", "auto", "always"]);
@@ -1370,10 +1395,14 @@ function sanitizeKeybindings(raw) {
   return out;
 }
 
+const VALID_DOCK_PLACEMENTS = new Set(["inline", "above-left", "above-right", "compact-icon"]);
+
 function sanitizeLiveEditInline(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const sendKey =
     src.sendKey === "ctrl+enter" || src.sendKey === "button-only" ? src.sendKey : "enter";
+  const dockPlacement = VALID_DOCK_PLACEMENTS.has(src.dockPlacement) ? src.dockPlacement : "inline";
+  const dockOffsetY = Math.round(clampNum(src.dockOffsetY, 0, 32, DEFAULT_LIVE_EDIT_INLINE.dockOffsetY));
   const chatBubbleStyle = src.chatBubbleStyle === "accent" || src.chatBubbleStyle === "subtle" ? src.chatBubbleStyle : "native";
   const chatBubblePos = src.chatBubblePos === "after-agent" ? "after-agent" : "after-user";
   return {
@@ -1381,6 +1410,9 @@ function sanitizeLiveEditInline(raw) {
     sendKey,
     urgentIntercept: Boolean(src.urgentIntercept),
     showChatDock: src.showChatDock !== false,
+    dockPlacement,
+    dockOffsetY,
+    showImageEditBtn: src.showImageEditBtn !== false,
     showContextMeter: Boolean(src.showContextMeter),
     showInChat: src.showInChat !== false,
     showDeliveredBadge: src.showDeliveredBadge !== false,
@@ -1406,19 +1438,27 @@ function sanitizeStringList(raw, maxItems, maxLen) {
 
 function sanitizeAgentProfile(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
+  const rawSub = src.subagents === "always" ? "parallel" : src.subagents;
+  const rawBrowser = src.browser && VALID_AGENT_BROWSER.has(src.browser)
+    ? src.browser
+    : (src.browserUi === "always" || src.browserUi === "on" ? "verify" : src.browserUi);
+  const rawPlan = src.planFirst === true || src.planFirst === "on"
+    ? "strict"
+    : (src.planFirst === false || src.planFirst === "off" ? "skip" : src.planFirst);
+  const rawSafety = src.readOnly === true ? "readonly" : src.safetyMode;
   return {
     presetId: typeof src.presetId === "string" && src.presetId.trim() ? src.presetId.trim().slice(0, 48) : "default",
     presetLabel: typeof src.presetLabel === "string" ? src.presetLabel.trim().slice(0, 64) : "",
     enabled: Boolean(src.enabled),
     applyToNewChats: Boolean(src.applyToNewChats),
-    subagents: VALID_AGENT_SUBAGENTS.has(src.subagents) ? src.subagents : "auto",
+    subagents: VALID_AGENT_SUBAGENTS.has(rawSub) ? rawSub : "auto",
     webSearch: VALID_AGENT_WEB.has(src.webSearch) ? src.webSearch : "auto",
-    browser: VALID_AGENT_BROWSER.has(src.browser) ? src.browser : "auto",
-    planFirst: VALID_AGENT_PLAN.has(src.planFirst) ? src.planFirst : "auto",
+    browser: VALID_AGENT_BROWSER.has(rawBrowser) ? rawBrowser : "auto",
+    planFirst: VALID_AGENT_PLAN.has(rawPlan) ? rawPlan : "auto",
     autoVerify: Boolean(src.autoVerify),
     deepMode: Boolean(src.deepMode),
     conciseness: VALID_AGENT_CONCISE.has(src.conciseness) ? src.conciseness : "balanced",
-    safetyMode: VALID_AGENT_SAFETY.has(src.safetyMode) ? src.safetyMode : "normal",
+    safetyMode: VALID_AGENT_SAFETY.has(rawSafety) ? rawSafety : "normal",
     pinnedSkills: sanitizeStringList(src.pinnedSkills, 20, 64),
     disabledTools: sanitizeStringList(src.disabledTools, 30, 80),
   };
@@ -1464,15 +1504,13 @@ function profileNeedsShellGate(prof) {
   );
 }
 
-const PRE_TOOL_USE_MATCHER = "search_web|read_url_content|web_search|invoke_subagent|browser_.*|call_mcp_tool|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file";
-const PRE_TOOL_USE_WITH_SHELL_MATCHER = "search_web|read_url_content|web_search|invoke_subagent|browser_.*|call_mcp_tool|run_command|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file";
+const PRE_TOOL_USE_MATCHER = "search_web|read_url_content|web_search|invoke_subagent|swarm|browser_.*|call_mcp_tool|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file";
+const PRE_TOOL_USE_WITH_SHELL_MATCHER = "search_web|read_url_content|web_search|invoke_subagent|swarm|browser_.*|call_mcp_tool|run_command|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file";
 const SEARCH_FRESHNESS_MATCHER = "search_web";
 
-function shouldEnablePreToolUseHook(settingsArg, userDataDirArg) {
+function hasUrgentLiveEditGate(settingsArg, userDataDirArg) {
   try {
     const userDataDir = userDataDirArg || app.getPath("userData");
-    const policyFlag = path.join(userDataDir, "agy_studio_tool_policy.flag");
-    if (fs.existsSync(policyFlag)) return true;
     const s = settingsArg || loadStudioSettings();
     if (s && s.liveEditInline && s.liveEditInline.urgentIntercept === true) return true;
     const leFlag = path.join(userDataDir, "studio_live_edits", "pending.flag");
@@ -1490,6 +1528,53 @@ function shouldEnablePreToolUseHook(settingsArg, userDataDirArg) {
   return false;
 }
 
+function shouldEnablePreToolUseHook(settingsArg, userDataDirArg) {
+  try {
+    const userDataDir = userDataDirArg || app.getPath("userData");
+    const policyFlag = path.join(userDataDir, "agy_studio_tool_policy.flag");
+    if (fs.existsSync(policyFlag)) return true;
+    if (hasUrgentLiveEditGate(settingsArg, userDataDir)) return true;
+  } catch {}
+  return false;
+}
+
+function resolveAbsoluteHookCommandForDir(pluginDir, fallbackCmd) {
+  const absHookJs = path.join(pluginDir, "skills", "rudex", "scripts", "rudex-hook.js");
+  if (!fs.existsSync(absHookJs)) return fallbackCmd;
+  if (process.platform === "darwin") {
+    const absSh = path.join(pluginDir, "skills", "rudex", "scripts", "hook-runner.sh");
+    if (fs.existsSync(absSh)) {
+      return `sh '${absSh.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`;
+    }
+  }
+  if (process.platform === "win32") {
+    const winRoot = String(pluginDir).replace(/\//g, "\\");
+    const winHook = String(absHookJs).replace(/\//g, "\\");
+    const hasCmdMeta = /[&|<>^"%!]/.test(winRoot);
+    const hasSpace = /\s/.test(winRoot);
+    if (!hasSpace && !hasCmdMeta) {
+      return `node ${winHook}`;
+    }
+    if (!hasCmdMeta) {
+      return `cd /d ${winRoot} && node skills\\rudex\\scripts\\rudex-hook.js`;
+    }
+    const hookB64 = Buffer.from(winHook, "utf8").toString("base64");
+    return `node -e require(Buffer.from('${hookB64}','base64').toString())/*rudex-hook.js*/`;
+  }
+  return `node '${absHookJs.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`;
+}
+
+function isLegacyOrRelativeHookCmd(cmd, absHookJs) {
+  if (typeof cmd !== "string") return false;
+  const trimmed = cmd.trim();
+  return (
+    trimmed === "node ./skills/rudex/scripts/rudex-hook.js" ||
+    trimmed === "node skills/rudex/scripts/rudex-hook.js" ||
+    trimmed.includes("process.env.PLUGIN_ROOT") ||
+    (absHookJs && trimmed === `node "${absHookJs}"`)
+  );
+}
+
 function syncDynamicPreToolUseHook(active, customHooksPath, options) {
   try {
     const hooksPath = customHooksPath || path.join(getPluginsBaseDir(), "rudex", "hooks.json");
@@ -1498,6 +1583,33 @@ function syncDynamicPreToolUseHook(active, customHooksPath, options) {
     if (!parsed || typeof parsed !== "object") return false;
     const group = parsed["rudex-studio"];
     if (!group || typeof group !== "object") return false;
+
+    const pluginDir = path.dirname(hooksPath);
+    const absHookJs = path.join(pluginDir, "skills", "rudex", "scripts", "rudex-hook.js");
+    const hasBundledHookJs = fs.existsSync(absHookJs);
+    let upgradedLegacyRelative = false;
+
+    // Self-heal relative or double-quoted commands in deployed plugin hooks.json to a 100% quote-free
+    // command safe under BOTH Go EscapeArg (`cmd /c`) and verbatim shells, while preserving custom commands in unit-test mocks.
+    if (hasBundledHookJs) {
+      const absCmd = resolveAbsoluteHookCommandForDir(pluginDir, "node skills/rudex/scripts/rudex-hook.js");
+      const upgradeList = (list) => {
+        if (!Array.isArray(list)) return;
+        for (let i = 0; i < list.length; i += 1) {
+          const item = list[i];
+          if (!item || typeof item !== "object") continue;
+          if (isLegacyOrRelativeHookCmd(item.command, absHookJs) && item.command !== absCmd) {
+            item.command = absCmd;
+            upgradedLegacyRelative = true;
+          }
+          if (Array.isArray(item.hooks)) upgradeList(item.hooks);
+        }
+      };
+      upgradeList(group.SessionStart);
+      upgradeList(group.PreInvocation);
+      upgradeList(group.Stop);
+      upgradeList(group.PreToolUse);
+    }
 
     let wantSearchFreshness = false;
     if (options && typeof options === "object" && typeof options.webSearchFreshness === "boolean") {
@@ -1520,13 +1632,16 @@ function syncDynamicPreToolUseHook(active, customHooksPath, options) {
     const curMatcher = curList.length === 1 && curList[0] && typeof curList[0].matcher === "string"
       ? curList[0].matcher
       : (curList.length > 0 ? "__other__" : "");
-    if (curMatcher === desiredMatcher) return true;
+    if (curMatcher === desiredMatcher && !upgradedLegacyRelative) return true;
 
     if (desiredMatcher) {
-      const baseCmd =
+      const rawBaseCmd =
         (Array.isArray(group.SessionStart) && group.SessionStart[0] && typeof group.SessionStart[0].command === "string" && group.SessionStart[0].command) ||
         (Array.isArray(group.PreInvocation) && group.PreInvocation[0] && typeof group.PreInvocation[0].command === "string" && group.PreInvocation[0].command) ||
-        "node ./skills/rudex/scripts/rudex-hook.js";
+        "node skills/rudex/scripts/rudex-hook.js";
+      const baseCmd = hasBundledHookJs && isLegacyOrRelativeHookCmd(rawBaseCmd, absHookJs)
+        ? resolveAbsoluteHookCommandForDir(pluginDir, "node skills/rudex/scripts/rudex-hook.js")
+        : rawBaseCmd.replace(/"/g, "");
       group.PreToolUse = [
         {
           matcher: desiredMatcher,
@@ -1560,7 +1675,8 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     const defProf = s && s.agentProfileDefault ? s.agentProfileDefault : null;
     let needAgent = Boolean(defProf && defProf.enabled && defProf.applyToNewChats);
     let needPolicy = Boolean(
-      defProf && defProf.applyToNewChats && profileHasToolPolicy(defProf)
+      (defProf && defProf.applyToNewChats && profileHasToolPolicy(defProf)) ||
+      (s && s.pcControl && s.pcControl.enabled === false)
     );
     let needShellGate = Boolean(
       defProf && defProf.applyToNewChats && profileNeedsShellGate(defProf)
@@ -1575,12 +1691,16 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     }
     if (chats && typeof chats === "object") {
       const nowMs = Date.now();
+      const activeKey = typeof (store && store.lastActiveChatKey) === "string"
+        ? normalizeChatKey(store.lastActiveChatKey)
+        : "";
       for (const k of Object.keys(chats)) {
         const c = chats[k];
         const ap = c && c.agentProfile ? c.agentProfile : null;
         if (ap && ap.enabled) {
           const updated = Number(c.updatedAt) || 0;
-          if (!updated || nowMs - updated < 8 * 60 * 60 * 1000) {
+          const isCurrentActive = Boolean(activeKey && normalizeChatKey(k) === activeKey);
+          if (isCurrentActive || !updated || nowMs - updated < 8 * 60 * 60 * 1000) {
             needAgent = true;
             if (profileHasToolPolicy(ap)) needPolicy = true;
             if (profileNeedsShellGate(ap)) needShellGate = true;
@@ -1588,13 +1708,30 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
         }
       }
     }
+    // Keep agentFlag alive if any chat anchor is still marked enabled:true on disk so mid-chat OFF reset can fire once
+    if (!needAgent) {
+      try {
+        const anchorsPath = path.join(userDataDir, "studio_agent_anchors.json");
+        if (fs.existsSync(anchorsPath)) {
+          const aObj = JSON.parse(fs.readFileSync(anchorsPath, "utf8"));
+          const aMap = aObj && aObj.anchors && typeof aObj.anchors === "object" ? aObj.anchors : {};
+          const nowA = Date.now();
+          for (const ak of Object.keys(aMap)) {
+            if (aMap[ak] && aMap[ak].enabled === true && nowA - (Number(aMap[ak].updatedAt) || 0) < 8 * 60 * 60 * 1000) {
+              needAgent = true;
+              break;
+            }
+          }
+        }
+      } catch {}
+    }
     if (needAgent) writeFileAtomic(agentFlag, "1\n");
     else if (fs.existsSync(agentFlag)) try { fs.unlinkSync(agentFlag); } catch {}
     if (needPolicy) writeFileAtomic(policyFlag, "1\n");
     else if (fs.existsSync(policyFlag)) try { fs.unlinkSync(policyFlag); } catch {}
     syncDynamicPreToolUseHook(needPolicy || shouldEnablePreToolUseHook(s, userDataDir), null, {
       webSearchFreshness: Boolean(s && s.optimization && s.optimization.webSearchFreshness === true),
-      includeRunCommand: needShellGate,
+      includeRunCommand: needShellGate || hasUrgentLiveEditGate(s, userDataDir),
     });
   } catch {}
 }
@@ -1648,7 +1785,7 @@ function sanitizeSettingsPresets(raw) {
     const prev = item.preview && typeof item.preview === "object" ? item.preview : {};
     const rawDock = snap.dockPosition;
     const dockAlias = rawDock === "top" ? "top-right" : rawDock === "middle" ? "middle-right" : rawDock === "bottom" ? "bottom-right" : rawDock;
-    const validDock = dockAlias === "bottom-right" || dockAlias === "top-right" || dockAlias === "top-left" || dockAlias === "middle-right" || dockAlias === "bottom-left" || dockAlias === "inline-header" || dockAlias === "hidden" ? dockAlias : "bottom-right";
+    const validDock = dockAlias === "bottom-right" || dockAlias === "top-right" || dockAlias === "top-center" || dockAlias === "top-left" || dockAlias === "middle-right" || dockAlias === "bottom-left" || dockAlias === "inline-header" || dockAlias === "hidden" ? dockAlias : "inline-header";
     const rawMini = snap.miniFields && typeof snap.miniFields === "object" ? snap.miniFields : {};
     out.push({
       id,
@@ -1704,7 +1841,7 @@ function sanitizeStudioSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const rawDock = src.dockPosition;
   const dockAlias = rawDock === "top" ? "top-right" : rawDock === "middle" ? "middle-right" : rawDock === "bottom" ? "bottom-right" : rawDock;
-  const validDock = dockAlias === "bottom-right" || dockAlias === "top-right" || dockAlias === "top-left" || dockAlias === "middle-right" || dockAlias === "bottom-left" || dockAlias === "inline-header" || dockAlias === "hidden" ? dockAlias : "bottom-right";
+  const validDock = dockAlias === "bottom-right" || dockAlias === "top-right" || dockAlias === "top-center" || dockAlias === "top-left" || dockAlias === "middle-right" || dockAlias === "bottom-left" || dockAlias === "inline-header" || dockAlias === "hidden" ? dockAlias : "inline-header";
   const rawView = src.viewMode === "large" ? "medium" : src.viewMode;
   const viewMode = rawView === "mini" || rawView === "medium" ? rawView : "mini";
   const layoutMode = src.layoutMode === "docked" || src.layoutMode === "floating" ? src.layoutMode : "docked";
@@ -1781,16 +1918,24 @@ function sanitizeStudioSettings(raw) {
 }
 
 function loadStudioSettings() {
-  if (studioSettingsCache) return studioSettingsCache;
   try {
     const p = getStudioSettingsPath();
     if (fs.existsSync(p)) {
+      let mtime = -1;
+      try { mtime = fs.statSync(p).mtimeMs || 0; } catch {}
+      if (studioSettingsCache && mtime >= 0 && mtime === studioSettingsMtimeMs) {
+        return studioSettingsCache;
+      }
       const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
       studioSettingsCache = sanitizeStudioSettings(parsed);
+      studioSettingsMtimeMs = mtime;
       return studioSettingsCache;
     }
-  } catch {}
+  } catch {
+    if (studioSettingsCache) return studioSettingsCache;
+  }
   studioSettingsCache = sanitizeStudioSettings({});
+  studioSettingsMtimeMs = -1;
   return studioSettingsCache;
 }
 
@@ -1855,25 +2000,22 @@ function saveStudioSettings(patch) {
   const next = sanitizeStudioSettings(Object.assign({}, current, pObj));
   studioSettingsCache = next;
   try {
-    writeJsonAtomic(getStudioSettingsPath(), next);
+    const sp = getStudioSettingsPath();
+    writeJsonAtomic(sp, next);
+    try { studioSettingsMtimeMs = fs.statSync(sp).mtimeMs || Date.now(); } catch { studioSettingsMtimeMs = Date.now(); }
   } catch (err) {
     console.warn("[Rudex] Failed to persist studio settings:", err && err.message ? err.message : err);
-  }
-  if (pObj.agentProfileDefault) {
-    syncAgentProfileFlags(next, loadStudioChats());
-  }
-  if (pObj.liveEditInline) {
-    syncAgentProfileFlags(next, loadStudioChats());
   }
   if (Object.prototype.hasOwnProperty.call(pObj, "thinkingTranslatorUrl")) {
     thinkingTranslatorInstance = null;
   }
   if (pObj.optimization) {
     syncPerfAgentFlag(next);
-    syncAgentProfileFlags(next, loadStudioChats());
   }
   if (pObj.pcControl) {
     syncPcControlRuntime(next);
+  }
+  if (pObj.agentProfileDefault || pObj.liveEditInline || pObj.optimization || pObj.pcControl) {
     syncAgentProfileFlags(next, loadStudioChats());
   }
   if (pObj.studioUi && Object.prototype.hasOwnProperty.call(pObj.studioUi, "appScale")) {
@@ -2069,12 +2211,15 @@ function sanitizeChatTelemetry(raw) {
         .map((h) => {
           const avgTps = toNonNegInt(h.avgTps);
           const peakTps = Math.max(avgTps, toNonNegInt(h.peakTps));
+          const durSec = toNonNegFloat(h.durSec);
           return {
             model: typeof h.model === "string" ? h.model.slice(0, 96) : "",
             tokens: toNonNegInt(h.tokens),
             exactOutputTokens: toNonNegInt(h.exactOutputTokens),
+            exactVisibleTokens: toNonNegInt(h.exactVisibleTokens),
             exact: Boolean(h.exact),
-            durSec: toNonNegFloat(h.durSec),
+            durSec,
+            decodeSec: toNonNegFloat(h.decodeSec != null ? h.decodeSec : durSec),
             avgTps,
             peakTps,
             at: typeof h.at === "string" ? h.at.slice(0, 20) : "",
@@ -2100,10 +2245,12 @@ function sanitizeChatTelemetry(raw) {
     lastAvgTps,
     peakTps,
     lastDurSec,
+    lastDecodeSec: toNonNegFloat(src.lastDecodeSec != null ? src.lastDecodeSec : lastDurSec),
     lastThinkingSec: toNonNegFloat(src.lastThinkingSec),
     respTokens,
     chatTokens: toNonNegInt(src.chatTokens),
     exactRespTokens: toNonNegInt(src.exactRespTokens),
+    exactVisibleTokens: toNonNegInt(src.exactVisibleTokens),
     exactContextTokens: toNonNegInt(src.exactContextTokens),
     exactCacheTokens: toNonNegInt(src.exactCacheTokens),
     modelName: typeof src.modelName === "string" ? src.modelName.slice(0, 96) : "",
@@ -2216,6 +2363,9 @@ function loadStudioChatsStore() {
       const activeAgentsMdChatKey = parsed && typeof parsed.activeAgentsMdChatKey === "string"
         ? parsed.activeAgentsMdChatKey.trim()
         : "";
+      const persistedLastActive = parsed && typeof parsed.lastActiveChatKey === "string"
+        ? parsed.lastActiveChatKey.trim()
+        : "";
       studioChatsMtimeMs = st.mtimeMs;
       studioChatsCache = {
         version: 1,
@@ -2223,6 +2373,7 @@ function loadStudioChatsStore() {
         pendingNewChatPersona,
         pendingNewChatAgentProfile,
         activeAgentsMdChatKey,
+        lastActiveChatKey: persistedLastActive,
       };
       return studioChatsCache;
     }
@@ -2233,6 +2384,7 @@ function loadStudioChatsStore() {
     pendingNewChatPersona: null,
     pendingNewChatAgentProfile: null,
     activeAgentsMdChatKey: "",
+    lastActiveChatKey: "",
   };
   studioChatsMtimeMs = -1;
   return studioChatsCache;
@@ -2250,12 +2402,16 @@ function saveStudioChatsStore(storeObj) {
   for (const pair of entries) {
     pruned[pair[0]] = pair[1];
   }
+  const effLastActive = typeof s.lastActiveChatKey === "string" && s.lastActiveChatKey
+    ? s.lastActiveChatKey
+    : (typeof lastActiveChatKey === "string" && lastActiveChatKey ? lastActiveChatKey : "");
   const payload = {
     version: 1,
     chats: pruned,
     pendingNewChatPersona: s.pendingNewChatPersona || null,
     pendingNewChatAgentProfile: s.pendingNewChatAgentProfile || null,
     activeAgentsMdChatKey: typeof s.activeAgentsMdChatKey === "string" ? s.activeAgentsMdChatKey : "",
+    lastActiveChatKey: effLastActive,
   };
   studioChatsCache = payload;
   try {
@@ -2305,45 +2461,35 @@ function formatPersonaRuleContent(trimmed, usePlugin, strictMode) {
   return header + sections.join("\n\n") + "\n";
 }
 
-function syncPersonaRuleFile(enabled, text, strictMode) {
-  const usePlugin = isRudexPluginInstalled() || isLegacyPluginInstalled();
-  const rulePath = getPersonaRulePath();
-  const stalePaths = [getPluginPersonaRulePath(), getLegacyPluginPersonaRulePath(), getLegacyGlobalPersonaRulePath()]
-    .filter((p) => path.resolve(p).toLowerCase() !== path.resolve(rulePath).toLowerCase());
-  for (const sp of stalePaths) {
+function syncPersonaRuleFile(enabled, text, _strictMode) {
+  // ZERO QUOTA WASTE & PROMPT-CACHE PROTECTION:
+  // Per-chat personas are injected ONCE per conversation via rudex-hook.js (SessionStart / hash-deduped PreInvocation).
+  // NEVER write chat-specific <user_persona> into global rules/AGENTS.md — doing so sent the persona TWICE (~2x token cost),
+  // leaked it into unrelated chats & subagents, and invalidated the global KV Prompt Cache prefix on every sidebar chat switch!
+  const cleanupPaths = [getPluginPersonaRulePath(), getLegacyPluginPersonaRulePath(), getLegacyGlobalPersonaRulePath()];
+  for (const rp of cleanupPaths) {
     try {
-      if (fs.existsSync(sp)) fs.unlinkSync(sp);
+      if (!fs.existsSync(rp)) continue;
+      const existing = fs.readFileSync(rp, "utf8");
+      const stripped = mergeAgentsRuleSection(existing, RUDEX_PERSONA_RULE_START, RUDEX_PERSONA_RULE_END, "");
+      if (stripped && !stripped.includes("<user_persona>")) {
+        writeFileAtomic(rp, stripped);
+      } else {
+        fs.unlinkSync(rp);
+      }
     } catch {}
   }
 
+  const chatsStorePath = getStudioChatsPath();
   const trimmed = enabled ? String(text || "").trim() : "";
-  const existing = fs.existsSync(rulePath) ? fs.readFileSync(rulePath, "utf8") : "";
   if (!trimmed) {
-    try {
-      const mergedWithoutPersona = mergeAgentsRuleSection(existing, RUDEX_PERSONA_RULE_START, RUDEX_PERSONA_RULE_END, "");
-      if (mergedWithoutPersona) {
-        writeFileAtomic(rulePath, mergedWithoutPersona);
-      } else if (fs.existsSync(rulePath)) {
-        fs.unlinkSync(rulePath);
-      }
-    } catch (err) {
-      return { ok: false, exists: false, byteLength: 0, error: err && err.message ? err.message : String(err), rulePath };
-    }
-    return { ok: true, exists: false, byteLength: 0, rulePath };
+    return { ok: true, exists: false, byteLength: 0, rulePath: chatsStorePath };
   }
   const bodyBytes = Buffer.byteLength(trimmed, "utf8");
-  if (trimmed && bodyBytes > MAX_PERSONA_BODY_BYTES) {
-    return { ok: false, exists: existing.includes("<user_persona>"), byteLength: bodyBytes, error: "EXCEEDS_BYTE_LIMIT", rulePath };
+  if (bodyBytes > MAX_PERSONA_BODY_BYTES) {
+    return { ok: false, exists: false, byteLength: bodyBytes, error: "EXCEEDS_BYTE_LIMIT", rulePath: chatsStorePath };
   }
-  const content = formatPersonaRuleContent(trimmed, usePlugin, strictMode !== false);
-  const merged = mergeAgentsRuleSection(existing, RUDEX_PERSONA_RULE_START, RUDEX_PERSONA_RULE_END, content);
-  try {
-    writeFileAtomic(rulePath, merged);
-    const verified = fs.existsSync(rulePath);
-    return { ok: verified, exists: verified, byteLength: Buffer.byteLength(content, "utf8"), rulePath };
-  } catch (err) {
-    return { ok: false, exists: existing.includes("<user_persona>"), byteLength: bodyBytes, error: err && err.message ? err.message : String(err), rulePath };
-  }
+  return { ok: true, exists: true, byteLength: bodyBytes, rulePath: chatsStorePath };
 }
 
 function resyncActiveChatRuleFile() {
@@ -2518,7 +2664,7 @@ function parseResetDurationMs(rawStr) {
   const s = String(rawStr || "").trim().toLowerCase();
   if (!s) return 0;
   let totalMs = 0;
-  const re = /(\d+(?:[.,]\d+)?)\s*(?:(?:дн|ден)[а-яё]*|д\.?|days?|d\b|час[а-яё]*|ч\.?|hours?|hrs?|h\b|мин[а-яё]*|м\.?|minutes?|mins?|m\b|сек[а-яё]*|с\.?|seconds?|secs?|s\b)/gi;
+  const re = /(\d+(?:[.,]\d+)?)\s*(?:(?:дн|ден|день)[а-яё]*|д\.?(?![a-zа-яё])|days?|d(?![a-zа-яё])|час[а-яё]*|ч\.?(?![a-zа-яё])|hours?|hrs?|h(?![a-zа-яё])|мин[а-яё]*|м\.?(?![a-zа-яё])|minutes?|mins?|m(?![a-zа-яё])|сек[а-яё]*|с\.?(?![a-zа-яё])|seconds?|secs?|s(?![a-zа-яё]))/gi;
   let m;
   while ((m = re.exec(s)) !== null) {
     const val = parseFloat(m[1].replace(",", "."));
@@ -2532,28 +2678,47 @@ function parseResetDurationMs(rawStr) {
   return Math.round(totalMs);
 }
 
-function readTranscriptHeadAndTail(lp, size) {
-  const HEAD_CAP = 64 * 1024;
-  const TAIL_CAP = 256 * 1024;
-  if (size <= HEAD_CAP + TAIL_CAP) {
-    return { head: fs.readFileSync(lp, "utf8"), tail: "" };
+function estimateTranscriptBpeWeight(text) {
+  if (!text || typeof text !== "string") return 0;
+  let cjk = 0;
+  let cyr = 0;
+  let nonAscii = 0;
+  let punct = 0;
+  let digits = 0;
+  let ascii = 0;
+  let spaceRun = 0;
+  let spaceTok = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || c === 9) {
+      spaceRun += 1;
+      continue;
+    }
+    if (spaceRun > 0) {
+      spaceTok += spaceRun === 1 ? 0.14 : (0.5 + (spaceRun - 2) / 8);
+      spaceRun = 0;
+    }
+    if (c > 127) {
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+        i += 1;
+        nonAscii += 1;
+      } else if ((c >= 0x3000 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xf900 && c <= 0xfaff)) {
+        cjk += 1;
+      } else if (c >= 0x0400 && c <= 0x04ff) {
+        cyr += 1;
+      } else {
+        nonAscii += 1;
+      }
+    } else if (c >= 48 && c <= 57) {
+      digits += 1;
+    } else if ((c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)) {
+      punct += 1;
+    } else {
+      ascii += 1;
+    }
   }
-  const fd = fs.openSync(lp, "r");
-  try {
-    const headBuf = Buffer.alloc(HEAD_CAP);
-    const tailBuf = Buffer.alloc(TAIL_CAP);
-    const hRead = fs.readSync(fd, headBuf, 0, HEAD_CAP, 0);
-    const tRead = fs.readSync(fd, tailBuf, 0, TAIL_CAP, Math.max(0, size - TAIL_CAP));
-    let tailStr = tailBuf.slice(0, tRead).toString("utf8");
-    const nl = tailStr.indexOf("\n");
-    if (nl !== -1) tailStr = tailStr.slice(nl + 1);
-    return {
-      head: headBuf.slice(0, hRead).toString("utf8"),
-      tail: tailStr,
-    };
-  } finally {
-    fs.closeSync(fd);
-  }
+  if (spaceRun > 0) spaceTok += spaceRun === 1 ? 0.14 : (0.5 + (spaceRun - 2) / 8);
+  return cjk / 1.5 + cyr / 2.65 + nonAscii / 2.2 + punct / 2.3 + digits / 2.6 + ascii / 4.1 + spaceTok;
 }
 
 function readLatestTurnMetrics(chatKey) {
@@ -2584,6 +2749,9 @@ function readLatestTurnMetrics(chatKey) {
       }
       const lines = rawTail.split(/\r?\n/);
       let outputTokens = 0;
+      let visibleOutputTokens = 0;
+      let thinkingOutputTokens = 0;
+      let toolCallOutputTokens = 0;
       let inputTokens = 0;
       let cacheReadTokens = 0;
       let model = "";
@@ -2601,8 +2769,24 @@ function readLatestTurnMetrics(chatKey) {
         }
         if (o.type === "PLANNER_RESPONSE") {
           foundPlanner = true;
-          if (typeof o.output_tokens === "number" && Number.isFinite(o.output_tokens)) {
-            outputTokens += Math.max(0, Math.round(o.output_tokens));
+          const stepOut = typeof o.output_tokens === "number" && Number.isFinite(o.output_tokens)
+            ? Math.max(0, Math.round(o.output_tokens))
+            : 0;
+          outputTokens += stepOut;
+          if (stepOut > 0) {
+            const visW = estimateTranscriptBpeWeight(typeof o.content === "string" ? o.content : "");
+            const thkW = estimateTranscriptBpeWeight(typeof o.thinking === "string" ? o.thinking : "");
+            const tcW = Array.isArray(o.tool_calls) && o.tool_calls.length > 0
+              ? estimateTranscriptBpeWeight(JSON.stringify(o.tool_calls))
+              : 0;
+            const sumW = visW + thkW + tcW;
+            if (sumW > 0) {
+              visibleOutputTokens += stepOut * (visW / sumW);
+              thinkingOutputTokens += stepOut * (thkW / sumW);
+              toolCallOutputTokens += stepOut * (tcW / sumW);
+            } else {
+              visibleOutputTokens += stepOut;
+            }
           }
           if (stepIndex === -1) {
             stepIndex = typeof o.step_index === "number" ? o.step_index : 0;
@@ -2612,7 +2796,17 @@ function readLatestTurnMetrics(chatKey) {
           }
         }
       }
-      return { foundPlanner, outputTokens, inputTokens, cacheReadTokens, model, stepIndex };
+      return {
+        foundPlanner,
+        outputTokens,
+        visibleOutputTokens: Math.max(0, Math.round(visibleOutputTokens)),
+        thinkingOutputTokens: Math.max(0, Math.round(thinkingOutputTokens)),
+        toolCallOutputTokens: Math.max(0, Math.round(toolCallOutputTokens)),
+        inputTokens,
+        cacheReadTokens,
+        model,
+        stepIndex,
+      };
     };
     let parsed = readWindow(65536);
     if (!parsed.foundPlanner && st.size > 65536) {
@@ -2622,6 +2816,9 @@ function readLatestTurnMetrics(chatKey) {
     return {
       ok: true,
       outputTokens: parsed.outputTokens,
+      visibleOutputTokens: parsed.visibleOutputTokens,
+      thinkingOutputTokens: parsed.thinkingOutputTokens,
+      toolCallOutputTokens: parsed.toolCallOutputTokens,
       inputTokens: parsed.inputTokens,
       cacheReadTokens: parsed.cacheReadTokens,
       contextTokens: parsed.inputTokens + parsed.cacheReadTokens + parsed.outputTokens,
@@ -2735,9 +2932,17 @@ function readTranscriptStepsCached(lp, mtimeMs, size) {
   return entry;
 }
 
+let recentBrainScanCache = { key: "", at: 0, map: null };
+
 function scanBrainTranscriptsQuota(minCutoffMs, resetWatermarkMs) {
-  const out = new Map();
+  const minCutoff = Math.max(resetWatermarkMs || 0, minCutoffMs || 0);
   const brainDir = path.join(os.homedir(), ".gemini", "antigravity", "brain");
+  const cacheKey = `${brainDir}:${Math.floor(minCutoff / 1000)}`;
+  const nowScanMs = Date.now();
+  if (recentBrainScanCache.map && recentBrainScanCache.key === cacheKey && nowScanMs - recentBrainScanCache.at < 1500) {
+    return recentBrainScanCache.map;
+  }
+  const out = new Map();
   let entries;
   try {
     if (!fs.existsSync(brainDir)) return out;
@@ -2745,7 +2950,6 @@ function scanBrainTranscriptsQuota(minCutoffMs, resetWatermarkMs) {
   } catch {
     return out;
   }
-  const minCutoff = Math.max(resetWatermarkMs || 0, minCutoffMs || 0);
   for (let i = 0; i < entries.length; i += 1) {
     const ent = entries[i];
     if (!ent || !ent.isDirectory()) continue;
@@ -2771,6 +2975,7 @@ function scanBrainTranscriptsQuota(minCutoffMs, resetWatermarkMs) {
       });
     }
   }
+  recentBrainScanCache = { key: cacheKey, at: nowScanMs, map: out };
   return out;
 }
 
@@ -3143,12 +3348,6 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
     return (b.updatedAt || 0) - (a.updatedAt || 0);
   });
 
-  const sumPending = (mapObj) => {
-    if (!mapObj || typeof mapObj !== "object") return 0;
-    let total = 0;
-    for (const k of Object.keys(mapObj)) total += Math.max(0, Number(mapObj[k]) || 0);
-    return total;
-  };
   const buildFamilyDisplay = (famId) => {
     const fam = store.families[famId];
     const r = rates[famId];
@@ -3238,20 +3437,22 @@ function getPatchMeta() {
 
 function getStudioState(activeChatKey) {
   const settings = loadStudioSettings();
-  const rulePath = getPersonaRulePath();
+  const store = loadStudioChatsStore();
+  const normKey = normalizeChatKey(activeChatKey || lastActiveChatKey);
   let personaFileExists = false;
-  try {
-    if (fs.existsSync(rulePath)) {
-      const rawRule = fs.readFileSync(rulePath, "utf8");
-      personaFileExists = rawRule.includes(RUDEX_PERSONA_RULE_START) || rawRule.includes("<user_persona>");
-    }
-  } catch {}
+  if (normKey === "__new__") {
+    const p = store.pendingNewChatPersona;
+    personaFileExists = Boolean(p && p.enabled && typeof p.text === "string" && p.text.trim());
+  } else if (store.chats && store.chats[normKey]) {
+    const rec = store.chats[normKey];
+    personaFileExists = Boolean(rec && rec.personaEnabled && typeof rec.personaText === "string" && rec.personaText.trim());
+  }
   const result = {
     locale: getLocale(),
     settings,
     appZoomSupported: true,
     personaFileExists,
-    personaFilePath: rulePath,
+    personaFilePath: getStudioChatsPath(),
     patchMeta: getPatchMeta(),
     quotaSummary: buildQuotaSummary(activeChatKey || lastActiveChatKey),
     quotaAlerts: getPublicQuotaAlerts(),
@@ -4371,9 +4572,15 @@ function buildOfflineQuotaNotifierPosix(opts = {}) {
   ];
   if (platform === "darwin") {
     const soundPart = silent ? "" : ' sound name "Glass"';
+    const plistPath = String(o.plistPath || "");
     lines.push(
       'osascript -e "on run argv" -e \'display notification (item 1 of argv) with title (item 2 of argv)' + soundPart + '\' -e "end run" "$BODY" "$TITLE" >/dev/null 2>&1 || true'
     );
+    if (plistPath) {
+      lines.push(`PLIST_PATH=${q(plistPath)}`);
+      lines.push('rm -f "$PLIST_PATH" >/dev/null 2>&1 || true');
+      lines.push('launchctl remove com.rudex.quota-notify >/dev/null 2>&1 || true');
+    }
   } else {
     lines.push(
       'if command -v notify-send >/dev/null 2>&1; then notify-send -a "Antigravity" "$TITLE" "$BODY" >/dev/null 2>&1 || true; fi'
@@ -4427,6 +4634,7 @@ function syncWindowsOfflineQuotaTask(forceRemove = false) {
           cycleKey: nextReset.cycleKey,
           silent: !qa.notifySound,
           platform: "darwin",
+          plistPath,
         }), "utf8");
         try { fs.chmodSync(notifyShPath, 0o755); } catch {}
         const dt = new Date(nextReset.resetAtMs + 5000);
@@ -4814,7 +5022,7 @@ function syncLiveEditsPendingFlag(hasPending) {
     } else if (fs.existsSync(flagPath)) {
       fs.unlinkSync(flagPath);
     }
-    syncDynamicPreToolUseHook(shouldEnablePreToolUseHook());
+    syncAgentProfileFlags();
   } catch {}
 }
 
@@ -4866,7 +5074,13 @@ function pruneUnreferencedLiveEditMedia(items) {
   for (const it of items) {
     const imgs = it && Array.isArray(it.images) ? it.images : [];
     for (const im of imgs) {
-      if (im && typeof im.path === "string" && im.path) used.add(path.resolve(im.path).toLowerCase());
+      if (typeof im === "string" && im) used.add(path.resolve(im).toLowerCase());
+      else if (im && typeof im.path === "string" && im.path) used.add(path.resolve(im.path).toLowerCase());
+    }
+    const fls = it && Array.isArray(it.files) ? it.files : [];
+    for (const fl of fls) {
+      if (typeof fl === "string" && fl) used.add(path.resolve(fl).toLowerCase());
+      else if (fl && typeof fl.path === "string" && fl.path) used.add(path.resolve(fl.path).toLowerCase());
     }
   }
   try {
@@ -4878,6 +5092,31 @@ function pruneUnreferencedLiveEditMedia(items) {
       }
     }
   } catch {}
+}
+
+function hydrateLiveEditAudioPreviews(items) {
+  const MAX_AUDIO_PREVIEW_BYTES = 2 * 1024 * 1024;
+  return (Array.isArray(items) ? items : []).map((it) => {
+    if (!it || !Array.isArray(it.files) || it.files.length === 0) return it;
+    let changed = false;
+    const nextFiles = it.files.map((fl) => {
+      if (!fl || typeof fl !== "object" || fl.previewDataUrl) return fl;
+      const mime = String(fl.mime || "").toLowerCase();
+      const isAudio = mime.startsWith("audio/") || /\.(?:webm|ogg|opus|wav|mp3|m4a|flac)$/i.test(String(fl.name || ""));
+      if (!isAudio || !fl.path || typeof fl.path !== "string") return fl;
+      try {
+        if (!fs.existsSync(fl.path)) return fl;
+        const st = fs.statSync(fl.path);
+        if (!st.isFile() || st.size <= 0 || st.size > MAX_AUDIO_PREVIEW_BYTES) return fl;
+        const effMime = mime.startsWith("audio/") ? mime : "audio/webm";
+        const b64 = fs.readFileSync(fl.path).toString("base64");
+        changed = true;
+        return Object.assign({}, fl, { previewDataUrl: `data:${effMime};base64,${b64}` });
+      } catch {}
+      return fl;
+    });
+    return changed ? Object.assign({}, it, { files: nextFiles }) : it;
+  });
 }
 
 function loadAllLiveEdits() {
@@ -4911,21 +5150,29 @@ function loadAllLiveEdits() {
   const expiredEntries = readLiveEditDir(expiredDir);
   const archive = deliveredEntries.concat(expiredEntries);
   archive.sort((a, b) => (a.item.createdAt || 0) - (b.item.createdAt || 0));
+  let prunedArchive = false;
   if (archive.length > 40) {
     const toRemove = archive.slice(0, archive.length - 40);
     for (const rem of toRemove) {
-      try { fs.unlinkSync(rem.fullPath); } catch {}
+      try { fs.unlinkSync(rem.fullPath); prunedArchive = true; } catch {}
     }
   }
   const keptArchive = archive.slice(-40).map((e) => e.item);
-  const all = pendingItems.concat(keptArchive, expiredMoved.filter((x) => !keptArchive.some((k) => k.id === x.id)));
+  const removedIds = new Set(archive.length > 40 ? archive.slice(0, archive.length - 40).map((e) => e.item && e.item.id).filter(Boolean) : []);
+  const all = pendingItems.concat(
+    keptArchive,
+    expiredMoved.filter((x) => x && !removedIds.has(x.id) && !keptArchive.some((k) => k.id === x.id))
+  );
   all.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  if (prunedArchive) {
+    pruneUnreferencedLiveEditMedia(all);
+  }
 
   syncLiveEditsPendingFlag(pendingItems.length > 0);
   if (pendingItems.length === 0) {
     stopLiveEditWatchers();
   }
-  return { items: all.slice(-40), hasPending: pendingItems.length > 0 };
+  return { items: hydrateLiveEditAudioPreviews(all.slice(-40)), hasPending: pendingItems.length > 0 };
 }
 
 function filterLiveEditsForChat(items, chatKey) {
@@ -4944,7 +5191,7 @@ function filterLiveEditsForChat(items, chatKey) {
 
 function broadcastLiveEditsChanged(items) {
   const list = Array.isArray(items) ? items.slice(-30) : [];
-  const sig = list.map((x) => `${x.id}:${x.status}:${x.deliveredAt || 0}`).join("|");
+  const sig = list.map((x) => `${x.id}:${x.chatKey || ""}:${x.status}:${x.urgent ? 1 : 0}:${x.superseded ? 1 : 0}:${(x.text || "").length}:${x.deliveredAt || 0}:${x.updatedAt || 0}`).join("|");
   if (sig === liveEditLastBroadcastSig) return;
   liveEditLastBroadcastSig = sig;
   const payload = { items: list };
@@ -5011,12 +5258,23 @@ function promotePendingLiveEditsChatKey(oldKeys, newUuid) {
     const it = ent.item;
     if (it.status !== "pending") continue;
     const xk = normalizeChatKey(it.chatKey);
-    if (oldSet.has(xk) || it.fallbackAny === true) {
+    const isUnpromoted = !xk || xk === "__new__" || xk.startsWith("chat-");
+    if (oldSet.has(xk) || (it.fallbackAny === true && isUnpromoted)) {
+      const claimPath = `${ent.fullPath}.promote-${process.pid}-${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        // Atomically claim before rewriting so we never resurrect an item already claimed by rudex-hook.js
+        fs.renameSync(ent.fullPath, claimPath);
+      } catch {
+        continue;
+      }
       const nextIt = Object.assign({}, it, { chatKey: newUuid, fallbackAny: false });
       try {
         writeJsonAtomic(ent.fullPath, nextIt);
+        try { fs.unlinkSync(claimPath); } catch {}
         updated = true;
-      } catch {}
+      } catch {
+        try { fs.renameSync(claimPath, ent.fullPath); } catch {}
+      }
     }
   }
   if (updated) {
@@ -5046,7 +5304,7 @@ function saveLiveEditImagePayload(imgObj, idx) {
     if (![".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext)) return null;
     const st = fs.statSync(src);
     if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return null;
-    const destName = "le-" + Date.now() + "-" + idx + ext;
+    const destName = `le-${Date.now()}-${++liveEditMediaSeqCounter}-${idx}${ext}`;
     const destPath = path.join(mediaDir, destName);
     fs.copyFileSync(src, destPath);
     return {
@@ -5068,7 +5326,7 @@ function saveLiveEditImagePayload(imgObj, idx) {
     if (!buf || buf.length === 0 || buf.length > maxBytes) return null;
     const mime = mimeMatch[1].toLowerCase();
     const ext = extFromMime(mime);
-    const destName = "le-" + Date.now() + "-" + idx + ext;
+    const destName = `le-${Date.now()}-${++liveEditMediaSeqCounter}-${idx}${ext}`;
     const destPath = path.join(mediaDir, destName);
     fs.writeFileSync(destPath, buf);
     return {
@@ -5099,7 +5357,7 @@ function saveLiveEditFilePayload(fileObj, idx) {
     if (!buf || buf.length === 0 || buf.length > maxBytes) return null;
     const mimeMatch = /^data:([^;,]+)/i.exec(header);
     const mime = mimeMatch ? mimeMatch[1].toLowerCase() : (typeof fileObj.mime === "string" ? fileObj.mime : "application/octet-stream");
-    const destName = `le-file-${Date.now()}-${idx}-${cleanName}`;
+    const destName = `le-file-${Date.now()}-${++liveEditMediaSeqCounter}-${idx}-${cleanName}`;
     const destPath = path.join(mediaDir, destName);
     fs.writeFileSync(destPath, buf);
     return {
@@ -5224,29 +5482,53 @@ function saveAttachmentPayloadToDir(attObj, dirPath, prefix, idx, reuseDirs) {
   return null;
 }
 
-function pruneOrphanedFilesInDir(dirPath, keepSet) {
+let lastGoodComposerDraftsPath = "";
+let lastGoodComposerDraftsMap = null;
+
+function pruneOrphanedFilesInDir(dirPath, keepSet, opts) {
   try {
     if (!fs.existsSync(dirPath)) return;
+    const minAgeMs = opts && typeof opts.minAgeMs === "number" ? opts.minAgeMs : 0;
+    const now = Date.now();
     const files = fs.readdirSync(dirPath);
     for (let i = 0; i < files.length; i += 1) {
       const f = files[i];
+      if (!f || f.includes(".tmp-")) continue;
       if (!keepSet.has(f)) {
-        try { fs.unlinkSync(path.join(dirPath, f)); } catch {}
+        const full = path.join(dirPath, f);
+        if (minAgeMs > 0) {
+          try {
+            const st = fs.statSync(full);
+            if (st && now - st.mtimeMs < minAgeMs) continue;
+          } catch {}
+        }
+        try { fs.unlinkSync(full); } catch {}
       }
     }
   } catch {}
 }
 
 function loadComposerDraftsStore() {
+  const p = getComposerDraftsPath();
+  let exists = false;
   try {
-    const p = getComposerDraftsPath();
-    if (fs.existsSync(p)) {
+    exists = fs.existsSync(p);
+    if (exists) {
       const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
       if (parsed && typeof parsed === "object" && parsed.drafts && typeof parsed.drafts === "object") {
+        lastGoodComposerDraftsPath = p;
+        lastGoodComposerDraftsMap = Object.assign({}, parsed.drafts);
         return { version: 1, drafts: parsed.drafts };
       }
     }
-  } catch {}
+  } catch {
+    if (exists && lastGoodComposerDraftsPath === p && lastGoodComposerDraftsMap) {
+      return { version: 1, drafts: Object.assign({}, lastGoodComposerDraftsMap), _fromFallback: true };
+    }
+    if (exists) {
+      return { version: 1, drafts: {}, _readFailed: true };
+    }
+  }
   return { version: 1, drafts: {} };
 }
 
@@ -5273,10 +5555,15 @@ function persistComposerDraftsStore(store) {
     }
   }
   const out = { version: 1, drafts: nextDrafts };
+  const p = getComposerDraftsPath();
   try {
-    writeJsonAtomic(getComposerDraftsPath(), out);
+    writeJsonAtomic(p, out);
+    lastGoodComposerDraftsPath = p;
+    lastGoodComposerDraftsMap = Object.assign({}, nextDrafts);
   } catch {}
-  pruneOrphanedFilesInDir(getComposerDraftsMediaDir(), keepFiles);
+  if (!store._readFailed) {
+    pruneOrphanedFilesInDir(getComposerDraftsMediaDir(), keepFiles);
+  }
   return out;
 }
 
@@ -5292,8 +5579,16 @@ function saveComposerDraft(payload) {
   const mediaDir = getComposerDraftsMediaDir();
   const savedAtts = [];
   const seenSavedFileNames = new Set();
+  const seenDataUrlSigs = new Set();
   for (let i = 0; i < rawAtts.length; i += 1) {
-    const saved = saveAttachmentPayloadToDir(rawAtts[i], mediaDir, "dr", i, []);
+    const att = rawAtts[i];
+    const du = att && typeof att.dataUrl === "string" ? att.dataUrl : "";
+    const duSig = du.length > 0 ? `${du.length}:${du.slice(0, 64)}:${du.slice(-48)}` : "";
+    if (duSig) {
+      if (seenDataUrlSigs.has(duSig)) continue;
+      seenDataUrlSigs.add(duSig);
+    }
+    const saved = saveAttachmentPayloadToDir(att, mediaDir, "dr", i, []);
     if (saved && saved.fileName && !seenSavedFileNames.has(saved.fileName)) {
       seenSavedFileNames.add(saved.fileName);
       savedAtts.push(saved);
@@ -5924,7 +6219,10 @@ function handlePluginRemovedLive(opts = {}) {
   deliveredWatcher = null;
   stopOsSummonWatcher();
 
-  // 2. Remove stale Rudex runtime flags & legacy persona rule file
+  // 2. Remove stale Rudex runtime flags, OS scheduled quota tasks & legacy persona rule file
+  try {
+    syncWindowsOfflineQuotaTask(true);
+  } catch {}
   try {
     const userDataDir = opts.userDataDir || (() => { try { return app.getPath("userData"); } catch { return ""; } })();
     const homeDir = opts.homeDir || os.homedir();
@@ -6054,15 +6352,6 @@ function consumePendingOsSummonFile() {
   }
 }
 
-function startOsSummonWatcher() {
-  if (process.platform !== "win32" || osSummonPollTimer) return;
-  osSummonPollTimer = setInterval(() => {
-    if (globalThis.__RUDEX_DISABLED__) return;
-    consumePendingOsSummonFile();
-  }, 220);
-  if (typeof osSummonPollTimer.unref === "function") osSummonPollTimer.unref();
-}
-
 function stopOsSummonWatcher() {
   if (osSummonPollTimer) {
     clearInterval(osSummonPollTimer);
@@ -6141,13 +6430,7 @@ function registerI18nIpc() {
   syncPersonaActiveFlag(loadStudioChatsStore());
   syncThinkingRuFlag(false, { boot: true });
   try {
-    const rp = getPersonaRulePath();
-    if (fs.existsSync(rp)) {
-      const existingRule = fs.readFileSync(rp, "utf8");
-      if (existingRule.includes("Язык внутренних размышлений агента")) {
-        resyncActiveChatRuleFile();
-      }
-    }
+    resyncActiveChatRuleFile();
   } catch {}
   const bootSettings = loadStudioSettings();
   syncPcControlRuntime(bootSettings);
@@ -6283,16 +6566,37 @@ function registerI18nIpc() {
     const store = loadStudioChatsStore();
     if (key === "__new__") {
       const dp = p.draftPersona && typeof p.draftPersona === "object" ? p.draftPersona : null;
+      const existingPendingPersona =
+        p.clearDraftPersona !== true &&
+        store.pendingNewChatPersona &&
+        !store.pendingNewChatPersona.claimedBy &&
+        store.pendingNewChatPersona.enabled &&
+        typeof store.pendingNewChatPersona.text === "string" &&
+        store.pendingNewChatPersona.text.trim()
+          ? store.pendingNewChatPersona
+          : null;
+      const effPersonaEnabled = dp
+        ? Boolean(dp.personaEnabled && typeof dp.personaText === "string" && dp.personaText.trim())
+        : Boolean(existingPendingPersona);
+      const effPersonaText = dp
+        ? (typeof dp.personaText === "string" ? dp.personaText : "")
+        : (existingPendingPersona ? existingPendingPersona.text : "");
+      const effPersonaPreset = dp && typeof dp.personaActivePreset === "string"
+        ? dp.personaActivePreset
+        : (existingPendingPersona && existingPendingPersona.activePreset ? existingPendingPersona.activePreset : "custom");
+      const effPersonaStrict = dp
+        ? dp.personaStrict !== false
+        : (existingPendingPersona ? existingPendingPersona.strict !== false : true);
       const dap = p.draftAgentProfile && typeof p.draftAgentProfile === "object" ? sanitizeAgentProfile(p.draftAgentProfile) : null;
       const existingPendingAp = store.pendingNewChatAgentProfile && !store.pendingNewChatAgentProfile.claimedBy && store.pendingNewChatAgentProfile.profile
         ? sanitizeAgentProfile(store.pendingNewChatAgentProfile.profile)
         : null;
       const effNewAp = dap && dap.enabled ? dap : (p.draftAgentProfile === null ? null : existingPendingAp);
       const rec = sanitizeChatRecord({
-        personaEnabled: Boolean(dp && dp.personaEnabled && typeof dp.personaText === "string" && dp.personaText.trim()),
-        personaActivePreset: dp && typeof dp.personaActivePreset === "string" ? dp.personaActivePreset : "custom",
-        personaText: dp && typeof dp.personaText === "string" ? dp.personaText : "",
-        personaStrict: dp ? dp.personaStrict !== false : true,
+        personaEnabled: effPersonaEnabled,
+        personaActivePreset: effPersonaPreset,
+        personaText: effPersonaText,
+        personaStrict: effPersonaStrict,
         agentProfile: effNewAp,
       });
       store.pendingNewChatPersona = rec.personaEnabled && rec.personaText.trim()
@@ -6313,6 +6617,7 @@ function registerI18nIpc() {
           }
         : null;
       store.activeAgentsMdChatKey = rec.personaEnabled && rec.personaText.trim() ? "__new__" : "";
+      store.lastActiveChatKey = "__new__";
       saveStudioChatsStore(store);
       syncAgentProfileFlags(loadStudioSettings(), store.chats, store);
       const syncRes = syncPersonaRuleFile(Boolean(rec.personaEnabled), rec.personaText || "", rec.personaStrict !== false);
@@ -6331,6 +6636,9 @@ function registerI18nIpc() {
         updatedAt: Date.now(),
       }));
       delete chats[migrateKey];
+      if (store.pendingNewChatPersona && (!store.pendingNewChatPersona.claimedBy || store.pendingNewChatPersona.claimedBy === migrateKey)) {
+        store.pendingNewChatPersona = Object.assign({}, store.pendingNewChatPersona, { claimedBy: key });
+      }
       changed = true;
     } else if (!chats[key] && p.promoteFromNew && typeof p.promoteFromNew === "object") {
       const promo = p.promoteFromNew;
@@ -6342,6 +6650,13 @@ function registerI18nIpc() {
         agentProfile: promo.agentProfile || pendingAp || null,
         updatedAt: Date.now(),
       }));
+      if (store.pendingNewChatPersona && promo.personaEnabled && typeof promo.personaText === "string" && promo.personaText.trim()) {
+        // Keep pendingNewChatPersona claimable by real UUID if key is still a temporary "chat-*" UI key
+        store.pendingNewChatPersona = Object.assign({}, store.pendingNewChatPersona, {
+          claimedBy: key,
+          updatedAt: Date.now(),
+        });
+      }
       if (store.pendingNewChatAgentProfile) {
         store.pendingNewChatAgentProfile = Object.assign({}, store.pendingNewChatAgentProfile, { claimedBy: key });
       }
@@ -6385,8 +6700,14 @@ function registerI18nIpc() {
       store.activeAgentsMdChatKey = nextOwner;
       changed = true;
     }
+    if (store.lastActiveChatKey !== key) {
+      store.lastActiveChatKey = key;
+      changed = true;
+    }
     if (changed) {
       saveStudioChatsStore(store);
+    }
+    if (changed || (rec && rec.agentProfile && rec.agentProfile.enabled)) {
       syncAgentProfileFlags(loadStudioSettings(), store.chats, store);
     }
     const syncRes = syncPersonaRuleFile(Boolean(rec.personaEnabled), rec.personaText || "", rec.personaStrict !== false);
@@ -6662,7 +6983,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "5.9.0",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.0.0",
         outPath,
       });
       return res;
@@ -6816,9 +7137,10 @@ function registerI18nIpc() {
       gemini: { in5h: 0, sincePrev5h: 0, inWk: 0, sincePrevWk: 0 },
       claudeGpt: { in5h: 0, sincePrev5h: 0, inWk: 0, sincePrevWk: 0 },
     };
+    let scannedDiskByChat = null;
     if (needDiskScan) {
-      const diskByChat = scanBrainTranscriptsQuota(minCutoffMs, resetWm);
-      for (const disk of diskByChat.values()) {
+      scannedDiskByChat = scanBrainTranscriptsQuota(minCutoffMs, resetWm);
+      for (const disk of scannedDiskByChat.values()) {
         const chatFallbackW = Math.max(0.4, getModelQuotaWeight(disk.lastModel || ""));
         for (let i = 0; i < disk.steps.length; i += 1) {
           const stp = disk.steps[i];
@@ -6952,7 +7274,7 @@ function registerI18nIpc() {
     if (chatsDirty) saveStudioChats(chats);
     saveQuotaStore(store);
     try { syncWindowsOfflineQuotaTask(false); } catch {}
-    const nextSummary = buildQuotaSummary(activeKey, true);
+    const nextSummary = buildQuotaSummary(activeKey, true, scannedDiskByChat ? { diskByChat: scannedDiskByChat } : undefined);
     broadcastQuotaSummary(nextSummary);
     return { ok: true, summary: nextSummary };
   });
@@ -7103,27 +7425,47 @@ function registerI18nIpc() {
   ipcMain.handle("agy-studio:send-live-edit", (_event, payload) => {
     try {
       const p = payload && typeof payload === "object" ? payload : {};
-      const key = normalizeChatKey(p.chatKey);
+      const rawKey = normalizeChatKey(p.chatKey);
+      const isUnpromotedRaw = !p.chatKey || rawKey === "__new__" || rawKey.startsWith("chat-");
+      const key = isUnpromotedRaw && UUID_EXACT_RE.test(lastActiveChatKey)
+        ? normalizeChatKey(lastActiveChatKey)
+        : normalizeChatKey(p.chatKey || lastActiveChatKey);
       const text = typeof p.text === "string" ? p.text.trim().slice(0, 8000) : "";
-      const rawImgs = Array.isArray(p.images) ? p.images.slice(0, 4) : [];
+      const rawImgs = Array.isArray(p.images) ? p.images.slice(0, 6) : [];
       const savedImgs = [];
+      const seenImgSigs = new Set();
       for (let i = 0; i < rawImgs.length; i += 1) {
-        const saved = saveLiveEditImagePayload(rawImgs[i], i);
+        const ri = rawImgs[i];
+        const sig = ri && typeof ri === "object"
+          ? (typeof ri.sourcePath === "string" && ri.sourcePath ? `src:${ri.sourcePath}` : (typeof ri.dataUrl === "string" ? `du:${ri.dataUrl.length}:${ri.dataUrl.slice(0, 128)}:${ri.dataUrl.slice(-64)}` : ""))
+          : "";
+        if (sig && seenImgSigs.has(sig)) continue;
+        if (sig) seenImgSigs.add(sig);
+        const saved = saveLiveEditImagePayload(ri, i);
         if (saved) savedImgs.push(saved);
       }
       const rawFiles = Array.isArray(p.files) ? p.files.slice(0, 6) : [];
       const savedFiles = [];
+      const seenFileSigs = new Set();
       for (let i = 0; i < rawFiles.length; i += 1) {
-        const saved = saveLiveEditFilePayload(rawFiles[i], i);
+        const rf = rawFiles[i];
+        const sig = rf && typeof rf === "object" && typeof rf.dataUrl === "string"
+          ? `fdu:${rf.name || ""}:${rf.dataUrl.length}:${rf.dataUrl.slice(0, 128)}:${rf.dataUrl.slice(-64)}`
+          : "";
+        if (sig && seenFileSigs.has(sig)) continue;
+        if (sig) seenFileSigs.add(sig);
+        const saved = saveLiveEditFilePayload(rf, i);
         if (saved) savedFiles.push(saved);
       }
       if (!text && savedImgs.length === 0 && savedFiles.length === 0) {
         return { ok: false, error: "EMPTY_LIVE_EDIT" };
       }
       const now = Date.now();
-      const editId = "le-" + now + "-" + Math.random().toString(36).slice(2, 7);
+      const seq = ++liveEditSeqCounter;
+      const editId = `le-${now}-${String(seq).padStart(4, "0")}-${Math.random().toString(36).slice(2, 7)}`;
       const entry = {
         id: editId,
+        seq,
         chatKey: key,
         title: typeof p.title === "string" ? p.title.trim().slice(0, 80) : "",
         text,
@@ -7131,7 +7473,7 @@ function registerI18nIpc() {
         files: savedFiles,
         status: "pending",
         urgent: Boolean(p.urgent),
-        fallbackAny: Boolean(p.fallbackAny || key === "__new__" || key.startsWith("chat-")),
+        fallbackAny: Boolean((p.fallbackAny && !UUID_EXACT_RE.test(key)) || key === "__new__" || key.startsWith("chat-")),
         anchorRespIdx: typeof p.anchorRespIdx === "number" && Number.isFinite(p.anchorRespIdx) && p.anchorRespIdx >= 0 ? Math.floor(p.anchorRespIdx) : -1,
         anchorUserCount: typeof p.anchorUserCount === "number" && Number.isFinite(p.anchorUserCount) && p.anchorUserCount >= 0 ? Math.floor(p.anchorUserCount) : -1,
         anchorUserText: typeof p.anchorUserText === "string" ? p.anchorUserText.replace(/\s+/g, " ").trim().slice(0, 140) : "",
@@ -7208,7 +7550,8 @@ function registerI18nIpc() {
         const x = ent.item;
         const xk = normalizeChatKey(x.chatKey);
         const dk = normalizeChatKey(x.deliveredConversationId);
-        const matchChat = xk === key || dk === key || (x.fallbackAny && x.status === "pending");
+        const isUnpromoted = !xk || xk === "__new__" || xk.startsWith("chat-");
+        const matchChat = xk === key || dk === key || (x.fallbackAny === true && isUnpromoted && x.status === "pending");
         if (clearAll || matchChat) {
           try { fs.unlinkSync(ent.fullPath); } catch {}
         }
@@ -7370,9 +7713,83 @@ function registerI18nIpc() {
       if (fs.existsSync(queueFile)) fs.unlinkSync(queueFile);
     } catch {}
     const { items, hasPending } = loadAllLiveEdits();
+    pruneUnreferencedLiveEditMedia(items);
     syncLiveEditsPendingFlag(hasPending);
     broadcastLiveEditsChanged(items);
     return { ok: true, items: filterLiveEditsForChat(items, key), allItems: items.slice(-30) };
+  });
+  ipcMain.handle("agy-studio:clear-chat-live-edits", (_event, payload) => {
+    const p = payload && typeof payload === "object" ? payload : {};
+    const key = normalizeChatKey(p.chatKey || lastActiveChatKey);
+    const reason = typeof p.reason === "string" && p.reason.trim() ? p.reason.trim().slice(0, 40) : "turn-cancelled";
+    const includeUnpromoted = p.includeUnpromoted !== false;
+    const supersedeRecentDelivered = Boolean(p.supersedeRecentDelivered);
+    const normAnchor = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
+    const targetAnchor = normAnchor(p.anchorUserText || "");
+    const now = Date.now();
+    const queueDir = getLiveEditsQueueDir();
+    const expiredDir = getLiveEditsExpiredDir();
+    const deliveredDir = getLiveEditsDeliveredDir();
+    let clearedCount = 0;
+
+    const matchesChat = (it) => {
+      if (!it || typeof it !== "object") return false;
+      const xk = normalizeChatKey(it.chatKey);
+      const dk = normalizeChatKey(it.deliveredConversationId);
+      if (xk === key || dk === key) return true;
+      if (includeUnpromoted && (xk === "__new__" || xk.startsWith("chat-") || it.fallbackAny === true)) return true;
+      return false;
+    };
+
+    // Never wipe undelivered pending queue items on "new-turn" unless explicitly requested via cancelPending/forceCancelPending —
+    // let PreInvocation deliver queued items FIFO while honoring explicit orphan cancellations from renderer.
+    if (reason !== "new-turn" || p.forceCancelPending === true || p.cancelPending === true) {
+      for (const ent of readLiveEditDir(queueDir)) {
+        if (!matchesChat(ent.item)) continue;
+        const nextIt = Object.assign({}, ent.item, {
+          status: "cancelled",
+          cancelledAt: now,
+          cancelReason: reason,
+        });
+        try {
+          writeJsonAtomic(path.join(expiredDir, ent.fileName), nextIt);
+          fs.unlinkSync(ent.fullPath);
+          clearedCount += 1;
+        } catch {}
+      }
+    }
+
+    if (supersedeRecentDelivered || (reason === "turn-cancelled" && targetAnchor)) {
+      for (const ent of readLiveEditDir(deliveredDir)) {
+        const it = ent.item;
+        if (!matchesChat(it) || it.superseded === true) continue;
+        const itAnchor = normAnchor(it.anchorUserText || "");
+        const anchorMatches = Boolean(
+          targetAnchor &&
+          itAnchor &&
+          (itAnchor === targetAnchor ||
+            (Math.min(itAnchor.length, targetAnchor.length) >= 16 && (itAnchor.startsWith(targetAnchor) || targetAnchor.startsWith(itAnchor))))
+        );
+        const isVeryRecentUnanchored = !targetAnchor && now - (Number(it.deliveredAt || it.createdAt) || 0) < 20 * 60 * 1000;
+        if (anchorMatches || isVeryRecentUnanchored) {
+          const nextIt = Object.assign({}, it, {
+            superseded: true,
+            supersededAt: now,
+            cancelReason: reason,
+          });
+          try {
+            writeJsonAtomic(ent.fullPath, nextIt);
+            clearedCount += 1;
+          } catch {}
+        }
+      }
+    }
+
+    const { items, hasPending } = loadAllLiveEdits();
+    pruneUnreferencedLiveEditMedia(items);
+    syncLiveEditsPendingFlag(hasPending);
+    broadcastLiveEditsChanged(items);
+    return { ok: true, clearedCount, items: filterLiveEditsForChat(items, key), allItems: items.slice(-30) };
   });
   ipcMain.handle("agy-studio:update-live-edit", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
@@ -7381,16 +7798,25 @@ function registerI18nIpc() {
     const key = normalizeChatKey(p.chatKey || lastActiveChatKey);
     if (!editId || /[^a-zA-Z0-9._-]/.test(editId) || !nextText) return { ok: false, error: "INVALID_ARGS" };
     const queueFile = path.join(getLiveEditsQueueDir(), `${editId}.json`);
-    if (!fs.existsSync(queueFile)) return { ok: false, error: "NOT_IN_QUEUE" };
+    const claimFile = `${queueFile}.tmp-edit-${process.pid}-${Date.now()}`;
     try {
-      const cur = JSON.parse(fs.readFileSync(queueFile, "utf8"));
+      fs.renameSync(queueFile, claimFile);
+    } catch {
+      return { ok: false, error: "NOT_IN_QUEUE" };
+    }
+    try {
+      const cur = JSON.parse(fs.readFileSync(claimFile, "utf8"));
       cur.text = nextText;
       if (typeof p.urgent === "boolean") cur.urgent = p.urgent;
-      writeJsonAtomic(queueFile, cur);
+      cur.updatedAt = Date.now();
+      fs.writeFileSync(claimFile, JSON.stringify(cur, null, 2), "utf8");
+      fs.renameSync(claimFile, queueFile);
     } catch {
+      try { if (fs.existsSync(claimFile) && !fs.existsSync(queueFile)) fs.renameSync(claimFile, queueFile); } catch {}
       return { ok: false, error: "WRITE_FAILED" };
     }
-    const { items } = loadAllLiveEdits();
+    const { items, hasPending } = loadAllLiveEdits();
+    syncLiveEditsPendingFlag(hasPending);
     broadcastLiveEditsChanged(items);
     return { ok: true, items: filterLiveEditsForChat(items, key), allItems: items.slice(-30) };
   });
@@ -7421,6 +7847,11 @@ function registerI18nIpc() {
         agentProfile: prof,
         updatedAt: Date.now(),
       }));
+      if (key.startsWith("chat-")) {
+        store.pendingNewChatAgentProfile = prof.enabled
+          ? { profile: prof, updatedAt: Date.now(), claimedBy: "" }
+          : null;
+      }
     } else {
       store.pendingNewChatAgentProfile = prof.enabled
         ? {
@@ -7595,19 +8026,17 @@ function registerI18nIpc() {
       return { ok: false, error: err && err.message ? err.message : "CLIPBOARD_WRITE_FAILED" };
     }
   });
-  ipcMain.handle("agy-studio:clear-focused-input", (event, payload) => {
+  ipcMain.handle("agy-studio:clear-focused-input", async (event) => {
     try {
       const wc = event && event.sender;
       if (!wc || (typeof wc.isDestroyed === "function" && wc.isDestroyed())) return { ok: false };
+      // Layout-independent Chromium editing commands only (never synthetic Ctrl+a/Backspace,
+      // which fails to select-all on Cyrillic keyboard layouts and deletes 1 char at a time!).
+      // Wait ~28ms after selectAll() so Lexical commits async selectionchange before delete() runs.
       if (typeof wc.selectAll === "function") wc.selectAll();
+      await new Promise((r) => setTimeout(r, 28));
+      if (typeof wc.isDestroyed === "function" && wc.isDestroyed()) return { ok: false };
       if (typeof wc.delete === "function") wc.delete();
-      if (payload && payload.forceKeystroke && typeof wc.sendInputEvent === "function") {
-        const mod = process.platform === "darwin" ? "meta" : "control";
-        wc.sendInputEvent({ type: "keyDown", keyCode: "a", modifiers: [mod] });
-        wc.sendInputEvent({ type: "keyUp", keyCode: "a", modifiers: [mod] });
-        wc.sendInputEvent({ type: "keyDown", keyCode: "Backspace" });
-        wc.sendInputEvent({ type: "keyUp", keyCode: "Backspace" });
-      }
       return { ok: true };
     } catch (_err) {
       return { ok: false };
@@ -7789,7 +8218,10 @@ function registerI18nIpc() {
       const parsed = JSON.parse(fs.readFileSync(res.filePaths[0], "utf8"));
       const rawSettings = parsed && parsed.settings && typeof parsed.settings === "object" ? parsed.settings : parsed;
       if (!rawSettings || typeof rawSettings !== "object") return { ok: false, error: "INVALID_PROFILE" };
-      saveStudioSettings(rawSettings);
+      const nextSettings = saveStudioSettings(rawSettings);
+      syncAgentProfileFlags(nextSettings);
+      syncPcControlRuntime(nextSettings);
+      syncPerfAgentFlag();
       const state = getStudioState(lastActiveChatKey);
       broadcastStudioSettings(state);
       return { ok: true, state };

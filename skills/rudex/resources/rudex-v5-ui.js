@@ -345,17 +345,24 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
   const inspLayoutOpen = Boolean(openDisc.inspLayout || dragMoveActive);
   const inspTypoOpen = Boolean(openDisc.inspTypo);
 
+  const flippedLeft = Boolean(opts && opts.flippedLeft);
+  const customLeft = opts && typeof opts.customLeft === "number" && Number.isFinite(opts.customLeft) ? Math.round(opts.customLeft) : null;
+  const customTop = opts && typeof opts.customTop === "number" && Number.isFinite(opts.customTop) ? Math.round(opts.customTop) : null;
+  const hasCustomPos = customLeft !== null && customTop !== null;
+  const cardStyle = hasCustomPos ? ` style="left:${customLeft}px;top:${customTop}px;right:auto"` : "";
+
   return `
-    <div class="rx-inspector-card${drawerOpen ? " is-drawer-open" : ""}" data-role="elementInspectorCard"${drawerOpen ? ' data-inspector-drawer-open="1"' : ""}>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <div style="min-width:0">
+    <div class="rx-inspector-card${drawerOpen && !hasCustomPos && !flippedLeft ? " is-drawer-open" : ""}${flippedLeft && !hasCustomPos ? " is-flipped-left" : ""}${hasCustomPos ? " is-custom-pos" : ""}" data-role="elementInspectorCard"${drawerOpen ? ' data-inspector-drawer-open="1"' : ""}${cardStyle}>
+      <div class="rx-insp-header-drag" data-inspector-drag-handle="1" style="display:flex;align-items:center;justify-content:space-between;gap:8px" title="${isRu ? "Перетащите за заголовок, чтобы сдвинуть карточку" : "Drag header to reposition inspector"}">
+        <div style="flex:1 1 auto;min-width:0">
           <div style="display:flex;align-items:center;gap:6px;min-width:0">
             <div style="font-weight:650;font-size:13px;color:var(--rx-fg-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${rv5EscapeHtml(existing.name || sel.name)}</div>
-            <span class="rx-insp-match-badge${warnMultiExact ? " is-warn" : ""}" data-role="inspectorMatchBadge">${rv5EscapeHtml(matchBadgeText)}</span>
+            <span class="rx-insp-match-badge${warnMultiExact ? " is-warn" : ""}" data-role="inspectorMatchBadge" style="flex-shrink:0">${rv5EscapeHtml(matchBadgeText)}</span>
           </div>
           <div style="font-size:10.5px;color:var(--rx-muted);font-family:var(--rx-font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${rv5EscapeHtml(sel.selector)}">${rv5EscapeHtml(sel.selector)}</div>
         </div>
         <div style="display:flex;align-items:center;gap:3px;flex-shrink:0">
+          <button type="button" class="btn btn-sm btn-ghost rx-insp-tree-btn" data-action="inspector-flip-side" title="${isRu ? "Перекинуть влево / вправо" : "Flip left / right"}">⇄</button>
           <button type="button" class="btn btn-sm btn-ghost rx-insp-tree-btn" data-action="inspector-select-parent"${canParent ? "" : " disabled"} title="${isRu ? "Родительский блок (шире)" : "Select parent block"}">↑</button>
           <button type="button" class="btn btn-sm btn-ghost rx-insp-tree-btn" data-action="inspector-select-child"${canChild ? "" : " disabled"} title="${isRu ? "Вложенный элемент (уже)" : "Return to child element"}">↓</button>
           <button type="button" class="btn btn-sm btn-ghost rx-insp-tree-btn" data-action="inspector-add-element" title="${isRu ? "Добавить ещё элемент (синхронная настройка)" : "Add element to sync group"}">+</button>
@@ -561,8 +568,28 @@ function rv5RenderAgentHubTabHtml(ctx) {
     </div>
   ` : "";
 
+  const quickProfilesStrip = `
+    <div class="section-group">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="section-label">${isRu ? "Быстрые профили агента" : "Quick Agent Profiles"}</span>
+        <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 7px;font-size:11px" data-action="set-agent-subtab" data-val="presets">${isRu ? "Все профили →" : "Manage →"}</button>
+      </div>
+      <div class="rx-preset-strip">
+        ${RUDEX_AGENT_PRESETS.map((p) => {
+          const sel = (ap.enabled ? ap.presetId : "default") === p.id;
+          return `<button type="button" class="rx-preset-chip${sel ? " is-selected" : ""}" data-action="apply-agent-preset" data-id="${rv5EscapeHtml(p.id)}" title="${rv5EscapeHtml(isRu ? p.descRu : p.descEn)}">${p.iconKey ? rv5UiIcon(p.iconKey, 12) : ""}<span>${rv5EscapeHtml(isRu ? p.nameRu : p.nameEn)}</span></button>`;
+        }).join("")}
+        ${(customPresets || []).slice(0, 4).map((cp) => {
+          const sel = ap.enabled && ap.presetId === cp.id;
+          return `<button type="button" class="rx-preset-chip${sel ? " is-selected" : ""}" data-action="apply-custom-agent-preset" data-id="${rv5EscapeHtml(cp.id)}"><span>${rv5EscapeHtml(cp.name)}</span></button>`;
+        }).join("")}
+      </div>
+    </div>
+  `;
+
   const toolsSectionHtml = `
     ${scopeBanner}
+    ${quickProfilesStrip}
     <div class="section-group">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="section-label">${isRu ? "Тумблеры инструментов агента (по умолчанию — Авто)" : "Agent Tool Toggles (Auto by default)"}</span>
@@ -618,21 +645,21 @@ function rv5RenderAgentHubTabHtml(ctx) {
             <span class="row-title">${isRu ? "Автопроверка тестами и сборкой" : "Auto-verify with tests & build"}</span>
             <span class="row-desc">${isRu ? "Прогонять проверки после правок автоматически" : "Run checks automatically after changes"}</span>
           </div>
-          <button type="button" class="switch${ap.enabled && ap.autoVerify ? " is-on" : ""}" role="switch" data-action="toggle-agent-bool" data-field="autoVerify"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${ap.enabled && ap.autoVerify ? " is-on" : ""}" role="switch" aria-checked="${ap.enabled && ap.autoVerify ? "true" : "false"}" data-action="toggle-agent-bool" data-field="autoVerify"><span class="switch-thumb"></span></button>
         </div>
         <div class="row-item">
           <div class="row-info">
             <span class="row-title">${isRu ? "Режим «До конца»" : "Finish Thoroughly"}</span>
             <span class="row-desc">${isRu ? "Доводить задачу до результата без лишних пауз" : "Complete tasks end-to-end with fewer pauses"}</span>
           </div>
-          <button type="button" class="switch${ap.enabled && ap.deepMode ? " is-on" : ""}" role="switch" data-action="toggle-agent-bool" data-field="deepMode"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${ap.enabled && ap.deepMode ? " is-on" : ""}" role="switch" aria-checked="${ap.enabled && ap.deepMode ? "true" : "false"}" data-action="toggle-agent-bool" data-field="deepMode"><span class="switch-thumb"></span></button>
         </div>
         <div class="row-item">
           <div class="row-info">
             <span class="row-title">${isRu ? "Только чтение (без правок файлов)" : "Read-Only (no file edits)"}</span>
             <span class="row-desc">${isRu ? "Агент анализирует и предлагает решения, не трогая код" : "Analyze and advise without editing files"}</span>
           </div>
-          <button type="button" class="switch${ap.enabled && ap.safetyMode === "readonly" ? " is-on" : ""}" role="switch" data-action="quick-toggle-agent" data-key="readonly"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${ap.enabled && ap.safetyMode === "readonly" ? " is-on" : ""}" role="switch" aria-checked="${ap.enabled && ap.safetyMode === "readonly" ? "true" : "false"}" data-action="quick-toggle-agent" data-key="readonly"><span class="switch-thumb"></span></button>
         </div>
         <div class="row-item">
           <div class="row-info">
@@ -656,11 +683,28 @@ function rv5RenderAgentHubTabHtml(ctx) {
         </div>
         <div class="row-item">
           <div class="row-info">
-            <span class="row-title">${isRu ? "Показывать кнопку «Инструменты» над полем ввода" : "Show «Tools» button above chat composer"}</span>
-            <span class="row-desc">${isRu ? "Компактная кнопка тумблеров прямо над полем ввода (можно скрыть в любой момент)" : "Compact tool toggles chip right above input (hide anytime)"}</span>
+            <span class="row-title">${isRu ? "Кнопка «Инструменты» в панели ввода" : "«Tools» button in chat composer"}</span>
+            <span class="row-desc">${isRu ? "Встраивается прямо в строку поля ввода (или над ней) и никогда не перекрывает диалоги" : "Integrates seamlessly into the composer bar (or above it) without overlapping cards"}</span>
           </div>
           <button type="button" class="switch${le.showChatDock !== false ? " is-on" : ""}" role="switch" aria-checked="${le.showChatDock !== false ? "true" : "false"}" data-action="toggle-live-inline" data-field="showChatDock"><span class="switch-thumb"></span></button>
         </div>
+        ${le.showChatDock !== false ? `
+          <div class="row-item opt-row-stack">
+            <div class="row-info">
+              <span class="row-title">${isRu ? "Расположение кнопки «Инструменты»" : "«Tools» button placement"}</span>
+            </div>
+            <div class="subtab-bar is-segmented">
+              ${[
+                { id: "inline", label: isRu ? "В панели ввода" : "Inline bar" },
+                { id: "compact-icon", label: isRu ? "Иконка" : "Compact" },
+                { id: "above-left", label: isRu ? "Над вводом ↖" : "Above left" },
+                { id: "above-right", label: isRu ? "Над вводом ↗" : "Above right" },
+              ].map((pl) => `
+                <button type="button" class="subtab-btn${(le.dockPlacement || "inline") === pl.id ? " is-active" : ""}" data-action="set-live-inline-field" data-field="dockPlacement" data-val="${pl.id}">${rv5EscapeHtml(pl.label)}</button>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
         <div class="row-item">
           <div class="row-info">
             <span class="row-title">${isRu ? "Контекстное окно модели в чате" : "Show model context window in chat"}</span>
@@ -848,8 +892,9 @@ function rv5RenderLimitsTabHtml(ctx) {
   ];
   const positions = [
     { id: "inline-header", label: isRu ? "В шапке (UI)" : "Header bar" },
-    { id: "top-right", label: isRu ? "Правый верх" : "Top right" },
     { id: "top-left", label: isRu ? "Левый верх" : "Top left" },
+    { id: "top-center", label: isRu ? "Сверху по центру" : "Top center" },
+    { id: "top-right", label: isRu ? "Правый верх" : "Top right" },
     { id: "bottom-right", label: isRu ? "Правый низ" : "Bottom right" },
     { id: "bottom-left", label: isRu ? "Левый низ" : "Bottom left" },
   ];
@@ -893,7 +938,10 @@ function rv5RenderLimitsTabHtml(ctx) {
     ${rv5RenderSystemFontDatalist(systemFonts)}
     <div class="section-group">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <span class="section-label">${isRu ? "Предпросмотр окна лимитов" : "Limits Window Preview"}</span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span class="section-label">${isRu ? "Предпросмотр окна лимитов" : "Limits Window Preview"}</span>
+          <span class="${lw.enabled ? "badge-active" : "nav-badge"}">${isRu ? (lw.enabled ? "Показан на экране" : "Скрыт — включите ниже") : (lw.enabled ? "Visible on screen" : "Hidden — enable below")}</span>
+        </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           ${syncedAccount ? `<span class="nav-badge" title="${rv5EscapeHtml(syncedAccount)}">${rv5EscapeHtml(syncedAccount)}</span>` : ""}
           <span class="nav-badge">${isRu ? "Автосинхронизация" : "Auto-sync"}</span>
@@ -974,8 +1022,11 @@ function rv5RenderLimitsTabHtml(ctx) {
       </div>
 
       <div class="section-group">
-        <span class="section-label">${isRu ? "Таймер сброса (дни и часы)" : "Reset Countdown (Days & Hours)"}</span>
-        <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="section-label">${isRu ? "Таймер сброса (дни и часы)" : "Reset Countdown (Days & Hours)"}</span>
+          ${lw.layout === "pill" || lw.layout === "inline-header" || lw.position === "inline-header" ? `<span class="nav-badge">${isRu ? "Виден в форматах «Полоски» и «Карточка»" : "Shown in Bars & Card formats"}</span>` : ""}
+        </div>
+        <div class="card" style="${lw.layout === "pill" || lw.layout === "inline-header" || lw.position === "inline-header" ? "opacity:0.55" : ""}">
           <div class="row-item">
             <div class="row-info">
               <span class="row-title">${isRu ? "Показывать таймер до обновления лимитов" : "Show time until limit reset"}</span>
@@ -1017,11 +1068,11 @@ function rv5RenderLimitsTabHtml(ctx) {
             </div>
             <div class="row-item opt-row-stack">
               <div class="row-info">
-                <span class="row-title">${isRu ? "Кнопка настроек (⚙) на окне лимитов" : "Settings button (⚙) on limits widget"}</span>
-                <span class="row-desc">${isRu ? "Открывать настройки окна лимитов или последний открытый раздел Rudex" : "Open limits widget settings or return to your last visited Rudex section"}</span>
+                <span class="row-title">${isRu ? "Кнопка настроек (⚙) на виджетах (TPS и Лимиты)" : "Settings button (⚙) on widgets (TPS & Limits)"}</span>
+                <span class="row-desc">${isRu ? "Общая настройка для виджетов: открывать настройки нажатого виджета или последний открытый раздел Rudex" : "Shared widget setting: open the clicked widget's settings or return to your last visited Rudex section"}</span>
               </div>
               <div class="subtab-bar is-segmented">
-                <button type="button" class="subtab-btn${!(studioUi && studioUi.widgetGearBehavior === "last-tab") ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="widget-settings">${isRu ? "Настройки лимитов" : "Limits settings"}</button>
+                <button type="button" class="subtab-btn${!(studioUi && studioUi.widgetGearBehavior === "last-tab") ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="widget-settings">${isRu ? "Настройки виджета" : "Widget settings"}</button>
                 <button type="button" class="subtab-btn${(studioUi && studioUi.widgetGearBehavior === "last-tab") ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="last-tab">${isRu ? "Последний раздел" : "Last section"}</button>
               </div>
             </div>
@@ -1044,7 +1095,7 @@ function rv5RenderLimitsTabHtml(ctx) {
               <div class="slider-head"><span>${isRu ? "Масштаб окна" : "Scale"}</span><b class="num" data-live-lim-val="scale">${lw.scale}%</b></div>
               <input type="range" class="range-input" min="70" max="160" step="5" data-limits-field="scale" value="${lw.scale}"/>
             </div>
-            <div class="slider-box">
+            <div class="slider-box" style="${lw.layout === "pill" || lw.layout === "inline-header" || lw.position === "inline-header" ? "opacity:0.48;pointer-events:none" : ""}">
               <div class="slider-head"><span>${isRu ? "Ширина карточки" : "Card Width"}</span><b class="num" data-live-lim-val="width">${Number(lw.width) >= 180 ? `${lw.width}px` : (isRu ? "Авто" : "Auto")}</b></div>
               <input type="range" class="range-input" min="175" max="420" step="5" data-limits-field="width" value="${Number(lw.width) >= 180 ? lw.width : 175}"/>
             </div>
@@ -1058,7 +1109,7 @@ function rv5RenderLimitsTabHtml(ctx) {
             </div>
             <div class="slider-box">
               <div class="slider-head"><span>${isRu ? "Размытие фона (Blur)" : "Backdrop Blur"}</span><b class="num" data-live-lim-val="blur">${lw.blur}px</b></div>
-              <input type="range" class="range-input" min="0" max="28" step="1" data-limits-field="blur" value="${lw.blur}"/>
+              <input type="range" class="range-input" min="0" max="32" step="1" data-limits-field="blur" value="${lw.blur}"/>
             </div>
           </div>
 
@@ -1067,9 +1118,9 @@ function rv5RenderLimitsTabHtml(ctx) {
             ${hasCustomColors ? `<button type="button" class="btn btn-sm" data-action="reset-limits-colors">↺ ${isRu ? "В тон теме" : "Follow Theme"}</button>` : ""}
           </div>
           <div class="control-grid-3">
-            <label class="color-box"><span>${isRu ? "Фон" : "Bg"}</span><input type="color" class="color-input" data-limits-field="bgColor" value="${lw.bgColor || defBgHex}"/></label>
-            <label class="color-box"><span>${isRu ? "Текст" : "Text"}</span><input type="color" class="color-input" data-limits-field="textColor" value="${lw.textColor || defFgHex}"/></label>
-            <label class="color-box"><span>${isRu ? "Рамка" : "Border"}</span><input type="color" class="color-input" data-limits-field="borderColor" value="${lw.borderColor || defBrdHex}"/></label>
+            <label class="color-box"><span>${isRu ? "Фон" : "Bg"}</span><input type="color" class="color-input" data-limits-field="bgColor" value="${rv5EscapeHtml(lw.bgColor || defBgHex)}"/></label>
+            <label class="color-box"><span>${isRu ? "Текст" : "Text"}</span><input type="color" class="color-input" data-limits-field="textColor" value="${rv5EscapeHtml(lw.textColor || defFgHex)}"/></label>
+            <label class="color-box"><span>${isRu ? "Рамка" : "Border"}</span><input type="color" class="color-input" data-limits-field="borderColor" value="${rv5EscapeHtml(lw.borderColor || defBrdHex)}"/></label>
           </div>
 
           <div class="card">
@@ -1086,7 +1137,7 @@ function rv5RenderLimitsTabHtml(ctx) {
             ${!lw.trafficLight ? `
               <div class="row-item">
                 <span class="row-title">${isRu ? "Цвет полосы прогресса" : "Progress bar color"}</span>
-                <input type="color" class="color-input" data-limits-field="barColor" value="${lw.barColor || "#d97757"}"/>
+                <input type="color" class="color-input" data-limits-field="barColor" value="${rv5EscapeHtml(lw.barColor || "#d97757")}"/>
               </div>
             ` : ""}
           </div>
@@ -1094,7 +1145,7 @@ function rv5RenderLimitsTabHtml(ctx) {
       </details>
     </div>
 
-    <details class="rx-details" data-disc="limitsAutoContinue"${openDisc.limitsAutoContinue || qa.autoContinueEnabled ? " open" : ""}>
+    <details class="rx-details" data-disc="limitsAutoContinue"${(openDisc.limitsAutoContinue !== undefined ? openDisc.limitsAutoContinue : qa.autoContinueEnabled) ? " open" : ""}>
       <summary>${isRu ? "Уведомления о сбросе и автопродолжение чата" : "Limit Reset Alerts & Auto-Continue"}</summary>
       <div class="rx-details-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -1241,7 +1292,7 @@ function rv5RenderKeybindingsHtml(keybindings, recordingId, isRu) {
                 return `
                   <div class="row-item">
                     <span class="row-title">${rv5EscapeHtml(isRu ? d.nameRu : d.nameEn)}</span>
-                    <div style="display:flex;align-items:center;gap:4px">
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
                       <button type="button" class="rx-kb-btn${isRec ? " is-recording" : ""}" data-action="record-keybinding" data-id="${rv5EscapeHtml(d.id)}">
                         ${isRec ? (isRu ? "Нажмите клавиши…" : "Press keys…") : (val || (isRu ? "Не задано" : "Not set"))}
                       </button>
@@ -1379,9 +1430,11 @@ function rv5RenderWorkshopHtml(wsState, isRu, pinnedSkills, opts) {
               <div class="row-title">${rv5EscapeHtml(m.name)} <span class="nav-badge">${rv5EscapeHtml(fmtScopeBadge(m.scope))}</span></div>
               <div class="row-desc" style="font-family:var(--rx-font-mono);font-size:11px">${rv5EscapeHtml(m.url || [m.command].concat(m.args || []).join(" "))}</div>
             </div>
-            <div style="display:flex;gap:5px;flex-shrink:0">
-              <button type="button" class="switch${!m.disabled ? " is-on" : ""}" role="switch" aria-checked="${!m.disabled ? "true" : "false"}" data-action="ws-toggle-mcp" data-name="${rv5EscapeHtml(m.name)}" data-scope="${rv5EscapeHtml(m.scope)}" data-disabled="${m.disabled ? "1" : "0"}"><span class="switch-thumb"></span></button>
-              <button type="button" class="btn btn-sm" data-action="ws-delete-mcp" data-name="${rv5EscapeHtml(m.name)}" data-scope="${rv5EscapeHtml(m.scope)}" title="${isRu ? "Удалить" : "Delete"}">${rv5UiIcon("close", 12)}</button>
+            <div style="display:flex;gap:5px;flex-shrink:0;align-items:center">
+              ${m.scope === "plugin"
+                ? `<span class="nav-badge" title="${isRu ? "Управляется плагином" : "Managed by plugin"}">${isRu ? "Плагин" : "Plugin"}</span>${m.path ? `<button type="button" class="btn btn-sm" data-action="ws-open-path" data-path="${rv5EscapeHtml(m.path)}" title="${isRu ? "Открыть конфиг плагина" : "Open plugin config"}">${rv5UiIcon("arrowUpRight", 12)}</button>` : ""}`
+                : `<button type="button" class="switch${!m.disabled ? " is-on" : ""}" role="switch" aria-checked="${!m.disabled ? "true" : "false"}" data-action="ws-toggle-mcp" data-name="${rv5EscapeHtml(m.name)}" data-scope="${rv5EscapeHtml(m.scope)}" data-disabled="${m.disabled ? "1" : "0"}"><span class="switch-thumb"></span></button>
+              <button type="button" class="btn btn-sm" data-action="ws-delete-mcp" data-name="${rv5EscapeHtml(m.name)}" data-scope="${rv5EscapeHtml(m.scope)}" title="${isRu ? "Удалить" : "Delete"}">${rv5UiIcon("close", 12)}</button>`}
             </div>
           </div>
         </div>
@@ -1439,7 +1492,7 @@ function rv5RenderWorkshopHtml(wsState, isRu, pinnedSkills, opts) {
  * - Queue capsule auto-hides delivered items after 4 seconds (plus manual ✕ dismiss)
  */
 function rv5BuildChatDockHtml(ctx) {
-  const { agentProfile, defaultProfile, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu } = ctx;
+  const { agentProfile, defaultProfile, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted } = ctx;
   const ap = rv5NormalizeAgentProfile(agentProfile);
   const le = Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS, liveEditInline || {});
   const dismissed = dismissedIds || new Set();
@@ -1451,10 +1504,11 @@ function rv5BuildChatDockHtml(ctx) {
   const showStrip = Boolean(le.showQueueStrip);
   const queueItems = showStrip ? pendingItems.concat(recentDelivered) : [];
 
-  const showBar = le.showChatDock !== false;
+  const dockPlacement = le.dockPlacement || "inline";
+  const showFloatingChip = le.showChatDock !== false && !(inlineTriggerMounted && (dockPlacement === "inline" || dockPlacement === "compact-icon"));
   const showCtx = le.showContextMeter === true;
   const hasWaiting = Boolean(waitingEntry && waitingEntry.chatKey);
-  if (!showBar && !showCtx && !hasWaiting && queueItems.length === 0 && !popoverOpen && !contextPopoverOpen) return "";
+  if (!showFloatingChip && !showCtx && !hasWaiting && queueItems.length === 0 && !popoverOpen && !contextPopoverOpen) return "";
 
   let ctxPillHtml = "";
   let ctxPopHtml = "";
@@ -1561,7 +1615,7 @@ function rv5BuildChatDockHtml(ctx) {
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px">
           <span style="font-size:11.5px;color:var(--rx-muted)">${isRu ? "По умолчанию для новых чатов" : "Default for new chats"}</span>
-          <button type="button" class="switch${isDefaultNew ? " is-on" : ""}" role="switch" data-action="toggle-agent-default-new"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${isDefaultNew ? " is-on" : ""}" role="switch" aria-checked="${isDefaultNew ? "true" : "false"}" data-action="toggle-agent-default-new"><span class="switch-thumb"></span></button>
         </div>
         <div style="display:flex;align-items:center;justify-content:flex-end;padding-top:4px;border-top:1px solid var(--rx-border)">
           <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;padding:2px 7px" data-action="hide-tools-chip">${isRu ? "Скрыть кнопку «Инструменты»" : "Hide «Tools» button"}</button>
@@ -1585,13 +1639,12 @@ function rv5BuildChatDockHtml(ctx) {
       </div>
     ` : ""}
 
-    ${(showBar || showCtx || hasWaiting) ? `
-      <div class="rx-chat-dock-row">
-        ${showBar ? `
-          <button type="button" class="rx-agent-chip${isCustomActive ? " is-active" : ""}" data-action="toggle-agent-popover">
-            <span class="rx-agent-dot"></span>
-            <span>${rv5EscapeHtml(chipLabel)}</span>
-            <span style="opacity:.7">▾</span>
+    ${(showFloatingChip || showCtx || hasWaiting) ? `
+      <div class="rx-chat-dock-row${dockPlacement === "above-right" && !showCtx && !hasWaiting ? " is-align-right" : ""}">
+        ${showFloatingChip ? `
+          <button type="button" class="rx-agent-chip${isCustomActive ? " is-active" : ""}${dockPlacement === "compact-icon" ? " is-compact-icon" : ""}" data-action="toggle-agent-popover" title="${rv5EscapeHtml(chipLabel)}">
+            <svg class="rx-agent-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h3M9.5 4.5h4M2.5 11.5h6M12.5 11.5h1"/><circle cx="7.5" cy="4.5" r="1.75"/><circle cx="10.5" cy="11.5" r="1.75"/></svg>
+            ${dockPlacement === "compact-icon" ? "" : `<span>${rv5EscapeHtml(chipLabel)}</span><svg class="rx-agent-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg>`}
           </button>
         ` : ""}
         ${hasWaiting ? `
@@ -1672,7 +1725,7 @@ function rv5InjectImageEditTriggers(doc, isRu, onEditImage) {
       const thumbs = comp.querySelectorAll("img");
       for (let i = 0; i < thumbs.length; i += 1) {
         const im = thumbs[i];
-        if (!im || (im.closest && im.closest("#rudex-studio-host"))) continue;
+        if (!im || (im.closest && im.closest('#rudex-studio-host, [data-rudex-comp-toolbar="1"], .agy-composer-footer, [data-testid="model-selector-trigger"], [role="menuitem"]'))) continue;
         const src = String(im.getAttribute ? (im.getAttribute("src") || "") : (im.src || ""));
         if (!src) continue;
         const rect = typeof im.getBoundingClientRect === "function" ? im.getBoundingClientRect() : null;
@@ -1762,10 +1815,12 @@ function rv5InjectNativeSettingsEntries(doc, isRu, onOpenTab) {
         btn.setAttribute("data-rudex-native-entry", "settings");
         btn.setAttribute("data-rudex-ignore", "1");
         if (sampleBtn && sampleBtn.className) {
-          btn.className = sampleBtn.className.replace(/\bbg-[^\s]+/g, "").trim();
+          btn.className = sampleBtn.className.replace(/\b(?:bg-|border|ring|outline)[^\s]*/g, "").replace(/\s{2,}/g, " ").trim();
         }
-        btn.style.cssText = "display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;margin-top:4px;border-radius:7px;border:1px solid rgba(128,128,128,0.22);background:transparent;color:inherit;cursor:pointer;font-size:13px;font-weight:500;text-align:left;";
+        btn.style.cssText = "display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;margin-top:2px;border-radius:7px;border:none;outline:none;box-shadow:none;background:transparent;color:inherit;cursor:pointer;font-size:13px;font-weight:500;text-align:left;transition:background-color 0.12s ease;";
         btn.innerHTML = `<span style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:4px;background:var(--primary, #3b82f6);color:#fff;font-size:10.5px;font-weight:700;flex-shrink:0">R</span><span>${isRu ? "Rudex" : "Rudex"}</span>`;
+        btn.addEventListener("mouseenter", () => { btn.style.background = "rgba(128,128,128,0.12)"; });
+        btn.addEventListener("mouseleave", () => { btn.style.background = "transparent"; });
         btn.addEventListener("click", (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
@@ -1834,7 +1889,7 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
   const visibleItems = le.enabled && le.showInChat !== false
     ? (liveEdits || []).filter((it) => {
         if (!it || dismissed.has(it.id)) return false;
-        if (it.status === "expired") return false;
+        if (it.status === "expired" || it.status === "cancelled" || it.superseded === true) return false;
         if (it.status === "pending") return true;
         // Require stable anchorUserText for delivered edits so virtualized DOM recycling NEVER attaches old edits to a brand-new message!
         return typeof it.anchorUserText === "string" && it.anchorUserText.trim().length > 0;
@@ -1851,13 +1906,17 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
   const styleText = `
 @keyframes rudexLivePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.84); } }
 [${slotAttr}] {
+  position: relative;
+  z-index: 1;
+  clear: both;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
   width: 100%;
   max-width: var(--rudex-chat-max-w, 768px);
-  margin: 6px auto 12px auto;
+  margin: 8px auto 12px auto;
   padding: 0 4px;
   box-sizing: border-box;
   pointer-events: auto;
@@ -1963,6 +2022,23 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+[${slotAttr}] .rx-cb-audio-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  background: ${isLight ? "rgba(20, 20, 19, 0.065)" : "rgba(255, 255, 255, 0.075)"} !important;
+  color: ${isLight ? "#141413" : "#f4f4f6"} !important;
+  border: 1px solid ${isLight ? "rgba(20, 20, 19, 0.16)" : "rgba(255, 255, 255, 0.12)"} !important;
+  max-width: 100%;
+}
+[${slotAttr}] .rx-cb-audio {
+  height: 28px;
+  max-width: 230px;
+  border-radius: 999px;
+}
 [${slotAttr}] .rx-cb-meta {
   display: inline-flex;
   align-items: center;
@@ -2027,12 +2103,12 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
 
   const win = doc.defaultView || (typeof window !== "undefined" ? window : null);
 
-  // Climb from a user-message bubble out of any horizontal flex-row wrapper so the supplement stacks cleanly right underneath it
+  // Climb from a user-message bubble out of any horizontal flex-row, grid, or positioned wrapper so the supplement stacks cleanly in vertical block flow
   const resolveBlockAnchor = (el) => {
     if (!el) return null;
     let cur = el;
     let depth = 0;
-    while (cur && cur.parentElement && depth < 5) {
+    while (cur && cur.parentElement && depth < 6) {
       const parent = cur.parentElement;
       if (parent === doc.body || parent === doc.documentElement || parent.tagName === "MAIN") break;
       // Stop before climbing into a container that already holds an agent-response or multiple user messages
@@ -2042,14 +2118,21 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
         const multiUsers = parent.querySelectorAll('[data-testid="user-message-content"]');
         if (multiUsers && multiUsers.length > 1) break;
       }
-      let isRowParent = false;
+      let mustClimb = false;
       try {
         const pcs = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(parent) : null;
-        if (pcs && pcs.display && pcs.display.includes("flex") && pcs.flexDirection !== "column" && pcs.flexDirection !== "column-reverse") {
-          isRowParent = true;
+        if (pcs) {
+          const disp = String(pcs.display || "").toLowerCase();
+          const fdir = String(pcs.flexDirection || "").toLowerCase();
+          const pos = String(pcs.position || "").toLowerCase();
+          if ((disp.includes("flex") && fdir !== "column" && fdir !== "column-reverse") || disp.includes("grid") || disp.startsWith("inline")) {
+            mustClimb = true;
+          } else if (pos === "absolute" || pos === "sticky") {
+            mustClimb = true;
+          }
         }
       } catch (_e) {}
-      if (isRowParent) {
+      if (mustClimb) {
         cur = parent;
         depth += 1;
         continue;
@@ -2106,15 +2189,11 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
           anchorEl = resolveBlockAnchor(users[matchedUserIdx]);
           slotKey = `user-${matchedUserIdx}`;
         }
-      } else if (it.status === "pending" && users.length > 0) {
-        refBubbleEl = users[users.length - 1];
-        anchorEl = resolveBlockAnchor(refBubbleEl);
-        slotKey = `user-${users.length - 1}`;
       } else {
-        // The anchored past user message is scrolled/virtualized out of DOM: never re-attach to a different newer message!
+        // Anchored user message was cancelled, edited, or scrolled out of DOM: NEVER hijack a newer unrelated user message!
         continue;
       }
-    } else if (it.status === "pending") {
+    } else if (it.status === "pending" && Date.now() - (Number(it.createdAt) || 0) < 15000) {
       if (users.length > 0) refBubbleEl = users[users.length - 1];
       if (preferAgent && resps.length > 0) {
         anchorEl = resps[resps.length - 1];
@@ -2177,17 +2256,19 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
       slot.setAttribute("data-rudex-ignore", "1");
       slot.setAttribute("data-rudex-live-bubbles", "1");
     }
-    // Mount immediately after the exact anchored turn block (never floating to the bottom of later turns!)
+    // Mount immediately after the exact anchored turn block (and re-seat if React inserted siblings between anchor & slot!)
     const hostParent = grp.anchorEl.parentNode;
-    if (hostParent && slot.parentNode !== hostParent) {
+    if (hostParent && (slot.parentNode !== hostParent || grp.anchorEl.nextSibling !== slot)) {
       if (typeof hostParent.insertBefore === "function") {
         let refNode = grp.anchorEl.nextSibling || null;
         if (!refNode && hostParent.childNodes) {
           const idx = Array.prototype.indexOf.call(hostParent.childNodes, grp.anchorEl);
           if (idx >= 0 && idx + 1 < hostParent.childNodes.length) refNode = hostParent.childNodes[idx + 1];
         }
-        hostParent.insertBefore(slot, refNode);
-      } else if (typeof grp.anchorEl.appendChild === "function") {
+        if (refNode !== slot) {
+          hostParent.insertBefore(slot, refNode);
+        }
+      } else if (slot.parentNode !== hostParent && typeof grp.anchorEl.appendChild === "function") {
         grp.anchorEl.appendChild(slot);
       }
     }
@@ -2250,7 +2331,19 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
         ? `<div class="rx-cb-imgs">${previewImgs.map((im) => `<img class="rx-cb-img" src="${rv5EscapeHtml(im.previewDataUrl || im.dataUrl)}" alt=""/>`).join("")}</div>`
         : "";
       const fileChipsHtml = (fallbackImgChips.length > 0 || rawFiles.length > 0)
-        ? `<div class="rx-cb-files">${fallbackImgChips.map((im) => `<span class="rx-cb-file-chip">${rv5UiIcon("image", 11)}<span>${rv5EscapeHtml(im.name || "screenshot.png")}</span></span>`).join("")}${rawFiles.map((fl) => `<span class="rx-cb-file-chip">${rv5UiIcon("file", 11)}<span>${rv5EscapeHtml(fl.name || "file")}</span></span>`).join("")}</div>`
+        ? `<div class="rx-cb-files">${fallbackImgChips.map((im) => `<span class="rx-cb-file-chip">${rv5UiIcon("image", 11)}<span>${rv5EscapeHtml(im.name || "screenshot.png")}</span></span>`).join("")}${rawFiles.map((fl) => {
+          const mimeStr = String((fl && fl.mime) || "").toLowerCase();
+          const nameStr = String((fl && fl.name) || "file");
+          const isAudio = mimeStr.startsWith("audio/") || /\.(?:webm|ogg|opus|wav|mp3|m4a|flac)$/i.test(nameStr);
+          if (isAudio) {
+            const audioSrc = String((fl && (fl.previewDataUrl || fl.dataUrl)) || "");
+            if (audioSrc && audioSrc.startsWith("data:audio/")) {
+              return `<span class="rx-cb-audio-wrap"><span>🎙 ${rv5EscapeHtml(isRu ? "Голосовое" : "Voice")}</span><audio class="rx-cb-audio" controls preload="metadata" src="${rv5EscapeHtml(audioSrc)}"></audio></span>`;
+            }
+            return `<span class="rx-cb-file-chip"><span>🎙 ${rv5EscapeHtml(isRu ? "Голосовое" : "Voice")} · ${rv5EscapeHtml(nameStr)}</span></span>`;
+          }
+          return `<span class="rx-cb-file-chip">${rv5UiIcon("file", 11)}<span>${rv5EscapeHtml(nameStr)}</span></span>`;
+        }).join("")}</div>`
         : "";
       const metaHtml = !isDone
         ? `<div class="rx-cb-meta"><span class="rx-cb-dot"></span><span>${isRu ? "Дополнение · в очереди" : "Live edit · queued"}</span><button type="button" class="rx-cb-act" data-rx-cb-act="cancel" data-id="${rv5EscapeHtml(it.id)}">${isRu ? "Отменить" : "Cancel"}</button></div>`
@@ -2450,9 +2543,12 @@ function rv5RenderPcControlTabHtml(ctx) {
         globalSummonEnabled: false,
       }, c.pcControl || {});
 
-  const statusBadge = pc.enabled
-    ? `<span class="badge-active">${rv5EscapeHtml(isRu ? `Активно · ${osLabel}` : `Active · ${osLabel}`)}</span>`
-    : `<span class="nav-badge">${isRu ? "Выключено" : "Off"}</span>`;
+  const pcErr = pc.enabled && c.pcStatus && c.pcStatus.ok === false ? String(c.pcStatus.error || "UNAVAILABLE") : "";
+  const statusBadge = !pc.enabled
+    ? `<span class="nav-badge">${isRu ? "Выключено" : "Off"}</span>`
+    : (pcErr
+        ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeHtml(isRu ? `Требует проверки · ${osLabel}` : `Check engine · ${osLabel}`)}</span>`
+        : `<span class="badge-active">${rv5EscapeHtml(isRu ? `Активно · ${osLabel}` : `Active · ${osLabel}`)}</span>`);
 
   const caps = isRu
     ? [
@@ -2507,6 +2603,14 @@ function rv5RenderPcControlTabHtml(ctx) {
           </div>
           <button type="button" class="switch${pc.enabled ? " is-on" : ""}" role="switch" aria-checked="${pc.enabled ? "true" : "false"}" data-action="pc-toggle-field" data-field="enabled"><span class="switch-thumb"></span></button>
         </div>
+        ${pcErr ? `
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title" style="color:var(--rx-warning)">${isRu ? "Движок Rudex PC сейчас недоступен" : "Rudex PC engine is currently unavailable"}</span>
+              <span class="row-desc">${rv5EscapeHtml(isRu ? `Код: ${pcErr}. Проверьте установку плагина Rudex или перезапустите Antigravity.` : `Code: ${pcErr}. Verify your Rudex plugin installation or restart Antigravity.`)}</span>
+            </div>
+          </div>
+        ` : ""}
       </div>
     </div>
 

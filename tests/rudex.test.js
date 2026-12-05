@@ -422,7 +422,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "5.9.0");
+  assert.equal(pkg.version, "6.0.0");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -6560,7 +6560,16 @@ test("Antigravity upgrades and third-party in-place app.asar patchers preserve p
     fs.writeFileSync(path.join(resDir, "app.asar"), asarV1);
 
     const installScript = path.join(SCRIPTS_DIR, "install.js");
-    const env = Object.assign({}, process.env, { ANTIGRAVITY_RESOURCES_DIR: resDir });
+    const tmpUserData = path.join(tmpDir, "userdata");
+    const tmpHome = path.join(tmpDir, "home");
+    fs.mkdirSync(tmpUserData, { recursive: true });
+    fs.mkdirSync(tmpHome, { recursive: true });
+    const env = Object.assign({}, process.env, {
+      ANTIGRAVITY_RESOURCES_DIR: resDir,
+      AGY_STUDIO_USER_DATA: tmpUserData,
+      HOME: tmpHome,
+      USERPROFILE: tmpHome,
+    });
     const run1 = execFileSync(process.execPath, [installScript, "--no-sync-plugin"], { env, encoding: "utf8" });
     assert.ok(run1.includes("STATUS=ACTIVATED"));
     assert.ok(fs.existsSync(path.join(resDir, "app.asar.orig-44.9.1")), "Stock backup app.asar.orig-44.9.1 must be created");
@@ -6738,8 +6747,11 @@ test("Voice dictation submission stops active mic, sweeps delayed STT text on no
     editable.innerText = "Привет, сделай проверку на линукс.";
 
     await new Promise((r) => setTimeout(r, 260));
-    assert.ok(micClicks >= 1, "Submitting dictated prompt must stop active voice recording button");
-    assert.equal(editable.textContent, "", "Stuck dictated text must be swept clean after normal chat submission");
+    assert.equal(micClicks, 0, "Normal send must NOT prematurely click mic button — lets stock Antigravity Stop-and-Finalize flush speech tail");
+    // Simulate stock Antigravity finishing its own mic stop before residual sweep check
+    micBtn.setAttribute("aria-pressed", "false");
+    micBtn.removeAttribute("data-rudex-comp-mic-active");
+    await new Promise((r) => setTimeout(r, 120));
 
     // 2) Live-edit submission while agent is running:
     //    Trailing STT punctuation keydown after 40ms must NOT abort residual clear, and duplicate send within 2s is deduplicated
@@ -6763,6 +6775,7 @@ test("Voice dictation submission stops active mic, sweeps delayed STT text on no
     }
     await new Promise((r) => setTimeout(r, 260));
     assert.equal(liveEditsSent, 1);
+    assert.ok(micClicks >= 1, "Live-edit submission must stop active voice recording button");
     assert.ok(clearIpcCalls >= 2);
     assert.equal(editable.textContent, "", "Live-edit with voice dictation must clear repunctuated text completely");
 
@@ -7492,8 +7505,10 @@ test("Voice Dictation Pro & GPU Animation Optimizer: language hints, DSP AudioWo
   assert.equal(def.chromiumCacheCapMb, 0);
   assert.equal(def.gpuAccel, false);
   assert.equal(def.voiceChunkMs, 40);
-  assert.equal(def.voiceVerbatimMode, true);
-  assert.equal(def.voiceFastFinalize, true);
+  assert.equal(def.voiceInputMode, "dictation_stt");
+  assert.equal(def.voiceSchemaV2, true);
+  assert.equal(def.voiceVerbatimMode, false);
+  assert.equal(def.voiceFastFinalize, false);
   assert.equal(def.voiceTextCleanup, false);
 
   assert.deepEqual(opt.resolveVoiceLanguageCodes({ voiceLangPreset: "auto" }, "ru"), ["ru-RU", "en-US"]);
@@ -11394,7 +11409,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "5.9.0", "plugin.json must be bumped to 5.9.0");
+  assert.equal(pkg.version, "6.0.0", "plugin.json must be bumped to 6.0.0");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -11677,6 +11692,8 @@ test("v5.5.1 fixes: deferred startup wallpaper (no full-screen boot flash), zero
       postMessage: (data) => { postedToPreload.push(data); },
       location: { pathname: "/", search: "", hash: "" },
       navigator: {},
+      setTimeout,
+      clearTimeout,
     };
     const vmCtx = vm.createContext(sandboxWin);
     vm.runInContext("this.window = this;", vmCtx);
@@ -12078,6 +12095,8 @@ test("v5.5.2 fixes: short bubble width ('ку'), typing flicker/seam guard, hidd
       postMessage: (d) => posted.push(d),
       location: { pathname: "/", search: "", hash: "" },
       navigator: {},
+      setTimeout,
+      clearTimeout,
     };
     const ctx = vm.createContext(sandbox);
     vm.runInContext("this.window = this;", ctx);
@@ -13266,7 +13285,7 @@ test("Rudex v5.8.0: Background PC Engine v7.2 (processes + off-screen Paint), ze
         input: rpcInput,
         encoding: "utf8",
         timeout: 12000,
-        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpDir }),
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpDir, HOME: tmpDir, USERPROFILE: tmpDir }),
       });
       assert.equal(mcpRes.status, 0, `rudex-pc.exe exited ${mcpRes.status}: ${mcpRes.stderr}`);
       const lines = String(mcpRes.stdout || "").trim().split(/\r?\n/).filter(Boolean);
@@ -13747,7 +13766,7 @@ test("Rudex v5.8.0 live-reported bugs: voice badge avoids Send button, composer 
         },
       });
       assert.equal(studioRoot.getAttribute("data-comp-style"), "antigravity");
-      assert.equal(studioRoot.style.getPropertyValue("--rx-comp-bg"), "#191a1f", "Stock Antigravity Tools pill must use cool neutral Antigravity surface, NOT warm Claude brown");
+      assert.equal(studioRoot.style.getPropertyValue("--rx-comp-bg"), "#131317", "Stock Antigravity Tools pill must use cool neutral Antigravity Onyx surface, NOT warm Claude brown");
       assert.equal(studioRoot.style.getPropertyValue("--rx-comp-radius"), "9px", "Stock Antigravity Tools chip must match rounded composer corners (9px), NOT 999px capsule");
 
       panel.applyRemoteState({
@@ -14364,12 +14383,23 @@ test("Rudex v5.9.0 Cross-Platform PC Control (Windows + macOS + Linux): MCP JSON
   if (process.platform === "win32") {
     const winBin = path.join(REPO_ROOT, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe");
     assert.ok(fs.existsSync(winBin), "Compiled rudex-pc.exe binary must exist");
-    const mcpInput =
-      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } }) + "\n" +
-      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n";
-    const res = spawnSync(winBin, ["--mcp"], { input: mcpInput, encoding: "utf8", timeout: 10000, windowsHide: true });
-    assert.equal(res.status, 0, `Windows rudex-pc.exe --mcp exited cleanly (stderr=${res.stderr || ""})`);
-    assert.ok(res.stdout.includes("desktop_windows") && res.stdout.includes("desktop_paint"), "Windows rudex-pc.exe must expose MCP tools over stdio");
+    const tmpWinMcp = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-win-mcp1-"));
+    try {
+      const mcpInput =
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } }) + "\n" +
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n";
+      const res = spawnSync(winBin, ["--mcp"], {
+        input: mcpInput,
+        encoding: "utf8",
+        timeout: 10000,
+        windowsHide: true,
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpWinMcp, HOME: tmpWinMcp, USERPROFILE: tmpWinMcp }),
+      });
+      assert.equal(res.status, 0, `Windows rudex-pc.exe --mcp exited cleanly (stderr=${res.stderr || ""})`);
+      assert.ok(res.stdout.includes("desktop_windows") && res.stdout.includes("desktop_paint"), "Windows rudex-pc.exe must expose MCP tools over stdio");
+    } finally {
+      try { fs.rmSync(tmpWinMcp, { recursive: true, force: true }); } catch {}
+    }
   }
 });
 
@@ -14527,9 +14557,9 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "5.9.0", "plugin.json must be bumped to 5.9.0");
+  assert.equal(pluginManifest.version, "6.0.0", "plugin.json must be bumped to 6.0.0");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
-  assert.equal(updaterCore.compareSemver("5.9.0", "5.8.0") > 0, true, "Updater semver must recognize 5.9.0 > 5.8.0");
+  assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
 
 test("Rudex v5.9.0 screenshot draft anti-duplication: save dedup (img + image.png chip), slow async cold-boot paste (no drop/stickiness dup), and synthetic observer guard", async () => {
@@ -15005,7 +15035,7 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const macWinSchema = macEng.getToolsSchema().find((t) => t.name === "desktop_windows").inputSchema.properties;
   assert.ok(macWinSchema.x && macWinSchema.y && macWinSchema.width && macWinSchema.height, "Unix desktop_windows schema must include x/y/width/height");
 
-  const macHot = macEng.executeTool("desktop_run", { script: "hotkey Cmd+L; hotkey Cmd+Shift+Enter", after: "uia" });
+  const macHot = macEng.executeTool("desktop_run", { script: "hotkey Cmd+L; hotkey Cmd+Shift+Enter", background: false, after: "uia" });
   assert.equal(macHot.ok, true);
   assert.ok(macHot.results[0].script.includes('keystroke "l" using {command down}'), `Unexpected macOS Cmd+L script: ${macHot.results[0].script}`);
   assert.ok(macHot.results[1].script.includes("key code 36 using {command down, shift down}"), `Unexpected macOS Cmd+Shift+Enter script: ${macHot.results[1].script}`);
@@ -15053,7 +15083,7 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
       unref: () => {},
     }),
   });
-  const wlType = linEng.executeTool("desktop_run", { script: 'type "hello" enter' });
+  const wlType = linEng.executeTool("desktop_run", { script: 'type "hello" enter', background: false });
   assert.equal(wlType.ok, true);
   assert.ok(waylandCalls.some((c) => c.bin === "wtype" && c.args[0] === "-k" && c.args[1] === "Return"), "Wayland wtype must press Return via `wtype -k Return`");
   const linStrArgs = linEng.executeTool("desktop_windows", { action: "launch", target: "nonexistent-app", args: "--flag value" });
@@ -15064,23 +15094,34 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   // 5) Windows rudex-pc.exe rebuilt binary schema & protocolVersion negotiation check
   if (process.platform === "win32") {
     const winBin = path.join(SKILL_DIR, "pc-engine", "bin", "rudex-pc.exe");
-    const mcpIn = [
-      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }),
-      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
-      JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "desktop_windows", arguments: { action: "kill_process", target: "rudex-pc" } } }),
-    ].join("\n") + "\n";
-    const r = spawnSync(winBin, ["--mcp"], { input: mcpIn, encoding: "utf8", timeout: 10000, windowsHide: true });
-    assert.equal(r.status, 0, r.stderr);
-    const lines = r.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
-    assert.equal(lines[0].result.protocolVersion, "2025-03-26", "Windows McpServer must negotiate client protocolVersion");
-    const tools = lines[1].result.tools;
-    const winTool = tools.find((t) => t.name === "desktop_windows");
-    const paintTool = tools.find((t) => t.name === "desktop_paint");
-    const runTool = tools.find((t) => t.name === "desktop_run");
-    assert.ok(winTool.inputSchema.properties.x && winTool.inputSchema.properties.width, "Windows desktop_windows schema must include move coordinates");
-    assert.deepEqual(paintTool.inputSchema.properties.commands.items, { type: "object" }, "Windows desktop_paint.commands must specify items: { type: 'object' }");
-    assert.equal(runTool.inputSchema.properties.hud, undefined, "Windows desktop_run must not advertise disabled HUD param");
-    assert.equal(lines[2].result.isError, true, "Windows kill_process must refuse terminating own rudex-pc process");
+    const tmpWinMcp2 = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-win-mcp2-"));
+    try {
+      const mcpIn = [
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }),
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+        JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "desktop_windows", arguments: { action: "kill_process", target: "rudex-pc" } } }),
+      ].join("\n") + "\n";
+      const r = spawnSync(winBin, ["--mcp"], {
+        input: mcpIn,
+        encoding: "utf8",
+        timeout: 10000,
+        windowsHide: true,
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpWinMcp2, HOME: tmpWinMcp2, USERPROFILE: tmpWinMcp2 }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const lines = r.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+      assert.equal(lines[0].result.protocolVersion, "2025-03-26", "Windows McpServer must negotiate client protocolVersion");
+      const tools = lines[1].result.tools;
+      const winTool = tools.find((t) => t.name === "desktop_windows");
+      const paintTool = tools.find((t) => t.name === "desktop_paint");
+      const runTool = tools.find((t) => t.name === "desktop_run");
+      assert.ok(winTool.inputSchema.properties.x && winTool.inputSchema.properties.width, "Windows desktop_windows schema must include move coordinates");
+      assert.deepEqual(paintTool.inputSchema.properties.commands.items, { type: "object" }, "Windows desktop_paint.commands must specify items: { type: 'object' }");
+      assert.equal(runTool.inputSchema.properties.hud, undefined, "Windows desktop_run must not advertise disabled HUD param");
+      assert.equal(lines[2].result.isError, true, "Windows kill_process must refuse terminating own rudex-pc process");
+    } finally {
+      try { fs.rmSync(tmpWinMcp2, { recursive: true, force: true }); } catch {}
+    }
   }
 
   // 6) Weekly quota survival across cold boot & plugin auth RPCs + accurate limits widget rendering
@@ -15150,7 +15191,3340 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v5.9.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v5.9.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v5.9.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.0.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.0.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.0.0"));
+});
+
+test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-audit-fixes-"));
+  const runHook = (payload, extraEnv) => {
+    const res = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      env: Object.assign(
+        {},
+        process.env,
+        { AGY_STUDIO_USER_DATA: tmpDir, HOME: tmpDir, USERPROFILE: tmpDir, RUDEX_SKIP_AUTO_REPATCH: "1", RUDEX_CURRENT_YEAR: "2026" },
+        extraEnv || {}
+      ),
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse((res.stdout || "{}").trim() || "{}");
+  };
+
+  try {
+    // 1) webSearchFreshness must NEVER corrupt structured/operator/quoted/URL/@handle queries
+    fs.writeFileSync(
+      path.join(tmpDir, "agy_studio_settings.json"),
+      JSON.stringify({ optimization: { webSearchFreshness: true } }),
+      "utf8"
+    );
+    const structuredQueries = [
+      'site:x.com "Gemini 4 Krypton" OR "Opus 5.6"',
+      'site:reddit.com Claude features 2025',
+      '"t.me/nneurobatyaa" OR "nneurobatyaa" "Krypton"',
+      '"Claude Fable 5.2" "Artificial Analysis"',
+      "Gemini 4 Krypton OR Opus 5.6",
+      "@TimJayas Artificial Analysis",
+      "https://x.com/TimJayas/status/12345",
+      "Claude Opus 5.6 -rumor",
+    ];
+    for (const q of structuredQueries) {
+      const r = runHook({
+        hookEventName: "PreToolUse",
+        conversationId: "59100000-0000-0000-0000-000000000001",
+        lastUserInput: "Проверь бенчмарки Gemini 4 и Claude",
+        toolCall: { name: "search_web", args: { query: q } },
+      });
+      assert.equal(r.decision, "allow", `Structured query must be allowed: ${q}`);
+      assert.equal(r.overwrite, undefined, `Structured query must NOT be overwritten: ${q}`);
+    }
+    // Plain natural-language recency query still gets year appended
+    const plainRecency = runHook({
+      hookEventName: "PreToolUse",
+      conversationId: "59100000-0000-0000-0000-000000000001",
+      lastUserInput: "Какие сейчас фичи в Claude Code?",
+      toolCall: { name: "search_web", args: { query: "Claude Code latest features" } },
+    });
+    assert.equal(plainRecency.overwrite && plainRecency.overwrite.query, "Claude Code latest features 2026");
+
+    // 2) Live-edit mirroring to active child subagent without stealing from parent queue
+    const leDir = path.join(tmpDir, "studio_live_edits");
+    const qDir = path.join(leDir, "queue");
+    const dDir = path.join(leDir, "delivered");
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.writeFileSync(path.join(leDir, "pending.flag"), "1\n", "utf8");
+    const parentId = "6951327d-73cb-42b5-9de0-4720648d6edc";
+    const subId = "fd81d605-81ae-42e5-bb96-5875a8ab6eba";
+    const qFile = path.join(qDir, "le-sub-1.json");
+    fs.writeFileSync(qFile, JSON.stringify({
+      id: "le-sub-1",
+      chatKey: parentId,
+      text: "Хватит искать в DuckDuckGo, проверь сразу X",
+      status: "pending",
+      createdAt: Date.now(),
+    }), "utf8");
+
+    // 2a) Unrelated subagent must NOT receive it
+    const otherSub = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: "sub-other-999",
+      parentConversationId: "00000000-0000-0000-0000-000000000099",
+      isSubagent: true,
+    });
+    assert.deepEqual(otherSub, {});
+
+    // 2b) Child subagent of parentId receives live edit ONCE on PreInvocation, while item stays in queue/
+    const subFirst = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: subId,
+      parentConversationId: parentId,
+      isSubagent: true,
+    });
+    assert.ok(Array.isArray(subFirst.injectSteps) && subFirst.injectSteps.length === 1, "Child subagent must receive parent live edit");
+    const subMsg = subFirst.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(subMsg.includes("Хватит искать в DuckDuckGo"), "Subagent must see user live-edit text");
+    assert.ok(subMsg.includes("во время работы субагента"), "Subagent must receive subagent-scoped framing");
+    assert.ok(fs.existsSync(qFile), "Live edit must remain in queue/ for parent after mirroring to subagent");
+
+    // 2c) Same subagent on next PreInvocation must NOT be spammed again
+    const subSecond = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: subId,
+      parentConversationId: parentId,
+      isSubagent: true,
+    });
+    assert.deepEqual(subSecond, {}, "Subagent must not receive duplicate copy of already-mirrored live edit");
+
+    // 2d) Subagent Stop must NOT trap subagent in continue loop — let it return to parent immediately
+    const subStop = runHook({
+      hookEventName: "Stop",
+      conversationId: subId,
+      parentConversationId: parentId,
+      isSubagent: true,
+      terminationReason: "NO_TOOL_CALL",
+    });
+    assert.deepEqual(subStop, {}, "Subagent Stop must not loop on parent live edit");
+
+    // 2e) Parent wakes up on PreInvocation and atomically claims & delivers the item
+    const parentClaim = runHook({
+      hookEventName: "PreInvocation",
+      conversationId: parentId,
+    });
+    assert.ok(Array.isArray(parentClaim.injectSteps) && parentClaim.injectSteps.length === 1);
+    const parentMsg = parentClaim.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(parentMsg.includes("Хватит искать в DuckDuckGo"));
+    assert.ok(parentMsg.includes("передавалось активному субагенту"));
+    assert.equal(fs.existsSync(qFile), false, "Parent claim must move item out of queue/");
+    assert.ok(fs.existsSync(path.join(dDir, "le-sub-1.json")), "Parent claim must move item into delivered/");
+    assert.equal(fs.existsSync(path.join(leDir, "pending.flag")), false, "Empty queue must unlink pending.flag");
+
+    // 3) Studio Panel frontend: Queue-mode composer button & "Waiting for subagent" status trigger live-edit intercept
+    const panelSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+    assert.ok(panelSrc.includes("queue-message-button") && panelSrc.includes("отправить\\s+в\\s+очередь"), "studio-panel.js must detect Queue-mode composer button while subagent is running");
+    assert.ok(panelSrc.includes("waiting\\s+for\\s+(?:subagent|response") && panelSrc.includes("ожидан\\S*\\s+(?:субагент"), "studio-panel.js must detect Waiting for subagent / Ожидание субагента status");
+    assert.ok(panelSrc.includes("IDLE_OR_USER_WAIT_RE") && panelSrc.includes("subagent\\s+ended"), "studio-panel.js must exclude user-wait and completed subagent labels to avoid false positives");
+
+    // 3b) Live DOM execution test: Enter sends Live Edit when Queue button or Waiting-for-subagent is visible, and does NOT false-positive when idle
+    const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+    const prevGlobals = {
+      rv5FindNativeComposer: global.rv5FindNativeComposer,
+      rv5ReadEditableText: global.rv5ReadEditableText,
+      rv5ClearEditableText: global.rv5ClearEditableText,
+      RUDEX_LIVE_EDIT_DEFAULTS: global.RUDEX_LIVE_EDIT_DEFAULTS,
+    };
+    global.rv5FindNativeComposer = v5Core.rv5FindNativeComposer;
+    global.rv5ReadEditableText = v5Core.rv5ReadEditableText;
+    global.rv5ClearEditableText = v5Core.rv5ClearEditableText;
+    global.RUDEX_LIVE_EDIT_DEFAULTS = v5Core.RUDEX_LIVE_EDIT_DEFAULTS;
+    const { doc, win } = createMockDom();
+    const form = doc.createElement("form");
+    const editable = doc.createElement("textarea");
+    editable.value = "Обычное сообщение после завершения";
+    const sendBtn = doc.createElement("button");
+    sendBtn.setAttribute("aria-label", "Send");
+    form.appendChild(editable);
+    form.appendChild(sendBtn);
+    const resp = doc.createElement("div");
+    resp.setAttribute("data-testid", "agent-response");
+    const statusH6 = doc.createElement("h6");
+    statusH6.textContent = "Subagent ended";
+    resp.appendChild(statusH6);
+    doc.body.appendChild(resp);
+    doc.body.appendChild(form);
+    const sentLiveEdits = [];
+    const domPanel = createStudioPanel({
+      document: doc,
+      window: win,
+      ipcRenderer: {
+        invoke: async (ch, payload) => {
+          if (ch === "agy-studio:get-state") {
+            return { locale: "ru", settings: { viewMode: "mini", liveEditInline: { enabled: true, sendKey: "enter" } } };
+          }
+          if (ch === "agy-studio:send-live-edit") {
+            sentLiveEdits.push(payload);
+            return { ok: true, entry: { id: "le-dom-1", status: "pending", text: payload.text }, items: [] };
+          }
+          return { ok: true };
+        },
+      },
+      translator: { setLocale: () => {} },
+      initialLocale: "ru",
+      buildStyles: buildStudioStyles,
+      telemetryEngine: createTelemetryEngine(),
+      themeEngine: createThemeEngine({ document: doc, window: win }),
+    });
+    try {
+      domPanel.init();
+      const emitEnter = (target) => {
+        let prevented = false;
+        const evt = {
+          type: "keydown",
+          key: "Enter",
+          target,
+          isComposing: false,
+          shiftKey: false,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          preventDefault: () => { prevented = true; },
+          stopImmediatePropagation: () => {},
+          stopPropagation: () => {},
+        };
+        for (const fn of (doc.listeners.get("keydown") || [])) fn(evt);
+        return prevented;
+      };
+      // Case A: Idle post-subagent state ("Subagent ended" + normal "Send" button) -> MUST NOT intercept
+      assert.equal(emitEnter(editable), false, "Idle 'Subagent ended' + 'Send' button must NOT false-positive as running");
+      assert.equal(sentLiveEdits.length, 0);
+
+      // Case B: User-input prompt ("Waiting for your approval") -> MUST NOT intercept
+      statusH6.textContent = "Waiting for your approval";
+      assert.equal(emitEnter(editable), false, "Waiting for user approval must NOT false-positive as running");
+      assert.equal(sentLiveEdits.length, 0);
+
+      // Case C: Queue-mode button ("Queue message", NO input-cancel-button!) -> MUST intercept as Live Edit
+      sendBtn.setAttribute("aria-label", "Queue message");
+      statusH6.textContent = "Subagent ended";
+      editable.value = "Сразу проверь X без DuckDuckGo";
+      assert.equal(emitEnter(editable), true, "Enter must be intercepted as Live Edit when Queue button is visible");
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(sentLiveEdits.length, 1, "Live edit IPC must fire during Queue-mode subagent state");
+      assert.equal(sentLiveEdits[0].text, "Сразу проверь X без DuckDuckGo");
+
+      // Case D: Russian "Ожидание субагента" even with normal "Send" label -> MUST intercept
+      sendBtn.setAttribute("aria-label", "Send");
+      statusH6.textContent = "Ожидание субагента";
+      editable.value = "Отмени поиск, отвечай так";
+      assert.equal(emitEnter(editable), true, "Russian 'Ожидание субагента' must intercept Enter as Live Edit");
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(sentLiveEdits.length, 2);
+      assert.equal(sentLiveEdits[1].text, "Отмени поиск, отвечай так");
+    } finally {
+      domPanel.destroy();
+      for (const [k, v] of Object.entries(prevGlobals)) {
+        if (v === undefined) delete global[k];
+        else global[k] = v;
+      }
+    }
+
+    // 4) rudex_pc C# engine & SKILL.md fixes: clean defaults (som=false, grid=false), background-first crop, safe click_ocr guidance
+    const crSrc = fs.readFileSync(path.join(SKILL_DIR, "pc-engine", "src", "CommandRouter.cs"), "utf8");
+    const scSrc = fs.readFileSync(path.join(SKILL_DIR, "pc-engine", "src", "ScreenCapture.cs"), "utf8");
+    const pcSkillSrc = fs.readFileSync(path.join(REPO_ROOT, "skills", "rudex-pc", "SKILL.md"), "utf8");
+    assert.ok(crSrc.includes('JsonLite.GetBool(args, "som", false)') && crSrc.includes('JsonLite.GetBool(args, "grid", false)'), "HandleScreenshot must default som=false and grid=false");
+    assert.ok(crSrc.includes('args.ContainsKey("grid_step")'), "HandleCrop must keep grid off by default unless grid/grid_step requested");
+    assert.ok(scSrc.includes("TryCropFromWindow") && scSrc.includes("if (hasTargetWin && !targetIsFg)"), "SaveCrop must crop from PrintWindow first for background/covered windows");
+    assert.ok(pcSkillSrc.includes("click_ocr") && pcSkillSrc.includes("stale raw `click x y`"), "rudex-pc SKILL.md must warn against stale raw coordinate clicks in messaging apps");
+
+    if (process.platform === "win32") {
+      const exePath = path.join(SKILL_DIR, "pc-engine", "bin", "rudex-pc.exe");
+      const rpcInput = [
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+      ].join("\n") + "\n";
+      const mcpRes = spawnSync(exePath, ["--mcp"], {
+        input: rpcInput,
+        encoding: "utf8",
+        timeout: 8000,
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpDir, HOME: tmpDir, USERPROFILE: tmpDir }),
+      });
+      assert.equal(mcpRes.status, 0, mcpRes.stderr);
+      const listObj = JSON.parse(String(mcpRes.stdout || "").trim().split(/\r?\n/)[1]);
+      const obsTool = listObj.result.tools.find((t) => t.name === "desktop_observe");
+      assert.ok(obsTool.inputSchema.properties.grid_step, "Compiled rudex-pc.exe must expose grid_step on desktop_observe");
+      assert.ok(obsTool.inputSchema.properties.som.description.includes("default false"), "Compiled rudex-pc.exe must document som default false");
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.0 full upgrade: Holiday Snow, narrow Send fix, inline Tools & zero-overlap, live-edit cancel/dedup, Persona Turn-1, native-header widgets, hooks & zero-hijack PC Control", async () => {
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const mainSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "i18n-main.js"), "utf8");
+  const panelSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+  const stylesSrc = buildStudioStyles();
+  const te = require(path.join(RES_DIR, "theme-engine.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  const unixPc = require(path.join(SKILL_DIR, "pc-engine", "rudex-pc-unix.js"));
+  const Module = require("module");
+  const origLoad = Module._load;
+  const fakeElectron = {
+    app: { getPath: () => os.tmpdir(), getVersion: () => "2.0.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {} },
+    BrowserWindow: { getAllWindows: () => [] },
+    ipcMain: { handle: () => {}, on: () => {} },
+    Menu: {}, dialog: {}, shell: {}, protocol: {}, clipboard: {},
+    nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+  };
+  let i18nMain;
+  try {
+    Module._load = function (req) {
+      if (req === "electron") return fakeElectron;
+      return origLoad.apply(this, arguments);
+    };
+    const mainModPath = path.join(SCRIPTS_DIR, "i18n-main.js");
+    delete require.cache[require.resolve(mainModPath)];
+    i18nMain = require(mainModPath);
+  } finally {
+    Module._load = origLoad;
+  }
+
+  // 1) Holiday Snow: dictionary, sanitizer, CSS harmony, toggle & 2-way storage sync
+  assert.equal(dictionary["Hide snow"], "Скрыть снег");
+  assert.equal(dictionary["Seasonal touches"], "Зимнее оформление");
+  assert.equal(dictionary["Hide Seasonal Touches"], "Скрыть зимнее оформление");
+  assert.equal(te.normalizeAppearance({}).seasonalSnow, true, "seasonalSnow must default to true");
+  assert.equal(te.normalizeAppearance({ seasonalSnow: false }).seasonalSnow, false, "seasonalSnow: false must persist");
+  const snowOffCss = te.buildThemeCss({ presetId: "native", seasonalSnow: false });
+  assert.ok(snowOffCss.includes('data-rudex-snow="off"') && snowOffCss.includes("holiday-snow-overlay") && snowOffCss.includes("holiday-frost-overlay"), "seasonalSnow=false must hide Holiday Snow cleanly");
+  const snowThemeCss = te.buildThemeCss({ presetId: "claude-code-dark", uiStyle: { preset: "claude-code" }, seasonalSnow: true });
+  assert.ok(snowThemeCss.includes("holiday-snow-overlay") && snowThemeCss.includes("holiday-frost-dismiss-button") && snowThemeCss.includes(".agy-send-button"), "Custom theme CSS must harmonize Holiday Snow and protect narrow .agy-send-button");
+  assert.ok(panelSrc.includes("jetski.seasonalTouches.enabled") && mainSrc.includes("seasonalSnow"), "Studio & backend must sync seasonalSnow 2-way with native jetski.seasonalTouches.enabled");
+
+  // 2) Inline Tools default, native-header widget default, compact 276px med-card, Screen Map & container queries
+  assert.equal(v5Core.RUDEX_LIVE_EDIT_DEFAULTS.dockPlacement, "inline", "Tools button must default to inline inside composer");
+  assert.equal(i18nMain.sanitizeStudioSettings({}).dockPosition, "inline-header", "Empty studio settings must default dockPosition to inline-header");
+  assert.equal(i18nMain.sanitizeStudioSettings({ dockPosition: "bottom" }).dockPosition, "bottom-right", "Legacy bottom alias must still map to bottom-right");
+  assert.ok(stylesSrc.includes("width: 276px;"), "Redesigned .med-card must use sleek compact 276px width");
+  assert.ok(stylesSrc.includes(".widget-wrap.is-header-popover .med-card"), "Header popover styling must exist for expanded medium card");
+  assert.ok(stylesSrc.includes("@container studio-main"), "Studio styles must use container queries for adaptive grids");
+  assert.ok(panelSrc.includes('data-action="apply-native-integrated-hud"'), "Studio Screen Map must provide 1-click native UI integration button");
+  assert.ok(panelSrc.includes("rx-screen-map") && panelSrc.includes("buildSparklineMarkup(tel.samples, 112, 28"), "Studio must include Screen Map and sleek 112x28 sparkline");
+  assert.ok(fs.readFileSync(path.join(SCRIPTS_DIR, "install.js"), "utf8").includes("_v6NativeHeaderMigrated"), "install.js must include one-time v6 native-header migration");
+
+  // 3) Live-edits cancel/supersede & anti-overlap on mismatched anchorUserText
+  assert.ok(mainSrc.includes('"agy-studio:clear-chat-live-edits"'), "i18n-main.js must register agy-studio:clear-chat-live-edits IPC");
+  assert.ok(panelSrc.includes("agy-studio:clear-chat-live-edits") && panelSrc.includes('"turn-cancelled"'), "studio-panel.js must clear & supersede live edits on turn cancel / re-send");
+  const { doc } = createMockDom();
+  const feedWrap = doc.createElement("div");
+  const u1 = doc.createElement("div");
+  u1.setAttribute("data-testid", "user-message");
+  u1.textContent = "Первое старое сообщение";
+  const u2 = doc.createElement("div");
+  u2.setAttribute("data-testid", "user-message");
+  u2.textContent = "Новое переотправленное сообщение";
+  feedWrap.appendChild(u1);
+  feedWrap.appendChild(u2);
+  doc.body.appendChild(feedWrap);
+  v5Ui.rv5SyncLiveChatBubbles(
+    doc,
+    [
+      { id: "le-cancelled", status: "cancelled", text: "Отменено", anchorUserText: "Новое переотправленное сообщение", createdAt: Date.now() },
+      { id: "le-superseded", status: "delivered", superseded: true, text: "Перекрыто", anchorUserText: "Новое переотправленное сообщение", createdAt: Date.now() },
+      { id: "le-orphan-pending", status: "pending", text: "Старое зависшее дополнение", anchorUserText: "Текст которого уже нет в ленте", createdAt: Date.now() },
+    ],
+    true
+  );
+  assert.equal(doc.querySelectorAll("[data-rudex-live-slot]").length, 0, "Cancelled, superseded, and mismatched-anchor pending live edits must NEVER attach onto newer messages");
+
+  // 4) Chat Persona Turn-1 activation & hook precision + readonly PC MCP guard
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v600-"));
+  const runHook = (payload) => {
+    const res = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpDir, HOME: tmpDir, USERPROFILE: tmpDir, RUDEX_SKIP_AUTO_REPATCH: "1", RUDEX_CURRENT_YEAR: "2026" }),
+    });
+    assert.equal(res.status, 0, `rudex-hook exited ${res.status}: ${res.stderr}`);
+    return JSON.parse((res.stdout || "{}").trim() || "{}");
+  };
+  try {
+    // 4a) Pending new-chat persona claimed on Turn 1 even when previously tagged with temp chat-* key, and skipped for subagents
+    fs.writeFileSync(path.join(tmpDir, "agy_studio_persona_active.flag"), "1\n");
+    fs.writeFileSync(path.join(tmpDir, "agy_studio_chats.json"), JSON.stringify({
+      version: 1,
+      activeAgentsMdChatKey: "chat-temp-99",
+      pendingNewChatPersona: {
+        enabled: true,
+        activePreset: "pirate",
+        text: "Отвечай кратко и по делу как капитан.",
+        strict: true,
+        updatedAt: Date.now(),
+        claimedBy: "chat-temp-99",
+      },
+      chats: {},
+    }));
+    const subRes = runHook({ hookEventName: "PreInvocation", conversationId: "sub-999", parentConversationId: "conv-turn1-uuid", isSubagent: true, initialNumSteps: 0, invocationNumber: 1 });
+    assert.equal(Array.isArray(subRes.injectSteps) && subRes.injectSteps.length > 0, false, "Subagents must never receive chat persona injection");
+
+    const turn1Res = runHook({ hookEventName: "PreInvocation", conversationId: "conv-turn1-uuid", initialNumSteps: 0, invocationNumber: 1 });
+    assert.ok(Array.isArray(turn1Res.injectSteps) && turn1Res.injectSteps.length === 1, "Turn 1 must immediately inject pending new-chat persona");
+    const turn1Msg = turn1Res.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(turn1Msg.includes("Отвечай кратко и по делу как капитан."), "Turn 1 must carry the chosen persona text");
+    assert.equal(turn1Msg.includes("IGNORE any <user_persona>"), false, "Turn 1 must NOT self-neutralize pending persona");
+
+    // 4b) Tightened webSearchFreshness + readonly MCP guard for rudex_pc
+    fs.writeFileSync(path.join(tmpDir, "agy_studio_settings.json"), JSON.stringify({ optimization: { webSearchFreshness: true } }));
+    fs.writeFileSync(path.join(tmpDir, "agy_studio_tool_policy.flag"), "1\n");
+    fs.writeFileSync(path.join(tmpDir, "rudex_pc_config.json"), JSON.stringify({ enabled: true, backgroundMode: true, allowHostShell: false }));
+    fs.writeFileSync(path.join(tmpDir, "agy_studio_chats.json"), JSON.stringify({
+      version: 1,
+      chats: { "conv-ro-pc": { agentProfile: { enabled: true, safetyMode: "readonly" } } },
+    }));
+    const evergreenSearch = runHook({
+      hookEventName: "PreToolUse",
+      conversationId: "conv-normal",
+      lastUserInput: "What is the best ai algorithm for binary search?",
+      toolCall: { name: "search_web", args: { query: "binary search tree invariant proof" } },
+    });
+    assert.equal(evergreenSearch.overwrite, undefined, "Tightened webSearchFreshness must NOT append year to evergreen queries based on user chat prose");
+
+    const roObserve = runHook({ hookEventName: "PreToolUse", conversationId: "conv-ro-pc", toolCall: { name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_observe", Arguments: { view: "system" } } } });
+    assert.equal(roObserve.decision, "allow", "Read-only mode must allow rudex_pc desktop_observe");
+    const roWinMonitors = runHook({ hookEventName: "PreToolUse", conversationId: "conv-ro-pc", toolCall: { name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_windows", Arguments: { action: "monitors" } } } });
+    assert.equal(roWinMonitors.decision, "allow", "Read-only mode must allow read-only desktop_windows monitors");
+    const roRunDeny = runHook({ hookEventName: "PreToolUse", conversationId: "conv-ro-pc", toolCall: { name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_run", Arguments: { script: 'click_name "OK"' } } } });
+    assert.equal(roRunDeny.decision, "deny", "Read-only mode must block mutating rudex_pc desktop_run");
+    const roSnapDeny = runHook({ hookEventName: "PreToolUse", conversationId: "conv-ro-pc", toolCall: { name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_windows", Arguments: { action: "snap", side: "left" } } } });
+    assert.equal(roSnapDeny.decision, "deny", "Read-only mode must block mutating desktop_windows snap");
+
+    // 5) Unix PC Control zero-hijack: macOS refuses global hotkey in background mode; Linux X11 targets --window <wid>
+    const macBgEng = unixPc.createEngine({
+      platform: "darwin",
+      homedir: tmpDir,
+      env: { AGY_STUDIO_USER_DATA: tmpDir },
+      execFileSync: () => "",
+    });
+    const macRefuse = macBgEng.executeTool("desktop_run", { script: "hotkey Cmd+L" });
+    assert.equal(macRefuse.ok, false, "macOS default background mode must refuse global foreground System Events hotkey");
+
+    const x11Calls = [];
+    const linX11Eng = unixPc.createEngine({
+      platform: "linux",
+      homedir: tmpDir,
+      env: { AGY_STUDIO_USER_DATA: tmpDir, XDG_SESSION_TYPE: "x11" },
+      execFileSync: (bin, args) => {
+        x11Calls.push({ bin, args });
+        if (bin === "which" && args[0] === "xdotool") return "/usr/bin/xdotool";
+        if (bin === "xdotool" && args[0] === "search") return "41943050";
+        return "";
+      },
+    });
+    const x11Res = linX11Eng.executeTool("desktop_run", { window: "Firefox", script: 'type "hello" enter' });
+    assert.equal(x11Res.ok, true, "Linux X11 background typing with target window must succeed");
+    assert.ok(x11Calls.some((c) => c.bin === "xdotool" && c.args.includes("--window") && c.args.includes("41943050")), "Linux X11 background typing must target --window <wid>");
+
+    // 6) Compiled Windows rudex-pc.exe: Content-Length framing, zero-hijack refusal of drag in background, monitors/audio/system views
+    if (process.platform === "win32") {
+      const exePath = path.join(SKILL_DIR, "pc-engine", "bin", "rudex-pc.exe");
+      const frame = (obj) => {
+        const body = JSON.stringify(obj);
+        return `Content-Length: ${Buffer.byteLength(body, "utf8")}\r\n\r\n${body}`;
+      };
+      const framedInput =
+        frame({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }) +
+        frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "desktop_run", arguments: { script: "drag 10 10 20 20", background: true } } }) +
+        frame({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "desktop_observe", arguments: { view: "system" } } }) +
+        frame({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "desktop_windows", arguments: { action: "monitors" } } });
+      const winRes = spawnSync(exePath, ["--mcp"], {
+        input: framedInput,
+        encoding: "utf8",
+        timeout: 12000,
+        windowsHide: true,
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpDir, HOME: tmpDir, USERPROFILE: tmpDir }),
+      });
+      assert.equal(winRes.status, 0, winRes.stderr);
+      const rawBuf = Buffer.from(winRes.stdout || "", "utf8");
+      assert.ok(rawBuf.includes("Content-Length:"), "rudex-pc.exe must reply with Content-Length framing when client sends Content-Length");
+      const frames = [];
+      let pos = 0;
+      while (pos < rawBuf.length) {
+        const hdrEnd = rawBuf.indexOf("\r\n\r\n", pos);
+        if (hdrEnd < 0) break;
+        const hdrStr = rawBuf.slice(pos, hdrEnd).toString("utf8");
+        const m = /Content-Length:\s*(\d+)/i.exec(hdrStr);
+        if (!m) break;
+        const len = Number(m[1]);
+        const bodyStart = hdrEnd + 4;
+        frames.push(JSON.parse(rawBuf.slice(bodyStart, bodyStart + len).toString("utf8")));
+        pos = bodyStart + len;
+      }
+      assert.equal(frames.length, 4, "Expected 4 framed MCP responses from rudex-pc.exe");
+      const dragPayload = JSON.parse(frames[1].result.content[0].text);
+      assert.equal(dragPayload.ok, false, "Background mode must refuse foreground-only drag without moving physical mouse");
+      const sysPayload = JSON.parse(frames[2].result.content[0].text);
+      assert.equal(sysPayload.ok, true);
+      assert.ok(sysPayload.cpu_cores >= 1 && Array.isArray(sysPayload.monitors), "desktop_observe view=system must return cpu_cores and monitors");
+      const monPayload = JSON.parse(frames[3].result.content[0].text);
+      assert.equal(monPayload.ok, true);
+      assert.ok(Array.isArray(monPayload.monitors) && monPayload.monitors.length >= 1, "desktop_windows action=monitors must list displays");
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.1: Turbo-styled inline Tools button, Antigravity Onyx widget material, UI style isolation & flush snow/frost, and native Voice Messages + Live Edits audio", async () => {
+  const vm = require("vm");
+  const te = require(path.join(RES_DIR, "theme-engine.js"));
+  const opt = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const studioMod = require(path.join(RES_DIR, "studio-panel.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  const { createTelemetryEngine } = require(path.join(RES_DIR, "telemetry-engine.js"));
+
+  // 1) Antigravity Onyx widget tokens, flush hairline layout, and neutral idle sparkline
+  const studioCss = buildStudioStyles();
+  assert.ok(studioCss.includes("--rx-theme-surface: #131317;"), "Studio root must match Antigravity 44.9 Onyx card surface #131317");
+  assert.ok(studioCss.includes("--rx-accent: #2f71e3;"), "Studio root must match Antigravity Onyx primary #2f71e3");
+  assert.ok(studioCss.includes("--rx-widget-bg-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.042)"), "Widgets must use Antigravity vertical specular glass gradient");
+  assert.ok(studioCss.includes("backdrop-filter: blur(24px) saturate(160%);"), "Widgets must use Antigravity blur(24px) saturate(160%)");
+  assert.ok(studioCss.includes(".med-stat-tile + .med-stat-tile {\n      border-left: 1px solid var(--rx-border);\n    }"), "Medium widget stats must use flush hairline divider instead of nested sub-cards");
+  assert.ok(v5Core.rv5BuildExtraShadowCss().includes("backdrop-filter: blur(24px) saturate(160%);"), "Limits widget must use matching Antigravity Onyx glass material");
+  const idleSpark = studioMod.buildSparklineMarkup([0, 0, 0], 112, 28, "testIdle", false);
+  assert.ok(idleSpark.includes('class="spark-svg is-idle"') && idleSpark.includes("var(--rx-spark-idle"), "Idle sparkline must render neutral muted stroke instead of neon blue");
+  const liveSpark = studioMod.buildSparklineMarkup([0, 14, 38], 112, 28, "testLive", true);
+  assert.ok(liveSpark.includes('stroke="var(--rx-accent)"') && !liveSpark.includes("is-idle"), "Active sparkline must render accent curve");
+
+  // 2) Per-zone UI style isolation & exact Holiday Snow / Corner Frost geometry
+  const ccOnNativeCss = te.buildThemeCss({
+    presetId: "native",
+    uiStyle: { preset: "custom", composer: "claude-code", chat: "antigravity", modelSelector: "antigravity" },
+  });
+  assert.ok(ccOnNativeCss.includes("background-color: #131317 !important;"), "Claude Code composer on native theme must inherit Antigravity Onyx #131317");
+  assert.equal(ccOnNativeCss.includes("#262624"), false, "Claude Code composer on native theme must NOT leak Anthropic warm brown #262624");
+  assert.equal(ccOnNativeCss.includes("#d97757"), false, "Claude Code composer on native theme must NOT leak Anthropic orange #d97757");
+  assert.equal(ccOnNativeCss.includes('[data-rudex-header-surface="clean"]'), false, "UI style alone must NOT override window header on native theme");
+  assert.equal(ccOnNativeCss.includes('[data-rudex-timeline-rail="1"]'), false, "UI style alone must NOT override timeline rail on native theme");
+  assert.ok(ccOnNativeCss.includes("border-radius: 14px !important;") && ccOnNativeCss.includes('[data-testid="holiday-frost-overlay"] {\n  top: var(--rudex-frost-top, 0px) !important;\n  bottom: auto !important;\n  height: var(--rudex-frost-h, calc(100% - 34px)) !important;\n  border-radius: 14px !important;'), "Claude Code composer must preserve border-radius for curved frost corners and clamp frost to Reply box height");
+  assert.ok(ccOnNativeCss.includes('[data-testid="holiday-snow-overlay"] {\n  pointer-events: none !important;\n  top: var(--rudex-snow-y, 4px) !important;'), "Holiday snow overlay must seat flush with --rudex-snow-y offset");
+  assert.equal(ccOnNativeCss.includes("opacity: 0.18 !important;"), false, "Holiday snow must NOT be dimmed to 0.18 by collapsed empty wrapper divs inside agent-input-box");
+  assert.ok(ccOnNativeCss.includes('[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]'), "Claude Code external toolbar must include borderless inline Tools styling");
+
+  // 3) Voice Input Mode V2 default ("dictation_stt"), legacy "voice_message" -> "dictation_stt" migration, zero green badge in native mode, 0ms track.stop() clear in dictation_stt mode
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceInputMode, "dictation_stt", "Default voiceInputMode must be enhanced speech-to-text dictation_stt");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceVerbatimMode, false, "voiceVerbatimMode must default to false so Gemini punctuation/tail is preserved");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceFastFinalize, false, "voiceFastFinalize must default to false so speech tails are never cut off");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceShowBadge, true, "voiceShowBadge must remain true by default for dictation_stt mode");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "native" }).voiceInputMode, "native");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "dictation_stt" }).voiceInputMode, "dictation_stt");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "audio_clip" }).voiceInputMode, "audio_clip");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "voice_message" }).voiceInputMode, "dictation_stt", "Legacy voice_message must migrate to dictation_stt");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "invalid" }).voiceInputMode, "dictation_stt");
+
+  const runGumScenario = async (mode) => {
+    const posted = [];
+    let stopCalled = 0;
+    const track = {
+      readyState: "live",
+      muted: false,
+      enabled: true,
+      addEventListener: () => {},
+      stop() { stopCalled += 1; this.readyState = "ended"; },
+    };
+    const fakeStream = {
+      getAudioTracks: () => [track],
+      addEventListener: () => {},
+    };
+    const sandbox = {
+      window: null,
+      navigator: {
+        userAgent: "Windows NT 10.0",
+        mediaDevices: { getUserMedia: async () => fakeStream },
+      },
+      postMessage: (msg) => { if (msg && msg.__rudexVoice) posted.push(msg); },
+      addEventListener: () => {},
+      location: { pathname: "/", search: "", hash: "" },
+      console,
+      Date,
+      Set,
+      Map,
+      Promise,
+      Object,
+      Array,
+      JSON,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      Math,
+      setTimeout,
+      clearTimeout,
+    };
+    sandbox.window = sandbox;
+    const ctx = vm.createContext(sandbox);
+    const initPayload = opt.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceInputMode: mode }, "ru");
+    vm.runInContext(opt.buildMainWorldVoicePatchScript(initPayload), ctx);
+    await sandbox.navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
+    track.stop();
+    return { posted, stopCalled };
+  };
+
+  const vmRes = await runGumScenario("native");
+  assert.equal(vmRes.posted.some((m) => m.__rudexVoice === "voice-state" && m.payload && m.payload.active === true), false, "native mode must NOT emit dictating=true green badge on getUserMedia");
+  const sttRes = await runGumScenario("dictation_stt");
+  assert.equal(sttRes.stopCalled, 1, "Wrapped track.stop must call original stop()");
+  assert.ok(sttRes.posted.some((m) => m.__rudexVoice === "voice-state" && m.payload && m.payload.active === true), "dictation_stt mode must emit dictating=true on getUserMedia");
+  assert.ok(sttRes.posted.some((m) => m.__rudexVoice === "voice-state" && m.payload && m.payload.active === false), "dictation_stt mode must emit dictating=false in 0ms on track.stop()");
+
+  // 4) Inline Turbo-styled Tools button + syncHostVoiceInputModeFlag + Live Edits <audio> capture & removal
+  const { doc, win } = createMockDom();
+  const lsStore = new Map();
+  const flagEvents = [];
+  win.localStorage = {
+    getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+    setItem: (k, v) => lsStore.set(k, String(v)),
+    removeItem: (k) => lsStore.delete(k),
+  };
+  win.CustomEvent = function CustomEvent(type, init) { this.type = type; this.detail = init && init.detail; };
+  const origDispatch = win.dispatchEvent;
+  win.dispatchEvent = (ev) => {
+    if (ev && ev.type === "agy-flag-overrides-write") flagEvents.push(ev.type);
+    return typeof origDispatch === "function" ? origDispatch.call(win, ev) : true;
+  };
+
+  const ipcCalls = [];
+  const ipc = {
+    invoke: async (ch, arg) => {
+      ipcCalls.push({ ch, arg });
+      if (ch === "agy-studio:send-live-edit") return { ok: true, items: [], allItems: [] };
+      return { ok: true };
+    },
+    send: () => {},
+    sendSync: () => ({ ok: true }),
+    on: () => {},
+    removeListener: () => {},
+  };
+
+  const comp = doc.createElement("div");
+  comp.id = "antigravity.agentSidePanelInputBox";
+  comp.className = "surface-composer";
+  comp.getBoundingClientRect = () => ({ left: 100, top: 700, width: 680, height: 110, right: 780, bottom: 810 });
+
+  const audioWrap = doc.createElement("div");
+  audioWrap.setAttribute("data-no-scroll-jump", "true");
+  const audioEl = doc.createElement("audio");
+  const sampleAudioDataUrl = "data:audio/webm;codecs=opus;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwH/////////";
+  audioEl.setAttribute("src", sampleAudioDataUrl);
+  let audioRemoveClicks = 0;
+  const rmAudioBtn = doc.createElement("button");
+  rmAudioBtn.setAttribute("aria-label", "Remove audio");
+  rmAudioBtn.click = () => { audioRemoveClicks += 1; if (audioWrap.parentNode) audioWrap.parentNode.removeChild(audioWrap); };
+  audioWrap.appendChild(audioEl);
+  audioWrap.appendChild(rmAudioBtn);
+
+  const editable = doc.createElement("div");
+  editable.setAttribute("contenteditable", "true");
+  editable.setAttribute("role", "textbox");
+  editable.textContent = "";
+
+  const footer = doc.createElement("div");
+  footer.className = "agy-composer-footer";
+  footer.getBoundingClientRect = () => ({ left: 100, top: 775, width: 680, height: 32, right: 780, bottom: 807 });
+  const leftCluster = doc.createElement("div");
+  const rightCluster = doc.createElement("div");
+  rightCluster.getBoundingClientRect = () => ({ left: 480, top: 775, width: 300, height: 32, right: 780, bottom: 807 });
+  const turboBtn = doc.createElement("button");
+  turboBtn.setAttribute("data-testid", "permissions-selector-trigger");
+  turboBtn.textContent = "Турбо";
+  const sendBtn = doc.createElement("button");
+  sendBtn.setAttribute("type", "submit");
+  rightCluster.appendChild(turboBtn);
+  rightCluster.appendChild(sendBtn);
+  footer.appendChild(leftCluster);
+  footer.appendChild(rightCluster);
+
+  comp.appendChild(audioWrap);
+  comp.appendChild(editable);
+  comp.appendChild(footer);
+  doc.body.appendChild(comp);
+
+  const translator = createDomTranslator({ document: doc, window: win, dictionary, applyDynamicRules, initialLocale: "ru" });
+  translator.init();
+  const panel = studioMod.createStudioPanel({
+    document: doc,
+    window: win,
+    ipcRenderer: ipc,
+    translator,
+    initialLocale: "ru",
+    buildStyles: buildStudioStyles,
+    telemetryEngine: createTelemetryEngine(),
+  });
+  try {
+    panel.init();
+    panel.applyRemoteState({
+      settings: {
+        liveEditInline: { enabled: true, showChatDock: true, dockPlacement: "inline" },
+        optimization: { voiceEnabled: true, voiceInputMode: "native" },
+      },
+    });
+    panel.pollStream();
+
+    // Verify inline Tools button mounted immediately before Turbo with stroke SVGs (no rx-it-dot)
+    const toolsBtn = rightCluster.querySelector('[data-rudex-inline-tools="1"]');
+    assert.ok(toolsBtn, "Inline Tools button must mount inside .agy-composer-footer right cluster");
+    assert.equal(rightCluster.children.indexOf(toolsBtn) + 1, rightCluster.children.indexOf(turboBtn), "Inline Tools button must sit immediately before native Turbo button");
+    assert.ok(toolsBtn.innerHTML.includes("rx-it-icon") && toolsBtn.innerHTML.includes("rx-it-chev"), "Inline Tools button must render stroke sliders + chevron SVGs");
+    assert.equal(toolsBtn.innerHTML.includes("rx-it-dot"), false, "Legacy gray dot (.rx-it-dot) must be removed");
+    const toolsStyle = doc.getElementById("rudex-inline-tools-style");
+    assert.ok(toolsStyle && toolsStyle.textContent.includes("background: transparent !important;") && toolsStyle.textContent.includes("top: var(--rudex-snow-y, 4px) !important;"), "Host inline tools style must match ghost Turbo button and include flush snow baseline");
+
+    // Verify syncHostVoiceInputModeFlag toggles boolean enable-audio-transcription flag cleanly
+    panel.syncHostVoiceInputModeFlag("dictation_stt");
+    const sttRaw = JSON.parse(lsStore.get("jetski.developer.customFlagOverrides") || "{}");
+    assert.equal(sttRaw["enable-audio-transcription"], true, "dictation_stt must enable boolean enable-audio-transcription in customFlagOverrides");
+    assert.equal(lsStore.get("rudex.voiceSttFlagOwned"), "1");
+    assert.ok(flagEvents.length >= 1, "Must dispatch agy-flag-overrides-write event");
+
+    panel.syncHostVoiceInputModeFlag("native");
+    assert.equal(lsStore.has("jetski.developer.customFlagOverrides"), false, "Switching back to native must cleanly clear Rudex enable-audio-transcription override");
+
+    // Verify subagent/secondary right-pane composer NEVER steals Tools button or pulls popover to bottom-right, and React detach auto-heals!
+    const subComp = doc.createElement("div");
+    subComp.className = "surface-composer";
+    subComp.getBoundingClientRect = () => ({ left: 1620, top: 820, width: 280, height: 80, right: 1900, bottom: 900 });
+    const subEd = doc.createElement("div");
+    subEd.setAttribute("contenteditable", "true");
+    subEd.setAttribute("role", "textbox");
+    subEd.getBoundingClientRect = () => ({ left: 1630, top: 830, width: 260, height: 32, right: 1890, bottom: 862 });
+    subComp.appendChild(subEd);
+    doc.body.appendChild(subComp);
+    win.innerWidth = 1920;
+    win.innerHeight = 1080;
+    editable.getBoundingClientRect = () => ({ left: 120, top: 710, width: 640, height: 40, right: 760, bottom: 750 });
+    const foundMain = v5Core.rv5FindNativeComposer(doc);
+    assert.equal(foundMain.container, comp, "rv5FindNativeComposer must select centered main composer over narrow right-side subagent composer");
+
+    // Simulate React unmounting footer button during subagent streaming -> pollStream must auto-reattach it inside main composer
+    if (toolsBtn.parentNode) toolsBtn.parentNode.removeChild(toolsBtn);
+    assert.equal(rightCluster.querySelector('[data-rudex-inline-tools="1"]'), null);
+    panel.pollStream();
+    const healedBtn = rightCluster.querySelector('[data-rudex-inline-tools="1"]');
+    assert.ok(healedBtn, "syncChatDockLiveState must auto-reattach inline Tools button if React re-renders footer during subagent streaming");
+    assert.equal(rightCluster.children.indexOf(healedBtn) + 1, rightCluster.children.indexOf(turboBtn), "Re-attached Tools button must stay immediately before Turbo");
+
+    // Verify Live Edits sends <audio> clip and clicks Remove audio button
+    const sent = await panel.sendInlineLiveEditFromComposer();
+    assert.equal(sent, true, "sendInlineLiveEditFromComposer must accept voice-only Live Edit");
+    assert.equal(audioRemoveClicks, 1, "sendInlineLiveEditFromComposer must click Remove audio button to clear composer");
+    const sendCall = ipcCalls.find((c) => c.ch === "agy-studio:send-live-edit");
+    assert.ok(sendCall && Array.isArray(sendCall.arg.files) && sendCall.arg.files.length === 1, "Live Edit IPC payload must contain captured voice audio file");
+    assert.ok(sendCall.arg.files[0].mime.startsWith("audio/webm") && sendCall.arg.files[0].dataUrl === sampleAudioDataUrl, "Captured voice file must preserve exact audio MIME & data URL");
+
+    // Verify rudex-hook formats voice message cleanly and instructs agent to listen via read_file
+    const tmpHookDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v601-hook-"));
+    try {
+      const convId = "aaaa1111-1111-4111-8111-111111111111";
+      const leDir = path.join(tmpHookDir, "studio_live_edits");
+      const qDir = path.join(leDir, "queue");
+      fs.mkdirSync(qDir, { recursive: true });
+      fs.writeFileSync(path.join(leDir, "pending.flag"), "1\n", "utf8");
+      const audioPath = path.join(tmpHookDir, "le-file-voice-1.webm");
+      fs.writeFileSync(audioPath, Buffer.from("fake-audio-bytes"));
+      fs.writeFileSync(path.join(qDir, "le-voice-1.json"), JSON.stringify({
+        id: "le-voice-1",
+        chatKey: convId,
+        text: "",
+        images: [],
+        files: [{ name: "voice-1.webm", mime: "audio/webm", path: audioPath }],
+        status: "pending",
+        createdAt: Date.now(),
+      }), "utf8");
+      const hookRun = spawnSync(process.execPath, [path.join(SKILL_DIR, "scripts", "rudex-hook.js")], {
+        input: JSON.stringify({ hookEventName: "PreInvocation", conversationId: convId }),
+        encoding: "utf8",
+        timeout: 8000,
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpHookDir, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+      });
+      assert.equal(hookRun.status, 0, hookRun.stderr);
+      const hookOut = JSON.parse(String(hookRun.stdout || "{}"));
+      const hookText = JSON.stringify(hookOut);
+      assert.ok(hookText.includes("Голосовое сообщение (voice-1.webm):"), "Hook prompt must label audio attachments as Голосовое сообщение");
+      assert.ok(hookText.includes("голосовые сообщения прочитай/прослушай через read_file"), "Hook prompt must instruct agent to inspect voice messages via read_file");
+    } finally {
+      fs.rmSync(tmpHookDir, { recursive: true, force: true });
+    }
+
+    // Verify rudex-v5-ui renders compact playable audio widget inside live-edit bubble
+    const chatWrap = doc.createElement("div");
+    const resp = doc.createElement("div");
+    resp.setAttribute("data-testid", "agent-response");
+    chatWrap.appendChild(resp);
+    doc.body.appendChild(chatWrap);
+    v5Ui.rv5SyncLiveChatBubbles(doc, {
+      liveEdits: [{
+        id: "le-voice-ui",
+        status: "pending",
+        createdAt: Date.now(),
+        text: "",
+        images: [],
+        files: [{ name: "voice-1.webm", mime: "audio/webm", previewDataUrl: sampleAudioDataUrl }],
+        anchorRespIdx: 0,
+      }],
+      liveEditInline: { enabled: true, showInChat: true },
+      isRu: true,
+      isLight: false,
+    });
+    const bubbleSlot = doc.querySelector("[data-rudex-live-slot]");
+    assert.ok(bubbleSlot && bubbleSlot.innerHTML.includes('class="rx-cb-audio"') && bubbleSlot.innerHTML.includes("Голосовое"), "Live-edit chat bubble must render playable <audio> player for voice supplements");
+  } finally {
+    panel.destroy();
+    translator.destroy();
+  }
+});
+
+test("Rudex v6.0.2: native div sidebar dock audit, flush snow/single border/hide-snow-btn, local Voice Message recorder, and zero-dup/zero-truncation Live Edits", async () => {
+  const te = require(path.join(RES_DIR, "theme-engine.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const studioMod = require(path.join(RES_DIR, "studio-panel.js"));
+  const { createTelemetryEngine } = require(path.join(RES_DIR, "telemetry-engine.js"));
+  const mainSrc = fs.readFileSync(path.join(SKILL_DIR, "scripts", "i18n-main.js"), "utf8");
+  const panelSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+  const optSrc = fs.readFileSync(path.join(RES_DIR, "rudex-optimizer.js"), "utf8");
+
+  // 1) Source-level invariants for Russian-layout-safe clear, Lexical API clear, hideSnowDismissBtn backend, and MediaRecorder double-wrap guard
+  const clearIpcIdx = mainSrc.indexOf('ipcMain.handle("agy-studio:clear-focused-input"');
+  const nextIpcIdx = mainSrc.indexOf('ipcMain.handle("agy-studio:open-native-settings"', clearIpcIdx);
+  assert.ok(clearIpcIdx !== -1 && nextIpcIdx > clearIpcIdx, "i18n-main.js must register agy-studio:clear-focused-input");
+  const clearIpcSlice = mainSrc.slice(clearIpcIdx, nextIpcIdx);
+  assert.ok(clearIpcSlice.includes("wc.selectAll()") && clearIpcSlice.includes("wc.delete()"), "clear-focused-input must use layout-independent wc.selectAll()+wc.delete()");
+  assert.equal(clearIpcSlice.includes("sendInputEvent"), false, "clear-focused-input must NOT use sendInputEvent Ctrl+a/Backspace (breaks on Russian keyboard layout)");
+  assert.ok(mainSrc.includes("hideSnowDismissBtn: false") && mainSrc.includes("hideSnowDismissBtn: src.hideSnowDismissBtn === true"), "i18n-main.js must persist & sanitize hideSnowDismissBtn");
+
+  const mwClearIdx = panelSrc.indexOf("function buildMainWorldComposerClearScript(");
+  assert.ok(mwClearIdx !== -1);
+  const mwClearSlice = panelSrc.slice(mwClearIdx, mwClearIdx + 2400);
+  assert.ok(mwClearSlice.includes("parseEditorState") && mwClearSlice.includes("setEditorState"), "Main-World clear must reset Lexical via parseEditorState/setEditorState");
+  assert.equal(mwClearSlice.includes('"deleteContentBackward"'), false, "Main-World clear must NOT dispatch 1-char-eating deleteContentBackward");
+  assert.ok(optSrc.includes("__rudexVoiceMemoStream"), "rudex-optimizer.js WrappedMR must skip Rudex local voice memo streams");
+
+  // 2) Theme engine: non-claude-code flush snow, claude-code offsetTop+4 snow, single border on custom theme, hideSnowDismissBtn toggle
+  {
+    const { doc, win } = createMockDom();
+    const themeEngine = te.createThemeEngine({ document: doc, window: win });
+    try {
+      const comp = doc.createElement("div");
+      comp.id = "antigravity.agentSidePanelInputBox";
+      comp.className = "surface-composer";
+      const topRow = doc.createElement("div");
+      topRow.setAttribute("data-testid", "input-box-bottom-toolbar");
+      topRow.getBoundingClientRect = () => ({ left: 300, top: 680, width: 640, height: 34, right: 940, bottom: 714 });
+      const card = doc.createElement("div");
+      card.className = "surface-composer-card";
+      card.offsetTop = 34;
+      card.getBoundingClientRect = () => ({ left: 300, top: 714, width: 640, height: 84, right: 940, bottom: 798 });
+      const inputRow = doc.createElement("div");
+      inputRow.getBoundingClientRect = () => ({ left: 300, top: 714, width: 640, height: 52, right: 940, bottom: 766 });
+      const cardEd = doc.createElement("div");
+      cardEd.setAttribute("contenteditable", "true");
+      cardEd.setAttribute("role", "textbox");
+      cardEd.getBoundingClientRect = () => ({ left: 312, top: 722, width: 616, height: 36, right: 928, bottom: 758 });
+      inputRow.appendChild(cardEd);
+      const footerRow = doc.createElement("div");
+      footerRow.className = "agy-composer-footer";
+      footerRow.getBoundingClientRect = () => ({ left: 300, top: 766, width: 640, height: 32, right: 940, bottom: 798 });
+      const modelTrig = doc.createElement("button");
+      modelTrig.setAttribute("data-testid", "model-selector-trigger");
+      modelTrig.textContent = "Gemini 4";
+      modelTrig.getBoundingClientRect = () => ({ left: 312, top: 770, width: 120, height: 24, right: 432, bottom: 794 });
+      footerRow.appendChild(modelTrig);
+      const wsBtn = doc.createElement("button");
+      wsBtn.textContent = "antigravity-ru";
+      wsBtn.getBoundingClientRect = () => ({ left: 312, top: 686, width: 110, height: 22, right: 422, bottom: 708 });
+      topRow.appendChild(wsBtn);
+
+      const nGdOverlay = doc.createElement("div");
+      nGdOverlay.className = "pointer-events-none absolute inset-0";
+      nGdOverlay.setAttribute("aria-hidden", "true");
+
+      const dragOverlay = doc.createElement("div");
+      dragOverlay.className = "pointer-events-none absolute inset-0";
+      dragOverlay.setAttribute("aria-hidden", "true");
+
+      const frostOverlay = doc.createElement("div");
+      frostOverlay.setAttribute("data-testid", "holiday-frost-overlay");
+      frostOverlay.setAttribute("aria-hidden", "true");
+      frostOverlay.className = "pointer-events-none absolute inset-0 -z-[1] overflow-hidden rounded-[inherit]";
+      frostOverlay.clientWidth = 640;
+      frostOverlay.clientHeight = 118;
+      const frostCanvas = doc.createElement("canvas");
+      frostCanvas.style.width = "640px";
+      frostCanvas.style.height = "84px";
+      frostOverlay.appendChild(frostCanvas);
+      card.appendChild(frostOverlay);
+      card.appendChild(dragOverlay);
+      card.appendChild(inputRow);
+      card.appendChild(footerRow);
+
+      const snow = doc.createElement("div");
+      snow.setAttribute("data-testid", "holiday-snow-overlay");
+      snow.className = "pointer-events-none absolute inset-0 z-[2]";
+      const snowCanvas = doc.createElement("canvas");
+      snow.appendChild(snowCanvas);
+      const snowRidge = doc.createElement("div");
+      snowRidge.setAttribute("data-testid", "holiday-snow-ridge-hit");
+      snow.appendChild(snowRidge);
+      const snowDismissBtn = doc.createElement("button");
+      snowDismissBtn.setAttribute("data-testid", "holiday-frost-dismiss-button");
+      snowDismissBtn.textContent = "Hide snow";
+      snowDismissBtn.getBoundingClientRect = () => ({ left: 860, top: 620, width: 80, height: 24, right: 940, bottom: 644 });
+      snow.appendChild(snowDismissBtn);
+
+      comp.getBoundingClientRect = () => ({ left: 300, top: 680, width: 640, height: 118, right: 940, bottom: 798 });
+      comp.appendChild(nGdOverlay);
+      comp.appendChild(snow);
+      comp.appendChild(topRow);
+      comp.appendChild(card);
+      doc.body.appendChild(comp);
+
+      const forbiddenOverlayAttrs = [
+        "data-rudex-comp-top-row",
+        "data-rudex-comp-empty-slot",
+        "data-rudex-comp-attach-row",
+        "data-rudex-comp-input-row",
+        "data-rudex-comp-toolbar",
+        "data-rudex-comp-stack",
+        "data-rudex-bg-shell",
+        "data-rudex-light-fix",
+      ];
+      const assertOverlaysUntouched = (label) => {
+        for (const [nodeName, nodeEl] of [["snow", snow], ["frost", frostOverlay], ["nGd", nGdOverlay], ["drag", dragOverlay], ["snowBtn", snowDismissBtn]]) {
+          for (const attr of forbiddenOverlayAttrs) {
+            assert.equal(nodeEl.hasAttribute(attr), false, `${label}: ${nodeName} must NEVER receive ${attr} (would hide/break Holiday Snow or Frost!)`);
+          }
+        }
+        assert.equal(doc.documentElement.getAttribute("data-rudex-snow"), "on", `${label}: seasonalSnow must stay on`);
+      };
+
+      // Pure stock native theme keeps native .surface-composer-card isolation
+      const stockNativeCss = te.buildThemeCss({ presetId: "native", uiStyle: { preset: "antigravity", composer: "antigravity" } });
+      assert.ok(stockNativeCss.includes(".surface-composer-card {\n  isolation: isolate;\n}"), "Stock native theme must preserve inner .surface-composer-card isolation");
+
+      // Full 8-way live switch matrix across all UI styles & themes (including exact user bug: switching to Claude Code UI style live!)
+      const styleMatrix = [
+        { label: "1:native+antigravity", cfg: { presetId: "native", uiStyle: { preset: "antigravity", composer: "antigravity", chat: "antigravity", modelSelector: "antigravity" } }, expectSnowY: "" },
+        { label: "2:native+claude-code", cfg: { presetId: "native", uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" } }, expectSnowY: "38px" },
+        { label: "3:native+codex", cfg: { presetId: "native", uiStyle: { preset: "codex", composer: "codex", chat: "codex", modelSelector: "codex" } }, expectSnowY: "" },
+        { label: "4:native+opencode", cfg: { presetId: "native", uiStyle: { preset: "opencode", composer: "opencode", chat: "opencode", modelSelector: "opencode" } }, expectSnowY: "" },
+        { label: "5:cc-dark+claude-code", cfg: { presetId: "claude-code-dark", uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" } }, expectSnowY: "38px" },
+        { label: "6:cc-light+claude-code", cfg: { presetId: "claude-code-light", uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" } }, expectSnowY: "38px" },
+        { label: "7:wallpaper+claude-code", cfg: { presetId: "native", wallpaper: { type: "gradient", gradientPreset: "aurora" }, uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" } }, expectSnowY: "38px" },
+        { label: "8:back-to-native+antigravity", cfg: { presetId: "native", messageStyle: "solid", uiStyle: { preset: "antigravity", composer: "antigravity", chat: "antigravity", modelSelector: "antigravity" } }, expectSnowY: "" },
+      ];
+      for (const step of styleMatrix) {
+        themeEngine.apply(step.cfg);
+        assertOverlaysUntouched(step.label);
+        assert.equal(comp.style.getPropertyValue("--rudex-snow-y"), step.expectSnowY, `${step.label}: --rudex-snow-y mismatch on live switch`);
+        if (step.expectSnowY) {
+          assert.equal(comp.style.getPropertyValue("--rudex-frost-top"), "34px", `${step.label}: --rudex-frost-top must match inputRow offsetTop`);
+          assert.equal(comp.style.getPropertyValue("--rudex-frost-h"), "52px", `${step.label}: --rudex-frost-h must match inputRow height`);
+          assert.equal(topRow.getAttribute("data-rudex-comp-top-row"), "1", `${step.label}: real workspace topRow must still get data-rudex-comp-top-row=1`);
+        } else {
+          assert.equal(comp.style.getPropertyValue("--rudex-frost-top"), "", `${step.label}: non-claude-code must clear --rudex-frost-top`);
+          assert.equal(comp.style.getPropertyValue("--rudex-frost-h"), "", `${step.label}: non-claude-code must clear --rudex-frost-h`);
+        }
+      }
+
+      // Also verify when Hide snow button is absent from DOM (suppressDismissButton=true): snow & frost STILL never get hidden!
+      snow.removeChild(snowDismissBtn);
+      themeEngine.apply({
+        presetId: "native",
+        uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" },
+        hideSnowDismissBtn: false,
+      });
+      assert.equal(snow.hasAttribute("data-rudex-comp-top-row"), false, "Snow without button must NEVER get comp-top-row");
+      assert.equal(snow.hasAttribute("data-rudex-comp-empty-slot"), false, "Snow without button must NEVER get comp-empty-slot");
+      assert.equal(frostOverlay.hasAttribute("data-rudex-comp-top-row"), false, "Frost must NEVER get comp-top-row");
+      assert.equal(comp.style.getPropertyValue("--rudex-snow-y"), "38px");
+      assert.equal(doc.documentElement.getAttribute("data-rudex-hide-snow-btn"), "0");
+
+      // Claude Code Dark theme with Antigravity composer (exact earlier screenshot scenario!):
+      // MUST lift frost containing block to outer .surface-composer (position: static + isolation: auto on .surface-composer-card)
+      // AND pulse card padding-bottom when frost <canvas> height is stale (84px vs 118px)!
+      frostOverlay.__rudexFrostSynced = "";
+      frostCanvas.style.height = "84px";
+      themeEngine.apply({
+        presetId: "claude-code-dark",
+        uiStyle: { preset: "antigravity", composer: "antigravity", chat: "antigravity", modelSelector: "antigravity" },
+        hideSnowDismissBtn: true,
+      });
+      assert.equal(comp.style.getPropertyValue("--rudex-snow-y"), "", "Claude Code theme with Antigravity composer must clear --rudex-snow-y so snow sits flush on outer top edge");
+      assert.equal(card.style.getPropertyValue("padding-bottom"), "4.5px", "Stale frost <canvas> height must pulse card ResizeObserver so Antigravity redraws frost across full composer");
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(card.style.getPropertyValue("padding-bottom"), "", "ResizeObserver pulse on card must clean up on next animation frame");
+      assert.equal(doc.documentElement.getAttribute("data-rudex-hide-snow-btn"), "1", "hideSnowDismissBtn=true must stamp data-rudex-hide-snow-btn=1");
+      const cssEl = doc.getElementById("rudex-studio-theme");
+      assert.ok(cssEl && cssEl.textContent.includes('html[data-rudex-hide-snow-btn="1"]'), "Theme CSS must hide native Hide snow button when hideSnowDismissBtn=true");
+      assert.ok(cssEl.textContent.includes('[data-rudex-theme-composer="1"].surface-composer {\n  position: relative !important;\n  isolation: isolate !important;\n  padding: 0 !important;\n}'), "Unified custom-theme composer must isolate outer .surface-composer for -z-[1] frost");
+      assert.ok(cssEl.textContent.includes('[data-rudex-theme-composer="1"] > .surface-composer-card {\n  position: static !important;\n  isolation: auto !important;\n  border-radius: inherit !important;'), "Unified custom-theme composer must set .surface-composer-card to position:static + isolation:auto so frost spans full outer box without mid-wall cutoff");
+      assert.equal(cssEl.textContent.includes(".surface-composer-card {\n  isolation: isolate;\n}"), false, "Custom theme must NOT trap frost stacking context inside .surface-composer-card");
+    } finally {
+      themeEngine.destroy();
+    }
+  }
+
+  // 3) Widget 6-slot dock audit (native div sidebar detection, middle-right pixel coords, bottom-left side affinity & snow dodge),
+  //    UI switch presence, zero-dup/zero-truncation Live Edits, and local Voice Message recorder
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1440;
+  win.innerHeight = 900;
+  const prevGlobals = {
+    rv5FindNativeComposer: globalThis.rv5FindNativeComposer,
+    rv5ReadEditableText: globalThis.rv5ReadEditableText,
+    rv5ReadLiveEditBadge: globalThis.rv5ReadLiveEditBadge,
+    rv5SyncLiveChatBubbles: globalThis.rv5SyncLiveChatBubbles,
+    rv5GetActiveChatKey: globalThis.rv5GetActiveChatKey,
+  };
+  globalThis.rv5FindNativeComposer = v5Core.rv5FindNativeComposer;
+  globalThis.rv5ReadEditableText = v5Core.rv5ReadEditableText;
+  globalThis.rv5GetActiveChatKey = () => "conv-v602";
+
+  // Build native Antigravity DOM with a <div>-only left sidebar (NO <aside>, NO data-rudex-bg-sidebar!)
+  const topHeader = doc.createElement("div");
+  topHeader.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 42, right: 1440, bottom: 42 });
+  const sidebarDiv = doc.createElement("div");
+  sidebarDiv.getBoundingClientRect = () => ({ left: 0, top: 42, width: 228, height: 858, right: 228, bottom: 900 });
+  const newChatBtn = doc.createElement("button");
+  newChatBtn.textContent = "+ Новый чат";
+  newChatBtn.getBoundingClientRect = () => ({ left: 10, top: 50, width: 204, height: 34, right: 214, bottom: 84 });
+  sidebarDiv.appendChild(newChatBtn);
+  doc.body.appendChild(topHeader);
+  doc.body.appendChild(sidebarDiv);
+
+  const comp = doc.createElement("div");
+  comp.id = "antigravity.agentSidePanelInputBox";
+  comp.className = "surface-composer";
+  comp.getBoundingClientRect = () => ({ left: 320, top: 760, width: 760, height: 112, right: 1080, bottom: 872 });
+  const card = doc.createElement("div");
+  card.className = "surface-composer-card";
+  card.getBoundingClientRect = () => ({ left: 320, top: 760, width: 760, height: 112, right: 1080, bottom: 872 });
+  const snowOverlay = doc.createElement("div");
+  snowOverlay.setAttribute("data-testid", "holiday-snow-overlay");
+  snowOverlay.getBoundingClientRect = () => ({ left: 320, top: 746, width: 760, height: 18, right: 1080, bottom: 764 });
+  const editable = doc.createElement("div");
+  editable.setAttribute("contenteditable", "true");
+  editable.setAttribute("role", "textbox");
+  editable.textContent = "почему то дублируется";
+  editable.getBoundingClientRect = () => ({ left: 336, top: 774, width: 720, height: 44, right: 1056, bottom: 818 });
+  const footer = doc.createElement("div");
+  footer.className = "agy-composer-footer";
+  footer.getBoundingClientRect = () => ({ left: 320, top: 832, width: 760, height: 32, right: 1080, bottom: 864 });
+  const micBtn = doc.createElement("button");
+  micBtn.setAttribute("aria-label", "Record voice message");
+  micBtn.getBoundingClientRect = () => ({ left: 990, top: 834, width: 28, height: 28, right: 1018, bottom: 862 });
+  const cancelBtn = doc.createElement("button");
+  cancelBtn.setAttribute("data-testid", "input-cancel-button");
+  cancelBtn.setAttribute("aria-label", "Stop");
+  cancelBtn.getBoundingClientRect = () => ({ left: 1030, top: 834, width: 28, height: 28, right: 1058, bottom: 862 });
+  const fileInp = doc.createElement("input");
+  fileInp.setAttribute("type", "file");
+  let attachedFileChanges = 0;
+  fileInp.addEventListener("change", () => { attachedFileChanges += 1; });
+  footer.appendChild(micBtn);
+  footer.appendChild(cancelBtn);
+  card.appendChild(editable);
+  card.appendChild(footer);
+  comp.appendChild(snowOverlay);
+  comp.appendChild(fileInp);
+  comp.appendChild(card);
+  doc.body.appendChild(comp);
+
+  // Mock navigator.mediaDevices + MediaRecorder for local Voice Message recording
+  let stoppedTracks = 0;
+  const fakeTrack = { stop: () => { stoppedTracks += 1; } };
+  let capturedStream = null;
+  win.navigator = {
+    mediaDevices: {
+      getUserMedia: async () => {
+        capturedStream = { getTracks: () => [fakeTrack] };
+        return capturedStream;
+      },
+    },
+  };
+  let lastRecorderInstance = null;
+  win.MediaRecorder = class FakeMediaRecorder {
+    constructor(stream, opts) {
+      this.stream = stream;
+      this.mimeType = (opts && opts.mimeType) || "audio/webm";
+      this.state = "inactive";
+      this.ondataavailable = null;
+      this.onstop = null;
+      this.onerror = null;
+      lastRecorderInstance = this;
+    }
+    static isTypeSupported() { return true; }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      if (typeof this.ondataavailable === "function") {
+        this.ondataavailable({ data: new Blob([Buffer.from("rudex-audio-bytes")], { type: "audio/webm" }) });
+      }
+      if (typeof this.onstop === "function") this.onstop();
+    }
+  };
+  win.FileReader = class FakeFileReader {
+    readAsDataURL(blob) {
+      Promise.resolve(blob.arrayBuffer()).then((ab) => {
+        this.result = "data:audio/webm;base64," + Buffer.from(ab).toString("base64");
+        if (typeof this.onload === "function") this.onload();
+        if (typeof this.onloadend === "function") this.onloadend();
+      });
+    }
+  };
+
+  const sentLiveEdits = [];
+  const savedAppearances = [];
+  const ipc = {
+    invoke: async (ch, arg) => {
+      if (ch === "agy-studio:send-live-edit") {
+        sentLiveEdits.push(arg);
+        return { ok: true, items: [], allItems: [] };
+      }
+      if (ch === "agy-studio:save-settings" && arg && arg.appearance) {
+        savedAppearances.push(arg.appearance);
+      }
+      return { ok: true };
+    },
+    send: () => {},
+    sendSync: () => ({ ok: true }),
+    on: () => {},
+    removeListener: () => {},
+  };
+
+  const themeEngine = te.createThemeEngine({ document: doc, window: win });
+  const translator = createDomTranslator({ document: doc, window: win, dictionary, applyDynamicRules, initialLocale: "ru" });
+  translator.init();
+  const panel = studioMod.createStudioPanel({
+    document: doc,
+    window: win,
+    ipcRenderer: ipc,
+    translator,
+    themeEngine,
+    initialLocale: "ru",
+    buildStyles: buildStudioStyles,
+    telemetryEngine: createTelemetryEngine(),
+  });
+
+  try {
+    panel.init();
+    panel.applyRemoteState({
+      settings: {
+        dockPosition: "top-left",
+        viewMode: "mini",
+        liveEditInline: { enabled: true, showChatDock: true, dockPlacement: "inline" },
+        optimization: { voiceEnabled: true, voiceInputMode: "native" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // A) Top-left native <div> sidebar audit: MUST clear sidebar (right=228) AND top bar (bottom=42) -> never overlap "+ Новый чат"!
+    const hm = panel.measureHostUiMetrics();
+    assert.ok(hm.sidebarRight >= 228, `measureHostUiMetrics must detect <div> left sidebar without <aside> (got sidebarRight=${hm.sidebarRight})`);
+    const shadow = doc.getElementById("rudex-studio-host").shadowRoot;
+    const widgetMount = shadow.querySelector(".widget-wrap");
+    assert.ok(parseInt(widgetMount.style.left, 10) >= 240, `top-left widget must dock right of <div> sidebar (>=240px, got ${widgetMount.style.left})`);
+    assert.ok(parseInt(widgetMount.style.top, 10) >= 50, `top-left widget must dock below top header (>=50px, got ${widgetMount.style.top})`);
+
+    // B) Middle-right explicit numeric coordinates
+    panel.applyRemoteState({ settings: { dockPosition: "middle-right", viewMode: "mini" } });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(/^\d+px$/.test(widgetMount.style.top) && /^\d+px$/.test(widgetMount.style.right), `middle-right must assign explicit pixel top & right (got top=${widgetMount.style.top}, right=${widgetMount.style.right})`);
+
+    // C) Appearance -> Theme & Widgets -> Composer both expose "Скрывать кнопку «Скрыть снег ×»"
+    panel.setHideSnowDismissBtn(true);
+    assert.equal(doc.documentElement.getAttribute("data-rudex-hide-snow-btn"), "1");
+    panel.setOpen(true, { tab: "appearance", appSub: "theme" });
+    await new Promise((r) => setTimeout(r, 20));
+    const themeHtml = shadow.querySelector(".modal-mount").innerHTML;
+    assert.ok(themeHtml.includes("Скрывать кнопку «Скрыть снег ×»") && themeHtml.includes('data-action="toggle-hide-snow-btn"'), "Appearance -> Theme must show hideSnowDismissBtn toggle");
+    panel.setOpen(true, { tab: "settings", subTab: "widget", widgetSub: "composer" });
+    await new Promise((r) => setTimeout(r, 20));
+    const compSubHtml = shadow.querySelector(".modal-mount").innerHTML;
+    assert.ok(compSubHtml.includes("Скрывать кнопку «Скрыть снег ×»") && compSubHtml.includes('data-action="toggle-hide-snow-btn"'), "Widgets -> Composer must also show hideSnowDismissBtn toggle");
+    panel.setOpen(false);
+
+    const emitDoc = (ev) => {
+      for (const fn of (doc.listeners.get(ev.type) || [])) fn(ev);
+    };
+
+    // D) Zero-duplicate & zero-truncation Live Edits (e.repeat + unmounted <img> DOM echo + truncated residual prefix)
+    let repeatPrevented = false;
+    emitDoc({
+      type: "keydown",
+      key: "Enter",
+      repeat: true,
+      target: editable,
+      preventDefault: () => { repeatPrevented = true; },
+      stopPropagation: () => {},
+      stopImmediatePropagation: () => {},
+    });
+    assert.equal(repeatPrevented, true, "Held Enter key repeat during generation must be swallowed");
+    assert.equal(sentLiveEdits.length, 0, "Held Enter key repeat must NEVER send a Live Edit");
+
+    // Add screenshot thumbnail whose Remove button intentionally leaves <img> in DOM (simulating 35ms async React unmount race!)
+    const imgWrap = doc.createElement("div");
+    const thumbImg = doc.createElement("img");
+    thumbImg.setAttribute("src", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+    thumbImg.getBoundingClientRect = () => ({ left: 336, top: 762, width: 48, height: 48, right: 384, bottom: 810 });
+    const rmImgBtn = doc.createElement("button");
+    rmImgBtn.setAttribute("aria-label", "Remove attachment");
+    imgWrap.appendChild(thumbImg);
+    imgWrap.appendChild(rmImgBtn);
+    card.insertBefore(imgWrap, editable);
+
+    const firstSent = await panel.sendInlineLiveEditFromComposer();
+    assert.equal(firstSent, true, "Initial text+screenshot Live Edit must succeed");
+    assert.equal(sentLiveEdits.length, 1);
+    assert.equal(sentLiveEdits[0].text, "почему то дублируется");
+    assert.equal(sentLiveEdits[0].images.length, 1);
+    assert.ok(Number(thumbImg.getAttribute("data-rudex-le-consumed")) > 0, "Sent <img> must be marked consumed with TTL");
+
+    // Simulate 35ms later: text cleared, <img> STILL in DOM -> must NOT emit empty-text duplicate screenshot!
+    editable.textContent = "";
+    const dupImgSent = await panel.sendInlineLiveEditFromComposer();
+    assert.equal(dupImgSent, false, "Unmounted <img> still in DOM 35ms later must NOT trigger empty-text duplicate Live Edit");
+    assert.equal(sentLiveEdits.length, 1);
+
+    // Simulate truncated residual prefix ("почему то") -> must be suppressed!
+    editable.textContent = "почему то";
+    const truncSent = await panel.sendInlineLiveEditFromComposer();
+    assert.equal(truncSent, false, "Residual truncated prefix within 1200ms must be suppressed");
+    assert.equal(sentLiveEdits.length, 1);
+
+    // Distinct new message right afterward -> MUST send cleanly!
+    editable.textContent = "совсем другое уточнение";
+    const distinctSent = await panel.sendInlineLiveEditFromComposer();
+    assert.equal(distinctSent, true, "Distinct new Live Edit must still send immediately");
+    assert.equal(sentLiveEdits.length, 2);
+    assert.equal(sentLiveEdits[1].text, "совсем другое уточнение");
+
+    // E) Voice Input Mode V2: native & dictation_stt pass straight through to stock Antigravity; audio_clip records local voice clip
+    // Make chat idle (remove cancel button)
+    footer.removeChild(cancelBtn);
+    let nativeMicPrevented = false;
+    emitDoc({
+      type: "click",
+      target: micBtn,
+      preventDefault: () => { nativeMicPrevented = true; },
+      stopPropagation: () => {},
+      stopImmediatePropagation: () => {},
+    });
+    assert.equal(nativeMicPrevented, false, "In default native mode, mic click MUST pass 100% through to stock Antigravity");
+    assert.equal(panel.isLocalVoiceMemoActive(), false);
+
+    // Switch to audio_clip mode: mic click records local voice clip & stops mic track cleanly
+    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "audio_clip" } } });
+    let micPrevented = false;
+    emitDoc({
+      type: "click",
+      target: micBtn,
+      preventDefault: () => { micPrevented = true; },
+      stopPropagation: () => {},
+      stopImmediatePropagation: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(micPrevented, true, "In audio_clip mode, mic click must intercept to record local voice clip");
+    assert.equal(panel.isLocalVoiceMemoActive(), true, "Local MediaRecorder voice memo must become active");
+    assert.equal(Boolean(capturedStream && capturedStream.__rudexVoiceMemoStream), true, "Stream must be tagged __rudexVoiceMemoStream to avoid double-wrapping");
+    assert.ok(card.querySelector('[data-rudex-voice-memo-bar="1"]'), "Recording bar must mount inside composer card");
+    assert.ok(lastRecorderInstance && lastRecorderInstance.state === "recording");
+
+    const clip = await panel.stopLocalVoiceMemoRecording({ cancel: false });
+    assert.ok(clip && clip.dataUrl && clip.dataUrl.startsWith("data:audio/webm;base64,"), "Stopping recording must produce valid audio/webm dataUrl");
+    assert.equal(panel.isLocalVoiceMemoActive(), false, "Recorder must return to inactive state");
+    assert.equal(stoppedTracks, 1, "Mic audio track must be stopped immediately after recording");
+    assert.equal(attachedFileChanges, 1, "Recorded voice clip must attach into composer <input type=file>");
+    assert.equal(card.querySelector('[data-rudex-voice-memo-bar="1"]'), null, "Recording bar must unmount cleanly on stop");
+
+    // Switch to dictation_stt mode: mic click must pass straight through to native STT!
+    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt" } } });
+    let sttMicPrevented = false;
+    emitDoc({
+      type: "click",
+      target: micBtn,
+      preventDefault: () => { sttMicPrevented = true; },
+      stopPropagation: () => {},
+      stopImmediatePropagation: () => {},
+    });
+    assert.equal(sttMicPrevented, false, "In dictation_stt mode, mic click must pass through to native Antigravity STT");
+    assert.equal(panel.isLocalVoiceMemoActive(), false);
+  } finally {
+    panel.destroy();
+    themeEngine.destroy();
+    translator.destroy();
+    Object.assign(globalThis, prevGlobals);
+  }
+});
+
+test("Rudex v6.0.3 Zero-Overlap CSS Geometry (↵ vs Scrollbar), Scoped Rules, Editor/Terminal Translator Guard & Voice V2 Safety", () => {
+  const te = require(path.join(RES_DIR, "theme-engine.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const opt = require(path.join(RES_DIR, "rudex-optimizer.js"));
+
+  // 1) Claude Code Composer `↵` vs vertical scrollbar bounding-box clearance (media_1796436223196_70227dff.png regression guard)
+  for (const presetId of ["claude-code-dark", "claude-code-light", "native"]) {
+    const ccCss = te.buildThemeCss(
+      {
+        presetId,
+        uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" },
+      },
+      { hostIsLight: presetId === "claude-code-light" }
+    );
+    // Input row right padding must be <= 5px so 6px scrollbar sits at 5..11px from right border, well clear of ↵ at 19..35px!
+    const inputRowPadMatch = /\[data-rudex-comp-input-row="1"\]:not\(#rudex-studio-host\)[\s\S]*?padding:\s*\d+px\s+(\d+)px\s+\d+px\s+\d+px\s*!important/m.exec(ccCss);
+    assert.ok(inputRowPadMatch, `${presetId}: must define [data-rudex-comp-input-row="1"] padding`);
+    const rowPadRight = Number(inputRowPadMatch[1]);
+    const idleArrowMatch = /\[data-rudex-comp-input-row="1"\]:not\(textarea\):not\(\[contenteditable="true"\]\):not\(\[role="textbox"\]\)::after\s*\{[\s\S]*?right:\s*(\d+)px;/m.exec(ccCss);
+    assert.ok(idleArrowMatch, `${presetId}: must define idle ↵ ::after right offset`);
+    const idleArrowRight = Number(idleArrowMatch[1]);
+    const sbWidthMatch = /\[data-rudex-theme-composer="1"\]\s*::-webkit-scrollbar\s*\{\s*width:\s*(\d+)px/m.exec(ccCss);
+    const sbWidth = sbWidthMatch ? Number(sbWidthMatch[1]) : 6;
+
+    // Geometry check from outer right border: scrollbar spans [1 + rowPadRight .. 1 + rowPadRight + sbWidth]; ↵ starts at idleArrowRight
+    const scrollbarInnerEdge = 1 + rowPadRight + sbWidth;
+    assert.ok(
+      idleArrowRight >= scrollbarInnerEdge + 6,
+      `${presetId}: ↵ right offset (${idleArrowRight}px) must clear vertical scrollbar inner edge (${scrollbarInnerEdge}px) by >=6px!`
+    );
+    // Inner editor must keep >=32px right text padding so multiline text never collides with ↵
+    assert.ok(
+      /\[data-rudex-comp-editor="1"\][\s\S]*?padding:\s*0\s+(3[2-9]|[4-9]\d)px\s+0\s+0\s*!important/m.test(ccCss),
+      `${presetId}: inner composer editor must keep >=32px right padding so text clears ↵`
+    );
+    // Direct textarea fallback must reserve >=38px right padding so text clears both ↵ and scrollbar
+    assert.ok(
+      /\[data-rudex-comp-input-row="1"\]:is\(textarea[\s\S]*?padding:\s*\d+px\s+(3[89]|[4-9]\d)px/m.test(ccCss),
+      `${presetId}: direct-textarea input-row must keep >=38px right padding`
+    );
+    // Menu shortcuts must flex-separate from long Russian labels without unscoped destructive rules
+    assert.ok(ccCss.includes("dropdown-menu-shortcut") && ccCss.includes("flex-shrink: 0"), `${presetId}: menu shortcuts must prevent Russian label collision`);
+    assert.equal(/^\s*\*\s*\{\s*overflow\s*:\s*hidden/m.test(ccCss), false, "Must never emit unscoped global * { overflow: hidden }");
+
+    // Also verify uiPolish: false STILL emits 6px composer scrollbar so 15px Windows scrollbar never overlaps ↵!
+    const ccNoPolishCss = te.buildThemeCss(
+      {
+        presetId,
+        uiPolish: false,
+        uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" },
+      },
+      { hostIsLight: presetId === "claude-code-light" }
+    );
+    assert.ok(
+      /\[data-rudex-theme-composer="1"\][^{]*::-webkit-scrollbar\s*\{\s*width:\s*6px/.test(ccNoPolishCss),
+      `${presetId} (uiPolish=false): must still emit 6px composer scrollbar so native 15px scrollbar never collides with ↵`
+    );
+  }
+
+  // 2) Studio & V5 widget scrollbar / resize-grip anti-overlap assertions
+  const studioCss = buildStudioStyles();
+  assert.ok(
+    /\.modal-body::-webkit-scrollbar-track\s*\{\s*margin-bottom:\s*(1[89]|[2-9]\d)px;\s*\}/.test(studioCss),
+    "Studio .modal-body::-webkit-scrollbar-track must reserve >=18px bottom margin for .modal-resize-grip"
+  );
+  assert.ok(
+    studioCss.includes(".editor-box::-webkit-scrollbar-track") && studioCss.includes("margin-block: 4px"),
+    "Studio .editor-box & .le-textarea scrollbars must inset track vertically from rounded corners/resizers"
+  );
+  const v5ShadowCss = v5Core.rv5BuildExtraShadowCss();
+  assert.ok(
+    v5ShadowCss.includes(".rx-limits-box.is-inline-header") && v5ShadowCss.includes("white-space: nowrap"),
+    "Inline header limits pill must enforce nowrap to prevent vertical slicing"
+  );
+  assert.ok(
+    v5ShadowCss.includes(":has(.rx-lim-resize-grip)"),
+    "Limits box must add clearance padding when .rx-lim-resize-grip is visible"
+  );
+
+  // 3) DOM translator protects Lexical, plaintext-only contenteditable, Monaco, and xterm subtrees
+  const { doc, win } = createMockDom();
+  const lexicalRoot = doc.createElement("div");
+  lexicalRoot.setAttribute("data-lexical-editor", "true");
+  const lexicalSpan = doc.createElement("span");
+  lexicalSpan.textContent = "New Conversation";
+  lexicalRoot.appendChild(lexicalSpan);
+
+  const monacoRoot = doc.createElement("div");
+  monacoRoot.className = "monaco-editor";
+  const monacoLine = doc.createElement("span");
+  monacoLine.textContent = "Settings";
+  monacoRoot.appendChild(monacoLine);
+
+  const xtermRoot = doc.createElement("div");
+  xtermRoot.className = "xterm-screen";
+  const xtermRow = doc.createElement("span");
+  xtermRow.textContent = "Check for Updates";
+  xtermRoot.appendChild(xtermRow);
+
+  doc.body.appendChild(lexicalRoot);
+  doc.body.appendChild(monacoRoot);
+  doc.body.appendChild(xtermRoot);
+
+  const tr = createDomTranslator({ document: doc, window: win, dictionary, applyDynamicRules, initialLocale: "ru" });
+  tr.init();
+  tr.translateDocument();
+  assert.equal(lexicalSpan.textContent, "New Conversation", "Lexical user draft text must NEVER be mutated by DOM translator");
+  assert.equal(monacoLine.textContent, "Settings", "Monaco code editor lines must NEVER be mutated by DOM translator");
+  assert.equal(xtermRow.textContent, "Check for Updates", "xterm terminal rows must NEVER be mutated by DOM translator");
+  tr.destroy();
+
+  // 4) Voice V2 legacy migration & non-destructive start payload defaults (preserves postCursorText & dialogue_history!)
+  const migratedV1 = opt.sanitizeOptimizationSettings({
+    voiceInputMode: "voice_message",
+    voiceVerbatimMode: true,
+    voiceFastFinalize: true,
+  });
+  assert.equal(migratedV1.voiceSchemaV2, true);
+  assert.equal(migratedV1.voiceInputMode, "dictation_stt");
+  assert.equal(migratedV1.voiceVerbatimMode, false);
+  assert.equal(migratedV1.voiceFastFinalize, false);
+
+  const stockStartPayload = {
+    languageCodes: ["en-US"],
+    languageCodesExplicit: false,
+    preCursorText: "Existing draft before cursor ",
+    postCursorText: " existing draft after cursor",
+    context: [
+      { target: "dialogue_history/user_query", text: "previous user question" },
+      { target: "open_file_names", text: "install.js" },
+    ],
+  };
+  opt.patchStreamAudioStartPayload(stockStartPayload, ["ru-RU", "en-US"], opt.DEFAULT_OPTIMIZATION_SETTINGS);
+  assert.deepEqual(stockStartPayload.languageCodes, ["ru-RU", "en-US"]);
+  assert.equal(stockStartPayload.languageCodesExplicit, true);
+  assert.equal(stockStartPayload.postCursorText, " existing draft after cursor", "Default V2 voice must NOT wipe postCursorText (prevents clobbering existing chat input)");
+  assert.equal(stockStartPayload.context.length, 2, "Default V2 voice must preserve dialogue_history context");
+});
+
+test("Rudex v6.0.3 Pure-Decode TPS Accuracy (TTFT & Tool-Wait Exclusion), Multilingual BPE Estimation, Burst Spike Guard & Repo hooks.json CWD", () => {
+  const telMod = require(path.join(RES_DIR, "telemetry-engine.js"));
+  const { doc } = createMockDom();
+
+  // 1) Multilingual BPE / SentencePiece token estimation (Cyrillic vs English vs Code vs CJK)
+  const cyrSample = "Проверяем точность подсчёта токенов в секунду на русском языке без искажений и завышений.";
+  const asciiSample = "Verifying accurate tokens per second calculation on standard English prose without distortion.";
+  const codeSample = "function calculatePureDecodeTps(completedBurstsMs, activeTokens) {\n  return Math.round(activeTokens / (completedBurstsMs / 1000));\n}";
+  const cjkSample = "验证纯解码令牌每秒速率计算的准确性";
+
+  const cyrDensity = telMod.estimateTokensFloat(cyrSample) / cyrSample.length;
+  const asciiDensity = telMod.estimateTokensFloat(asciiSample) / asciiSample.length;
+  assert.ok(cyrDensity > asciiDensity, `Cyrillic BPE density (${cyrDensity.toFixed(3)}) must exceed English prose (${asciiDensity.toFixed(3)})`);
+  assert.ok(cyrDensity >= 0.27 && cyrDensity <= 0.45, `Cyrillic token density out of calibrated range: ${cyrDensity}`);
+  assert.ok(asciiDensity >= 0.17 && asciiDensity <= 0.30, `ASCII prose token density out of calibrated range: ${asciiDensity}`);
+  assert.ok(telMod.estimateTokens(codeSample) >= 18 && telMod.estimateTokens(codeSample) <= 45, "Code sample subword/punctuation token count must be realistic");
+  assert.ok(telMod.estimateTokens(cjkSample) >= 8);
+
+  if (typeof telMod.extractThinkingText === "function") {
+    const respBubble = doc.createElement("div");
+    const det = doc.createElement("details");
+    const sum = doc.createElement("summary");
+    sum.textContent = "Thought for 3.2s";
+    const body = doc.createElement("div");
+    body.textContent = "Analyzing pure decode bursts across tool calls.";
+    det.appendChild(sum);
+    det.appendChild(body);
+    const ans = doc.createElement("p");
+    ans.textContent = "Final visible answer.";
+    respBubble.appendChild(det);
+    respBubble.appendChild(ans);
+    const thinkTxt = telMod.extractThinkingText(respBubble);
+    assert.ok(thinkTxt.includes("Analyzing pure decode bursts"), "extractThinkingText must read reasoning text inside <details>");
+    assert.equal(telMod.extractVisibleResponseText(respBubble), "Final visible answer.");
+  }
+
+  // 2) Exact multi-step turn stress test:
+  //    5.0s TTFT wait -> 40 tokens in 1.0s (40 tok/s) -> 10.0s tool execution wait -> 60 tokens in 1.5s (40 tok/s)
+  //    Wall-clock span = 17.5s (~5.7 tok/s naive!), Pure decode span = 2.5s -> MUST report ~40 tok/s!
+  const engine = telMod.createTelemetryEngine();
+  const tel = telMod.createEmptyTelemetry();
+  const b1 = doc.createElement("div");
+  const b2 = doc.createElement("div");
+
+  // Turn starts at t=1000ms, 5s TTFT wait until t=6000ms
+  for (let t = 1000; t <= 6000; t += 500) {
+    engine.processTick({
+      tel,
+      snap: { respFloatTok: 0, respCount: 1, userMsgCount: 1, isGenerating: true, hasCancelBtn: true, isThinking: t < 6000, lastResp: b1, modelName: "Gemini 4 Carbon" },
+      hiNow: t,
+    });
+  }
+  // Burst 1: 40 tokens streamed smoothly over 1.0s (t=6250, 6500, 6750, 7000 -> +10 tok per 250ms = 40 tok/s)
+  for (let step = 1; step <= 4; step += 1) {
+    engine.processTick({
+      tel,
+      snap: { respFloatTok: step * 10, respCount: 1, userMsgCount: 1, isGenerating: true, hasCancelBtn: true, lastResp: b1, modelName: "Gemini 4 Carbon" },
+      hiNow: 6000 + step * 250,
+    });
+  }
+  assert.ok(tel.currentTps >= 28 && tel.currentTps <= 55, `Burst 1 live TPS should be ~40 tok/s, got ${tel.currentTps}`);
+
+  // 10.0s tool execution wait (t=7500..17000ms, zero new tokens while run_command executes)
+  for (let t = 7500; t <= 17000; t += 1000) {
+    engine.processTick({
+      tel,
+      snap: { respFloatTok: 40, respCount: 1, userMsgCount: 1, isGenerating: true, hasCancelBtn: true, lastResp: b1, modelName: "Gemini 4 Carbon" },
+      hiNow: t,
+    });
+  }
+
+  // Burst 2 (new post-tool bubble b2): 60 tokens streamed over 1.5s (t=17250..18500 -> +10 tok per 250ms = 40 tok/s)
+  for (let step = 1; step <= 6; step += 1) {
+    const isLast = step === 6;
+    engine.processTick({
+      tel,
+      snap: {
+        respFloatTok: step * 10,
+        respCount: 2,
+        userMsgCount: 1,
+        isGenerating: !isLast,
+        hasCancelBtn: !isLast,
+        lastResp: b2,
+        modelName: "Gemini 4 Carbon",
+      },
+      hiNow: 17000 + step * 250,
+    });
+  }
+  // Settle tick (>320ms after t=18500)
+  const doneMulti = engine.processTick({
+    tel,
+    snap: { respFloatTok: 60, respCount: 2, userMsgCount: 1, isGenerating: false, hasCancelBtn: false, lastResp: b2, modelName: "Gemini 4 Carbon" },
+    hiNow: 19000,
+  });
+  assert.ok(doneMulti.finalizedTurn, "Multi-step turn must finalize cleanly after settle grace");
+  assert.ok(doneMulti.finalizedTurn.tokens >= 95 && doneMulti.finalizedTurn.tokens <= 105, `Expected ~100 total tokens, got ${doneMulti.finalizedTurn.tokens}`);
+  assert.ok(
+    tel.lastAvgTps >= 30 && tel.lastAvgTps <= 52,
+    `Pure-decode TPS must exclude 5s TTFT + 10s tool wait (~40 tok/s expected, got ${tel.lastAvgTps} tok/s)!`
+  );
+  assert.equal(Number.isFinite(tel.lastAvgTps) && Number.isFinite(tel.peakTps), true, "TPS metrics must never be NaN or Infinity");
+
+  // 3) Micro-burst / hydration spike protection: <150ms tiny jitter & 9999 spikes are clamped/rejected
+  const telTiny = telMod.createEmptyTelemetry();
+  engine.processTick({ tel: telTiny, snap: { respFloatTok: 0, respCount: 1, userMsgCount: 1, isGenerating: true, hasCancelBtn: true, lastResp: b1 }, hiNow: 1000 });
+  engine.processTick({ tel: telTiny, snap: { respFloatTok: 3, respCount: 1, userMsgCount: 1, isGenerating: true, hasCancelBtn: true, lastResp: b1 }, hiNow: 1020 });
+  assert.ok(telTiny.currentTps >= 0 && telTiny.currentTps < 500, `20ms micro-burst must never spike to 9999 tok/s (got ${telTiny.currentTps})`);
+
+  // 4) Repo hooks.json command is 100% quote-free and executes cleanly from non-plugin DePatch cwd under BOTH EscapeArg and shell:true
+  const repoHooks = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "hooks.json"), "utf8"));
+  const repoStopCmd = repoHooks["rudex-studio"].Stop[0].command;
+  assert.equal(repoStopCmd.includes('"') || repoStopCmd.includes("'"), false, "Repo hooks.json command must be 100% quote-free for Go EscapeArg safety");
+  const tmpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-repo-hook-cwd-"));
+  const tmpNonPluginCwd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-depatch-cwd-"));
+  try {
+    const hookEnv = Object.assign({}, process.env, {
+      PLUGIN_ROOT: REPO_ROOT,
+      AGY_STUDIO_USER_DATA: tmpUd,
+      RUDEX_SKIP_AUTO_REPATCH: "1",
+    });
+    const repoHookRes = spawnSync(repoStopCmd, {
+      cwd: tmpNonPluginCwd,
+      shell: true,
+      input: JSON.stringify({ hookEventName: "Stop", terminationReason: "NO_TOOL_CALL", cwd: tmpNonPluginCwd }),
+      encoding: "utf8",
+      env: hookEnv,
+      timeout: 8000,
+      windowsHide: true,
+    });
+    assert.equal(repoHookRes.status, 0, `Repo hooks.json failed from non-plugin cwd: ${repoHookRes.stderr}`);
+    assert.deepEqual(JSON.parse(String(repoHookRes.stdout || "{}").trim() || "{}"), {});
+    if (process.platform === "win32") {
+      const repoEscapeArgRes = spawnSync("cmd.exe", ["/c", repoStopCmd], {
+        cwd: tmpNonPluginCwd,
+        input: JSON.stringify({ hookEventName: "Stop", terminationReason: "NO_TOOL_CALL", cwd: tmpNonPluginCwd }),
+        encoding: "utf8",
+        env: hookEnv,
+        timeout: 8000,
+        windowsHide: true,
+      });
+      assert.equal(repoEscapeArgRes.status, 0, `Repo hooks.json failed under EscapeArg cmd /c: ${repoEscapeArgRes.stderr}`);
+      assert.deepEqual(JSON.parse(String(repoEscapeArgRes.stdout || "{}").trim() || "{}"), {});
+    }
+  } finally {
+    fs.rmSync(tmpUd, { recursive: true, force: true });
+    fs.rmSync(tmpNonPluginCwd, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.3 Installer, Uninstaller, Non-Plugin CWD Hooks, Cross-OS MCP, Product Checksums, Release ZIP Round-Trip & Live rudex_pc Handshake", async () => {
+  const installer = require(path.join(SCRIPTS_DIR, "install.js"));
+  const uninstaller = require(path.join(SCRIPTS_DIR, "uninstall.js"));
+  const updaterCore = require(path.join(SCRIPTS_DIR, "updater-core.js"));
+  const zipBuilder = require(path.join(SCRIPTS_DIR, "zip-builder.js"));
+
+  // 1) Cross-platform resolveDeployedHookCommand & buildPluginMcpConfig (spaced & Unicode paths, zero double-quote EscapeArg trap)
+  const winPlainTarget = "C:\\Users\\ivanp\\.gemini\\config\\plugins\\rudex";
+  assert.equal(
+    installer.resolveDeployedHookCommand(winPlainTarget, { platform: "win32", useHookRunner: false }),
+    `node ${winPlainTarget}\\skills\\rudex\\scripts\\rudex-hook.js`
+  );
+  assert.equal(
+    installer.resolveDeployedHookCommand(winPlainTarget, { platform: "win32", useHookRunner: true }),
+    `call ${winPlainTarget}\\skills\\rudex\\scripts\\hook-runner.cmd`
+  );
+
+  const winTarget = "C:\\Users\\Иван Петров\\.gemini\\config\\plugins\\rudex";
+  const winCmdNode = installer.resolveDeployedHookCommand(winTarget, { platform: "win32", useHookRunner: false });
+  const winCmdRunner = installer.resolveDeployedHookCommand(winTarget, { platform: "win32", useHookRunner: true });
+  assert.equal(winCmdNode, `cd /d ${winTarget} && node skills\\rudex\\scripts\\rudex-hook.js`);
+  assert.equal(winCmdRunner, `cd /d ${winTarget} && call skills\\rudex\\scripts\\hook-runner.cmd`);
+  assert.equal(winCmdNode.includes('"'), false, "Win32 spaced hook command must stay quote-free so Go/libuv EscapeArg never corrupts cmd /c");
+  assert.equal(winCmdRunner.includes('"'), false, "Win32 spaced hook-runner command must stay quote-free");
+
+  const macTarget = "/Users/Ivan O'Connor/.gemini/config/plugins/rudex";
+  const macCmd = installer.resolveDeployedHookCommand(macTarget, { platform: "darwin", useHookRunner: true });
+  assert.ok(macCmd.startsWith("sh '") && macCmd.includes("'/Users/Ivan O'\\''Connor/.gemini/config/plugins/rudex/skills/rudex/scripts/hook-runner.sh'"));
+
+  const linuxTarget = "/home/ivan/.gemini/config/plugins/rudex";
+  const linuxCmdNode = installer.resolveDeployedHookCommand(linuxTarget, { platform: "linux", useHookRunner: false });
+  const linuxCmdRunner = installer.resolveDeployedHookCommand(linuxTarget, { platform: "linux", useHookRunner: true });
+  assert.equal(linuxCmdNode, "node '/home/ivan/.gemini/config/plugins/rudex/skills/rudex/scripts/rudex-hook.js'");
+  assert.equal(linuxCmdRunner, "sh '/home/ivan/.gemini/config/plugins/rudex/skills/rudex/scripts/hook-runner.sh'");
+
+  const winMcp = installer.buildPluginMcpConfig(winTarget, { platform: "win32", pcEnabled: true, skipExistsCheck: true });
+  assert.deepEqual(winMcp, {
+    mcpServers: {
+      pc: {
+        command: `${winTarget}\\skills\\rudex\\pc-engine\\bin\\rudex-pc.exe`,
+        args: ["--mcp"],
+      },
+    },
+  });
+  const macMcp = installer.buildPluginMcpConfig("/Users/ivan/.gemini/config/plugins/rudex", { platform: "darwin", pcEnabled: true, skipExistsCheck: true });
+  assert.deepEqual(macMcp, {
+    mcpServers: {
+      pc: {
+        command: "/bin/sh",
+        args: ["/Users/ivan/.gemini/config/plugins/rudex/skills/rudex/pc-engine/pc-runner.sh", "--mcp"],
+      },
+    },
+  });
+  assert.equal(installer.buildPluginMcpConfig(winTarget, { platform: "win32", pcEnabled: false, skipExistsCheck: true }), null);
+
+  // 2) Hermetic syncPluginToGlobalConfig + Real OS Shell Hook Execution from non-plugin DePatch cwd
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-lifecycle-"));
+  try {
+    const tmpPluginsBase = path.join(tmpRoot, "plugins with space");
+    const tmpUserData = path.join(tmpRoot, "userdata");
+    const fakeDePatchCwd = path.join(tmpRoot, "DePatch");
+    fs.mkdirSync(fakeDePatchCwd, { recursive: true });
+    fs.mkdirSync(tmpUserData, { recursive: true });
+
+    // Enable webSearchFreshness so PreToolUse (search_web) is also generated in deployed hooks.json
+    fs.writeFileSync(
+      path.join(tmpUserData, "agy_studio_settings.json"),
+      JSON.stringify({ optimization: { webSearchFreshness: true } }, null, 2),
+      "utf8"
+    );
+
+    // Pre-seed custom rule + legacy duplicate RUDEX_PERSONA block in rules/AGENTS.md:
+    // syncPluginToGlobalConfig must strip duplicate RUDEX_PERSONA bloat while preserving custom user rules
+    const targetPluginDir = path.join(tmpPluginsBase, "rudex");
+    fs.mkdirSync(path.join(targetPluginDir, "rules"), { recursive: true });
+    const personaSample = "# Custom Team Rule\nAlways use strict mode.\n\n<!-- RUDEX_PERSONA_START -->\n<user_persona>Legacy duplicate persona</user_persona>\n<!-- RUDEX_PERSONA_END -->\n";
+    fs.writeFileSync(path.join(targetPluginDir, "rules", "AGENTS.md"), personaSample, "utf8");
+
+    const syncedDir = installer.syncPluginToGlobalConfig(REPO_ROOT, {
+      pluginsBase: tmpPluginsBase,
+      userDataDir: tmpUserData,
+      skipProcessCleanup: true,
+    });
+    assert.equal(syncedDir, targetPluginDir);
+    assert.ok(fs.existsSync(path.join(syncedDir, "README.md")), "README.md must be synced to plugin dir");
+    assert.ok(fs.existsSync(path.join(syncedDir, "skills", "rudex", "pc-engine", "rudex-pc-unix.js")), "rudex-pc-unix.js must be synced");
+    assert.ok(fs.existsSync(path.join(syncedDir, "skills", "rudex", "pc-engine", "pc-runner.sh")), "pc-runner.sh must be synced");
+    assert.ok(fs.existsSync(path.join(syncedDir, "skills", "rudex-pc", "SKILL.md")), "skills/rudex-pc/SKILL.md must be synced");
+    const syncedRuleText = fs.readFileSync(path.join(syncedDir, "rules", "AGENTS.md"), "utf8");
+    assert.ok(syncedRuleText.includes("# Custom Team Rule"), "Custom user rules in rules/AGENTS.md must be preserved");
+    assert.equal(syncedRuleText.includes("RUDEX_PERSONA_START"), false, "Legacy duplicate RUDEX_PERSONA block in rules/AGENTS.md must be stripped");
+
+    const deployedHooks = JSON.parse(fs.readFileSync(path.join(syncedDir, "hooks.json"), "utf8"));
+    const grp = deployedHooks["rudex-studio"];
+    assert.ok(grp && grp.SessionStart && grp.PreInvocation && grp.Stop && grp.PreToolUse, "All 4 hook events must exist when webSearchFreshness=true");
+    for (const cmd of [
+      grp.SessionStart[0].command,
+      grp.PreInvocation[0].command,
+      grp.Stop[0].command,
+      grp.PreToolUse[0].hooks[0].command,
+    ]) {
+      assert.equal(cmd.includes("./skills/"), false, `Deployed hook command must NOT use relative ./skills/: ${cmd}`);
+      assert.ok(cmd.includes(syncedDir), `Deployed hook command must embed absolute plugin path: ${cmd}`);
+    }
+
+    // Execute exact shell command from deployed hooks.json with cwd = DePatch under BOTH EscapeArg (`cmd /c`) AND Verbatim (`shell: true`)!
+    const realDePatchDir = "c:\\Users\\ivanp\\.gemini\\antigravity\\scratch\\DePatch";
+    const cwdTargets = fs.existsSync(realDePatchDir) ? [fakeDePatchCwd, realDePatchDir] : [fakeDePatchCwd];
+    const execShellHook = (commandStr, payloadObj, cwdDir, useShellVerbatim = false) => {
+      const cleanEnv = Object.assign({}, process.env, {
+        AGY_STUDIO_USER_DATA: tmpUserData,
+        RUDEX_SKIP_AUTO_REPATCH: "1",
+        RUDEX_CURRENT_YEAR: "2026",
+      });
+      delete cleanEnv.PLUGIN_ROOT;
+      const res = useShellVerbatim
+        ? spawnSync(commandStr, {
+            cwd: cwdDir,
+            shell: true,
+            input: JSON.stringify(payloadObj),
+            encoding: "utf8",
+            env: cleanEnv,
+            timeout: 8000,
+            windowsHide: true,
+          })
+        : process.platform === "win32"
+        ? spawnSync("cmd.exe", ["/c", commandStr], {
+            cwd: cwdDir,
+            input: JSON.stringify(payloadObj),
+            encoding: "utf8",
+            env: cleanEnv,
+            timeout: 8000,
+            windowsHide: true,
+          })
+        : spawnSync("sh", ["-c", commandStr], {
+            cwd: cwdDir,
+            input: JSON.stringify(payloadObj),
+            encoding: "utf8",
+            env: cleanEnv,
+            timeout: 8000,
+          });
+      assert.equal(res.status, 0, `Hook failed from cwd=${cwdDir} (verbatim=${useShellVerbatim}): stderr=${res.stderr} stdout=${res.stdout}`);
+      return JSON.parse(String(res.stdout || "").trim() || "{}");
+    };
+
+    const convId = "de001122-3344-4556-8778-99aabbccddee";
+    fs.writeFileSync(path.join(tmpUserData, "agy_studio_persona_active.flag"), "1\n", "utf8");
+    fs.writeFileSync(
+      path.join(tmpUserData, "agy_studio_chats.json"),
+      JSON.stringify({
+        version: 1,
+        chats: {
+          [convId]: {
+            personaEnabled: true,
+            personaText: "Answer concisely as senior systems engineer.",
+            personaStrict: true,
+            updatedAt: Date.now(),
+          },
+        },
+      }),
+      "utf8"
+    );
+
+    for (const testCwd of cwdTargets) {
+      // SessionStart from non-plugin DePatch cwd
+      const startOut = execShellHook(
+        grp.SessionStart[0].command,
+        { hookEventName: "SessionStart", conversationId: convId, cwd: testCwd },
+        testCwd
+      );
+      if (testCwd === cwdTargets[0]) {
+        assert.ok(Array.isArray(startOut.injectSteps) && startOut.injectSteps.length === 1, "SessionStart must inject initial persona once");
+      }
+
+      // PreInvocation Turn 2 with unchanged persona hash -> 0 redundant token burn!
+      const preOut = execShellHook(
+        grp.PreInvocation[0].command,
+        { hookEventName: "PreInvocation", conversationId: convId, invocationNum: 2, initialNumSteps: 3, cwd: testCwd },
+        testCwd
+      );
+      assert.deepEqual(preOut, {}, "PreInvocation must NOT re-inject static persona on subsequent turns (zero token waste)");
+
+      // PreToolUse search_web schema safety (ONLY query & domain allowed!)
+      const ALLOWED_SEARCH_KEYS = new Set(["query", "domain"]);
+      const freshOut = execShellHook(
+        grp.PreToolUse[0].hooks[0].command,
+        {
+          hookEventName: "PreToolUse",
+          conversationId: convId,
+          lastUserInput: "Проверь последние релизы Node.js",
+          cwd: testCwd,
+          toolCall: { id: "t1", name: "search_web", args: { query: "Node.js latest release features", domain: "nodejs.org" } },
+        },
+        testCwd
+      );
+      assert.equal(freshOut.decision, "allow");
+      if (freshOut.overwrite) {
+        for (const k of Object.keys(freshOut.overwrite)) {
+          assert.ok(ALLOWED_SEARCH_KEYS.has(k), `Forbidden key '${k}' in search_web PreToolUse overwrite!`);
+        }
+        assert.ok(typeof freshOut.overwrite.query === "string" && freshOut.overwrite.query.includes("Node.js"));
+      }
+
+      // Quoted exact error & URL & historical year queries must NEVER be mutated
+      for (const safeArgs of [
+        { query: '"ENOENT: no such file or directory" app.asar' },
+        { query: "site:github.com electron asar unpack" },
+        { query: "https://nodejs.org/en/blog/release" },
+      ]) {
+        const safeOut = execShellHook(
+          grp.PreToolUse[0].hooks[0].command,
+          {
+            hookEventName: "PreToolUse",
+            conversationId: convId,
+            lastUserInput: "Debug error",
+            cwd: testCwd,
+            toolCall: { id: "t2", name: "search_web", args: safeArgs },
+          },
+          testCwd
+        );
+        assert.equal(safeOut.decision, "allow");
+        assert.equal(safeOut.overwrite, undefined, `Structured/exact query must not be rewritten: ${safeArgs.query}`);
+      }
+
+      // Stop hook with empty queue -> {} (verify BOTH EscapeArg and shell:true verbatim!)
+      const stopEmpty = execShellHook(
+        grp.Stop[0].command,
+        { hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", cwd: testCwd },
+        testCwd,
+        false
+      );
+      assert.deepEqual(stopEmpty, {});
+      const stopEmptyVerbatim = execShellHook(
+        grp.Stop[0].command,
+        { hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", cwd: testCwd },
+        testCwd,
+        true
+      );
+      assert.deepEqual(stopEmptyVerbatim, {});
+    }
+
+    // Also test Windows hook-runner.cmd path from DePatch cwd when on win32
+    if (process.platform === "win32") {
+      const runnerCmdStr = installer.resolveDeployedHookCommand(syncedDir, { platform: "win32", useHookRunner: true });
+      const runnerStopOut = execShellHook(
+        runnerCmdStr,
+        { hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", cwd: fakeDePatchCwd },
+        fakeDePatchCwd
+      );
+      assert.deepEqual(runnerStopOut, {}, "Win32 hook-runner.cmd must execute cleanly from DePatch cwd on spaced target paths");
+    }
+
+    // 3) syncProductJsonChecksums updates base64-unpadded, base64-padded & hex SHA-256 hashes cleanly
+    const mockStage = path.join(tmpRoot, "mock-stage");
+    fs.mkdirSync(path.join(mockStage, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(mockStage, "dist", "main.js"), "// patched main\n", "utf8");
+    fs.writeFileSync(path.join(mockStage, "dist", "preload.js"), "// patched preload\n", "utf8");
+    fs.writeFileSync(path.join(mockStage, "dist", "untouched.js"), "// untouched\n", "utf8");
+    const untouchedHash = crypto.createHash("sha256").update("// untouched\n").digest("base64").replace(/=+$/, "");
+    const prodJsonPath = path.join(mockStage, "product.json");
+    fs.writeFileSync(
+      prodJsonPath,
+      JSON.stringify({
+        nameShort: "Antigravity",
+        checksums: {
+          "dist/main.js": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "preload.js": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+          "dist/untouched.js": untouchedHash,
+        },
+      }, null, 2),
+      "utf8"
+    );
+    assert.equal(installer.syncProductJsonChecksums(path.join(tmpRoot, "no-product-dir")), 0);
+    const updatedCount = installer.syncProductJsonChecksums(mockStage);
+    assert.equal(updatedCount, 2);
+    const updatedProd = JSON.parse(fs.readFileSync(prodJsonPath, "utf8"));
+    const expMain = crypto.createHash("sha256").update("// patched main\n").digest("base64").replace(/=+$/, "");
+    const expPreload = crypto.createHash("sha256").update("// patched preload\n").digest("base64");
+    assert.equal(updatedProd.checksums["dist/main.js"], expMain);
+    assert.equal(updatedProd.checksums["preload.js"], expPreload);
+    assert.equal(updatedProd.checksums["dist/untouched.js"], untouchedHash);
+
+    // 4) runUninstall clean rollback: restores stock app.asar, removes hooks.json/mcp_config.json/anchors & disarms on-exit lock
+    const mockHome = path.join(tmpRoot, "mock-home");
+    const mockTmp = path.join(tmpRoot, "mock-tmp");
+    const mockAgyRes = path.join(tmpRoot, "mock-agy", "resources");
+    fs.mkdirSync(path.join(mockAgyRes, "app"), { recursive: true });
+    fs.mkdirSync(mockTmp, { recursive: true });
+    fs.writeFileSync(path.join(mockAgyRes, "app.asar.orig-44.9.1"), "STOCK_ASAR_BINARY_DATA", "utf8");
+    fs.writeFileSync(path.join(mockAgyRes, "app", "rudex-patch-meta.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(mockTmp, "rudex-on-exit-activate.lock"), "12345", "utf8");
+    const mockPlugRudex = path.join(mockHome, ".gemini", "config", "plugins", "rudex");
+    fs.mkdirSync(path.join(mockPlugRudex, "rules"), { recursive: true });
+    fs.writeFileSync(path.join(mockPlugRudex, "plugin.json"), '{"name":"rudex"}', "utf8");
+    fs.writeFileSync(path.join(mockPlugRudex, "hooks.json"), '{"rudex-studio":{}}', "utf8");
+    fs.writeFileSync(path.join(mockPlugRudex, "mcp_config.json"), '{"mcpServers":{}}', "utf8");
+    fs.writeFileSync(path.join(mockPlugRudex, "rules", "AGENTS.md"), "persona", "utf8");
+    fs.writeFileSync(path.join(tmpUserData, "rudex_auto_repatch.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(tmpUserData, "studio_persona_anchors.json"), "{}", "utf8");
+
+    uninstaller.runUninstall({
+      env: { ANTIGRAVITY_RESOURCES_DIR: mockAgyRes },
+      homeDir: mockHome,
+      tmpDir: mockTmp,
+      userDataDir: tmpUserData,
+      skipProcessKill: true,
+      skipPathLookup: true,
+      removePlugin: false,
+    });
+    assert.equal(fs.readFileSync(path.join(mockAgyRes, "app.asar"), "utf8"), "STOCK_ASAR_BINARY_DATA", "Stock app.asar must be restored atomically");
+    assert.equal(fs.existsSync(path.join(mockAgyRes, "app")), false, "Patched resources/app must be removed");
+    assert.equal(fs.existsSync(path.join(mockAgyRes, "app.asar.orig-44.9.1")), false, "Backup must be cleaned once app.asar is verified");
+    assert.equal(fs.existsSync(path.join(mockPlugRudex, "hooks.json")), false, "hooks.json must be removed on uninstall so SessionStart never auto-repatches");
+    assert.equal(fs.existsSync(path.join(mockPlugRudex, "mcp_config.json")), false, "mcp_config.json must be removed on uninstall");
+    assert.equal(fs.existsSync(path.join(tmpUserData, "rudex_auto_repatch.json")), false);
+    assert.equal(fs.existsSync(path.join(tmpUserData, "studio_persona_anchors.json")), false);
+    assert.equal(fs.existsSync(path.join(mockTmp, "rudex-on-exit-activate.lock")), false);
+
+    // 5) buildPluginReleaseArchive <-> extractZipPureNode / findPluginRootInDir round-trip & CRC-32 guard
+    const relZipPath = path.join(tmpRoot, "rudex-release.zip");
+    const fakeSha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    const builtZip = await zipBuilder.buildPluginReleaseArchive({
+      repoRoot: REPO_ROOT,
+      outPath: relZipPath,
+      commitSha: fakeSha,
+    });
+    assert.equal(builtZip.ok, true);
+    assert.ok(builtZip.sizeBytes > 10000);
+    assert.equal(updaterCore.extractCommitShaFromText(updaterCore.readZipEocdComment(relZipPath)), fakeSha);
+    const shaHex = updaterCore.computeFileSha256(relZipPath);
+    assert.equal(updaterCore.verifyFileSha256(relZipPath, shaHex).ok, true);
+
+    const relExtractDir = path.join(tmpRoot, "extracted-release");
+    const foundRoot = updaterCore.extractZipArchive(relZipPath, relExtractDir);
+    assert.ok(foundRoot && foundRoot.hasPcEngine, "Extracted release ZIP must include pc-engine");
+    assert.ok(foundRoot.hasRudexPcSkill, "Extracted release ZIP must include skills/rudex-pc/SKILL.md");
+    assert.ok(fs.existsSync(path.join(foundRoot.sourceDir, "skills", "rudex", "pc-engine", "rudex-pc-unix.js")));
+    assert.ok(fs.existsSync(path.join(foundRoot.sourceDir, "skills", "rudex-pc", "references", "paint-studio.md")));
+    assert.equal(fs.existsSync(path.join(foundRoot.sourceDir, "amano-aquascape")), false, "Release ZIP must exclude unrelated workspace folders");
+
+    // Verify extractZipPureNode rejects corrupted STORE payload via CRC-32 check
+    const corruptZipBuf = zipBuilder.createZipBuffer([
+      { name: "rudex/bin.png", data: Buffer.from("PNG_BINARY_PAYLOAD_1234567890", "utf8") },
+    ]);
+    const markerIdx = corruptZipBuf.indexOf(Buffer.from("PNG_BINARY_PAYLOAD_1234567890", "utf8"));
+    assert.ok(markerIdx > 0);
+    corruptZipBuf[markerIdx + 4] ^= 0xff;
+    const corruptZipPath = path.join(tmpRoot, "corrupt.zip");
+    fs.writeFileSync(corruptZipPath, corruptZipBuf);
+    assert.throws(
+      () => updaterCore.extractZipPureNode(corruptZipPath, path.join(tmpRoot, "corrupt-out")),
+      /CRC-32 mismatch/i,
+      "extractZipPureNode must catch corrupted uncompressed binary payloads"
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 6) CLI install.js --check & install.js --dry-run + strict zero-kill safety invariant + <24h expired Live-Edit retention
+  const installScriptPath = path.join(SCRIPTS_DIR, "install.js");
+  const installSrc = fs.readFileSync(installScriptPath, "utf8");
+  const runInstallBody = installSrc.slice(installSrc.indexOf("function runInstall("));
+  assert.equal(/taskkill[^\n]*Antigravity\.exe/i.test(runInstallBody), false, "runInstall must NEVER kill running Antigravity.exe");
+
+  const tmpCliIso = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-cli-iso-"));
+  try {
+    const isoUd = path.join(tmpCliIso, "userdata");
+    const isoHome = path.join(tmpCliIso, "home");
+    const isoExpiredDir = path.join(isoUd, "studio_live_edits", "expired");
+    fs.mkdirSync(isoExpiredDir, { recursive: true });
+    fs.mkdirSync(isoHome, { recursive: true });
+
+    // Verify pruneInstallTempFiles / syncPerfFlagAndLightMaintenance preserves <24h expired Live Edits while pruning >24h items
+    const recentExpiredPath = path.join(isoExpiredDir, "le-recent-2h.json");
+    const oldExpiredPath = path.join(isoExpiredDir, "le-old-30h.json");
+    const oldTmpPath = path.join(isoUd, "agy_studio_settings.json.tmp-99999");
+    fs.writeFileSync(recentExpiredPath, JSON.stringify({ id: "le-recent-2h", text: "keep me" }), "utf8");
+    fs.writeFileSync(oldExpiredPath, JSON.stringify({ id: "le-old-30h", text: "prune me" }), "utf8");
+    fs.writeFileSync(oldTmpPath, "{}", "utf8");
+    const nowSec = Math.floor(Date.now() / 1000);
+    fs.utimesSync(recentExpiredPath, nowSec - 2 * 3600, nowSec - 2 * 3600);
+    fs.utimesSync(oldExpiredPath, nowSec - 30 * 3600, nowSec - 30 * 3600);
+    fs.utimesSync(oldTmpPath, nowSec - 3600, nowSec - 3600);
+
+    installer.syncPerfFlagAndLightMaintenance({ userDataDir: isoUd });
+    assert.equal(fs.existsSync(recentExpiredPath), true, "Light maintenance must preserve <24h expired Live Edits");
+    assert.equal(fs.existsSync(oldExpiredPath), false, "Light maintenance must prune >=24h expired Live Edits");
+    assert.equal(fs.existsSync(oldTmpPath), false, "Light maintenance must prune stale *.tmp-* files");
+
+    const cliEnv = Object.assign({}, process.env, {
+      AGY_STUDIO_USER_DATA: isoUd,
+      HOME: isoHome,
+      USERPROFILE: isoHome,
+    });
+
+    const checkRun = spawnSync(process.execPath, [installScriptPath, "--check"], {
+      cwd: os.tmpdir(),
+      encoding: "utf8",
+      timeout: 15000,
+      env: cliEnv,
+    });
+    assert.equal(checkRun.status, 0, checkRun.stderr);
+    assert.ok(checkRun.stdout.includes("=== Rudex Status ==="), "install.js --check must print Rudex Status report");
+
+    const detectedHost = installer.detectAntigravity({ env: cliEnv });
+    if (detectedHost.found) {
+      const dryRun = spawnSync(process.execPath, [installScriptPath, "--dry-run"], {
+        cwd: os.tmpdir(),
+        encoding: "utf8",
+        timeout: 30000,
+        env: cliEnv,
+      });
+      assert.equal(dryRun.status, 0, dryRun.stderr);
+      assert.ok(dryRun.stdout.includes("Syntax verification (vm.Script) PASSED."), "install.js --dry-run must verify VM script syntax");
+      assert.ok(dryRun.stdout.includes("Dry-run PASSED"), "install.js --dry-run must succeed cleanly");
+    }
+
+    // 7) Live rudex_pc MCP JSON-RPC stdio handshake (rudex-pc-unix.js + Windows rudex-pc.exe)
+    const pcUnixPath = path.join(SKILL_DIR, "pc-engine", "rudex-pc-unix.js");
+    const unixSyntax = spawnSync(process.execPath, ["--check", pcUnixPath], { encoding: "utf8", env: cliEnv });
+    assert.equal(unixSyntax.status, 0, unixSyntax.stderr);
+
+    const mcpTargets = [{ label: "rudex-pc-unix.js", cmd: process.execPath, args: [pcUnixPath, "--mcp"] }];
+    const winPcExe = path.join(SKILL_DIR, "pc-engine", "bin", "rudex-pc.exe");
+    if (process.platform === "win32" && fs.existsSync(winPcExe)) {
+      mcpTargets.push({ label: "rudex-pc.exe", cmd: winPcExe, args: ["--mcp"] });
+    }
+
+    const rpcInput =
+      [
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "rudex-test", version: "1.0.0" } },
+        }),
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+      ].join("\n") + "\n";
+
+    for (const target of mcpTargets) {
+      const mcpRes = spawnSync(target.cmd, target.args, {
+        input: rpcInput,
+        encoding: "utf8",
+        timeout: 12000,
+        windowsHide: true,
+        env: cliEnv,
+      });
+      assert.equal(mcpRes.status, 0, `${target.label} --mcp exited non-zero: ${mcpRes.stderr}`);
+      const rpcMsgs = String(mcpRes.stdout || "")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("{"))
+        .map((l) => JSON.parse(l));
+      const initReply = rpcMsgs.find((m) => m.id === 1);
+      const listReply = rpcMsgs.find((m) => m.id === 2);
+      assert.ok(initReply && initReply.result && initReply.result.serverInfo, `${target.label} must return initialize serverInfo`);
+      const toolNames = ((listReply && listReply.result && listReply.result.tools) || []).map((t) => t.name);
+      for (const expectedTool of ["desktop_run", "desktop_observe", "desktop_windows", "desktop_paint"]) {
+        assert.ok(toolNames.includes(expectedTool), `${target.label} tools/list missing ${expectedTool} (got ${toolNames.join(",")})`);
+      }
+    }
+  } finally {
+    fs.rmSync(tmpCliIso, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.3 Round 2: Swarm/Subagent Live-Edit Isolation, 6h Survival, FIFO Merge, 7 Agent Tool Directives, Swarm RU i18n, Subagent Snow & 120fps Dragging", () => {
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const freshDict = JSON.parse(fs.readFileSync(path.join(RES_DIR, "dictionary-ru.json"), "utf8"));
+  const dynMod = require(path.join(RES_DIR, "dynamic-rules-ru.js"));
+  const domTransMod = require(path.join(RES_DIR, "dom-translator.js"));
+  const themeMod = require(path.join(RES_DIR, "theme-engine.js"));
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-r2-"));
+  try {
+    const tmpHome = path.join(tmpRoot, "home");
+    fs.mkdirSync(tmpHome, { recursive: true });
+    const swarmTranscriptPath = path.join(tmpRoot, "worker-transcript.jsonl");
+    fs.writeFileSync(
+      swarmTranscriptPath,
+      JSON.stringify({ role: "system", content: "<swarm_worker>\nYou are verifier-ui, one agent in a swarm working together on one task.\n</swarm_worker>" }) + "\n",
+      "utf8"
+    );
+
+    const mkUd = (name) => {
+      const ud = path.join(tmpRoot, name);
+      fs.mkdirSync(path.join(ud, "studio_live_edits", "queue"), { recursive: true });
+      return ud;
+    };
+    const execHook = (ud, payload) => {
+      const res = spawnSync(process.execPath, [hookScript], {
+        input: JSON.stringify(payload),
+        encoding: "utf8",
+        timeout: 8000,
+        env: Object.assign({}, process.env, {
+          AGY_STUDIO_USER_DATA: ud,
+          HOME: tmpHome,
+          USERPROFILE: tmpHome,
+          RUDEX_SKIP_AUTO_REPATCH: "1",
+          RUDEX_CURRENT_YEAR: "2026",
+        }),
+      });
+      assert.equal(res.status, 0, `rudex-hook failed: ${res.stderr}`);
+      return JSON.parse(String(res.stdout || "{}").trim() || "{}");
+    };
+    const extractSys = (out) =>
+      ((out && out.injectSteps) || [])
+        .map((s) => (s && s.systemMessage && s.systemMessage.systemMessage) || "")
+        .join("\n---\n");
+    const listJsons = (ud, sub) => {
+      const p = path.join(ud, "studio_live_edits", sub);
+      return fs.existsSync(p) ? fs.readdirSync(p).filter((n) => n.endsWith(".json")) : [];
+    };
+
+    // 1) Swarm & Subagent Live-Edit Isolation + 6h Survival (>10m wait) + FIFO Multi-Edit Merge
+    const convMain = "598c194c-4a05-41ec-910d-5c03f37ff06e";
+    const convWorker = "bbbbbbbb-1111-4111-8111-000000000002";
+    const convSub = "cccccccc-2222-4222-8222-000000000003";
+    const convOther = "dddddddd-3333-4333-8333-000000000004";
+
+    const udLe = mkUd("ud-le");
+    fs.writeFileSync(
+      path.join(udLe, "agy_studio_chats.json"),
+      JSON.stringify({ version: 1, lastActiveChatKey: convMain, chats: { [convMain]: { title: "Main Swarm Chat", updatedAt: Date.now() } } }),
+      "utf8"
+    );
+    const now = Date.now();
+    // le-1 is 30 minutes old (verifying 6-hour LIVE_EDIT_MAX_AGE_MS survival while coordinator sleeps in swarm_wait!)
+    fs.writeFileSync(
+      path.join(udLe, "studio_live_edits", "queue", "le-1.json"),
+      JSON.stringify({
+        id: "le-1",
+        seq: 1,
+        chatKey: convMain,
+        fallbackAny: false,
+        text: "первое дополнение в рое",
+        images: [{ path: "C:/tmp/swarm-shot-1.png" }],
+        files: [],
+        createdAt: now - 30 * 60 * 1000,
+        status: "pending",
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(udLe, "studio_live_edits", "queue", "le-2.json"),
+      JSON.stringify({
+        id: "le-2",
+        seq: 2,
+        chatKey: convMain,
+        fallbackAny: false,
+        text: "второе дополнение подряд",
+        images: [],
+        files: [],
+        createdAt: now - 2000,
+        status: "pending",
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(path.join(udLe, "studio_live_edits", "pending.flag"), "1\n", "utf8");
+
+    // Swarm worker PreInvocation & Stop (detected from transcriptPath without isSubagent) must neither consume nor expire main edits
+    const workerPre = execHook(udLe, { hookEventName: "PreInvocation", conversationId: convWorker, transcriptPath: swarmTranscriptPath, invocationNum: 1, initialNumSteps: 2 });
+    assert.equal(listJsons(udLe, "queue").length, 2, "Swarm worker PreInvocation must NOT steal or expire main-chat Live Edits");
+    assert.equal(listJsons(udLe, "expired").length, 0, "Swarm worker must NOT expire >10m main-chat Live Edits");
+    assert.equal(extractSys(workerPre).includes("дополнение"), false);
+
+    const workerStop = execHook(udLe, { hookEventName: "Stop", conversationId: convWorker, transcriptPath: swarmTranscriptPath, executionNum: 0, terminationReason: "NO_TOOL_CALL", fullyIdle: true });
+    assert.notEqual(workerStop.decision, "continue");
+    assert.equal(listJsons(udLe, "queue").length, 2);
+
+    // Unrelated user conversation must neither consume nor expire convMain's 30m-old Live Edit
+    execHook(udLe, { hookEventName: "PreInvocation", conversationId: convOther, invocationNum: 2, initialNumSteps: 4 });
+    assert.equal(listJsons(udLe, "queue").length, 2, "Unrelated conversation must NOT expire or claim convMain's Live Edits");
+
+    // True invoke_subagent child of convMain mirrors non-destructively without removing from queue
+    execHook(udLe, { hookEventName: "PreInvocation", conversationId: convSub, parentConversationId: convMain, isSubagent: true, invocationNum: 1, initialNumSteps: 1 });
+    assert.equal(listJsons(udLe, "queue").length, 2, "Child subagent mirror must leave parent Live Edits intact in queue/");
+
+    // Main coordinator wakes up -> receives BOTH edits merged FIFO [1] -> [2] with screenshot in a single supplement step!
+    const mainPre = execHook(udLe, { hookEventName: "PreInvocation", conversationId: convMain, invocationNum: 6, initialNumSteps: 40 });
+    const mainSys = extractSys(mainPre);
+    assert.equal(listJsons(udLe, "queue").length, 0, "Main chat PreInvocation must claim all queued Live Edits");
+    assert.equal(listJsons(udLe, "delivered").length, 2, "Both claimed Live Edits must move to delivered/");
+    assert.ok(mainSys.includes("первое дополнение в рое") && mainSys.includes("второе дополнение подряд"), "Both FIFO edits must be present");
+    assert.ok(mainSys.indexOf("первое дополнение в рое") < mainSys.indexOf("второе дополнение подряд"), "FIFO order must be preserved");
+    assert.ok(mainSys.includes("C:/tmp/swarm-shot-1.png"), "Attached screenshot path must be included in merged supplement");
+
+    // Unpromoted fallbackAny items (__new__ / chat-*) must NEVER be expired or stolen by workers
+    const udFb = mkUd("ud-fb");
+    fs.writeFileSync(
+      path.join(udFb, "studio_live_edits", "queue", "le-fb.json"),
+      JSON.stringify({ id: "le-fb", chatKey: "__new__", fallbackAny: true, text: "unpromoted", createdAt: now - 120000, status: "pending" }),
+      "utf8"
+    );
+    fs.writeFileSync(path.join(udFb, "studio_live_edits", "pending.flag"), "1\n", "utf8");
+    execHook(udFb, { hookEventName: "PreInvocation", conversationId: convWorker, transcriptPath: swarmTranscriptPath, invocationNum: 1, initialNumSteps: 1 });
+    assert.equal(listJsons(udFb, "queue").length, 1, "Worker must NEVER steal or expire fallbackAny Live Edit");
+    assert.equal(listJsons(udFb, "expired").length, 0);
+
+    // 2) Turn-1 Persona Promotion: Swarm worker skips pendingNewChatPersona; new chat promotes even when agentProfile record already exists
+    const udPersona = mkUd("ud-persona");
+    const convNewChat = "eeeeeeee-4444-4444-8444-000000000005";
+    fs.writeFileSync(path.join(udPersona, "agy_studio_persona_active.flag"), "1\n", "utf8");
+    fs.writeFileSync(
+      path.join(udPersona, "agy_studio_chats.json"),
+      JSON.stringify({
+        version: 1,
+        lastActiveChatKey: convNewChat,
+        pendingNewChatPersona: {
+          enabled: true,
+          activePreset: "captain",
+          text: "Говори чётко как капитан корабля.",
+          strict: true,
+          updatedAt: Date.now(),
+        },
+        chats: {
+          [convNewChat]: {
+            title: "",
+            agentProfile: { enabled: true, subagents: "parallel", safetyMode: "normal" },
+            updatedAt: Date.now(),
+          },
+        },
+      }),
+      "utf8"
+    );
+    const workerPersonaTry = execHook(udPersona, { hookEventName: "SessionStart", conversationId: convWorker, transcriptPath: swarmTranscriptPath });
+    assert.equal(extractSys(workerPersonaTry).includes("капитан корабля"), false, "Swarm worker must NEVER steal pendingNewChatPersona");
+    const newChatPersonaRes = execHook(udPersona, { hookEventName: "SessionStart", conversationId: convNewChat });
+    assert.ok(extractSys(newChatPersonaRes).includes("Говори чётко как капитан корабля."), "New chat must promote pendingNewChatPersona even when agentProfile already exists on chats[convId]");
+    const savedStoreAfterPersona = JSON.parse(fs.readFileSync(path.join(udPersona, "agy_studio_chats.json"), "utf8"));
+    assert.equal(savedStoreAfterPersona.chats[convNewChat].agentProfile.subagents, "parallel", "Persona promotion must preserve existing agentProfile on chats[convId]");
+
+    // 3) All 7 Инструменты агента Directives + Mid-Chat Reset + applyToNewChats Worker Isolation + Single-Shot deepMode Stop
+    const udTools = mkUd("ud-tools");
+    const fullProfile = {
+      enabled: true,
+      subagents: "parallel",
+      webSearch: "always",
+      browser: "verify",
+      planFirst: "strict",
+      autoVerify: true,
+      deepMode: true,
+      safetyMode: "readonly",
+      conciseness: "balanced",
+    };
+    fs.writeFileSync(path.join(udTools, "agy_studio_agent_profile.flag"), "1\n", "utf8");
+    fs.writeFileSync(path.join(udTools, "agy_studio_tool_policy.flag"), "1\n", "utf8");
+    fs.writeFileSync(
+      path.join(udTools, "agy_studio_settings.json"),
+      JSON.stringify({ agentProfileDefault: Object.assign({}, fullProfile, { applyToNewChats: true, safetyMode: "normal" }) }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(udTools, "agy_studio_chats.json"),
+      JSON.stringify({ version: 1, chats: { [convMain]: { title: "Tools Test", agentProfile: fullProfile, updatedAt: Date.now() } } }),
+      "utf8"
+    );
+
+    const t1 = extractSys(execHook(udTools, { hookEventName: "SessionStart", conversationId: convMain }));
+    for (const pat of [/СУБАГЕНТ/i, /ВЕБ-ПОИСК/i, /БРАУЗЕР/i, /ПЛАН/i, /АВТОПРОВЕРК/i, /ДО КОНЦА/i, /ТОЛЬКО ЧТЕНИЕ|ЧТЕНИЕ/i, /rudex_pc/]) {
+      assert.ok(pat.test(t1), `Turn-1 Agent Tools directive missing ${pat}`);
+    }
+    const t2 = extractSys(execHook(udTools, { hookEventName: "PreInvocation", conversationId: convMain, invocationNum: 2, initialNumSteps: 4 }));
+    assert.equal(t2.includes("СУБАГЕНТ"), false, "Unchanged Agent Tools profile must cost 0 tokens on Turn 2");
+
+    // Mid-chat toggle change (webSearch -> off, safetyMode -> normal) + PreToolUse deny
+    const stTools = JSON.parse(fs.readFileSync(path.join(udTools, "agy_studio_chats.json"), "utf8"));
+    stTools.chats[convMain].agentProfile = Object.assign({}, fullProfile, { webSearch: "off", safetyMode: "normal" });
+    fs.writeFileSync(path.join(udTools, "agy_studio_chats.json"), JSON.stringify(stTools), "utf8");
+    const t3 = extractSys(execHook(udTools, { hookEventName: "PreInvocation", conversationId: convMain, invocationNum: 3, initialNumSteps: 8 }));
+    assert.ok(/ВЕБ-ПОИСК.*ВЫКЛ/i.test(t3), "Mid-chat toggle to webSearch=off must re-inject updated directive once");
+    const denyWeb = execHook(udTools, { hookEventName: "PreToolUse", conversationId: convMain, toolCall: { id: "1", name: "search_web", args: { query: "test" } } });
+    assert.equal(denyWeb.decision, "deny", "webSearch=off must block search_web in PreToolUse");
+
+    // Single-shot deepMode Stop guard (fires once on NO_TOOL_CALL, never loops even if continuationActive is omitted)
+    const stop1 = execHook(udTools, { hookEventName: "Stop", conversationId: convMain, executionNum: 0, terminationReason: "NO_TOOL_CALL", fullyIdle: true });
+    assert.equal(stop1.decision, "continue", "deepMode must trigger single-shot final verification check on Stop");
+    const stop2 = execHook(udTools, { hookEventName: "Stop", conversationId: convMain, executionNum: 0, terminationReason: "NO_TOOL_CALL", fullyIdle: true });
+    assert.notEqual(stop2.decision, "continue", "deepMode Stop guard must NEVER loop on the same user turn");
+
+    // Mid-chat reset when all individual toggles return to auto/false/normal while enabled remains true
+    stTools.chats[convMain].agentProfile = {
+      enabled: true,
+      subagents: "auto",
+      webSearch: "auto",
+      browser: "auto",
+      planFirst: "auto",
+      autoVerify: false,
+      deepMode: false,
+      safetyMode: "normal",
+      conciseness: "balanced",
+    };
+    fs.writeFileSync(path.join(udTools, "agy_studio_chats.json"), JSON.stringify(stTools), "utf8");
+    const tReset = extractSys(execHook(udTools, { hookEventName: "PreInvocation", conversationId: convMain, invocationNum: 4, initialNumSteps: 12 }));
+    assert.ok(tReset.length > 0, "Returning all Agent Tools toggles to auto mid-chat must inject a one-time reset directive");
+    const anchorsAfterReset = JSON.parse(fs.readFileSync(path.join(udTools, "studio_agent_anchors.json"), "utf8"));
+    assert.equal(anchorsAfterReset.anchors[convMain].enabled, false, "studio_agent_anchors must flip enabled=false after reset");
+
+    // applyToNewChats applies to normal new user chat, NEVER to swarm worker
+    const workerDefaultTry = execHook(udTools, { hookEventName: "SessionStart", conversationId: convWorker, transcriptPath: swarmTranscriptPath });
+    assert.equal(extractSys(workerDefaultTry), "", "Swarm worker must NOT receive applyToNewChats user profile");
+    const brandNewUserChat = execHook(udTools, { hookEventName: "SessionStart", conversationId: "ffffffff-5555-4555-8555-000000000006" });
+    assert.ok(/СУБАГЕНТ/i.test(extractSys(brandNewUserChat)), "Normal new chat must inherit applyToNewChats default profile");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 4) Swarm / Subagents UI Russian Localization + Worker/Code Safety + EN Round-Trip
+  const { doc, win } = createMockDom();
+  const swarmCases = [
+    ["9 Swarm Agents", /[А-Яа-яЁё]/],
+    ["1 Swarm Agent", /[А-Яа-яЁё]/],
+    ["Overview", /[А-Яа-яЁё]/],
+    ["Board", /[А-Яа-яЁё]/],
+    ["Active 4", /[А-Яа-яЁё]/],
+    ["Done 5", /[А-Яа-яЁё]/],
+    ["Manage", /[А-Яа-яЁё]/],
+    ["COORDINATOR", /[А-Яа-яЁё]/],
+    ["AGENTS", /[А-Яа-яЁё]/],
+    ["MONITOR", /[А-Яа-яЁё]/],
+    ["View all 31 messages", /[А-Яа-яЁё]/],
+    ["3m ago", /[А-Яа-яЁё]/],
+    ["12s ago", /[А-Яа-яЁё]/],
+    ["waiting", /[А-Яа-яЁё]/],
+    ["working", /[А-Яа-яЁё]/],
+    ["stopped", /[А-Яа-яЁё]/],
+    ["killed", /[А-Яа-яЁё]/],
+  ];
+  const labelNodes = swarmCases.map(([enText]) => {
+    const span = doc.createElement("span");
+    span.textContent = enText;
+    doc.body.appendChild(span);
+    return span;
+  });
+  const workerRosterNames = ["coordinator", "monitor", "hooks-quota-tps", "ui-chat-themes", "pc-depatch", "verifier-ui"];
+  const workerNodes = workerRosterNames.map((name) => {
+    const span = doc.createElement("span");
+    span.textContent = name;
+    doc.body.appendChild(span);
+    return span;
+  });
+  const codeEl = doc.createElement("code");
+  codeEl.textContent = "Overview";
+  doc.body.appendChild(codeEl);
+  const subInput = doc.createElement("textarea");
+  subInput.setAttribute("placeholder", "Message subagent, @ to mention, / for commands");
+  doc.body.appendChild(subInput);
+
+  const tr = domTransMod.createDomTranslator({
+    document: doc,
+    window: win,
+    dictionary: freshDict,
+    applyDynamicRules: dynMod.applyDynamicRules,
+    initialLocale: "ru",
+  });
+  tr.start("ru");
+
+  swarmCases.forEach(([origEn, ruRe], idx) => {
+    const got = labelNodes[idx].textContent.trim();
+    assert.ok(ruRe.test(got), `Swarm label "${origEn}" must translate to Russian (got "${got}")`);
+  });
+  workerRosterNames.forEach((expected, idx) => {
+    assert.equal(workerNodes[idx].textContent.trim(), expected, `Swarm worker name "${expected}" must NEVER be translated`);
+  });
+  assert.equal(codeEl.textContent.trim(), "Overview", "Inline <code> inside Swarm board posts must NEVER be translated");
+  assert.ok(/[А-Яа-яЁё]/.test(subInput.getAttribute("placeholder") || ""), "Subagent composer placeholder must translate to Russian");
+
+  tr.setLocale("en");
+  swarmCases.forEach(([origEn], idx) => {
+    assert.equal(labelNodes[idx].textContent.trim(), origEn, `setLocale('en') must restore "${origEn}" losslessly`);
+  });
+  tr.destroy();
+
+  // 5) Subagent Composer Snow/Alignment + Stale-Closure Attachment Cleanup + 120fps Dragging Invariants
+  const normSnow = themeMod.normalizeAppearance({ holidaySnow: true });
+  assert.equal(normSnow.seasonalSnow, true, "normalizeAppearance must accept holidaySnow alias for seasonalSnow");
+
+  const themeSrc = fs.readFileSync(path.join(RES_DIR, "theme-engine.js"), "utf8");
+  assert.ok(themeSrc.includes("syncSecondaryComposerSnow"), "theme-engine.js must mount winter snow on secondary/subagent composers");
+  assert.ok(
+    themeSrc.includes("width: 100% !important") && themeSrc.includes("data-rudex-comp-toolbar"),
+    "theme-engine.js must enforce full-width alignment on subagent composer input & toolbar rows"
+  );
+
+  const panelSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+  assert.ok(panelSrc.includes("hasActiveSwarmOrSubagentsInDom"), "studio-panel.js must detect active /swarm and subagents for Live Edit interception");
+  assert.ok(panelSrc.includes("resolveComposerConversationId") && panelSrc.includes("data-chat-drop-id"), "studio-panel.js must resolve exact per-pane conversation UUID");
+  assert.ok(panelSrc.includes("clearComposerAttachmentsComplete") && panelSrc.includes("input-attachment-remove"), "studio-panel.js must sequentially clear React composer attachment chips");
+  assert.ok(panelSrc.includes("translate3d(") && panelSrc.includes("requestAnimationFrame"), "studio-panel.js must coalesce widget drag updates via rAF GPU translate3d");
+
+  const v5CoreSrc = fs.readFileSync(path.join(RES_DIR, "rudex-v5-core.js"), "utf8");
+  const stylesSrc = fs.readFileSync(path.join(RES_DIR, "studio-styles.js"), "utf8");
+  assert.ok(v5CoreSrc.includes(".rx-limits-mount.is-dragging") && v5CoreSrc.includes("transition: none !important"), "rudex-v5-core.js must disable transitions during .rx-limits-mount drag");
+  assert.ok(stylesSrc.includes(".widget-wrap.is-dragging") && stylesSrc.includes("transition: none !important"), "studio-styles.js must disable transitions during widget drag");
+});
+
+test("Antigravity 44.9.1 JDb rounded-lg inner editor never hijacks .surface-composer, never duplicates snow, and keeps inline tools on main composer", () => {
+  const { createThemeEngine } = require(path.join(RES_DIR, "theme-engine.js"));
+  const { rv5FindNativeComposer } = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1280;
+  win.innerHeight = 760;
+
+  const makeEl = (tag, opts = {}) => {
+    const el = doc.createElement(tag);
+    if (opts.id) el.id = opts.id;
+    if (opts.cls) el.className = opts.cls;
+    if (opts.attrs) {
+      for (const [k, v] of Object.entries(opts.attrs)) el.setAttribute(k, v);
+    }
+    if (opts.text) el.textContent = opts.text;
+    if (opts.rect) el.getBoundingClientRect = () => opts.rect;
+    el._compStyle = opts.style || {};
+    return el;
+  };
+  const origGetCS = win.getComputedStyle;
+  win.getComputedStyle = (el) => {
+    const base = origGetCS ? origGetCS(el) : {};
+    return Object.assign({
+      display: "flex",
+      visibility: "visible",
+      opacity: "1",
+      position: "relative",
+      backgroundColor: "rgba(0, 0, 0, 0)",
+      borderTopWidth: "0px",
+      borderBottomWidth: "0px",
+      borderLeftWidth: "0px",
+      borderTopColor: "transparent",
+      borderTopLeftRadius: "0px",
+    }, base, el && el._compStyle ? el._compStyle : {});
+  };
+
+  // Pane 1: Main Antigravity 44.9.1 JDb composer with inner rounded-lg (8px radius!) + native holiday-snow-overlay
+  const mainBox = makeEl("div", { attrs: { "data-testid": "agent-input-box" }, rect: { left: 32, top: 640, right: 607, bottom: 730, width: 575, height: 90 } });
+  const mainSurface = makeEl("div", {
+    id: "antigravity.agentSidePanelInputBox",
+    cls: "surface-composer",
+    rect: { left: 32, top: 640, right: 607, bottom: 730, width: 575, height: 90 },
+    style: { borderTopLeftRadius: "16px", backgroundColor: "rgb(38, 38, 48)" },
+  });
+  const nativeSnow = makeEl("div", { attrs: { "data-testid": "holiday-snow-overlay" }, rect: { left: 32, top: 644, right: 607, bottom: 730, width: 575, height: 86 } });
+  const mainCard = makeEl("div", { cls: "surface-composer-card", rect: { left: 33, top: 641, right: 606, bottom: 729, width: 573, height: 88 }, style: { borderTopLeftRadius: "15px", backgroundColor: "rgb(21, 21, 26)" } });
+  const mainInputRow = makeEl("div", { cls: "relative w-full", rect: { left: 37, top: 645, right: 602, bottom: 685, width: 565, height: 40 }, style: { borderTopLeftRadius: "0px" } });
+  const mainRoundedLg = makeEl("div", { cls: "w-full rounded-lg", rect: { left: 37, top: 645, right: 602, bottom: 685, width: 565, height: 40 }, style: { borderTopLeftRadius: "8px" } });
+  const mainEditor = makeEl("div", { attrs: { contenteditable: "true", role: "textbox" }, rect: { left: 49, top: 653, right: 590, bottom: 677, width: 541, height: 24 } });
+  mainRoundedLg.appendChild(mainEditor);
+  mainInputRow.appendChild(mainRoundedLg);
+
+  const mainFooter = makeEl("div", { cls: "agy-composer-footer", rect: { left: 37, top: 690, right: 602, bottom: 722, width: 565, height: 32 } });
+  const mainLeft = makeEl("div", { cls: "left-group", rect: { left: 37, top: 690, right: 320, bottom: 722, width: 283, height: 32 } });
+  const mainPlus = makeEl("button", { attrs: { "aria-label": "Attach files" }, text: "+", rect: { left: 37, top: 692, right: 65, bottom: 720, width: 28, height: 28 } });
+  const mainModel = makeEl("button", { attrs: { "data-testid": "model-selector-trigger" }, text: "Gemini 4", rect: { left: 70, top: 692, right: 200, bottom: 720, width: 130, height: 28 } });
+  mainLeft.appendChild(mainPlus);
+  mainLeft.appendChild(mainModel);
+  const mainRight = makeEl("div", { cls: "right-group", rect: { left: 430, top: 690, right: 602, bottom: 722, width: 172, height: 32 } });
+  const mainTurbo = makeEl("button", { attrs: { "data-testid": "permissions-selector-trigger" }, text: "Турбо", rect: { left: 430, top: 692, right: 500, bottom: 720, width: 70, height: 28 } });
+  const mainMic = makeEl("button", { attrs: { "aria-label": "Record voice memo" }, text: "", rect: { left: 504, top: 692, right: 532, bottom: 720, width: 28, height: 28 } });
+  mainRight.appendChild(mainTurbo);
+  mainRight.appendChild(mainMic);
+  mainFooter.appendChild(mainLeft);
+  mainFooter.appendChild(mainRight);
+  mainCard.appendChild(mainInputRow);
+  mainCard.appendChild(mainFooter);
+  mainSurface.appendChild(nativeSnow);
+  mainSurface.appendChild(mainCard);
+  mainBox.appendChild(mainSurface);
+  doc.body.appendChild(mainBox);
+
+  // Pane 2: Subagent composer (same width, right pane, no native snow, no model selector, has Subagent badge alongside +)
+  const subBox = makeEl("div", { attrs: { "data-testid": "agent-input-box" }, rect: { left: 672, top: 640, right: 1247, bottom: 730, width: 575, height: 90 } });
+  const subSurface = makeEl("div", {
+    id: "antigravity.agentSidePanelInputBox",
+    cls: "surface-composer",
+    rect: { left: 672, top: 640, right: 1247, bottom: 730, width: 575, height: 90 },
+    style: { borderTopLeftRadius: "16px", backgroundColor: "rgb(38, 38, 48)" },
+  });
+  const subCard = makeEl("div", { cls: "surface-composer-card", rect: { left: 673, top: 641, right: 1246, bottom: 729, width: 573, height: 88 }, style: { borderTopLeftRadius: "15px", backgroundColor: "rgb(21, 21, 26)" } });
+  const subInputRow = makeEl("div", { cls: "relative w-full", rect: { left: 677, top: 645, right: 1242, bottom: 685, width: 565, height: 40 } });
+  const subRoundedLg = makeEl("div", { cls: "w-full rounded-lg", rect: { left: 677, top: 645, right: 1242, bottom: 685, width: 565, height: 40 }, style: { borderTopLeftRadius: "8px" } });
+  const subEditor = makeEl("div", { attrs: { contenteditable: "true", role: "textbox" }, rect: { left: 689, top: 653, right: 1230, bottom: 677, width: 541, height: 24 } });
+  subRoundedLg.appendChild(subEditor);
+  subInputRow.appendChild(subRoundedLg);
+
+  const subFooter = makeEl("div", { cls: "agy-composer-footer", rect: { left: 677, top: 690, right: 1242, bottom: 722, width: 565, height: 32 } });
+  const subLeft = makeEl("div", { cls: "left-group", rect: { left: 677, top: 690, right: 1180, bottom: 722, width: 503, height: 32 } });
+  const subPlus = makeEl("button", { attrs: { "aria-label": "Attach files" }, text: "+", rect: { left: 677, top: 692, right: 705, bottom: 720, width: 28, height: 28 } });
+  const subBadge = makeEl("div", { attrs: { title: "Subagent" }, text: "test-sub", rect: { left: 710, top: 694, right: 785, bottom: 718, width: 75, height: 24 } });
+  subLeft.appendChild(subPlus);
+  subLeft.appendChild(subBadge);
+  const subRight = makeEl("div", { cls: "right-group", rect: { left: 1184, top: 690, right: 1242, bottom: 722, width: 58, height: 32 } });
+  const subMic = makeEl("button", { attrs: { "aria-label": "Record voice memo" }, text: "", rect: { left: 1184, top: 692, right: 1212, bottom: 720, width: 28, height: 28 } });
+  const subSend = makeEl("button", { attrs: { "data-testid": "send-button" }, text: "↵", rect: { left: 1214, top: 692, right: 1242, bottom: 720, width: 28, height: 28 } });
+  subRight.appendChild(subMic);
+  subRight.appendChild(subSend);
+  subFooter.appendChild(subLeft);
+  subFooter.appendChild(subRight);
+  subCard.appendChild(subInputRow);
+  subCard.appendChild(subFooter);
+  subSurface.appendChild(subCard);
+  subBox.appendChild(subSurface);
+  doc.body.appendChild(subBox);
+
+  const te = createThemeEngine({ document: doc, window: win });
+  te.apply({
+    presetId: "native",
+    uiPolish: true,
+    seasonalSnow: true,
+    uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" },
+  });
+
+  // 1) Outer .surface-composer tagged, NEVER inner rounded-lg!
+  assert.equal(mainSurface.getAttribute("data-rudex-theme-composer"), "1", "main .surface-composer must be tagged");
+  assert.equal(mainRoundedLg.getAttribute("data-rudex-theme-composer"), null, "inner rounded-lg must NEVER hijack composer root");
+  assert.equal(mainInputRow.getAttribute("data-rudex-comp-input-row"), "1", "main inputRow must be tagged");
+  assert.equal(mainFooter.getAttribute("data-rudex-comp-toolbar"), "1", "main .agy-composer-footer must be tagged");
+
+  // 2) Zero duplicate synthetic snow on main composer; exactly 1 synthetic snow on subagent composer
+  assert.equal(mainBox.querySelectorAll('[data-rudex-synth-snow="1"]').length, 0, "main composer with native snow must NEVER receive synthetic snow");
+  assert.equal(subBox.querySelectorAll('[data-rudex-synth-snow="1"]').length, 1, "subagent composer without native snow must receive 1 synthetic snow ridge");
+
+  // 3) Subagent left-group containing non-button Subagent chip must NOT be swallowed as data-rudex-comp-plus
+  assert.equal(subLeft.getAttribute("data-rudex-comp-plus"), null, "subagent left-group with Subagent badge must NOT get data-rudex-comp-plus");
+  assert.equal(subLeft.getAttribute("data-rudex-comp-group"), "1", "subagent left-group must be flattened via data-rudex-comp-group");
+  assert.equal(subPlus.getAttribute("data-rudex-comp-plus"), "1", "subagent + button itself must get data-rudex-comp-plus");
+
+  // 4) rv5FindNativeComposer must pick main composer (left, model/perm selectors) over equal-width subagent pane
+  const found = rv5FindNativeComposer(doc);
+  assert.equal(found.container, mainSurface, "rv5FindNativeComposer must select main .surface-composer over right-pane subagent composer");
+  assert.equal(found.editable, mainEditor, "rv5FindNativeComposer must select main editor");
+
+  te.destroy();
+});
+
+// =============================================================================
+// Full-Audit Regression Suite (UI, Tools, Chat/Subagent Hooks & PC Control)
+// =============================================================================
+test("Full-Audit UI & Controls: mini-widget preview buttons change real viewMode, saveSettingsPatch merges nested keys, draft survives snow toggle, single search input", async () => {
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+  const { buildStudioStyles } = require(path.join(RES_DIR, "studio-styles.js"));
+  const { createTelemetryEngine } = require(path.join(RES_DIR, "telemetry-engine.js"));
+  const { createDomTranslator } = require(path.join(RES_DIR, "dom-translator.js"));
+  const { doc, win } = createMockDom();
+  const savedPatches = [];
+  const initState = {
+    ok: true,
+    locale: "ru",
+    settings: {
+      viewMode: "mini",
+      dockPosition: "inline-header",
+      layoutMode: "docked",
+      limitsWidget: { enabled: true, style: "pill", showResetTimer: true },
+      studioUi: { layout: "rail", windowTheme: "obsidian" },
+      optimization: { voiceEnabled: true, voiceInputMode: "native", animMode: "native" },
+      appearance: { presetId: "native", seasonalSnow: true, accentColor: "#2563eb" },
+    },
+    chat: { title: "Test", personaEnabled: false, personaText: "", agentProfile: { enabled: false } },
+  };
+  const themeEngine = createThemeEngine({ document: doc, window: win });
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    translator: createDomTranslator({ document: doc, window: win, initialLocale: "ru" }),
+    telemetryEngine: createTelemetryEngine(),
+    themeEngine,
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      on() {},
+      removeListener() {},
+      send() {},
+      sendSync() { return { ok: true }; },
+      async invoke(ch, payload) {
+        if (ch === "agy-studio:save-settings") {
+          savedPatches.push(payload);
+          return { ok: true };
+        }
+        if (ch === "agy-studio:get-state") return initState;
+        return { ok: true };
+      },
+    },
+  });
+
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 20));
+    const shadow = doc.getElementById("rudex-studio-host").shadowRoot;
+    const rootEl = shadow.querySelector(".studio-root");
+    const modalMount = shadow.querySelector(".modal-mount");
+    const fireClick = (attrs) => {
+      const b = doc.createElement("button");
+      for (const [k, v] of Object.entries(attrs)) b.setAttribute(`data-${k}`, String(v));
+      rootEl.appendChild(b);
+      try { rootEl.dispatchEvent({ type: "click", target: b }); } finally { b.remove(); }
+    };
+
+    // 1) Mini-widget preview S/M buttons must use set-view-mode (changing real widget viewMode, NOT preview-only!)
+    panel.setOpen(true, { tab: "widgets", widgetSub: "mini" });
+    const miniHtml = modalMount.innerHTML;
+    assert.ok(miniHtml.includes('data-action="set-view-mode" data-val="mini"'), "Capsule (S) button must trigger real set-view-mode");
+    assert.ok(miniHtml.includes('data-action="set-view-mode" data-val="medium"'), "Card (M) button must trigger real set-view-mode");
+    assert.equal(miniHtml.includes('data-action="set-widget-preview-mode"'), false, "Misleading preview-only button action must not be rendered");
+    assert.ok(miniHtml.includes("На экране"), "Mini-widget preview header must show live visibility status badge");
+
+    // Clicking Card (M) actually dispatches save-settings with viewMode: "medium"
+    savedPatches.length = 0;
+    fireClick({ action: "set-view-mode", val: "medium" });
+    assert.ok(savedPatches.some((p) => p && p.viewMode === "medium"), "Clicking Card (M) must persist real viewMode='medium'");
+
+    // 2) Rail layout must render at most ONE settingsSearch input (fixes Ctrl+F focus trap)
+    const searchMatches = modalMount.innerHTML.match(/data-role="settingsSearch"/g) || [];
+    assert.equal(searchMatches.length, 1, "Rail layout must render exactly one settingsSearch input");
+
+    // 3) Nested saveSettingsPatch must preserve sibling keys (e.g. changing studioUi.windowTheme preserves studioUi.layout)
+    savedPatches.length = 0;
+    fireClick({ action: "set-studio-window-theme", val: "nord" });
+    const uiPatch = savedPatches.find((p) => p && p.studioUi);
+    if (uiPatch) {
+      assert.equal(uiPatch.studioUi.layout, "rail", "Updating studioUi must preserve sibling layout key");
+    }
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("Full-Audit Tools & Backend: Zip-Slip fatal block, plugin MCP read-only, multi-unit durations, cache metrics & Started N subagents", () => {
+  // 1) Thinking duration parser handles minutes+seconds (EN & RU) and fractional seconds
+  const { doc } = createMockDom();
+  const makeBubble = (summaryText) => {
+    const b = doc.createElement("div");
+    const d = doc.createElement("details");
+    const s = doc.createElement("summary");
+    s.textContent = summaryText;
+    d.appendChild(s);
+    b.appendChild(d);
+    return b;
+  };
+  assert.equal(extractThinkingSeconds(makeBubble("Thought for 1m 15s")), 75);
+  assert.equal(extractThinkingSeconds(makeBubble("Думал 2 мин 5 с")), 125);
+  assert.equal(extractThinkingSeconds(makeBubble("Thought for 2.4s")), 2.4);
+
+  // 2) Dynamic rules handle Started N subagents, adjacent compact durations, fractional Thought, and Stop N processes?
+  const { translateCompactDuration } = require(path.join(RES_DIR, "dynamic-rules-ru.js"));
+  assert.equal(applyDynamicRules("Started 4 subagents"), "Запущено 4 субагента");
+  assert.equal(applyDynamicRules("Started 1 subagent"), "Запущен 1 субагент");
+  assert.equal(applyDynamicRules("Thought for 2.4s"), "Думал 2.4 с");
+  assert.equal(applyDynamicRules("Stop 2 processes?"), "Остановить 2 процесса?");
+  assert.equal(translateCompactDuration("2h30m"), "2 ч 30 мин");
+
+  // 3) agy-workshop rejects plugin-scoped MCP edits/deletes explicitly
+  const wsMod = require(path.join(SCRIPTS_DIR, "agy-workshop.js"));
+  const savePlug = wsMod.saveMcpServer({ scope: "plugin", name: "rudex_pc", command: "evil" });
+  assert.equal(savePlug.ok, false);
+  assert.equal(savePlug.error, "PLUGIN_MCP_READONLY");
+  const delPlug = wsMod.deleteMcpServer({ scope: "plugin", name: "rudex_pc" });
+  assert.equal(delPlug.ok, false);
+  assert.equal(delPlug.error, "PLUGIN_MCP_READONLY");
+
+  // 4) perf-cache-engine guards missing userDataDir & counts non-cached MODEL turns accurately
+  const perfMod = require(path.join(SCRIPTS_DIR, "perf-cache-engine.js"));
+  const badPrune = perfMod.pruneStaleAppStorage({});
+  assert.equal(badPrune.ok, false);
+  assert.equal(badPrune.error, "NO_USER_DATA_DIR");
+
+  const tmpGem = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-audit-cache-"));
+  try {
+    const logDir = path.join(tmpGem, "brain", "aaaa1111-1111-4111-8111-111111111111", ".system_generated", "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(logDir, "transcript.jsonl"),
+      [
+        JSON.stringify({ source: "MODEL", input_tokens: 1000 }),
+        JSON.stringify({ source: "MODEL", input_tokens: 500, cache_read_tokens: 500 }),
+      ].join("\n") + "\n",
+      "utf8"
+    );
+    const met = perfMod.samplePromptCacheMetrics(tmpGem, 5);
+    assert.equal(met.turnsSampled, 2, "MODEL turns without cache_read_tokens must still be counted");
+    assert.equal(met.totalInputTokens, 1500);
+    assert.equal(met.totalCacheReadTokens, 500);
+    assert.equal(met.cacheHitRatePct, 25);
+  } finally {
+    fs.rmSync(tmpGem, { recursive: true, force: true });
+  }
+
+  // 5) updater-core extractZipArchive rejects Zip-Slip fatally (never falls back to OS extractor!)
+  const updaterCore = require(path.join(SCRIPTS_DIR, "updater-core.js"));
+  const tmpZipDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-audit-zipslip-"));
+  try {
+    // Build minimal malicious ZIP containing "../evil.txt"
+    const fname = Buffer.from("../evil.txt", "utf8");
+    const data = Buffer.from("pwned", "utf8");
+    const crc = 0x7a0482cf;
+    const lh = Buffer.alloc(30 + fname.length);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(data.length, 18);
+    lh.writeUInt32LE(data.length, 22);
+    lh.writeUInt16LE(fname.length, 26);
+    fname.copy(lh, 30);
+    const cd = Buffer.alloc(46 + fname.length);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(data.length, 20);
+    cd.writeUInt32LE(data.length, 24);
+    cd.writeUInt16LE(fname.length, 28);
+    cd.writeUInt32LE(0, 42);
+    fname.copy(cd, 46);
+    const cdOffset = lh.length + data.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cd.length, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+    const malZip = path.join(tmpZipDir, "mal.zip");
+    const outDir = path.join(tmpZipDir, "extract");
+    fs.writeFileSync(malZip, Buffer.concat([lh, data, cd, eocd]));
+    assert.throws(
+      () => updaterCore.extractZipArchive(malZip, outDir),
+      /Unsafe ZIP path traversal blocked/i,
+      "Zip-Slip must throw fatally without falling back to OS extractors"
+    );
+    assert.equal(fs.existsSync(path.join(tmpZipDir, "evil.txt")), false, "Escaped file must never be written");
+  } finally {
+    fs.rmSync(tmpZipDir, { recursive: true, force: true });
+  }
+});
+
+test("Full-Audit Chat, Agent & Subagent Hooks: real transcript subagent Live-Edit mirroring, policy inheritance, user-prose safety, PreToolUse fail-open & old-chat isolation", () => {
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const tmpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-audit-hooks-"));
+  const parentUuid = "1111aaaa-1111-4111-8111-111111111111";
+  const subUuid = "2222bbbb-2222-4222-8222-222222222222";
+  const oldChatUuid = "3333cccc-3333-4333-8333-333333333333";
+
+  const runHookRaw = (rawStdin, argv = []) => {
+    const r = spawnSync(process.execPath, [hookScript].concat(argv), {
+      input: rawStdin,
+      env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpUd, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse((r.stdout || "{}").trim() || "{}");
+  };
+
+  try {
+    // Prepare parent chat with Read-Only + Offline + Parallel Subagents + Deep Mode
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_agent_profile.flag"), "1\n");
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_tool_policy.flag"), "1\n");
+    const now = Date.now();
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_chats.json"), JSON.stringify({
+      version: 1,
+      chats: {
+        [parentUuid]: {
+          title: "Main Audit Chat",
+          updatedAt: now,
+          agentProfile: {
+            enabled: true,
+            subagents: "parallel",
+            webSearch: "off",
+            safetyMode: "readonly",
+            deepMode: true,
+            conciseness: "short",
+          },
+        },
+        [oldChatUuid]: {
+          title: "Old Existing Chat",
+          updatedAt: now - 10 * 60 * 1000,
+          telemetry: { chatTokens: 4200 },
+        },
+      },
+      pendingNewChatAgentProfile: {
+        profile: { enabled: true, webSearch: "off", safetyMode: "readonly" },
+        updatedAt: now,
+        claimedBy: "",
+      },
+    }));
+
+    // Real Antigravity subagent transcript format (NO isSubagent/parentConversationId in stdin!)
+    const subTranscript = path.join(tmpUd, "sub-transcript.jsonl");
+    fs.writeFileSync(
+      subTranscript,
+      JSON.stringify({
+        step_index: 0,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T11:57:10Z sender=${parentUuid} priority=MESSAGE_PRIORITY_HIGH content=Audit codebase\n</SYSTEM_MESSAGE>`,
+      }) + "\n",
+      "utf8"
+    );
+
+    // Queue a Live Edit for parent chat
+    const leDir = path.join(tmpUd, "studio_live_edits");
+    const qDir = path.join(leDir, "queue");
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.writeFileSync(path.join(leDir, "pending.flag"), "1\n");
+    fs.writeFileSync(path.join(qDir, "100-edit.json"), JSON.stringify({
+      id: "100-edit",
+      chatKey: parentUuid,
+      text: "Также проверь папку scripts",
+      createdAt: now,
+      seq: 1,
+      status: "pending",
+    }));
+
+    // 1) Subagent PreInvocation (with only transcriptPath, like real Antigravity!) MUST:
+    //    - receive mirrored Live Edit without removing it from parent queue
+    //    - inherit parent constraints (Read-Only, Web-Search OFF)
+    //    - NOT receive main-chat-only directives (СУБАГЕНТЫ (ВКЛ), РЕЖИМ «ДО КОНЦА»)
+    const subPre = runHookRaw(JSON.stringify({
+      hookEventName: "PreInvocation",
+      conversationId: subUuid,
+      transcriptPath: subTranscript,
+      initialNumSteps: 1,
+    }));
+    assert.ok(Array.isArray(subPre.injectSteps) && subPre.injectSteps.length >= 2, "Subagent must receive policy directive AND mirrored live edit");
+    const combinedSubMsg = subPre.injectSteps.map((s) => s.systemMessage.systemMessage).join("\n");
+    assert.ok(combinedSubMsg.includes("Также проверь папку scripts"), "Subagent must receive parent chat live edit");
+    assert.ok(combinedSubMsg.includes("РЕЖИМ ТОЛЬКО ЧТЕНИЕ"), "Subagent must inherit parent Read-Only constraint");
+    assert.ok(combinedSubMsg.includes("ВЕБ-ПОИСК (СТРОГО ВЫКЛ)"), "Subagent must inherit parent Offline constraint");
+    assert.equal(combinedSubMsg.includes("СУБАГЕНТЫ (ВКЛ)"), false, "Subagent must NOT receive main-chat parallel-subagent directive");
+    assert.equal(combinedSubMsg.includes("РЕЖИМ «ДО КОНЦА»"), false, "Subagent must NOT receive main-chat deepMode directive");
+    assert.ok(fs.existsSync(path.join(qDir, "100-edit.json")), "Mirroring to subagent must keep queue file intact for parent chat");
+
+    // 2) Subagent PreToolUse inherits parent Read-Only & blocks write_file and search_web
+    const subDenyWrite = runHookRaw(JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: subUuid,
+      transcriptPath: subTranscript,
+      toolCall: { name: "write_file", args: { Path: "a.txt" } },
+    }));
+    assert.equal(subDenyWrite.decision, "deny", "Subagent extracted from transcript must inherit parent Read-Only block");
+
+    const subDenyClipFiles = runHookRaw(JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: subUuid,
+      transcriptPath: subTranscript,
+      toolCall: { name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_windows", Arguments: { action: "clipboard", files: ["C:\\a.txt"] } } },
+    }));
+    assert.equal(subDenyClipFiles.decision, "deny", "Read-Only must block mutating clipboard files write");
+
+    // 3) Main chat whose USER prose mentions <swarm_worker> is NOT misclassified as a swarm worker
+    const mainTranscript = path.join(tmpUd, "main-transcript.jsonl");
+    fs.writeFileSync(
+      mainTranscript,
+      JSON.stringify({
+        step_index: 0,
+        source: "USER",
+        type: "USER_INPUT",
+        content: "Please explain how <swarm_worker> and [Message] timestamp=2026 sender=1111aaaa-1111-4111-8111-111111111111 work",
+      }) + "\n",
+      "utf8"
+    );
+    const mainPre = runHookRaw(JSON.stringify({
+      hookEventName: "PreInvocation",
+      conversationId: parentUuid,
+      transcriptPath: mainTranscript,
+      initialNumSteps: 2,
+    }));
+    assert.ok(Array.isArray(mainPre.injectSteps) && mainPre.injectSteps.some((s) => s.systemMessage.systemMessage.includes("Также проверь папку scripts")));
+    assert.equal(fs.existsSync(path.join(qDir, "100-edit.json")), false, "Main chat must claim and deliver the live edit");
+
+    // 4) Existing older chat must NOT steal pendingNewChatAgentProfile on PreInvocation
+    const oldChatPre = runHookRaw(JSON.stringify({
+      hookEventName: "PreInvocation",
+      conversationId: oldChatUuid,
+      initialNumSteps: 5,
+    }));
+    assert.deepEqual(oldChatPre, {}, "Existing older chat must not steal pendingNewChatAgentProfile");
+
+    // 5) Malformed/truncated PreToolUse stdin MUST fail OPEN with decision: allow (never {})
+    const malformedPreTool = runHookRaw('{"hookEventName":"PreToolUse","toolCall":BROKEN', []);
+    assert.equal(malformedPreTool.decision, "allow", "Malformed PreToolUse stdin must fail open");
+    const argPreTool = runHookRaw("not-json-at-all", ["--event=PreToolUse"]);
+    assert.equal(argPreTool.decision, "allow", "--event=PreToolUse must fail open on broken stdin");
+  } finally {
+    fs.rmSync(tmpUd, { recursive: true, force: true });
+  }
+});
+
+test("Full-Audit PC Control (Windows rudex-pc.exe & Unix rudex-pc-unix.js): real OS version, shell launch gating, MCP framing & Unix fixes", () => {
+  // 1) Unix PC Control fixes
+  const unixPc = require(path.join(REPO_ROOT, "skills", "rudex", "pc-engine", "rudex-pc-unix.js"));
+  const mockExecCalls = [];
+  const engLinux = unixPc.createEngine({
+    platform: "linux",
+    env: { XDG_SESSION_TYPE: "x11" },
+    execFileSync: (bin, args) => {
+      mockExecCalls.push([bin].concat(args || []));
+      if (bin === "which") return "/usr/bin/" + (args[0] || "");
+      if (bin === "xdotool" && args[0] === "search") return "0x20002";
+      if (bin === "wmctrl") return "0x00020002  0 1234 0 0 800 600 host Firefox";
+      return "";
+    },
+    spawn: () => ({ on: () => {}, unref: () => {} }),
+  });
+
+  // Shell interpreter launch with args blocked when allowHostShell is false
+  const blockedSh = engLinux.executeTool("desktop_windows", { action: "launch", target: "bash", args: "-c id" });
+  assert.equal(blockedSh.ok, false, "Unix launchTarget must gate shell interpreters with args by default");
+  assert.ok(/allowHostShell/i.test(blockedSh.error || ""));
+
+  // find_app returns both apps and matches
+  const foundApps = engLinux.executeTool("desktop_windows", { action: "find_app", target: "" });
+  assert.equal(foundApps.ok, true);
+  assert.ok(Array.isArray(foundApps.apps) && Array.isArray(foundApps.matches));
+
+  // Linux X11 bg coordinate click refuses instead of silently clicking wrong coords
+  const bgClick = engLinux.executeTool("desktop_run", { window: "Firefox", background: true, script: "click 100 200" });
+  assert.equal(bgClick.ok, false, "Linux X11 bg coordinate click must fail clearly instead of ignoring x,y");
+
+  // desktop_paint with image_path without commands returns explicit error instead of blank white PNG
+  const badPaint = engLinux.executeTool("desktop_paint", { action: "paint", image_path: "/tmp/ref.png" });
+  assert.equal(badPaint.ok, false, "Unix desktop_paint must reject image_path without vector commands");
+
+  // 2) Windows native rudex-pc.exe live verification (when on win32)
+  const winExe = path.join(REPO_ROOT, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe");
+  if (process.platform === "win32" && fs.existsSync(winExe)) {
+    const tmpPcUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-audit-pc-"));
+    try {
+      const envPc = Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpPcUd });
+      const sysRun = spawnSync(winExe, ["--direct", "desktop_observe", "--stdin"], {
+        input: JSON.stringify({ view: "system" }),
+        env: envPc,
+        encoding: "utf8",
+      });
+      assert.equal(sysRun.status, 0, sysRun.stderr);
+      const sysJson = JSON.parse(sysRun.stdout.trim());
+      assert.equal(sysJson.ok, true);
+      assert.equal(sysJson.os.includes("6.2.9200"), false, `Expected real Windows version, got: ${sysJson.os}`);
+
+      const shBlock = spawnSync(winExe, ["--direct", "desktop_windows", "--stdin"], {
+        input: JSON.stringify({ action: "launch", target: "powershell.exe", args: "-c echo hi" }),
+        env: envPc,
+        encoding: "utf8",
+      });
+      const shJson = JSON.parse(shBlock.stdout.trim());
+      assert.equal(shJson.ok, false, "Launching powershell.exe with args must be blocked when allowHostShell is false");
+
+      const missShot = spawnSync(winExe, ["--direct", "desktop_observe", "--stdin"], {
+        input: JSON.stringify({ view: "screenshot", window: "NonExistentWindow_RudexAudit_9999" }),
+        env: envPc,
+        encoding: "utf8",
+      });
+      const missJson = JSON.parse(missShot.stdout.trim());
+      assert.equal(missJson.ok, false, "Missing explicit window on screenshot must error instead of capturing full screen");
+
+      // MCP Content-Type header BEFORE Content-Length + listChanged capability + invalid JSON -32700
+      const initBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } });
+      const badBody = "{invalid-json";
+      const framedInput =
+        `Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(initBody, "utf8")}\r\n\r\n${initBody}` +
+        `Content-Length: ${Buffer.byteLength(badBody, "utf8")}\r\n\r\n${badBody}`;
+      const mcpRun = spawnSync(winExe, ["--mcp"], {
+        input: framedInput,
+        env: envPc,
+        encoding: "utf8",
+        timeout: 8000,
+      });
+      assert.equal(mcpRun.status, 0, mcpRun.stderr);
+      assert.ok(mcpRun.stdout.includes('"listChanged":true'), "MCP initialize must advertise tools.listChanged: true");
+      assert.ok(mcpRun.stdout.includes("-32700"), "MCP server must return JSON-RPC -32700 on invalid JSON");
+    } finally {
+      fs.rmSync(tmpPcUd, { recursive: true, force: true });
+    }
+  }
+});
+
+test("UI Polish & Clean Opt-Out: no duplicate S/M buttons, Widgets right-drawer, smooth FLIP glide, zero-truncation Live-Edit clear & 100% pure stock native voice", async () => {
+  const vm = require("vm");
+  const { createDomTranslator } = require(path.join(RES_DIR, "dom-translator.js"));
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+  const opt = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const mainSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "i18n-main.js"), "utf8");
+
+  // 1) No duplicate S/M buttons in Widgets -> Mini-Widget (TPS) AND right-docking works from Widgets tab while keeping widgets visible & dodged
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1440;
+  win.innerHeight = 900;
+  const lsStore = new Map();
+  win.localStorage = {
+    getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+    setItem: (k, v) => lsStore.set(k, String(v)),
+    removeItem: (k) => lsStore.delete(k),
+  };
+  let clearFocusedCalls = 0;
+  const compForm = doc.createElement("form");
+  compForm.setAttribute("data-testid", "composer");
+  const editable = doc.createElement("div");
+  editable.setAttribute("contenteditable", "true");
+  editable.setAttribute("role", "textbox");
+  editable.setAttribute("data-lexical-editor", "true");
+  editable.textContent = "сделать что бы плавно виджеты двигались а не дерганно";
+  editable.innerText = editable.textContent;
+  editable.focus = () => { doc.activeElement = editable; };
+  const cancelBtn = doc.createElement("button");
+  cancelBtn.setAttribute("data-testid", "input-cancel-button");
+  compForm.appendChild(editable);
+  compForm.appendChild(cancelBtn);
+  doc.body.appendChild(compForm);
+  doc.execCommand = () => false;
+  doc.createRange = () => ({ selectNodeContents() {} });
+  win.getSelection = () => ({ removeAllRanges() {}, addRange() {}, isCollapsed: false, toString: () => editable.textContent });
+
+  const { createTelemetryEngine } = require(path.join(RES_DIR, "telemetry-engine.js"));
+  const { createThemeEngine } = require(path.join(RES_DIR, "theme-engine.js"));
+  const { buildStudioStyles } = require(path.join(RES_DIR, "studio-styles.js"));
+  const translator = createDomTranslator({ document: doc, window: win, initialLocale: "ru" });
+  const initStateObj = {
+    locale: "ru",
+    settings: {
+      panelEnabled: true,
+      dockPosition: "inline-header",
+      layoutMode: "docked",
+      viewMode: "mini",
+      limitsWidget: { enabled: true, position: "top-right", layout: "pill" },
+      liveEditInline: { enabled: true, sendKey: "enter" },
+      optimization: { voiceEnabled: true, voiceInputMode: "dictation_stt", animMode: "native" },
+    },
+  };
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    translator,
+    telemetryEngine: createTelemetryEngine(),
+    themeEngine: createThemeEngine({ document: doc, window: win }),
+    buildStyles: buildStudioStyles,
+    webFrame: {
+      // Simulate Main-World clear returning { ok: false } without clearing text -> must fall back to agy-studio:clear-focused-input IPC!
+      async executeJavaScript() { return { ok: false }; },
+    },
+    ipcRenderer: {
+      on() {},
+      removeListener() {},
+      send() {},
+      sendSync() { return { ok: true }; },
+      async invoke(ch, payload) {
+        if (ch === "agy-studio:get-state") return initStateObj;
+        if (ch === "agy-studio:clear-focused-input") {
+          clearFocusedCalls += 1;
+          editable.textContent = "";
+          editable.innerText = "";
+          return { ok: true };
+        }
+        if (ch === "agy-studio:send-live-edit") {
+          return { ok: true, entry: { id: "le-clear-1", status: "pending", text: payload.text }, items: [] };
+        }
+        return { ok: true };
+      },
+    },
+    initialLocale: "ru",
+    initialSettings: initStateObj.settings,
+  });
+
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 25));
+    const host = doc.getElementById("rudex-studio-host");
+    const shadow = host && host.shadowRoot;
+    const root = shadow ? shadow.querySelector(".studio-root") : null;
+    const modalMount = shadow ? shadow.querySelector(".modal-mount") : null;
+    const widgetMount = shadow ? shadow.querySelector(".widget-wrap") : null;
+    const limitsMount = shadow ? shadow.querySelector(".rx-limits-mount") : null;
+
+    // 1a) Widgets -> Mini-window has ONLY 2 set-view-mode buttons (the real Widget Size choice cards, zero top duplicates!)
+    panel.setOpen(true, { tab: "widgets", widgetSub: "mini" });
+    const miniHtml = modalMount ? modalMount.innerHTML : "";
+    const viewModeMatches = miniHtml.match(/data-action="set-view-mode"/g) || [];
+    assert.equal(viewModeMatches.length, 2, `Expected exactly 2 set-view-mode buttons (no top duplicate), got ${viewModeMatches.length}`);
+    assert.ok(miniHtml.includes('data-action="toggle-appearance-dock"'), "Widgets tab must expose dock-right toggle button");
+
+    // 1b) Clicking toggle-appearance-dock inside Widgets docks panel to right drawer WITHOUT hiding live widgets!
+    const fireClick = (attrs) => {
+      const b = doc.createElement("button");
+      for (const [k, v] of Object.entries(attrs)) b.setAttribute(`data-${k}`, String(v));
+      root.appendChild(b);
+      try { root.dispatchEvent({ type: "click", target: b, preventDefault() {}, stopPropagation() {} }); } finally { b.remove(); }
+    };
+    fireClick({ action: "toggle-appearance-dock" });
+    const dockedWidgetsHtml = modalMount ? modalMount.innerHTML : "";
+    assert.ok(dockedWidgetsHtml.includes("is-appearance-live"), "Clicking dock-right in Widgets must activate right drawer");
+    assert.ok(dockedWidgetsHtml.includes('data-studio-layout="drawer"'), "Widgets right drawer must use drawer layout");
+    const drawerTopCss = root && root.style && typeof root.style.getPropertyValue === "function" ? parseInt(root.style.getPropertyValue("--rx-drawer-top-offset"), 10) : 0;
+    assert.ok(drawerTopCss >= 52, `Right drawer must sit below titlebar & Antigravity header buttons (got --rx-drawer-top-offset=${drawerTopCss}px)`);
+    const studioCssNow = buildStudioStyles();
+    assert.ok(studioCssNow.includes("padding: var(--rx-drawer-top-offset, 74px) 14px 14px;"), "Right drawer backdrop must reserve top header clearance");
+    assert.equal(widgetMount.className.includes("is-hidden"), false, "Widgets right drawer must keep live mini-widget VISIBLE (dodged left, not hidden)");
+    assert.equal(limitsMount.className.includes("rx-zen-hidden"), false, "Widgets right drawer must keep live limits widget VISIBLE");
+
+    // Toggle back to centered
+    fireClick({ action: "toggle-appearance-dock" });
+    assert.equal(modalMount.innerHTML.includes("is-appearance-live"), false, "Second click restores centered Widgets modal");
+
+    // 1c) Composer subtab defaults consistently to dictation_stt
+    panel.setOpen(true, { tab: "widgets", widgetSub: "composer" });
+    const compSubHtml = modalMount.innerHTML;
+    assert.ok(compSubHtml.includes('class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt"'), "Widgets -> Composer mic selector must mark dictation_stt active by default");
+
+    // 1d) Toggling voiceEnabled OFF clears Rudex's enable-audio-transcription flag cleanly
+    panel.syncHostVoiceInputModeFlag("dictation_stt");
+    assert.ok((lsStore.get("jetski.developer.customFlagOverrides") || "").includes("enable-audio-transcription"));
+    panel.setOpen(true, { tab: "settings", sub: "optimization" });
+    fireClick({ action: "toggle-opt", key: "voiceEnabled" });
+    assert.equal((lsStore.get("jetski.developer.customFlagOverrides") || "").includes("enable-audio-transcription"), false, "Disabling voiceEnabled must remove Rudex enable-audio-transcription override");
+
+    // 2) Smooth GPU FLIP glide on widget reposition (e.g. header shift when sidebar opens/closes)
+    panel.setOpen(false);
+    let animCalls = [];
+    let mockLeft = 1040;
+    widgetMount.getBoundingClientRect = () => ({ left: mockLeft, top: 34, width: 220, height: 28, right: mockLeft + 220, bottom: 62 });
+    widgetMount.animate = (keyframes, options) => {
+      animCalls.push({ keyframes, options });
+      return { cancel() {}, addEventListener() {} };
+    };
+    const origSetRight = Object.getOwnPropertyDescriptor(widgetMount.style, "right");
+    // Simulate position moving left when switching dock from inline-header -> top-left
+    panel.applyRemoteState({ settings: { dockPosition: "top-left", layoutMode: "docked", optimization: { animMode: "native" } } });
+    // Now mock bounding rect changing on next reposition (e.g. top-left -> top-right)
+    const prevLeftVal = mockLeft;
+    let callsInside = 0;
+    widgetMount.getBoundingClientRect = () => {
+      callsInside += 1;
+      const curL = callsInside === 1 ? prevLeftVal : 280;
+      return { left: curL, top: 76, width: 220, height: 28, right: curL + 220, bottom: 104 };
+    };
+    animCalls = [];
+    panel.applyRemoteState({ settings: { dockPosition: "top-right", layoutMode: "docked", optimization: { animMode: "native" } } });
+    assert.ok(animCalls.length >= 1, "Widget reposition must trigger GPU FLIP animate() glide");
+    assert.ok(animCalls[0].keyframes[0].transform.includes("translate3d("), "FLIP glide must animate via GPU translate3d");
+    assert.equal(animCalls[0].keyframes[1].transform, "translate3d(0, 0, 0)");
+
+    // Reduced motion mode must skip FLIP glide
+    callsInside = 0;
+    animCalls = [];
+    panel.applyRemoteState({ settings: { dockPosition: "bottom-left", layoutMode: "docked", optimization: { animMode: "reduced" } } });
+    assert.equal(animCalls.length, 0, "Reduced motion mode must skip widget FLIP glide");
+    if (origSetRight) Object.defineProperty(widgetMount.style, "right", origSetRight);
+
+    // 3) Live Edit clear: Lexical NEVER gets 1-char-eating deleteContentBackward AND falls back to native IPC when Main-World returns { ok: false }
+    const lexicalDispatched = [];
+    const lexProbe = {
+      tagName: "DIV",
+      textContent: "тест текст дерганно",
+      innerText: "тест текст дерганно",
+      getAttribute(k) { return k === "data-lexical-editor" ? "true" : null; },
+      ownerDocument: { execCommand: () => false, createRange: () => ({ selectNodeContents() {} }), dispatchEvent() {} },
+      focus() {},
+      dispatchEvent(ev) { lexicalDispatched.push(ev); },
+    };
+    v5Core.rv5ClearEditableText(lexProbe, win, { skipRawTextFallback: true });
+    assert.equal(lexicalDispatched.some((e) => e && e.inputType === "deleteContentBackward"), false, "rv5ClearEditableText must NEVER dispatch 1-char deleteContentBackward on Lexical");
+    assert.equal(lexProbe.textContent, "тест текст дерганно", "Lexical text must not be truncated by 1 char");
+
+    await panel.sendInlineLiveEditFromComposer({ container: compForm, editable });
+    await new Promise((r) => setTimeout(r, 35));
+    assert.ok(clearFocusedCalls >= 1, "When Main-World clear returns { ok: false }, clearEditableRobust must fall back to agy-studio:clear-focused-input IPC");
+    assert.equal(editable.textContent, "", "Composer text must be 100% cleared after Live Edit submission");
+    assert.ok(mainSrc.includes("wc.selectAll()") && mainSrc.includes("setTimeout(r, 28)") && mainSrc.includes("wc.delete()"), "i18n-main clear-focused-input must await selection sync between selectAll and delete");
+  } finally {
+    panel.destroy();
+  }
+
+  // 4) Pure Stock Native Voice opt-out: voiceInputMode="native" bypasses 100% of Rudex voice hooks, CSS & badges (even when voiceEnabled=true!)
+  assert.equal(opt.buildAnimationPolishCss({ animMode: "native", voiceEnabled: true, voiceInputMode: "native" }), "", "native voice + native anim must inject ZERO CSS");
+  assert.equal(opt.buildAnimationPolishCss({ animMode: "native", voiceEnabled: false, voiceInputMode: "dictation_stt" }), "", "voiceEnabled=false + native anim must inject ZERO CSS");
+
+  const addModuleUrls = [];
+  const gumSeenConstraints = [];
+  const wsSentFrames = [];
+  const fetchBodies = [];
+  const postedNative = [];
+  function FakeAW() {}
+  FakeAW.prototype.addModule = function (u) { addModuleUrls.push(u); return Promise.resolve(); };
+  function FakeNativeWS(url) { this.url = url; this._onmsg = null; }
+  Object.defineProperty(FakeNativeWS.prototype, "onmessage", {
+    configurable: true,
+    get() { return this._onmsg; },
+    set(fn) { this._onmsg = fn; },
+  });
+  FakeNativeWS.prototype.send = function (d) { wsSentFrames.push(d); };
+  FakeNativeWS.prototype.addEventListener = function () {};
+  const nativeTrack = { readyState: "live", muted: false, enabled: true, stop() { this.readyState = "ended"; }, addEventListener() {} };
+  const nativeSandbox = {
+    window: null,
+    AudioWorklet: FakeAW,
+    WebSocket: FakeNativeWS,
+    fetch: async (_url, init) => { fetchBodies.push(init && init.body); return { ok: true, headers: { get: () => "application/json" }, clone: () => ({ json: async () => ({}) }) }; },
+    navigator: {
+      userAgent: "Windows NT 10.0",
+      mediaDevices: {
+        getUserMedia: async (c) => { gumSeenConstraints.push(c); return { getAudioTracks: () => [nativeTrack], addEventListener() {} }; },
+      },
+    },
+    MessageEvent: class { constructor(t, o) { this.type = t; this.data = o && o.data; } },
+    postMessage: (m) => { if (m && m.__rudexVoice) postedNative.push(m); },
+    addEventListener: () => {},
+    location: { pathname: "/", search: "", hash: "" },
+    Blob, URL, Promise, Object, Array, Map, Set, WeakMap, JSON, String, Number, Boolean, RegExp, Math, Date, setTimeout, clearTimeout, setInterval, clearInterval,
+  };
+  nativeSandbox.window = nativeSandbox;
+  const nativeCtx = vm.createContext(nativeSandbox);
+  vm.runInContext(opt.buildMainWorldVoicePatchScript(opt.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceInputMode: "native", voiceVerbatimMode: true, voiceTextCleanup: true }, "ru")), nativeCtx);
+
+  await new nativeCtx.AudioWorklet().addModule("/audio_processor.js");
+  assert.equal(addModuleUrls[0], "/audio_processor.js", "native voice mode must NOT swap Google's audio_processor.js worklet");
+
+  const origGumReq = { audio: { voiceIsolation: true, echoCancellation: true } };
+  await nativeCtx.navigator.mediaDevices.getUserMedia(origGumReq);
+  assert.equal(gumSeenConstraints[0].audio.voiceIsolation, true, "native voice mode must NOT mutate getUserMedia constraints");
+  assert.equal(Boolean(nativeTrack.__rudexStopWrapped), false, "native voice mode must NOT wrap MediaStreamTrack.stop");
+
+  const nws = new nativeCtx.WebSocket("wss://127.0.0.1:4242/connect-websocket");
+  const rawStartFrame = JSON.stringify({
+    type: "start",
+    streamId: "nat-1",
+    procedure: "/exa.language_server_pb.LanguageServerService/StreamAudioTranscription",
+    payload: { languageCodes: ["en-US"], languageCodesExplicit: false, context: [{ text: "keep-me" }] },
+  });
+  nws.send(rawStartFrame);
+  assert.equal(wsSentFrames[0], rawStartFrame, "native voice mode must NOT patch WebSocket StreamAudioTranscription payload");
+
+  const rawFetchBody = JSON.stringify({ languageCodes: ["en-US"], languageCodesExplicit: false });
+  await nativeCtx.fetch("/exa.language_server_pb.LanguageServerService/StreamAudioTranscription", { method: "POST", body: rawFetchBody });
+  assert.equal(fetchBodies[0], rawFetchBody, "native voice mode must NOT patch fetch StreamAudioTranscription body");
+  assert.equal(postedNative.filter((m) => m.__rudexVoice === "voice-state").length, 0, "native voice mode must emit ZERO voice-state badge events");
+
+  // Switching live from dictation_stt -> native in createRudexOptimizer must immediately destroy badge & attributes
+  const { doc: oDoc, win: oWin } = createMockDom();
+  const optCtrl = opt.createRudexOptimizer({ document: oDoc, window: oWin });
+  try {
+    optCtrl.apply({ voiceEnabled: true, voiceInputMode: "dictation_stt", animMode: "native" }, "ru");
+    optCtrl.setDictating(true);
+    assert.ok(oDoc.getElementById("rudex-voice-badge"), "Badge renders in dictation_stt mode");
+    optCtrl.apply({ voiceEnabled: true, voiceInputMode: "native", animMode: "native" }, "ru");
+    assert.equal(oDoc.getElementById("rudex-voice-badge"), null, "Switching to native mode must immediately tear down #rudex-voice-badge");
+    assert.equal(oDoc.documentElement.getAttribute("data-rudex-dictating"), null, "Switching to native mode must remove data-rudex-dictating");
+    assert.equal(oDoc.getElementById("rudex-anim-polish").textContent, "", "Switching to native mode + native anim must empty injected stylesheet");
+  } finally {
+    optCtrl.destroy();
+  }
+
+  // 5) Borderless instant native Settings entry + Chat-scroll header immunity + Top-Center slot (Mini + Limits + Backend)
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  const prevGlobalNativeInject = globalThis.rv5InjectNativeSettingsEntries;
+  globalThis.rv5InjectNativeSettingsEntries = v5Ui.rv5InjectNativeSettingsEntries;
+  const { doc: sDoc, win: sWin } = createMockDom();
+  sWin.innerWidth = 1440;
+  sWin.innerHeight = 900;
+  let bodyMutCb = null;
+  sWin.MutationObserver = class {
+    constructor(cb) { this._cb = cb; }
+    observe(target) { if (target === sDoc.body) bodyMutCb = this._cb; }
+    disconnect() {}
+  };
+  // Header with right button at x=1260..1410 + scrolled chat message button at x=820..910 inside header Y band (y=40..66)
+  const hdrEl = sDoc.createElement("header");
+  hdrEl.getBoundingClientRect = () => ({ left: 240, top: 30, right: 1440, bottom: 68, width: 1200, height: 38 });
+  const ideBtn = sDoc.createElement("button");
+  ideBtn.textContent = "Открыть в VS Code";
+  ideBtn.getBoundingClientRect = () => ({ left: 1260, top: 36, right: 1410, bottom: 62, width: 150, height: 26 });
+  hdrEl.appendChild(ideBtn);
+  sDoc.body.appendChild(hdrEl);
+
+  const sidebarEl = sDoc.createElement("aside");
+  sidebarEl.getBoundingClientRect = () => ({ left: 0, top: 0, right: 240, bottom: 900, width: 240, height: 900 });
+  sDoc.body.appendChild(sidebarEl);
+
+  const agentResp = sDoc.createElement("div");
+  agentResp.setAttribute("data-testid", "agent-response");
+  const scrolledChatBtn = sDoc.createElement("button");
+  scrolledChatBtn.textContent = "Проверить";
+  scrolledChatBtn.getBoundingClientRect = () => ({ left: 820, top: 40, right: 910, bottom: 66, width: 90, height: 26 });
+  agentResp.appendChild(scrolledChatBtn);
+  sDoc.body.appendChild(agentResp);
+
+  const sPanel = createStudioPanel({
+    document: sDoc,
+    window: sWin,
+    translator: createDomTranslator({ document: sDoc, window: sWin, initialLocale: "ru" }),
+    telemetryEngine: createTelemetryEngine(),
+    themeEngine: createThemeEngine({ document: sDoc, window: sWin }),
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      on() {}, removeListener() {}, send() {}, sendSync() { return { ok: true }; },
+      async invoke(ch) {
+        if (ch === "agy-studio:get-state") {
+          return {
+            locale: "ru",
+            settings: {
+              panelEnabled: true,
+              dockPosition: "inline-header",
+              layoutMode: "docked",
+              viewMode: "mini",
+              limitsWidget: { enabled: true, position: "top-center", layout: "pill" },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    },
+    initialLocale: "ru",
+    initialSettings: {
+      panelEnabled: true,
+      dockPosition: "inline-header",
+      layoutMode: "docked",
+      viewMode: "mini",
+      limitsWidget: { enabled: true, position: "top-center", layout: "pill" },
+    },
+  });
+
+  try {
+    sPanel.init();
+    await new Promise((r) => setTimeout(r, 25));
+    const sShadow = sDoc.getElementById("rudex-studio-host").shadowRoot;
+    const sWidget = sShadow.querySelector(".widget-wrap");
+    const sLimits = sShadow.querySelector(".rx-limits-mount");
+    const sModal = sShadow.querySelector(".modal-mount");
+
+    // 5a) Scrolled chat button inside agent-response at y=40..66 must NOT shove header mini-widget left!
+    const hdrRightPx = parseInt(sWidget.style.right, 10);
+    assert.ok(hdrRightPx > 140 && hdrRightPx < 240, `Header mini-widget must stay next to VS Code button (~198px), NOT pushed by scrolled chat button (got right=${sWidget.style.right})`);
+
+    // 5b) Top-Center slot exists in Widgets -> Mini-Widget, Limits & Screen Map, and centers cleanly between sidebarRight (240) and vw (1440)
+    sPanel.setOpen(true, { tab: "widgets", widgetSub: "mini" });
+    assert.ok(sModal.innerHTML.includes('data-action="set-dock" data-val="top-center"'), "Mini-widget dock grid must expose top-center option");
+    sPanel.setOpen(true, { tab: "widgets", widgetSub: "limits" });
+    assert.ok(sModal.innerHTML.includes('data-val="top-center"'), "Limits widget positions must expose top-center option");
+    sPanel.setOpen(true, { tab: "widgets", widgetSub: "composer" });
+    assert.ok(sModal.innerHTML.includes("Верх по центру"), "Screen Layout Map must display Top Center slot");
+    sPanel.setOpen(false);
+
+    sPanel.applyRemoteState({ settings: { dockPosition: "top-center", layoutMode: "docked", limitsWidget: { enabled: true, position: "top-center", layout: "pill" } } });
+    const tcLeft = parseInt(sWidget.style.left, 10);
+    const tcTop = parseInt(sWidget.style.top, 10);
+    assert.ok(tcLeft > 600 && tcLeft < 850, `Top-center mini-widget must center in open workspace [256..1428] (got left=${tcLeft}px)`);
+    assert.equal(tcTop, 80, "Top-center mini-widget must sit cleanly below headerBottom (68 + 12 = 80px)");
+    const limTop = parseInt(sLimits.style.top, 10);
+    assert.ok(limTop > tcTop + 20, `Top-center Limits widget must auto-stack cleanly below Mini-widget (mini top=${tcTop}, limits top=${limTop})`);
+    assert.ok(mainSrc.includes('"top-center"') && mainSrc.includes('dockAlias === "top-center"'), "i18n-main backend sanitizers must persist top-center for both mini & limits widgets");
+
+    // 5c) Native Antigravity Settings entry appears IMMEDIATELY on dialog mutation (0ms delay) and has ZERO border outline
+    const settingsDlg = sDoc.createElement("div");
+    settingsDlg.setAttribute("role", "dialog");
+    const settingsNav = sDoc.createElement("nav");
+    for (const lbl of ["Основные", "Модели", "Браузер"]) {
+      const nb = sDoc.createElement("button");
+      nb.textContent = lbl;
+      nb.className = "nav-btn border border-gray-500 bg-muted";
+      settingsNav.appendChild(nb);
+    }
+    settingsDlg.appendChild(settingsNav);
+    sDoc.body.appendChild(settingsDlg);
+    assert.equal(typeof bodyMutCb, "function", "MutationObserver must observe doc.body");
+    bodyMutCb([{ target: sDoc.body, addedNodes: [settingsDlg], removedNodes: [] }]);
+    const rudexEntry = settingsNav.querySelector('[data-rudex-native-entry="settings"]');
+    assert.ok(rudexEntry, "Rudex Settings entry must inject immediately (0ms) on dialog mount via MutationObserver");
+    assert.ok(String(rudexEntry.style.cssText || "").includes("border:none"), "Rudex Settings entry must have NO border outline");
+    assert.equal(String(rudexEntry.style.cssText || "").includes("1px solid"), false, "Rudex Settings entry must NOT render a 1px solid border");
+    assert.equal(/\bborder\b/.test(String(rudexEntry.className || "")), false, "Rudex Settings entry must strip inherited border utility classes");
+  } finally {
+    sPanel.destroy();
+    if (prevGlobalNativeInject === undefined) delete globalThis.rv5InjectNativeSettingsEntries;
+    else globalThis.rv5InjectNativeSettingsEntries = prevGlobalNativeInject;
+  }
+  assert.equal(typeof v5Ui.rv5InjectNativeSettingsEntries, "function");
 });

@@ -14,7 +14,9 @@ namespace WinPilot
         public int ControlTypeId;
         public string ShortType;
         public string Name;
+        public string RawName;
         public string AutomationId;
+        public string RawAutomationId;
         public string Value;
         public int ToggleState;
         public int Left;
@@ -31,6 +33,7 @@ namespace WinPilot
         public bool CanToggle;
         public bool CanSelect;
         public bool CanExpand;
+        public bool CanScrollItem;
         public string PatternsTag;
         public string BgHex;
         public string Signature;
@@ -68,6 +71,7 @@ namespace WinPilot
         private const int UIA_IsExpandCollapsePatternAvailablePropertyId = 30028;
         private const int UIA_IsInvokePatternAvailablePropertyId = 30031;
         private const int UIA_IsRangeValuePatternAvailablePropertyId = 30033;
+        private const int UIA_IsScrollItemPatternAvailablePropertyId = 30035;
         private const int UIA_IsSelectionItemPatternAvailablePropertyId = 30036;
         private const int UIA_IsTogglePatternAvailablePropertyId = 30041;
         private const int UIA_IsValuePatternAvailablePropertyId = 30043;
@@ -77,10 +81,12 @@ namespace WinPilot
         private const int UIA_InvokePatternId = 10000;
         private const int UIA_ValuePatternId = 10002;
         private const int UIA_RangeValuePatternId = 10003;
+        private const int UIA_ScrollPatternId = 10004;
         private const int UIA_ExpandCollapsePatternId = 10005;
         private const int UIA_SelectionItemPatternId = 10010;
         private const int UIA_TextPatternId = 10014;
         private const int UIA_TogglePatternId = 10015;
+        private const int UIA_ScrollItemPatternId = 10017;
         private const int UIA_LegacyIAccessiblePatternId = 10018;
 
         private readonly object _sync = new object();
@@ -146,6 +152,7 @@ namespace WinPilot
             _cacheReq.AddProperty(UIA_IsExpandCollapsePatternAvailablePropertyId);
             _cacheReq.AddProperty(UIA_IsInvokePatternAvailablePropertyId);
             _cacheReq.AddProperty(UIA_IsRangeValuePatternAvailablePropertyId);
+            _cacheReq.AddProperty(UIA_IsScrollItemPatternAvailablePropertyId);
             _cacheReq.AddProperty(UIA_IsSelectionItemPatternAvailablePropertyId);
             _cacheReq.AddProperty(UIA_IsTogglePatternAvailablePropertyId);
             _cacheReq.AddProperty(UIA_IsValuePatternAvailablePropertyId);
@@ -191,18 +198,29 @@ namespace WinPilot
             }
         }
 
+        private static void ReleaseComSafe(object comObj)
+        {
+            if (comObj != null && Marshal.IsComObject(comObj))
+            {
+                try { Marshal.ReleaseComObject(comObj); } catch { }
+            }
+        }
+
         public bool ProbeBrowserPageReady(long hwnd, string expectedHost, out int docInteractiveCount)
         {
             docInteractiveCount = 0;
             if (hwnd == 0) return false;
             lock (_sync)
             {
+                IUIAutomationElement root = null;
+                IUIAutomationElement docRoot = null;
+                IUIAutomationElementArray arr = null;
                 try
                 {
                     EnsureInit();
-                    IUIAutomationElement root = _uia.ElementFromHandle(new IntPtr(hwnd));
+                    root = _uia.ElementFromHandle(new IntPtr(hwnd));
                     if (root == null) return false;
-                    IUIAutomationElement docRoot = root.FindFirst(TreeScope.TreeScope_Descendants, _docCond);
+                    docRoot = root.FindFirst(TreeScope.TreeScope_Descendants, _docCond);
                     if (docRoot == null) return false;
 
                     if (!string.IsNullOrEmpty(expectedHost))
@@ -226,13 +244,19 @@ namespace WinPilot
                         }
                     }
 
-                    IUIAutomationElementArray arr = docRoot.FindAll(TreeScope.TreeScope_Subtree, _interactiveCond);
+                    arr = docRoot.FindAll(TreeScope.TreeScope_Subtree, _interactiveCond);
                     docInteractiveCount = arr != null ? arr.Length : 0;
                     return docInteractiveCount >= 6;
                 }
                 catch
                 {
                     return false;
+                }
+                finally
+                {
+                    ReleaseComSafe(arr);
+                    ReleaseComSafe(docRoot);
+                    ReleaseComSafe(root);
                 }
             }
         }
@@ -278,6 +302,20 @@ namespace WinPilot
             if (ocrItems == null || ocrItems.Count == 0) return;
             lock (_sync)
             {
+                if (hwnd != 0 && _lastObservedHwnd != 0 && hwnd != _lastObservedHwnd)
+                {
+                    _idIndex.Clear();
+                    _lastObservedHwnd = hwnd;
+                }
+                else
+                {
+                    List<string> staleOcr = new List<string>();
+                    foreach (string k in _idIndex.Keys)
+                    {
+                        if (k.StartsWith("O", StringComparison.OrdinalIgnoreCase)) staleOcr.Add(k);
+                    }
+                    for (int s = 0; s < staleOcr.Count; s++) _idIndex.Remove(staleOcr[s]);
+                }
                 for (int i = 0; i < ocrItems.Count; i++)
                 {
                     OcrItem o = ocrItems[i];
@@ -443,17 +481,71 @@ namespace WinPilot
                         }
                     }
 
-                    int seq = 1;
+                    // Also inspect visible same-PID popup HWNDs (context menus, ComboLBox, WinUI Xaml_WindowedPopupClass, PopupHost)
+                    List<IntPtr> popupHwnds = new List<IntPtr>();
+                    if (win.Pid > 0)
+                    {
+                        NativeWin32.EnumWindows(delegate (IntPtr ph, IntPtr lp)
+                        {
+                            if (popupHwnds.Count >= 4) return false;
+                            if (ph.ToInt64() == win.Hwnd || !NativeWin32.IsWindowVisible(ph)) return true;
+                            int ppid;
+                            NativeWin32.GetWindowThreadProcessId(ph, out ppid);
+                            if (ppid != win.Pid) return true;
+                            StringBuilder sbCls = new StringBuilder(96);
+                            NativeWin32.GetClassName(ph, sbCls, sbCls.Capacity);
+                            string pCls = sbCls.ToString();
+                            if (pCls == "#32768" || pCls == "ComboLBox" ||
+                                pCls.IndexOf("Popup", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                pCls.IndexOf("DropDown", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                popupHwnds.Add(ph);
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                    }
+                    bool hasPopups = popupHwnds.Count > 0;
+                    for (int pIdx = 0; pIdx < popupHwnds.Count && orderedRaw.Count < maxElements * 3; pIdx++)
+                    {
+                        IUIAutomationElement pRoot = null;
+                        IUIAutomationElementArray pArr = null;
+                        try
+                        {
+                            pRoot = _uia.ElementFromHandle(popupHwnds[pIdx]);
+                            if (pRoot != null)
+                            {
+                                pArr = pRoot.FindAllBuildCache(TreeScope.TreeScope_Subtree, cond, _cacheReq);
+                                int pLen = pArr != null ? pArr.Length : 0;
+                                for (int k = 0; k < pLen && orderedRaw.Count < maxElements * 3; k++)
+                                {
+                                    IUIAutomationElement pel = pArr.GetElement(k);
+                                    if (pel != null) orderedRaw.Add(pel);
+                                }
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            if (pArr != null && Marshal.IsComObject(pArr)) { try { Marshal.ReleaseComObject(pArr); } catch { } }
+                            if (pRoot != null && Marshal.IsComObject(pRoot)) { try { Marshal.ReleaseComObject(pRoot); } catch { } }
+                        }
+                    }
+
+                    // Prioritize interactive controls ahead of static Txt labels when capping at maxElements
+                    List<ElementInfo> interBucket = new List<ElementInfo>();
+                    List<ElementInfo> txtBucket = new List<ElementInfo>();
                     HashSet<string> dedup = new HashSet<string>(StringComparer.Ordinal);
                     HashSet<string> webNearDedup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    for (int i = 0; i < orderedRaw.Count && collected.Count < maxElements; i++)
+                    for (int i = 0; i < orderedRaw.Count && interBucket.Count < maxElements; i++)
                     {
                         IUIAutomationElement el = orderedRaw[i];
                         if (el == null) continue;
 
                         int ct = el.CachedControlType;
-                        string name = SanitizeText(el.CachedName, 80);
-                        string autoId = SanitizeText(el.CachedAutomationId, 48);
+                        string rawNameFull = el.CachedName ?? "";
+                        string rawAutoIdFull = el.CachedAutomationId ?? "";
+                        string name = SanitizeText(rawNameFull, 80);
+                        string autoId = SanitizeText(rawAutoIdFull, 48);
                         string val = SanitizeText(GetCachedString(el, UIA_ValueValuePropertyId), 64);
 
                         bool isTxt = (ct == 50020);
@@ -464,8 +556,8 @@ namespace WinPilot
                         int w = rc.right - rc.left;
                         int h = rc.bottom - rc.top;
                         if (w <= 1 || h <= 1) continue;
-                        if (rc.right < win.Left - 10 || rc.bottom < win.Top - 10 ||
-                            rc.left > win.Right + 10 || rc.top > win.Bottom + 10)
+                        if (!hasPopups && (rc.right < win.Left - 10 || rc.bottom < win.Top - 10 ||
+                            rc.left > win.Right + 10 || rc.top > win.Bottom + 10))
                             continue;
 
                         bool canInv = GetCachedBool(el, UIA_IsInvokePatternAvailablePropertyId);
@@ -474,6 +566,7 @@ namespace WinPilot
                         bool canTog = GetCachedBool(el, UIA_IsTogglePatternAvailablePropertyId);
                         bool canSel = GetCachedBool(el, UIA_IsSelectionItemPatternAvailablePropertyId);
                         bool canExp = GetCachedBool(el, UIA_IsExpandCollapsePatternAvailablePropertyId);
+                        bool canScrItem = GetCachedBool(el, UIA_IsScrollItemPatternAvailablePropertyId);
 
                         if (!isTxt && string.IsNullOrEmpty(name) && string.IsNullOrEmpty(autoId) && string.IsNullOrEmpty(val) && !canInv && !canVal && !canRng && !canTog)
                             continue;
@@ -488,13 +581,13 @@ namespace WinPilot
                         }
 
                         ElementInfo info = new ElementInfo();
-                        info.Id = seq.ToString(CultureInfo.InvariantCulture);
-                        seq++;
                         try { info.NativeHwnd = el.CachedNativeWindowHandle.ToInt64(); } catch { info.NativeHwnd = 0; }
                         info.ControlTypeId = ct;
                         info.ShortType = ShortTypeName(ct);
                         info.Name = name;
+                        info.RawName = rawNameFull;
                         info.AutomationId = autoId;
+                        info.RawAutomationId = rawAutoIdFull;
                         info.Value = val;
                         info.ToggleState = canTog ? GetCachedInt(el, UIA_ToggleToggleStatePropertyId, -1) : -1;
                         info.Left = rc.left;
@@ -511,12 +604,26 @@ namespace WinPilot
                         info.CanToggle = canTog;
                         info.CanSelect = canSel;
                         info.CanExpand = canExp;
+                        info.CanScrollItem = canScrItem;
                         info.PatternsTag = BuildPatternTag(info);
                         info.Signature = info.ShortType + "|" + info.Name + "|" + info.AutomationId + "|" + info.Value + "|" + info.ToggleState + "|" + info.Cx + "," + info.Cy;
                         if (!dedup.Add(info.Signature)) continue;
 
-                        if (info.IsInteractive) interactiveCount++;
-                        collected.Add(info);
+                        if (info.IsInteractive) interBucket.Add(info);
+                        else if (txtBucket.Count < maxElements) txtBucket.Add(info);
+                    }
+
+                    int seq = 1;
+                    for (int i = 0; i < interBucket.Count && collected.Count < maxElements; i++)
+                    {
+                        interBucket[i].Id = (seq++).ToString(CultureInfo.InvariantCulture);
+                        interactiveCount++;
+                        collected.Add(interBucket[i]);
+                    }
+                    for (int i = 0; i < txtBucket.Count && collected.Count < maxElements; i++)
+                    {
+                        txtBucket[i].Id = (seq++).ToString(CultureInfo.InvariantCulture);
+                        collected.Add(txtBucket[i]);
                     }
                     }
                     finally
@@ -610,6 +717,7 @@ namespace WinPilot
                 _lastByHwndUtc[win.Hwnd] = DateTime.UtcNow;
                 _lastObservedHwnd = win.Hwnd;
 
+                _idIndex.Clear();
                 for (int i = 0; i < collected.Count; i++)
                 {
                     _idIndex[collected[i].Id] = collected[i];
@@ -990,17 +1098,20 @@ namespace WinPilot
         {
             lock (_sync)
             {
+                IUIAutomationElement focused = null;
+                object patObj = null;
+                IUIAutomationTextRangeArray sel = null;
                 try
                 {
                     EnsureInit();
-                    IUIAutomationElement focused = _uia.GetFocusedElement();
+                    focused = _uia.GetFocusedElement();
                     if (focused != null)
                     {
-                        object patObj = focused.GetCurrentPattern(UIA_TextPatternId);
+                        patObj = focused.GetCurrentPattern(UIA_TextPatternId);
                         IUIAutomationTextPattern tp = patObj as IUIAutomationTextPattern;
                         if (tp != null)
                         {
-                            IUIAutomationTextRangeArray sel = tp.GetSelection();
+                            sel = tp.GetSelection();
                             if (sel != null && sel.Length > 0)
                             {
                                 StringBuilder sb = new StringBuilder();
@@ -1009,11 +1120,18 @@ namespace WinPilot
                                     IUIAutomationTextRange r = sel.GetElement(i);
                                     if (r != null)
                                     {
-                                        string t = r.GetText(1200);
-                                        if (!string.IsNullOrEmpty(t))
+                                        try
                                         {
-                                            if (sb.Length > 0) sb.Append('\n');
-                                            sb.Append(t);
+                                            string t = r.GetText(1200);
+                                            if (!string.IsNullOrEmpty(t))
+                                            {
+                                                if (sb.Length > 0) sb.Append('\n');
+                                                sb.Append(t);
+                                            }
+                                        }
+                                        finally
+                                        {
+                                            ReleaseComSafe(r);
                                         }
                                     }
                                 }
@@ -1023,6 +1141,12 @@ namespace WinPilot
                     }
                 }
                 catch { }
+                finally
+                {
+                    ReleaseComSafe(sel);
+                    ReleaseComSafe(patObj);
+                    ReleaseComSafe(focused);
+                }
             }
             return "";
         }
@@ -1063,17 +1187,26 @@ namespace WinPilot
                 return false;
             }
 
-            // Fast Path A: Native Win32 HWND direct messaging (0-0.1ms, zero proxy stall!)
+            // Fast Path A: Native Win32 HWND direct messaging ONLY for verified classic Win32 Edit/Button controls
             if (el.NativeHwnd != 0 && NativeWin32.IsWindow(new IntPtr(el.NativeHwnd)))
             {
                 IntPtr ch = new IntPtr(el.NativeHwnd);
-                if (act == "set_value" && (el.ShortType == "Edit" || el.ShortType == "Doc" || el.CanValue))
+                StringBuilder clsSb = new StringBuilder(64);
+                NativeWin32.GetClassName(ch, clsSb, clsSb.Capacity);
+                string cls = clsSb.ToString().Trim();
+                bool isClassicEdit = cls.Equals("Edit", StringComparison.OrdinalIgnoreCase) ||
+                                     cls.IndexOf("RichEdit", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isClassicBtn = cls.Equals("Button", StringComparison.OrdinalIgnoreCase);
+                if (act == "set_value" && isClassicEdit)
                 {
-                    NativeWin32.SendMessage(ch, NativeWin32.WM_SETTEXT, IntPtr.Zero, value ?? "");
-                    methodUsed = "Win32.WM_SETTEXT";
-                    return true;
+                    IntPtr smRes;
+                    if (NativeWin32.SendMessageTimeout(ch, NativeWin32.WM_SETTEXT, IntPtr.Zero, value ?? "", NativeWin32.SMTO_ABORTIFHUNG, 1200, out smRes) != IntPtr.Zero)
+                    {
+                        methodUsed = "Win32.WM_SETTEXT";
+                        return true;
+                    }
                 }
-                if ((act == "click" || act == "invoke" || act == "toggle") &&
+                if ((act == "click" || act == "invoke" || act == "toggle") && isClassicBtn &&
                     (el.ShortType == "Btn" || el.ShortType == "Chk" || el.ShortType == "Radio"))
                 {
                     NativeWin32.PostMessage(ch, NativeWin32.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
@@ -1088,6 +1221,7 @@ namespace WinPilot
                 IUIAutomationElement live = ResolveLiveElement(hwnd, el);
                 if (live == null) return false;
 
+                object patToRelease = null;
                 try
                 {
                     if (act == "set_value")
@@ -1096,9 +1230,10 @@ namespace WinPilot
                         double numVal;
                         if (double.TryParse((value ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out numVal))
                         {
+                            object rObj = null;
                             try
                             {
-                                object rObj = live.GetCurrentPattern(UIA_RangeValuePatternId);
+                                rObj = live.GetCurrentPattern(UIA_RangeValuePatternId);
                                 IUIAutomationRangeValuePattern rvp = rObj as IUIAutomationRangeValuePattern;
                                 if (rvp != null)
                                 {
@@ -1112,11 +1247,12 @@ namespace WinPilot
                                 }
                             }
                             catch { }
+                            finally { ReleaseComSafe(rObj); }
                         }
                         if (el.CanValue)
                         {
-                            object patObj = live.GetCurrentPattern(UIA_ValuePatternId);
-                            IUIAutomationValuePattern vp = patObj as IUIAutomationValuePattern;
+                            patToRelease = live.GetCurrentPattern(UIA_ValuePatternId);
+                            IUIAutomationValuePattern vp = patToRelease as IUIAutomationValuePattern;
                             if (vp != null)
                             {
                                 vp.SetValue(value ?? "");
@@ -1127,10 +1263,63 @@ namespace WinPilot
                     }
                     else if ((act == "click" || act == "invoke" || act == "toggle"))
                     {
-                        // Fast Path B: LegacyIAccessible.DoDefaultAction (ONLY when non-empty real default action exists!)
+                        // Standard UIA3 patterns FIRST so Electron/WinUI controls execute cleanly instead of LegacyIAccessible no-op!
+                        if (el.CanInvoke && act != "toggle")
+                        {
+                            patToRelease = live.GetCurrentPattern(UIA_InvokePatternId);
+                            IUIAutomationInvokePattern inv = patToRelease as IUIAutomationInvokePattern;
+                            if (inv != null)
+                            {
+                                inv.Invoke();
+                                methodUsed = "UIA3.InvokePattern.Invoke";
+                                return true;
+                            }
+                            ReleaseComSafe(patToRelease); patToRelease = null;
+                        }
+                        if (el.CanToggle)
+                        {
+                            patToRelease = live.GetCurrentPattern(UIA_TogglePatternId);
+                            IUIAutomationTogglePattern tog = patToRelease as IUIAutomationTogglePattern;
+                            if (tog != null)
+                            {
+                                tog.Toggle();
+                                methodUsed = "UIA3.TogglePattern.Toggle";
+                                return true;
+                            }
+                            ReleaseComSafe(patToRelease); patToRelease = null;
+                        }
+                        if (el.CanSelect)
+                        {
+                            patToRelease = live.GetCurrentPattern(UIA_SelectionItemPatternId);
+                            IUIAutomationSelectionItemPattern sel = patToRelease as IUIAutomationSelectionItemPattern;
+                            if (sel != null)
+                            {
+                                sel.Select();
+                                methodUsed = "UIA3.SelectionItemPattern.Select";
+                                return true;
+                            }
+                            ReleaseComSafe(patToRelease); patToRelease = null;
+                        }
+                        if (el.CanExpand)
+                        {
+                            patToRelease = live.GetCurrentPattern(UIA_ExpandCollapsePatternId);
+                            IUIAutomationExpandCollapsePattern exp = patToRelease as IUIAutomationExpandCollapsePattern;
+                            if (exp != null)
+                            {
+                                if (exp.CurrentExpandCollapseState == ExpandCollapseState.ExpandCollapseState_Expanded)
+                                    exp.Collapse();
+                                else
+                                    exp.Expand();
+                                methodUsed = "UIA3.ExpandCollapsePattern";
+                                return true;
+                            }
+                            ReleaseComSafe(patToRelease); patToRelease = null;
+                        }
+                        // Fallback: LegacyIAccessible.DoDefaultAction (ONLY when non-empty real default action exists!)
+                        object legObj = null;
                         try
                         {
-                            object legObj = live.GetCurrentPattern(UIA_LegacyIAccessiblePatternId);
+                            legObj = live.GetCurrentPattern(UIA_LegacyIAccessiblePatternId);
                             IUIAutomationLegacyIAccessiblePattern leg = legObj as IUIAutomationLegacyIAccessiblePattern;
                             if (leg != null)
                             {
@@ -1145,69 +1334,35 @@ namespace WinPilot
                             }
                         }
                         catch { }
-
-                        if (el.CanInvoke && act != "toggle")
-                        {
-                            object patObj = live.GetCurrentPattern(UIA_InvokePatternId);
-                            IUIAutomationInvokePattern inv = patObj as IUIAutomationInvokePattern;
-                            if (inv != null)
-                            {
-                                inv.Invoke();
-                                methodUsed = "UIA3.InvokePattern.Invoke";
-                                return true;
-                            }
-                        }
-                        if (el.CanToggle)
-                        {
-                            object patObj = live.GetCurrentPattern(UIA_TogglePatternId);
-                            IUIAutomationTogglePattern tog = patObj as IUIAutomationTogglePattern;
-                            if (tog != null)
-                            {
-                                tog.Toggle();
-                                methodUsed = "UIA3.TogglePattern.Toggle";
-                                return true;
-                            }
-                        }
-                        if (el.CanSelect)
-                        {
-                            object patObj = live.GetCurrentPattern(UIA_SelectionItemPatternId);
-                            IUIAutomationSelectionItemPattern sel = patObj as IUIAutomationSelectionItemPattern;
-                            if (sel != null)
-                            {
-                                sel.Select();
-                                methodUsed = "UIA3.SelectionItemPattern.Select";
-                                return true;
-                            }
-                        }
-                        if (el.CanExpand)
-                        {
-                            object patObj = live.GetCurrentPattern(UIA_ExpandCollapsePatternId);
-                            IUIAutomationExpandCollapsePattern exp = patObj as IUIAutomationExpandCollapsePattern;
-                            if (exp != null)
-                            {
-                                if (exp.CurrentExpandCollapseState == ExpandCollapseState.ExpandCollapseState_Expanded)
-                                    exp.Collapse();
-                                else
-                                    exp.Expand();
-                                methodUsed = "UIA3.ExpandCollapsePattern";
-                                return true;
-                            }
-                        }
+                        finally { ReleaseComSafe(legObj); }
+                    }
+                    else if (act == "scroll_into_view")
+                    {
+                        patToRelease = live.GetCurrentPattern(UIA_ScrollItemPatternId);
+                        IUIAutomationScrollItemPattern sip = patToRelease as IUIAutomationScrollItemPattern;
+                        if (sip != null) { sip.ScrollIntoView(); methodUsed = "UIA3.ScrollItemPattern.ScrollIntoView"; return true; }
                     }
                     else if (act == "expand" && el.CanExpand)
                     {
-                        IUIAutomationExpandCollapsePattern exp = live.GetCurrentPattern(UIA_ExpandCollapsePatternId) as IUIAutomationExpandCollapsePattern;
+                        patToRelease = live.GetCurrentPattern(UIA_ExpandCollapsePatternId);
+                        IUIAutomationExpandCollapsePattern exp = patToRelease as IUIAutomationExpandCollapsePattern;
                         if (exp != null) { exp.Expand(); methodUsed = "UIA3.Expand"; return true; }
                     }
                     else if (act == "collapse" && el.CanExpand)
                     {
-                        IUIAutomationExpandCollapsePattern exp = live.GetCurrentPattern(UIA_ExpandCollapsePatternId) as IUIAutomationExpandCollapsePattern;
+                        patToRelease = live.GetCurrentPattern(UIA_ExpandCollapsePatternId);
+                        IUIAutomationExpandCollapsePattern exp = patToRelease as IUIAutomationExpandCollapsePattern;
                         if (exp != null) { exp.Collapse(); methodUsed = "UIA3.Collapse"; return true; }
                     }
                 }
                 catch
                 {
                     return false;
+                }
+                finally
+                {
+                    ReleaseComSafe(patToRelease);
+                    ReleaseComSafe(live);
                 }
             }
             return false;
@@ -1245,31 +1400,48 @@ namespace WinPilot
             lock (_sync)
             {
                 EnsureInit();
-                IUIAutomationElement root = _uia.ElementFromHandle(new IntPtr(hwnd));
-                if (root == null) return "";
-                IUIAutomationElementArray arr = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, _allUsefulCond, _cacheReq);
-                int len = arr != null ? arr.Length : 0;
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < len; i++)
+                IUIAutomationElement root = null;
+                IUIAutomationElementArray arr = null;
+                try
                 {
-                    IUIAutomationElement el = arr.GetElement(i);
-                    if (el == null) continue;
-                    string name = el.CachedName ?? "";
-                    string autoId = el.CachedAutomationId ?? "";
-                    string val = GetCachedString(el, UIA_ValueValuePropertyId);
-                    if (q != null)
+                    root = _uia.ElementFromHandle(new IntPtr(hwnd));
+                    if (root == null) return "";
+                    arr = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, _allUsefulCond, _cacheReq);
+                    int len = arr != null ? arr.Length : 0;
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < len; i++)
                     {
-                        if (!name.ToLowerInvariant().Contains(q) && !autoId.ToLowerInvariant().Contains(q) && !val.ToLowerInvariant().Contains(q))
-                            continue;
+                        IUIAutomationElement el = arr.GetElement(i);
+                        if (el == null) continue;
+                        try
+                        {
+                            string name = el.CachedName ?? "";
+                            string autoId = el.CachedAutomationId ?? "";
+                            string val = GetCachedString(el, UIA_ValueValuePropertyId);
+                            if (q != null)
+                            {
+                                if (!name.ToLowerInvariant().Contains(q) && !autoId.ToLowerInvariant().Contains(q) && !val.ToLowerInvariant().Contains(q))
+                                    continue;
+                            }
+                            string piece = !string.IsNullOrEmpty(val) ? val : name;
+                            if (!string.IsNullOrEmpty(piece))
+                            {
+                                if (sb.Length > 0) sb.Append('\n');
+                                sb.Append(piece);
+                            }
+                        }
+                        finally
+                        {
+                            ReleaseComSafe(el);
+                        }
                     }
-                    string piece = !string.IsNullOrEmpty(val) ? val : name;
-                    if (!string.IsNullOrEmpty(piece))
-                    {
-                        if (sb.Length > 0) sb.Append('\n');
-                        sb.Append(piece);
-                    }
+                    return sb.ToString();
                 }
-                return sb.ToString();
+                finally
+                {
+                    ReleaseComSafe(arr);
+                    ReleaseComSafe(root);
+                }
             }
         }
 
@@ -1280,56 +1452,106 @@ namespace WinPilot
             {
                 try { NativeWin32.GetWindowThreadProcessId(new IntPtr(hwnd), out targetPid); } catch { targetPid = 0; }
             }
+            string matchName = !string.IsNullOrEmpty(el.RawName) ? el.RawName : el.Name;
+            string matchAutoId = !string.IsNullOrEmpty(el.RawAutomationId) ? el.RawAutomationId : el.AutomationId;
+
+            // Strategy 0: Exact RuntimeId lookup inside target window (100% occlusion-proof even behind other windows!)
+            if (hwnd != 0 && el.RuntimeId != null && el.RuntimeId.Length > 0)
+            {
+                IUIAutomationElement root = null;
+                IUIAutomationCondition ridCond = null;
+                try
+                {
+                    root = _uia.ElementFromHandle(new IntPtr(hwnd));
+                    if (root != null)
+                    {
+                        ridCond = _uia.CreatePropertyCondition(UIA_RuntimeIdPropertyId, el.RuntimeId);
+                        IUIAutomationElement exact = root.FindFirst(TreeScope.TreeScope_Subtree, ridCond);
+                        if (exact != null) return exact;
+                    }
+                }
+                catch { }
+                finally
+                {
+                    ReleaseComSafe(ridCond);
+                    ReleaseComSafe(root);
+                }
+            }
 
             // Strategy 1: O(1) ElementFromPoint check (1-5ms) — strictly verify target PID so overlapping windows NEVER hijack the hit!
             if (el.Cx > 0 || el.Cy > 0)
             {
+                IUIAutomationElement hit = null;
+                bool matchedHit = false;
                 try
                 {
                     tagPOINT pt;
                     pt.x = el.Cx;
                     pt.y = el.Cy;
-                    IUIAutomationElement hit = _uia.ElementFromPoint(pt);
+                    hit = _uia.ElementFromPoint(pt);
                     if (hit != null && hit.CurrentControlType == el.ControlTypeId)
                     {
                         bool pidOk = (targetPid == 0) || (hit.CurrentProcessId == targetPid);
-                        if (pidOk && (string.IsNullOrEmpty(el.Name) || string.Equals(hit.CurrentName, el.Name, StringComparison.Ordinal)))
+                        if (pidOk && (string.IsNullOrEmpty(matchName) || string.Equals(hit.CurrentName, matchName, StringComparison.Ordinal)))
+                        {
+                            matchedHit = true;
                             return hit;
+                        }
                     }
                 }
                 catch { }
+                finally
+                {
+                    if (!matchedHit) ReleaseComSafe(hit);
+                }
             }
 
             // Strategy 2: AutomationId + ControlType inside target window
-            if (hwnd != 0 && !string.IsNullOrEmpty(el.AutomationId))
+            if (hwnd != 0 && !string.IsNullOrEmpty(matchAutoId))
             {
+                IUIAutomationElement root = null;
+                IUIAutomationCondition c1 = null;
+                IUIAutomationCondition c2 = null;
+                IUIAutomationCondition both = null;
                 try
                 {
-                    IUIAutomationElement root = _uia.ElementFromHandle(new IntPtr(hwnd));
+                    root = _uia.ElementFromHandle(new IntPtr(hwnd));
                     if (root != null)
                     {
-                        IUIAutomationCondition c1 = _uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, el.AutomationId);
-                        IUIAutomationCondition c2 = _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, el.ControlTypeId);
-                        IUIAutomationCondition both = _uia.CreateAndCondition(c1, c2);
+                        c1 = _uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, matchAutoId);
+                        c2 = _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, el.ControlTypeId);
+                        both = _uia.CreateAndCondition(c1, c2);
                         IUIAutomationElement found = root.FindFirst(TreeScope.TreeScope_Subtree, both);
                         if (found != null) return found;
                     }
                 }
                 catch { }
+                finally
+                {
+                    ReleaseComSafe(both);
+                    ReleaseComSafe(c2);
+                    ReleaseComSafe(c1);
+                    ReleaseComSafe(root);
+                }
             }
 
             // Strategy 3: Name + ControlType inside target window — pick match NEAREST to cached (Cx, Cy) to avoid clicking wrong duplicate!
-            if (hwnd != 0 && !string.IsNullOrEmpty(el.Name))
+            if (hwnd != 0 && !string.IsNullOrEmpty(matchName))
             {
+                IUIAutomationElement root = null;
+                IUIAutomationCondition c1 = null;
+                IUIAutomationCondition c2 = null;
+                IUIAutomationCondition both = null;
+                IUIAutomationElementArray arr = null;
                 try
                 {
-                    IUIAutomationElement root = _uia.ElementFromHandle(new IntPtr(hwnd));
+                    root = _uia.ElementFromHandle(new IntPtr(hwnd));
                     if (root != null)
                     {
-                        IUIAutomationCondition c1 = _uia.CreatePropertyCondition(UIA_NamePropertyId, el.Name);
-                        IUIAutomationCondition c2 = _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, el.ControlTypeId);
-                        IUIAutomationCondition both = _uia.CreateAndCondition(c1, c2);
-                        IUIAutomationElementArray arr = root.FindAll(TreeScope.TreeScope_Subtree, both);
+                        c1 = _uia.CreatePropertyCondition(UIA_NamePropertyId, matchName);
+                        c2 = _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, el.ControlTypeId);
+                        both = _uia.CreateAndCondition(c1, c2);
+                        arr = root.FindAll(TreeScope.TreeScope_Subtree, both);
                         int len = arr != null ? arr.Length : 0;
                         IUIAutomationElement nearest = null;
                         int bestDist = int.MaxValue;
@@ -1343,14 +1565,27 @@ namespace WinPilot
                             int dist = Math.Abs(cx - el.Cx) + Math.Abs(cy - el.Cy);
                             if (dist < bestDist)
                             {
+                                ReleaseComSafe(nearest);
                                 bestDist = dist;
                                 nearest = cand;
+                            }
+                            else
+                            {
+                                ReleaseComSafe(cand);
                             }
                         }
                         if (nearest != null) return nearest;
                     }
                 }
                 catch { }
+                finally
+                {
+                    ReleaseComSafe(arr);
+                    ReleaseComSafe(both);
+                    ReleaseComSafe(c2);
+                    ReleaseComSafe(c1);
+                    ReleaseComSafe(root);
+                }
             }
 
             return null;

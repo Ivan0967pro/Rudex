@@ -85,7 +85,7 @@ namespace WinPilot
                         next.AllowHostShell = JsonLite.GetBool(obj, "allowHostShell", false);
                         next.HudEnabled = false; // Visual HUD overlay permanently disabled
                         string cm = (JsonLite.GetStr(obj, "cursorMode", "snappy") ?? "snappy").ToLowerInvariant();
-                        next.CursorMode = (cm == "snappy" || cm == "human" || cm == "turbo") ? cm : "smart";
+                        next.CursorMode = (cm == "snappy" || cm == "human" || cm == "turbo") ? cm : "snappy";
                         next.SelfHealSynonyms = JsonLite.GetBool(obj, "selfHealSynonyms", true);
                         next.SelfHealOcr = JsonLite.GetBool(obj, "selfHealOcr", true);
                         next.GlobalSummonEnabled = false;

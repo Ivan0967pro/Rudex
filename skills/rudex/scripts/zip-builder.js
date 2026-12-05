@@ -14,7 +14,15 @@ const STORE_EXTENSIONS = new Set([
   ".avif",
   ".mp4",
   ".webm",
+  ".ogg",
+  ".opus",
+  ".mp3",
+  ".m4a",
+  ".flac",
+  ".aac",
+  ".woff2",
   ".zip",
+  ".7z",
   ".gz",
   ".pdf",
 ]);
@@ -34,6 +42,7 @@ const ZIP_UTF8_FLAG = 0x0800;
 const ZIP_VERSION_MADE_BY_UNIX = 0x0314;
 const ZIP_VERSION_NEEDED = 20;
 const POSIX_FILE_EXTERNAL_ATTR = (0o100644 << 16) >>> 0;
+const POSIX_EXEC_EXTERNAL_ATTR = (0o100755 << 16) >>> 0;
 
 const CRC_TABLE = (() => {
   const tbl = new Uint32Array(256);
@@ -155,7 +164,7 @@ function buildLocalHeader(nameLen, method, dosTime, dosDate, crc, compSize, unco
   return hdr;
 }
 
-function buildCentralHeader(nameLen, method, dosTime, dosDate, crc, compSize, uncompSize, offset) {
+function buildCentralHeader(nameLen, method, dosTime, dosDate, crc, compSize, uncompSize, offset, isExec) {
   const hdr = Buffer.alloc(46);
   hdr.writeUInt32LE(0x02014b50, 0);
   hdr.writeUInt16LE(ZIP_VERSION_MADE_BY_UNIX, 4);
@@ -172,13 +181,14 @@ function buildCentralHeader(nameLen, method, dosTime, dosDate, crc, compSize, un
   hdr.writeUInt16LE(0, 32);
   hdr.writeUInt16LE(0, 34);
   hdr.writeUInt16LE(0, 36);
-  hdr.writeUInt32LE(POSIX_FILE_EXTERNAL_ATTR, 38);
+  hdr.writeUInt32LE(isExec ? POSIX_EXEC_EXTERNAL_ATTR : POSIX_FILE_EXTERNAL_ATTR, 38);
   hdr.writeUInt32LE(offset >>> 0, 42);
   return hdr;
 }
 
-function buildEocd(entryCount, centralDirSize, centralOffset) {
-  const eocd = Buffer.alloc(22);
+function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
+  const commentBuf = comment ? Buffer.from(String(comment), "utf8").subarray(0, 0xffff) : Buffer.alloc(0);
+  const eocd = Buffer.alloc(22 + commentBuf.length);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4);
   eocd.writeUInt16LE(0, 6);
@@ -186,8 +196,14 @@ function buildEocd(entryCount, centralDirSize, centralOffset) {
   eocd.writeUInt16LE(entryCount, 10);
   eocd.writeUInt32LE(centralDirSize >>> 0, 12);
   eocd.writeUInt32LE(centralOffset >>> 0, 16);
-  eocd.writeUInt16LE(0, 20);
+  eocd.writeUInt16LE(commentBuf.length, 20);
+  if (commentBuf.length > 0) commentBuf.copy(eocd, 22);
   return eocd;
+}
+
+function isExecutableEntryName(entryName, explicitExec) {
+  if (typeof explicitExec === "boolean") return explicitExec;
+  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|install|uninstall|rudex-hook)\.js$/i.test(entryName);
 }
 
 function toRawBuffer(data) {
@@ -197,7 +213,7 @@ function toRawBuffer(data) {
   return Buffer.from(typeof data === "string" ? data : String(data ?? ""), "utf8");
 }
 
-function createZipBuffer(entries, mtime) {
+function createZipBuffer(entries, mtime, opts = {}) {
   const list = Array.isArray(entries) ? entries : [];
   const seenLower = new Set();
   const localChunks = [];
@@ -253,7 +269,8 @@ function createZipBuffer(entries, mtime) {
       crc,
       payloadBuf.length,
       rawBuf.length,
-      offset
+      offset,
+      isExecutableEntryName(name, item.executable)
     );
     centralChunks.push(centralHeader, nameBuf);
     centralDirSize += 46 + nameBuf.length;
@@ -264,7 +281,7 @@ function createZipBuffer(entries, mtime) {
   assertZip32ArchiveLimits(entryCount, centralDirSize, offset);
 
   const centralDirBuf = Buffer.concat(centralChunks, centralDirSize);
-  const eocd = buildEocd(entryCount, centralDirSize, offset);
+  const eocd = buildEocd(entryCount, centralDirSize, offset, opts && opts.comment);
 
   return Buffer.concat([...localChunks, centralDirBuf, eocd]);
 }
@@ -340,8 +357,19 @@ async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapsh
       settled = true;
       rs.destroy();
       deflater.destroy();
-      if (spillStream) spillStream.destroy();
-      reject(err);
+      if (spillStream && !spillStream.closed) {
+        let doneClose = false;
+        const finishReject = () => {
+          if (doneClose) return;
+          doneClose = true;
+          reject(err);
+        };
+        spillStream.once("close", finishReject);
+        setTimeout(finishReject, 500).unref();
+        spillStream.destroy();
+      } else {
+        reject(err);
+      }
     };
 
     rs.on("error", fail);
@@ -544,7 +572,7 @@ async function pipeFileToWriter(filePath, writer, expectedBytes) {
   }
 }
 
-async function writeZipFile(outPath, entries, mtime) {
+async function writeZipFile(outPath, entries, mtime, opts = {}) {
   if (!outPath) {
     throw new Error("outPath is required for writeZipFile");
   }
@@ -614,7 +642,8 @@ async function writeZipFile(outPath, entries, mtime) {
             payload.crc,
             payload.compSize,
             payload.uncompSize,
-            offset
+            offset,
+            isExecutableEntryName(name, item.executable)
           );
           centralChunks.push(centralHeader, nameBuf);
           centralDirSize += 46 + nameBuf.length;
@@ -670,7 +699,8 @@ async function writeZipFile(outPath, entries, mtime) {
           crc,
           compSize,
           uncompSize,
-          offset
+          offset,
+          isExecutableEntryName(name, item.executable)
         );
         centralChunks.push(centralHeader, nameBuf);
         centralDirSize += 46 + nameBuf.length;
@@ -684,11 +714,11 @@ async function writeZipFile(outPath, entries, mtime) {
     for (const c of centralChunks) {
       await writer.writeChunk(c);
     }
-    const eocd = buildEocd(entryCount, centralDirSize, offset);
+    const eocd = buildEocd(entryCount, centralDirSize, offset, opts && opts.comment);
     await writer.writeChunk(eocd);
     await writer.endAndClose();
 
-    return offset + centralDirSize + 22;
+    return offset + centralDirSize + eocd.length;
   } catch (err) {
     await writer.destroyAndWait().catch(() => {});
     await fs.promises.unlink(outPath).catch(() => {});
@@ -1136,7 +1166,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "5.5.3",
+    pluginVersion = "6.0.0",
     outPath = "",
   } = options;
 
@@ -1371,6 +1401,14 @@ async function buildChatExportArchive(options = {}) {
     mtime: exportTime,
   });
 
+  if (rec.agentProfile && typeof rec.agentProfile === "object") {
+    entries.push({
+      name: "studio/agent-profile.json",
+      data: JSON.stringify(rec.agentProfile, null, 2) + "\n",
+      mtime: exportTime,
+    });
+  }
+
   const manifest = {
     exportedAt: exportTime.toISOString(),
     pluginVersion,
@@ -1383,6 +1421,7 @@ async function buildChatExportArchive(options = {}) {
     counts,
     skippedFiles,
     personaEnabled: Boolean(rec.personaEnabled),
+    agentProfileEnabled: Boolean(rec.agentProfile && rec.agentProfile.enabled),
     telemetrySummary: rec.telemetry
       ? {
           lastAvgTps: rec.telemetry.lastAvgTps || 0,
@@ -1417,6 +1456,7 @@ async function buildChatExportArchive(options = {}) {
     "- attachments/                      Uploaded photos and files (.user_uploaded)",
     "- artifacts/                        Workspace artifacts & scratch files",
     "- persona/character-prompt.md       Chat persona instruction (when present)",
+    "- studio/agent-profile.json         Chat agent profile & tool policies (when present)",
     "- studio/telemetry-and-limits.json  TPS telemetry & 5h/weekly quota usage",
     "",
   ].join("\r\n");
@@ -1436,6 +1476,117 @@ async function buildChatExportArchive(options = {}) {
   };
 }
 
+const RELEASE_TOP_FILES = [
+  "plugin.json",
+  "hooks.json",
+  "README.md",
+  "LICENSE",
+  "install.ps1",
+  "install.sh",
+  "Install-Rudex.cmd",
+  "Uninstall-Rudex.cmd",
+  "uninstall.sh",
+];
+
+const RELEASE_TOP_DIRS = ["assets", "docs", "skills", "tests"];
+
+function shouldSkipReleaseEntry(entryName, isDir) {
+  if (!entryName) return true;
+  if (entryName === ".DS_Store" || entryName === "Thumbs.db") return true;
+  if (/\.log$/i.test(entryName)) return true;
+  if (/\.old(\.|$|-)/i.test(entryName) || /^rudex-pc\.old/i.test(entryName)) return true;
+  if (isDir && (entryName === ".git" || entryName === "node_modules" || entryName === "obj" || entryName === "bin-tmp")) {
+    return true;
+  }
+  return false;
+}
+
+function collectPluginReleaseEntries(repoRoot, opts = {}) {
+  const resolvedRepo = path.resolve(repoRoot || path.resolve(__dirname, "..", "..", ".."));
+  const prefix = typeof opts.prefix === "string" ? opts.prefix.replace(/^\/+|\/+$/g, "") : "rudex";
+  const withPrefix = (rel) => (prefix ? `${prefix}/${rel}` : rel);
+  const entries = [];
+
+  for (const topFile of RELEASE_TOP_FILES) {
+    const full = path.join(resolvedRepo, topFile);
+    if (!fs.existsSync(full)) continue;
+    const st = fs.statSync(full);
+    if (st.isFile()) {
+      entries.push({
+        name: withPrefix(topFile),
+        filePath: full,
+        size: st.size,
+        mtime: st.mtime,
+        executable: /\.sh$/i.test(topFile),
+      });
+    }
+  }
+
+  const walkDir = (absDir, relDir) => {
+    if (!fs.existsSync(absDir)) return;
+    const list = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of list) {
+      if (shouldSkipReleaseEntry(ent.name, ent.isDirectory())) continue;
+      const full = path.join(absDir, ent.name);
+      const rel = `${relDir}/${ent.name}`;
+      if (ent.isDirectory()) {
+        walkDir(full, rel);
+      } else if (ent.isFile()) {
+        const st = fs.statSync(full);
+        entries.push({
+          name: withPrefix(rel),
+          filePath: full,
+          size: st.size,
+          mtime: st.mtime,
+          executable: isExecutableEntryName(rel),
+        });
+      }
+    }
+  };
+
+  for (const dirName of RELEASE_TOP_DIRS) {
+    walkDir(path.join(resolvedRepo, dirName), dirName);
+  }
+
+  const requiredRelPaths = [
+    "plugin.json",
+    "hooks.json",
+    "skills/rudex/SKILL.md",
+    "skills/rudex/scripts/install.js",
+    "skills/rudex/scripts/rudex-hook.js",
+    "skills/rudex/pc-engine/rudex-pc-unix.js",
+    "skills/rudex/pc-engine/pc-runner.sh",
+    "skills/rudex-pc/SKILL.md",
+  ];
+  const entryNames = new Set(entries.map((e) => e.name));
+  for (const reqRel of requiredRelPaths) {
+    const expectedName = withPrefix(reqRel);
+    if (!entryNames.has(expectedName)) {
+      throw new Error(`Missing required Rudex file in release archive: ${reqRel}`);
+    }
+  }
+
+  return entries;
+}
+
+async function buildPluginReleaseArchive(options = {}) {
+  const repoRoot = options.repoRoot || path.resolve(__dirname, "..", "..", "..");
+  const outPath = options.outPath;
+  if (!outPath) {
+    throw new Error("outPath is required for buildPluginReleaseArchive");
+  }
+  const entries = collectPluginReleaseEntries(repoRoot, { prefix: options.prefix });
+  const comment = options.commitSha ? String(options.commitSha).trim().toLowerCase() : "";
+  const sizeBytes = await writeZipFile(outPath, entries, options.mtime || undefined, { comment });
+  return {
+    ok: true,
+    zipPath: outPath,
+    entryCount: entries.length,
+    sizeBytes,
+    commitSha: comment,
+  };
+}
+
 module.exports = {
   crc32,
   createZipBuffer,
@@ -1444,4 +1595,6 @@ module.exports = {
   formatDomMessagesToMarkdown,
   findBrainDirForChat,
   buildChatExportArchive,
+  collectPluginReleaseEntries,
+  buildPluginReleaseArchive,
 };
