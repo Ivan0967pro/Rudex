@@ -1,12 +1,10 @@
 ---
 name: rudex
 description: >-
-  Installs, updates, checks, or uninstalls Rudex (Russian UI, themes, 1-click
-  saved presets, stock-compatible voice dictation, live edits, exact
-  quota monitor, and cross-platform background PC Control on Windows/macOS/Linux)
-  in the local Google Antigravity desktop application. Use ONLY when the user
-  explicitly asks to install, reinstall, update, check, or remove Rudex or the
-  Russian UI localization.
+  Installs, updates, checks, or uninstalls Rudex (Russian UI, themes, voice,
+  live edits, quota monitor, background PC Control) in local Google
+  Antigravity. Use ONLY when the user explicitly asks to install, update,
+  check, or remove Rudex / Russian UI.
 ---
 
 # Rudex for Google Antigravity

@@ -163,7 +163,10 @@ function detectAntigravity(options = {}) {
         const w = spawnSync("which", ["antigravity"], { encoding: "utf8", windowsHide: true });
         if (w && w.status === 0 && w.stdout && w.stdout.trim()) {
           const realBin = fs.realpathSync(w.stdout.trim());
-          candidates.push(path.join(path.dirname(realBin), "resources"));
+          candidates.push(
+            path.join(path.dirname(realBin), "resources"),
+            path.join(path.dirname(path.dirname(realBin)), "resources")
+          );
         }
       } catch (_e) {}
     }
@@ -511,7 +514,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   return {
     name: pkg.name || "rudex",
     displayName: pkg.displayName || "Rudex",
-    version: pkg.version || "6.0.2",
+    version: pkg.version || "6.1.0",
     dictEntries,
     dynamicRulesCount,
     commitSha: commitMeta.commitSha,
@@ -994,6 +997,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       path.join(targetDir, "skills", "rudex", "scripts", "rudex-hook.js"),
       path.join(targetDir, "skills", "rudex", "pc-engine", "pc-runner.sh"),
       path.join(targetDir, "skills", "rudex", "pc-engine", "rudex-pc-unix.js"),
+      path.join(targetDir, "skills", "rudex-pc", "scripts", "rudex-motion.js"),
     ];
     for (const ef of execFiles) {
       try {
@@ -1037,14 +1041,22 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     const wantPcDisabledGate = Boolean(parsedSt && parsedSt.pcControl && parsedSt.pcControl.enabled === false);
     const wantChromeProtect = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.protectPersonalChrome === true);
     const wantSmartCheck = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.smartSelfCheck === true);
+    const wantCreativePaint = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.creativePaintMode === true);
     const wantFreshSearch = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.webSearchFreshness === true);
     const smartCheckFlag = path.join(userDataDir, "agy_studio_smart_check.flag");
+    const creativePaintFlag = path.join(userDataDir, "agy_studio_creative_paint.flag");
     try {
       if (wantSmartCheck) {
         fs.mkdirSync(userDataDir, { recursive: true });
         fs.writeFileSync(smartCheckFlag, "1\n", "utf8");
       } else if (fs.existsSync(smartCheckFlag)) {
         fs.unlinkSync(smartCheckFlag);
+      }
+      if (wantCreativePaint) {
+        fs.mkdirSync(userDataDir, { recursive: true });
+        fs.writeFileSync(creativePaintFlag, "1\n", "utf8");
+      } else if (fs.existsSync(creativePaintFlag)) {
+        fs.unlinkSync(creativePaintFlag);
       }
       if (wantChromeProtect && !fs.existsSync(toolPolicyFlag)) {
         fs.mkdirSync(userDataDir, { recursive: true });
@@ -1200,6 +1212,8 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       // Stop any lingering legacy Sherpa-ONNX daemon from earlier Rudex versions
       if (process.platform === "win32") {
         try { spawnSync("taskkill", ["/F", "/IM", "sherpa-onnx-online-websocket-server.exe"], { stdio: "ignore", windowsHide: true, timeout: 3000 }); } catch (_e) {}
+      } else {
+        try { spawnSync("pkill", ["-f", "[s]herpa-onnx-online-websocket-server"], { stdio: "ignore", timeout: 3000 }); } catch (_e) {}
       }
     }
   } catch (_e) {}
@@ -1216,7 +1230,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
 
   // Write install commit metadata inside ~/.gemini/config/plugins/rudex/.rudex-install-meta.json
   try {
-    let pkgVer = "6.0.2";
+    let pkgVer = "6.1.0";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -1677,7 +1691,13 @@ function writeOnExitActivatePosix(info, opts = {}) {
   const installJs = opts.installJs || path.join(os.homedir(), ".gemini", "config", "plugins", "rudex", "skills", "rudex", "scripts", "install.js");
   const expectedSize = Number(opts.expectedAsarSize) || 0;
   const expectedMtimeSec = Number(opts.expectedAsarMtimeSec) || 0;
-  const runnerBin = info.exePath && fs.existsSync(info.exePath) ? info.exePath : process.execPath;
+  const isExeFile = Boolean(
+    info.exePath &&
+    (() => {
+      try { return fs.statSync(info.exePath).isFile(); } catch (_e) { return false; }
+    })()
+  );
+  const runnerBin = isExeFile ? info.exePath : process.execPath;
   const q = posixShellQuote;
   const lines = [
     "#!/bin/sh",

@@ -42,6 +42,7 @@ const DEFAULT_OPTIMIZATION_SETTINGS = {
   geminiFileCacheProtocol: false,
   smartSelfCheck: false,
   protectPersonalChrome: false,
+  creativePaintMode: false,
 };
 
 function rxOptClamp(val, min, max, fallback) {
@@ -138,6 +139,7 @@ function sanitizeOptimizationSettings(raw) {
     geminiFileCacheProtocol: false,
     smartSelfCheck: src.smartSelfCheck === true,
     protectPersonalChrome: src.protectPersonalChrome === true,
+    creativePaintMode: src.creativePaintMode === true,
   };
 }
 
@@ -697,6 +699,7 @@ function patchMendelVoiceExperimentsPayload(payload, voiceInputMode, voiceEnable
   }
   const targetDisabled = wantMemo;
   const flagKeys = ["enable-audio-transcription", "enable-remote-control-audio-transcription"];
+  const disableReworkKey = "enable-dictation-rework";
   const origCfg = payload.experimentConfig && typeof payload.experimentConfig === "object"
     ? payload.experimentConfig
     : {};
@@ -705,6 +708,12 @@ function patchMendelVoiceExperimentsPayload(payload, voiceInputMode, voiceEnable
   const seen = new Set();
   const nextList = origList.map((entry) => {
     if (!entry || typeof entry !== "object" || typeof entry.keyString !== "string") return entry;
+    if (wantStt && entry.keyString === disableReworkKey) {
+      seen.add(disableReworkKey);
+      if (Boolean(entry.disabled) === true) return entry;
+      changed = true;
+      return Object.assign({}, entry, { disabled: true });
+    }
     if (flagKeys.indexOf(entry.keyString) === -1) return entry;
     seen.add(entry.keyString);
     const curDisabled = Boolean(entry.disabled);
@@ -721,6 +730,11 @@ function patchMendelVoiceExperimentsPayload(payload, voiceInputMode, voiceEnable
         changed = true;
       }
     }
+  }
+  // In dictation_stt, disable enable-dictation-rework so transient ready/stream hiccups never silently convert STT into a Voice Memo pill
+  if (wantStt && !seen.has(disableReworkKey)) {
+    nextList.push({ keyString: disableReworkKey, disabled: true });
+    changed = true;
   }
   if (!changed) return { patched: false, payload };
   const nextPayload = Object.assign({}, payload, {
@@ -1383,22 +1397,44 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
   let orphanMicSweepTimer = null;
   const liveDictationStreams = new Set();
+  function clearOrphanMicSweep() {
+    if (orphanMicSweepTimer != null) {
+      safeClearTimeout(orphanMicSweepTimer);
+      orphanMicSweepTimer = null;
+    }
+  }
+  function sweepStaleCloudStreams() {
+    try {
+      if (cloudStreamsById.size === 0) return;
+      const now = Date.now();
+      for (const st of Array.from(cloudStreamsById.values())) {
+        if (!st) continue;
+        const lastAct = Math.max(Number(st.lastAudioChunkAt) || 0, Number(st.lastInterimAt) || 0, Number(st.createdAt) || 0);
+        if (lastAct > 0 && now - lastAct > 60000) {
+          cleanupCloudStream(st);
+        }
+      }
+    } catch (_e) {}
+  }
   function stopOrphanedDictationStreams(forceAll) {
     try {
-      if (forceAll && orphanMicSweepTimer != null) {
-        safeClearTimeout(orphanMicSweepTimer);
-        orphanMicSweepTimer = null;
-      }
+      if (forceAll) clearOrphanMicSweep();
       if (liveDictationStreams.size === 0) return;
-      if (!forceAll && cloudStreamsById.size > 0) return;
+      if (!forceAll) {
+        sweepStaleCloudStreams();
+        if (cloudStreamsById.size > 0) return;
+      }
       const docRef = typeof document !== "undefined" && document ? document : (_win && _win.document ? _win.document : null);
       if (!forceAll && docRef && typeof docRef.querySelector === "function") {
         const activeBtn = docRef.querySelector('button[aria-label="Stop recording"], button[aria-label="Остановить запись"], button[aria-label="Cancel recording"], button[aria-label="Отменить запись"], [data-testid="voice-call-controls"]');
         if (activeBtn) return;
       }
+      const now = Date.now();
       for (const stream of Array.from(liveDictationStreams)) {
         if (!stream) { liveDictationStreams.delete(stream); continue; }
         if (!forceAll && stream.__rudexActiveRecorders > 0) continue;
+        // Grace window: never kill a newly acquired mic stream while AudioWorklet / WS start is still initializing
+        if (!forceAll && stream.__rudexCreatedAt && (now - stream.__rudexCreatedAt) < 5000) continue;
         try {
           const trks = typeof stream.getTracks === "function" ? stream.getTracks() : (typeof stream.getAudioTracks === "function" ? stream.getAudioTracks() : []);
           let anyLive = false;
@@ -1419,7 +1455,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   }
 
   function scheduleOrphanMicSweep() {
-    safeClearTimeout(orphanMicSweepTimer);
+    clearOrphanMicSweep();
     orphanMicSweepTimer = safeSetTimeout(() => {
       orphanMicSweepTimer = null;
       stopOrphanedDictationStreams(false);
@@ -1440,8 +1476,11 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       try { stopOrphanedDictationStreams(true); } catch (_e) {}
       try {
         const UrlObj = typeof URL !== "undefined" && URL ? URL : (_win && _win.URL ? _win.URL : null);
-        if (cachedWorkletBlobUrl && UrlObj && typeof UrlObj.revokeObjectURL === "function") {
-          UrlObj.revokeObjectURL(cachedWorkletBlobUrl);
+        if (UrlObj && typeof UrlObj.revokeObjectURL === "function") {
+          for (const u of workletBlobCache.values()) {
+            try { UrlObj.revokeObjectURL(u); } catch (_ru) {}
+          }
+          workletBlobCache.clear();
           cachedWorkletBlobUrl = "";
         }
       } catch (_e) {}
@@ -1921,21 +1960,35 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
   let cachedWorkletBlobUrl = "";
   let cachedWorkletKey = "";
+  const workletBlobCache = new Map();
 
   function getWorkletBlobUrl() {
     const key = String(cfg.voiceChunkMs || 40) + ":" + (cfg.voiceDspFilter ? "1" : "0");
-    if (cachedWorkletBlobUrl && cachedWorkletKey === key) return cachedWorkletBlobUrl;
+    if (workletBlobCache.has(key)) {
+      cachedWorkletBlobUrl = workletBlobCache.get(key);
+      cachedWorkletKey = key;
+      return cachedWorkletBlobUrl;
+    }
     if (!cfg.workletSource) return "";
     try {
       const BlobCtor = typeof Blob === "function" ? Blob : (_win && typeof _win.Blob === "function" ? _win.Blob : null);
       const UrlObj = typeof URL !== "undefined" && URL ? URL : (_win && _win.URL ? _win.URL : null);
       if (!BlobCtor || !UrlObj || typeof UrlObj.createObjectURL !== "function") return "";
-      const prev = cachedWorkletBlobUrl;
       const blob = new BlobCtor([cfg.workletSource], { type: "application/javascript" });
-      cachedWorkletBlobUrl = UrlObj.createObjectURL(blob);
+      const nextUrl = UrlObj.createObjectURL(blob);
+      workletBlobCache.set(key, nextUrl);
+      cachedWorkletBlobUrl = nextUrl;
       cachedWorkletKey = key;
-      if (prev && typeof UrlObj.revokeObjectURL === "function") {
-        try { UrlObj.revokeObjectURL(prev); } catch (_r) {}
+      // Delay revoking evicted blob URLs so any in-flight AudioWorklet.addModule() never fails mid-load
+      if (workletBlobCache.size > 6) {
+        const oldestKey = workletBlobCache.keys().next().value;
+        const oldestUrl = oldestKey !== undefined ? workletBlobCache.get(oldestKey) : "";
+        if (oldestKey !== undefined) workletBlobCache.delete(oldestKey);
+        if (oldestUrl && typeof UrlObj.revokeObjectURL === "function") {
+          safeSetTimeout(() => {
+            try { UrlObj.revokeObjectURL(oldestUrl); } catch (_r) {}
+          }, 15000);
+        }
       }
       return cachedWorkletBlobUrl;
     } catch (_e) {
@@ -2246,6 +2299,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       };
       const attachMicHealthMonitor = (stream) => {
         clearPendingMicFailure();
+        clearOrphanMicSweep();
         try {
           if (!stream || typeof stream.getAudioTracks !== "function") return stream;
           const tracks = stream.getAudioTracks();
@@ -2253,6 +2307,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             emitVoiceState(false, { mode: "cloud", micStatus: "error", micError: "NoAudioTrack" });
             return stream;
           }
+          stream.__rudexCreatedAt = Date.now();
           if (!stream.__rudexVoiceMemoStream) {
             liveDictationStreams.add(stream);
           }
@@ -2353,6 +2408,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             : null;
           // Live Voice Mode passes autoGainControl: false and relies on full-duplex AEC + voiceIsolation
           if (isVoiceOptActive() && audioObj && audioObj.autoGainControl !== false) {
+            clearOrphanMicSweep();
             const nextAudio = Object.assign({}, audioObj);
             const isWinRuntime = Boolean(cfg.isWindows || (_nav && /Windows/i.test(_nav.userAgent || "")));
             if (cfg.voiceDisableWinIsolation && isWinRuntime && "voiceIsolation" in nextAudio) {
@@ -2509,7 +2565,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 return finishOutcome(true, null);
               }
               const st = sid ? cloudStreamsById.get(sid) : null;
-              if (parsed && parsed.type === "end" && st) {
+              if (parsed && (parsed.type === "end" || parsed.type === "error") && st) {
                 cleanupCloudStream(st);
                 return finishOutcome(false, ev);
               }
@@ -2632,6 +2688,20 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       }
 
       const origOnMsgDesc = Object.getOwnPropertyDescriptor(WS.prototype, "onmessage");
+      const ensureOnMessageWrapped = (ws) => {
+        if (!ws || !isConnectWs(ws) || !origOnMsgDesc || typeof origOnMsgDesc.get !== "function" || typeof origOnMsgDesc.set !== "function") return;
+        try {
+          if (wsRawOnMsgMap.has(ws)) return;
+          const existingFn = origOnMsgDesc.get.call(ws);
+          if (typeof existingFn !== "function" || existingFn.__rudexOnMsgWrapper) return;
+          wsRawOnMsgMap.set(ws, existingFn);
+          const wrapped = function rudexOnMessageExisting(ev) {
+            return processConnectWsIncoming(this, ev, (eOut) => existingFn.call(this, eOut));
+          };
+          wrapped.__rudexOnMsgWrapper = true;
+          origOnMsgDesc.set.call(ws, wrapped);
+        } catch (_wm) {}
+      };
       if (origOnMsgDesc && typeof origOnMsgDesc.set === "function") {
         Object.defineProperty(WS.prototype, "onmessage", {
           configurable: true,
@@ -2642,10 +2712,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               wsRawOnMsgMap.delete(this);
               return origOnMsgDesc.set.call(this, fn);
             }
+            if (fn.__rudexOnMsgWrapper) {
+              return origOnMsgDesc.set.call(this, fn);
+            }
             wsRawOnMsgMap.set(this, fn);
             const wrapped = function rudexOnMessage(ev) {
               return processConnectWsIncoming(this, ev, (eOut) => fn.call(this, eOut));
             };
+            wrapped.__rudexOnMsgWrapper = true;
             return origOnMsgDesc.set.call(this, wrapped);
           },
         });
@@ -2653,6 +2727,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
       WS.prototype.send = function rudexWsSend(data) {
         if (isPatchDisabled()) return origSend.call(this, data);
+        ensureOnMessageWrapped(this);
         attachPassiveQuotaListener(this);
         try {
           if (typeof data === "string" && isConnectWs(this)) {
@@ -2661,6 +2736,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 const startMsg = JSON.parse(data);
                 if (startMsg && startMsg.type === "start" && typeof startMsg.procedure === "string") {
                   if (startMsg.streamId && /\\/GetMendelFlags$/i.test(startMsg.procedure)) {
+                    ensureOnMessageWrapped(this);
                     if (mendelWsStreamIds.size > 32) mendelWsStreamIds.clear();
                     mendelWsStreamIds.add(String(startMsg.streamId));
                   }
@@ -2690,13 +2766,17 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             if (isVoiceOptActive() && data.indexOf("StreamAudioTranscription") !== -1) {
               const msg = JSON.parse(data);
               if (msg && msg.type === "start" && typeof msg.procedure === "string" && /StreamAudioTranscription$/i.test(msg.procedure) && msg.payload && typeof msg.payload === "object") {
+                clearOrphanMicSweep();
+                sweepStaleCloudStreams();
                 wrapOnMessage(this);
+                ensureOnMessageWrapped(this);
                 if (msg.streamId) {
                   suppressedCloudStreamIds.delete(msg.streamId);
                   cloudStreamsById.set(msg.streamId, {
                     ws: this,
                     streamId: msg.streamId,
                     sessionId: "",
+                    createdAt: Date.now(),
                     lastInterim: "",
                     peakInterim: "",
                     peakWordCount: 0,
@@ -2835,15 +2915,92 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               if (!res || !res.ok || typeof res.clone !== "function") return res;
               const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "").toLowerCase() : "";
               if (ct && ct.indexOf("json") === -1) return res;
+              const copyHeadersWithoutLen = (hdrs) => {
+                try {
+                  if (typeof Headers === "function" && hdrs) {
+                    const outH = new Headers(hdrs);
+                    outH.delete("content-length");
+                    return outH;
+                  }
+                } catch (_he) {}
+                return hdrs;
+              };
+              const isFramedCt = ct.indexOf("grpc-web") !== -1 || ct.indexOf("connect+") !== -1;
+              if (isFramedCt && typeof res.clone().arrayBuffer === "function" && typeof Uint8Array === "function" && typeof TextDecoder === "function" && typeof TextEncoder === "function") {
+                return res.clone().arrayBuffer().then((ab) => {
+                  const buf = new Uint8Array(ab);
+                  if (buf.length < 5) return res;
+                  // 5-byte gRPC-Web / Connect envelope: [flags(1), len32be(4), payload...]
+                  const flags = buf[0];
+                  const fLen = (((buf[1] << 24) >>> 0) + (buf[2] << 16) + (buf[3] << 8) + buf[4]) >>> 0;
+                  if ((flags & 0x80) !== 0 || fLen <= 0 || 5 + fLen > buf.length) return res;
+                  const txt = new TextDecoder("utf-8").decode(buf.subarray(5, 5 + fLen));
+                  if (!txt || txt[0] !== "{") return res;
+                  const parsed = JSON.parse(txt);
+                  const mRes = patchMendelVoiceExperimentsPayload(parsed, getMendelOverrideMode(), cfg.voiceEnabled);
+                  if (!mRes.patched) return res;
+                  const encBody = new TextEncoder().encode(JSON.stringify(mRes.payload));
+                  const tail = buf.subarray(5 + fLen);
+                  const out = new Uint8Array(5 + encBody.length + tail.length);
+                  out[0] = flags;
+                  const nLen = encBody.length >>> 0;
+                  out[1] = (nLen >>> 24) & 0xff;
+                  out[2] = (nLen >>> 16) & 0xff;
+                  out[3] = (nLen >>> 8) & 0xff;
+                  out[4] = nLen & 0xff;
+                  out.set(encBody, 5);
+                  if (tail.length > 0) out.set(tail, 5 + encBody.length);
+                  return new Response(out, {
+                    status: res.status,
+                    statusText: res.statusText,
+                    headers: copyHeadersWithoutLen(res.headers),
+                  });
+                }).catch(() => res);
+              }
               return res.clone().text().then((rawTxt) => {
-                if (!rawTxt || rawTxt[0] !== "{") return res;
+                if (!rawTxt) return res;
+                // Also handle framed JSON even if content-type didn't declare grpc-web/connect+
+                if (rawTxt[0] !== "{") {
+                  const firstBrace = rawTxt.indexOf("{");
+                  if (firstBrace > 0 && firstBrace <= 8 && typeof res.clone().arrayBuffer === "function" && typeof Uint8Array === "function" && typeof TextDecoder === "function" && typeof TextEncoder === "function") {
+                    return res.clone().arrayBuffer().then((ab) => {
+                      const buf = new Uint8Array(ab);
+                      if (buf.length < 5) return res;
+                      const flags = buf[0];
+                      const fLen = (((buf[1] << 24) >>> 0) + (buf[2] << 16) + (buf[3] << 8) + buf[4]) >>> 0;
+                      if ((flags & 0x80) !== 0 || fLen <= 0 || 5 + fLen > buf.length) return res;
+                      const txt = new TextDecoder("utf-8").decode(buf.subarray(5, 5 + fLen));
+                      if (!txt || txt[0] !== "{") return res;
+                      const parsed = JSON.parse(txt);
+                      const mRes = patchMendelVoiceExperimentsPayload(parsed, getMendelOverrideMode(), cfg.voiceEnabled);
+                      if (!mRes.patched) return res;
+                      const encBody = new TextEncoder().encode(JSON.stringify(mRes.payload));
+                      const tail = buf.subarray(5 + fLen);
+                      const out = new Uint8Array(5 + encBody.length + tail.length);
+                      out[0] = flags;
+                      const nLen = encBody.length >>> 0;
+                      out[1] = (nLen >>> 24) & 0xff;
+                      out[2] = (nLen >>> 16) & 0xff;
+                      out[3] = (nLen >>> 8) & 0xff;
+                      out[4] = nLen & 0xff;
+                      out.set(encBody, 5);
+                      if (tail.length > 0) out.set(tail, 5 + encBody.length);
+                      return new Response(out, {
+                        status: res.status,
+                        statusText: res.statusText,
+                        headers: copyHeadersWithoutLen(res.headers),
+                      });
+                    }).catch(() => res);
+                  }
+                  return res;
+                }
                 const parsed = JSON.parse(rawTxt);
                 const mRes = patchMendelVoiceExperimentsPayload(parsed, getMendelOverrideMode(), cfg.voiceEnabled);
                 if (!mRes.patched) return res;
                 return new Response(JSON.stringify(mRes.payload), {
                   status: res.status,
                   statusText: res.statusText,
-                  headers: res.headers,
+                  headers: copyHeadersWithoutLen(res.headers),
                 });
               }).catch(() => res);
             });
@@ -2896,12 +3053,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       const MAX_DRAFT_FILE_BYTES = 12 * 1024 * 1024;
       const emitComposerFile = (file) => {
         try {
-          if (isPatchDisabled() || cfg.composerDraftsEnabled === false || !file || typeof FileReader === "undefined") return;
+          if (isPatchDisabled() || !file || typeof FileReader === "undefined") return;
           const blobSrc = file._blob || file;
           const size = Number(file.size || (blobSrc && blobSrc.size)) || 0;
           if (size <= 0 || size > MAX_DRAFT_FILE_BYTES) return;
           const name = String(file.name || "").trim() || ("file-" + Date.now());
           const mime = String(file.type || (blobSrc && blobSrc.type) || "").toLowerCase();
+          const isImgOrAudio = mime.startsWith("image/") || mime.startsWith("audio/") || /\\.(?:png|jpe?g|webp|gif|bmp|webm|ogg|opus|wav|mp3|m4a)$/i.test(name);
+          // Always cache full-res images (for Screenshot Annotator) and voice audio (for Live Edits) even if Drafts are disabled!
+          if (cfg.composerDraftsEnabled === false && !isImgOrAudio) return;
           const reader = new FileReader();
           reader.onload = () => {
             if (typeof reader.result === "string" && reader.result.startsWith("data:")) {
@@ -2980,7 +3140,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               if (stream && stream.__rudexVoiceMemoStream) return inst;
               // Skip stock Antigravity kDb's 24kbps background STT disaster-recovery recorder so text dictation never emits phantom .webm files
               const bps = options && typeof options === "object" ? Number(options.audioBitsPerSecond) : 0;
-              if (cfg.composerDraftsEnabled === false || bps === 24000 || cloudStreamsById.size > 0) return inst;
+              sweepStaleCloudStreams();
+              if (bps === 24000 || cloudStreamsById.size > 0) return inst;
               const chunks = [];
               let totalBytes = 0;
               if (typeof inst.addEventListener === "function") {
@@ -2995,6 +3156,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 });
                 inst.addEventListener("stop", () => {
                   try {
+                    sweepStaleCloudStreams();
                     if (cloudStreamsById.size > 0 || chunks.length === 0 || totalBytes <= 0 || typeof Blob === "undefined") {
                       chunks.length = 0;
                       totalBytes = 0;

@@ -73,6 +73,10 @@ namespace WinPilot
             AddAliases(map, new string[] { "explorer", "проводник", "файлы" }, new string[] { "explorer" });
             AddAliases(map, new string[] { "terminal", "терминал", "консоль" }, new string[] { "windows terminal", "wt", "powershell", "cmd" });
             AddAliases(map, new string[] { "photoshop", "фотошоп" }, new string[] { "adobe photoshop", "photoshop" });
+            AddAliases(map, new string[] { "paintdotnet", "paint.net", "paintnet", "пейнтнет" }, new string[] { "paint.net", "paintdotnet" });
+            AddAliases(map, new string[] { "krita", "крита" }, new string[] { "krita" });
+            AddAliases(map, new string[] { "gimp", "гимп" }, new string[] { "gimp", "gimp-2.10", "gimp-3" });
+            AddAliases(map, new string[] { "clipstudio", "clip studio", "clip studio paint", "csp" }, new string[] { "clip studio paint", "clipstudiopaint", "clip studio" });
             AddAliases(map, new string[] { "blender", "блендер" }, new string[] { "blender" });
             AddAliases(map, new string[] { "capcut", "капкат" }, new string[] { "capcut" });
             AddAliases(map, new string[] { "word", "ворд" }, new string[] { "microsoft word", "winword", "word" });

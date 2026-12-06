@@ -168,6 +168,7 @@ function createScreenshotAnnotator(options) {
   const getLocale = typeof opts.getLocale === "function" ? opts.getLocale : () => "ru";
   const isGenerating = typeof opts.isGenerating === "function" ? opts.isGenerating : () => false;
   const onSendLiveEdit = typeof opts.onSendLiveEdit === "function" ? opts.onSendLiveEdit : null;
+  const onExportedImage = typeof opts.onExportedImage === "function" ? opts.onExportedImage : null;
   const onNotify = typeof opts.onNotify === "function" ? opts.onNotify : null;
 
   const st = {
@@ -246,13 +247,10 @@ function createScreenshotAnnotator(options) {
     const natH = img.naturalHeight || img.height || 540;
     st.natW = natW;
     st.natH = natH;
-    // Keep HiDPI internal buffer (>=1280px long side up to 2.5x upscale, capped at 2200px) so annotations stay razor-sharp
-    const maxDim = 2200;
-    const minDim = 1280;
+    // Preserve native full resolution up to 3840px (4K); never bilinearly upscale smaller sources onto a blurrier buffer
+    const maxDim = 3840;
     const longest = Math.max(natW, natH);
-    let scale = 1;
-    if (longest > maxDim) scale = maxDim / longest;
-    else if (longest < minDim) scale = Math.min(2.5, minDim / longest);
+    const scale = longest > maxDim ? (maxDim / longest) : 1;
     const cw = Math.max(1, Math.round(natW * scale));
     const ch = Math.max(1, Math.round(natH * scale));
     if (canvasEl.width !== cw || canvasEl.height !== ch) {
@@ -544,6 +542,9 @@ function createScreenshotAnnotator(options) {
     if (st.attaching) return;
     const dataUrl = exportPngDataUrl();
     if (!dataUrl) return;
+    if (onExportedImage) {
+      try { onExportedImage(dataUrl); } catch (_e) {}
+    }
     st.attaching = true;
     const note = st.noteText.trim();
     const srcCtx = st.sourceCtx;
@@ -590,6 +591,9 @@ function createScreenshotAnnotator(options) {
   function handleSendLive() {
     const dataUrl = exportPngDataUrl();
     if (!dataUrl || !onSendLiveEdit) return;
+    if (onExportedImage) {
+      try { onExportedImage(dataUrl); } catch (_e) {}
+    }
     onSendLiveEdit({ dataUrl, text: st.noteText.trim() });
     close();
   }

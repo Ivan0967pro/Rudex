@@ -115,6 +115,7 @@ function buildStudioStyles() {
 
     /* Claude Code Dark (Anthropic Editorial Charcoal & Terracotta) */
     .studio-root[data-studio-theme="claude-dark"] {
+      color-scheme: dark;
       --rx-bg: #1f1e1d;
       --rx-sidebar-bg: #181716;
       --rx-main-bg: #1f1e1d;
@@ -290,7 +291,7 @@ function buildStudioStyles() {
     }
     .widget-wrap.is-dragging,
     .studio-root .rx-limits-mount.is-dragging,
-    .studio-root .rx-insp-card.is-dragging {
+    .studio-root .rx-inspector-card.is-dragging {
       opacity: 0.94;
       will-change: transform;
       cursor: grabbing !important;
@@ -305,10 +306,10 @@ function buildStudioStyles() {
     .studio-root .rx-limits-mount.is-resize-holding,
     .studio-root .rx-limits-mount.is-resizing,
     .studio-root .rx-limits-mount.is-resizing *,
-    .studio-root .rx-insp-card.is-dragging,
-    .studio-root .rx-insp-card.is-dragging *,
-    .studio-root .wp-stage.is-dragging,
-    .studio-root .wp-stage.is-dragging *,
+    .studio-root .rx-inspector-card.is-dragging,
+    .studio-root .rx-inspector-card.is-dragging *,
+    .studio-root .wp-stage-canvas.is-dragging,
+    .studio-root .wp-stage-canvas.is-dragging *,
     .modal-shell.is-resizing,
     .modal-shell.is-resizing * {
       transition: none !important;
@@ -735,7 +736,7 @@ function buildStudioStyles() {
 
     .lang-pill-btn {
       border: 1px solid var(--rx-border-strong);
-      background: rgba(255, 255, 255, 0.045);
+      background: var(--rx-surface);
       color: var(--rx-fg);
       border-radius: 6px;
       padding: 2px 6px;
@@ -748,8 +749,8 @@ function buildStudioStyles() {
       transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
     }
     .lang-pill-btn:hover {
-      border-color: rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.09);
+      border-color: var(--rx-accent-border);
+      background: var(--rx-hover);
       color: var(--rx-fg-strong);
     }
 
@@ -1007,7 +1008,7 @@ function buildStudioStyles() {
       align-items: center;
       gap: 5px;
       border: 1px solid var(--rx-border-strong);
-      background: rgba(255, 255, 255, 0.03);
+      background: var(--rx-surface);
       color: var(--rx-fg);
       border-radius: 999px;
       padding: 2px 8px;
@@ -1022,7 +1023,7 @@ function buildStudioStyles() {
       transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
     }
     .med-persona-pill:hover {
-      border-color: rgba(255, 255, 255, 0.16);
+      border-color: var(--rx-accent-border);
       background: var(--rx-hover);
       color: var(--rx-fg-strong);
     }
@@ -1316,7 +1317,8 @@ function buildStudioStyles() {
     .modal-shell[data-studio-layout="topbar"] .modal-header-search {
       display: block;
     }
-    .modal-header-search .rx-search-hits {
+    .modal-header-search .rx-search-hits,
+    .modal-header-search .rx-search-empty {
       position: absolute;
       top: calc(100% + 4px);
       right: 0;
@@ -1329,6 +1331,11 @@ function buildStudioStyles() {
       border: 1px solid var(--rx-border-strong);
       box-shadow: var(--rx-shadow);
       z-index: 40;
+    }
+    .modal-header-search .rx-search-empty {
+      width: 210px;
+      padding: 9px 12px;
+      text-align: center;
     }
     .modal-sticky-subtabs {
       padding: 0 22px;
@@ -2003,6 +2010,9 @@ function buildStudioStyles() {
     .studio-root[data-theme="light"] .select-input,
     .studio-root[data-studio-theme="claude-light"] .select-input {
       color-scheme: light;
+    }
+    .studio-root[data-studio-theme="claude-dark"] .select-input {
+      color-scheme: dark;
     }
     .select-input option {
       background: var(--rx-surface);
@@ -2982,7 +2992,7 @@ function buildStudioStyles() {
       justify-content: flex-end;
       padding: 3px;
     }
-    .rx-sp-swatch-dot { width: 9px; height: 9px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.28); }
+    .rx-sp-swatch-dot { width: 9px; height: 9px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, var(--rx-fg-strong) 26%, transparent); }
     .rx-sp-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
     .rx-sp-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .rx-sp-name { font-size: 12.5px; font-weight: 600; color: var(--rx-fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3584,7 +3594,7 @@ function buildStudioStyles() {
     .uistyle-mini-mock.is-claude-code { gap: 3px; padding: 5px 7px; }
     .uistyle-mini-mock.is-claude-code .uistyle-mock-msg { border-radius: 7px; width: 46%; height: 9px; background: color-mix(in srgb, #d97757 18%, var(--rx-surface-2)); border-color: color-mix(in srgb, #d97757 32%, var(--rx-border)); }
     .uistyle-mini-mock.is-claude-code .uistyle-mock-comp { height: 15px; border-radius: 7px; border-color: color-mix(in srgb, var(--rx-fg) 20%, transparent); background: var(--rx-surface); }
-    .uistyle-mini-mock.is-claude-code .uistyle-mock-model { background: transparent; width: 22px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--rx-fg) 22%, transparent); }
+    .uistyle-mini-mock.is-claude-code .uistyle-mock-model { width: 22px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--rx-fg) 22%, transparent); }
     .uistyle-mini-mock.is-claude-code .uistyle-mock-send { width: 9px; height: 9px; border-radius: 2px; background: transparent; border-right: 1.5px solid var(--rx-muted); border-bottom: 1.5px solid var(--rx-muted); }
     .uistyle-mock-extbar { display: none; align-items: center; justify-content: space-between; padding: 0 2px; height: 7px; }
     .uistyle-mini-mock.is-claude-code .uistyle-mock-extbar { display: flex; }
@@ -3852,6 +3862,12 @@ function buildStudioStyles() {
     .rx-sm-pill.is-lim { border-color: color-mix(in srgb, var(--rx-success) 50%, transparent); color: var(--rx-success); background: var(--rx-success-soft); }
     .rx-sm-pill.is-tools { border-color: var(--rx-border-strong); color: var(--rx-fg-strong); }
     .rx-sm-pill.is-snow { border-color: rgba(147, 197, 253, 0.45); color: #93c5fd; background: rgba(147, 197, 253, 0.12); }
+    .studio-root[data-theme="light"]:not([data-studio-theme="claude-dark"]) .rx-sm-pill.is-snow,
+    .studio-root[data-studio-theme="claude-light"] .rx-sm-pill.is-snow {
+      border-color: rgba(2, 132, 199, 0.36);
+      color: #0369a1;
+      background: rgba(2, 132, 199, 0.11);
+    }
 
     @container studio-main (max-width: 540px) {
       .control-grid-2, .control-grid-3, .theme-grid, .uistyle-grid, .suite-quick-grid, .suite-quick-grid.claude-spotlight, .segmented-2, .quota-fam-grid, .design-card-grid, .corner-preset-grid, .font-pair-grid, .opt-kpi-grid, .rx-sp-grid {
@@ -3959,6 +3975,7 @@ function buildStudioStyles() {
       .modal-shell[data-studio-layout] .nav-list { flex-direction: row; overflow-x: auto; gap: 4px; width: 100%; }
       .modal-shell[data-studio-layout] .nav-group-label { display: none; }
       .modal-shell[data-studio-layout] .nav-item { width: auto; flex-direction: row; padding: 6px 10px; flex-shrink: 0; }
+      .modal-shell[data-studio-layout="rail"] .nav-label { width: auto; font-size: 12px; text-align: left; }
       .modal-shell[data-studio-layout] .sidebar-foot { width: 100%; flex-direction: row; justify-content: space-between; padding: 6px 2px 0; }
       .modal-shell[data-studio-layout] .sidebar-foot .kbd { display: none; }
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

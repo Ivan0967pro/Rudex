@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.0.2 -- Uninstaller for macOS & Linux (Restores Stock English UI)
+# Rudex v6.1.0 -- Uninstaller for macOS & Linux (Restores Stock English UI)
 # =============================================================================
 set -e
 
 echo "========================================================"
-echo "  Rudex v6.0.2 -- Uninstaller (Restore English UI)"
+echo "  Rudex v6.1.0 -- Uninstaller (Restore English UI)"
 echo "========================================================"
 echo ""
 
@@ -43,6 +43,8 @@ find_node() {
     "$HOME/.volta/bin/node" \
     "$HOME/.asdf/shims/node" \
     "$HOME/.mise/shims/node" \
+    "$HOME/.local/share/fnm/aliases/default/bin/node" \
+    "$HOME/.fnm/aliases/default/bin/node" \
     "$HOME/.local/bin/node"; do
     if [ -x "$cand" ]; then
       printf '%s\n' "$cand"
@@ -190,7 +192,7 @@ is_antigravity_running() {
 }
 
 close_antigravity() {
-  pkill -TERM -x "sherpa-onnx-online-websocket-server" 2>/dev/null || true
+  pkill -TERM -f "[s]herpa-onnx-online-websocket-server" 2>/dev/null || true
   if [ "$OS_TYPE" = "Darwin" ]; then
     osascript -e 'tell application "Antigravity" to quit' 2>/dev/null || true
     osascript -e 'tell application "Google Antigravity" to quit' 2>/dev/null || true
@@ -250,7 +252,7 @@ u_args=()
 
 if [ -n "$RES_DIR" ] && [ -d "$RES_DIR" ] && [ ! -w "$RES_DIR" ] && command -v sudo >/dev/null 2>&1; then
   echo "[Rudex] Elevated permissions needed for $RES_DIR (requesting sudo)..."
-  run_js_as_sudo "$RES_DIR" "$UNINSTALL_JS"
+  run_js_as_sudo "$RES_DIR" "$UNINSTALL_JS" --resources-only
   run_js "$UNINSTALL_JS" "${u_args[@]}"
 else
   run_js "$UNINSTALL_JS" "${u_args[@]}"

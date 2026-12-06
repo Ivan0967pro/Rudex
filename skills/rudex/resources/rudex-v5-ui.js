@@ -684,34 +684,10 @@ function rv5RenderAgentHubTabHtml(ctx) {
         </div>
         <div class="row-item">
           <div class="row-info">
-            <span class="row-title">${isRu ? "Кнопка «Инструменты» в панели ввода" : "«Tools» button in chat composer"}</span>
-            <span class="row-desc">${isRu ? "Встраивается прямо в строку поля ввода (или над ней) и никогда не перекрывает диалоги" : "Integrates seamlessly into the composer bar (or above it) without overlapping cards"}</span>
+            <span class="row-title">${isRu ? "Кнопка «Инструменты», контекстное окно и панель ввода" : "«Tools» Button, Context Meter & Composer Bar"}</span>
+            <span class="row-desc">${isRu ? "Показ, расположение, зазор над вводом и индикатор контекста настраиваются в «Панель ввода и экран»." : "Visibility, placement, vertical gap, and model context window meter live under Composer & Screen."}</span>
           </div>
-          <button type="button" class="switch${le.showChatDock !== false ? " is-on" : ""}" role="switch" aria-checked="${le.showChatDock !== false ? "true" : "false"}" data-action="toggle-live-inline" data-field="showChatDock"><span class="switch-thumb"></span></button>
-        </div>
-        ${le.showChatDock !== false ? `
-          <div class="row-item opt-row-stack">
-            <div class="row-info">
-              <span class="row-title">${isRu ? "Расположение кнопки «Инструменты»" : "«Tools» button placement"}</span>
-            </div>
-            <div class="subtab-bar is-segmented">
-              ${[
-                { id: "inline", label: isRu ? "В панели ввода" : "Inline bar" },
-                { id: "compact-icon", label: isRu ? "Иконка" : "Compact" },
-                { id: "above-left", label: isRu ? "Над вводом ↖" : "Above left" },
-                { id: "above-right", label: isRu ? "Над вводом ↗" : "Above right" },
-              ].map((pl) => `
-                <button type="button" class="subtab-btn${(le.dockPlacement || "inline") === pl.id ? " is-active" : ""}" data-action="set-live-inline-field" data-field="dockPlacement" data-val="${pl.id}">${rv5EscapeHtml(pl.label)}</button>
-              `).join("")}
-            </div>
-          </div>
-        ` : ""}
-        <div class="row-item">
-          <div class="row-info">
-            <span class="row-title">${isRu ? "Контекстное окно модели в чате" : "Show model context window in chat"}</span>
-            <span class="row-desc">${isRu ? "Показывает над вводом, какой объём контекстного окна выбранной модели занят этим чатом (по умолч. выкл.)" : "Shows above composer how much of the selected model's context window this chat occupies (off by default)"}</span>
-          </div>
-          <button type="button" class="switch${le.showContextMeter === true ? " is-on" : ""}" role="switch" aria-checked="${le.showContextMeter === true ? "true" : "false"}" data-action="toggle-live-inline" data-field="showContextMeter"><span class="switch-thumb"></span></button>
+          <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="jump-search-hit" data-tab="widgets" data-widget-sub="composer">${isRu ? "Панель ввода ↗" : "Composer ↗"}</button>
         </div>
       </div>
 
@@ -803,6 +779,13 @@ function rv5RenderAgentHubTabHtml(ctx) {
             <span class="row-desc">${isRu ? "Не даёт агенту открывать localhost / file:// во вкладках личного Chrome через chrome-devtools, направляя превью во встроенный изолированный браузер." : "Prevents opening localhost / file:// previews in your personal Chrome via chrome-devtools, routing them to the built-in isolated browser subagent."}</span>
           </div>
           <button type="button" class="switch${opt.protectPersonalChrome === true ? " is-on" : ""}" role="switch" aria-checked="${opt.protectPersonalChrome === true ? "true" : "false"}" data-action="toggle-opt" data-key="protectPersonalChrome"><span class="switch-thumb"></span></button>
+        </div>
+        <div class="row-item">
+          <div class="row-info">
+            <span class="row-title">${isRu ? "Низкая цензура (рисование артов)" : "Low Censorship (Art & Drawing)"}</span>
+            <span class="row-desc">${isRu ? "По умолчанию выкл (0 токенов). При включении в художественных чатах добавляет нейтральный творческий контекст без нотаций и ложных отказов на смелые стили, дарк-фэнтези и аниме-эмоции, не навязывая конкретные инструменты." : "Off by default (0 tokens). On art prompts, adds a neutral creative framing without lecturing or false refusals on bold styles, dark fantasy, and expressive anime emotions, without forcing specific tools."}</span>
+          </div>
+          <button type="button" class="switch${opt.creativePaintMode === true ? " is-on" : ""}" role="switch" aria-checked="${opt.creativePaintMode === true ? "true" : "false"}" data-action="toggle-opt" data-key="creativePaintMode"><span class="switch-thumb"></span></button>
         </div>
       </div>
     </div>
@@ -1090,16 +1073,6 @@ function rv5RenderLimitsTabHtml(ctx) {
               </div>
               <button type="button" class="switch${lw.pinnedResizeEnabled !== false ? " is-on" : ""}" role="switch" aria-checked="${lw.pinnedResizeEnabled !== false ? "true" : "false"}" data-action="toggle-limits-bool" data-field="pinnedResizeEnabled"><span class="switch-thumb"></span></button>
             </div>
-            <div class="row-item opt-row-stack">
-              <div class="row-info">
-                <span class="row-title">${isRu ? "Кнопка настроек (⚙) на виджетах (TPS и Лимиты)" : "Settings button (⚙) on widgets (TPS & Limits)"}</span>
-                <span class="row-desc">${isRu ? "Общая настройка для виджетов: открывать настройки нажатого виджета или последний открытый раздел Rudex" : "Shared widget setting: open the clicked widget's settings or return to your last visited Rudex section"}</span>
-              </div>
-              <div class="subtab-bar is-segmented">
-                <button type="button" class="subtab-btn${!(studioUi && studioUi.widgetGearBehavior === "last-tab") ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="widget-settings">${isRu ? "Настройки виджета" : "Widget settings"}</button>
-                <button type="button" class="subtab-btn${(studioUi && studioUi.widgetGearBehavior === "last-tab") ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="last-tab">${isRu ? "Последний раздел" : "Last section"}</button>
-              </div>
-            </div>
           </div>
 
           <div class="section-group">
@@ -1119,9 +1092,9 @@ function rv5RenderLimitsTabHtml(ctx) {
               <div class="slider-head"><span>${isRu ? "Масштаб окна" : "Scale"}</span><b class="num" data-live-lim-val="scale">${lw.scale}%</b></div>
               <input type="range" class="range-input" min="70" max="160" step="5" data-limits-field="scale" value="${lw.scale}"/>
             </div>
-            <div class="slider-box" style="${lw.layout === "pill" || lw.layout === "inline-header" || lw.position === "inline-header" ? "opacity:0.48;pointer-events:none" : ""}">
+            <div class="slider-box" style="${lw.layout === "pill" || lw.layout === "inline-header" || lw.position === "inline-header" ? "opacity:0.48;pointer-events:none" : ""}"${lw.layout === "pill" || lw.layout === "inline-header" || lw.position === "inline-header" ? ' aria-disabled="true"' : ""}>
               <div class="slider-head"><span>${isRu ? "Ширина карточки" : "Card Width"}</span><b class="num" data-live-lim-val="width">${Number(lw.width) >= 180 ? `${lw.width}px` : (isRu ? "Авто" : "Auto")}</b></div>
-              <input type="range" class="range-input" min="175" max="420" step="5" data-limits-field="width" value="${Number(lw.width) >= 180 ? lw.width : 175}"/>
+              <input type="range" class="range-input" min="175" max="420" step="5" data-limits-field="width" value="${Number(lw.width) >= 180 ? lw.width : 175}"${lw.layout === "pill" || lw.layout === "inline-header" || lw.position === "inline-header" ? " disabled" : ""}/>
             </div>
             <div class="slider-box">
               <div class="slider-head"><span>${isRu ? "Скругление углов" : "Radius"}</span><b class="num" data-live-lim-val="borderRadius">${lw.borderRadius}px</b></div>
@@ -1516,7 +1489,7 @@ function rv5RenderWorkshopHtml(wsState, isRu, pinnedSkills, opts) {
  * - Queue capsule auto-hides delivered items after 4 seconds (plus manual ✕ dismiss)
  */
 function rv5BuildChatDockHtml(ctx) {
-  const { agentProfile, defaultProfile, personaEnabled, voiceInputMode, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted } = ctx;
+  const { agentProfile, defaultProfile, personaEnabled, canQuickEnablePersona, voiceInputMode, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted } = ctx;
   const hasPersona = Boolean(personaEnabled);
   const ap = rv5NormalizeAgentProfile(agentProfile);
   const le = Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS, liveEditInline || {});
@@ -1576,7 +1549,7 @@ function rv5BuildChatDockHtml(ctx) {
       ctxPopHtml = `
         <div class="rx-ctx-popover" data-role="contextWindowPopover">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-            <strong style="font-size:12px;color:var(--rx-fg-strong)">${isRu ? "Контекстное окно модели" : "Model Context Window"}</strong>
+            <strong style="font-size:12px;color:var(--rx-theme-fg-strong, var(--rx-fg-strong))">${isRu ? "Контекстное окно модели" : "Model Context Window"}</strong>
             <span class="rx-ctx-pct" style="font-size:12px${sevCls === " is-crit" ? ";color:var(--rx-danger,#ef4444)" : (sevCls === " is-warn" ? ";color:var(--rx-warning,#f59e0b)" : "")}">${rv5EscapeHtml(pctExact)}</span>
           </div>
           <div class="rx-ctx-pop-track"><div class="rx-ctx-pop-fill${sevCls}" style="width:${pctClamped.toFixed(1)}%"></div></div>
@@ -1630,22 +1603,31 @@ function rv5BuildChatDockHtml(ctx) {
             ? { text: isRu ? "Клип" : "Clip", cls: "is-on" }
             : { text: isRu ? "Текст (STT)" : "Text (STT)", cls: "is-on" }));
 
+  const hideDockRowForInlinePop = Boolean(popoverOpen && !showFloatingChip);
   return `
     ${popoverOpen ? `
-      <div class="rx-agent-popover" data-role="agentQuickPopover">
+      <div class="rx-agent-popover${showFloatingChip && dockPlacement === "above-right" ? " is-align-right" : ""}" data-role="agentQuickPopover">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <strong style="font-size:12px;color:var(--rx-fg-strong)">${isRu ? "Инструменты агента" : "Agent Tools"}</strong>
+          <strong style="font-size:12px;color:var(--rx-theme-fg-strong, var(--rx-fg-strong))">${isRu ? "Инструменты агента" : "Agent Tools"}</strong>
           <div style="display:flex;gap:4px">
             ${(ap.enabled && baseTags.length > 0) ? `<button type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px" data-action="reset-agent-auto">${isRu ? "Авто" : "Reset"}</button>` : ""}
             <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px" data-action="open-agent-full">${isRu ? "Все ↗" : "All ↗"}</button>
           </div>
         </div>
         ${hasPersona ? `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:7px;background:color-mix(in srgb, var(--rx-accent, #3b82f6) 13%, transparent);border:1px solid color-mix(in srgb, var(--rx-accent, #3b82f6) 32%, transparent)">
-            <span style="font-size:11.5px;font-weight:600;color:var(--rx-fg-strong)">${isRu ? "Персона активна в чате" : "Persona active in chat"}</span>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;border-radius:8px;background:color-mix(in srgb, var(--rx-accent, #3b82f6) 13%, transparent);border:1px solid color-mix(in srgb, var(--rx-accent, #3b82f6) 32%, transparent)">
+            <span style="font-size:11.5px;font-weight:600;color:var(--rx-theme-fg-strong, var(--rx-fg-strong))">${isRu ? "Персона активна в чате" : "Persona active in chat"}</span>
             <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 7px;font-size:11px" data-action="quick-disable-persona">${isRu ? "Выключить" : "Disable"}</button>
           </div>
-        ` : ""}
+        ` : `
+          <div class="rx-pop-row" style="padding:5px 9px;border-radius:8px;border:1px solid var(--rx-theme-border, var(--rx-border));background:var(--rx-theme-bg, var(--rx-surface))">
+            <span>${isRu ? "Характер чата" : "Chat Persona"}</span>
+            <div style="display:flex;align-items:center;gap:4px">
+              ${canQuickEnablePersona ? `<button type="button" class="rx-pop-pill" data-action="quick-enable-persona" title="${isRu ? "Включить сохранённый характер для этого чата" : "Enable saved persona for this chat"}">${isRu ? "Выкл" : "Off"}</button>` : `<span style="font-size:11px;color:var(--rx-theme-muted, var(--rx-muted))">${isRu ? "Выкл" : "Off"}</span>`}
+              <button type="button" class="btn btn-sm btn-ghost" style="padding:1px 5px;font-size:11px" data-action="open-persona-tab" title="${isRu ? "Открыть настройки характера" : "Open Persona settings"}">↗</button>
+            </div>
+          </div>
+        `}
         <div class="rx-pop-toggles">
           <div class="rx-pop-row"><span>${isRu ? "Субагенты" : "Subagents"}</span><button type="button" class="rx-pop-pill ${subSt.cls}" data-action="quick-toggle-agent" data-key="subagents">${subSt.text}</button></div>
           <div class="rx-pop-row"><span>${isRu ? "Веб-поиск" : "Web Search"}</span><button type="button" class="rx-pop-pill ${webSt.cls}" data-action="quick-toggle-agent" data-key="webSearch">${webSt.text}</button></div>
@@ -1657,10 +1639,10 @@ function rv5BuildChatDockHtml(ctx) {
           <div class="rx-pop-row"><span>${isRu ? "Микрофон" : "Microphone"}</span><button type="button" class="rx-pop-pill ${micSt.cls}" data-action="quick-cycle-voice-mode" title="${isRu ? "Переключить режим микрофона: Текст (STT) · Голосовая волна ▶ · Стандарт" : "Cycle mic mode: Text (STT) · Voice Memo Wave ▶ · Standard"}">${micSt.text}</button></div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px">
-          <span style="font-size:11.5px;color:var(--rx-muted)">${isRu ? "По умолчанию для новых чатов" : "Default for new chats"}</span>
+          <span style="font-size:11.5px;color:var(--rx-theme-muted, var(--rx-muted))">${isRu ? "По умолчанию для новых чатов" : "Default for new chats"}</span>
           <button type="button" class="switch${isDefaultNew ? " is-on" : ""}" role="switch" aria-checked="${isDefaultNew ? "true" : "false"}" data-action="toggle-agent-default-new"><span class="switch-thumb"></span></button>
         </div>
-        <div style="display:flex;align-items:center;justify-content:flex-end;padding-top:4px;border-top:1px solid var(--rx-border)">
+        <div style="display:flex;align-items:center;justify-content:flex-end;padding-top:4px;border-top:1px solid var(--rx-theme-border, var(--rx-border))">
           <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;padding:2px 7px" data-action="hide-tools-chip">${isRu ? "Скрыть кнопку «Инструменты»" : "Hide «Tools» button"}</button>
         </div>
       </div>
@@ -1668,7 +1650,7 @@ function rv5BuildChatDockHtml(ctx) {
 
     ${ctxPopHtml}
 
-    ${queueItems.length > 0 ? `
+    ${(!hideDockRowForInlinePop && queueItems.length > 0) ? `
       <div class="rx-live-queue-strip">
         ${queueItems.map((it) => `
           <div class="rx-lq-item">
@@ -1682,7 +1664,7 @@ function rv5BuildChatDockHtml(ctx) {
       </div>
     ` : ""}
 
-    ${(showFloatingChip || showCtx || hasWaiting) ? `
+    ${(!hideDockRowForInlinePop && (showFloatingChip || showCtx || hasWaiting)) ? `
       <div class="rx-chat-dock-row${dockPlacement === "above-right" && !showCtx && !hasWaiting ? " is-align-right" : ""}">
         ${showFloatingChip ? `
           <button type="button" class="rx-agent-chip${isCustomActive ? " is-active" : ""}${dockPlacement === "compact-icon" ? " is-compact-icon" : ""}" data-action="toggle-agent-popover" title="${rv5EscapeHtml(chipLabel)}">
@@ -1756,8 +1738,24 @@ function rv5InjectImageEditTriggers(doc, isRu, onEditImage) {
       btn.addEventListener("click", (ev) => {
         if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
         if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
-        const liveImg = (dlg.querySelector && dlg.querySelector("img")) || targetImg;
-        onEditImage({ imgEl: liveImg, fromLightbox: true, dialogEl: dlg });
+        let bestImg = targetImg;
+        let bestArea = 0;
+        const liveImgs = dlg.querySelectorAll ? dlg.querySelectorAll("img") : [];
+        for (let k = 0; liveImgs && k < liveImgs.length; k += 1) {
+          const cand = liveImgs[k];
+          if (!cand || (cand.closest && cand.closest("#rudex-studio-host"))) continue;
+          const cSrc = String(cand.getAttribute ? (cand.getAttribute("src") || "") : (cand.src || ""));
+          if (!cSrc) continue;
+          const nw = Number(cand.naturalWidth) || 0;
+          const nh = Number(cand.naturalHeight) || 0;
+          const cr = typeof cand.getBoundingClientRect === "function" ? cand.getBoundingClientRect() : null;
+          const area = (nw > 0 && nh > 0) ? (nw * nh) : ((cr ? Number(cr.width) || 0 : Number(cand.width) || 0) * (cr ? Number(cr.height) || 0 : Number(cand.height) || 0));
+          if (area >= bestArea) {
+            bestArea = area;
+            bestImg = cand;
+          }
+        }
+        onEditImage({ imgEl: bestImg || targetImg, fromLightbox: true, dialogEl: dlg });
       });
       dlg.appendChild(btn);
     }
@@ -1934,10 +1932,10 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
         if (!it || dismissed.has(it.id)) return false;
         if (it.status === "expired" || it.status === "cancelled" || it.superseded === true) return false;
         if (it.status === "pending") return true;
-        // Require at least one explicit turn anchor (text, stepIndex, or respIdx) so legacy unanchored edits never attach to random turns,
-        // while voice-memo / screenshot-only turns (where anchorUserText is empty) stay 100% visible after PreInvocation delivery!
+        // Require at least one explicit turn anchor so legacy unanchored edits never attach to random turns
         if (typeof it.anchorUserText === "string" && it.anchorUserText.trim().length > 0) return true;
         if (typeof it.anchorStepIndex === "number" && it.anchorStepIndex >= 0) return true;
+        if (typeof it.anchorUserCount === "number" && it.anchorUserCount > 0) return true;
         if (typeof it.anchorRespIdx === "number" && it.anchorRespIdx >= 0) return true;
         return false;
       }).slice(-10)
@@ -2156,7 +2154,8 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
 
   const win = doc.defaultView || (typeof window !== "undefined" ? window : null);
 
-  // Climb from a user-message bubble out of any horizontal flex-row, grid, or positioned wrapper so the supplement stacks cleanly in vertical block flow
+  // Climb from a user-message bubble out of any horizontal flex-row, grid, or sticky header wrapper around ONLY the user message.
+  // NEVER climb out of a virtualized row (position:absolute / data-index) or a turn container holding agent steps/responses!
   const resolveBlockAnchor = (el) => {
     if (!el) return null;
     let cur = el;
@@ -2164,12 +2163,41 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
     while (cur && cur.parentElement && depth < 6) {
       const parent = cur.parentElement;
       if (parent === doc.body || parent === doc.documentElement || parent.tagName === "MAIN") break;
-      // Stop before climbing into a container that already holds an agent-response or multiple user messages
+      if (typeof parent.hasAttribute === "function") {
+        if (
+          parent.hasAttribute("data-index") ||
+          parent.hasAttribute("data-item-index") ||
+          parent.hasAttribute("data-virtual-index") ||
+          parent.getAttribute("data-testid") === "conversation-turn" ||
+          parent.getAttribute("data-testid") === "turn"
+        ) {
+          break;
+        }
+      }
+      // Stop before climbing into a container that holds an agent-response, agent steps/thinking/tools, or multiple user messages
       if (typeof parent.querySelectorAll === "function") {
         const hasResp = Boolean(parent.querySelector && parent.querySelector('[data-testid="agent-response"]'));
         if (hasResp) break;
-        const multiUsers = parent.querySelectorAll('[data-testid="user-message-content"]');
-        if (multiUsers && multiUsers.length > 1) break;
+        const multiUsers = parent.querySelectorAll('[data-testid="user-message"], [data-testid="user-message-content"]');
+        let distinctOtherUser = false;
+        for (let mi = 0; multiUsers && mi < multiUsers.length; mi += 1) {
+          const mu = multiUsers[mi];
+          if (mu && mu !== cur && !(typeof cur.contains === "function" && cur.contains(mu)) && !(typeof mu.contains === "function" && mu.contains(cur))) {
+            distinctOtherUser = true;
+            break;
+          }
+        }
+        if (distinctOtherUser) break;
+        const agentArtifacts = parent.querySelectorAll('[data-markdown-root], .markdown-body, .prose, [data-testid*="thought"], [data-testid*="tool"], [data-testid*="step"]');
+        let hasExternalAgentNode = false;
+        for (let ai = 0; agentArtifacts && ai < agentArtifacts.length; ai += 1) {
+          const an = agentArtifacts[ai];
+          if (an && an !== cur && !(typeof cur.contains === "function" && cur.contains(an))) {
+            hasExternalAgentNode = true;
+            break;
+          }
+        }
+        if (hasExternalAgentNode) break;
       }
       let mustClimb = false;
       try {
@@ -2178,9 +2206,11 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
           const disp = String(pcs.display || "").toLowerCase();
           const fdir = String(pcs.flexDirection || "").toLowerCase();
           const pos = String(pcs.position || "").toLowerCase();
+          // Never climb out of a position:absolute virtualizer row into the scroll track
+          if (pos === "absolute") break;
           if ((disp.includes("flex") && fdir !== "column" && fdir !== "column-reverse") || disp.includes("grid") || disp.startsWith("inline")) {
             mustClimb = true;
-          } else if (pos === "absolute" || pos === "sticky") {
+          } else if (pos === "sticky") {
             mustClimb = true;
           }
         }
@@ -2252,17 +2282,6 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
     }
     return resps[fallbackIdx] || null;
   };
-  const isUserScrolledOffTopWhileRespVisible = (uNode, rNode) => {
-    if (!uNode || !rNode || typeof uNode.getBoundingClientRect !== "function" || typeof rNode.getBoundingClientRect !== "function") return false;
-    try {
-      const ur = uNode.getBoundingClientRect();
-      const rr = rNode.getBoundingClientRect();
-      if (!ur || !rr || (ur.width === 0 && ur.height === 0) || (rr.width === 0 && rr.height === 0)) return false;
-      return ur.bottom < 36 && rr.bottom > 80;
-    } catch (_e) {
-      return false;
-    }
-  };
   const preferAgent = le.chatBubblePos === "after-agent";
   const groups = new Map(); // key -> { anchorEl, refBubbleEl, items: [] }
   for (let i = 0; i < visibleItems.length; i += 1) {
@@ -2274,12 +2293,13 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
     const matchedUserIdx = findMatchedUserIdx(it.anchorUserText, stepIdx);
     const hasTextAnchor = typeof it.anchorUserText === "string" && it.anchorUserText.trim().length > 0;
     const rIdx = typeof it.anchorRespIdx === "number" && it.anchorRespIdx >= 0 ? it.anchorRespIdx : -1;
+    const uCount = typeof it.anchorUserCount === "number" && it.anchorUserCount > 0 ? it.anchorUserCount : -1;
 
     if (matchedUserIdx >= 0 && users[matchedUserIdx]) {
       const uNode = users[matchedUserIdx];
       refBubbleEl = (typeof uNode.querySelector === "function" && uNode.querySelector('[data-testid="user-message-bubble"]')) || uNode;
       const nextResp = findFollowingResp(uNode, rIdx >= 0 ? rIdx : matchedUserIdx);
-      if ((preferAgent && nextResp) || (nextResp && isUserScrolledOffTopWhileRespVisible(uNode, nextResp))) {
+      if (preferAgent && nextResp) {
         anchorEl = nextResp;
         slotKey = `resp-${matchedUserIdx}`;
       } else {
@@ -2287,36 +2307,42 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
         slotKey = `user-${matchedUserIdx}`;
       }
     } else if (hasTextAnchor) {
-      // If virtual scroll unmounted an older top user-message while its anchored agent-response is still in DOM, keep delivered bubble visible on that turn!
-      if (it.status !== "pending" && rIdx >= 0 && resps[rIdx]) {
-        anchorEl = resps[rIdx];
-        slotKey = `resp-${rIdx}`;
+      // Anchored user message is currently unmounted (virtualized off-screen, edited, or cancelled).
+      // NEVER teleport an "after-user" bubble onto resps[rIdx] (which in virtual scroll often belongs to a later bottom turn!).
+      // In "after-agent" mode, only keep visible on a single-turn view with zero later user messages mounted.
+      if (preferAgent && it.status !== "pending" && users.length === 0 && rIdx === 0 && resps.length === 1 && resps[0]) {
+        anchorEl = resps[0];
+        slotKey = "resp-0";
       } else {
-        // Anchored user message was cancelled, edited, or scrolled out of DOM: NEVER hijack a newer unrelated user message!
         continue;
       }
-    } else if (rIdx >= 0 && resps[rIdx]) {
-      // Voice-memo or screenshot-only user turn (where anchorUserText is empty): stay anchored to its exact turn!
-      const candidateUser = rIdx < users.length ? users[rIdx] : (users.length > 0 ? users[users.length - 1] : null);
-      if (candidateUser) {
-        refBubbleEl = (typeof candidateUser.querySelector === "function" && candidateUser.querySelector('[data-testid="user-message-bubble"]')) || candidateUser;
-      }
-      if (!preferAgent && candidateUser && !isUserScrolledOffTopWhileRespVisible(candidateUser, resps[rIdx])) {
-        anchorEl = resolveBlockAnchor(candidateUser);
-        slotKey = `user-${rIdx}`;
+    } else if (uCount > 0 && uCount - 1 < users.length && users[uCount - 1] && !userTexts[uCount - 1]) {
+      // Genuine voice-memo or image-only user turn (empty text on both anchor and matched DOM user message): pin strictly by user-turn index!
+      const uIdx = uCount - 1;
+      const candidateUser = users[uIdx];
+      refBubbleEl = (typeof candidateUser.querySelector === "function" && candidateUser.querySelector('[data-testid="user-message-bubble"]')) || candidateUser;
+      const nextResp = findFollowingResp(candidateUser, rIdx >= 0 ? rIdx : uIdx);
+      if (preferAgent && nextResp) {
+        anchorEl = nextResp;
+        slotKey = `resp-${uIdx}`;
       } else {
-        anchorEl = resps[rIdx];
-        slotKey = `resp-${rIdx}`;
+        anchorEl = resolveBlockAnchor(candidateUser);
+        slotKey = `user-${uIdx}`;
       }
-    } else if (it.status === "pending" && Date.now() - (Number(it.createdAt) || 0) < 15000) {
-      if (users.length > 0) refBubbleEl = users[users.length - 1];
-      if (preferAgent && resps.length > 0) {
+    } else if (it.status === "pending" && Date.now() - (Number(it.createdAt) || 0) < 600000) {
+      // Active pending supplement on a voice/image-only turn (or when scrolled past own message with zero user nodes mounted)
+      const canUseLastUser = users.length > 0 && (uCount <= 0 || users.length === uCount);
+      if (canUseLastUser) refBubbleEl = users[users.length - 1];
+      if ((preferAgent || !canUseLastUser) && resps.length > 0 && (preferAgent || users.length === 0)) {
         anchorEl = resps[resps.length - 1];
         slotKey = `resp-${resps.length - 1}`;
-      } else if (users.length > 0) {
+      } else if (canUseLastUser) {
         anchorEl = resolveBlockAnchor(users[users.length - 1]);
         slotKey = `user-${users.length - 1}`;
       }
+    } else if (preferAgent && rIdx >= 0 && users.length === 0 && resps.length === 1 && rIdx === 0 && resps[0]) {
+      anchorEl = resps[0];
+      slotKey = "resp-0";
     }
     if (!anchorEl) continue;
     if (!groups.has(slotKey)) groups.set(slotKey, { anchorEl, refBubbleEl, items: [] });
@@ -2665,38 +2691,38 @@ function rv5RenderPcControlTabHtml(ctx) {
   const caps = isRu
     ? [
         {
-          title: "Запуск программ, игр и лаунчеров",
-          desc: "Находит и открывает установленные приложения (Steam, Minecraft / Prism Launcher, Telegram, Discord и др.) на Windows, macOS и Linux.",
+          title: "Фоновое управление приложениями и окнами",
+          desc: "Запускает установленные программы и игры (Steam, Telegram, Discord, Minecraft и др.) и управляет окнами позади вашего активного окна на Windows, macOS и Linux — без перехвата мыши и фокуса.",
         },
         {
-          title: "Работа в фоне без перехвата мыши",
-          desc: "Новые окна и действия выполняются в фоне позади активной программы — вы можете спокойно продолжать пользоваться компьютером.",
+          title: "Живое тестирование настольных GUI",
+          desc: "Снимает точные скриншоты нужного окна, читает UIA-элементы и текст (OCR) и проверяет настольные интерфейсы в фоне, не отвлекая вас от работы.",
         },
         {
-          title: "Ваш браузер и YouTube в фоне",
-          desc: "Открывает нужные видео, рекомендации и вкладки прямо в вашем Chrome, не уводя фокус с других приложений.",
+          title: "MS Paint и настольные редакторы",
+          desc: "Рисует на холсте MS Paint и взаимодействует с графическими редакторами без лишних всплывающих окон — работает строго как дополнение и никогда не подменяет терминал, браузер или генерацию изображений.",
         },
         {
-          title: "Окна, процессы и графика",
-          desc: "Умеет просматривать и управлять окнами и процессами, снимать скриншоты нужного окна и рисовать в Paint / на холсте без лишних всплывающих окон.",
+          title: "Опциональный мост CapCut, After Effects и аудиобитов",
+          desc: "По вашему запросу извлекает биты аудиодорожки и собирает редактируемые проекты CapCut и After Effects (.jsx), оставаясь полностью бесшумным в обычных задачах.",
         },
       ]
     : [
         {
-          title: "Launch Apps, Games & Launchers",
-          desc: "Finds and opens installed apps (Steam, Minecraft / Prism Launcher, Telegram, Discord, etc.) across Windows, macOS, and Linux.",
+          title: "Zero-Hijack Background Apps & Windows",
+          desc: "Launches installed apps & games (Steam, Telegram, Discord, Minecraft, etc.) and manages windows behind your active app across Windows, macOS, and Linux without stealing your mouse or focus.",
         },
         {
-          title: "Background Mode Without Stealing Your Mouse",
-          desc: "New windows and actions run quietly behind your active app — keep working uninterrupted while the agent acts.",
+          title: "Live Desktop GUI Testing",
+          desc: "Captures clean target-window screenshots, inspects UIA trees & OCR text, and drives native desktop controls quietly in the background.",
         },
         {
-          title: "Your Real Browser & YouTube in Background",
-          desc: "Opens videos, personal recommendations, and tabs directly in your Chrome without stealing focus.",
+          title: "MS Paint & Desktop Editors",
+          desc: "Draws on MS Paint canvases and assists desktop editors cleanly — strictly supplement-only, never overriding native terminal, browser, or image-generation tools.",
         },
         {
-          title: "Windows, Processes & Drawing",
-          desc: "Inspects and manages windows & processes, captures window screenshots, and renders artwork in Paint / canvas cleanly with zero screen clutter.",
+          title: "Optional CapCut, After Effects & Beat Bridge",
+          desc: "When explicitly asked, extracts audio beat timelines and generates editable CapCut drafts or After Effects (.jsx) projects with zero interference in regular chats.",
         },
       ];
 
@@ -2710,8 +2736,8 @@ function rv5RenderPcControlTabHtml(ctx) {
               ${statusBadge}
             </div>
             <span class="row-desc">${isRu
-              ? "Включено по умолчанию. Все действия автоматически работают в фоновом режиме без перехвата мыши и не тратят токены в обычных чатах."
-              : "Enabled by default. Runs in background mode automatically without hijacking your mouse and adds zero token overhead to normal chats."}</span>
+              ? "Включено по умолчанию. Дополняет встроенные инструменты агента (никогда не заменяет терминал, браузер или генерацию картинок), работает в фоновом режиме без перехвата мыши и не тратит токены в обычных чатах."
+              : "Enabled by default. Strictly supplements native agent tools (never overrides terminal, browser, or image generation), runs quietly in background mode without hijacking your mouse, and adds zero token overhead to normal chats."}</span>
           </div>
           <button type="button" class="switch${pc.enabled ? " is-on" : ""}" role="switch" aria-checked="${pc.enabled ? "true" : "false"}" data-action="pc-toggle-field" data-field="enabled"><span class="switch-thumb"></span></button>
         </div>

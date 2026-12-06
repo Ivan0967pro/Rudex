@@ -472,11 +472,410 @@ function encodeRgbaToPng(width, height, rgba) {
   ]);
 }
 
-function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg) {
-  const width = Math.max(16, Math.min(2560, Math.round(Number(widthRaw) || 800)));
-  const height = Math.max(16, Math.min(2560, Math.round(Number(heightRaw) || 600)));
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function decodePngToRgba(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 24) throw new Error("Invalid PNG buffer");
+  if (buf[0] !== 137 || buf[1] !== 80 || buf[2] !== 78 || buf[3] !== 71) throw new Error("Not a PNG file");
+  let off = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 8;
+  let colorType = 6;
+  const idatParts = [];
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString("ascii", off + 4, off + 8);
+    const dataStart = off + 8;
+    const dataEnd = dataStart + len;
+    if (dataEnd > buf.length) break;
+    if (type === "IHDR" && len >= 13) {
+      width = buf.readUInt32BE(dataStart);
+      height = buf.readUInt32BE(dataStart + 4);
+      bitDepth = buf[dataStart + 8];
+      colorType = buf[dataStart + 9];
+    } else if (type === "IDAT") {
+      idatParts.push(buf.subarray(dataStart, dataEnd));
+    } else if (type === "IEND") {
+      break;
+    }
+    off = dataEnd + 4;
+  }
+  if (!width || !height || bitDepth !== 8) throw new Error(`Unsupported PNG format (${width}x${height}, depth=${bitDepth}, type=${colorType})`);
+  const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : (colorType === 4 ? 2 : (colorType === 0 ? 1 : 0)));
+  if (!bpp) throw new Error(`Unsupported PNG colorType=${colorType}`);
+  const inflated = zlib.inflateSync(Buffer.concat(idatParts));
+  const stride = width * bpp;
+  const recon = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    const rowIn = y * (stride + 1);
+    const filter = inflated[rowIn];
+    const rowOut = y * stride;
+    for (let x = 0; x < stride; x += 1) {
+      const rawByte = inflated[rowIn + 1 + x];
+      const a = x >= bpp ? recon[rowOut + x - bpp] : 0;
+      const b = y > 0 ? recon[rowOut - stride + x] : 0;
+      const c = (x >= bpp && y > 0) ? recon[rowOut - stride + x - bpp] : 0;
+      let val = rawByte;
+      if (filter === 1) val = (rawByte + a) & 0xff;
+      else if (filter === 2) val = (rawByte + b) & 0xff;
+      else if (filter === 3) val = (rawByte + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) val = (rawByte + paethPredictor(a, b, c)) & 0xff;
+      recon[rowOut + x] = val;
+    }
+  }
   const rgba = Buffer.alloc(width * height * 4);
-  const bg = normalizeColor(defaultBg || "#ffffff", [255, 255, 255, 255]);
+  for (let i = 0; i < width * height; i += 1) {
+    const di = i * 4;
+    if (colorType === 6) {
+      rgba[di] = recon[di];
+      rgba[di + 1] = recon[di + 1];
+      rgba[di + 2] = recon[di + 2];
+      rgba[di + 3] = recon[di + 3];
+    } else if (colorType === 2) {
+      const si = i * 3;
+      rgba[di] = recon[si];
+      rgba[di + 1] = recon[si + 1];
+      rgba[di + 2] = recon[si + 2];
+      rgba[di + 3] = 255;
+    } else if (colorType === 4) {
+      const si = i * 2;
+      rgba[di] = recon[si];
+      rgba[di + 1] = recon[si];
+      rgba[di + 2] = recon[si];
+      rgba[di + 3] = recon[si + 1];
+    } else {
+      const v = recon[i];
+      rgba[di] = v;
+      rgba[di + 1] = v;
+      rgba[di + 2] = v;
+      rgba[di + 3] = 255;
+    }
+  }
+  return { width, height, rgba };
+}
+
+function smoothStep01Js(t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return t * t * (3 - 2 * t);
+}
+
+function compositeRgbaLayerJs(baseRgba, bw, bh, overRgba, ow, oh, cfg) {
+  const o = cfg && typeof cfg === "object" ? cfg : {};
+  const blend = String(o.blend_mode || o.blend || "normal").trim().toLowerCase();
+  const opacity = Math.max(0, Math.min(100, o.opacity !== undefined ? Number(o.opacity) : 100)) / 100;
+  if (opacity <= 0.0001) return;
+
+  const dstX = Math.round(Number(o.x) || 0);
+  const dstY = Math.round(Number(o.y) || 0);
+  const dstW = Math.max(1, Math.round(Number(o.width) || bw));
+  const dstH = Math.max(1, Math.round(Number(o.height) || bh));
+
+  let hasRegion = false;
+  let rx = 0;
+  let ry = 0;
+  let rw = bw;
+  let rh = bh;
+  if (Array.isArray(o.region) && o.region.length >= 4) {
+    const v0 = Number(o.region[0]);
+    const v1 = Number(o.region[1]);
+    const v2 = Number(o.region[2]);
+    const v3 = Number(o.region[3]);
+    if (Number.isFinite(v0) && Number.isFinite(v1) && Number.isFinite(v2) && Number.isFinite(v3) && v2 > 0 && v3 > 0) {
+      const norm = v0 >= 0 && v1 >= 0 && v0 <= 1.05 && v1 <= 1.05 && v2 <= 1.05 && v3 <= 1.05;
+      rx = norm ? v0 * bw : v0;
+      ry = norm ? v1 * bh : v1;
+      rw = norm ? v2 * bw : v2;
+      rh = norm ? v3 * bh : v3;
+      if (rw > 1 && rh > 1) hasRegion = true;
+    }
+  }
+
+  const feather = Math.max(0, o.feather !== undefined ? Number(o.feather) : (hasRegion ? 18 : 0));
+  const maskShape = String(o.mask_shape || "rounded").trim().toLowerCase();
+  const rcx = rx + rw * 0.5;
+  const rcy = ry + rh * 0.5;
+  const halfW = Math.max(1, rw * 0.5);
+  const halfH = Math.max(1, rh * 0.5);
+  const cornerR = Math.min(Math.min(halfW, halfH) * 0.38, Math.max(10, feather * 1.4));
+
+  const yMin = hasRegion ? Math.max(0, Math.floor(ry - feather - 2)) : Math.max(0, dstY);
+  const yMax = hasRegion ? Math.min(bh - 1, Math.ceil(ry + rh + feather + 2)) : Math.min(bh - 1, dstY + dstH - 1);
+  const xMin = hasRegion ? Math.max(0, Math.floor(rx - feather - 2)) : Math.max(0, dstX);
+  const xMax = hasRegion ? Math.min(bw - 1, Math.ceil(rx + rw + feather + 2)) : Math.min(bw - 1, dstX + dstW - 1);
+
+  for (let y = yMin; y <= yMax; y += 1) {
+    const ly = y - dstY;
+    if (ly < 0 || ly >= dstH) continue;
+    const syF = ((ly + 0.5) * oh) / dstH - 0.5;
+    const sy0 = Math.max(0, Math.min(oh - 1, Math.floor(syF)));
+    const sy1 = Math.max(0, Math.min(oh - 1, sy0 + 1));
+    const fy = Math.max(0, Math.min(1, syF - sy0));
+
+    for (let x = xMin; x <= xMax; x += 1) {
+      const lx = x - dstX;
+      if (lx < 0 || lx >= dstW) continue;
+      let mask = 1;
+      if (hasRegion) {
+        if (maskShape === "ellipse" || maskShape === "oval" || maskShape === "circle") {
+          const dx = (x + 0.5 - rcx) / halfW;
+          const dy = (y + 0.5 - rcy) / halfH;
+          const dist = Math.hypot(dx, dy);
+          const normF = feather > 0 ? (feather / Math.max(1, Math.min(halfW, halfH))) : 0;
+          mask = normF <= 0.0001 ? (dist <= 1 ? 1 : 0) : smoothStep01Js((1 - dist) / normF);
+        } else if (maskShape === "rect" || maskShape === "box") {
+          const dIn = Math.min(Math.min(x - rx, (rx + rw) - x), Math.min(y - ry, (ry + rh) - y));
+          mask = feather <= 0.0001 ? (dIn >= 0 ? 1 : 0) : smoothStep01Js(dIn / feather);
+        } else {
+          const qx = Math.abs(x + 0.5 - rcx) - (halfW - cornerR);
+          const qy = Math.abs(y + 0.5 - rcy) - (halfH - cornerR);
+          const outD = Math.hypot(Math.max(qx, 0), Math.max(qy, 0));
+          const inD = Math.min(Math.max(qx, qy), 0);
+          const sdf = outD + inD - cornerR;
+          mask = feather <= 0.0001 ? (sdf <= 0 ? 1 : 0) : smoothStep01Js((-sdf) / feather);
+        }
+        if (mask <= 0.0001) continue;
+      }
+
+      const sxF = ((lx + 0.5) * ow) / dstW - 0.5;
+      const sx0 = Math.max(0, Math.min(ow - 1, Math.floor(sxF)));
+      const sx1 = Math.max(0, Math.min(ow - 1, sx0 + 1));
+      const fx = Math.max(0, Math.min(1, sxF - sx0));
+
+      const i00 = (sy0 * ow + sx0) * 4;
+      const i10 = (sy0 * ow + sx1) * 4;
+      const i01 = (sy1 * ow + sx0) * 4;
+      const i11 = (sy1 * ow + sx1) * 4;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+
+      const orr = overRgba[i00] * w00 + overRgba[i10] * w10 + overRgba[i01] * w01 + overRgba[i11] * w11;
+      const og = overRgba[i00 + 1] * w00 + overRgba[i10 + 1] * w10 + overRgba[i01 + 1] * w01 + overRgba[i11 + 1] * w11;
+      const ob = overRgba[i00 + 2] * w00 + overRgba[i10 + 2] * w10 + overRgba[i01 + 2] * w01 + overRgba[i11 + 2] * w11;
+      const oaRaw = overRgba[i00 + 3] * w00 + overRgba[i10 + 3] * w10 + overRgba[i01 + 3] * w01 + overRgba[i11 + 3] * w11;
+      const oa = (oaRaw / 255) * opacity * mask;
+      if (oa <= 0.0001) continue;
+
+      const bo = (y * bw + x) * 4;
+      const br = baseRgba[bo];
+      const bg = baseRgba[bo + 1];
+      const bb = baseRgba[bo + 2];
+
+      let rr = orr;
+      let rg = og;
+      let rb = ob;
+      if (blend === "multiply" || blend === "mul") {
+        rr = (br * orr) / 255;
+        rg = (bg * og) / 255;
+        rb = (bb * ob) / 255;
+      } else if (blend === "darken" || blend === "min") {
+        rr = Math.min(br, orr);
+        rg = Math.min(bg, og);
+        rb = Math.min(bb, ob);
+      } else if (blend === "screen" || blend === "lighten") {
+        rr = 255 - ((255 - br) * (255 - orr)) / 255;
+        rg = 255 - ((255 - bg) * (255 - og)) / 255;
+        rb = 255 - ((255 - bb) * (255 - ob)) / 255;
+      }
+
+      const inv = 1 - oa;
+      baseRgba[bo] = Math.max(0, Math.min(255, Math.round(br * inv + rr * oa)));
+      baseRgba[bo + 1] = Math.max(0, Math.min(255, Math.round(bg * inv + rg * oa)));
+      baseRgba[bo + 2] = Math.max(0, Math.min(255, Math.round(bb * inv + rb * oa)));
+      baseRgba[bo + 3] = 255;
+    }
+  }
+}
+
+function subdivideCatmullRomJs(rawPts, closed, tension) {
+  const clean = [];
+  for (let i = 0; i < (rawPts || []).length; i += 1) {
+    const p = Array.isArray(rawPts[i]) ? [Number(rawPts[i][0]) || 0, Number(rawPts[i][1]) || 0] : [Number(rawPts[i] && rawPts[i].x) || 0, Number(rawPts[i] && rawPts[i].y) || 0];
+    if (clean.length === 0 || Math.hypot(p[0] - clean[clean.length - 1][0], p[1] - clean[clean.length - 1][1]) >= 0.25) {
+      clean.push(p);
+    }
+  }
+  if (clean.length <= 2) return clean;
+  const out = [];
+  const n = clean.length;
+  const segCount = closed ? n : n - 1;
+  const tau = Math.max(0.1, Math.min(1, Number(tension) || 0.48));
+  for (let i = 0; i < segCount; i += 1) {
+    const p0 = closed ? clean[(i - 1 + n) % n] : clean[Math.max(0, i - 1)];
+    const p1 = clean[i];
+    const p2 = clean[(i + 1) % n];
+    const p3 = closed ? clean[(i + 2) % n] : clean[Math.min(n - 1, i + 2)];
+    const segLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const steps = Math.max(4, Math.min(32, Math.ceil(segLen / 3)));
+    const sMax = i === segCount - 1 && !closed ? steps : steps - 1;
+    for (let s = 0; s <= sMax; s += 1) {
+      const t = s / steps;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const m1x = tau * (p2[0] - p0[0]);
+      const m1y = tau * (p2[1] - p0[1]);
+      const m2x = tau * (p3[0] - p1[0]);
+      const m2y = tau * (p3[1] - p1[1]);
+      out.push([
+        (2 * t3 - 3 * t2 + 1) * p1[0] + (t3 - 2 * t2 + t) * m1x + (-2 * t3 + 3 * t2) * p2[0] + (t3 - t2) * m2x,
+        (2 * t3 - 3 * t2 + 1) * p1[1] + (t3 - 2 * t2 + t) * m1y + (-2 * t3 + 3 * t2) * p2[1] + (t3 - t2) * m2y,
+      ]);
+    }
+  }
+  return out;
+}
+
+function parseSvgPathSubpathsJs(dStr) {
+  const subpaths = [];
+  if (typeof dStr !== "string" || !dStr.trim()) return subpaths;
+  const tokens = dStr.match(/[a-zA-Z]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g);
+  if (!tokens || tokens.length === 0) return subpaths;
+  let idx = 0;
+  let cmd = "M";
+  let cx = 0;
+  let cy = 0;
+  let sx = 0;
+  let sy = 0;
+  let lcx = 0;
+  let lcy = 0;
+  let prevCmd = "";
+  let cur = null;
+  const ensureSub = () => {
+    if (!cur) {
+      cur = { points: [[cx, cy]], closed: false };
+      subpaths.push(cur);
+    }
+  };
+  const sampleCubic = (x0, y0, x1, y1, x2, y2, x3, y3) => {
+    const steps = Math.max(6, Math.min(28, Math.ceil((Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2)) / 4)));
+    for (let s = 1; s <= steps; s += 1) {
+      const t = s / steps;
+      const mt = 1 - t;
+      cur.points.push([
+        mt * mt * mt * x0 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3,
+        mt * mt * mt * y0 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3,
+      ]);
+    }
+  };
+  while (idx < tokens.length) {
+    if (/^[a-zA-Z]$/.test(tokens[idx])) cmd = tokens[idx++];
+    if (cmd === "Z" || cmd === "z") {
+      if (cur) cur.closed = true;
+      cx = sx;
+      cy = sy;
+      cur = null;
+      prevCmd = cmd;
+      continue;
+    }
+    const rel = cmd >= "a" && cmd <= "z";
+    const up = cmd.toUpperCase();
+    if (up === "M") {
+      if (idx + 1 >= tokens.length) break;
+      cx = Number(tokens[idx++]) + (rel ? cx : 0);
+      cy = Number(tokens[idx++]) + (rel ? cy : 0);
+      sx = cx;
+      sy = cy;
+      cur = { points: [[cx, cy]], closed: false };
+      subpaths.push(cur);
+      prevCmd = cmd;
+      cmd = rel ? "l" : "L";
+    } else if (up === "L") {
+      if (idx + 1 >= tokens.length) break;
+      cx = Number(tokens[idx++]) + (rel ? cx : 0);
+      cy = Number(tokens[idx++]) + (rel ? cy : 0);
+      ensureSub();
+      cur.points.push([cx, cy]);
+      prevCmd = cmd;
+    } else if (up === "H") {
+      if (idx >= tokens.length) break;
+      cx = Number(tokens[idx++]) + (rel ? cx : 0);
+      ensureSub();
+      cur.points.push([cx, cy]);
+      prevCmd = cmd;
+    } else if (up === "V") {
+      if (idx >= tokens.length) break;
+      cy = Number(tokens[idx++]) + (rel ? cy : 0);
+      ensureSub();
+      cur.points.push([cx, cy]);
+      prevCmd = cmd;
+    } else if (up === "C") {
+      if (idx + 5 >= tokens.length) break;
+      const x1 = Number(tokens[idx++]) + (rel ? cx : 0);
+      const y1 = Number(tokens[idx++]) + (rel ? cy : 0);
+      const x2 = Number(tokens[idx++]) + (rel ? cx : 0);
+      const y2 = Number(tokens[idx++]) + (rel ? cy : 0);
+      const x = Number(tokens[idx++]) + (rel ? cx : 0);
+      const y = Number(tokens[idx++]) + (rel ? cy : 0);
+      ensureSub();
+      sampleCubic(cx, cy, x1, y1, x2, y2, x, y);
+      lcx = x2;
+      lcy = y2;
+      cx = x;
+      cy = y;
+      prevCmd = cmd;
+    } else if (up === "S") {
+      if (idx + 3 >= tokens.length) break;
+      const pu = prevCmd.toUpperCase();
+      const x1 = pu === "C" || pu === "S" ? 2 * cx - lcx : cx;
+      const y1 = pu === "C" || pu === "S" ? 2 * cy - lcy : cy;
+      const x2 = Number(tokens[idx++]) + (rel ? cx : 0);
+      const y2 = Number(tokens[idx++]) + (rel ? cy : 0);
+      const x = Number(tokens[idx++]) + (rel ? cx : 0);
+      const y = Number(tokens[idx++]) + (rel ? cy : 0);
+      ensureSub();
+      sampleCubic(cx, cy, x1, y1, x2, y2, x, y);
+      lcx = x2;
+      lcy = y2;
+      cx = x;
+      cy = y;
+      prevCmd = cmd;
+    } else if (up === "Q" || up === "T") {
+      let qx = cx;
+      let qy = cy;
+      if (up === "Q") {
+        if (idx + 3 >= tokens.length) break;
+        qx = Number(tokens[idx++]) + (rel ? cx : 0);
+        qy = Number(tokens[idx++]) + (rel ? cy : 0);
+      } else {
+        if (idx + 1 >= tokens.length) break;
+        const pu = prevCmd.toUpperCase();
+        qx = pu === "Q" || pu === "T" ? 2 * cx - lcx : cx;
+        qy = pu === "Q" || pu === "T" ? 2 * cy - lcy : cy;
+      }
+      const x = Number(tokens[idx++]) + (rel ? cx : 0);
+      const y = Number(tokens[idx++]) + (rel ? cy : 0);
+      ensureSub();
+      sampleCubic(cx, cy, cx + (2 / 3) * (qx - cx), cy + (2 / 3) * (qy - cy), x + (2 / 3) * (qx - x), y + (2 / 3) * (qy - y), x, y);
+      lcx = qx;
+      lcy = qy;
+      cx = x;
+      cy = y;
+      prevCmd = cmd;
+    } else {
+      idx += 1;
+    }
+  }
+  return subpaths;
+}
+
+function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode, baseImage) {
+  const hasBase = Boolean(baseImage && baseImage.rgba && baseImage.width > 0 && baseImage.height > 0);
+  const width = hasBase ? baseImage.width : Math.max(16, Math.min(2560, Math.round(Number(widthRaw) || 800)));
+  const height = hasBase ? baseImage.height : Math.max(16, Math.min(2560, Math.round(Number(heightRaw) || 600)));
+  const rgba = hasBase ? Buffer.from(baseImage.rgba) : Buffer.alloc(width * height * 4);
+  const isHandDrawn = /^(?:hand_drawn|sketchbook|warm|organic)$/i.test(String(finishMode || ""));
+  const bg = normalizeColor(defaultBg || (isHandDrawn ? "#faf6ef" : "#ffffff"), [255, 255, 255, 255]);
 
   const fillBg = (col) => {
     for (let i = 0; i < rgba.length; i += 4) {
@@ -486,7 +885,21 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg) {
       rgba[i + 3] = col[3];
     }
   };
-  fillBg(bg);
+  if (!hasBase) {
+    fillBg(bg);
+    if (isHandDrawn) {
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          const hv = ((y * 374761393 + x * 668265263) ^ ((y * 374761393) >>> 13)) | 0;
+          const delta = (((hv >>> 24) & 7) - 3);
+          const idx = (y * width + x) * 4;
+          rgba[idx] = Math.max(0, Math.min(255, rgba[idx] + delta));
+          rgba[idx + 1] = Math.max(0, Math.min(255, rgba[idx + 1] + delta));
+          rgba[idx + 2] = Math.max(0, Math.min(255, rgba[idx + 2] + delta - 1));
+        }
+      }
+    }
+  }
 
   const blendPixel = (x, y, col, alphaScale) => {
     const ix = Math.round(x);
@@ -653,10 +1066,196 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg) {
     }
     const sw = Number(cmd.width || cmd.thickness || cmd.size) || 3;
 
+    const drawTaperedPoly = (pts, strokeCol, maxW, tStart, tEnd) => {
+      if (!pts || pts.length === 0) return;
+      if (pts.length === 1) {
+        drawDisk(pts[0][0], pts[0][1], Math.max(0.5, maxW / 2), strokeCol);
+        return;
+      }
+      const dists = [0];
+      for (let k = 1; k < pts.length; k += 1) {
+        dists.push(dists[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+      }
+      const tot = dists[dists.length - 1] || 1;
+      for (let k = 0; k + 1 < pts.length; k += 1) {
+        const segLen = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
+        const steps = Math.max(1, Math.ceil(segLen * 1.6));
+        for (let s = 0; s <= steps; s += 1) {
+          const u = s / steps;
+          const t = (dists[k] + segLen * u) / tot;
+          let ws = 1;
+          if (tStart > 0 && t < tStart) ws = Math.min(ws, 0.14 + 0.86 * Math.sin((t / tStart) * Math.PI * 0.5));
+          if (tEnd > 0 && t > 1 - tEnd) ws = Math.min(ws, 0.08 + 0.92 * Math.sin(Math.max(0, (1 - t) / tEnd) * Math.PI * 0.5));
+          drawDisk(pts[k][0] + (pts[k + 1][0] - pts[k][0]) * u, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * u, Math.max(0.35, (maxW * 0.5) * ws), strokeCol);
+        }
+      }
+    };
+
+    const stampSoftOval = (cx, cy, rx, ry, angDeg, sCol) => {
+      const rad = (-angDeg * Math.PI) / 180;
+      const ca = Math.cos(rad);
+      const sa = Math.sin(rad);
+      const bound = Math.ceil(Math.max(rx, ry)) + 2;
+      const x0 = Math.max(0, Math.floor(cx - bound));
+      const x1 = Math.min(width - 1, Math.ceil(cx + bound));
+      const y0 = Math.max(0, Math.floor(cy - bound));
+      const y1 = Math.min(height - 1, Math.ceil(cy + bound));
+      for (let py = y0; py <= y1; py += 1) {
+        for (let px = x0; px <= x1; px += 1) {
+          const dx = px - cx;
+          const dy = py - cy;
+          const lx = (dx * ca - dy * sa) / Math.max(1, rx);
+          const ly = (dx * sa + dy * ca) / Math.max(1, ry);
+          const d2 = lx * lx + ly * ly;
+          if (d2 < 1) {
+            const falloff = (1 - d2) * (1 - d2);
+            blendPixel(px, py, sCol, falloff);
+          }
+        }
+      }
+    };
+
+    const maybeFlipPts = (pts) => {
+      if (!cmd.flip_x) return pts;
+      const mx = cmd.mirror_x !== undefined ? Number(cmd.mirror_x) : width / 2;
+      return pts.map((p) => [2 * mx - p[0], p[1]]);
+    };
+
+    const fillColorOpt = typeof cmd.fill === "string" && cmd.fill.trim() && cmd.fill !== "none"
+      ? (() => {
+          const fc = normalizeColor(cmd.fill, col).slice();
+          fc[3] = col[3];
+          return fc;
+        })()
+      : null;
+    const strokeColorOpt = typeof cmd.stroke === "string" && cmd.stroke.trim() && cmd.stroke !== "none"
+      ? (() => {
+          const sc = normalizeColor(cmd.stroke, col).slice();
+          sc[3] = col[3];
+          return sc;
+        })()
+      : null;
+    const wantTaper = Boolean(cmd.taper || type === "ink" || type === "pen" || type === "calligraphy" || type === "taper");
+    const tStart = cmd.taper_start !== undefined ? Number(cmd.taper_start) : (wantTaper ? 0.22 : 0);
+    const tEnd = cmd.taper_end !== undefined ? Number(cmd.taper_end) : (wantTaper ? 0.38 : 0);
+
     if (type === "background" || type === "clear") {
       fillBg(normalizeColor(cmd.color || "#ffffff", [255, 255, 255, 255]));
-    } else if (type === "fill" || type === "flood_fill") {
+    } else if (type === "fill" || type === "flood_fill" || type === "bucket") {
       floodFill(Number(cmd.x) || 0, Number(cmd.y) || 0, col);
+    } else if (type === "airbrush" || type === "blush" || type === "soft_brush" || type === "glow") {
+      const defR = Math.max(4, Number(cmd.r ?? cmd.radius) || (sw >= 8 ? sw : 28));
+      const rx = Math.max(2, Number(cmd.rx) || defR);
+      const ry = Math.max(2, Number(cmd.ry) || (type === "blush" ? defR * 0.52 : defR));
+      const ang = Number(cmd.angle) || 0;
+      const abCol = col.slice();
+      if (cmd.opacity === undefined) abCol[3] = 95;
+      const pts = Array.isArray(cmd.points) && cmd.points.length > 0 ? subdivideCatmullRomJs(cmd.points, false, 0.45) : null;
+      if (!pts) {
+        stampSoftOval(Number(cmd.cx ?? cmd.x) || width / 2, Number(cmd.cy ?? cmd.y) || height / 2, rx, ry, ang, abCol);
+      } else {
+        const step = Math.max(2.5, Math.min(rx, ry) * 0.4);
+        const sweepCol = [abCol[0], abCol[1], abCol[2], Math.max(4, Math.round(abCol[3] * 0.45))];
+        let acc = step;
+        for (let p = 0; p < pts.length; p += 1) {
+          if (p > 0) acc += Math.hypot(pts[p][0] - pts[p - 1][0], pts[p][1] - pts[p - 1][1]);
+          if (acc >= step || p === pts.length - 1) {
+            stampSoftOval(pts[p][0], pts[p][1], rx, ry, ang, sweepCol);
+            acc = 0;
+          }
+        }
+      }
+    } else if (type === "hatch") {
+      const hcx = Number(cmd.cx ?? cmd.x) || width / 2;
+      const hcy = Number(cmd.cy ?? cmd.y) || height / 2;
+      const hrx = Math.max(4, Number(cmd.rx) || (Number(cmd.w) || 46) / 2);
+      const hry = Math.max(4, Number(cmd.ry) || (Number(cmd.h) || 24) / 2);
+      const ang = ((Number(cmd.angle) || -28) * Math.PI) / 180;
+      const spacing = Math.max(2.5, Number(cmd.spacing) || 6.5);
+      const diag = Math.hypot(hrx, hry);
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+      const nx = -dy;
+      const ny = dx;
+      for (let off = -diag; off <= diag; off += spacing) {
+        const mx = hcx + nx * off;
+        const my = hcy + ny * off;
+        const clipped = [];
+        for (let s = -diag; s <= diag; s += 1.5) {
+          const px = mx + dx * s;
+          const py = my + dy * s;
+          if (((px - hcx) * (px - hcx)) / (hrx * hrx) + ((py - hcy) * (py - hcy)) / (hry * hry) <= 1) {
+            clipped.push([px, py]);
+          }
+        }
+        if (clipped.length >= 2) drawTaperedPoly([clipped[0], clipped[clipped.length - 1]], col, Number(cmd.size) || 1.8, 0.35, 0.35);
+      }
+    } else if (type === "svg_path" || type === "path") {
+      const subs = parseSvgPathSubpathsJs(String(cmd.d || cmd.path || ""));
+      const tx = Number(cmd.tx ?? cmd.dx) || 0;
+      const ty = Number(cmd.ty ?? cmd.dy) || 0;
+      const scX = Number(cmd.scale_x ?? cmd.scale) || 1;
+      const scY = Number(cmd.scale_y ?? cmd.scale) || 1;
+      for (const sp of subs) {
+        let pts = sp.points.map((p) => [p[0] * scX + tx, p[1] * scY + ty]);
+        pts = maybeFlipPts(pts);
+        if ((fillColorOpt || cmd.filled) && pts.length >= 3) fillPolygon(pts, fillColorOpt || col);
+        const doStroke = !fillColorOpt || Boolean(strokeColorOpt || cmd.color);
+        if (doStroke && pts.length >= 2) {
+          const sCol = strokeColorOpt || col;
+          const strokePts = sp.closed ? pts.concat([pts[0]]) : pts;
+          if (wantTaper) drawTaperedPoly(strokePts, sCol, sw, sp.closed ? 0 : tStart, sp.closed ? 0 : tEnd);
+          else {
+            for (let p = 0; p + 1 < strokePts.length; p += 1) {
+              drawLine(strokePts[p][0], strokePts[p][1], strokePts[p + 1][0], strokePts[p + 1][1], sCol, sw);
+            }
+          }
+        }
+      }
+    } else if (type === "ink" || type === "pen" || type === "calligraphy" || type === "taper" || type === "curve" || type === "spline" || type === "bezier" || type === "shape" || type === "closed_curve") {
+      const isClosed = Boolean(cmd.closed || type === "shape" || type === "closed_curve");
+      let pts = subdivideCatmullRomJs(cmd.points || [], isClosed, cmd.tension);
+      pts = maybeFlipPts(pts);
+      if ((fillColorOpt || (isClosed && cmd.filled !== false && !strokeColorOpt)) && pts.length >= 3) {
+        fillPolygon(pts, fillColorOpt || col);
+      }
+      const doStroke = !fillColorOpt || Boolean(strokeColorOpt || cmd.color);
+      if (doStroke && pts.length >= 1) {
+        const sCol = strokeColorOpt || col;
+        const strokePts = isClosed && pts.length >= 2 ? pts.concat([pts[0]]) : pts;
+        if (wantTaper) drawTaperedPoly(strokePts, sCol, sw, isClosed ? 0 : tStart, isClosed ? 0 : tEnd);
+        else {
+          for (let p = 0; p + 1 < strokePts.length; p += 1) {
+            drawLine(strokePts[p][0], strokePts[p][1], strokePts[p + 1][0], strokePts[p + 1][1], sCol, sw);
+          }
+        }
+      }
+    } else if (type === "arc") {
+      const cx = Number(cmd.cx ?? cmd.x) || 0;
+      const cy = Number(cmd.cy ?? cmd.y) || 0;
+      const rx = Math.max(1, Number(cmd.rx ?? cmd.r ?? cmd.radius) || 30);
+      const ry = Math.max(1, Number(cmd.ry ?? cmd.r ?? cmd.radius) || 30);
+      const a0 = ((Number(cmd.start_angle) || 0) * Math.PI) / 180;
+      const swp = ((Number(cmd.sweep_angle) || 180) * Math.PI) / 180;
+      const steps = Math.max(12, Math.ceil(Math.max(rx, ry) * Math.abs(swp)));
+      const pts = [];
+      for (let s = 0; s <= steps; s += 1) {
+        const a = a0 + (swp * s) / steps;
+        pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+      }
+      drawTaperedPoly(maybeFlipPts(pts), strokeColorOpt || col, sw, tStart, tEnd);
+    } else if (type === "heart") {
+      const cx = Number(cmd.cx ?? cmd.x) || width / 2;
+      const cy = Number(cmd.cy ?? cmd.y) || height / 2;
+      const r = Math.max(2, Number(cmd.r ?? cmd.size) || 16);
+      const pts = [];
+      for (let s = 0; s <= 40; s += 1) {
+        const t = (s / 40) * Math.PI * 2;
+        const hx = 16 * Math.pow(Math.sin(t), 3);
+        const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+        pts.push([cx + (hx / 16) * r, cy + (hy / 16) * r]);
+      }
+      fillPolygon(pts, fillColorOpt || col);
     } else if (type === "gradient") {
       const top = normalizeColor(cmd.from || cmd.top || "#0f172a", [15, 23, 42, 255]);
       const bot = normalizeColor(cmd.to || cmd.bottom || "#1e293b", [30, 41, 59, 255]);
@@ -690,16 +1289,42 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg) {
     } else if (type === "ellipse") {
       const cx = Number(cmd.cx ?? cmd.x) || 0;
       const cy = Number(cmd.cy ?? cmd.y) || 0;
-      const rx = Math.max(1, Number(cmd.rx) || 40);
-      const ry = Math.max(1, Number(cmd.ry) || 25);
-      const x0 = Math.max(0, Math.floor(cx - rx - 1));
-      const x1 = Math.min(width - 1, Math.ceil(cx + rx + 1));
-      const y0 = Math.max(0, Math.floor(cy - ry - 1));
-      const y1 = Math.min(height - 1, Math.ceil(cy + ry + 1));
-      for (let y = y0; y <= y1; y += 1) {
-        for (let x = x0; x <= x1; x += 1) {
-          const norm = ((x - cx) * (x - cx)) / (rx * rx) + ((y - cy) * (y - cy)) / (ry * ry);
-          if (norm <= 1) blendPixel(x, y, col, 1);
+      const rx = Math.max(1, Number(cmd.rx ?? cmd.r) || 40);
+      const ry = Math.max(1, Number(cmd.ry ?? cmd.r) || 25);
+      const ang = (-(Number(cmd.angle) || 0) * Math.PI) / 180;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const bound = Math.ceil(Math.max(rx, ry)) + 2;
+      const doFill = Boolean(fillColorOpt || cmd.filled !== false);
+      if (doFill) {
+        const fCol = fillColorOpt || col;
+        const x0 = Math.max(0, Math.floor(cx - bound));
+        const x1 = Math.min(width - 1, Math.ceil(cx + bound));
+        const y0 = Math.max(0, Math.floor(cy - bound));
+        const y1 = Math.min(height - 1, Math.ceil(cy + bound));
+        for (let y = y0; y <= y1; y += 1) {
+          for (let x = x0; x <= x1; x += 1) {
+            const dx = x - cx;
+            const dy = y - cy;
+            const lx = (dx * ca - dy * sa) / rx;
+            const ly = (dx * sa + dy * ca) / ry;
+            if (lx * lx + ly * ly <= 1) blendPixel(x, y, fCol, 1);
+          }
+        }
+      }
+      if (!doFill || strokeColorOpt) {
+        const sCol = strokeColorOpt || col;
+        const segs = Math.max(28, Math.round(Math.max(rx, ry) * 2));
+        const caFwd = Math.cos(-ang);
+        const saFwd = Math.sin(-ang);
+        for (let s = 0; s < segs; s += 1) {
+          const a0 = (s / segs) * Math.PI * 2;
+          const a1 = ((s + 1) / segs) * Math.PI * 2;
+          const xA = Math.cos(a0) * rx;
+          const yA = Math.sin(a0) * ry;
+          const xB = Math.cos(a1) * rx;
+          const yB = Math.sin(a1) * ry;
+          drawLine(cx + xA * caFwd - yA * saFwd, cy + xA * saFwd + yA * caFwd, cx + xB * caFwd - yB * saFwd, cy + xB * saFwd + yB * caFwd, sCol, sw);
         }
       }
     } else if (type === "line") {
@@ -1016,9 +1641,89 @@ function createEngine(deps) {
     return { ok: sp.ok, platform, matched: target, launched: target, args: argsArr, background: bg, error: sp.error };
   };
 
+  const writeLinuxClipboard = (textVal) => {
+    const val = String(textVal || "");
+    const onWayland = Boolean(envObj && (envObj.WAYLAND_DISPLAY || String(envObj.XDG_SESSION_TYPE || "").toLowerCase() === "wayland"));
+    const tryBin = (bin, binArgs) => {
+      try {
+        execSyncFn(bin, binArgs, { input: val, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "pipe"] });
+        return true;
+      } catch (_e) {
+        return false;
+      }
+    };
+    if (onWayland && hasBin("wl-copy") && tryBin("wl-copy", [])) return true;
+    if (hasBin("xclip") && tryBin("xclip", ["-selection", "clipboard"])) return true;
+    if (hasBin("xsel") && tryBin("xsel", ["--clipboard", "--input"])) return true;
+    if (hasBin("wl-copy") && tryBin("wl-copy", [])) return true;
+    return false;
+  };
+
+  const handleClipboardAction = (args) => {
+    if (args.clear === true || typeof args.text === "string") {
+      const nextText = args.clear === true ? "" : String(args.text);
+      let ok = false;
+      if (platform === "darwin") {
+        try {
+          execSyncFn("pbcopy", [], { input: nextText, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "pipe"] });
+          ok = true;
+        } catch (_e) { ok = false; }
+      } else {
+        ok = writeLinuxClipboard(nextText);
+      }
+      return { ok, platform, action: "clipboard", cleared: args.clear === true, text_length: nextText.length, error: ok ? undefined : "Clipboard write utility not available." };
+    }
+    const text = platform === "darwin" ? runCmd("pbpaste", [], 2000).stdout : readLinuxClipboard();
+    return { ok: true, platform, action: "clipboard", text: text || "", text_length: (text || "").length };
+  };
+
+  const handleAudioAction = (args) => {
+    const hasVol = args.volume !== undefined && args.volume !== null;
+    const hasMute = args.mute !== undefined && args.mute !== null;
+    const toggleMute = args.toggle_mute === true || String(args.mute || "").trim().toLowerCase() === "toggle";
+    if (platform === "darwin") {
+      if (hasVol) {
+        const vol = Math.max(0, Math.min(100, Math.round(Number(args.volume) || 0)));
+        runCmd("osascript", ["-e", `set volume output volume ${vol}`], 2500);
+      }
+      if (toggleMute) {
+        runCmd("osascript", ["-e", "set volume output muted (not (output muted of (get volume settings)))"], 2500);
+      } else if (hasMute) {
+        runCmd("osascript", ["-e", `set volume output muted ${args.mute ? "true" : "false"}`], 2500);
+      }
+      const r = runCmd("osascript", ["-e", "output volume of (get volume settings) & \",\" & output muted of (get volume settings)"], 2500);
+      const parts = String(r.stdout || "").split(",").map((s) => s.trim());
+      const vol = parseInt(parts[0], 10);
+      return { ok: r.ok, platform, action: "audio", available: r.ok, volume_percent: Number.isFinite(vol) ? vol : -1, muted: parts[1] === "true" };
+    }
+    if (hasBin("wpctl")) {
+      if (hasVol) {
+        const vol = Math.max(0, Math.min(100, Math.round(Number(args.volume) || 0)));
+        runCmd("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", `${vol}%`], 2000);
+      }
+      if (toggleMute) runCmd("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], 2000);
+      else if (hasMute) runCmd("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", args.mute ? "1" : "0"], 2000);
+      const r = runCmd("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], 2000);
+      const m = /([\d.]+)/.exec(r.stdout || "");
+      return { ok: r.ok, platform, action: "audio", available: r.ok, volume_percent: m ? Math.round(parseFloat(m[1]) * 100) : -1, muted: /MUTED/i.test(r.stdout || "") };
+    }
+    if (hasBin("pactl")) {
+      if (hasVol) {
+        const vol = Math.max(0, Math.min(100, Math.round(Number(args.volume) || 0)));
+        runCmd("pactl", ["set-sink-volume", "@DEFAULT_SINK@", `${vol}%`], 2000);
+      }
+      if (toggleMute) runCmd("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"], 2000);
+      else if (hasMute) runCmd("pactl", ["set-sink-mute", "@DEFAULT_SINK@", args.mute ? "1" : "0"], 2000);
+      return { ok: true, platform, action: "audio", available: true };
+    }
+    return { ok: false, platform, action: "audio", available: false, error: "Audio control requires wpctl or pactl on Linux." };
+  };
+
   const handleWindows = (args) => {
     const action = sanitizeStr(args.action || "list", 40).toLowerCase();
     if (action === "list") return listWindows();
+    if (action === "clipboard") return handleClipboardAction(args);
+    if (action === "audio") return handleAudioAction(args);
     if (action === "find_app") {
       const target = sanitizeStr(args.target || args.window || "", 120);
       const items = discoverApps(target, Object.assign({ platform, homedir: homeDir, fs: fsMod, limit: Number(args.limit) || 10 }, discoverOpts));
@@ -1419,6 +2124,20 @@ function createEngine(deps) {
           const r = runCmd("playerctl", [map[sub] || "play-pause"], 3000);
           results.push({ step: i + 1, op: st.op, ok: r.ok, media: sub, error: r.ok ? undefined : r.stderr });
         }
+      } else if (st.op === "volume" || st.op === "vol") {
+        const rawVol = String(st.args[0] || "50").trim();
+        const isDelta = rawVol.startsWith("+") || rawVol.startsWith("-");
+        let targetVol = Number(rawVol);
+        if (isDelta) {
+          const cur = handleAudioAction({});
+          const base = Number.isFinite(cur.volume_percent) && cur.volume_percent >= 0 ? cur.volume_percent : 50;
+          targetVol = base + (Number(rawVol) || 0);
+        }
+        results.push(Object.assign({ step: i + 1, op: st.op }, handleAudioAction({ volume: Math.max(0, Math.min(100, Math.round(targetVol))) })));
+      } else if (st.op === "mute") {
+        const mMode = String(st.args[0] || "toggle").toLowerCase();
+        const muteArg = mMode === "on" || mMode === "true" || mMode === "1" ? true : (mMode === "off" || mMode === "false" || mMode === "0" || mMode === "unmute" ? false : "toggle");
+        results.push(Object.assign({ step: i + 1, op: st.op }, handleAudioAction(muteArg === "toggle" ? { toggle_mute: true } : { mute: muteArg })));
       } else if (st.op === "wait" || st.op === "wait_window" || st.op === "wait_win" || st.op === "wait_settle") {
         const firstArg = st.args[0] || "";
         const isNumericWait = st.op === "wait_settle" || !firstArg || /^\d+$/.test(firstArg);
@@ -1471,23 +2190,202 @@ function createEngine(deps) {
     return out;
   };
 
-  const handlePaint = (args) => {
-    const action = sanitizeStr(args.action || "draw", 30).toLowerCase();
-    if (action === "status") {
-      return { ok: true, platform, mode: "background", engine: "pure-node-png", backgroundOnly: true };
+  const openImageInAppUnix = (filePath, shouldOpen, targetApp) => {
+    if (!shouldOpen || !filePath) return { opened: false, app: "" };
+    const cleanApp = sanitizeStr(targetApp || "", 120);
+    if (platform === "darwin") {
+      const appName = cleanApp && !/^(?:paint|mspaint|ms paint)$/i.test(cleanApp) ? cleanApp : "Preview";
+      const r = runCmd("open", ["-g", "-a", appName, filePath], 5000);
+      if (r.ok) return { opened: true, app: appName };
+      if (appName !== "Preview") {
+        const fb = runCmd("open", ["-g", "-a", "Preview", filePath], 5000);
+        return { opened: fb.ok, app: fb.ok ? "Preview" : "" };
+      }
+      return { opened: false, app: "" };
     }
-    const commands = Array.isArray(args.commands) ? args.commands : [];
-    if ((action === "paint" || action === "preview") && args.image_path && commands.length === 0) {
+    if (cleanApp && !/^(?:paint|mspaint|ms paint)$/i.test(cleanApp) && hasBin(cleanApp)) {
+      const sp = safeSpawnDetached(cleanApp, [filePath]);
+      if (sp.ok) return { opened: true, app: cleanApp };
+    }
+    const sp = safeSpawnDetached("xdg-open", [filePath]);
+    return { opened: sp.ok, app: sp.ok ? "xdg-open" : "" };
+  };
+
+  const loadImageRgbaUnix = (imgPath) => {
+    const raw = fsMod.readFileSync(imgPath);
+    if (raw.length >= 8 && raw[0] === 137 && raw[1] === 80 && raw[2] === 78 && raw[3] === 71) {
+      return decodePngToRgba(raw);
+    }
+    const tmpPng = path.join(os.tmpdir(), `rudex-conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`);
+    try {
+      let ok = false;
+      if (platform === "darwin") {
+        ok = runCmd("sips", ["-s", "format", "png", imgPath, "--out", tmpPng], 8000).ok;
+      } else {
+        if (hasBin("python3")) {
+          ok = runCmd("python3", ["-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2])", imgPath, tmpPng], 8000).ok;
+        }
+        if (!ok && hasBin("convert")) ok = runCmd("convert", [imgPath, tmpPng], 8000).ok;
+        if (!ok && hasBin("ffmpeg")) ok = runCmd("ffmpeg", ["-y", "-i", imgPath, tmpPng], 8000).ok;
+      }
+      if (!ok || !fsMod.existsSync(tmpPng)) throw new Error(`Cannot decode non-PNG image on ${platform}: ${imgPath}`);
+      return decodePngToRgba(fsMod.readFileSync(tmpPng));
+    } finally {
+      try { if (fsMod.existsSync(tmpPng)) fsMod.unlinkSync(tmpPng); } catch (_e) {}
+    }
+  };
+
+  const handlePaint = (args) => {
+    const action = sanitizeStr(args.action || "paint", 30).toLowerCase();
+    const targetApp = sanitizeStr(args.target_app || args.app || "", 120);
+    if (action === "status") {
+      return { ok: true, platform, mode: "background", zero_cursor_hijack: true, engine: "pure-node-png", backgroundOnly: true };
+    }
+    if (action === "clear" || action === "inspect" || action === "calibrate" || action === "setup") {
+      const cw = Math.max(64, Math.min(2560, Number(args.width) || 1280));
+      const ch = Math.max(64, Math.min(2560, Number(args.height) || 760));
+      const resObj = {
+        ok: true,
+        platform,
+        action,
+        mode: "background",
+        zero_cursor_hijack: true,
+        cleared: action === "clear",
+        canvas_rect: [0, 0, cw, ch],
+      };
+      if (action === "clear" && args.output_path) {
+        const outPath = String(args.output_path);
+        try { fsMod.mkdirSync(path.dirname(outPath), { recursive: true }); } catch (_e) {}
+        const blankPng = renderPureNodePng(cw, ch, [], args.background_color || args.background || "#ffffff", "clean", null);
+        fsMod.writeFileSync(outPath, blankPng);
+        resObj.path = outPath;
+        resObj.result_path = outPath;
+        resObj.paint_file = outPath;
+        resObj.bytes = blankPng.length;
+      }
+      return resObj;
+    }
+    if (action === "open") {
+      const openTarget = String(args.image_path || args.result_path || args.path || "");
+      if (!openTarget || !fsMod.existsSync(openTarget)) {
+        return { ok: false, platform, action, error: `Image file not found: ${openTarget}` };
+      }
+      const openRes = openImageInAppUnix(openTarget, args.open_in_paint !== false, targetApp);
+      return { ok: true, platform, mode: "background", zero_cursor_hijack: true, action, path: openTarget, result_path: openTarget, paint_file: openTarget, opened_in_paint: openRes.opened, opened_in_background: openRes.opened, opened_app: openRes.app };
+    }
+    if (action === "composite" || action === "layer" || action === "merge" || ((action === "paint" || action === "render" || action === "preview") && (args.image_path || args.base_image_path || Array.isArray(args.layers)))) {
+      const basePath = String(args.base_image_path || args.base_path || "");
+      const layerList = Array.isArray(args.layers) && args.layers.length > 0
+        ? args.layers.filter((x) => x && typeof x === "object")
+        : (args.image_path ? [args] : []);
+      if (!basePath && layerList.length === 0) {
+        return { ok: false, platform, action, error: "desktop_paint requires image_path, base_image_path, or layers." };
+      }
+      try {
+        let baseImg = null;
+        if (basePath) {
+          if (!fsMod.existsSync(basePath)) return { ok: false, platform, action, error: `base_image_path not found: ${basePath}` };
+          baseImg = loadImageRgbaUnix(basePath);
+        } else {
+          const firstPath = String(layerList[0].image_path || layerList[0].path || "");
+          if (!firstPath || !fsMod.existsSync(firstPath)) return { ok: false, platform, action, error: `image_path not found: ${firstPath}` };
+          const probe = loadImageRgbaUnix(firstPath);
+          const cw = Math.max(16, Math.round(Number(args.width) || probe.width));
+          const ch = Math.max(16, Math.round(Number(args.height) || probe.height));
+          const rgba = Buffer.alloc(cw * ch * 4);
+          const bgCol = normalizeColor(args.background_color || "#ffffff", [255, 255, 255, 255]);
+          for (let i = 0; i < cw * ch; i += 1) {
+            rgba[i * 4] = bgCol[0];
+            rgba[i * 4 + 1] = bgCol[1];
+            rgba[i * 4 + 2] = bgCol[2];
+            rgba[i * 4 + 3] = 255;
+          }
+          baseImg = { width: cw, height: ch, rgba };
+        }
+        let composited = 0;
+        for (let i = 0; i < layerList.length; i += 1) {
+          const lcfg = layerList[i];
+          const lp = String(lcfg.image_path || lcfg.overlay_path || lcfg.path || "");
+          if (!lp || !fsMod.existsSync(lp)) return { ok: false, platform, action, error: `Layer image_path not found: ${lp}` };
+          const over = loadImageRgbaUnix(lp);
+          compositeRgbaLayerJs(baseImg.rgba, baseImg.width, baseImg.height, over.rgba, over.width, over.height, lcfg);
+          composited += 1;
+        }
+        const pngBuf = encodeRgbaToPng(baseImg.width, baseImg.height, baseImg.rgba);
+        const outDir = args.output_path ? path.dirname(String(args.output_path)) : path.join(homeDir, "Pictures", "RudexPaint");
+        try { fsMod.mkdirSync(outDir, { recursive: true }); } catch (_e) {}
+        const outPath = args.output_path ? String(args.output_path) : path.join(outDir, `rudex-paint-${action}-${Date.now()}.png`);
+        fsMod.writeFileSync(outPath, pngBuf);
+        const shouldOpen = action === "preview" ? false : (args.open_in_paint !== false);
+        const openRes = openImageInAppUnix(outPath, shouldOpen, targetApp);
+        return {
+          ok: true,
+          platform,
+          mode: "background",
+          zero_cursor_hijack: true,
+          status: "completed",
+          action,
+          layers_composited: composited,
+          composited_onto_base: Boolean(basePath),
+          width: baseImg.width,
+          height: baseImg.height,
+          bytes: pngBuf.length,
+          path: outPath,
+          result_path: outPath,
+          paint_file: outPath,
+          image_path: outPath,
+          opened_in_paint: openRes.opened,
+          opened_in_background: openRes.opened,
+          opened_app: openRes.app,
+        };
+      } catch (err) {
+        return { ok: false, platform, action, error: err && err.message ? err.message : String(err) };
+      }
+    }
+    let commands = Array.isArray(args.commands) ? args.commands : [];
+    if ((!commands || commands.length === 0) && args.commands_file) {
+      const cmdFile = String(args.commands_file);
+      if (!fsMod.existsSync(cmdFile)) {
+        return { ok: false, platform, action, error: `commands_file not found: ${cmdFile}` };
+      }
+      try {
+        const parsed = JSON.parse(fsMod.readFileSync(cmdFile, "utf8").replace(/^\uFEFF/, ""));
+        commands = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.commands) ? parsed.commands : []);
+      } catch (err) {
+        return { ok: false, platform, action, error: `Invalid JSON in commands_file (${cmdFile}): ${err && err.message ? err.message : String(err)}` };
+      }
+    }
+    if ((!commands || commands.length === 0) && typeof args.commands_json === "string" && args.commands_json.trim()) {
+      try {
+        const parsed = JSON.parse(args.commands_json.replace(/^\uFEFF/, ""));
+        commands = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.commands) ? parsed.commands : []);
+      } catch (err) {
+        return { ok: false, platform, action, error: `Invalid JSON in commands_json: ${err && err.message ? err.message : String(err)}` };
+      }
+    }
+    if (!commands || commands.length === 0) {
       return {
         ok: false,
         platform,
         action,
-        error: "Reference image painterly compilation (image_path) is only available on Windows MS Paint engine; on macOS/Linux pass vector `commands` with action: \"draw\".",
+        error: "desktop_paint action='draw' received 0 drawing commands. Write your JSON array of commands to a .json file with write_file and pass commands_file: '<path>' (or pass a non-empty commands array / commands_json string).",
       };
     }
-    const width = Math.max(64, Math.min(2560, Number(args.width) || 800));
-    const height = Math.max(64, Math.min(2560, Number(args.height) || 600));
-    const pngBuf = renderPureNodePng(width, height, commands, args.background || "#ffffff");
+    let baseImgForDraw = null;
+    if (args.clear === false && args.image_path) {
+      const baseDrawPath = String(args.image_path);
+      if (!fsMod.existsSync(baseDrawPath)) {
+        return { ok: false, platform, action, error: `image_path not found for clear=false draw: ${baseDrawPath}` };
+      }
+      try {
+        baseImgForDraw = loadImageRgbaUnix(baseDrawPath);
+      } catch (err) {
+        return { ok: false, platform, action, error: err && err.message ? err.message : String(err) };
+      }
+    }
+    const width = baseImgForDraw ? baseImgForDraw.width : Math.max(64, Math.min(2560, Number(args.width) || 1280));
+    const height = baseImgForDraw ? baseImgForDraw.height : Math.max(64, Math.min(2560, Number(args.height) || 760));
+    const pngBuf = renderPureNodePng(width, height, commands, args.background_color || args.background || "", args.finish || "clean", baseImgForDraw);
 
     const outDir = args.output_path
       ? path.dirname(String(args.output_path))
@@ -1498,28 +2396,25 @@ function createEngine(deps) {
       : path.join(outDir, `rudex-paint-${Date.now()}.png`);
     fsMod.writeFileSync(outPath, pngBuf);
 
-    let opened = false;
-    if (args.open_in_paint === true) {
-      if (platform === "darwin") {
-        const r = runCmd("open", ["-g", "-a", "Preview", outPath], 5000);
-        opened = r.ok;
-      } else {
-        const sp = safeSpawnDetached("xdg-open", [outPath]);
-        opened = sp.ok;
-      }
-    }
+    const openRes = openImageInAppUnix(outPath, args.open_in_paint === true, targetApp);
     return {
       ok: true,
       platform,
       mode: "background",
+      zero_cursor_hijack: true,
       action,
+      finish: args.finish || "clean",
       width,
       height,
       bytes: pngBuf.length,
       commandsRendered: commands.length,
       path: outPath,
+      result_path: outPath,
+      paint_file: outPath,
       image_path: outPath,
-      opened_in_background: opened,
+      opened_in_paint: openRes.opened,
+      opened_in_background: openRes.opened,
+      opened_app: openRes.app,
     };
   };
 
@@ -1558,11 +2453,11 @@ function createEngine(deps) {
     },
     {
       name: "desktop_windows",
-      description: "Smart app & game launcher (macOS .app / Linux .desktop / Steam) and background window & process manager.",
+      description: "Smart app & game launcher (macOS .app / Linux .desktop / Steam) and background window, process, clipboard, and audio manager.",
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["list", "find_app", "launch", "processes", "kill_process", "focus", "minimize", "maximize", "restore", "close", "move"] },
+          action: { type: "string", enum: ["list", "find_app", "launch", "processes", "kill_process", "focus", "minimize", "maximize", "restore", "close", "move", "clipboard", "audio"] },
           target: { type: "string" },
           window: { type: "string" },
           hwnd: { type: "string" },
@@ -1573,6 +2468,11 @@ function createEngine(deps) {
           y: { type: "number" },
           width: { type: "number" },
           height: { type: "number" },
+          text: { type: "string" },
+          clear: { type: "boolean" },
+          volume: { type: "number" },
+          mute: { type: "boolean" },
+          toggle_mute: { type: "boolean" },
           background: { type: "boolean" },
         },
         required: ["action"],
@@ -1580,16 +2480,30 @@ function createEngine(deps) {
     },
     {
       name: "desktop_paint",
-      description: "Render vector/painterly artwork off-screen to a crisp PNG in the background without moving the user's mouse.",
+      description: "Desktop graphics editor & off-screen compositing helper (macOS/Linux): open an image quietly in Preview/target_app (open/paint), composite layers/regions with feather & blend modes (composite), or render vector commands to PNG (draw). Use only for desktop editors or compositing.",
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["draw", "paint", "status", "clear"] },
+          action: { type: "string", enum: ["paint", "composite", "open", "draw", "preview", "status", "clear"] },
           width: { type: "number" },
           height: { type: "number" },
+          background_color: { type: "string" },
           background: { type: "string" },
+          clear: { type: "boolean" },
+          finish: { type: "string" },
+          image_path: { type: "string" },
+          base_image_path: { type: "string" },
+          layers: { type: "array", items: { type: "object" } },
+          region: { type: "array", items: { type: "number" } },
+          feather: { type: "number" },
+          mask_shape: { type: "string" },
+          blend_mode: { type: "string" },
+          opacity: { type: "number" },
+          target_app: { type: "string" },
           output_path: { type: "string" },
           open_in_paint: { type: "boolean" },
+          commands_file: { type: "string" },
+          commands_json: { type: "string" },
           commands: { type: "array", items: { type: "object" } },
         },
       },
@@ -1624,7 +2538,7 @@ function createEngine(deps) {
           protocolVersion: (msg.params && msg.params.protocolVersion) || "2024-11-05",
           capabilities: { tools: {} },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION, platform },
-          instructions: `Rudex PC Desktop Automation (${platform}, Background-First). Use for desktop apps/games, OS windows/processes/clipboard/audio, off-screen canvas drawing, AND live verification/E2E testing of local desktop GUI apps. Keep background:true by default.`,
+          instructions: `Rudex PC Desktop Automation (${platform}, Background-First). Supplement ONLY for desktop apps/games, OS windows/processes/clipboard/audio, desktop graphics editors, and live verification/E2E testing of local desktop GUI apps. Never replace native CLI/code/browser/image-generator/custom-animation workflows. Keep background:true by default.`,
         },
       };
     }

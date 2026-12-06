@@ -4,6 +4,7 @@ const { app, ipcMain, webContents, dialog, shell, protocol, BaseWindow, BrowserW
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const { fileURLToPath } = require("url");
 const { spawn, execFileSync } = require("child_process");
 
 let cachedLocale = null;
@@ -18,6 +19,7 @@ let studioSettingsCache = null;
 let studioSettingsMtimeMs = -1;
 let studioChatsCache = null;
 let studioChatsMtimeMs = -1;
+let studioChatsSize = -1;
 let quotaStoreCache = null;
 let quotaSummaryCache = { key: "", at: 0, value: null };
 
@@ -1144,6 +1146,7 @@ const DEFAULT_OPTIMIZATION = {
   geminiFileCacheProtocol: false,
   smartSelfCheck: false,
   protectPersonalChrome: false,
+  creativePaintMode: false,
 };
 const VALID_OPT_VOICE_MODES = new Set(["native", "dictation_stt", "voice_memo", "audio_clip"]);
 const VALID_OPT_VOICE_PRESETS = new Set(["auto", "ru-en", "ru", "en-ru", "en", "uk-ru-en", "custom"]);
@@ -1204,6 +1207,7 @@ function sanitizeOptimization(raw) {
     geminiFileCacheProtocol: false,
     smartSelfCheck: src.smartSelfCheck === true,
     protectPersonalChrome: src.protectPersonalChrome === true,
+    creativePaintMode: src.creativePaintMode === true,
   };
 }
 
@@ -1233,6 +1237,222 @@ function syncPerfAgentFlag() {
       try { fs.unlinkSync(flagPath); } catch {}
     }
   } catch {}
+}
+
+const VOICE_FLAG_STORAGE_KEY = "jetski.developer.customFlagOverrides";
+const LOCAL_IMAGE_MIMES = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
+};
+const LIVE_EDIT_AUDIO_MIMES = {
+  ".webm": "audio/webm",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".mp4": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+};
+
+function inferLiveEditAudioMime(fileName, explicitMime) {
+  const cleanMime = typeof explicitMime === "string" ? explicitMime.split(";")[0].trim().toLowerCase() : "";
+  if (cleanMime.startsWith("audio/")) return cleanMime;
+  const ext = path.extname(String(fileName || "")).toLowerCase();
+  return LIVE_EDIT_AUDIO_MIMES[ext] || "audio/webm";
+}
+
+function extFromAudioMime(mime) {
+  const m = String(mime || "").split(";")[0].trim().toLowerCase();
+  if (m.includes("ogg") || m.includes("opus")) return ".ogg";
+  if (m.includes("wav")) return ".wav";
+  if (m.includes("mpeg") || m.includes("mp3")) return ".mp3";
+  if (m.includes("mp4") || m.includes("m4a")) return ".m4a";
+  if (m.includes("aac")) return ".aac";
+  if (m.includes("flac")) return ".flac";
+  return ".webm";
+}
+
+/**
+ * Reconciles `jetski.developer.customFlagOverrides` inside Antigravity's `app_storage.json`
+ * with the active Rudex voice mode while preserving every other developer flag override.
+ * - "dictation_stt"          -> sets "enable-audio-transcription": true
+ * - "voice_memo"/"audio_clip"-> sets "enable-audio-transcription": false
+ * - "native" / cleanup       -> unconditionally deletes "enable-audio-transcription"
+ */
+function syncHostVoiceFlagOverride(voiceInputMode, options) {
+  const opts = options && typeof options === "object" ? options : {};
+  const mode = typeof voiceInputMode === "string" && voiceInputMode.trim() ? voiceInputMode.trim() : "native";
+  const userDataDir = typeof opts.userDataDir === "string" && opts.userDataDir
+    ? opts.userDataDir
+    : (() => { try { return app.getPath("userData"); } catch { return ""; } })();
+  const appStoragePath = userDataDir ? path.join(userDataDir, "app_storage.json") : "";
+
+  const overrides = {};
+  const parseOverridesInto = (rawVal) => {
+    if (!rawVal) return;
+    try {
+      const parsed = typeof rawVal === "string" ? JSON.parse(rawVal) : rawVal;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        Object.assign(overrides, parsed);
+      }
+    } catch {}
+  };
+
+  if (typeof opts.existingSerialized === "string" && opts.existingSerialized.trim()) {
+    parseOverridesInto(opts.existingSerialized);
+  }
+
+  let storageObj = null;
+  let diskExists = false;
+  if (appStoragePath) {
+    try {
+      diskExists = fs.existsSync(appStoragePath);
+      if (diskExists) {
+        const parsedStorage = JSON.parse(fs.readFileSync(appStoragePath, "utf8"));
+        if (parsedStorage && typeof parsedStorage === "object" && !Array.isArray(parsedStorage)) {
+          storageObj = parsedStorage;
+          parseOverridesInto(storageObj[VOICE_FLAG_STORAGE_KEY]);
+        }
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: "APP_STORAGE_READ_FAILED",
+        detail: err && err.message ? err.message : String(err),
+        mode,
+        key: VOICE_FLAG_STORAGE_KEY,
+      };
+    }
+  }
+
+  // Strip obsolete Rudex marker properties so Antigravity sees clean Mendel flags only.
+  delete overrides.__rudexVoiceStt;
+  delete overrides.streamingAudioFeature;
+
+  if (mode === "dictation_stt") {
+    overrides["enable-audio-transcription"] = true;
+  } else if (mode === "voice_memo" || mode === "audio_clip") {
+    overrides["enable-audio-transcription"] = false;
+  } else {
+    delete overrides["enable-audio-transcription"];
+  }
+
+  const nextKeys = Object.keys(overrides);
+  const nextSerialized = nextKeys.length > 0 ? JSON.stringify(overrides) : "{}";
+  let changed = false;
+
+  if (storageObj && diskExists && opts.skipDiskWrite !== true) {
+    const hadKey = Object.prototype.hasOwnProperty.call(storageObj, VOICE_FLAG_STORAGE_KEY);
+    const prevVal = hadKey ? storageObj[VOICE_FLAG_STORAGE_KEY] : undefined;
+    const shouldWrite = nextKeys.length > 0 ? prevVal !== nextSerialized : (hadKey && prevVal !== "{}");
+    if (shouldWrite) {
+      try {
+        storageObj[VOICE_FLAG_STORAGE_KEY] = nextSerialized;
+        writeJsonAtomic(appStoragePath, storageObj);
+        changed = true;
+      } catch (err) {
+        return {
+          ok: false,
+          error: "APP_STORAGE_WRITE_FAILED",
+          detail: err && err.message ? err.message : String(err),
+          mode,
+          serialized: nextSerialized,
+          overrides,
+          key: VOICE_FLAG_STORAGE_KEY,
+        };
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    mode,
+    changed,
+    serialized: nextSerialized,
+    overrides,
+    key: VOICE_FLAG_STORAGE_KEY,
+  };
+}
+
+/**
+ * Safely reads a full-resolution local image file (absolute path or file:// URI)
+ * into a lossless base64 data URL for the Screenshot Pencil Annotator.
+ */
+function readLocalImageAsDataUrl(rawUriOrPath, options) {
+  const opts = options && typeof options === "object" ? options : {};
+  const maxBytes = typeof opts.maxBytes === "number" && opts.maxBytes > 0 ? opts.maxBytes : 20 * 1024 * 1024;
+  try {
+    let input = typeof rawUriOrPath === "string" ? rawUriOrPath.trim() : "";
+    if (!input) return { ok: false, error: "EMPTY_PATH" };
+    let resolved = "";
+    if (/^file:/i.test(input)) {
+      try {
+        resolved = fileURLToPath(input);
+      } catch {
+        // Handle occasional non-standard two-slash Windows URIs like file://C:/path/img.png
+        const stripped = input.replace(/^file:\/+/i, "");
+        const decoded = decodeURIComponent(stripped);
+        resolved = /^[a-zA-Z]:[\\/]/.test(decoded) ? decoded : "/" + decoded;
+      }
+    } else if (input.startsWith("~/") || input.startsWith("~\\")) {
+      resolved = path.join(os.homedir(), input.slice(2));
+    } else {
+      resolved = input;
+    }
+    if (!resolved || !path.isAbsolute(resolved)) {
+      return { ok: false, error: "RELATIVE_PATH_NOT_ALLOWED" };
+    }
+    const cleanPath = path.resolve(resolved);
+    const ext = path.extname(cleanPath).toLowerCase();
+    const mimeType = LOCAL_IMAGE_MIMES[ext];
+    if (!mimeType) {
+      return { ok: false, error: "UNSUPPORTED_IMAGE_TYPE" };
+    }
+    if (!fs.existsSync(cleanPath)) {
+      return { ok: false, error: "NOT_FOUND" };
+    }
+    const st = fs.statSync(cleanPath);
+    if (!st.isFile() || st.size <= 0) {
+      return { ok: false, error: "NOT_A_FILE" };
+    }
+    if (st.size > maxBytes) {
+      return { ok: false, error: "FILE_TOO_LARGE", bytes: st.size };
+    }
+    const buf = fs.readFileSync(cleanPath);
+    let width = 0;
+    let height = 0;
+    try {
+      if (nativeImage && typeof nativeImage.createFromBuffer === "function") {
+        const ni = nativeImage.createFromBuffer(buf);
+        if (ni && typeof ni.getSize === "function" && !(typeof ni.isEmpty === "function" && ni.isEmpty())) {
+          const sz = ni.getSize();
+          if (sz) {
+            width = Number(sz.width) || 0;
+            height = Number(sz.height) || 0;
+          }
+        }
+      }
+    } catch {}
+    return {
+      ok: true,
+      dataUrl: `data:${mimeType};base64,${buf.toString("base64")}`,
+      mimeType,
+      bytes: buf.length,
+      fileName: path.basename(cleanPath),
+      filePath: cleanPath,
+      width,
+      height,
+    };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : "READ_LOCAL_IMAGE_FAILED" };
+  }
 }
 
 const DEFAULT_LIVE_EDIT_INLINE = {
@@ -1645,7 +1865,7 @@ function syncDynamicPreToolUseHook(active, customHooksPath, options) {
         "node skills/rudex/scripts/rudex-hook.js";
       const baseCmd = hasBundledHookJs && isLegacyOrRelativeHookCmd(rawBaseCmd, absHookJs)
         ? resolveAbsoluteHookCommandForDir(pluginDir, "node skills/rudex/scripts/rudex-hook.js")
-        : rawBaseCmd.replace(/"/g, "");
+        : (/^\s*call\s+"/i.test(rawBaseCmd) ? rawBaseCmd.trim() : rawBaseCmd.replace(/"/g, ""));
       group.PreToolUse = [
         {
           matcher: desiredMatcher,
@@ -1674,12 +1894,14 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     const agentFlag = path.join(userDataDir, "agy_studio_agent_profile.flag");
     const policyFlag = path.join(userDataDir, "agy_studio_tool_policy.flag");
     const smartCheckFlag = path.join(userDataDir, "agy_studio_smart_check.flag");
+    const creativePaintFlag = path.join(userDataDir, "agy_studio_creative_paint.flag");
     const s = settingsArg || loadStudioSettings();
     const store = storeArg || loadStudioChatsStore();
     const chats = chatsArg || (store && store.chats) || {};
     const defProf = s && s.agentProfileDefault ? s.agentProfileDefault : null;
     const wantSmartCheck = Boolean(s && s.optimization && s.optimization.smartSelfCheck === true);
     const wantChromeProtect = Boolean(s && s.optimization && s.optimization.protectPersonalChrome === true);
+    const wantCreativePaint = Boolean(s && s.optimization && s.optimization.creativePaintMode === true);
     let needAgent = Boolean(defProf && defProf.enabled && defProf.applyToNewChats);
     let needPolicy = Boolean(
       (defProf && defProf.applyToNewChats && profileHasToolPolicy(defProf)) ||
@@ -1739,6 +1961,8 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     else if (fs.existsSync(policyFlag)) try { fs.unlinkSync(policyFlag); } catch {}
     if (wantSmartCheck) writeFileAtomic(smartCheckFlag, "1\n");
     else if (fs.existsSync(smartCheckFlag)) try { fs.unlinkSync(smartCheckFlag); } catch {}
+    if (wantCreativePaint) writeFileAtomic(creativePaintFlag, "1\n");
+    else if (fs.existsSync(creativePaintFlag)) try { fs.unlinkSync(creativePaintFlag); } catch {}
     syncDynamicPreToolUseHook(needPolicy || shouldEnablePreToolUseHook(s, userDataDir), null, {
       webSearchFreshness: Boolean(s && s.optimization && s.optimization.webSearchFreshness === true),
       includeRunCommand: needShellGate || hasUrgentLiveEditGate(s, userDataDir),
@@ -2021,6 +2245,7 @@ function saveStudioSettings(patch) {
   }
   if (pObj.optimization) {
     syncPerfAgentFlag(next);
+    try { syncHostVoiceFlagOverride(next.optimization && next.optimization.voiceInputMode); } catch {}
   }
   if (pObj.pcControl) {
     syncPcControlRuntime(next);
@@ -2269,12 +2494,61 @@ function sanitizeChatTelemetry(raw) {
   };
 }
 
+const INFLIGHT_PERSONA_TTL_MS = 3 * 60 * 1000;
+
+function normalizePersonaPromptKey(raw) {
+  return String(raw || "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 140);
+}
+
+function sanitizeInFlightNewChatPersonas(rawList, nowMs) {
+  if (!Array.isArray(rawList) || rawList.length === 0) return [];
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const out = [];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const it = rawList[i];
+    if (!it || typeof it !== "object" || it.enabled === false) continue;
+    const text = typeof it.text === "string" ? it.text.trim() : "";
+    if (!text) continue;
+    const submittedAt = toNonNegInt(it.submittedAt || it.updatedAt);
+    if (!submittedAt || now - submittedAt > INFLIGHT_PERSONA_TTL_MS) continue;
+    out.push({
+      enabled: true,
+      text,
+      activePreset: typeof it.activePreset === "string" && it.activePreset ? it.activePreset : "custom",
+      strict: it.strict !== false,
+      promptNorm: normalizePersonaPromptKey(it.promptNorm),
+      tempKey: typeof it.tempKey === "string" ? it.tempKey.trim().slice(0, 120) : "",
+      submittedAt,
+    });
+  }
+  out.sort((a, b) => b.submittedAt - a.submittedAt);
+  return out.slice(0, 4);
+}
+
+function consumeMatchingInFlightPersona(list, matchOpts) {
+  const arr = sanitizeInFlightNewChatPersonas(list);
+  if (arr.length === 0) return arr;
+  const opts = matchOpts && typeof matchOpts === "object" ? matchOpts : {};
+  const tempKey = typeof opts.tempKey === "string" ? opts.tempKey.trim().toLowerCase() : "";
+  const textNorm = typeof opts.text === "string" ? opts.text.trim() : "";
+  let idx = -1;
+  if (tempKey) {
+    idx = arr.findIndex((e) => e.tempKey && e.tempKey.toLowerCase() === tempKey);
+  }
+  if (idx < 0 && textNorm) {
+    idx = arr.findIndex((e) => e.text === textNorm);
+  }
+  if (idx >= 0) arr.splice(idx, 1);
+  return arr;
+}
+
 function sanitizeChatRecord(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
     title: typeof src.title === "string" ? src.title.trim().slice(0, 80) : "",
     updatedAt: toNonNegInt(src.updatedAt),
     personaEnabled: Boolean(src.personaEnabled),
+    personaExplicitOff: Boolean(src.personaExplicitOff),
     personaActivePreset: typeof src.personaActivePreset === "string" && src.personaActivePreset ? src.personaActivePreset : "custom",
     personaText: typeof src.personaText === "string" ? src.personaText : "",
     personaStrict: src.personaStrict !== false,
@@ -2292,9 +2566,13 @@ function syncPersonaActiveFlag(store) {
     let needFlag = Boolean(
       s.pendingNewChatPersona &&
       s.pendingNewChatPersona.enabled &&
+      (!s.pendingNewChatPersona.claimedBy || String(s.pendingNewChatPersona.claimedBy).startsWith("chat-")) &&
       typeof s.pendingNewChatPersona.text === "string" &&
       s.pendingNewChatPersona.text.trim()
     );
+    if (!needFlag && sanitizeInFlightNewChatPersonas(s.inFlightNewChatPersonas).length > 0) {
+      needFlag = true;
+    }
     if (!needFlag && typeof s.activeAgentsMdChatKey === "string" && s.activeAgentsMdChatKey) {
       needFlag = true;
     }
@@ -2336,7 +2614,7 @@ function loadStudioChatsStore() {
   try {
     if (fs.existsSync(p)) {
       const st = fs.statSync(p);
-      if (studioChatsCache && st.mtimeMs === studioChatsMtimeMs) {
+      if (studioChatsCache && st.mtimeMs === studioChatsMtimeMs && st.size === studioChatsSize) {
         return studioChatsCache;
       }
       const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
@@ -2350,16 +2628,22 @@ function loadStudioChatsStore() {
       const rawPending = parsed && parsed.pendingNewChatPersona && typeof parsed.pendingNewChatPersona === "object"
         ? parsed.pendingNewChatPersona
         : null;
-      const pendingNewChatPersona = rawPending && rawPending.enabled && typeof rawPending.text === "string" && rawPending.text.trim()
-        ? {
-            enabled: true,
-            text: rawPending.text,
-            activePreset: typeof rawPending.activePreset === "string" ? rawPending.activePreset : "custom",
-            strict: rawPending.strict !== false,
-            updatedAt: toNonNegInt(rawPending.updatedAt),
-            claimedBy: typeof rawPending.claimedBy === "string" ? rawPending.claimedBy : "",
-          }
-        : null;
+      const rawPendingClaimed = rawPending && typeof rawPending.claimedBy === "string" ? rawPending.claimedBy.trim() : "";
+      const pendingNewChatPersona =
+        rawPending &&
+        rawPending.enabled &&
+        !UUID_EXACT_RE.test(rawPendingClaimed) &&
+        typeof rawPending.text === "string" &&
+        rawPending.text.trim()
+          ? {
+              enabled: true,
+              text: rawPending.text,
+              activePreset: typeof rawPending.activePreset === "string" ? rawPending.activePreset : "custom",
+              strict: rawPending.strict !== false,
+              updatedAt: toNonNegInt(rawPending.updatedAt),
+              claimedBy: rawPendingClaimed,
+            }
+          : null;
       const rawPendingAp = parsed && parsed.pendingNewChatAgentProfile && typeof parsed.pendingNewChatAgentProfile === "object"
         ? parsed.pendingNewChatAgentProfile
         : null;
@@ -2376,11 +2660,14 @@ function loadStudioChatsStore() {
       const persistedLastActive = parsed && typeof parsed.lastActiveChatKey === "string"
         ? parsed.lastActiveChatKey.trim()
         : "";
+      const inFlightNewChatPersonas = sanitizeInFlightNewChatPersonas(parsed && parsed.inFlightNewChatPersonas);
       studioChatsMtimeMs = st.mtimeMs;
+      studioChatsSize = st.size;
       studioChatsCache = {
         version: 1,
         chats: out,
         pendingNewChatPersona,
+        inFlightNewChatPersonas,
         pendingNewChatAgentProfile,
         activeAgentsMdChatKey,
         lastActiveChatKey: persistedLastActive,
@@ -2392,11 +2679,13 @@ function loadStudioChatsStore() {
     version: 1,
     chats: {},
     pendingNewChatPersona: null,
+    inFlightNewChatPersonas: [],
     pendingNewChatAgentProfile: null,
     activeAgentsMdChatKey: "",
     lastActiveChatKey: "",
   };
   studioChatsMtimeMs = -1;
+  studioChatsSize = -1;
   return studioChatsCache;
 }
 
@@ -2419,6 +2708,7 @@ function saveStudioChatsStore(storeObj) {
     version: 1,
     chats: pruned,
     pendingNewChatPersona: s.pendingNewChatPersona || null,
+    inFlightNewChatPersonas: sanitizeInFlightNewChatPersonas(s.inFlightNewChatPersonas),
     pendingNewChatAgentProfile: s.pendingNewChatAgentProfile || null,
     activeAgentsMdChatKey: typeof s.activeAgentsMdChatKey === "string" ? s.activeAgentsMdChatKey : "",
     lastActiveChatKey: effLastActive,
@@ -2427,7 +2717,14 @@ function saveStudioChatsStore(storeObj) {
   try {
     const p = getStudioChatsPath();
     writeJsonAtomic(p, payload);
-    try { studioChatsMtimeMs = fs.statSync(p).mtimeMs; } catch { studioChatsMtimeMs = -1; }
+    try {
+      const st = fs.statSync(p);
+      studioChatsMtimeMs = st.mtimeMs;
+      studioChatsSize = st.size;
+    } catch {
+      studioChatsMtimeMs = -1;
+      studioChatsSize = -1;
+    }
   } catch (err) {
     console.warn("[Rudex] Failed to persist studio chats:", err && err.message ? err.message : err);
   }
@@ -2506,7 +2803,7 @@ function resyncActiveChatRuleFile() {
   const store = loadStudioChatsStore();
   if (lastActiveChatKey === "__new__") {
     const pending = store.pendingNewChatPersona;
-    if (pending && pending.enabled && typeof pending.text === "string" && pending.text.trim()) {
+    if (pending && pending.enabled && !pending.claimedBy && typeof pending.text === "string" && pending.text.trim()) {
       return syncPersonaRuleFile(true, pending.text, pending.strict !== false);
     }
     return syncPersonaRuleFile(false, "", true);
@@ -3452,7 +3749,7 @@ function getStudioState(activeChatKey) {
   let personaFileExists = false;
   if (normKey === "__new__") {
     const p = store.pendingNewChatPersona;
-    personaFileExists = Boolean(p && p.enabled && typeof p.text === "string" && p.text.trim());
+    personaFileExists = Boolean(p && p.enabled && !p.claimedBy && typeof p.text === "string" && p.text.trim());
   } else if (store.chats && store.chats[normKey]) {
     const rec = store.chats[normKey];
     personaFileExists = Boolean(rec && rec.personaEnabled && typeof rec.personaText === "string" && rec.personaText.trim());
@@ -3721,7 +4018,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "5.9.0");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.1.0");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -5105,20 +5402,20 @@ function pruneUnreferencedLiveEditMedia(items) {
 }
 
 function hydrateLiveEditAudioPreviews(items) {
-  const MAX_AUDIO_PREVIEW_BYTES = 2 * 1024 * 1024;
+  const MAX_AUDIO_PREVIEW_BYTES = 5 * 1024 * 1024;
   return (Array.isArray(items) ? items : []).map((it) => {
     if (!it || !Array.isArray(it.files) || it.files.length === 0) return it;
     let changed = false;
     const nextFiles = it.files.map((fl) => {
       if (!fl || typeof fl !== "object" || fl.previewDataUrl) return fl;
-      const mime = String(fl.mime || "").toLowerCase();
-      const isAudio = mime.startsWith("audio/") || /\.(?:webm|ogg|opus|wav|mp3|m4a|flac)$/i.test(String(fl.name || ""));
+      const mime = String(fl.mime || "").split(";")[0].trim().toLowerCase();
+      const isAudio = mime.startsWith("audio/") || /\.(?:webm|ogg|opus|wav|mp3|m4a|mp4|aac|flac)$/i.test(String(fl.name || ""));
       if (!isAudio || !fl.path || typeof fl.path !== "string") return fl;
       try {
         if (!fs.existsSync(fl.path)) return fl;
         const st = fs.statSync(fl.path);
         if (!st.isFile() || st.size <= 0 || st.size > MAX_AUDIO_PREVIEW_BYTES) return fl;
-        const effMime = mime.startsWith("audio/") ? mime : "audio/webm";
+        const effMime = inferLiveEditAudioMime(fl.name || fl.path, mime);
         const b64 = fs.readFileSync(fl.path).toString("base64");
         changed = true;
         return Object.assign({}, fl, { previewDataUrl: `data:${effMime};base64,${b64}` });
@@ -5357,6 +5654,32 @@ function saveLiveEditFilePayload(fileObj, idx) {
   const rawName = typeof fileObj.name === "string" && fileObj.name.trim() ? path.basename(fileObj.name.trim()) : `attachment-${idx + 1}.bin`;
   const cleanName = rawName.replace(/[^a-zA-Z0-9._\u0400-\u04FF-]/g, "_").replace(/^\.+/, "").slice(0, 72) || `attachment-${idx + 1}.bin`;
 
+  if (typeof fileObj.path === "string" && fileObj.path.trim() && fs.existsSync(fileObj.path.trim())) {
+    try {
+      const src = path.resolve(fileObj.path.trim());
+      const st = fs.statSync(src);
+      if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return null;
+      const mime = typeof fileObj.mime === "string" && fileObj.mime.trim()
+        ? fileObj.mime.split(";")[0].trim().toLowerCase()
+        : (/\.(?:webm|ogg|opus|wav|mp3|m4a|mp4|aac|flac)$/i.test(src) ? inferLiveEditAudioMime(src, "") : "application/octet-stream");
+      let finalName = cleanName;
+      if (mime.startsWith("audio/") && !/\.(?:webm|ogg|opus|wav|mp3|m4a|mp4|aac|flac)$/i.test(finalName)) {
+        finalName = (finalName.replace(/\.[^.]+$/, "") || `voice-memo-${idx + 1}`) + extFromAudioMime(mime);
+      }
+      const destName = `le-file-${Date.now()}-${++liveEditMediaSeqCounter}-${idx}-${finalName}`;
+      const destPath = path.join(mediaDir, destName);
+      fs.copyFileSync(src, destPath);
+      return {
+        name: finalName,
+        mime,
+        path: destPath,
+        sizeBytes: st.size,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   if (typeof fileObj.dataUrl === "string" && fileObj.dataUrl.startsWith("data:")) {
     const commaIdx = fileObj.dataUrl.indexOf(",");
     if (commaIdx <= 0) return null;
@@ -5366,12 +5689,18 @@ function saveLiveEditFilePayload(fileObj, idx) {
     const buf = Buffer.from(b64, "base64");
     if (!buf || buf.length === 0 || buf.length > maxBytes) return null;
     const mimeMatch = /^data:([^;,]+)/i.exec(header);
-    const mime = mimeMatch ? mimeMatch[1].toLowerCase() : (typeof fileObj.mime === "string" ? fileObj.mime : "application/octet-stream");
-    const destName = `le-file-${Date.now()}-${++liveEditMediaSeqCounter}-${idx}-${cleanName}`;
+    const mime = mimeMatch
+      ? mimeMatch[1].trim().toLowerCase()
+      : (typeof fileObj.mime === "string" && fileObj.mime.trim() ? fileObj.mime.split(";")[0].trim().toLowerCase() : "application/octet-stream");
+    let finalName = cleanName;
+    if (mime.startsWith("audio/") && !/\.(?:webm|ogg|opus|wav|mp3|m4a|mp4|aac|flac)$/i.test(finalName)) {
+      finalName = (finalName.replace(/\.[^.]+$/, "") || `voice-memo-${idx + 1}`) + extFromAudioMime(mime);
+    }
+    const destName = `le-file-${Date.now()}-${++liveEditMediaSeqCounter}-${idx}-${finalName}`;
     const destPath = path.join(mediaDir, destName);
     fs.writeFileSync(destPath, buf);
     return {
-      name: cleanName,
+      name: finalName,
       mime,
       path: destPath,
       sizeBytes: buf.length,
@@ -6106,12 +6435,21 @@ function hasRudexPluginFiles(pluginsBaseDir) {
   }
 }
 
+function getUnwrappedFs() {
+  try {
+    return require("original-fs");
+  } catch {
+    return fs;
+  }
+}
+
 function restoreStockAppAsarInBackground(resourcesDir) {
+  const rawFs = getUnwrappedFs();
   const resDir = resourcesDir || process.resourcesPath || path.resolve(__dirname, "..", "..");
-  if (!resDir || !fs.existsSync(resDir)) return { restored: false, asarValid: false, backupCount: 0 };
+  if (!resDir || !rawFs.existsSync(resDir)) return { restored: false, asarValid: false, backupCount: 0 };
   const asarPath = path.join(resDir, "app.asar");
   const hasValidAsar = () => {
-    try { return fs.existsSync(asarPath) && fs.statSync(asarPath).size > 0; } catch { return false; }
+    try { return rawFs.existsSync(asarPath) && rawFs.statSync(asarPath).size > 0; } catch { return false; }
   };
   const cmpVer = (a, b) => {
     const p = (v) => String(v || "").trim().replace(/^v/i, "").split(/[-+]/)[0].split(".").map((n) => parseInt(n, 10) || 0);
@@ -6126,13 +6464,13 @@ function restoreStockAppAsarInBackground(resourcesDir) {
   };
   const backups = [];
   try {
-    const entries = fs.readdirSync(resDir);
+    const entries = rawFs.readdirSync(resDir);
     for (let i = 0; i < entries.length; i += 1) {
       const m = /^app\.asar\.orig-(.+)$/.exec(entries[i]);
       if (!m) continue;
       const bp = path.join(resDir, entries[i]);
       try {
-        const st = fs.statSync(bp);
+        const st = rawFs.statSync(bp);
         if (st.isFile() && st.size > 0) backups.push({ version: m[1], path: bp });
       } catch {}
     }
@@ -6143,13 +6481,13 @@ function restoreStockAppAsarInBackground(resourcesDir) {
   if (!hasValidAsar() && backups.length > 0) {
     const tmpAsar = path.join(resDir, "app.asar.rudex-restore.tmp");
     try {
-      fs.copyFileSync(backups[0].path, tmpAsar);
-      if (fs.statSync(tmpAsar).size > 0) {
-        fs.renameSync(tmpAsar, asarPath);
+      rawFs.copyFileSync(backups[0].path, tmpAsar);
+      if (rawFs.statSync(tmpAsar).size > 0) {
+        rawFs.renameSync(tmpAsar, asarPath);
         restored = true;
       }
     } catch {
-      try { if (fs.existsSync(tmpAsar)) fs.unlinkSync(tmpAsar); } catch {}
+      try { if (rawFs.existsSync(tmpAsar)) rawFs.unlinkSync(tmpAsar); } catch {}
     }
   }
   return { restored, asarValid: hasValidAsar(), backupCount: backups.length };
@@ -6161,9 +6499,10 @@ function scheduleRemovedAppCleanupOnQuit(resourcesDir) {
   const resDir = resourcesDir || process.resourcesPath || path.resolve(__dirname, "..", "..");
   app.once("will-quit", () => {
     try {
+      const rawFs = getUnwrappedFs();
       const appDir = path.join(resDir, "app");
       const asarPath = path.join(resDir, "app.asar");
-      if (!fs.existsSync(appDir) || !fs.existsSync(asarPath)) return;
+      if (!rawFs.existsSync(appDir) || !rawFs.existsSync(asarPath)) return;
       const scriptPath = path.join(os.tmpdir(), "rudex-live-cleanup.js");
       const scriptSrc = [
         `"use strict";`,
@@ -6228,8 +6567,9 @@ function handlePluginRemovedLive(opts = {}) {
   try { if (deliveredWatcher && typeof deliveredWatcher.close === "function") deliveredWatcher.close(); } catch {}
   deliveredWatcher = null;
   stopOsSummonWatcher();
+  try { stopPcEngineDaemonQuietly(); } catch {}
 
-  // 2. Remove stale Rudex runtime flags, OS scheduled quota tasks & legacy persona rule file
+  // 2. Remove stale Rudex runtime flags, anchor stores, OS scheduled quota tasks & legacy persona rule file
   try {
     syncWindowsOfflineQuotaTask(true);
   } catch {}
@@ -6241,7 +6581,19 @@ function handlePluginRemovedLive(opts = {}) {
       userDataDir ? path.join(userDataDir, "agy_studio_thinking_ru.flag") : "",
       userDataDir ? path.join(userDataDir, "agy_studio_agent_profile.flag") : "",
       userDataDir ? path.join(userDataDir, "agy_studio_tool_policy.flag") : "",
+      userDataDir ? path.join(userDataDir, "agy_studio_smart_check.flag") : "",
+      userDataDir ? path.join(userDataDir, "agy_studio_creative_paint.flag") : "",
       userDataDir ? path.join(userDataDir, "agy_studio_perf_agent.flag") : "",
+      userDataDir ? path.join(userDataDir, "rudex_pc_config.json") : "",
+      userDataDir ? path.join(userDataDir, "rudex_os_summon.json") : "",
+      userDataDir ? path.join(userDataDir, "rudex_os_summon_agent.json") : "",
+      userDataDir ? path.join(userDataDir, "rudex_auto_repatch.json") : "",
+      userDataDir ? path.join(userDataDir, "studio_os_anchors.json") : "",
+      userDataDir ? path.join(userDataDir, "studio_persona_anchors.json") : "",
+      userDataDir ? path.join(userDataDir, "studio_agent_anchors.json") : "",
+      userDataDir ? path.join(userDataDir, "studio_smart_check_anchors.json") : "",
+      userDataDir ? path.join(userDataDir, "studio_creative_paint_anchors.json") : "",
+      userDataDir ? path.join(userDataDir, "studio_thinking_anchors.json") : "",
       userDataDir ? path.join(userDataDir, "studio_live_edits", "pending.flag") : "",
       userDataDir ? path.join(userDataDir, "rudex-quota-notify.js") : "",
       userDataDir ? path.join(userDataDir, "rudex-quota-notify-payload.json") : "",
@@ -6252,6 +6604,9 @@ function handlePluginRemovedLive(opts = {}) {
       const fp = staleFlags[i];
       if (!fp) continue;
       try { if (fs.existsSync(fp)) fs.unlinkSync(fp); } catch {}
+    }
+    if (userDataDir) {
+      try { syncHostVoiceFlagOverride("native", { userDataDir }); } catch {}
     }
   } catch {}
 
@@ -6445,6 +6800,7 @@ function registerI18nIpc() {
   const bootSettings = loadStudioSettings();
   syncPcControlRuntime(bootSettings);
   syncAgentProfileFlags(bootSettings);
+  try { syncHostVoiceFlagOverride(bootSettings.optimization && bootSettings.optimization.voiceInputMode); } catch {}
   const needsCurtainForAppearance = (appCfg) => Boolean(
     appCfg && (
       (appCfg.presetId && appCfg.presetId !== "native") ||
@@ -6575,28 +6931,17 @@ function registerI18nIpc() {
     const titleStr = typeof p.title === "string" ? p.title.trim().slice(0, 80) : "";
     const store = loadStudioChatsStore();
     if (key === "__new__") {
-      const dp = p.draftPersona && typeof p.draftPersona === "object" ? p.draftPersona : null;
-      const existingPendingPersona =
-        p.clearDraftPersona !== true &&
-        store.pendingNewChatPersona &&
-        !store.pendingNewChatPersona.claimedBy &&
-        store.pendingNewChatPersona.enabled &&
-        typeof store.pendingNewChatPersona.text === "string" &&
-        store.pendingNewChatPersona.text.trim()
-          ? store.pendingNewChatPersona
-          : null;
-      const effPersonaEnabled = dp
-        ? Boolean(dp.personaEnabled && typeof dp.personaText === "string" && dp.personaText.trim())
-        : Boolean(existingPendingPersona);
-      const effPersonaText = dp
-        ? (typeof dp.personaText === "string" ? dp.personaText : "")
-        : (existingPendingPersona ? existingPendingPersona.text : "");
-      const effPersonaPreset = dp && typeof dp.personaActivePreset === "string"
+      // Every New Chat starts with Persona OFF unless the caller explicitly passes an enabled draftPersona
+      // armed for THIS unsent New Chat (never resurrect a stale pendingNewChatPersona from disk!).
+      const dp = p.clearDraftPersona === true
+        ? null
+        : (p.draftPersona && typeof p.draftPersona === "object" ? p.draftPersona : null);
+      const effPersonaEnabled = Boolean(dp && dp.personaEnabled && typeof dp.personaText === "string" && dp.personaText.trim());
+      const effPersonaText = effPersonaEnabled ? dp.personaText : "";
+      const effPersonaPreset = effPersonaEnabled && typeof dp.personaActivePreset === "string" && dp.personaActivePreset
         ? dp.personaActivePreset
-        : (existingPendingPersona && existingPendingPersona.activePreset ? existingPendingPersona.activePreset : "custom");
-      const effPersonaStrict = dp
-        ? dp.personaStrict !== false
-        : (existingPendingPersona ? existingPendingPersona.strict !== false : true);
+        : "custom";
+      const effPersonaStrict = effPersonaEnabled ? dp.personaStrict !== false : true;
       const dap = p.draftAgentProfile && typeof p.draftAgentProfile === "object" ? sanitizeAgentProfile(p.draftAgentProfile) : null;
       const existingPendingAp = store.pendingNewChatAgentProfile && !store.pendingNewChatAgentProfile.claimedBy && store.pendingNewChatAgentProfile.profile
         ? sanitizeAgentProfile(store.pendingNewChatAgentProfile.profile)
@@ -6636,18 +6981,24 @@ function registerI18nIpc() {
     const chats = store.chats;
     let changed = false;
     const migrateKey = normalizeChatKey(p.migrateFromKey);
+    const isRealUuid = UUID_EXACT_RE.test(key);
+    const isTempMigration = migrateKey !== "__new__" && migrateKey !== key && migrateKey.startsWith("chat-");
     const fb = p.fallbackPersona && typeof p.fallbackPersona === "object" ? p.fallbackPersona : null;
-    if (migrateKey !== "__new__" && migrateKey !== key && migrateKey.startsWith("chat-")) {
+    if (isTempMigration) {
       try { migrateComposerDraftKey(migrateKey, key); } catch {}
     }
-    if (!chats[key] && migrateKey !== "__new__" && migrateKey !== key && migrateKey.startsWith("chat-") && chats[migrateKey]) {
+    if (!chats[key] && isTempMigration && chats[migrateKey]) {
       chats[key] = sanitizeChatRecord(Object.assign({}, chats[migrateKey], {
         title: titleStr || chats[migrateKey].title || "",
         updatedAt: Date.now(),
       }));
       delete chats[migrateKey];
-      if (store.pendingNewChatPersona && (!store.pendingNewChatPersona.claimedBy || store.pendingNewChatPersona.claimedBy === migrateKey)) {
-        store.pendingNewChatPersona = Object.assign({}, store.pendingNewChatPersona, { claimedBy: key });
+      if (store.pendingNewChatPersona) {
+        if (isRealUuid) {
+          store.pendingNewChatPersona = null;
+        } else if (!store.pendingNewChatPersona.claimedBy || store.pendingNewChatPersona.claimedBy === migrateKey) {
+          store.pendingNewChatPersona = Object.assign({}, store.pendingNewChatPersona, { claimedBy: key });
+        }
       }
       changed = true;
     } else if (!chats[key] && p.promoteFromNew && typeof p.promoteFromNew === "object") {
@@ -6660,12 +7011,16 @@ function registerI18nIpc() {
         agentProfile: promo.agentProfile || pendingAp || null,
         updatedAt: Date.now(),
       }));
-      if (store.pendingNewChatPersona && promo.personaEnabled && typeof promo.personaText === "string" && promo.personaText.trim()) {
-        // Keep pendingNewChatPersona claimable by real UUID if key is still a temporary "chat-*" UI key
-        store.pendingNewChatPersona = Object.assign({}, store.pendingNewChatPersona, {
-          claimedBy: key,
-          updatedAt: Date.now(),
-        });
+      if (store.pendingNewChatPersona) {
+        if (!isRealUuid && promo.personaEnabled && typeof promo.personaText === "string" && promo.personaText.trim()) {
+          // Keep pendingNewChatPersona claimable by real UUID ONLY while key is still a temporary "chat-*" UI key
+          store.pendingNewChatPersona = Object.assign({}, store.pendingNewChatPersona, {
+            claimedBy: key,
+            updatedAt: Date.now(),
+          });
+        } else {
+          store.pendingNewChatPersona = null;
+        }
       }
       if (store.pendingNewChatAgentProfile) {
         store.pendingNewChatAgentProfile = Object.assign({}, store.pendingNewChatAgentProfile, { claimedBy: key });
@@ -6677,7 +7032,7 @@ function registerI18nIpc() {
         updatedAt: Date.now(),
       }));
       changed = true;
-    } else if (!chats[key] && fb && fb.personaEnabled && typeof fb.personaText === "string" && fb.personaText.trim()) {
+    } else if (!chats[key] && isTempMigration && fb && fb.personaEnabled && typeof fb.personaText === "string" && fb.personaText.trim()) {
       chats[key] = sanitizeChatRecord({
         title: titleStr,
         updatedAt: Date.now(),
@@ -6687,21 +7042,28 @@ function registerI18nIpc() {
         personaStrict: fb.personaStrict !== false,
       });
       changed = true;
-    } else if (chats[key] && fb && fb.personaEnabled && typeof fb.personaText === "string" && fb.personaText.trim() && !chats[key].personaEnabled) {
-      chats[key] = sanitizeChatRecord(Object.assign({}, chats[key], {
-        title: titleStr || chats[key].title || "",
-        updatedAt: Date.now(),
-        personaEnabled: true,
-        personaActivePreset: typeof fb.personaActivePreset === "string" ? fb.personaActivePreset : (chats[key].personaActivePreset || "custom"),
-        personaText: fb.personaText,
-        personaStrict: fb.personaStrict !== false,
-      }));
-      changed = true;
     } else if (chats[key] && titleStr && !chats[key].title) {
       chats[key].title = titleStr;
       changed = true;
     }
-    if (UUID_EXACT_RE.test(key) && (p.promoteFromNew || (migrateKey && migrateKey !== "__new__"))) {
+    // Once bound to any real UUID (or switching away to an existing chat), never leave pendingNewChatPersona behind to leak into the next New Chat
+    if (store.pendingNewChatPersona) {
+      if (isRealUuid || (!p.promoteFromNew && store.pendingNewChatPersona.claimedBy !== key)) {
+        store.pendingNewChatPersona = null;
+        changed = true;
+      }
+    }
+    if (isRealUuid && (p.promoteFromNew || isTempMigration) && chats[key] && chats[key].personaEnabled && chats[key].personaText.trim()) {
+      const nextInFlight = consumeMatchingInFlightPersona(store.inFlightNewChatPersonas, {
+        tempKey: isTempMigration ? migrateKey : "",
+        text: chats[key].personaText,
+      });
+      if (nextInFlight.length !== (Array.isArray(store.inFlightNewChatPersonas) ? store.inFlightNewChatPersonas.length : 0)) {
+        store.inFlightNewChatPersonas = nextInFlight;
+        changed = true;
+      }
+    }
+    if (isRealUuid && (p.promoteFromNew || (migrateKey && migrateKey !== "__new__"))) {
       promotePendingLiveEditsChatKey([p.promoteFromNew ? "__new__" : "", migrateKey], key);
     }
     const rec = chats[key] ? sanitizeChatRecord(chats[key]) : defaultChatRecord(titleStr);
@@ -6757,10 +7119,29 @@ function registerI18nIpc() {
         title: titleStr || prev.title || "",
         updatedAt: Date.now(),
         personaEnabled: activeEnabled,
+        personaExplicitOff: !activeEnabled,
         personaActivePreset: presetId,
         personaText: text,
         personaStrict: strictMode,
       }));
+      if (UUID_EXACT_RE.test(key) || !activeEnabled) {
+        store.pendingNewChatPersona = null;
+      }
+      if (p.markSubmitted === true && activeEnabled && text.trim() && key.startsWith("chat-")) {
+        const promptNorm = normalizePersonaPromptKey(p.promptText);
+        const existing = sanitizeInFlightNewChatPersonas(store.inFlightNewChatPersonas)
+          .filter((e) => !(e.tempKey === key && e.promptNorm === promptNorm));
+        existing.unshift({
+          enabled: true,
+          text: text.trim(),
+          activePreset: presetId,
+          strict: strictMode,
+          promptNorm,
+          tempKey: key,
+          submittedAt: Date.now(),
+        });
+        store.inFlightNewChatPersonas = existing.slice(0, 4);
+      }
       chatRec = store.chats[key];
     } else {
       store.pendingNewChatPersona = activeEnabled && text.trim()
@@ -6773,8 +7154,25 @@ function registerI18nIpc() {
             claimedBy: "",
           }
         : null;
+      if (p.markSubmitted === true && activeEnabled && text.trim()) {
+        const promptNorm = normalizePersonaPromptKey(p.promptText);
+        const nowSub = Date.now();
+        const existing = sanitizeInFlightNewChatPersonas(store.inFlightNewChatPersonas, nowSub)
+          .filter((e) => !(e.promptNorm === promptNorm && e.text === text.trim() && nowSub - e.submittedAt < 5000));
+        existing.unshift({
+          enabled: true,
+          text: text.trim(),
+          activePreset: presetId,
+          strict: strictMode,
+          promptNorm,
+          tempKey: "",
+          submittedAt: nowSub,
+        });
+        store.inFlightNewChatPersonas = existing.slice(0, 4);
+      }
       chatRec = sanitizeChatRecord({
         personaEnabled: activeEnabled,
+        personaExplicitOff: !activeEnabled,
         personaActivePreset: presetId,
         personaText: text,
         personaStrict: strictMode,
@@ -7002,7 +7400,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.0.2",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.1.0",
         outPath,
       });
       return res;
@@ -7519,45 +7917,49 @@ function registerI18nIpc() {
     }
   });
   ipcMain.handle("agy-studio:pick-live-edit-images", async () => {
-    if (!dialog || typeof dialog.showOpenDialog !== "function") {
-      return { ok: false, error: "DIALOG_UNAVAILABLE" };
+    try {
+      if (!dialog || typeof dialog.showOpenDialog !== "function") {
+        return { ok: false, error: "DIALOG_UNAVAILABLE" };
+      }
+      const parentWin = getFocusedOrFirstWindow();
+      const res = await dialog.showOpenDialog(parentWin, {
+        title: tr("Выберите фото для дополнения", "Select images for supplement"),
+        properties: ["openFile", "multiSelections"],
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
+      });
+      if (!res || res.canceled || !Array.isArray(res.filePaths) || res.filePaths.length === 0) {
+        return { ok: false, canceled: true };
+      }
+      const items = [];
+      for (let i = 0; i < Math.min(res.filePaths.length, 4); i += 1) {
+        const fp = path.resolve(res.filePaths[i]);
+        try {
+          const ext = path.extname(fp).toLowerCase();
+          const st = fs.statSync(fp);
+          if (!st.isFile() || st.size <= 0 || st.size > 15 * 1024 * 1024) continue;
+          allowedLiveEditSourcePaths.add(fp);
+          if (allowedLiveEditSourcePaths.size > 60) {
+            const oldest = allowedLiveEditSourcePaths.values().next().value;
+            allowedLiveEditSourcePaths.delete(oldest);
+          }
+          const mime = STUDIO_MEDIA_MIMES[ext] || "image/png";
+          let previewDataUrl = "";
+          if (st.size <= 4 * 1024 * 1024) {
+            previewDataUrl = "data:" + mime + ";base64," + fs.readFileSync(fp).toString("base64");
+          }
+          items.push({
+            name: path.basename(fp),
+            sourcePath: fp,
+            mime,
+            sizeBytes: st.size,
+            previewDataUrl,
+          });
+        } catch {}
+      }
+      return { ok: items.length > 0, items };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : "PICK_IMAGES_FAILED" };
     }
-    const parentWin = getFocusedOrFirstWindow();
-    const res = await dialog.showOpenDialog(parentWin, {
-      title: tr("Выберите фото для дополнения", "Select images for supplement"),
-      properties: ["openFile", "multiSelections"],
-      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
-    });
-    if (!res || res.canceled || !Array.isArray(res.filePaths) || res.filePaths.length === 0) {
-      return { ok: false, canceled: true };
-    }
-    const items = [];
-    for (let i = 0; i < Math.min(res.filePaths.length, 4); i += 1) {
-      const fp = path.resolve(res.filePaths[i]);
-      try {
-        const ext = path.extname(fp).toLowerCase();
-        const st = fs.statSync(fp);
-        if (!st.isFile() || st.size <= 0 || st.size > 15 * 1024 * 1024) continue;
-        allowedLiveEditSourcePaths.add(fp);
-        if (allowedLiveEditSourcePaths.size > 60) {
-          const oldest = allowedLiveEditSourcePaths.values().next().value;
-          allowedLiveEditSourcePaths.delete(oldest);
-        }
-        const mime = STUDIO_MEDIA_MIMES[ext] || "image/png";
-        let previewDataUrl = "";
-        if (st.size <= 4 * 1024 * 1024) {
-          previewDataUrl = "data:" + mime + ";base64," + fs.readFileSync(fp).toString("base64");
-        }
-        items.push({
-          name: path.basename(fp),
-          sourcePath: fp,
-          mime,
-          sizeBytes: st.size,
-          previewDataUrl,
-        });
-      } catch {}
-    }
-    return { ok: items.length > 0, items };
   });
   ipcMain.handle("agy-studio:clear-live-edits", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
@@ -7766,6 +8168,13 @@ function registerI18nIpc() {
     if (reason !== "new-turn" || p.forceCancelPending === true || p.cancelPending === true) {
       for (const ent of readLiveEditDir(queueDir)) {
         if (!matchesChat(ent.item)) continue;
+        const claimPath = `${ent.fullPath}.claim-cancel-${process.pid}-${Math.random().toString(36).slice(2, 6)}`;
+        try {
+          // Atomically claim before moving to expiredDir so a concurrently delivered item is never duplicated
+          fs.renameSync(ent.fullPath, claimPath);
+        } catch {
+          continue;
+        }
         const nextIt = Object.assign({}, ent.item, {
           status: "cancelled",
           cancelledAt: now,
@@ -7773,9 +8182,11 @@ function registerI18nIpc() {
         });
         try {
           writeJsonAtomic(path.join(expiredDir, ent.fileName), nextIt);
-          fs.unlinkSync(ent.fullPath);
+          try { fs.unlinkSync(claimPath); } catch {}
           clearedCount += 1;
-        } catch {}
+        } catch {
+          try { if (fs.existsSync(claimPath) && !fs.existsSync(ent.fullPath)) fs.renameSync(claimPath, ent.fullPath); } catch {}
+        }
       }
     }
 
@@ -8032,6 +8443,23 @@ function registerI18nIpc() {
       return { ok: false, error: err && err.message ? err.message : "CLIPBOARD_READ_FAILED" };
     }
   });
+  ipcMain.handle("agy-studio:read-local-image", (_event, payload) => {
+    const raw = typeof payload === "string"
+      ? payload
+      : (payload && typeof payload === "object" ? (payload.uri || payload.filePath || payload.path || "") : "");
+    return readLocalImageAsDataUrl(raw);
+  });
+  ipcMain.handle("agy-studio:sync-voice-flag-override", (_event, payload) => {
+    const p = payload && typeof payload === "object" ? payload : {};
+    const curS = loadStudioSettings();
+    const mode = typeof p.mode === "string" && p.mode.trim()
+      ? p.mode.trim()
+      : ((curS.optimization && curS.optimization.voiceInputMode) || "dictation_stt");
+    return syncHostVoiceFlagOverride(mode, {
+      existingSerialized: typeof p.existingSerialized === "string" ? p.existingSerialized : "",
+      skipDiskWrite: p.skipDiskWrite === true,
+    });
+  });
   ipcMain.handle("agy-studio:write-clipboard-image", (_event, payload) => {
     try {
       const dataUrl = payload && typeof payload.dataUrl === "string" ? payload.dataUrl : "";
@@ -8226,15 +8654,15 @@ function registerI18nIpc() {
     }
   });
   ipcMain.handle("agy-studio:import-config-json", async () => {
-    if (!dialog || typeof dialog.showOpenDialog !== "function") return { ok: false, error: "DIALOG_UNAVAILABLE" };
-    const parentWin = getFocusedOrFirstWindow();
-    const res = await dialog.showOpenDialog(parentWin, {
-      title: tr("Импорт профиля Rudex", "Import Rudex Profile"),
-      properties: ["openFile"],
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    });
-    if (!res || res.canceled || !Array.isArray(res.filePaths) || !res.filePaths[0]) return { ok: false, canceled: true };
     try {
+      if (!dialog || typeof dialog.showOpenDialog !== "function") return { ok: false, error: "DIALOG_UNAVAILABLE" };
+      const parentWin = getFocusedOrFirstWindow();
+      const res = await dialog.showOpenDialog(parentWin, {
+        title: tr("Импорт профиля Rudex", "Import Rudex Profile"),
+        properties: ["openFile"],
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!res || res.canceled || !Array.isArray(res.filePaths) || !res.filePaths[0]) return { ok: false, canceled: true };
       const parsed = JSON.parse(fs.readFileSync(res.filePaths[0], "utf8"));
       const rawSettings = parsed && parsed.settings && typeof parsed.settings === "object" ? parsed.settings : parsed;
       if (!rawSettings || typeof rawSettings !== "object") return { ok: false, error: "INVALID_PROFILE" };
@@ -8308,6 +8736,21 @@ function registerI18nIpc() {
     return triggerWinPilotSummon(withVoice);
   });
   ipcMain.handle("agy-studio:pc-engine-status", async () => {
+    if (process.platform !== "win32") {
+      try {
+        const unixCandidates = [
+          path.join(getPluginsBaseDir(), "rudex", "skills", "rudex", "pc-engine", "rudex-pc-unix.js"),
+          path.join(__dirname, "..", "pc-engine", "rudex-pc-unix.js"),
+        ];
+        const foundUnix = unixCandidates.find((p) => fs.existsSync(p)) || "";
+        if (foundUnix) {
+          return { ok: true, engine: "unix-node", platform: process.platform, scriptPath: foundUnix };
+        }
+        return { ok: false, error: "PC_ENGINE_UNIX_MISSING", platform: process.platform };
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : "PC_STATUS_ERROR" };
+      }
+    }
     return runRudexPcCli(["--direct", "status"], 2500);
   });
   ipcMain.handle("agy-studio:pc-test-hud", async (_event, payload) => {
@@ -8347,6 +8790,8 @@ exports.loadStudioSettings = loadStudioSettings;
 exports.saveStudioSettings = saveStudioSettings;
 exports.sanitizeSettingsPresets = sanitizeSettingsPresets;
 exports.syncPerfAgentFlag = syncPerfAgentFlag;
+exports.syncHostVoiceFlagOverride = syncHostVoiceFlagOverride;
+exports.readLocalImageAsDataUrl = readLocalImageAsDataUrl;
 exports.PRE_TOOL_USE_MATCHER = PRE_TOOL_USE_MATCHER;
 exports.shouldEnablePreToolUseHook = shouldEnablePreToolUseHook;
 exports.syncDynamicPreToolUseHook = syncDynamicPreToolUseHook;

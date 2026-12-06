@@ -23,6 +23,8 @@ find_node_bin() {
     "$HOME/.volta/bin/node" \
     "$HOME/.asdf/shims/node" \
     "$HOME/.mise/shims/node" \
+    "$HOME/.local/share/fnm/aliases/default/bin/node" \
+    "$HOME/.fnm/aliases/default/bin/node" \
     "$HOME/.local/bin/node"; do
     if [ -x "$cand" ]; then
       printf '%s\n' "$cand"

@@ -1424,8 +1424,8 @@ namespace WinPilot
             long hwnd = 0;
             if (!fullScreen)
             {
-                bool hasExplicit = args.ContainsKey("hwnd") || !string.IsNullOrEmpty(JsonLite.GetStr(args, "window", null));
-                WindowInfo win = ResolveTargetWindow(args);
+                bool hasExplicit = JsonLite.GetLong(args, "hwnd", 0) != 0 || !string.IsNullOrEmpty(JsonLite.GetStr(args, "window", null));
+                WindowInfo win = hasExplicit ? ResolveTargetWindow(args, false) : ResolveTargetWindow(args);
                 if (hasExplicit && win == null)
                     throw new InvalidOperationException("Target window not found for screenshot: " + JsonLite.GetStr(args, "window", JsonLite.GetStr(args, "hwnd", "")));
                 if (win != null) hwnd = win.Hwnd;
@@ -1632,6 +1632,7 @@ namespace WinPilot
                         if (clickY < wr.Top + 2) clickY = wr.Top + 2;
                         else if (clickY > wr.Bottom - 2) clickY = wr.Bottom - 2;
                     }
+                    EnsureForegroundTargetReady(_activeHwnd, clickX, clickY, type == "set_value_id");
                 }
                 if (type == "set_value_id")
                 {
@@ -1754,7 +1755,10 @@ namespace WinPilot
             if (type == "click_name")
             {
                 string nameQ = JsonLite.GetStr(args, "name", JsonLite.GetStr(args, "query", JsonLite.GetStr(args, "text", JsonLite.GetStr(args, "target", ""))));
-                WindowInfo w = ResolveTargetWindow(args);
+                bool hasExplicit = JsonLite.GetLong(args, "hwnd", 0) != 0 || !string.IsNullOrEmpty(JsonLite.GetStr(args, "window", null));
+                WindowInfo w = hasExplicit ? ResolveTargetWindow(args, false) : ResolveTargetWindow(args);
+                if (hasExplicit && w == null)
+                    throw new InvalidOperationException("Target window not found for click_name: " + JsonLite.GetStr(args, "window", JsonLite.GetStr(args, "hwnd", "")));
                 string healStage;
                 ElementInfo found = _uia.FindSelfHealingByName(w, nameQ, true, out healStage);
                 if (found == null) throw new InvalidOperationException("Element not found by name (even after RU/EN + OCR self-healing): " + nameQ);
@@ -1770,7 +1774,10 @@ namespace WinPilot
             if (type == "set_value_name")
             {
                 string nameQ = JsonLite.GetStr(args, "name", JsonLite.GetStr(args, "query", JsonLite.GetStr(args, "target", "")));
-                WindowInfo w = ResolveTargetWindow(args);
+                bool hasExplicit = JsonLite.GetLong(args, "hwnd", 0) != 0 || !string.IsNullOrEmpty(JsonLite.GetStr(args, "window", null));
+                WindowInfo w = hasExplicit ? ResolveTargetWindow(args, false) : ResolveTargetWindow(args);
+                if (hasExplicit && w == null)
+                    throw new InvalidOperationException("Target window not found for set_value_name: " + JsonLite.GetStr(args, "window", JsonLite.GetStr(args, "hwnd", "")));
                 string healStage;
                 ElementInfo found = _uia.FindSelfHealingByName(w, nameQ, false, out healStage);
                 if (found == null) throw new InvalidOperationException("Element not found by name: " + nameQ);
@@ -2006,7 +2013,10 @@ namespace WinPilot
             if (type == "click_ocr" || type == "dclick_ocr")
             {
                 string q = JsonLite.GetStr(args, "name", JsonLite.GetStr(args, "query", JsonLite.GetStr(args, "text", "")));
-                WindowInfo w = ResolveTargetWindow(args);
+                bool hasExplicit = JsonLite.GetLong(args, "hwnd", 0) != 0 || !string.IsNullOrEmpty(JsonLite.GetStr(args, "window", null));
+                WindowInfo w = hasExplicit ? ResolveTargetWindow(args, false) : ResolveTargetWindow(args);
+                if (hasExplicit && w == null)
+                    throw new InvalidOperationException("Target window not found for " + type + ": " + JsonLite.GetStr(args, "window", JsonLite.GetStr(args, "hwnd", "")));
                 ElementInfo hit = _uia.FindByLiveOcr(w, q, PcConfig.Current.SelfHealSynonyms);
                 if (hit == null) throw new InvalidOperationException("OCR text not found on screen: " + q);
                 int clkCnt = (type == "dclick_ocr") ? 2 : 1;
@@ -2021,12 +2031,18 @@ namespace WinPilot
                 }
                 else
                 {
-                    if (w != null) NativeWin32.FocusWindow(new IntPtr(w.Hwnd));
+                    if (w != null)
+                    {
+                        NativeWin32.FocusWindow(new IntPtr(w.Hwnd));
+                        EnsureForegroundTargetReady(w.Hwnd, hit.Cx, hit.Cy, false);
+                    }
                     InputEngine.Click(hit.Cx, hit.Cy, button, clkCnt, cursor, moveMs);
+                    res["method"] = "SendInput.Click.OCR";
                 }
                 res["matched_text"] = hit.Name;
                 res["x"] = hit.Cx;
                 res["y"] = hit.Cy;
+                ApplyAfterVerify(args, res);
                 return res;
             }
 

@@ -262,7 +262,7 @@ namespace WinPilot
 
         private static string BuildServerInstructions()
         {
-            return "Rudex PC v7.2 (Windows, zero-hijack background-first). Use for desktop apps/games, OS state (windows/processes/audio/clipboard/monitors), MS Paint, AND live verification/E2E testing of local desktop GUI apps (Python/Tkinter, Electron, Qt, WinForms/WPF, .exe tools). Keep background:true (default) for zero mouse/focus steal; pass background:false with hwnd/window only when unfocused Electron/Canvas/game input requires foreground focus.";
+            return "Rudex PC v7.2 (Windows, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state (windows/processes/audio/clipboard/monitors), MS Paint/desktop editors, and live verification/E2E testing of local desktop GUI apps. Never replace native CLI/code/browser/image-generator/custom-animation workflows. Keep background:true (default) for zero mouse/focus steal; pass background:false with hwnd/window only when unfocused Electron/Canvas/game input requires foreground focus.";
         }
 
         private static List<object> BuildToolSchemas()
@@ -332,24 +332,36 @@ namespace WinPilot
                 ), null));
 
             tools.Add(Tool("desktop_paint",
-                "Windows 11 Microsoft Paint controller: paint reference images, render previews, or execute vector strokes. In default `mode: \"background\"`, paints completely off-screen and opens the finished artwork in MS Paint without stealing user's mouse cursor! Use `mode: \"live_strokes\"` only if the user explicitly asks to watch physical cursor painting.",
+                "MS Paint & desktop graphics editor controller (Windows): render an image onto Paint canvas (action='paint'), open quietly in Paint or target_app (Krita/Photoshop/GIMP/Paint.NET/Clip Studio) (action='open'), feathered region replacement / layer blend (action='composite'), or vector primitives (action='draw'). Use only for MS Paint / desktop graphics apps or compositing.",
                 Props(
-                    Prop("action", "string", "paint | status | preview | inspect | clear | setup | draw"),
-                    Prop("mode", "string", "auto (default: background if Background Mode enabled) | background (zero mouse hijack, opens finished canvas in MS Paint) | live_strokes (physical animated cursor drawing)"),
-                    Prop("image_path", "string", "Absolute path to reference image for paint/preview"),
-                    Prop("style", "string", "masterpiece (default) | pure_color | sketch"),
+                    Prop("action", "string", "paint (default) | composite | preview | status | open | draw | inspect | clear | setup"),
+                    Prop("mode", "string", "auto (default: background) | background (zero mouse hijack) | live_strokes (physical cursor)"),
+                    Prop("image_path", "string", "Input/overlay image path (or base layer when action='draw' & clear=false)"),
+                    Prop("base_image_path", "string", "Frozen untouched base PNG for surgical regional edits or layer stacking"),
+                    PropArray("layers", "object", "For composite: [{image_path, blend_mode?: normal|multiply|darken|screen, opacity?: 1..100, region?: [x,y,w,h], feather?, mask_shape?, x?, y?, width?, height?}]"),
+                    PropArray("region", "number", "Surgical edit box [x,y,w,h] in px or 0..1 fractions; outside stays identical to base_image_path"),
+                    Prop("feather", "number", "Soft feather radius in px (default 18 when region is set)"),
+                    Prop("mask_shape", "string", "rounded (default) | ellipse | rect"),
+                    Prop("blend_mode", "string", "normal (default) | multiply | darken | screen"),
+                    Prop("target_app", "string", "Editor to open result in instead of MS Paint (krita, photoshop, gimp, paintdotnet, clipstudio, or exe path)"),
+                    Prop("output_path", "string", "Optional output PNG path"),
+                    Prop("background_color", "string", "Canvas hex color when clear=true (e.g. '#FAF7F2')"),
+                    Prop("finish", "string", "For draw: clean (default) | hand_drawn | painterly"),
+                    Prop("style", "string", "For paint / painterly finish: masterpiece (default) | pure_color | sketch"),
                     Prop("detail", "string", "high (default) | ultra | normal"),
-                    Prop("palette_size", "integer", "CIELAB K-Means++ palette size (12..96, default 56)"),
+                    Prop("palette_size", "integer", "CIELAB palette size (12..96, default 56)"),
                     Prop("width", "integer", "Canvas width in background draw mode (default 1280)"),
                     Prop("height", "integer", "Canvas height in background draw mode (default 760)"),
-                    Prop("open_in_paint", "boolean", "In background mode, open the finished artwork in Microsoft Paint (default true)"),
+                    Prop("open_in_paint", "boolean", "Open finished PNG quietly in MS Paint / target_app (default true)"),
                     Prop("async", "string", "auto (default) | true | false"),
-                    Prop("clear", "boolean", "Clear canvas before painting (default true for paint)"),
-                    Prop("tool", "string", "For setup/draw: brush | pencil | fill | eraser"),
-                    Prop("size", "integer", "Brush size in px (1..50)"),
-                    Prop("opacity", "integer", "Brush opacity % (5..100)"),
-                    Prop("hex", "string", "24-bit hex color e.g. '#F4A27E'"),
-                    PropArray("commands", "object", "For draw: array of {tool?, color?, size?, opacity?, x?, y?, points?}")
+                    Prop("clear", "boolean", "Clear canvas before draw (default true; pass false with image_path for delta edits)"),
+                    Prop("tool", "string", "For setup/draw: ink | curve | bezier | svg_path | airbrush | blush | hatch | ellipse | circle | arc | rect | polygon | heart | star | gradient | brush | pencil | fill | eraser"),
+                    Prop("size", "integer", "Stroke/brush size in px (1..80)"),
+                    Prop("opacity", "integer", "Opacity % (1..100)"),
+                    Prop("hex", "string", "Hex color '#RRGGBB' or '#AARRGGBB'"),
+                    Prop("commands_file", "string", "Path to .json file containing commands array [...] or {\"commands\":[...]} (recommended for 10+ draw commands)"),
+                    Prop("commands_json", "string", "JSON string of commands array [...]"),
+                    PropArray("commands", "object", "Small batch of draw commands: [{tool, color?, fill?, stroke?, size?, opacity?, taper?, jitter?, points?, d?, x?, y?, cx?, cy?, rx?, ry?, r?, w?, h?, angle?, start_angle?, sweep_angle?, spacing?, from?, to?, kind?, closed?, flip_x?, mirror_x?}]")
                 ), null));
 
             if (PcConfig.Current.AllowHostShell)

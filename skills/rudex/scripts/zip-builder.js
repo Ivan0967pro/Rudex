@@ -203,7 +203,7 @@ function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
 
 function isExecutableEntryName(entryName, explicitExec) {
   if (typeof explicitExec === "boolean") return explicitExec;
-  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|install|uninstall|rudex-hook)\.js$/i.test(entryName);
+  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-motion|install|uninstall|rudex-hook)\.js$/i.test(entryName);
 }
 
 function toRawBuffer(data) {
@@ -1166,7 +1166,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.0.2",
+    pluginVersion = "6.1.0",
     outPath = "",
   } = options;
 
@@ -1514,6 +1514,7 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
     const st = fs.statSync(full);
     if (st.isFile()) {
       const isSh = /\.sh$/i.test(topFile);
+      const isCmd = /\.cmd$/i.test(topFile);
       if (isSh) {
         const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"), "utf8");
         entries.push({
@@ -1522,6 +1523,15 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
           size: lfData.length,
           mtime: st.mtime,
           executable: true,
+        });
+      } else if (isCmd) {
+        const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r?\n/g, "\r\n"), "utf8");
+        entries.push({
+          name: withPrefix(topFile),
+          data: crlfData,
+          size: crlfData.length,
+          mtime: st.mtime,
+          executable: false,
         });
       } else {
         entries.push({
@@ -1547,6 +1557,7 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
       } else if (ent.isFile()) {
         const st = fs.statSync(full);
         const isSh = /\.sh$/i.test(rel);
+        const isCmd = /\.cmd$/i.test(rel);
         if (isSh) {
           const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"), "utf8");
           entries.push({
@@ -1555,6 +1566,15 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
             size: lfData.length,
             mtime: st.mtime,
             executable: true,
+          });
+        } else if (isCmd) {
+          const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r?\n/g, "\r\n"), "utf8");
+          entries.push({
+            name: withPrefix(rel),
+            data: crlfData,
+            size: crlfData.length,
+            mtime: st.mtime,
+            executable: false,
           });
         } else {
           entries.push({
@@ -1582,6 +1602,9 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
     "skills/rudex/pc-engine/rudex-pc-unix.js",
     "skills/rudex/pc-engine/pc-runner.sh",
     "skills/rudex-pc/SKILL.md",
+    "skills/rudex-pc/references/paint-studio.md",
+    "skills/rudex-pc/scripts/rudex-motion.js",
+    "skills/rudex-pc/references/motion-studio.md",
   ];
   const entryNames = new Set(entries.map((e) => e.name));
   for (const reqRel of requiredRelPaths) {

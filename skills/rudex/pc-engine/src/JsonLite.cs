@@ -315,6 +315,15 @@ namespace WinPilot
             catch { return defVal; }
         }
 
+        public static double GetDouble(Dictionary<string, object> d, string key, double defVal)
+        {
+            if (d == null) return defVal;
+            object v;
+            if (!d.TryGetValue(key, out v) || v == null) return defVal;
+            try { return Convert.ToDouble(v, CultureInfo.InvariantCulture); }
+            catch { return defVal; }
+        }
+
         public static List<object> GetList(Dictionary<string, object> d, string key)
         {
             if (d == null) return null;

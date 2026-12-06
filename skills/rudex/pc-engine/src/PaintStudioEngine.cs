@@ -180,6 +180,28 @@ namespace WinPilot
                 res["active_opacity"] = ui.ActiveOpacity;
                 return res;
             }
+            if (action == "open")
+            {
+                string openPath = JsonLite.GetStr(args, "image_path", JsonLite.GetStr(args, "result_path", JsonLite.GetStr(args, "path", "")));
+                if (string.IsNullOrEmpty(openPath) || !File.Exists(openPath))
+                    throw new ArgumentException("Image file not found for action='open': " + openPath);
+                bool doOpen = JsonLite.GetBool(args, "open_in_paint", true);
+                string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
+                string openedApp = OpenImageInPaintQuietly(openPath, doOpen, targetApp);
+                Dictionary<string, object> openRes = new Dictionary<string, object>();
+                openRes["mode"] = "background";
+                openRes["zero_cursor_hijack"] = true;
+                openRes["status"] = "completed";
+                openRes["paint_file"] = openPath;
+                openRes["result_path"] = openPath;
+                openRes["opened_in_paint"] = !string.IsNullOrEmpty(openedApp);
+                openRes["opened_app"] = openedApp;
+                return openRes;
+            }
+            if (action == "composite" || action == "layer" || action == "merge")
+            {
+                return ExecuteCompositeLayers(args);
+            }
             if (action == "draw")
             {
                 return ExecuteSemanticDraw(uia, args);
@@ -835,9 +857,55 @@ namespace WinPilot
             return PcConfig.Current.BackgroundMode;
         }
 
-        private static void OpenImageInPaintQuietly(string pngPath, bool openInPaint)
+        private static string OpenImageInPaintQuietly(string pngPath, bool openInPaint)
         {
-            if (!openInPaint || string.IsNullOrEmpty(pngPath) || !File.Exists(pngPath)) return;
+            return OpenImageInPaintQuietly(pngPath, openInPaint, "");
+        }
+
+        private static string OpenImageInPaintQuietly(string pngPath, bool openInPaint, string targetApp)
+        {
+            if (!openInPaint || string.IsNullOrEmpty(pngPath) || !File.Exists(pngPath)) return "";
+            string launchExe = "mspaint.exe";
+            string expectedProcHint = "mspaint";
+            string openedLabel = "mspaint";
+            string cleanApp = (targetApp ?? "").Trim();
+            if (!string.IsNullOrEmpty(cleanApp))
+            {
+                string lowApp = cleanApp.ToLowerInvariant();
+                if (lowApp != "paint" && lowApp != "mspaint" && lowApp != "mspaint.exe" && lowApp != "ms paint" && lowApp != "microsoft paint")
+                {
+                    if (File.Exists(cleanApp))
+                    {
+                        launchExe = cleanApp;
+                        expectedProcHint = Path.GetFileNameWithoutExtension(cleanApp).ToLowerInvariant();
+                        openedLabel = Path.GetFileNameWithoutExtension(cleanApp);
+                    }
+                    else
+                    {
+                        AppMatch resolved = null;
+                        try { resolved = AppResolver.ResolveBest(cleanApp); } catch { }
+                        if (resolved != null && resolved.Entry != null && !string.IsNullOrEmpty(resolved.Entry.Target))
+                        {
+                            string t = resolved.Entry.Target;
+                            if (t.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string lnkExe, lnkArgs, lnkWd;
+                                if (AppResolver.ResolveShortcutTarget(t, out lnkExe, out lnkArgs, out lnkWd) && !string.IsNullOrEmpty(lnkExe))
+                                {
+                                    t = lnkExe;
+                                }
+                            }
+                            if (!string.IsNullOrEmpty(t))
+                            {
+                                launchExe = t;
+                                expectedProcHint = Path.GetFileNameWithoutExtension(t).ToLowerInvariant();
+                                openedLabel = resolved.Entry.Name ?? Path.GetFileNameWithoutExtension(t);
+                            }
+                        }
+                    }
+                }
+            }
+
             IntPtr prevFg = NativeWin32.GetForegroundWindow();
             HashSet<long> beforeHwnds = new HashSet<long>();
             try
@@ -848,7 +916,7 @@ namespace WinPilot
             catch { }
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("mspaint.exe", "\"" + pngPath + "\"");
+                ProcessStartInfo psi = new ProcessStartInfo(launchExe, "\"" + pngPath + "\"");
                 psi.UseShellExecute = true;
                 int launchedPid = 0;
                 IntPtr firstMainHwnd = IntPtr.Zero;
@@ -859,7 +927,7 @@ namespace WinPilot
                     try { firstMainHwnd = p.MainWindowHandle; } catch { }
                     try { p.Dispose(); } catch { }
                 }
-                // Tuck MS Paint cleanly behind user's current foreground window (both immediately and via 2.2s guard for Win11 Store Paint cold start)
+                // Tuck target app cleanly behind user's current foreground window (both immediately and via 2.2s guard)
                 if (prevFg != IntPtr.Zero && NativeWin32.IsWindow(prevFg))
                 {
                     IntPtr trackedPaint = IntPtr.Zero;
@@ -880,6 +948,7 @@ namespace WinPilot
                         }
                     }
 
+                    string procMatch = expectedProcHint;
                     Thread guard = new Thread(delegate ()
                     {
                         try
@@ -897,10 +966,10 @@ namespace WinPilot
                                     {
                                         WindowInfo w = curWins[i];
                                         if (w == null || w.Hwnd == prevFg.ToInt64()) continue;
-                                        bool isNewPaint = !beforeHwnds.Contains(w.Hwnd) &&
+                                        bool isNewWin = !beforeHwnds.Contains(w.Hwnd) &&
                                             ((w.Pid == launchedPid && launchedPid > 0) ||
-                                             ((w.ProcessName ?? "").ToLowerInvariant().Contains("mspaint")));
-                                        if (isNewPaint)
+                                             (!string.IsNullOrEmpty(procMatch) && (w.ProcessName ?? "").ToLowerInvariant().Contains(procMatch)));
+                                        if (isNewWin)
                                         {
                                             tracked = new IntPtr(w.Hwnd);
                                             break;
@@ -931,11 +1000,321 @@ namespace WinPilot
                     guard.IsBackground = true;
                     guard.Start();
                 }
+                return openedLabel;
             }
-            catch { }
+            catch
+            {
+                return "";
+            }
         }
 
-        private static void FloodFillBitmap(Bitmap bmp, int startX, int startY, Color fillColor)
+        private static Bitmap LoadBitmap32(string path)
+        {
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (Bitmap raw = new Bitmap(fs))
+            {
+                Bitmap copy = new Bitmap(raw.Width, raw.Height, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(copy))
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.DrawImage(raw, 0, 0, raw.Width, raw.Height);
+                }
+                return copy;
+            }
+        }
+
+        private static double SmoothStep01(double t)
+        {
+            if (t <= 0.0) return 0.0;
+            if (t >= 1.0) return 1.0;
+            return t * t * (3.0 - 2.0 * t);
+        }
+
+        private static void CompositeOverlayBitmap(Bitmap baseBmp, Bitmap overlayRaw, Dictionary<string, object> cfg)
+        {
+            if (baseBmp == null || overlayRaw == null) return;
+            int bw = baseBmp.Width;
+            int bh = baseBmp.Height;
+            string blend = JsonLite.GetStr(cfg, "blend_mode", JsonLite.GetStr(cfg, "blend", "normal")).Trim().ToLowerInvariant();
+            double opacity = Math.Max(0.0, Math.Min(100.0, JsonLite.GetDouble(cfg, "opacity", 100.0))) / 100.0;
+            if (opacity <= 0.0001) return;
+
+            int dstX = JsonLite.GetInt(cfg, "x", 0);
+            int dstY = JsonLite.GetInt(cfg, "y", 0);
+            int dstW = JsonLite.GetInt(cfg, "width", bw);
+            int dstH = JsonLite.GetInt(cfg, "height", bh);
+            if (dstW <= 0) dstW = bw;
+            if (dstH <= 0) dstH = bh;
+
+            Bitmap overlayScaled = new Bitmap(bw, bh, PixelFormat.Format32bppArgb);
+            try
+            {
+                using (Graphics g = Graphics.FromImage(overlayScaled))
+                {
+                    g.Clear(Color.Transparent);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(overlayRaw, new Rectangle(dstX, dstY, dstW, dstH));
+                }
+
+                bool hasRegion = false;
+                double rx = 0, ry = 0, rw = bw, rh = bh;
+                List<object> regList = JsonLite.GetList(cfg, "region");
+                if (regList != null && regList.Count >= 4)
+                {
+                    double v0 = Convert.ToDouble(regList[0], CultureInfo.InvariantCulture);
+                    double v1 = Convert.ToDouble(regList[1], CultureInfo.InvariantCulture);
+                    double v2 = Convert.ToDouble(regList[2], CultureInfo.InvariantCulture);
+                    double v3 = Convert.ToDouble(regList[3], CultureInfo.InvariantCulture);
+                    bool normalized = (v0 >= 0.0 && v1 >= 0.0 && v2 > 0.0 && v3 > 0.0 && v0 <= 1.05 && v1 <= 1.05 && v2 <= 1.05 && v3 <= 1.05);
+                    if (normalized)
+                    {
+                        rx = v0 * bw;
+                        ry = v1 * bh;
+                        rw = v2 * bw;
+                        rh = v3 * bh;
+                    }
+                    else
+                    {
+                        rx = v0;
+                        ry = v1;
+                        rw = v2;
+                        rh = v3;
+                    }
+                    if (rw > 1.0 && rh > 1.0) hasRegion = true;
+                }
+
+                double feather = Math.Max(0.0, JsonLite.GetDouble(cfg, "feather", hasRegion ? 18.0 : 0.0));
+                string maskShape = JsonLite.GetStr(cfg, "mask_shape", "rounded").Trim().ToLowerInvariant();
+                double rcx = rx + rw * 0.5;
+                double rcy = ry + rh * 0.5;
+                double halfW = Math.Max(1.0, rw * 0.5);
+                double halfH = Math.Max(1.0, rh * 0.5);
+                double cornerR = Math.Min(Math.Min(halfW, halfH) * 0.38, Math.Max(10.0, feather * 1.4));
+
+                BitmapData bdBase = baseBmp.LockBits(new Rectangle(0, 0, bw, bh), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                BitmapData bdOver = overlayScaled.LockBits(new Rectangle(0, 0, bw, bh), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    int bytes = Math.Abs(bdBase.Stride) * bh;
+                    byte[] baseBuf = new byte[bytes];
+                    byte[] overBuf = new byte[bytes];
+                    Marshal.Copy(bdBase.Scan0, baseBuf, 0, bytes);
+                    Marshal.Copy(bdOver.Scan0, overBuf, 0, bytes);
+                    int stride = bdBase.Stride;
+
+                    int yMin = hasRegion ? Math.Max(0, (int)Math.Floor(ry - feather - 2)) : 0;
+                    int yMax = hasRegion ? Math.Min(bh - 1, (int)Math.Ceiling(ry + rh + feather + 2)) : (bh - 1);
+                    int xMin = hasRegion ? Math.Max(0, (int)Math.Floor(rx - feather - 2)) : 0;
+                    int xMax = hasRegion ? Math.Min(bw - 1, (int)Math.Ceiling(rx + rw + feather + 2)) : (bw - 1);
+
+                    for (int y = yMin; y <= yMax; y++)
+                    {
+                        int rowOff = y * stride;
+                        for (int x = xMin; x <= xMax; x++)
+                        {
+                            double mask = 1.0;
+                            if (hasRegion)
+                            {
+                                if (maskShape == "ellipse" || maskShape == "oval" || maskShape == "circle")
+                                {
+                                    double dx = (x + 0.5 - rcx) / halfW;
+                                    double dy = (y + 0.5 - rcy) / halfH;
+                                    double dist = Math.Sqrt(dx * dx + dy * dy);
+                                    double normFeather = feather > 0.0 ? (feather / Math.Max(1.0, Math.Min(halfW, halfH))) : 0.0;
+                                    if (normFeather <= 0.0001) mask = (dist <= 1.0) ? 1.0 : 0.0;
+                                    else mask = SmoothStep01((1.0 - dist) / normFeather);
+                                }
+                                else if (maskShape == "rect" || maskShape == "box")
+                                {
+                                    double dInside = Math.Min(Math.Min(x - rx, (rx + rw) - x), Math.Min(y - ry, (ry + rh) - y));
+                                    if (feather <= 0.0001) mask = (dInside >= 0.0) ? 1.0 : 0.0;
+                                    else mask = SmoothStep01(dInside / feather);
+                                }
+                                else
+                                {
+                                    // Smooth rounded-rectangle SDF feathering
+                                    double qx = Math.Abs(x + 0.5 - rcx) - (halfW - cornerR);
+                                    double qy = Math.Abs(y + 0.5 - rcy) - (halfH - cornerR);
+                                    double outsideDist = Math.Sqrt(Math.Max(qx, 0.0) * Math.Max(qx, 0.0) + Math.Max(qy, 0.0) * Math.Max(qy, 0.0));
+                                    double insideDist = Math.Min(Math.Max(qx, qy), 0.0);
+                                    double sdf = outsideDist + insideDist - cornerR; // negative inside, positive outside
+                                    if (feather <= 0.0001) mask = (sdf <= 0.0) ? 1.0 : 0.0;
+                                    else mask = SmoothStep01((-sdf) / feather);
+                                }
+                                if (mask <= 0.0001) continue;
+                            }
+
+                            int off = rowOff + x * 4;
+                            double oa = (overBuf[off + 3] / 255.0) * opacity * mask;
+                            if (oa <= 0.0001) continue;
+
+                            double bb = baseBuf[off];
+                            double bg = baseBuf[off + 1];
+                            double br = baseBuf[off + 2];
+                            double ob = overBuf[off];
+                            double og = overBuf[off + 1];
+                            double orr = overBuf[off + 2];
+
+                            double rb, rg, rr;
+                            if (blend == "multiply" || blend == "mul")
+                            {
+                                rb = (bb * ob) / 255.0;
+                                rg = (bg * og) / 255.0;
+                                rr = (br * orr) / 255.0;
+                            }
+                            else if (blend == "darken" || blend == "min")
+                            {
+                                rb = Math.Min(bb, ob);
+                                rg = Math.Min(bg, og);
+                                rr = Math.Min(br, orr);
+                            }
+                            else if (blend == "screen" || blend == "lighten")
+                            {
+                                rb = 255.0 - ((255.0 - bb) * (255.0 - ob)) / 255.0;
+                                rg = 255.0 - ((255.0 - bg) * (255.0 - og)) / 255.0;
+                                rr = 255.0 - ((255.0 - br) * (255.0 - orr)) / 255.0;
+                            }
+                            else
+                            {
+                                rb = ob;
+                                rg = og;
+                                rr = orr;
+                            }
+
+                            double inv = 1.0 - oa;
+                            baseBuf[off] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(bb * inv + rb * oa)));
+                            baseBuf[off + 1] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(bg * inv + rg * oa)));
+                            baseBuf[off + 2] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(br * inv + rr * oa)));
+                            baseBuf[off + 3] = 255;
+                        }
+                    }
+
+                    Marshal.Copy(baseBuf, 0, bdBase.Scan0, bytes);
+                }
+                finally
+                {
+                    baseBmp.UnlockBits(bdBase);
+                    overlayScaled.UnlockBits(bdOver);
+                }
+            }
+            finally
+            {
+                overlayScaled.Dispose();
+            }
+        }
+
+        private static Dictionary<string, object> ExecuteCompositeLayers(Dictionary<string, object> args)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            string basePath = JsonLite.GetStr(args, "base_image_path", JsonLite.GetStr(args, "base_path", ""));
+            List<object> rawLayers = JsonLite.GetList(args, "layers");
+            List<Dictionary<string, object>> layerList = new List<Dictionary<string, object>>();
+
+            if (rawLayers != null && rawLayers.Count > 0)
+            {
+                for (int i = 0; i < rawLayers.Count; i++)
+                {
+                    Dictionary<string, object> item = rawLayers[i] as Dictionary<string, object>;
+                    if (item != null) layerList.Add(item);
+                }
+            }
+            else
+            {
+                string singlePath = JsonLite.GetStr(args, "image_path", JsonLite.GetStr(args, "overlay_path", ""));
+                if (!string.IsNullOrEmpty(singlePath))
+                {
+                    layerList.Add(args);
+                }
+            }
+
+            if (string.IsNullOrEmpty(basePath) && layerList.Count == 0)
+            {
+                throw new ArgumentException("desktop_paint action='composite' requires base_image_path and/or image_path / layers.");
+            }
+
+            Bitmap canvas = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(basePath))
+                {
+                    if (!File.Exists(basePath)) throw new FileNotFoundException("base_image_path not found: " + basePath);
+                    canvas = LoadBitmap32(basePath);
+                }
+                else
+                {
+                    string firstImg = JsonLite.GetStr(layerList[0], "image_path", JsonLite.GetStr(layerList[0], "path", ""));
+                    if (string.IsNullOrEmpty(firstImg) || !File.Exists(firstImg))
+                        throw new FileNotFoundException("Layer image_path not found: " + firstImg);
+                    using (Bitmap probe = LoadBitmap32(firstImg))
+                    {
+                        int cw = Math.Max(64, JsonLite.GetInt(args, "width", probe.Width));
+                        int ch = Math.Max(64, JsonLite.GetInt(args, "height", probe.Height));
+                        canvas = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
+                        string bgHex = JsonLite.GetStr(args, "background_color", "#FFFFFF");
+                        Color bgCol = Color.White;
+                        Color parsedBg;
+                        if (!string.IsNullOrEmpty(bgHex) && TryParseRichColor(bgHex, out parsedBg)) bgCol = Color.FromArgb(255, parsedBg.R, parsedBg.G, parsedBg.B);
+                        using (Graphics g0 = Graphics.FromImage(canvas)) g0.Clear(bgCol);
+                    }
+                }
+
+                int composited = 0;
+                for (int i = 0; i < layerList.Count; i++)
+                {
+                    Dictionary<string, object> lcfg = layerList[i];
+                    string lp = JsonLite.GetStr(lcfg, "image_path", JsonLite.GetStr(lcfg, "overlay_path", JsonLite.GetStr(lcfg, "path", "")));
+                    if (string.IsNullOrEmpty(lp) || !File.Exists(lp))
+                        throw new FileNotFoundException("Layer image_path not found: " + lp);
+                    using (Bitmap over = LoadBitmap32(lp))
+                    {
+                        CompositeOverlayBitmap(canvas, over, lcfg);
+                        composited++;
+                    }
+                }
+
+                string outDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+                string explicitOut = JsonLite.GetStr(args, "output_path", "");
+                if (!string.IsNullOrEmpty(explicitOut))
+                {
+                    string explicitDir = Path.GetDirectoryName(explicitOut);
+                    if (!string.IsNullOrEmpty(explicitDir)) Directory.CreateDirectory(explicitDir);
+                }
+                Directory.CreateDirectory(outDir);
+                string outPng = !string.IsNullOrEmpty(explicitOut)
+                    ? explicitOut
+                    : Path.Combine(outDir, "rudex_paint_layer_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
+                canvas.Save(outPng, ImageFormat.Png);
+
+                bool openInPaint = JsonLite.GetBool(args, "open_in_paint", true);
+                string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
+                string openedApp = OpenImageInPaintQuietly(outPng, openInPaint, targetApp);
+                sw.Stop();
+
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["action"] = "composite";
+                res["mode"] = "background";
+                res["zero_cursor_hijack"] = true;
+                res["status"] = "completed";
+                res["layers_composited"] = composited;
+                res["canvas_rect"] = new int[] { 0, 0, canvas.Width, canvas.Height };
+                res["width"] = canvas.Width;
+                res["height"] = canvas.Height;
+                res["paint_file"] = outPng;
+                res["result_path"] = outPng;
+                res["opened_in_paint"] = !string.IsNullOrEmpty(openedApp);
+                res["opened_app"] = openedApp;
+                res["elapsed_ms"] = sw.ElapsedMilliseconds;
+                return res;
+            }
+            finally
+            {
+                if (canvas != null) canvas.Dispose();
+            }
+        }
+
+        private static void FloodFillBitmap(Bitmap bmp, int startX, int startY, Color fillColor, int tolerance)
         {
             if (bmp == null) return;
             int w = bmp.Width, h = bmp.Height;
@@ -944,6 +1323,7 @@ namespace WinPilot
             if (Math.Abs(target.R - fillColor.R) <= 4 && Math.Abs(target.G - fillColor.G) <= 4 && Math.Abs(target.B - fillColor.B) <= 4)
                 return;
 
+            int tol = Math.Max(4, Math.Min(220, tolerance));
             BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
             try
             {
@@ -978,7 +1358,7 @@ namespace WinPilot
                         if (vis[nIdx]) continue;
                         int nOff = ny * stride + nx * 4;
                         int diff = Math.Abs(buf[nOff + 2] - tr) + Math.Abs(buf[nOff + 1] - tg) + Math.Abs(buf[nOff] - tb);
-                        if (diff <= 36)
+                        if (diff <= tol)
                         {
                             vis[nIdx] = true;
                             q.Enqueue(nIdx);
@@ -993,22 +1373,657 @@ namespace WinPilot
             }
         }
 
+        private static int ResolveOpacityAlpha(Dictionary<string, object> cmd, int defaultAlpha)
+        {
+            if (cmd == null || !cmd.ContainsKey("opacity") || cmd["opacity"] == null)
+                return defaultAlpha;
+            double raw = JsonLite.GetDouble(cmd, "opacity", -1.0);
+            if (raw < 0.0) return defaultAlpha;
+            if (raw > 0.0 && raw <= 1.0 && Convert.ToString(cmd["opacity"], CultureInfo.InvariantCulture).Contains("."))
+                return Math.Max(2, Math.Min(255, (int)Math.Round(raw * 255.0)));
+            int pct = Math.Max(1, Math.Min(100, (int)Math.Round(raw)));
+            return Math.Max(2, Math.Min(255, (int)Math.Round(pct * 2.55)));
+        }
+
+        private static bool TryParseRichColor(string s, out Color col)
+        {
+            col = Color.Black;
+            if (string.IsNullOrEmpty(s)) return false;
+            string t = s.Trim();
+            if (t.Length == 0 || string.Equals(t, "none", StringComparison.OrdinalIgnoreCase) || string.Equals(t, "transparent", StringComparison.OrdinalIgnoreCase))
+            {
+                col = Color.Transparent;
+                return false;
+            }
+            if (t[0] == '#')
+            {
+                int r, g, b, a;
+                if (ParseHexColorRgba(t, out r, out g, out b, out a))
+                {
+                    col = Color.FromArgb(a, r, g, b);
+                    return true;
+                }
+            }
+            if (t.StartsWith("rgb", StringComparison.OrdinalIgnoreCase))
+            {
+                int lp = t.IndexOf('(');
+                int rp = t.LastIndexOf(')');
+                if (lp > 0 && rp > lp)
+                {
+                    string[] parts = t.Substring(lp + 1, rp - lp - 1).Split(',');
+                    if (parts.Length >= 3)
+                    {
+                        int rr = Math.Max(0, Math.Min(255, (int)Math.Round(ParseFloatSafe(parts[0], 0f))));
+                        int gg = Math.Max(0, Math.Min(255, (int)Math.Round(ParseFloatSafe(parts[1], 0f))));
+                        int bb = Math.Max(0, Math.Min(255, (int)Math.Round(ParseFloatSafe(parts[2], 0f))));
+                        int aa = 255;
+                        if (parts.Length >= 4)
+                        {
+                            float af = ParseFloatSafe(parts[3], 1f);
+                            aa = af <= 1.0f ? Math.Max(0, Math.Min(255, (int)Math.Round(af * 255f))) : Math.Max(0, Math.Min(255, (int)Math.Round(af)));
+                        }
+                        col = Color.FromArgb(aa, rr, gg, bb);
+                        return true;
+                    }
+                }
+            }
+            try
+            {
+                Color named = Color.FromName(t);
+                if (named.IsKnownColor)
+                {
+                    col = Color.FromArgb(255, named.R, named.G, named.B);
+                    return true;
+                }
+            }
+            catch { }
+            int hr, hg, hb, ha;
+            if (ParseHexColorRgba(t, out hr, out hg, out hb, out ha))
+            {
+                col = Color.FromArgb(ha, hr, hg, hb);
+                return true;
+            }
+            return false;
+        }
+
+        private static float ParseFloatSafe(string s, float defVal)
+        {
+            if (string.IsNullOrEmpty(s)) return defVal;
+            float v;
+            if (float.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return v;
+            return defVal;
+        }
+
+        private static List<PointF> ExtractPointFList(Dictionary<string, object> cmd, string key)
+        {
+            List<object> raw = JsonLite.GetList(cmd, key);
+            List<PointF> pts = new List<PointF>();
+            if (raw == null) return pts;
+            for (int i = 0; i < raw.Count; i++)
+            {
+                List<object> pair = raw[i] as List<object>;
+                if (pair != null && pair.Count >= 2)
+                {
+                    pts.Add(new PointF(
+                        (float)Convert.ToDouble(pair[0], CultureInfo.InvariantCulture),
+                        (float)Convert.ToDouble(pair[1], CultureInfo.InvariantCulture)));
+                    continue;
+                }
+                Dictionary<string, object> ptObj = raw[i] as Dictionary<string, object>;
+                if (ptObj != null)
+                {
+                    pts.Add(new PointF(
+                        (float)JsonLite.GetDouble(ptObj, "x", 0.0),
+                        (float)JsonLite.GetDouble(ptObj, "y", 0.0)));
+                }
+            }
+            return pts;
+        }
+
+        private static List<PointF> DedupePointsF(List<PointF> src, float minDist)
+        {
+            List<PointF> res = new List<PointF>();
+            if (src == null) return res;
+            float minSq = minDist * minDist;
+            for (int i = 0; i < src.Count; i++)
+            {
+                PointF p = src[i];
+                if (float.IsNaN(p.X) || float.IsInfinity(p.X) || float.IsNaN(p.Y) || float.IsInfinity(p.Y)) continue;
+                if (res.Count > 0)
+                {
+                    float dx = p.X - res[res.Count - 1].X;
+                    float dy = p.Y - res[res.Count - 1].Y;
+                    if (dx * dx + dy * dy < minSq) continue;
+                }
+                res.Add(p);
+            }
+            return res;
+        }
+
+        private static List<PointF> SubdivideCatmullRom(List<PointF> ctrl, bool closed, float tension)
+        {
+            List<PointF> clean = DedupePointsF(ctrl, 0.25f);
+            if (clean.Count <= 2) return clean;
+            List<PointF> outPts = new List<PointF>(clean.Count * 8);
+            int n = clean.Count;
+            int segCount = closed ? n : (n - 1);
+            float tau = Math.Max(0.1f, Math.Min(1.0f, tension));
+
+            for (int i = 0; i < segCount; i++)
+            {
+                PointF p0 = closed ? clean[(i - 1 + n) % n] : clean[Math.Max(0, i - 1)];
+                PointF p1 = clean[i];
+                PointF p2 = clean[(i + 1) % n];
+                PointF p3 = closed ? clean[(i + 2) % n] : clean[Math.Min(n - 1, i + 2)];
+
+                float segLen = (float)Math.Sqrt((p2.X - p1.X) * (p2.X - p1.X) + (p2.Y - p1.Y) * (p2.Y - p1.Y));
+                int steps = Math.Max(4, Math.Min(36, (int)Math.Ceiling(segLen / 3.0f)));
+                int sMax = (i == segCount - 1 && !closed) ? steps : (steps - 1);
+                for (int s = 0; s <= sMax; s++)
+                {
+                    float t = (float)s / (float)steps;
+                    float t2 = t * t;
+                    float t3 = t2 * t;
+                    float m1x = tau * (p2.X - p0.X);
+                    float m1y = tau * (p2.Y - p0.Y);
+                    float m2x = tau * (p3.X - p1.X);
+                    float m2y = tau * (p3.Y - p1.Y);
+                    float h00 = 2f * t3 - 3f * t2 + 1f;
+                    float h10 = t3 - 2f * t2 + t;
+                    float h01 = -2f * t3 + 3f * t2;
+                    float h11 = t3 - t2;
+                    outPts.Add(new PointF(
+                        h00 * p1.X + h10 * m1x + h01 * p2.X + h11 * m2x,
+                        h00 * p1.Y + h10 * m1y + h01 * p2.Y + h11 * m2y));
+                }
+            }
+            return DedupePointsF(outPts, 0.2f);
+        }
+
+        private static void DrawTaperedInkStroke(Graphics g, List<PointF> polyRaw, Color col, float maxSize, float taperStart, float taperEnd, float jitterPx, int seed)
+        {
+            List<PointF> pts = DedupePointsF(polyRaw, 0.25f);
+            if (pts.Count == 0 || col.A <= 0) return;
+            if (pts.Count == 1)
+            {
+                using (SolidBrush sb = new SolidBrush(col))
+                {
+                    float r = Math.Max(0.6f, maxSize * 0.5f);
+                    g.FillEllipse(sb, pts[0].X - r, pts[0].Y - r, r * 2f, r * 2f);
+                }
+                return;
+            }
+
+            int n = pts.Count;
+            float[] cumDist = new float[n];
+            cumDist[0] = 0f;
+            for (int i = 1; i < n; i++)
+            {
+                float dx = pts[i].X - pts[i - 1].X;
+                float dy = pts[i].Y - pts[i - 1].Y;
+                cumDist[i] = cumDist[i - 1] + (float)Math.Sqrt(dx * dx + dy * dy);
+            }
+            float totalLen = cumDist[n - 1];
+            if (totalLen < 0.5f)
+            {
+                using (SolidBrush sb = new SolidBrush(col))
+                {
+                    float r = Math.Max(0.6f, maxSize * 0.5f);
+                    g.FillEllipse(sb, pts[0].X - r, pts[0].Y - r, r * 2f, r * 2f);
+                }
+                return;
+            }
+
+            PointF[] leftSide = new PointF[n];
+            PointF[] rightSide = new PointF[n];
+            float phase = (seed % 97) * 0.17f;
+
+            for (int i = 0; i < n; i++)
+            {
+                PointF prev = pts[Math.Max(0, i - 1)];
+                PointF next = pts[Math.Min(n - 1, i + 1)];
+                float tx = next.X - prev.X;
+                float ty = next.Y - prev.Y;
+                float tLen = (float)Math.Sqrt(tx * tx + ty * ty);
+                if (tLen < 0.001f) { tx = 1f; ty = 0f; tLen = 1f; }
+                float nx = -ty / tLen;
+                float ny = tx / tLen;
+
+                float t = cumDist[i] / totalLen;
+                float wScale = 1.0f;
+                if (taperStart > 0.001f && t < taperStart)
+                {
+                    float u = t / taperStart;
+                    wScale = Math.Min(wScale, 0.12f + 0.88f * (float)Math.Sin(u * Math.PI * 0.5));
+                }
+                if (taperEnd > 0.001f && t > (1.0f - taperEnd))
+                {
+                    float u = (1.0f - t) / taperEnd;
+                    wScale = Math.Min(wScale, 0.08f + 0.92f * (float)Math.Sin(Math.Max(0f, u) * Math.PI * 0.5));
+                }
+                wScale *= (0.92f + 0.08f * (float)Math.Sin(t * Math.PI));
+
+                float tremor = 0f;
+                if (jitterPx > 0.01f)
+                {
+                    float env = (float)Math.Sin(t * Math.PI);
+                    tremor = jitterPx * env * (float)(0.65 * Math.Sin(cumDist[i] * 0.055 + phase) + 0.35 * Math.Cos(cumDist[i] * 0.13 - phase * 1.7));
+                }
+
+                float cx = pts[i].X + nx * tremor;
+                float cy = pts[i].Y + ny * tremor;
+                float halfW = Math.Max(0.32f, maxSize * 0.5f * wScale);
+                leftSide[i] = new PointF(cx + nx * halfW, cy + ny * halfW);
+                rightSide[i] = new PointF(cx - nx * halfW, cy - ny * halfW);
+            }
+
+            List<PointF> outline = new List<PointF>(n * 2 + 2);
+            for (int i = 0; i < n; i++) outline.Add(leftSide[i]);
+            for (int i = n - 1; i >= 0; i--) outline.Add(rightSide[i]);
+
+            using (GraphicsPath gp = new GraphicsPath(FillMode.Winding))
+            using (SolidBrush sb = new SolidBrush(col))
+            {
+                gp.AddPolygon(outline.ToArray());
+                g.FillPath(sb, gp);
+
+                float rStart = Math.Max(0.3f, (float)Math.Sqrt((leftSide[0].X - rightSide[0].X) * (leftSide[0].X - rightSide[0].X) + (leftSide[0].Y - rightSide[0].Y) * (leftSide[0].Y - rightSide[0].Y)) * 0.5f);
+                float rEnd = Math.Max(0.25f, (float)Math.Sqrt((leftSide[n - 1].X - rightSide[n - 1].X) * (leftSide[n - 1].X - rightSide[n - 1].X) + (leftSide[n - 1].Y - rightSide[n - 1].Y) * (leftSide[n - 1].Y - rightSide[n - 1].Y)) * 0.5f);
+                if (rStart >= 0.8f) g.FillEllipse(sb, pts[0].X - rStart, pts[0].Y - rStart, rStart * 2f, rStart * 2f);
+                if (rEnd >= 0.8f) g.FillEllipse(sb, pts[n - 1].X - rEnd, pts[n - 1].Y - rEnd, rEnd * 2f, rEnd * 2f);
+            }
+        }
+
+        private static void StampSoftAirbrush(Graphics g, float cx, float cy, float rx, float ry, float angleDeg, Color baseCol)
+        {
+            if (baseCol.A <= 0 || rx < 0.5f || ry < 0.5f) return;
+            int rings = 16;
+            double targetFrac = Math.Max(0.01, Math.Min(0.995, baseCol.A / 255.0));
+            double perRingFrac = 1.0 - Math.Pow(1.0 - targetFrac, 1.0 / rings);
+            int ringAlpha = Math.Max(2, Math.Min(180, (int)Math.Round(perRingFrac * 255.0)));
+
+            GraphicsState st = g.Save();
+            try
+            {
+                g.TranslateTransform(cx, cy);
+                if (Math.Abs(angleDeg) > 0.05f) g.RotateTransform(angleDeg);
+                using (SolidBrush br = new SolidBrush(Color.FromArgb(ringAlpha, baseCol.R, baseCol.G, baseCol.B)))
+                {
+                    for (int k = 0; k < rings; k++)
+                    {
+                        float t = 1.0f - ((float)k / (float)rings) * 0.90f;
+                        float wr = rx * t;
+                        float hr = ry * t;
+                        g.FillEllipse(br, -wr, -hr, wr * 2f, hr * 2f);
+                    }
+                }
+            }
+            finally
+            {
+                g.Restore(st);
+            }
+        }
+
+        private static List<string> TokenizeSvgPath(string d)
+        {
+            List<string> tokens = new List<string>();
+            if (string.IsNullOrEmpty(d)) return tokens;
+            int i = 0, n = d.Length;
+            while (i < n)
+            {
+                char c = d[i];
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',') { i++; continue; }
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+                {
+                    tokens.Add(c.ToString());
+                    i++;
+                    continue;
+                }
+                int start = i;
+                if (d[i] == '+' || d[i] == '-') i++;
+                bool seenDot = false;
+                bool seenExp = false;
+                while (i < n)
+                {
+                    char ch = d[i];
+                    if (ch >= '0' && ch <= '9') { i++; continue; }
+                    if (ch == '.' && !seenDot && !seenExp) { seenDot = true; i++; continue; }
+                    if ((ch == 'e' || ch == 'E') && !seenExp)
+                    {
+                        seenExp = true;
+                        i++;
+                        if (i < n && (d[i] == '+' || d[i] == '-')) i++;
+                        continue;
+                    }
+                    break;
+                }
+                if (i > start) tokens.Add(d.Substring(start, i - start));
+                else i++;
+            }
+            return tokens;
+        }
+
+        private static GraphicsPath ParseSvgPathData(string d, FillMode fillMode)
+        {
+            GraphicsPath gp = new GraphicsPath(fillMode);
+            List<string> tok = TokenizeSvgPath(d);
+            if (tok.Count == 0) return gp;
+
+            int idx = 0;
+            char cmd = 'M';
+            float curX = 0f, curY = 0f;
+            float startX = 0f, startY = 0f;
+            float lastCtrlX = 0f, lastCtrlY = 0f;
+            char prevCmd = '\0';
+            bool figureOpen = false;
+
+            while (idx < tok.Count)
+            {
+                string t0 = tok[idx];
+                if (t0.Length == 1 && ((t0[0] >= 'A' && t0[0] <= 'Z') || (t0[0] >= 'a' && t0[0] <= 'z')))
+                {
+                    cmd = t0[0];
+                    idx++;
+                }
+
+                if (cmd == 'Z' || cmd == 'z')
+                {
+                    if (figureOpen) gp.CloseFigure();
+                    curX = startX; curY = startY;
+                    figureOpen = false;
+                    prevCmd = cmd;
+                    continue;
+                }
+
+                bool rel = (cmd >= 'a' && cmd <= 'z');
+                char up = char.ToUpperInvariant(cmd);
+
+                if (up == 'M')
+                {
+                    if (idx + 1 >= tok.Count) break;
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    gp.StartFigure();
+                    curX = x; curY = y; startX = x; startY = y;
+                    figureOpen = true;
+                    prevCmd = cmd;
+                    cmd = rel ? 'l' : 'L';
+                }
+                else if (up == 'L')
+                {
+                    if (idx + 1 >= tok.Count) break;
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    if (Math.Abs(x - curX) > 0.01f || Math.Abs(y - curY) > 0.01f)
+                        gp.AddLine(curX, curY, x, y);
+                    curX = x; curY = y;
+                    prevCmd = cmd;
+                }
+                else if (up == 'H')
+                {
+                    if (idx >= tok.Count) break;
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    if (Math.Abs(x - curX) > 0.01f)
+                        gp.AddLine(curX, curY, x, curY);
+                    curX = x;
+                    prevCmd = cmd;
+                }
+                else if (up == 'V')
+                {
+                    if (idx >= tok.Count) break;
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    if (Math.Abs(y - curY) > 0.01f)
+                        gp.AddLine(curX, curY, curX, y);
+                    curY = y;
+                    prevCmd = cmd;
+                }
+                else if (up == 'C')
+                {
+                    if (idx + 5 >= tok.Count) break;
+                    float x1 = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y1 = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    float x2 = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y2 = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    gp.AddBezier(curX, curY, x1, y1, x2, y2, x, y);
+                    lastCtrlX = x2; lastCtrlY = y2;
+                    curX = x; curY = y;
+                    prevCmd = cmd;
+                }
+                else if (up == 'S')
+                {
+                    if (idx + 3 >= tok.Count) break;
+                    char pu = char.ToUpperInvariant(prevCmd);
+                    float x1 = (pu == 'C' || pu == 'S') ? (2f * curX - lastCtrlX) : curX;
+                    float y1 = (pu == 'C' || pu == 'S') ? (2f * curY - lastCtrlY) : curY;
+                    float x2 = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y2 = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    gp.AddBezier(curX, curY, x1, y1, x2, y2, x, y);
+                    lastCtrlX = x2; lastCtrlY = y2;
+                    curX = x; curY = y;
+                    prevCmd = cmd;
+                }
+                else if (up == 'Q')
+                {
+                    if (idx + 3 >= tok.Count) break;
+                    float qx = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float qy = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    float c1x = curX + (2f / 3f) * (qx - curX);
+                    float c1y = curY + (2f / 3f) * (qy - curY);
+                    float c2x = x + (2f / 3f) * (qx - x);
+                    float c2y = y + (2f / 3f) * (qy - y);
+                    gp.AddBezier(curX, curY, c1x, c1y, c2x, c2y, x, y);
+                    lastCtrlX = qx; lastCtrlY = qy;
+                    curX = x; curY = y;
+                    prevCmd = cmd;
+                }
+                else if (up == 'T')
+                {
+                    if (idx + 1 >= tok.Count) break;
+                    char pu = char.ToUpperInvariant(prevCmd);
+                    float qx = (pu == 'Q' || pu == 'T') ? (2f * curX - lastCtrlX) : curX;
+                    float qy = (pu == 'Q' || pu == 'T') ? (2f * curY - lastCtrlY) : curY;
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    float c1x = curX + (2f / 3f) * (qx - curX);
+                    float c1y = curY + (2f / 3f) * (qy - curY);
+                    float c2x = x + (2f / 3f) * (qx - x);
+                    float c2y = y + (2f / 3f) * (qy - y);
+                    gp.AddBezier(curX, curY, c1x, c1y, c2x, c2y, x, y);
+                    lastCtrlX = qx; lastCtrlY = qy;
+                    curX = x; curY = y;
+                    prevCmd = cmd;
+                }
+                else if (up == 'A')
+                {
+                    if (idx + 6 >= tok.Count) break;
+                    idx += 5;
+                    float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
+                    float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
+                    if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
+                    if (Math.Abs(x - curX) > 0.01f || Math.Abs(y - curY) > 0.01f)
+                        gp.AddLine(curX, curY, x, y);
+                    curX = x; curY = y;
+                    prevCmd = cmd;
+                }
+                else
+                {
+                    idx++;
+                }
+            }
+            return gp;
+        }
+
+        private static void ApplyPaperGrain(Bitmap bmp, int amplitude)
+        {
+            if (bmp == null || amplitude <= 0) return;
+            int w = bmp.Width, h = bmp.Height;
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = bd.Stride;
+                byte[] buf = new byte[Math.Abs(stride) * h];
+                Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+                for (int y = 0; y < h; y++)
+                {
+                    int rowOff = y * stride;
+                    int yHash = y * 374761393;
+                    for (int x = 0; x < w; x++)
+                    {
+                        int off = rowOff + x * 4;
+                        int hVal = yHash + x * 668265263;
+                        hVal = (hVal ^ (hVal >> 13)) * 1274126177;
+                        int grain = ((hVal >> 24) & 7) - 3;
+                        int weave = (((x + y * 2) & 3) == 0) ? -1 : 0;
+                        int delta = ((grain + weave) * amplitude) / 3;
+                        if (delta == 0) continue;
+                        int b = buf[off] + delta - 1;
+                        int gg = buf[off + 1] + delta;
+                        int r = buf[off + 2] + delta;
+                        buf[off] = (byte)(b < 0 ? 0 : (b > 255 ? 255 : b));
+                        buf[off + 1] = (byte)(gg < 0 ? 0 : (gg > 255 ? 255 : gg));
+                        buf[off + 2] = (byte)(r < 0 ? 0 : (r > 255 ? 255 : r));
+                    }
+                }
+                Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+        }
+
+        private static void DrawGraphicsPathTaperedSubpaths(Graphics g, GraphicsPath srcPath, Color strokeCol, float sz, float tStart, float tEnd, float jitter, int seed)
+        {
+            if (srcPath == null || srcPath.PointCount < 2) return;
+            using (GraphicsPath flat = (GraphicsPath)srcPath.Clone())
+            {
+                flat.Flatten(null, 0.65f);
+                if (flat.PointCount < 2) return;
+                PointF[] pts = flat.PathPoints;
+                byte[] types = flat.PathTypes;
+                List<PointF> curSub = new List<PointF>();
+                int subIdx = 0;
+                for (int i = 0; i < pts.Length; i++)
+                {
+                    byte ptType = (byte)(types[i] & 0x07);
+                    bool isClosed = (types[i] & 0x80) != 0;
+                    if (ptType == 0 && curSub.Count > 0)
+                    {
+                        DrawTaperedInkStroke(g, curSub, strokeCol, sz, tStart, tEnd, jitter, seed + subIdx * 13);
+                        curSub.Clear();
+                        subIdx++;
+                    }
+                    curSub.Add(pts[i]);
+                    if (isClosed && curSub.Count > 1)
+                    {
+                        curSub.Add(curSub[0]);
+                        DrawTaperedInkStroke(g, curSub, strokeCol, sz, 0f, 0f, jitter, seed + subIdx * 13);
+                        curSub.Clear();
+                        subIdx++;
+                    }
+                }
+                if (curSub.Count > 0)
+                {
+                    DrawTaperedInkStroke(g, curSub, strokeCol, sz, tStart, tEnd, jitter, seed + subIdx * 13);
+                }
+            }
+        }
+
+        private static List<object> ResolveDrawCommands(Dictionary<string, object> args)
+        {
+            List<object> cmds = null;
+            string cmdFile = JsonLite.GetStr(args, "commands_file", "");
+            if (!string.IsNullOrEmpty(cmdFile))
+            {
+                if (!File.Exists(cmdFile))
+                {
+                    throw new FileNotFoundException("commands_file not found: " + cmdFile);
+                }
+                string raw = File.ReadAllText(cmdFile, Encoding.UTF8);
+                object parsed = JsonLite.Parse(raw);
+                if (parsed is List<object>)
+                {
+                    cmds = (List<object>)parsed;
+                }
+                else if (parsed is Dictionary<string, object>)
+                {
+                    cmds = JsonLite.GetList((Dictionary<string, object>)parsed, "commands");
+                }
+            }
+            if (cmds == null || cmds.Count == 0)
+            {
+                string cmdJson = JsonLite.GetStr(args, "commands_json", "");
+                if (!string.IsNullOrEmpty(cmdJson))
+                {
+                    object parsed = JsonLite.Parse(cmdJson);
+                    if (parsed is List<object>)
+                    {
+                        cmds = (List<object>)parsed;
+                    }
+                    else if (parsed is Dictionary<string, object>)
+                    {
+                        cmds = JsonLite.GetList((Dictionary<string, object>)parsed, "commands");
+                    }
+                }
+            }
+            if (cmds == null || cmds.Count == 0)
+            {
+                cmds = JsonLite.GetList(args, "commands");
+            }
+            if (cmds == null || cmds.Count == 0)
+            {
+                throw new ArgumentException("desktop_paint action='draw' received 0 drawing commands. Write your JSON array of commands to a .json file with write_file and pass commands_file: '<path>' (or pass a non-empty commands array / commands_json string).");
+            }
+            return cmds;
+        }
+
         private static Dictionary<string, object> ExecuteBackgroundSemanticDraw(Dictionary<string, object> args)
         {
-            List<object> cmds = JsonLite.GetList(args, "commands");
-            if (cmds == null) throw new ArgumentException("Missing 'commands' array for desktop_paint action='draw'");
-            int w = Math.Max(200, Math.Min(2560, JsonLite.GetInt(args, "width", 1280)));
-            int h = Math.Max(150, Math.Min(1600, JsonLite.GetInt(args, "height", 760)));
+            List<object> cmds = ResolveDrawCommands(args);
+            int w = Math.Max(120, Math.Min(2560, JsonLite.GetInt(args, "width", 1280)));
+            int h = Math.Max(120, Math.Min(1800, JsonLite.GetInt(args, "height", 760)));
             string outDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+            string explicitOut = JsonLite.GetStr(args, "output_path", "");
+            if (!string.IsNullOrEmpty(explicitOut))
+            {
+                string explicitDir = Path.GetDirectoryName(explicitOut);
+                if (!string.IsNullOrEmpty(explicitDir)) Directory.CreateDirectory(explicitDir);
+            }
             Directory.CreateDirectory(outDir);
             string baseImg = JsonLite.GetStr(args, "image_path", "");
             bool clear = JsonLite.GetBool(args, "clear", true);
             bool openInPaint = JsonLite.GetBool(args, "open_in_paint", true);
+            string finish = JsonLite.GetStr(args, "finish", JsonLite.GetStr(args, "paper", "clean")).Trim().ToLowerInvariant();
+            bool isHandDrawn = (finish == "hand_drawn" || finish == "sketchbook" || finish == "warm" || finish == "organic");
+            bool isPainterly = (finish == "painterly" || finish == "impasto" || finish == "oil");
+            float defaultJitter = isHandDrawn ? 0.42f : 0.0f;
+
+            string bgHex = JsonLite.GetStr(args, "background_color", JsonLite.GetStr(args, "bg", ""));
+            Color bgCol = isHandDrawn ? Color.FromArgb(255, 250, 246, 239) : Color.White;
+            if (!string.IsNullOrEmpty(bgHex))
+            {
+                Color parsedBg;
+                if (TryParseRichColor(bgHex, out parsedBg)) bgCol = Color.FromArgb(255, parsedBg.R, parsedBg.G, parsedBg.B);
+            }
 
             Bitmap bmp;
             if (!clear && !string.IsNullOrEmpty(baseImg) && File.Exists(baseImg))
             {
-                using (Bitmap loaded = new Bitmap(baseImg))
+                using (FileStream fsIn = new FileStream(baseImg, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (Bitmap loaded = new Bitmap(fsIn))
                 {
                     bmp = new Bitmap(loaded.Width, loaded.Height, PixelFormat.Format32bppArgb);
                     using (Graphics g0 = Graphics.FromImage(bmp)) g0.DrawImage(loaded, 0, 0, loaded.Width, loaded.Height);
@@ -1017,92 +2032,707 @@ namespace WinPilot
             else
             {
                 bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-                using (Graphics g0 = Graphics.FromImage(bmp)) g0.Clear(Color.White);
+                using (Graphics g0 = Graphics.FromImage(bmp)) g0.Clear(bgCol);
+                if (isHandDrawn) ApplyPaperGrain(bmp, 3);
             }
 
             int executed = 0;
             try
             {
-                Color curCol = Color.Black;
+                Color curCol = Color.FromArgb(255, 28, 25, 38);
                 for (int i = 0; i < cmds.Count; i++)
                 {
                     Dictionary<string, object> cmd = cmds[i] as Dictionary<string, object>;
                     if (cmd == null) continue;
-                    string tool = JsonLite.GetStr(cmd, "tool", "brush").ToLowerInvariant();
-                    string hex = JsonLite.GetStr(cmd, "color", JsonLite.GetStr(cmd, "hex", ""));
-                    if (!string.IsNullOrEmpty(hex))
+                    string tool = JsonLite.GetStr(cmd, "tool", JsonLite.GetStr(cmd, "type", JsonLite.GetStr(cmd, "op", "brush"))).Trim().ToLowerInvariant();
+
+                    string strokeStr = JsonLite.GetStr(cmd, "stroke", JsonLite.GetStr(cmd, "color", JsonLite.GetStr(cmd, "hex", "")));
+                    Color parsedStroke;
+                    bool hasExplicitStroke = !string.IsNullOrEmpty(cmd.ContainsKey("stroke") ? JsonLite.GetStr(cmd, "stroke", "") : "");
+                    if (!string.IsNullOrEmpty(strokeStr) && TryParseRichColor(strokeStr, out parsedStroke))
                     {
-                        int cr, cg, cb;
-                        ParseHexColor(hex, out cr, out cg, out cb);
-                        curCol = Color.FromArgb(255, cr, cg, cb);
+                        curCol = parsedStroke;
                     }
-                    int opPct = Math.Max(5, Math.Min(100, JsonLite.GetInt(cmd, "opacity", 100)));
-                    int alpha = (int)Math.Round(opPct * 2.55);
+
+                    int alpha = ResolveOpacityAlpha(cmd, curCol.A > 0 ? curCol.A : 255);
                     Color drawCol = (tool == "eraser" || tool == "ластик")
-                        ? Color.White
+                        ? bgCol
                         : Color.FromArgb(alpha, curCol.R, curCol.G, curCol.B);
 
-                    if (tool == "fill" || tool == "bucket" || tool == "заливка")
+                    string fillStr = (cmd.ContainsKey("fill") && !(cmd["fill"] is bool)) ? JsonLite.GetStr(cmd, "fill", "") : "";
+                    Color fillCol = Color.Transparent;
+                    bool hasFillCol = false;
+                    if (!string.IsNullOrEmpty(fillStr) && TryParseRichColor(fillStr, out fillCol))
                     {
-                        int fx = JsonLite.GetInt(cmd, "x", bmp.Width / 2);
-                        int fy = JsonLite.GetInt(cmd, "y", bmp.Height / 2);
-                        FloodFillBitmap(bmp, fx, fy, Color.FromArgb(255, curCol.R, curCol.G, curCol.B));
+                        int fAlpha = ResolveOpacityAlpha(cmd, fillCol.A > 0 ? fillCol.A : 255);
+                        fillCol = Color.FromArgb(fAlpha, fillCol.R, fillCol.G, fillCol.B);
+                        hasFillCol = true;
+                    }
+
+                    float sz = (float)JsonLite.GetDouble(cmd, "size", JsonLite.GetDouble(cmd, "width", JsonLite.GetDouble(cmd, "thickness", (tool == "pencil" || tool == "карандаш") ? 2.0 : 3.5)));
+                    if (sz < 0.5f) sz = 0.5f;
+                    float jitter = (float)JsonLite.GetDouble(cmd, "jitter", defaultJitter);
+                    bool wantTaper = (tool == "ink" || tool == "pen" || tool == "calligraphy" || tool == "taper") || JsonLite.GetBool(cmd, "taper", false);
+                    float taperStart = (float)JsonLite.GetDouble(cmd, "taper_start", wantTaper ? 0.22 : 0.0);
+                    float taperEnd = (float)JsonLite.GetDouble(cmd, "taper_end", wantTaper ? 0.38 : 0.0);
+
+                    if (tool == "background" || tool == "clear")
+                    {
+                        Color clearC = hasFillCol ? fillCol : Color.FromArgb(255, curCol.R, curCol.G, curCol.B);
+                        using (Graphics gc = Graphics.FromImage(bmp)) gc.Clear(clearC);
+                        bgCol = clearC;
+                        if (isHandDrawn) ApplyPaperGrain(bmp, 3);
                         executed++;
                         continue;
                     }
 
-                    List<object> rawPts = JsonLite.GetList(cmd, "points");
-                    if (rawPts == null || rawPts.Count == 0) continue;
-                    List<Point> pts = new List<Point>(rawPts.Count);
-                    for (int p = 0; p < rawPts.Count; p++)
+                    if (tool == "fill" || tool == "bucket" || tool == "flood_fill" || tool == "заливка")
                     {
-                        List<object> pair = rawPts[p] as List<object>;
-                        if (pair != null && pair.Count >= 2)
-                        {
-                            pts.Add(new Point(
-                                Convert.ToInt32(pair[0], CultureInfo.InvariantCulture),
-                                Convert.ToInt32(pair[1], CultureInfo.InvariantCulture)));
-                        }
+                        int fx = JsonLite.GetInt(cmd, "x", bmp.Width / 2);
+                        int fy = JsonLite.GetInt(cmd, "y", bmp.Height / 2);
+                        int tol = JsonLite.GetInt(cmd, "tolerance", 36);
+                        Color fc = hasFillCol ? Color.FromArgb(255, fillCol.R, fillCol.G, fillCol.B) : Color.FromArgb(255, curCol.R, curCol.G, curCol.B);
+                        FloodFillBitmap(bmp, fx, fy, fc, tol);
+                        executed++;
+                        continue;
                     }
-                    if (pts.Count == 0) continue;
-                    float sz = (tool == "pencil" || tool == "карандаш")
-                        ? Math.Max(1.0f, JsonLite.GetInt(cmd, "size", 2))
-                        : Math.Max(1.0f, JsonLite.GetInt(cmd, "size", 6));
 
                     using (Graphics g = Graphics.FromImage(bmp))
-                    using (Pen pen = new Pen(drawCol, sz))
-                    using (SolidBrush br = new SolidBrush(drawCol))
                     {
-                        g.SmoothingMode = (tool == "pencil" || tool == "карандаш") ? SmoothingMode.None : SmoothingMode.AntiAlias;
-                        pen.StartCap = LineCap.Round;
-                        pen.EndCap = LineCap.Round;
-                        pen.LineJoin = LineJoin.Round;
-                        if (pts.Count == 1)
+                        g.SmoothingMode = (tool == "pencil" || tool == "карандаш") ? SmoothingMode.None : SmoothingMode.HighQuality;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                        if (tool == "gradient")
                         {
-                            float rad = sz * 0.5f;
-                            g.FillEllipse(br, pts[0].X - rad, pts[0].Y - rad, sz, sz);
+                            Color cFrom = Color.FromArgb(alpha, 245, 238, 232);
+                            Color cTo = Color.FromArgb(alpha, 224, 212, 235);
+                            Color tmpC;
+                            if (TryParseRichColor(JsonLite.GetStr(cmd, "from", JsonLite.GetStr(cmd, "top", "")), out tmpC))
+                                cFrom = Color.FromArgb(ResolveOpacityAlpha(cmd, tmpC.A), tmpC.R, tmpC.G, tmpC.B);
+                            if (TryParseRichColor(JsonLite.GetStr(cmd, "to", JsonLite.GetStr(cmd, "bottom", "")), out tmpC))
+                                cTo = Color.FromArgb(ResolveOpacityAlpha(cmd, tmpC.A), tmpC.R, tmpC.G, tmpC.B);
+
+                            string kind = JsonLite.GetStr(cmd, "kind", "linear").Trim().ToLowerInvariant();
+                            if (kind == "radial")
+                            {
+                                float gcx = (float)JsonLite.GetDouble(cmd, "cx", JsonLite.GetDouble(cmd, "x", bmp.Width * 0.5));
+                                float gcy = (float)JsonLite.GetDouble(cmd, "cy", JsonLite.GetDouble(cmd, "y", bmp.Height * 0.5));
+                                float grx = Math.Max(4f, (float)JsonLite.GetDouble(cmd, "rx", JsonLite.GetDouble(cmd, "r", Math.Max(bmp.Width, bmp.Height) * 0.5)));
+                                float gry = Math.Max(4f, (float)JsonLite.GetDouble(cmd, "ry", JsonLite.GetDouble(cmd, "r", Math.Max(bmp.Width, bmp.Height) * 0.5)));
+                                using (GraphicsPath gpGrad = new GraphicsPath())
+                                {
+                                    gpGrad.AddEllipse(gcx - grx, gcy - gry, grx * 2f, gry * 2f);
+                                    using (PathGradientBrush pgb = new PathGradientBrush(gpGrad))
+                                    {
+                                        pgb.CenterPoint = new PointF(gcx, gcy);
+                                        pgb.CenterColor = cFrom;
+                                        pgb.SurroundColors = new Color[] { cTo };
+                                        g.FillPath(pgb, gpGrad);
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                float gx = (float)JsonLite.GetDouble(cmd, "x", 0.0);
+                                float gy = (float)JsonLite.GetDouble(cmd, "y", 0.0);
+                                float gw = Math.Max(2f, (float)JsonLite.GetDouble(cmd, "w", bmp.Width));
+                                float gh = Math.Max(2f, (float)JsonLite.GetDouble(cmd, "h", bmp.Height));
+                                float ang = (float)JsonLite.GetDouble(cmd, "angle", 90.0);
+                                RectangleF rectG = new RectangleF(gx, gy, gw, gh);
+                                using (LinearGradientBrush lgb = new LinearGradientBrush(rectG, cFrom, cTo, ang))
+                                {
+                                    g.FillRectangle(lgb, rectG);
+                                }
+                            }
+                            executed++;
+                            continue;
                         }
-                        else
+
+                        if (tool == "airbrush" || tool == "blush" || tool == "soft_brush" || tool == "glow")
                         {
-                            g.DrawLines(pen, pts.ToArray());
+                            Color abCol = hasFillCol ? fillCol : Color.FromArgb(ResolveOpacityAlpha(cmd, 90), curCol.R, curCol.G, curCol.B);
+                            float angle = (float)JsonLite.GetDouble(cmd, "angle", 0.0);
+                            float defR = Math.Max(6f, (float)JsonLite.GetDouble(cmd, "r", JsonLite.GetDouble(cmd, "radius", sz >= 8f ? sz : 28.0)));
+                            float rx = Math.Max(2f, (float)JsonLite.GetDouble(cmd, "rx", defR));
+                            float ry = Math.Max(2f, (float)JsonLite.GetDouble(cmd, "ry", tool == "blush" && !cmd.ContainsKey("ry") ? defR * 0.52f : defR));
+                            List<PointF> abPts = ExtractPointFList(cmd, "points");
+                            if (abPts.Count == 0)
+                            {
+                                float ax = (float)JsonLite.GetDouble(cmd, "cx", JsonLite.GetDouble(cmd, "x", bmp.Width * 0.5));
+                                float ay = (float)JsonLite.GetDouble(cmd, "cy", JsonLite.GetDouble(cmd, "y", bmp.Height * 0.5));
+                                StampSoftAirbrush(g, ax, ay, rx, ry, angle, abCol);
+                            }
+                            else if (abPts.Count == 1)
+                            {
+                                StampSoftAirbrush(g, abPts[0].X, abPts[0].Y, rx, ry, angle, abCol);
+                            }
+                            else
+                            {
+                                List<PointF> smoothAb = SubdivideCatmullRom(abPts, false, 0.45f);
+                                float stepDist = Math.Max(2.5f, Math.Min(rx, ry) * 0.35f);
+                                Color sweepCol = Color.FromArgb(Math.Max(4, abCol.A / 2), abCol.R, abCol.G, abCol.B);
+                                StampSoftAirbrush(g, smoothAb[0].X, smoothAb[0].Y, rx, ry, angle, sweepCol);
+                                float acc = 0f;
+                                for (int p = 1; p < smoothAb.Count; p++)
+                                {
+                                    float dx = smoothAb[p].X - smoothAb[p - 1].X;
+                                    float dy = smoothAb[p].Y - smoothAb[p - 1].Y;
+                                    float d = (float)Math.Sqrt(dx * dx + dy * dy);
+                                    acc += d;
+                                    if (acc >= stepDist || p == smoothAb.Count - 1)
+                                    {
+                                        StampSoftAirbrush(g, smoothAb[p].X, smoothAb[p].Y, rx, ry, angle, sweepCol);
+                                        acc = 0f;
+                                    }
+                                }
+                            }
+                            executed++;
+                            continue;
                         }
+
+                        if (tool == "hatch")
+                        {
+                            float hcx = (float)JsonLite.GetDouble(cmd, "cx", JsonLite.GetDouble(cmd, "x", bmp.Width * 0.5));
+                            float hcy = (float)JsonLite.GetDouble(cmd, "cy", JsonLite.GetDouble(cmd, "y", bmp.Height * 0.5));
+                            float hrx = Math.Max(4f, (float)JsonLite.GetDouble(cmd, "rx", JsonLite.GetDouble(cmd, "w", 46.0) * 0.5));
+                            float hry = Math.Max(4f, (float)JsonLite.GetDouble(cmd, "ry", JsonLite.GetDouble(cmd, "h", 24.0) * 0.5));
+                            float lineAng = (float)JsonLite.GetDouble(cmd, "angle", -28.0);
+                            float regAng = (float)JsonLite.GetDouble(cmd, "region_angle", 0.0);
+                            float spacing = Math.Max(2.5f, (float)JsonLite.GetDouble(cmd, "spacing", 6.5));
+                            float hSize = (float)JsonLite.GetDouble(cmd, "size", 1.8);
+                            bool isRectHatch = string.Equals(JsonLite.GetStr(cmd, "shape", "ellipse"), "rect", StringComparison.OrdinalIgnoreCase);
+                            bool cross = JsonLite.GetBool(cmd, "cross", false);
+
+                            GraphicsState hst = g.Save();
+                            try
+                            {
+                                using (GraphicsPath clipGp = new GraphicsPath())
+                                {
+                                    if (isRectHatch) clipGp.AddRectangle(new RectangleF(hcx - hrx, hcy - hry, hrx * 2f, hry * 2f));
+                                    else clipGp.AddEllipse(hcx - hrx, hcy - hry, hrx * 2f, hry * 2f);
+                                    if (Math.Abs(regAng) > 0.05f)
+                                    {
+                                        using (Matrix rm = new Matrix())
+                                        {
+                                            rm.RotateAt(regAng, new PointF(hcx, hcy));
+                                            clipGp.Transform(rm);
+                                        }
+                                    }
+                                    g.SetClip(clipGp, CombineMode.Intersect);
+                                    float diag = (float)Math.Sqrt(hrx * hrx + hry * hry) + 6f;
+                                    int passes = cross ? 2 : 1;
+                                    for (int pass = 0; pass < passes; pass++)
+                                    {
+                                        double rad = (lineAng + pass * 68.0) * Math.PI / 180.0;
+                                        float dirX = (float)Math.Cos(rad);
+                                        float dirY = (float)Math.Sin(rad);
+                                        float normX = -dirY;
+                                        float normY = dirX;
+                                        int idxSeed = 0;
+                                        for (float off = -diag; off <= diag; off += spacing)
+                                        {
+                                            float mx = hcx + normX * off;
+                                            float my = hcy + normY * off;
+                                            float span = diag * 0.92f;
+                                            List<PointF> hLine = new List<PointF>(3);
+                                            hLine.Add(new PointF(mx - dirX * span, my - dirY * span));
+                                            hLine.Add(new PointF(mx + normX * 0.6f, my + normY * 0.6f));
+                                            hLine.Add(new PointF(mx + dirX * span, my + dirY * span));
+                                            DrawTaperedInkStroke(g, hLine, drawCol, hSize, 0.35f, 0.35f, 0.25f, i * 31 + idxSeed++);
+                                        }
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                g.Restore(hst);
+                            }
+                            executed++;
+                            continue;
+                        }
+
+                        if (tool == "ellipse" || tool == "circle" || tool == "dot")
+                        {
+                            float cx = (float)JsonLite.GetDouble(cmd, "cx", JsonLite.GetDouble(cmd, "x", 0.0));
+                            float cy = (float)JsonLite.GetDouble(cmd, "cy", JsonLite.GetDouble(cmd, "y", 0.0));
+                            float defR = (float)JsonLite.GetDouble(cmd, "r", JsonLite.GetDouble(cmd, "radius", 20.0));
+                            float rx = Math.Max(0.5f, (tool == "circle" || tool == "dot") ? defR : (float)JsonLite.GetDouble(cmd, "rx", defR));
+                            float ry = Math.Max(0.5f, (tool == "circle" || tool == "dot") ? defR : (float)JsonLite.GetDouble(cmd, "ry", defR));
+                            float angle = (float)JsonLite.GetDouble(cmd, "angle", 0.0);
+                            bool filled = hasFillCol || (cmd.ContainsKey("filled") ? JsonLite.GetBool(cmd, "filled", true) : (!hasExplicitStroke));
+
+                            GraphicsState est = g.Save();
+                            try
+                            {
+                                g.TranslateTransform(cx, cy);
+                                if (Math.Abs(angle) > 0.05f) g.RotateTransform(angle);
+                                if (filled)
+                                {
+                                    using (SolidBrush fb = new SolidBrush(hasFillCol ? fillCol : drawCol))
+                                        g.FillEllipse(fb, -rx, -ry, rx * 2f, ry * 2f);
+                                }
+                                if (!filled || hasExplicitStroke)
+                                {
+                                    using (Pen ep = new Pen(drawCol, sz))
+                                        g.DrawEllipse(ep, -rx, -ry, rx * 2f, ry * 2f);
+                                }
+                            }
+                            finally
+                            {
+                                g.Restore(est);
+                            }
+                            executed++;
+                            continue;
+                        }
+
+                        if (tool == "arc")
+                        {
+                            float cx = (float)JsonLite.GetDouble(cmd, "cx", JsonLite.GetDouble(cmd, "x", 0.0));
+                            float cy = (float)JsonLite.GetDouble(cmd, "cy", JsonLite.GetDouble(cmd, "y", 0.0));
+                            float defR = (float)JsonLite.GetDouble(cmd, "r", JsonLite.GetDouble(cmd, "radius", 30.0));
+                            float rx = Math.Max(1f, (float)JsonLite.GetDouble(cmd, "rx", defR));
+                            float ry = Math.Max(1f, (float)JsonLite.GetDouble(cmd, "ry", defR));
+                            float startA = (float)JsonLite.GetDouble(cmd, "start_angle", 0.0);
+                            float sweepA = (float)JsonLite.GetDouble(cmd, "sweep_angle", 180.0);
+                            float rotA = (float)JsonLite.GetDouble(cmd, "angle", 0.0);
+
+                            if (Math.Abs(sweepA) > 0.1f)
+                            {
+                                using (GraphicsPath arcGp = new GraphicsPath())
+                                {
+                                    arcGp.AddArc(cx - rx, cy - ry, rx * 2f, ry * 2f, startA, sweepA);
+                                    if (Math.Abs(rotA) > 0.05f)
+                                    {
+                                        using (Matrix rm = new Matrix())
+                                        {
+                                            rm.RotateAt(rotA, new PointF(cx, cy));
+                                            arcGp.Transform(rm);
+                                        }
+                                    }
+                                    if (wantTaper)
+                                    {
+                                        DrawGraphicsPathTaperedSubpaths(g, arcGp, drawCol, sz, taperStart, taperEnd, jitter, i);
+                                    }
+                                    else
+                                    {
+                                        using (Pen ap = new Pen(drawCol, sz))
+                                        {
+                                            ap.StartCap = LineCap.Round;
+                                            ap.EndCap = LineCap.Round;
+                                            g.DrawPath(ap, arcGp);
+                                        }
+                                    }
+                                }
+                            }
+                            executed++;
+                            continue;
+                        }
+
+                        if (tool == "rect" || tool == "box")
+                        {
+                            float rx0 = (float)JsonLite.GetDouble(cmd, "x", 0.0);
+                            float ry0 = (float)JsonLite.GetDouble(cmd, "y", 0.0);
+                            float rw = Math.Max(1f, (float)JsonLite.GetDouble(cmd, "w", JsonLite.GetDouble(cmd, "width", 50.0)));
+                            float rh = Math.Max(1f, (float)JsonLite.GetDouble(cmd, "h", JsonLite.GetDouble(cmd, "height", 50.0)));
+                            float cornerR = Math.Max(0f, (float)JsonLite.GetDouble(cmd, "radius", JsonLite.GetDouble(cmd, "r", 0.0)));
+                            float angle = (float)JsonLite.GetDouble(cmd, "angle", 0.0);
+                            bool filled = hasFillCol || (cmd.ContainsKey("filled") ? JsonLite.GetBool(cmd, "filled", true) : (!hasExplicitStroke));
+
+                            using (GraphicsPath rgp = new GraphicsPath())
+                            {
+                                if (cornerR > 0.5f)
+                                {
+                                    float d = Math.Min(cornerR * 2f, Math.Min(rw, rh));
+                                    rgp.AddArc(rx0, ry0, d, d, 180f, 90f);
+                                    rgp.AddArc(rx0 + rw - d, ry0, d, d, 270f, 90f);
+                                    rgp.AddArc(rx0 + rw - d, ry0 + rh - d, d, d, 0f, 90f);
+                                    rgp.AddArc(rx0, ry0 + rh - d, d, d, 90f, 90f);
+                                    rgp.CloseFigure();
+                                }
+                                else
+                                {
+                                    rgp.AddRectangle(new RectangleF(rx0, ry0, rw, rh));
+                                }
+                                if (Math.Abs(angle) > 0.05f)
+                                {
+                                    using (Matrix rm = new Matrix())
+                                    {
+                                        rm.RotateAt(angle, new PointF(rx0 + rw * 0.5f, ry0 + rh * 0.5f));
+                                        rgp.Transform(rm);
+                                    }
+                                }
+                                if (filled)
+                                {
+                                    using (SolidBrush fb = new SolidBrush(hasFillCol ? fillCol : drawCol))
+                                        g.FillPath(fb, rgp);
+                                }
+                                if (!filled || hasExplicitStroke)
+                                {
+                                    using (Pen rp = new Pen(drawCol, sz))
+                                    {
+                                        rp.LineJoin = LineJoin.Round;
+                                        g.DrawPath(rp, rgp);
+                                    }
+                                }
+                            }
+                            executed++;
+                            continue;
+                        }
+
+                        if (tool == "heart" || tool == "star")
+                        {
+                            float cx = (float)JsonLite.GetDouble(cmd, "cx", JsonLite.GetDouble(cmd, "x", bmp.Width * 0.5));
+                            float cy = (float)JsonLite.GetDouble(cmd, "cy", JsonLite.GetDouble(cmd, "y", bmp.Height * 0.5));
+                            float r = Math.Max(2f, (float)JsonLite.GetDouble(cmd, "r", JsonLite.GetDouble(cmd, "outerRadius", sz >= 4f ? sz : 18.0)));
+                            float angle = (float)JsonLite.GetDouble(cmd, "angle", 0.0);
+                            bool filled = hasFillCol || JsonLite.GetBool(cmd, "filled", true);
+
+                            using (GraphicsPath sgp = new GraphicsPath())
+                            {
+                                if (tool == "heart")
+                                {
+                                    sgp.StartFigure();
+                                    sgp.AddBezier(cx, cy + r * 0.85f, cx - r * 1.15f, cy + r * 0.15f, cx - r * 1.05f, cy - r * 0.82f, cx, cy - r * 0.30f);
+                                    sgp.AddBezier(cx, cy - r * 0.30f, cx + r * 1.05f, cy - r * 0.82f, cx + r * 1.15f, cy + r * 0.15f, cx, cy + r * 0.85f);
+                                    sgp.CloseFigure();
+                                }
+                                else
+                                {
+                                    int spikes = Math.Max(3, JsonLite.GetInt(cmd, "spikes", 5));
+                                    float rIn = (float)JsonLite.GetDouble(cmd, "innerRadius", r * 0.44);
+                                    PointF[] sPts = new PointF[spikes * 2];
+                                    for (int k = 0; k < spikes * 2; k++)
+                                    {
+                                        float rk = (k % 2 == 0) ? r : rIn;
+                                        double ak = (k * Math.PI) / spikes - Math.PI * 0.5;
+                                        sPts[k] = new PointF(cx + (float)Math.Cos(ak) * rk, cy + (float)Math.Sin(ak) * rk);
+                                    }
+                                    sgp.AddPolygon(sPts);
+                                }
+                                if (Math.Abs(angle) > 0.05f)
+                                {
+                                    using (Matrix rm = new Matrix())
+                                    {
+                                        rm.RotateAt(angle, new PointF(cx, cy));
+                                        sgp.Transform(rm);
+                                    }
+                                }
+                                if (filled)
+                                {
+                                    using (SolidBrush fb = new SolidBrush(hasFillCol ? fillCol : drawCol))
+                                        g.FillPath(fb, sgp);
+                                }
+                                if (!filled || hasExplicitStroke)
+                                {
+                                    using (Pen sp = new Pen(drawCol, Math.Max(1f, (float)JsonLite.GetDouble(cmd, "stroke_width", 1.8))))
+                                    {
+                                        sp.LineJoin = LineJoin.Round;
+                                        g.DrawPath(sp, sgp);
+                                    }
+                                }
+                            }
+                            executed++;
+                            continue;
+                        }
+
+                        if (tool == "svg_path" || tool == "path")
+                        {
+                            string dStr = JsonLite.GetStr(cmd, "d", JsonLite.GetStr(cmd, "path", ""));
+                            if (!string.IsNullOrEmpty(dStr))
+                            {
+                                FillMode fm = string.Equals(JsonLite.GetStr(cmd, "fill_rule", "winding"), "evenodd", StringComparison.OrdinalIgnoreCase)
+                                    ? FillMode.Alternate : FillMode.Winding;
+                                using (GraphicsPath svgGp = ParseSvgPathData(dStr, fm))
+                                {
+                                    if (svgGp.PointCount > 0)
+                                    {
+                                        float tx = (float)JsonLite.GetDouble(cmd, "tx", JsonLite.GetDouble(cmd, "dx", 0.0));
+                                        float ty = (float)JsonLite.GetDouble(cmd, "ty", JsonLite.GetDouble(cmd, "dy", 0.0));
+                                        float sc = (float)JsonLite.GetDouble(cmd, "scale", 1.0);
+                                        float scX = (float)JsonLite.GetDouble(cmd, "scale_x", sc);
+                                        float scY = (float)JsonLite.GetDouble(cmd, "scale_y", sc);
+                                        bool flipX = JsonLite.GetBool(cmd, "flip_x", false);
+                                        float mirrorX = (float)JsonLite.GetDouble(cmd, "mirror_x", bmp.Width * 0.5);
+                                        float rotDeg = (float)JsonLite.GetDouble(cmd, "angle", 0.0);
+
+                                        using (Matrix m = new Matrix())
+                                        {
+                                            if (flipX)
+                                            {
+                                                m.Translate(-mirrorX, 0f, MatrixOrder.Append);
+                                                m.Scale(-1f, 1f, MatrixOrder.Append);
+                                                m.Translate(mirrorX, 0f, MatrixOrder.Append);
+                                            }
+                                            if (Math.Abs(scX - 1f) > 0.001f || Math.Abs(scY - 1f) > 0.001f)
+                                                m.Scale(scX, scY, MatrixOrder.Append);
+                                            if (Math.Abs(tx) > 0.01f || Math.Abs(ty) > 0.01f)
+                                                m.Translate(tx, ty, MatrixOrder.Append);
+                                            if (Math.Abs(rotDeg) > 0.05f)
+                                            {
+                                                RectangleF bnd = svgGp.GetBounds(m);
+                                                float rcx = (float)JsonLite.GetDouble(cmd, "cx", bnd.Left + bnd.Width * 0.5f);
+                                                float rcy = (float)JsonLite.GetDouble(cmd, "cy", bnd.Top + bnd.Height * 0.5f);
+                                                m.RotateAt(rotDeg, new PointF(rcx, rcy), MatrixOrder.Append);
+                                            }
+                                            svgGp.Transform(m);
+                                        }
+
+                                        bool doFill = hasFillCol || JsonLite.GetBool(cmd, "filled", false);
+                                        bool doStroke = !doFill || hasExplicitStroke || !string.IsNullOrEmpty(JsonLite.GetStr(cmd, "color", ""));
+                                        if (hasFillCol && !hasExplicitStroke && string.IsNullOrEmpty(JsonLite.GetStr(cmd, "color", "")))
+                                            doStroke = false;
+
+                                        if (doFill)
+                                        {
+                                            using (SolidBrush fb = new SolidBrush(hasFillCol ? fillCol : drawCol))
+                                                g.FillPath(fb, svgGp);
+                                        }
+                                        if (doStroke)
+                                        {
+                                            if (wantTaper)
+                                            {
+                                                DrawGraphicsPathTaperedSubpaths(g, svgGp, drawCol, sz, taperStart, taperEnd, jitter, i);
+                                            }
+                                            else
+                                            {
+                                                using (Pen sp = new Pen(drawCol, sz))
+                                                {
+                                                    sp.StartCap = LineCap.Round;
+                                                    sp.EndCap = LineCap.Round;
+                                                    sp.LineJoin = LineJoin.Round;
+                                                    g.DrawPath(sp, svgGp);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                executed++;
+                            }
+                            continue;
+                        }
+
+                        if (tool == "line")
+                        {
+                            PointF pA = new PointF((float)JsonLite.GetDouble(cmd, "x1", 0.0), (float)JsonLite.GetDouble(cmd, "y1", 0.0));
+                            PointF pB = new PointF((float)JsonLite.GetDouble(cmd, "x2", 0.0), (float)JsonLite.GetDouble(cmd, "y2", 0.0));
+                            if (wantTaper || jitter > 0.01f)
+                            {
+                                List<PointF> seg = new List<PointF>(2);
+                                seg.Add(pA);
+                                seg.Add(pB);
+                                DrawTaperedInkStroke(g, SubdivideCatmullRom(seg, false, 0.5f), drawCol, sz, taperStart, taperEnd, jitter, i);
+                            }
+                            else
+                            {
+                                using (Pen lp = new Pen(drawCol, sz))
+                                {
+                                    lp.StartCap = LineCap.Round;
+                                    lp.EndCap = LineCap.Round;
+                                    g.DrawLine(lp, pA, pB);
+                                }
+                            }
+                            executed++;
+                            continue;
+                        }
+
+                        List<PointF> ptsF = DedupePointsF(ExtractPointFList(cmd, "points"), 0.2f);
+                        if (ptsF.Count == 0) continue;
+
+                        if (JsonLite.GetBool(cmd, "flip_x", false))
+                        {
+                            float mirrorX = (float)JsonLite.GetDouble(cmd, "mirror_x", bmp.Width * 0.5);
+                            for (int p = 0; p < ptsF.Count; p++)
+                                ptsF[p] = new PointF(2f * mirrorX - ptsF[p].X, ptsF[p].Y);
+                        }
+
+                        if (tool == "polygon" || tool == "triangle" || tool == "shape" || tool == "closed_curve")
+                        {
+                            if (ptsF.Count >= 3)
+                            {
+                                bool smoothShape = (tool == "shape" || tool == "closed_curve") || JsonLite.GetBool(cmd, "smooth", false);
+                                float tension = (float)JsonLite.GetDouble(cmd, "tension", 0.45);
+                                List<PointF> polyShape = smoothShape ? SubdivideCatmullRom(ptsF, true, tension) : ptsF;
+                                bool filled = hasFillCol || (cmd.ContainsKey("filled") ? JsonLite.GetBool(cmd, "filled", true) : (!hasExplicitStroke));
+                                if (filled && polyShape.Count >= 3)
+                                {
+                                    using (SolidBrush fb = new SolidBrush(hasFillCol ? fillCol : drawCol))
+                                        g.FillPolygon(fb, polyShape.ToArray());
+                                }
+                                if (!filled || hasExplicitStroke)
+                                {
+                                    if (wantTaper)
+                                    {
+                                        List<PointF> closedLoop = new List<PointF>(polyShape);
+                                        closedLoop.Add(polyShape[0]);
+                                        DrawTaperedInkStroke(g, closedLoop, drawCol, sz, 0f, 0f, jitter, i);
+                                    }
+                                    else
+                                    {
+                                        using (Pen pp = new Pen(drawCol, sz))
+                                        {
+                                            pp.LineJoin = LineJoin.Round;
+                                            g.DrawPolygon(pp, polyShape.ToArray());
+                                        }
+                                    }
+                                }
+                                executed++;
+                            }
+                            continue;
+                        }
+
+                        if (tool == "bezier")
+                        {
+                            using (GraphicsPath bgp = new GraphicsPath())
+                            {
+                                if (ptsF.Count == 3)
+                                {
+                                    PointF p0 = ptsF[0], q1 = ptsF[1], p2 = ptsF[2];
+                                    PointF c1 = new PointF(p0.X + (2f / 3f) * (q1.X - p0.X), p0.Y + (2f / 3f) * (q1.Y - p0.Y));
+                                    PointF c2 = new PointF(p2.X + (2f / 3f) * (q1.X - p2.X), p2.Y + (2f / 3f) * (q1.Y - p2.Y));
+                                    bgp.AddBezier(p0, c1, c2, p2);
+                                }
+                                else if (ptsF.Count >= 4)
+                                {
+                                    int usable = 1 + ((ptsF.Count - 1) / 3) * 3;
+                                    PointF[] bArr = new PointF[usable];
+                                    for (int k = 0; k < usable; k++) bArr[k] = ptsF[k];
+                                    bgp.AddBeziers(bArr);
+                                }
+                                if (bgp.PointCount > 0)
+                                {
+                                    if (JsonLite.GetBool(cmd, "closed", false)) bgp.CloseFigure();
+                                    if (hasFillCol)
+                                    {
+                                        using (SolidBrush fb = new SolidBrush(fillCol)) g.FillPath(fb, bgp);
+                                    }
+                                    if (!hasFillCol || hasExplicitStroke || !string.IsNullOrEmpty(JsonLite.GetStr(cmd, "color", "")))
+                                    {
+                                        if (wantTaper)
+                                        {
+                                            DrawGraphicsPathTaperedSubpaths(g, bgp, drawCol, sz, taperStart, taperEnd, jitter, i);
+                                        }
+                                        else
+                                        {
+                                            using (Pen bp = new Pen(drawCol, sz))
+                                            {
+                                                bp.StartCap = LineCap.Round;
+                                                bp.EndCap = LineCap.Round;
+                                                bp.LineJoin = LineJoin.Round;
+                                                g.DrawPath(bp, bgp);
+                                            }
+                                        }
+                                    }
+                                    executed++;
+                                }
+                            }
+                            continue;
+                        }
+
+                        if (tool == "ink" || tool == "pen" || tool == "calligraphy" || tool == "taper" || tool == "curve" || tool == "spline")
+                        {
+                            bool closedCurve = JsonLite.GetBool(cmd, "closed", false);
+                            float tension = (float)JsonLite.GetDouble(cmd, "tension", 0.48);
+                            List<PointF> smooth = SubdivideCatmullRom(ptsF, closedCurve, tension);
+                            if (hasFillCol && smooth.Count >= 3)
+                            {
+                                using (SolidBrush fb = new SolidBrush(fillCol))
+                                    g.FillPolygon(fb, smooth.ToArray());
+                            }
+                            bool doOutline = !hasFillCol || hasExplicitStroke || !string.IsNullOrEmpty(JsonLite.GetStr(cmd, "color", ""));
+                            if (doOutline)
+                            {
+                                if (wantTaper || jitter > 0.01f)
+                                {
+                                    if (closedCurve && smooth.Count > 1) smooth.Add(smooth[0]);
+                                    DrawTaperedInkStroke(g, smooth, drawCol, sz, closedCurve ? 0f : taperStart, closedCurve ? 0f : taperEnd, jitter, i);
+                                }
+                                else if (smooth.Count >= 2)
+                                {
+                                    using (Pen cp = new Pen(drawCol, sz))
+                                    {
+                                        cp.StartCap = LineCap.Round;
+                                        cp.EndCap = LineCap.Round;
+                                        cp.LineJoin = LineJoin.Round;
+                                        if (closedCurve && smooth.Count >= 3) g.DrawPolygon(cp, smooth.ToArray());
+                                        else g.DrawLines(cp, smooth.ToArray());
+                                    }
+                                }
+                            }
+                            executed++;
+                            continue;
+                        }
+
+                        // Standard brush / pencil / eraser / polyline
+                        using (Pen pen = new Pen(drawCol, sz))
+                        using (SolidBrush br = new SolidBrush(drawCol))
+                        {
+                            pen.StartCap = LineCap.Round;
+                            pen.EndCap = LineCap.Round;
+                            pen.LineJoin = LineJoin.Round;
+                            if (ptsF.Count == 1)
+                            {
+                                float rad = sz * 0.5f;
+                                g.FillEllipse(br, ptsF[0].X - rad, ptsF[0].Y - rad, sz, sz);
+                            }
+                            else if (wantTaper || (isHandDrawn && tool != "pencil" && tool != "карандаш" && tool != "eraser"))
+                            {
+                                List<PointF> sub = ptsF.Count >= 3 ? SubdivideCatmullRom(ptsF, false, 0.35f) : ptsF;
+                                DrawTaperedInkStroke(g, sub, drawCol, sz, taperStart, taperEnd, jitter, i);
+                            }
+                            else
+                            {
+                                g.DrawLines(pen, ptsF.ToArray());
+                            }
+                        }
+                        executed++;
                     }
-                    executed++;
                 }
 
-                string outPng = Path.Combine(outDir, "rudex_paint_draw_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
-                bmp.Save(outPng, ImageFormat.Png);
-                OpenImageInPaintQuietly(outPng, openInPaint);
+                string outPng = !string.IsNullOrEmpty(explicitOut)
+                    ? explicitOut
+                    : Path.Combine(outDir, "rudex_paint_draw_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
+
+                if (isPainterly)
+                {
+                    string tmpRaw = Path.Combine(outDir, "rudex_paint_raw_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
+                    bmp.Save(tmpRaw, ImageFormat.Png);
+                    try
+                    {
+                        string pStyle = JsonLite.GetStr(args, "style", "pure_color").Trim().ToLowerInvariant();
+                        int pPal = Math.Max(16, Math.Min(96, JsonLite.GetInt(args, "palette_size", 64)));
+                        string pDetail = JsonLite.GetStr(args, "detail", "high").Trim().ToLowerInvariant();
+                        CompiledPainting plan = CompilePrecisionMasterpiece(tmpRaw, bmp.Width, bmp.Height, pStyle, pPal, pDetail, outDir, false);
+                        using (Bitmap painted = new Bitmap(plan.OutW, plan.OutH, PixelFormat.Format24bppRgb))
+                        {
+                            using (Graphics gp0 = Graphics.FromImage(painted)) gp0.Clear(bgCol);
+                            RenderGroupsOnBitmap(painted, plan.Groups);
+                            painted.Save(outPng, ImageFormat.Png);
+                        }
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tmpRaw)) File.Delete(tmpRaw); } catch { }
+                    }
+                }
+                else
+                {
+                    bmp.Save(outPng, ImageFormat.Png);
+                }
+
+                string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
+                string openedApp = OpenImageInPaintQuietly(outPng, openInPaint, targetApp);
 
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["mode"] = "background";
+                res["finish"] = finish;
                 res["zero_cursor_hijack"] = true;
                 res["status"] = "completed";
                 res["commands_executed"] = executed;
                 res["canvas_rect"] = new int[] { 0, 0, bmp.Width, bmp.Height };
                 res["paint_file"] = outPng;
                 res["result_path"] = outPng;
-                res["opened_in_paint"] = openInPaint;
+                res["opened_in_paint"] = !string.IsNullOrEmpty(openedApp);
+                res["opened_app"] = openedApp;
                 return res;
             }
             finally
@@ -1111,16 +2741,50 @@ namespace WinPilot
             }
         }
 
+        private static bool CommandsContainRichPrimitives(List<object> cmds)
+        {
+            if (cmds == null) return false;
+            for (int i = 0; i < cmds.Count; i++)
+            {
+                Dictionary<string, object> c = cmds[i] as Dictionary<string, object>;
+                if (c == null) continue;
+                string t = JsonLite.GetStr(c, "tool", JsonLite.GetStr(c, "type", JsonLite.GetStr(c, "op", "brush"))).Trim().ToLowerInvariant();
+                if (t != "brush" && t != "pencil" && t != "карандаш" && t != "eraser" && t != "ластик" && t != "fill" && t != "bucket" && t != "заливка")
+                    return true;
+                if (JsonLite.GetBool(c, "taper", false) || JsonLite.GetBool(c, "flip_x", false))
+                    return true;
+            }
+            return false;
+        }
+
         private static Dictionary<string, object> ExecuteSemanticDraw(Uia3Engine uia, Dictionary<string, object> args)
         {
             if (ShouldUseBackgroundPaintMode(args))
             {
                 return ExecuteBackgroundSemanticDraw(args);
             }
+            List<object> cmds = ResolveDrawCommands(args);
+
+            if (CommandsContainRichPrimitives(cmds))
+            {
+                Dictionary<string, object> bgArgs = new Dictionary<string, object>(args);
+                bgArgs["mode"] = "background";
+                bgArgs["open_in_paint"] = false;
+                Dictionary<string, object> rendered = ExecuteBackgroundSemanticDraw(bgArgs);
+                string refPath = JsonLite.GetStr(rendered, "result_path", "");
+                if (!string.IsNullOrEmpty(refPath) && File.Exists(refPath))
+                {
+                    Dictionary<string, object> liveArgs = new Dictionary<string, object>(args);
+                    liveArgs["action"] = "paint";
+                    liveArgs["mode"] = "live_strokes";
+                    liveArgs["image_path"] = refPath;
+                    if (!liveArgs.ContainsKey("style")) liveArgs["style"] = "masterpiece";
+                    return ExecutePreviewOrPaint(uia, liveArgs, false);
+                }
+            }
+
             bool clear = JsonLite.GetBool(args, "clear", false);
             PaintUiMap ui = InspectAndPreparePaint(uia, clear, true);
-            List<object> cmds = JsonLite.GetList(args, "commands");
-            if (cmds == null) throw new ArgumentException("Missing 'commands' array for desktop_paint action='draw'");
 
             int executed = 0;
             for (int i = 0; i < cmds.Count; i++)
@@ -1249,14 +2913,36 @@ namespace WinPilot
             if (bgMode)
             {
                 Stopwatch rsw = Stopwatch.StartNew();
-                string outPng = Path.Combine(outDir, "rudex_paint_art_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
-                using (Bitmap canvas = new Bitmap(plan.OutW, plan.OutH, PixelFormat.Format24bppRgb))
+                string explicitOut = JsonLite.GetStr(args, "output_path", "");
+                if (!string.IsNullOrEmpty(explicitOut))
+                {
+                    string explicitDir = Path.GetDirectoryName(explicitOut);
+                    if (!string.IsNullOrEmpty(explicitDir)) Directory.CreateDirectory(explicitDir);
+                }
+                string outPng = !string.IsNullOrEmpty(explicitOut)
+                    ? explicitOut
+                    : Path.Combine(outDir, "rudex_paint_art_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
+                string baseImgPath = JsonLite.GetStr(args, "base_image_path", JsonLite.GetStr(args, "base_path", ""));
+                using (Bitmap canvas = new Bitmap(plan.OutW, plan.OutH, PixelFormat.Format32bppArgb))
                 {
                     using (Graphics g0 = Graphics.FromImage(canvas)) g0.Clear(Color.White);
                     RenderGroupsOnBitmap(canvas, plan.Groups);
-                    canvas.Save(outPng, ImageFormat.Png);
+                    if (!string.IsNullOrEmpty(baseImgPath) && File.Exists(baseImgPath))
+                    {
+                        using (Bitmap baseCanvas = LoadBitmap32(baseImgPath))
+                        {
+                            CompositeOverlayBitmap(baseCanvas, canvas, args);
+                            baseCanvas.Save(outPng, ImageFormat.Png);
+                            res["composited_onto_base"] = true;
+                        }
+                    }
+                    else
+                    {
+                        canvas.Save(outPng, ImageFormat.Png);
+                    }
                 }
-                OpenImageInPaintQuietly(outPng, openInPaint);
+                string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
+                string openedApp = OpenImageInPaintQuietly(outPng, openInPaint, targetApp);
                 rsw.Stop();
                 res["mode"] = "background";
                 res["zero_cursor_hijack"] = true;
@@ -1265,7 +2951,8 @@ namespace WinPilot
                 res["draw_ms"] = rsw.ElapsedMilliseconds;
                 res["paint_file"] = outPng;
                 res["result_path"] = outPng;
-                res["opened_in_paint"] = openInPaint;
+                res["opened_in_paint"] = !string.IsNullOrEmpty(openedApp);
+                res["opened_app"] = openedApp;
                 return res;
             }
 
@@ -1477,7 +3164,8 @@ namespace WinPilot
             Bitmap simBmp = null;
             try
             {
-            using (Bitmap raw = (Bitmap)Bitmap.FromFile(srcPath))
+            using (FileStream fs = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (Bitmap raw = new Bitmap(fs))
             {
                 double sc = Math.Min((double)maxW / Math.Max(1, raw.Width), (double)maxH / Math.Max(1, raw.Height));
                 int capLong = (detail == "ultra") ? 880 : ((detail == "normal") ? 680 : 795);
@@ -3016,17 +4704,52 @@ namespace WinPilot
             return ordered;
         }
 
-        private static void ParseHexColor(string s, out int r, out int g, out int b)
+        private static bool ParseHexColorRgba(string s, out int r, out int g, out int b, out int a)
         {
-            r = 0; g = 0; b = 0;
-            if (string.IsNullOrEmpty(s)) return;
+            r = 0; g = 0; b = 0; a = 255;
+            if (string.IsNullOrEmpty(s)) return false;
             string clean = s.Trim().TrimStart('#');
+            if (clean.Length == 3)
+            {
+                int r1, g1, b1;
+                if (int.TryParse(clean.Substring(0, 1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r1) &&
+                    int.TryParse(clean.Substring(1, 1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g1) &&
+                    int.TryParse(clean.Substring(2, 1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b1))
+                {
+                    r = r1 * 17; g = g1 * 17; b = b1 * 17;
+                    return true;
+                }
+                return false;
+            }
             if (clean.Length == 6)
             {
-                int.TryParse(clean.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r);
-                int.TryParse(clean.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g);
-                int.TryParse(clean.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b);
+                return int.TryParse(clean.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r) &&
+                       int.TryParse(clean.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g) &&
+                       int.TryParse(clean.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b);
             }
+            if (clean.Length == 8)
+            {
+                return int.TryParse(clean.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out a) &&
+                       int.TryParse(clean.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r) &&
+                       int.TryParse(clean.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g) &&
+                       int.TryParse(clean.Substring(6, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b);
+            }
+            return false;
+        }
+
+        private static void ParseHexColor(string s, out int r, out int g, out int b)
+        {
+            int a;
+            if (ParseHexColorRgba(s, out r, out g, out b, out a)) return;
+            try
+            {
+                if (!string.IsNullOrEmpty(s))
+                {
+                    Color named = Color.FromName(s.Trim());
+                    if (named.IsKnownColor) { r = named.R; g = named.G; b = named.B; }
+                }
+            }
+            catch { }
         }
     }
 }

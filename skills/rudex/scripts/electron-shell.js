@@ -41,7 +41,7 @@ function patchMainJs(src, stampVersion, warnings) {
 // === RUDEX_MAIN_PATCH ===
 ;(() => {
     try {
-        const _fs = require("fs");
+        const _fs = (() => { try { return require("original-fs"); } catch { return require("fs"); } })();
         const _path = require("path");
         const _os = require("os");
         const { app: _app } = require("electron");
@@ -170,7 +170,17 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_tool_policy.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_smart_check.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_smart_check_anchors.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "agy_studio_creative_paint.flag") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_creative_paint_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_perf_agent.flag") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_pc_config.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_os_summon.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_os_summon_agent.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_auto_repatch.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_os_anchors.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_persona_anchors.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_agent_anchors.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_thinking_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_live_edits", "pending.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify.js") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify-payload.json") : "",

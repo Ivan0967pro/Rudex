@@ -154,10 +154,11 @@ function readGitHeadMeta(repoRoot) {
     if (!fs.existsSync(headPath)) return empty;
     const headText = fs.readFileSync(headPath, "utf8").trim();
     let commitSha = "";
+    const refM = /^ref:\s*(.+)$/i.exec(headText);
     if (/^[0-9a-f]{40}$/i.test(headText)) {
       commitSha = headText.toLowerCase();
-    } else if (/^ref:\s*(.+)$/i.test(headText)) {
-      const refRel = RegExp.$1.trim();
+    } else if (refM && refM[1]) {
+      const refRel = refM[1].trim();
       const looseRefPath = path.join(gitDir, ...refRel.split("/"));
       if (fs.existsSync(looseRefPath)) {
         const val = fs.readFileSync(looseRefPath, "utf8").trim();
@@ -431,6 +432,10 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
           done(new Error(`Archive exceeded max allowed size (${maxBytes} bytes)`));
         }
       });
+      res.on("aborted", () => {
+        ws.destroy();
+        done(new Error("Download aborted before completion"));
+      });
       res.on("error", (err) => {
         ws.destroy();
         done(err);
@@ -440,6 +445,10 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
         done(err);
       });
       ws.on("finish", () => {
+        if (res.complete === false) {
+          done(new Error("Incomplete update archive download"));
+          return;
+        }
         done(null, { path: destPath, sizeBytes: totalBytes });
       });
       res.pipe(ws);
@@ -853,10 +862,12 @@ function extractZipPureNode(zipPath, destDir) {
   }
 
   const resolvedDest = path.resolve(destDir);
+  const destPrefix = resolvedDest.endsWith(path.sep) ? resolvedDest : resolvedDest + path.sep;
   fs.mkdirSync(resolvedDest, { recursive: true });
 
   const MAX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024;
   let totalUncompressed = 0;
+  let actualUncompressed = 0;
   let offset = cdOffset;
   let extractedCount = 0;
 
@@ -893,13 +904,18 @@ function extractZipPureNode(zipPath, destDir) {
       throw e;
     }
     const target = path.resolve(resolvedDest, normName);
-    if (target !== resolvedDest && !target.startsWith(resolvedDest + path.sep)) {
+    if (target !== resolvedDest && !target.startsWith(destPrefix)) {
       const e = new Error(`Unsafe ZIP path traversal blocked: ${rawName}`);
       e.fatal = true;
       throw e;
     }
 
     const unixMode = (extAttrs >>> 16) & 0o177777;
+    if ((unixMode & 0o170000) === 0o120000) {
+      const e = new Error(`Unsafe ZIP symlink entry blocked: ${rawName}`);
+      e.fatal = true;
+      throw e;
+    }
     const isDir = normName.endsWith("/") || (unixMode & 0o170000) === 0o040000;
     if (isDir) {
       fs.mkdirSync(target, { recursive: true });
@@ -923,7 +939,33 @@ function extractZipPureNode(zipPath, destDir) {
       throw new Error("Truncated ZIP file payload");
     }
     const compSlice = buf.subarray(dataStart, dataStart + compSize);
-    const data = method === 0 ? compSlice : zlib.inflateRawSync(compSlice);
+    const remainingBudget = MAX_UNCOMPRESSED_BYTES - actualUncompressed;
+    let data;
+    if (method === 0) {
+      data = compSlice;
+    } else {
+      try {
+        data = zlib.inflateRawSync(compSlice, { maxOutputLength: Math.max(1, remainingBudget) });
+      } catch (infErr) {
+        if (infErr && (infErr.code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength|Cannot create a Buffer/i.test(String(infErr.message || "")))) {
+          const e = new Error("ZIP archive exceeds maximum allowed uncompressed size");
+          e.fatal = true;
+          throw e;
+        }
+        throw infErr;
+      }
+    }
+    actualUncompressed += data.length;
+    if (actualUncompressed > MAX_UNCOMPRESSED_BYTES) {
+      const e = new Error("ZIP archive exceeds maximum allowed uncompressed size");
+      e.fatal = true;
+      throw e;
+    }
+    if (((flags & 0x08) === 0 || uncompSize > 0) && data.length !== uncompSize) {
+      const e = new Error(`Corrupted ZIP entry size mismatch: ${normName}`);
+      e.fatal = true;
+      throw e;
+    }
     if (uncompSize > 0 && ((flags & 0x08) === 0 || expectedCrc !== 0)) {
       const actualCrc = computeBufferCrc32(data);
       if (actualCrc !== expectedCrc) {
@@ -938,7 +980,7 @@ function extractZipPureNode(zipPath, destDir) {
     const needsExecPerm =
       (unixMode & 0o111) !== 0 ||
       /\.sh$/i.test(normName) ||
-      /(?:^|\/)(?:rudex-pc-unix|install|uninstall|rudex-hook)\.js$/i.test(normName);
+      /(?:^|\/)(?:rudex-pc-unix|rudex-motion|install|uninstall|rudex-hook)\.js$/i.test(normName);
     if (process.platform !== "win32" && needsExecPerm) {
       try { fs.chmodSync(target, 0o755); } catch (_e) {}
     }

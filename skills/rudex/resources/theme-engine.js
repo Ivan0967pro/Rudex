@@ -1574,7 +1574,7 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   padding: ${padY}px 4px ${padY}px 14px !important;
   box-shadow: ${effShadow || "none"} !important;
   overflow: visible !important;
-  ${hasWallpaper && effectiveBlurPx > 0 ? `backdrop-filter: blur(${effectiveBlurPx}px) saturate(160%); -webkit-backdrop-filter: blur(${effectiveBlurPx}px) saturate(160%);` : ""}
+  ${(hasWallpaper || isGlassPreset) && effectiveBlurPx > 0 ? `backdrop-filter: blur(${effectiveBlurPx}px) saturate(160%); -webkit-backdrop-filter: blur(${effectiveBlurPx}px) saturate(160%);` : ""}
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"]:is(textarea, [contenteditable="true"], [role="textbox"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg) {
@@ -1724,9 +1724,8 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   overflow: visible !important;
   ${hasWallpaper ? `padding: 3px 8px !important;
   margin: 5px 0 0 0 !important;
-  min-height: 36px !important;
-  height: 32px !important;
-  max-height: 32px !important;
+  min-height: 34px !important;
+  height: 34px !important;
   background-color: ${stripBg} !important;
   background-image: none !important;
   border: 1px solid ${stripBrd} !important;
@@ -4875,6 +4874,9 @@ html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
   flex-shrink: 0 !important;
   display: flex !important;
   align-items: center !important;
+}
+.agy-composer-footer :where([data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"]) {
+  flex-shrink: 0 !important;
 }
 .agy-send-button,
 [data-testid="send-button"],

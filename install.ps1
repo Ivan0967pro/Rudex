@@ -38,6 +38,9 @@ function Find-AntigravityExe {
     $candidates += "/usr/bin/antigravity"
     $candidates += "/usr/bin/Antigravity"
     $candidates += "/usr/local/bin/antigravity"
+    $candidates += "/usr/share/antigravity/antigravity"
+    $candidates += "/usr/lib/antigravity/antigravity"
+    $candidates += "/usr/lib64/antigravity/antigravity"
     $candidates += "/opt/antigravity/antigravity"
     $candidates += "/opt/Antigravity/Antigravity"
     $candidates += "/opt/google/antigravity/antigravity"
@@ -232,7 +235,16 @@ function Restart-AntigravityDetached([string]$ExePath) {
     Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$restartScript`"") -WindowStyle Hidden
   } else {
     Write-Host "[Rudex] Starting Antigravity..." -ForegroundColor Green
-    Start-Process -FilePath $ExePath
+    if ($IsMacOS) {
+      $bundleDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $ExePath))
+      if ($bundleDir -and $bundleDir.EndsWith(".app") -and (Test-Path $bundleDir)) {
+        Start-Process "open" -ArgumentList @("-a", $bundleDir)
+      } else {
+        Start-Process "open" -ArgumentList @("-a", "Antigravity")
+      }
+    } else {
+      Start-Process -FilePath $ExePath
+    }
   }
 }
 
@@ -250,7 +262,7 @@ function Test-InsideAntigravityProcess {
   return $false
 }
 
-Write-Host "Rudex v6.0.2 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.1.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-Path $LocalRepoRoot "skills\rudex\scripts\install.js"

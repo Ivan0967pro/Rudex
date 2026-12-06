@@ -43,7 +43,27 @@ function runUninstall(options = {}) {
   const effPlatform = options.platform || process.platform;
   const effHome = options.homeDir || os.homedir();
   const effTmp = options.tmpDir || os.tmpdir();
-  const info = detectAntigravity({ env: effEnv, platform: effPlatform, skipPathLookup: Boolean(options.skipPathLookup) });
+  const info = options.resourcesDir
+    ? (() => {
+        const rDir = path.resolve(options.resourcesDir);
+        const backups = [];
+        try {
+          if (fs.existsSync(rDir)) {
+            for (const name of fs.readdirSync(rDir)) {
+              const m = /^app\.asar\.orig-(.+)$/.exec(name);
+              if (m) backups.push({ name, version: m[1], path: path.join(rDir, name) });
+            }
+          }
+        } catch {}
+        return {
+          found: fs.existsSync(rDir),
+          resourcesDir: rDir,
+          asarPath: path.join(rDir, "app.asar"),
+          appDir: path.join(rDir, "app"),
+          backups,
+        };
+      })()
+    : detectAntigravity({ env: effEnv, platform: effPlatform, skipPathLookup: Boolean(options.skipPathLookup) });
   const userDataDir = options.userDataDir || getUserDataDir(effEnv, effPlatform);
   const geminiConfigDir = path.join(effHome, ".gemini", "config");
   const pluginsBase = path.join(geminiConfigDir, "plugins");
@@ -87,12 +107,21 @@ function runUninstall(options = {}) {
     console.warn("Antigravity installation directory not detected; cleaning flags & rules only.");
   }
 
-  // Disarm any pending passive on-exit activator so stock app.asar cannot be unlinked on close
+  if (options.resourcesOnly) {
+    console.log("STATUS=RESOURCES_RESTORED");
+    return;
+  }
+
+  // Disarm any pending passive on-exit activator or post-update watcher so stock app.asar cannot be unlinked on close
   for (const actName of [
     "rudex-on-exit-activate.lock",
     "rudex-on-exit-activate.js",
     "rudex-on-exit-activate.cmd",
     "rudex-on-exit-activate.sh",
+    "rudex-post-app-update.lock",
+    "rudex-post-app-update.js",
+    "rudex-post-app-update.cmd",
+    "rudex-post-app-update.sh",
   ]) {
     safeRemove(path.join(effTmp, actName));
   }
@@ -109,7 +138,7 @@ function runUninstall(options = {}) {
         spawnSync("taskkill", ["/F", "/IM", "sherpa-onnx-online-websocket-server.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
         spawnSync("taskkill", ["/F", "/IM", "rudex-pc.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
       } else {
-        spawnSync("pkill", ["-x", "sherpa-onnx-online-websocket-server"], { stdio: "ignore", timeout: 4000 });
+        spawnSync("pkill", ["-f", "[s]herpa-onnx-online-websocket-server"], { stdio: "ignore", timeout: 4000 });
         spawnSync("pkill", ["-f", "rudex-pc-unix\\.js"], { stdio: "ignore", timeout: 4000 });
       }
     } catch (_e) {}
@@ -122,6 +151,7 @@ function runUninstall(options = {}) {
     path.join(userDataDir, "agy_studio_agent_profile.flag"),
     path.join(userDataDir, "agy_studio_tool_policy.flag"),
     path.join(userDataDir, "agy_studio_smart_check.flag"),
+    path.join(userDataDir, "agy_studio_creative_paint.flag"),
     path.join(userDataDir, "agy_studio_perf_agent.flag"),
     path.join(userDataDir, "rudex_pc_config.json"),
     path.join(userDataDir, "rudex_os_summon.json"),
@@ -131,6 +161,7 @@ function runUninstall(options = {}) {
     path.join(userDataDir, "studio_persona_anchors.json"),
     path.join(userDataDir, "studio_agent_anchors.json"),
     path.join(userDataDir, "studio_smart_check_anchors.json"),
+    path.join(userDataDir, "studio_creative_paint_anchors.json"),
     path.join(userDataDir, "studio_thinking_anchors.json"),
     path.join(userDataDir, "studio_live_edits", "pending.flag"),
     path.join(userDataDir, "rudex-quota-notify.js"),
@@ -140,6 +171,33 @@ function runUninstall(options = {}) {
   for (const f of runtimeFlags) {
     if (safeRemove(f)) console.log(`Removed runtime flag: ${f}`);
   }
+  // Clean Rudex's enable-audio-transcription override from Antigravity's app_storage.json while keeping all other overrides
+  try {
+    const appStoragePath = path.join(userDataDir, "app_storage.json");
+    if (fs.existsSync(appStoragePath)) {
+      const storageObj = JSON.parse(fs.readFileSync(appStoragePath, "utf8"));
+      const key = "jetski.developer.customFlagOverrides";
+      if (storageObj && typeof storageObj === "object" && !Array.isArray(storageObj) && typeof storageObj[key] === "string") {
+        const parsedFlags = JSON.parse(storageObj[key]);
+        if (parsedFlags && typeof parsedFlags === "object" && !Array.isArray(parsedFlags)) {
+          let dirty = false;
+          for (const k of ["enable-audio-transcription", "__rudexVoiceStt", "streamingAudioFeature"]) {
+            if (Object.prototype.hasOwnProperty.call(parsedFlags, k)) {
+              delete parsedFlags[k];
+              dirty = true;
+            }
+          }
+          if (dirty) {
+            storageObj[key] = Object.keys(parsedFlags).length > 0 ? JSON.stringify(parsedFlags) : "{}";
+            const tmpPath = `${appStoragePath}.rudex-tmp-${process.pid}-${Date.now()}`;
+            fs.writeFileSync(tmpPath, JSON.stringify(storageObj), "utf8");
+            fs.renameSync(tmpPath, appStoragePath);
+            console.log(`Cleaned voice flag override in ${appStoragePath}`);
+          }
+        }
+      }
+    }
+  } catch (_e) {}
   // Remove offline quota-reset scheduled task/unit silently across Windows, macOS, Linux
   if (!options.skipProcessKill) {
     if (effPlatform === "win32") {
@@ -204,7 +262,10 @@ function runUninstall(options = {}) {
 
 if (require.main === module) {
   const args = new Set(process.argv.slice(2));
-  runUninstall({ removePlugin: args.has("--remove-plugin") });
+  runUninstall({
+    removePlugin: args.has("--remove-plugin"),
+    resourcesOnly: args.has("--resources-only"),
+  });
 }
 
 module.exports = { runUninstall };

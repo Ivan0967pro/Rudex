@@ -1421,7 +1421,7 @@ function rv5BuildExtraShadowCss() {
   height: 24px;
   border: none;
   background: transparent;
-  color: var(--rx-muted);
+  color: var(--rx-theme-muted, var(--rx-muted));
   opacity: 0.85;
   cursor: pointer;
   padding: 0;
@@ -1431,7 +1431,11 @@ function rv5BuildExtraShadowCss() {
   flex-shrink: 0;
   transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
-.rx-lim-btn:hover { opacity: 1; background: var(--rx-hover); color: var(--rx-fg-strong); }
+.rx-lim-btn:hover { opacity: 1; background: var(--rx-theme-hover, var(--rx-hover)); color: var(--rx-theme-fg-strong, var(--rx-fg-strong)); }
+.studio-root[data-app-theme="light"] .rx-lim-btn { color: var(--rx-theme-muted, #60646c); }
+.studio-root[data-app-theme="light"] .rx-lim-btn:hover { background: rgba(15, 23, 42, 0.08); color: var(--rx-theme-fg-strong, #141418); }
+.studio-root[data-app-theme="dark"] .rx-lim-btn { color: var(--rx-theme-muted, #989dab); }
+.studio-root[data-app-theme="dark"] .rx-lim-btn:hover { background: rgba(255, 255, 255, 0.09); color: var(--rx-theme-fg-strong, #f4f5f8); }
 .rx-lim-btn.is-pinned { opacity: 1; color: var(--rx-accent); background: var(--rx-accent-soft); }
 .rx-lim-btn.is-pinned:hover { color: var(--rx-accent); background: color-mix(in srgb, var(--rx-accent) 22%, transparent); }
 .rx-lim-fam { display: inline-flex; align-items: center; gap: 5px; }
@@ -1445,7 +1449,9 @@ function rv5BuildExtraShadowCss() {
 .rx-lim-reset { display: inline-flex; align-items: center; gap: 3px; font-size: 0.82em; opacity: 0.65; }
 .rx-lim-bar-line { display: grid; grid-template-columns: minmax(32px, auto) minmax(64px, 1fr) minmax(44px, auto); align-items: center; gap: 6px; }
 .rx-lim-lbl { font-size: 0.84em; opacity: 0.68; }
-.rx-lim-track { height: 5px; border-radius: 999px; background: var(--rx-border-strong); overflow: hidden; }
+.rx-lim-track { height: 5px; border-radius: 999px; background: var(--rx-theme-border-strong, var(--rx-border-strong)); overflow: hidden; }
+.studio-root[data-app-theme="light"] .rx-lim-track { background: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.14)); }
+.studio-root[data-app-theme="dark"] .rx-lim-track { background: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.14)); }
 .rx-lim-fill { height: 100%; border-radius: 999px; transition: width 0.22s ease; }
 .rx-lim-pct { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; font-size: 0.86em; }
 .rx-lim-tip { font-size: 0.82em; opacity: 0.65; line-height: 1.35; margin-top: 2px; }
@@ -1648,31 +1654,49 @@ function rv5BuildExtraShadowCss() {
 }
 .studio-root[data-app-theme="light"] .rx-ctx-popover,
 .studio-root[data-app-theme="light"] .rx-agent-popover {
+  --rx-bg: var(--rx-theme-bg, #f4f5f7);
+  --rx-surface: var(--rx-theme-surface, #ffffff);
+  --rx-surface-2: var(--rx-theme-surface-2, #eceef2);
+  --rx-fg: var(--rx-theme-fg, #262730);
+  --rx-fg-strong: var(--rx-theme-fg-strong, #141418);
+  --rx-muted: var(--rx-theme-muted, #60646c);
+  --rx-border: var(--rx-theme-border, rgba(15, 23, 42, 0.10));
+  --rx-border-strong: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.18));
+  --rx-hover: rgba(15, 23, 42, 0.06);
   background: color-mix(in srgb, var(--rx-theme-surface, #ffffff) 97%, transparent);
-  color: var(--rx-theme-fg, #262730);
-  border-color: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.16));
+  color: var(--rx-fg);
+  border-color: var(--rx-border-strong);
 }
 .studio-root[data-app-theme="light"] .rx-agent-popover .rx-pop-row,
 .studio-root[data-app-theme="light"] .rx-ctx-popover .rx-ctx-pop-row b {
-  color: var(--rx-theme-fg-strong, #141418);
+  color: var(--rx-fg-strong);
 }
 .studio-root[data-app-theme="light"] .rx-agent-popover .rx-pop-toggles {
-  background: var(--rx-theme-bg, #f4f5f7);
-  border-color: var(--rx-theme-border, rgba(15, 23, 42, 0.10));
+  background: var(--rx-bg);
+  border-color: var(--rx-border);
 }
 .studio-root[data-app-theme="dark"] .rx-ctx-popover,
 .studio-root[data-app-theme="dark"] .rx-agent-popover {
+  --rx-bg: var(--rx-theme-bg, #16171b);
+  --rx-surface: var(--rx-theme-surface, #1d1f25);
+  --rx-surface-2: var(--rx-theme-surface-2, #252830);
+  --rx-fg: var(--rx-theme-fg, #d6d9e2);
+  --rx-fg-strong: var(--rx-theme-fg-strong, #f4f5f8);
+  --rx-muted: var(--rx-theme-muted, #989dab);
+  --rx-border: var(--rx-theme-border, rgba(255, 255, 255, 0.085));
+  --rx-border-strong: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.15));
+  --rx-hover: rgba(255, 255, 255, 0.07);
   background: color-mix(in srgb, var(--rx-theme-surface, #1d1f25) 97%, transparent);
-  color: var(--rx-theme-fg, #d6d9e2);
-  border-color: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.14));
+  color: var(--rx-fg);
+  border-color: var(--rx-border-strong);
 }
 .studio-root[data-app-theme="dark"] .rx-agent-popover .rx-pop-row,
 .studio-root[data-app-theme="dark"] .rx-ctx-popover .rx-ctx-pop-row b {
-  color: var(--rx-theme-fg-strong, #f4f5f8);
+  color: var(--rx-fg-strong);
 }
 .studio-root[data-app-theme="dark"] .rx-agent-popover .rx-pop-toggles {
-  background: var(--rx-theme-bg, #16171b);
-  border-color: var(--rx-theme-border, rgba(255, 255, 255, 0.085));
+  background: var(--rx-bg);
+  border-color: var(--rx-border);
 }
 .rx-ctx-pop-track {
   height: 7px;
@@ -1821,9 +1845,9 @@ function rv5BuildExtraShadowCss() {
   pointer-events: auto;
   width: 316px;
   max-width: min(100%, 92vw);
-  max-height: var(--rx-pop-max-h, min(62vh, 380px));
+  max-height: var(--rx-pop-max-h, min(78vh, 560px));
   overflow-y: auto;
-  padding: 12px;
+  padding: 10px 11px;
   border-radius: var(--rx-r-lg, 12px);
   background: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 97%, transparent);
   backdrop-filter: blur(18px);
@@ -1833,11 +1857,18 @@ function rv5BuildExtraShadowCss() {
   color: var(--rx-theme-fg, var(--rx-fg));
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 7px;
+}
+.rx-agent-popover > * {
+  flex-shrink: 0;
+}
+.rx-agent-popover.is-align-right {
+  align-self: flex-end;
 }
 .rx-pop-toggles {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   border: 1px solid var(--rx-theme-border, var(--rx-border));
   border-radius: var(--rx-r-md, 9px);
   background: var(--rx-theme-bg, var(--rx-surface));
@@ -1847,8 +1878,9 @@ function rv5BuildExtraShadowCss() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 6px 10px;
   font-size: 12px;
   color: var(--rx-theme-fg-strong, var(--rx-fg-strong));
 }

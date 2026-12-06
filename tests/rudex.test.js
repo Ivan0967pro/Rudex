@@ -422,7 +422,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.0.2");
+  assert.equal(pkg.version, "6.1.0");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11409,7 +11409,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.0.2", "plugin.json must be bumped to 6.0.2");
+  assert.equal(pkg.version, "6.1.0", "plugin.json must be bumped to 6.1.0");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14557,7 +14557,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.0.2", "plugin.json must be bumped to 6.0.2");
+  assert.equal(pluginManifest.version, "6.1.0", "plugin.json must be bumped to 6.1.0");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15191,9 +15191,9 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.0.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.0.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.0.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.1.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.1.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.1.0"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -18877,7 +18877,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.0.2");
+  assert.equal(readiness.version, "6.1.0");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -18885,7 +18885,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.0.2.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.1.0.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -19097,5 +19097,2042 @@ test("Rudex v6.0.2: deterministic /GetMendelFlags voice lock (dictation_stt vs v
     assert.ok(fs.existsSync(p), `Missing screenshot: ${name}`);
     const sz = fs.statSync(p).size;
     assert.ok(sz > 150000, `Screenshot ${name} looks too small (${sz} bytes)`);
+  }
+});
+
+test("Persona per-chat isolation & New Chat reset + Paint Studio v8.0 hand-drawn ink/svg_path/blush/open engine", async () => {
+  // 1) UI Chat Identity: switching from Persona-ON UUID chat to blank New Chat resets to __new__ (never poisoned by stale activeChatKey or IDE doc.title!)
+  const { doc, win } = createMockDom();
+  doc.title = "antigravity-ru — Antigravity";
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  Object.assign(global, v5Core, v5Ui);
+
+  const main = doc.createElement("main");
+  const hdr = doc.createElement("header");
+  main.appendChild(hdr);
+  const feed = doc.createElement("div");
+  main.appendChild(feed);
+  const compForm = doc.createElement("form");
+  compForm.setAttribute("data-testid", "composer");
+  const compEd = doc.createElement("div");
+  compEd.setAttribute("contenteditable", "true");
+  compEd.setAttribute("role", "textbox");
+  compForm.appendChild(compEd);
+  main.appendChild(compForm);
+
+  // Sidebar contains an old chat whose title happens to mention workspace name "antigravity-ru"
+  const aside = doc.createElement("aside");
+  const sideRowOld = doc.createElement("div");
+  sideRowOld.setAttribute("data-conversation-id", "51da06b6-00f4-4fd8-beed-81674910577d");
+  sideRowOld.setAttribute("aria-selected", "true");
+  sideRowOld.textContent = "antigravity-ru reverse setup";
+  aside.appendChild(sideRowOld);
+  doc.body.appendChild(aside);
+  doc.body.appendChild(main);
+
+  // Start in existing Chat A (51da06b6-...) with 1 user message + 1 response and Persona ON
+  const uMsg = doc.createElement("div");
+  uMsg.setAttribute("data-testid", "user-message-content");
+  uMsg.textContent = "ку";
+  feed.appendChild(uMsg);
+  const aResp = doc.createElement("div");
+  aResp.setAttribute("data-testid", "agent-response");
+  aResp.textContent = "[REBASE] Здарова, бро!";
+  feed.appendChild(aResp);
+  compForm.setAttribute("data-chat-drop-id", "51da06b6-00f4-4fd8-beed-81674910577d");
+
+  const activatedKeys = [];
+  const savedPersonas = [];
+  const chatStore = {
+    "51da06b6-00f4-4fd8-beed-81674910577d": {
+      title: "antigravity-ru reverse setup",
+      personaEnabled: true,
+      personaActivePreset: "custom-rebase",
+      personaText: "Start with [REBASE]",
+      personaStrict: true,
+    },
+  };
+  let pendingNew = null;
+
+  const ipc = {
+    invoke: async (ch, payload) => {
+      if (ch === "agy-studio:get-state") {
+        return {
+          locale: "ru",
+          settings: {
+            panelEnabled: true,
+            customPresets: [{ id: "custom-rebase", title: "REBASE", body: "Start with [REBASE]" }],
+          },
+          chat: chatStore["51da06b6-00f4-4fd8-beed-81674910577d"],
+        };
+      }
+      if (ch === "agy-studio:activate-chat") {
+        activatedKeys.push(payload.chatKey);
+        if (payload.chatKey === "__new__") {
+          return {
+            ok: true,
+            chatKey: "__new__",
+            chat: pendingNew
+              ? { personaEnabled: true, personaActivePreset: pendingNew.activePreset, personaText: pendingNew.text, personaStrict: true }
+              : { personaEnabled: false, personaActivePreset: "custom", personaText: "", personaStrict: true },
+          };
+        }
+        const rec = chatStore[payload.chatKey] || { personaEnabled: false, personaActivePreset: "custom", personaText: "", personaStrict: true };
+        return { ok: true, chatKey: payload.chatKey, chat: rec };
+      }
+      if (ch === "agy-studio:save-persona") {
+        savedPersonas.push(payload);
+        if (payload.chatKey === "__new__") {
+          pendingNew = payload.personaEnabled ? { activePreset: payload.personaActivePreset, text: payload.personaText } : null;
+        } else {
+          chatStore[payload.chatKey] = {
+            personaEnabled: payload.personaEnabled,
+            personaActivePreset: payload.personaActivePreset,
+            personaText: payload.personaText,
+            personaStrict: payload.strict !== false,
+          };
+        }
+        return {
+          ok: true,
+          exists: Boolean(payload.personaEnabled && payload.personaText),
+          chatKey: payload.chatKey,
+          chat: {
+            personaEnabled: payload.personaEnabled,
+            personaActivePreset: payload.personaActivePreset,
+            personaText: payload.personaText,
+            personaStrict: payload.strict !== false,
+          },
+        };
+      }
+      return { ok: true, items: [], allItems: [] };
+    },
+  };
+
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    ipcRenderer: ipc,
+    telemetryEngine: createTelemetryEngine(),
+    translator: createDomTranslator({ document: doc, window: win }),
+    themeEngine: createThemeEngine({ document: doc, window: win }),
+    buildStyles: buildStudioStyles,
+  });
+
+  try {
+    panel.init();
+    panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(activatedKeys[activatedKeys.length - 1], "51da06b6-00f4-4fd8-beed-81674910577d", "Must detect active UUID chat when messages exist");
+
+    // Now simulate clicking "+ New Chat": messages clear, sidebar row deselects (even if stale data-rudex-sidebar-surface='active' lingers for 1 tick!)
+    feed.innerHTML = "";
+    sideRowOld.removeAttribute("aria-selected");
+    sideRowOld.setAttribute("data-rudex-sidebar-surface", "active");
+    compForm.removeAttribute("data-chat-drop-id");
+
+    panel.setOpen(false);
+    panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(activatedKeys[activatedKeys.length - 1], "__new__", "Blank New Chat must immediately switch to __new__ instead of sticking to previous UUID!");
+
+    // Quick-dock popover when Persona is OFF shows "Выкл" + 1-click quick-enable-persona button
+    const dockOffHtml = v5Ui.rv5BuildChatDockHtml({
+      agentProfile: { enabled: false },
+      defaultProfile: { enabled: false },
+      personaEnabled: false,
+      canQuickEnablePersona: true,
+      popoverOpen: true,
+      isRu: true,
+    });
+    assert.ok(dockOffHtml.includes('data-action="quick-enable-persona"'), "Quick popover must expose 1-click quick-enable-persona when saved presets exist");
+    assert.equal(dockOffHtml.includes("Персона активна в чате"), false, "New Chat with Persona OFF must never claim Persona is active");
+  } finally {
+    panel.destroy();
+  }
+
+  // 2) Hook Turn-1 pendingNewChatPersona survives >15m drafting & temp chat-* promotion cleans up temp entry
+  const tmpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-persona-v8-"));
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  try {
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_persona_active.flag"), "1\n", "utf8");
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_chats.json"), JSON.stringify({
+      version: 1,
+      pendingNewChatPersona: {
+        enabled: true,
+        activePreset: "custom-rebase",
+        text: "First line [REBASE], address me as бро.",
+        strict: true,
+        updatedAt: Date.now() - 25 * 60 * 1000, // 25 minutes ago (> old 10m limit)
+        claimedBy: "",
+      },
+      chats: {},
+    }), "utf8");
+
+    const runHook = (payload) => {
+      const r = spawnSync(process.execPath, [hookScript], {
+        input: JSON.stringify(payload),
+        env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpUd, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse((r.stdout || "{}").trim() || "{}");
+    };
+
+    const newConvId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const t1 = runHook({ hookEventName: "SessionStart", conversationId: newConvId, initialNumSteps: 0 });
+    assert.ok(Array.isArray(t1.injectSteps) && t1.injectSteps.length === 1, "Pending New Chat persona must still activate after 25m of prompt drafting");
+    assert.ok(t1.injectSteps[0].systemMessage.systemMessage.includes("[REBASE]"));
+
+    const t2 = runHook({ hookEventName: "PreInvocation", conversationId: newConvId, initialNumSteps: 2, invocationNumber: 2 });
+    assert.deepEqual(t2, {}, "Subsequent PreInvocation turns must emit 0 redundant persona tokens");
+  } finally {
+    fs.rmSync(tmpUd, { recursive: true, force: true });
+  }
+
+  // 3) Cross-platform & Windows Paint Studio v8.0 hand-drawn primitives (svg_path + flip_x, ink taper, blush, hatch, heart, open)
+  const tmpPaintDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-paint-v8-"));
+  try {
+    const unixPc = require(path.join(SKILL_DIR, "pc-engine", "rudex-pc-unix.js"));
+    const unixEng = unixPc.createEngine({
+      platform: "linux",
+      homedir: tmpPaintDir,
+      env: { XDG_CONFIG_HOME: tmpPaintDir },
+    });
+    const unixDrawOut = path.join(tmpPaintDir, "unix_hand_drawn.png");
+    const unixRes = unixEng.handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "desktop_paint",
+        arguments: {
+          action: "draw",
+          finish: "hand_drawn",
+          width: 400,
+          height: 300,
+          output_path: unixDrawOut,
+          open_in_paint: false,
+          commands: [
+            { tool: "svg_path", d: "M 120 150 Q 160 110 190 150 Q 160 175 120 150 Z", fill: "#FFFFFF", stroke: "#221B33", size: 3 },
+            { tool: "svg_path", d: "M 120 150 Q 160 110 190 150 Q 160 175 120 150 Z", fill: "#FFFFFF", stroke: "#221B33", size: 3, flip_x: true, mirror_x: 200 },
+            { tool: "blush", x: 145, y: 190, rx: 28, ry: 14, color: "#FF7C96", opacity: 45 },
+            { tool: "hatch", x: 145, y: 190, rx: 22, ry: 10, angle: -26, spacing: 5, color: "#E35D7A", opacity: 55 },
+            { tool: "ink", color: "#21162B", size: 5, points: [[115, 148], [155, 122], [192, 146]] },
+            { tool: "heart", x: 155, y: 148, r: 8, fill: "#FF8DA3" },
+          ],
+        },
+      },
+    });
+    const unixPayload = JSON.parse(unixRes.result.content[0].text);
+    assert.equal(unixPayload.ok, true);
+    assert.equal(unixPayload.result_path, unixDrawOut);
+    assert.ok(fs.existsSync(unixDrawOut) && fs.statSync(unixDrawOut).size > 1500, "Unix pure-Node hand_drawn PNG must render non-empty artwork");
+
+    if (process.platform === "win32") {
+      const pcExe = path.join(SKILL_DIR, "pc-engine", "bin", "rudex-pc.exe");
+      const winPng = path.join(tmpPaintDir, "win_hand_drawn.png");
+      const reqFile = path.join(tmpPaintDir, "req.json");
+      const outFile = path.join(tmpPaintDir, "out.json");
+      fs.writeFileSync(reqFile, JSON.stringify({
+        action: "draw",
+        mode: "background",
+        finish: "hand_drawn",
+        width: 640,
+        height: 480,
+        output_path: winPng,
+        open_in_paint: false,
+        commands: [
+          { tool: "svg_path", d: "M 180 220 C 200 170 260 170 280 220 Z", fill: "#FFFFFF", stroke: "#221B33", size: 3 },
+          { tool: "svg_path", d: "M 180 220 C 200 170 260 170 280 220 Z", fill: "#FFFFFF", stroke: "#221B33", size: 3, flip_x: true, mirror_x: 320 },
+          { tool: "blush", x: 220, y: 270, rx: 35, ry: 18, angle: -10, color: "#FF7C96", opacity: 45 },
+          { tool: "hatch", x: 220, y: 270, rx: 26, ry: 12, angle: -26, spacing: 6, color: "#E35D7A", opacity: 55 },
+          { tool: "ink", color: "#21162B", size: 6, points: [[175, 222], [230, 185], [284, 218]] },
+          { tool: "heart", x: 230, y: 205, r: 9, fill: "#FF6B8B" },
+        ],
+      }), "utf8");
+      const r1 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      assert.equal(r1.status, 0, r1.stderr);
+      const res1 = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      assert.equal(res1.status, "completed");
+      assert.equal(res1.commands_executed, 6);
+      assert.ok(fs.existsSync(winPng) && fs.statSync(winPng).size > 4000);
+
+      // Delta layer pass (clear: false) + action: "open" (open_in_paint: false smoke test)
+      fs.writeFileSync(reqFile, JSON.stringify({
+        action: "draw",
+        mode: "background",
+        image_path: winPng,
+        output_path: winPng,
+        clear: false,
+        open_in_paint: false,
+        commands: [
+          { tool: "arc", cx: 320, cy: 310, rx: 28, ry: 14, start_angle: 15, sweep_angle: 150, color: "#5E3440", size: 3, taper: true },
+        ],
+      }), "utf8");
+      const r2 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      assert.equal(r2.status, 0, r2.stderr);
+      const res2 = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      assert.equal(res2.commands_executed, 1);
+
+      fs.writeFileSync(reqFile, JSON.stringify({
+        action: "open",
+        image_path: winPng,
+        open_in_paint: false,
+      }), "utf8");
+      const r3 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      assert.equal(r3.status, 0, r3.stderr);
+      const res3 = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      assert.equal(res3.status, "completed");
+      assert.equal(res3.result_path, winPng);
+
+      // commands_file + empty commands rejection check
+      const cmdFilePath = path.join(tmpPaintDir, "draw_cmds.json");
+      fs.writeFileSync(cmdFilePath, JSON.stringify([{ tool: "circle", cx: 100, cy: 100, r: 30, fill: "#3B82F6" }]), "utf8");
+      const filePng = path.join(tmpPaintDir, "win_from_file.png");
+      fs.writeFileSync(reqFile, JSON.stringify({ action: "draw", mode: "background", width: 240, height: 240, output_path: filePng, open_in_paint: false, commands_file: cmdFilePath }), "utf8");
+      const r4 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      assert.equal(r4.status, 0, r4.stderr);
+      const res4 = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      assert.equal(res4.ok, true);
+      assert.equal(res4.commands_executed, 1);
+      assert.ok(fs.existsSync(filePng));
+
+      fs.writeFileSync(reqFile, JSON.stringify({ action: "draw", mode: "background", commands: [] }), "utf8");
+      const r5 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      const res5 = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      assert.equal(res5.ok, false, "Empty commands array must fail explicitly instead of producing a blank canvas");
+      assert.ok(String(res5.error || "").includes("commands_file"));
+    }
+
+    const paintDoc = fs.readFileSync(path.join(REPO_ROOT, "skills", "rudex-pc", "references", "paint-studio.md"), "utf8");
+    assert.ok(
+      paintDoc.includes("image-generator") && paintDoc.includes('"action": "paint"') && paintDoc.includes('"style": "pure_color"') && paintDoc.includes('"action": "open"'),
+      "paint-studio.md must document desktop_paint actions (paint, open, composite, draw) as strict optional helpers without overriding image-generator"
+    );
+    const pcSkillRaw = fs.readFileSync(path.join(REPO_ROOT, "skills", "rudex-pc", "SKILL.md"), "utf8");
+    assert.ok(
+      pcSkillRaw.includes("Never use for CLI/code tasks, standalone image generation, custom 2D/3D") &&
+      pcSkillRaw.includes("Never Override Native Capabilities"),
+      "rudex-pc/SKILL.md must enforce strict supplement boundaries so it never hijacks native image-gen or custom 2D/3D animation workflows"
+    );
+
+    // 4) Experimental creativePaintMode toggle: OFF by default (0 tokens), fires ONCE only on drawing prompts when enabled
+    const optMod = require(path.join(RES_DIR, "rudex-optimizer.js"));
+    assert.equal(optMod.DEFAULT_OPTIMIZATION_SETTINGS.creativePaintMode, false, "creativePaintMode must be OFF by default");
+    assert.equal(optMod.sanitizeOptimizationSettings({}).creativePaintMode, false);
+    assert.equal(optMod.sanitizeOptimizationSettings({ creativePaintMode: true }).creativePaintMode, true);
+
+    const agentHubHtml = v5Ui.rv5RenderAgentHubTabHtml({
+      agentProfile: { enabled: false },
+      defaultProfile: { enabled: false },
+      customPresets: [],
+      liveEditInline: {},
+      optimization: { creativePaintMode: true },
+      personaHtml: "",
+      isRu: true,
+      agentSubTab: "tools",
+    });
+    assert.ok(agentHubHtml.includes('data-key="creativePaintMode"'), "Experimental Agent Features UI must expose creativePaintMode toggle");
+
+    const cpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-creative-paint-"));
+    try {
+      const runCpHook = (payload) => {
+        const r = spawnSync(process.execPath, [hookScript], {
+          input: JSON.stringify(payload),
+          env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: cpUd, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+          encoding: "utf8",
+        });
+        assert.equal(r.status, 0, r.stderr);
+        return JSON.parse((r.stdout || "{}").trim() || "{}");
+      };
+      // OFF -> 0 tokens even on drawing prompt
+      const offOut = runCpHook({ hookEventName: "PreInvocation", conversationId: "11111111-1111-4111-8111-111111111111", lastUserInput: "Нарисуй аниме-лицо в стиле скетча" });
+      assert.deepEqual(offOut, {}, "When creativePaintMode flag is absent, hook must emit 0 tokens");
+
+      // ON -> 0 tokens on non-drawing coding chat
+      fs.writeFileSync(path.join(cpUd, "agy_studio_creative_paint.flag"), "1\n", "utf8");
+      const codeOut = runCpHook({ hookEventName: "PreInvocation", conversationId: "22222222-2222-4222-8222-222222222222", lastUserInput: "Исправь баг в SQL запросе" });
+      assert.deepEqual(codeOut, {}, "When creativePaintMode is ON, unrelated coding chats must emit 0 tokens");
+
+      // ON -> 1 cached injection on drawing prompt, then {} on Turn 2
+      const drawConv = "33333333-3333-4333-8333-333333333333";
+      const drawOut1 = runCpHook({ hookEventName: "PreInvocation", conversationId: drawConv, lastUserInput: "Нарисуй аниме-лицо в своём стиле" });
+      assert.ok(Array.isArray(drawOut1.injectSteps) && drawOut1.injectSteps.length === 1, "Drawing prompt with creativePaintMode ON must inject artistic context once");
+      const cpText = drawOut1.injectSteps[0].systemMessage.systemMessage;
+      assert.ok(cpText.includes("художественная работа") && cpText.includes("image-generator") && cpText.includes("desktop_paint"));
+      assert.equal(cpText.includes("rudex-motion.js"), false, "Low-censorship creative hook must NEVER force rudex-motion.js");
+      const animOut = runCpHook({ hookEventName: "PreInvocation", conversationId: "44444444-4444-4444-8444-444444444444", lastUserInput: "Собери проект в CapCut с битами" });
+      assert.deepEqual(animOut, {}, "CapCut/video-editor requests must not trigger the creative art censorship hook");
+      const drawOut2 = runCpHook({ hookEventName: "PreInvocation", conversationId: drawConv, lastUserInput: "Добавь ещё румянца на портрет" });
+      assert.deepEqual(drawOut2, {}, "Second turn in same drawing chat must emit 0 redundant tokens (KV cache safe)");
+    } finally {
+      fs.rmSync(cpUd, { recursive: true, force: true });
+    }
+    // 5) Voice finalization (send-button-loading / send-button-pending) & flicker-free voice clearing + stable Live Edit top anchor
+    const panelSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+    assert.ok(panelSrc.includes("function isSendPendingNow()"), "studio-panel.js must isolate send-button-loading/pending from isAgentRunningNow()");
+    assert.ok(panelSrc.includes("if (isSendPendingNow()) return false;"), "isSubmitConfirmed() must wait while send-button-loading/pending is active");
+    assert.ok(panelSrc.includes("stopActiveVoiceDictationIfAny({ abortStream: true });"), "Live Edit voice send must abort trailing STT frames so cleared composer never flickers");
+    assert.ok(panelSrc.includes("if (resetComposition && isContentEditableLexical && !isRealLexical)"), "clearEditableRobust must never blur/focus real Lexical editors");
+
+    // 6) Live Edit bubble stays anchored at TOP (after user message) even when user message scrolls off-top (never jumps down to agent-response!)
+    const { doc: sDoc } = createMockDom();
+    const sChat = sDoc.createElement("div");
+    sDoc.body.appendChild(sChat);
+    const sUser = sDoc.createElement("div");
+    sUser.setAttribute("data-testid", "user-message");
+    const sUserContent = sDoc.createElement("div");
+    sUserContent.setAttribute("data-testid", "user-message-content");
+    sUserContent.textContent = "Проверь верхний якорь дополнения";
+    sUser.appendChild(sUserContent);
+    sUser.getBoundingClientRect = () => ({ top: -400, bottom: -320, left: 0, right: 600, width: 600, height: 80 });
+    const sResp = sDoc.createElement("div");
+    sResp.setAttribute("data-testid", "agent-response");
+    sResp.textContent = "Длинный ответ агента...";
+    sResp.getBoundingClientRect = () => ({ top: 20, bottom: 700, left: 0, right: 600, width: 600, height: 680 });
+    sChat.appendChild(sUser);
+    sChat.appendChild(sResp);
+    v5Ui.rv5SyncLiveChatBubbles(sDoc, {
+      liveEdits: [{ id: "le-top-lock", status: "delivered", text: "Дополнение остаётся наверху", anchorUserText: "Проверь верхний якорь дополнения", anchorRespIdx: 0 }],
+      liveEditInline: { enabled: true, showInChat: true, chatBubblePos: "after-user", chatBubbleStyle: "native" },
+      isRu: true,
+      isLight: false,
+    });
+    const topSlots = sChat.querySelectorAll("[data-rudex-live-slot]");
+    assert.equal(topSlots.length, 1);
+    assert.equal(topSlots[0].getAttribute("data-rudex-live-slot"), "user-0", "Live Edit bubble must NEVER teleport from user-0 to resp-0 when user scrolls down");
+    assert.equal(sChat.children[0], sUser);
+    assert.equal(sChat.children[1], topSlots[0], "Live Edit bubble must stay mounted immediately after the user message at the top (before agent-response)");
+    assert.equal(sChat.children[2], sResp);
+
+    // 6b) Virtual-scroll unmount & empty-anchor anti-teleportation checks:
+    // When Turn 0 user-message is virtualized out of DOM and resps[0] is now a later bottom response,
+    // Turn 0's delivered Live Edit MUST hide cleanly instead of teleporting to resps[0] at the bottom!
+    sChat.removeChild(sUser);
+    const sUserLater = sDoc.createElement("div");
+    sUserLater.setAttribute("data-testid", "user-message");
+    const sUserLaterC = sDoc.createElement("div");
+    sUserLaterC.setAttribute("data-testid", "user-message-content");
+    sUserLaterC.textContent = "Новое нижнее сообщение другого хода";
+    sUserLater.appendChild(sUserLaterC);
+    sChat.insertBefore(sUserLater, sResp);
+    v5Ui.rv5SyncLiveChatBubbles(sDoc, {
+      liveEdits: [
+        { id: "le-top-lock", status: "delivered", text: "Дополнение старого хода 0", anchorUserText: "Проверь верхний якорь дополнения", anchorRespIdx: 0, anchorUserCount: 1 },
+        { id: "le-empty-stale", status: "delivered", text: "Старое без текста якоря", anchorUserText: "", anchorRespIdx: 6, anchorUserCount: 1 },
+      ],
+      liveEditInline: { enabled: true, showInChat: true, chatBubblePos: "after-user", chatBubbleStyle: "native" },
+      isRu: true,
+      isLight: false,
+    });
+    assert.equal(sChat.querySelectorAll("[data-rudex-live-slot]").length, 0, "Unmounted Turn 0 live edit and stale empty-anchor edit must NEVER teleport onto later bottom turns");
+    // And when user scrolls back up and Turn 0 remounts, the bubble immediately reappears under Turn 0!
+    sChat.insertBefore(sUser, sUserLater);
+    v5Ui.rv5SyncLiveChatBubbles(sDoc, {
+      liveEdits: [
+        { id: "le-top-lock", status: "delivered", text: "Дополнение старого хода 0", anchorUserText: "Проверь верхний якорь дополнения", anchorRespIdx: 0, anchorUserCount: 1 },
+      ],
+      liveEditInline: { enabled: true, showInChat: true, chatBubblePos: "after-user", chatBubbleStyle: "native" },
+      isRu: true,
+      isLight: false,
+    });
+    const remountedSlots = sChat.querySelectorAll("[data-rudex-live-slot]");
+    assert.equal(remountedSlots.length, 1, "Scrolling back up to Turn 0 must restore its live edit bubble");
+    assert.equal(remountedSlots[0].getAttribute("data-rudex-live-slot"), "user-0");
+    assert.equal(sChat.children[0], sUser);
+    assert.equal(sChat.children[1], remountedSlots[0]);
+
+    // 7) Cross-platform Smart Layers & Surgical Region Compositing (Unix pure-Node + Windows rudex-pc.exe)
+    const basePng = path.join(tmpPaintDir, "layer_base.png");
+    const overPng = path.join(tmpPaintDir, "layer_over.png");
+    const mulPng = path.join(tmpPaintDir, "layer_mul.png");
+    const compUnixOut = path.join(tmpPaintDir, "comp_unix.png");
+    const mkBase = unixEng.executeTool("desktop_paint", {
+      action: "draw", width: 100, height: 100, background_color: "#FFFFFF", output_path: basePng, open_in_paint: false,
+      commands: [{ tool: "rect", x: 0, y: 0, w: 100, h: 100, fill: "#2060C0" }],
+    });
+    const mkOver = unixEng.executeTool("desktop_paint", {
+      action: "draw", width: 100, height: 100, background_color: "#FFFFFF", output_path: overPng, open_in_paint: false,
+      commands: [{ tool: "rect", x: 0, y: 0, w: 100, h: 100, fill: "#E03030" }],
+    });
+    const mkMul = unixEng.executeTool("desktop_paint", {
+      action: "draw", width: 100, height: 100, background_color: "#FFFFFF", output_path: mulPng, open_in_paint: false,
+      commands: [{ tool: "rect", x: 40, y: 40, w: 20, h: 20, fill: "#000000" }],
+    });
+    assert.equal(mkBase.ok, true);
+    assert.equal(mkOver.ok, true);
+    assert.equal(mkMul.ok, true);
+    // Surgical regional replacement + multiply layer on macOS/Linux engine
+    const compUnixRes = unixEng.executeTool("desktop_paint", {
+      action: "composite",
+      base_image_path: basePng,
+      layers: [
+        { image_path: overPng, region: [0.3, 0.3, 0.4, 0.4], feather: 4, mask_shape: "rounded" },
+        { image_path: mulPng, blend_mode: "multiply", opacity: 100 },
+      ],
+      output_path: compUnixOut,
+      open_in_paint: false,
+    });
+    assert.equal(compUnixRes.ok, true, JSON.stringify(compUnixRes));
+    assert.equal(compUnixRes.layers_composited, 2);
+    assert.ok(fs.existsSync(compUnixOut));
+    const compUnixPaint = unixEng.executeTool("desktop_paint", {
+      action: "paint", image_path: overPng, base_image_path: basePng, region: [0.4, 0.4, 0.2, 0.2], feather: 2,
+      output_path: path.join(tmpPaintDir, "paint_unix_region.png"), open_in_paint: false,
+    });
+    assert.equal(compUnixPaint.ok, true, "Unix engine must support action='paint' with image_path + surgical region");
+    if (process.platform === "win32") {
+      const pcExe = path.join(SKILL_DIR, "pc-engine", "bin", "rudex-pc.exe");
+      const reqFile = path.join(tmpPaintDir, "req_comp.json");
+      const outFile = path.join(tmpPaintDir, "out_comp.json");
+      const compWinOut = path.join(tmpPaintDir, "comp_win.png");
+      fs.writeFileSync(reqFile, JSON.stringify({
+        action: "composite",
+        base_image_path: basePng,
+        layers: [
+          { image_path: overPng, region: [0.3, 0.3, 0.4, 0.4], feather: 4, mask_shape: "rounded" },
+          { image_path: mulPng, blend_mode: "multiply", opacity: 100 },
+        ],
+        output_path: compWinOut,
+        open_in_paint: false,
+      }), "utf8");
+      const rc = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      assert.equal(rc.status, 0, rc.stderr);
+      const compWinRes = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      assert.equal(compWinRes.ok, true, JSON.stringify(compWinRes));
+      assert.equal(compWinRes.layers_composited, 2);
+      assert.ok(fs.existsSync(compWinOut));
+    }
+  } finally {
+    fs.rmSync(tmpPaintDir, { recursive: true, force: true });
+  }
+});
+
+test("Rudex Media & Project Bridge: zero-override audio beat extraction, CapCut v193 draft & After Effects JSX export", async () => {
+  const motionPath = path.join(REPO_ROOT, "skills", "rudex-pc", "scripts", "rudex-motion.js");
+  const motionDocPath = path.join(REPO_ROOT, "skills", "rudex-pc", "references", "motion-studio.md");
+  const pcSkillPath = path.join(REPO_ROOT, "skills", "rudex-pc", "SKILL.md");
+  assert.ok(fs.existsSync(motionPath), "rudex-motion.js must exist in skills/rudex-pc/scripts/");
+  assert.ok(fs.existsSync(motionDocPath), "motion-studio.md must exist in skills/rudex-pc/references/");
+  assert.ok(fs.readFileSync(pcSkillPath, "utf8").includes("motion-studio.md"), "rudex-pc/SKILL.md must link optional motion-studio.md bridge");
+
+  const motion = require(motionPath);
+  // Ensure the rigid toy renderer and flood cutout are removed so agents never get trapped in them
+  assert.equal(motion.renderMotionProject, undefined, "Rigid CPU sprite renderer must not exist in rudex-motion.js");
+  assert.equal(motion.cutoutSprite, undefined, "Primitive flood cutout must not exist in rudex-motion.js");
+
+  const tmpMotionDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-motion-test-"));
+  try {
+    // 1) Lightweight PNG header dimension probe (zero full-pixel decode)
+    const samplePng = path.join(tmpMotionDir, "clip_frame.png");
+    const ihdr = Buffer.alloc(24);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]).copy(ihdr, 0);
+    ihdr.writeUInt32BE(720, 16);
+    ihdr.writeUInt32BE(960, 20);
+    fs.writeFileSync(samplePng, ihdr);
+    assert.deepEqual(motion.probeMediaDimensions(samplePng), { width: 720, height: 960 });
+
+    // 2) Synthetic 120 BPM WAV kick drum -> verify beat detection, BPM estimation & frame_rms
+    const sr = 44100;
+    const durSec = 3.0;
+    const totalSamples = sr * durSec;
+    const wavBuf = Buffer.alloc(44 + totalSamples * 2);
+    wavBuf.write("RIFF", 0);
+    wavBuf.writeUInt32LE(36 + totalSamples * 2, 4);
+    wavBuf.write("WAVEfmt ", 8);
+    wavBuf.writeUInt32LE(16, 16);
+    wavBuf.writeUInt16LE(1, 20);
+    wavBuf.writeUInt16LE(1, 22);
+    wavBuf.writeUInt32LE(sr, 24);
+    wavBuf.writeUInt32LE(sr * 2, 28);
+    wavBuf.writeUInt16LE(2, 32);
+    wavBuf.writeUInt16LE(16, 34);
+    wavBuf.write("data", 36);
+    wavBuf.writeUInt32LE(totalSamples * 2, 40);
+    for (let i = 0; i < totalSamples; i += 1) {
+      const t = i / sr;
+      const beatLocal = t % 0.5;
+      const env = beatLocal < 0.08 ? Math.exp(-beatLocal * 42) : 0;
+      const sample = Math.sin(2 * Math.PI * 68 * beatLocal) * env * 0.9;
+      wavBuf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(sample * 32767))), 44 + i * 2);
+    }
+    const wavPath = path.join(tmpMotionDir, "kick_120bpm.wav");
+    fs.writeFileSync(wavPath, wavBuf);
+    const beatAnalysis = motion.analyzeAudioFile(wavPath, { fps: 30 });
+    assert.equal(beatAnalysis.ok, true);
+    assert.ok(beatAnalysis.beat_count >= 4, `Expected >=4 detected kicks, got ${beatAnalysis.beat_count}`);
+    assert.ok(beatAnalysis.bpm >= 114 && beatAnalysis.bpm <= 126, `Expected ~120 BPM, got ${beatAnalysis.bpm}`);
+    assert.equal(beatAnalysis.frame_rms.length, 90);
+
+    const projectSpec = {
+      name: "UnitTest Bridge Edit",
+      width: 720,
+      height: 960,
+      fps: 60,
+      duration: 2.0,
+      audio_path: wavPath,
+      layers: [
+        { id: "torso", image_path: samplePng, x: 360, y: 600, pivot: [0.5, 0.85] },
+        { id: "head", parent: "torso", image_path: samplePng, x: 0, y: -120, pivot: [0.5, 0.85] },
+      ],
+      texts: [{ text: "SYNC", start: 0, end: 1.0, x: 360, y: 120, font_size: 48, color: "#FF6AD5" }],
+      subtitles: [{ text: "[Sync OK]", start: 1.0, end: 2.0, color: "#FFFFFF" }],
+    };
+
+    // 3) CapCut Desktop v193 draft export + root_meta_info.json registration & backup
+    const ccRoot = path.join(tmpMotionDir, "capcut_root");
+    fs.mkdirSync(ccRoot, { recursive: true });
+    fs.writeFileSync(path.join(ccRoot, "root_meta_info.json"), JSON.stringify({ all_draft_store: [], draft_ids: 0, root_path: ccRoot }), "utf8");
+    const ccOut = motion.exportCapCutDraft(projectSpec, { name: "Rudex_UnitTest_Edit", drafts_dir: ccRoot });
+    assert.equal(ccOut.ok, true);
+    assert.equal(ccOut.registered_in_capcut_home, true);
+    assert.ok(fs.existsSync(`${path.join(ccRoot, "root_meta_info.json")}.rudex.bak`), "Must write .rudex.bak before updating root_meta_info.json");
+    const dcJson = JSON.parse(fs.readFileSync(ccOut.draft_content_path, "utf8"));
+    assert.equal(dcJson.version, 360000);
+    assert.ok(dcJson.materials.videos.length === 2 && dcJson.materials.audios.length === 1 && dcJson.materials.beats.length === 1);
+    assert.equal(dcJson.materials.videos[0].width, 720);
+    assert.equal(dcJson.materials.videos[0].height, 960);
+
+    // 4) Adobe After Effects (.jsx) export with UTF-8 BOM, Parent-Child Rig & shutterAngle
+    const jsxOutPath = path.join(tmpMotionDir, "build_test.jsx");
+    const aeOut = motion.exportAfterEffectsJsx(projectSpec, { output_path: jsxOutPath });
+    assert.equal(aeOut.ok, true);
+    const jsxRaw = fs.readFileSync(jsxOutPath, "utf8");
+    assert.equal(jsxRaw.charCodeAt(0), 0xFEFF, "After Effects .jsx must start with UTF-8 BOM");
+    assert.ok(jsxRaw.includes('layerRefs["head"].parent = layerRefs["torso"]'), "JSX must link child layer to parent bone");
+    assert.ok(jsxRaw.includes("comp.shutterAngle = 200;"), "JSX must configure motion blur shutter angle");
+  } finally {
+    fs.rmSync(tmpMotionDir, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.3 Full Audit — Cross-OS, ASAR original-fs, --resources-only uninstall, ZIP symlink guard & CRLF .cmd release archive", () => {
+  const updaterCore = require(path.join(SCRIPTS_DIR, "updater-core.js"));
+  const zipBuilder = require(path.join(SCRIPTS_DIR, "zip-builder.js"));
+  const uninstaller = require(path.join(SCRIPTS_DIR, "uninstall.js"));
+
+  // 1) patchMainJs & i18n-main.js use original-fs (fallback fs) and clean creativePaint runtime artifacts on plugin removal
+  const mockMain = '"use strict";\nconst electron_1 = require("electron");\n    const ipc = (0, ipcHandlers_1.registerIpcHandlers)(storageManager, {\n';
+  const patchedMain = patchMainJs(mockMain, "44.9.1", []);
+  assert.ok(patchedMain.includes('require("original-fs")'), "patchMainJs versionGuard must use original-fs so Electron ASAR wrapper cannot mask app.asar");
+  assert.ok(patchedMain.includes("agy_studio_creative_paint.flag"), "patchMainJs plugin-removal guard must remove agy_studio_creative_paint.flag");
+  assert.ok(patchedMain.includes("studio_creative_paint_anchors.json"), "patchMainJs plugin-removal guard must remove studio_creative_paint_anchors.json");
+
+  const i18nSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "i18n-main.js"), "utf8");
+  assert.ok(i18nSrc.includes("function getUnwrappedFs()") && i18nSrc.includes('require("original-fs")'), "i18n-main.js must expose getUnwrappedFs() for real app.asar access");
+  assert.ok(i18nSrc.includes("agy_studio_creative_paint.flag") && i18nSrc.includes("studio_creative_paint_anchors.json"), "i18n-main.js live plugin removal must clean creativePaint flags & anchors");
+  assert.ok(i18nSrc.includes('engine: "unix-node"') && i18nSrc.includes("rudex-pc-unix.js"), "agy-studio:pc-engine-status must resolve rudex-pc-unix.js on macOS/Linux instead of returning WINDOWS_ONLY");
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-crossos-"));
+  try {
+    // 2) Two-phase uninstall: --resources-only restores app.asar while leaving userData flags intact, then user pass cleans all flags + post-app-update scripts
+    const mockHome = path.join(tmpRoot, "home");
+    const mockTmp = path.join(tmpRoot, "tmp");
+    const mockUd = path.join(tmpRoot, "userdata");
+    const mockRes = path.join(tmpRoot, "agy", "resources");
+    fs.mkdirSync(path.join(mockRes, "app"), { recursive: true });
+    fs.mkdirSync(mockTmp, { recursive: true });
+    fs.mkdirSync(mockUd, { recursive: true });
+    fs.writeFileSync(path.join(mockRes, "app.asar.orig-44.9.1"), "STOCK_ASAR_V603", "utf8");
+    fs.writeFileSync(path.join(mockRes, "app", "rudex-patch-meta.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(mockUd, "agy_studio_creative_paint.flag"), "1\n", "utf8");
+    fs.writeFileSync(path.join(mockUd, "studio_creative_paint_anchors.json"), '{"version":1}', "utf8");
+    fs.writeFileSync(path.join(mockTmp, "rudex-post-app-update.sh"), "#!/bin/sh\n", "utf8");
+
+    uninstaller.runUninstall({
+      env: { ANTIGRAVITY_RESOURCES_DIR: mockRes },
+      homeDir: mockHome,
+      tmpDir: mockTmp,
+      userDataDir: mockUd,
+      skipProcessKill: true,
+      skipPathLookup: true,
+      resourcesOnly: true,
+    });
+    assert.equal(fs.readFileSync(path.join(mockRes, "app.asar"), "utf8"), "STOCK_ASAR_V603", "--resources-only must restore stock app.asar");
+    assert.equal(fs.existsSync(path.join(mockRes, "app")), false, "--resources-only must remove patched resources/app");
+    assert.equal(fs.existsSync(path.join(mockUd, "agy_studio_creative_paint.flag")), true, "--resources-only must not touch userData flags (reserved for unprivileged pass)");
+    assert.equal(fs.existsSync(path.join(mockTmp, "rudex-post-app-update.sh")), true, "--resources-only must defer tmp disarm to user pass");
+
+    uninstaller.runUninstall({
+      env: { ANTIGRAVITY_RESOURCES_DIR: mockRes },
+      homeDir: mockHome,
+      tmpDir: mockTmp,
+      userDataDir: mockUd,
+      skipProcessKill: true,
+      skipPathLookup: true,
+      resourcesOnly: false,
+    });
+    assert.equal(fs.existsSync(path.join(mockUd, "agy_studio_creative_paint.flag")), false, "Uninstaller must remove agy_studio_creative_paint.flag");
+    assert.equal(fs.existsSync(path.join(mockUd, "studio_creative_paint_anchors.json")), false, "Uninstaller must remove studio_creative_paint_anchors.json");
+    assert.equal(fs.existsSync(path.join(mockTmp, "rudex-post-app-update.sh")), false, "Uninstaller must disarm rudex-post-app-update.sh");
+
+    // 3) extractZipPureNode blocks ZIP symlink entries (Unix mode 0o120000) with fatal error
+    const symZipPath = path.join(tmpRoot, "symlink.zip");
+    const symName = Buffer.from("evil-link", "utf8");
+    const symTarget = Buffer.from("/etc/passwd", "utf8");
+    const symCrc = crc32(symTarget);
+    const lfh = Buffer.alloc(30 + symName.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt32LE(symCrc, 14);
+    lfh.writeUInt32LE(symTarget.length, 18);
+    lfh.writeUInt32LE(symTarget.length, 22);
+    lfh.writeUInt16LE(symName.length, 26);
+    symName.copy(lfh, 30);
+    const cdh = Buffer.alloc(46 + symName.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(0x0314, 4); // Unix version made by
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt32LE(symCrc, 16);
+    cdh.writeUInt32LE(symTarget.length, 20);
+    cdh.writeUInt32LE(symTarget.length, 24);
+    cdh.writeUInt16LE(symName.length, 28);
+    cdh.writeUInt32LE((0o120777 << 16) >>> 0, 38); // S_IFLNK
+    cdh.writeUInt32LE(0, 42);
+    symName.copy(cdh, 46);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdh.length, 12);
+    eocd.writeUInt32LE(lfh.length + symTarget.length, 16);
+    fs.writeFileSync(symZipPath, Buffer.concat([lfh, symTarget, cdh, eocd]));
+    assert.throws(
+      () => updaterCore.extractZipPureNode(symZipPath, path.join(tmpRoot, "sym-out")),
+      (err) => err && err.fatal === true && /symlink/i.test(err.message),
+      "extractZipPureNode must reject ZIP symlink entries with a fatal error"
+    );
+
+    // 4) collectPluginReleaseEntries normalizes .cmd -> CRLF, .sh -> LF, includes paint-studio/motion-studio/rudex-motion & marks rudex-motion.js executable
+    const relEntries = zipBuilder.collectPluginReleaseEntries(REPO_ROOT, { prefix: "" });
+    const byName = new Map(relEntries.map((e) => [e.name, e]));
+    for (const cmdRel of ["Install-Rudex.cmd", "Uninstall-Rudex.cmd", "skills/rudex/scripts/hook-runner.cmd"]) {
+      const ent = byName.get(cmdRel);
+      assert.ok(ent && Buffer.isBuffer(ent.data), `Release entry ${cmdRel} must be normalized buffer`);
+      const text = ent.data.toString("utf8");
+      assert.equal(/(?<!\r)\n/.test(text), false, `Release ZIP ${cmdRel} must use strict CRLF line endings`);
+    }
+    for (const shRel of ["install.sh", "uninstall.sh", "skills/rudex/scripts/hook-runner.sh", "skills/rudex/pc-engine/pc-runner.sh"]) {
+      const ent = byName.get(shRel);
+      assert.ok(ent && Buffer.isBuffer(ent.data), `Release entry ${shRel} must exist`);
+      assert.equal(ent.data.toString("utf8").includes("\r\n"), false, `Release ZIP ${shRel} must use strict LF line endings`);
+      assert.equal(ent.executable, true, `Release ZIP ${shRel} must be marked executable`);
+    }
+    assert.ok(byName.has("skills/rudex-pc/references/paint-studio.md"), "Release ZIP must include paint-studio.md");
+    assert.ok(byName.has("skills/rudex-pc/references/motion-studio.md"), "Release ZIP must include motion-studio.md");
+    assert.ok(byName.has("skills/rudex-pc/scripts/rudex-motion.js"), "Release ZIP must include rudex-motion.js");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.3 Full Audit — UI IA deduplication, mixed-theme popover contrast, inline Tools zero-overlap & voice/persona actions", async () => {
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  Object.assign(globalThis, v5Core, v5Ui);
+
+  // 1) Settings IA deduplication: Agent Hub links to Widgets -> Composer instead of duplicating showChatDock/showContextMeter
+  const agentHtml = v5Ui.rv5RenderAgentHubTabHtml({
+    agentProfile: { enabled: false },
+    defaultProfile: { enabled: false },
+    customPresets: [],
+    liveEditInline: { showChatDock: true, showContextMeter: false },
+    optimization: { smartSelfCheck: false, protectPersonalChrome: false, creativePaintMode: false },
+    personaHtml: "",
+    isRu: true,
+    agentSubTab: "tools",
+  });
+  assert.equal(agentHtml.includes('data-field="showChatDock"'), false, "Agent -> Tools must not duplicate showChatDock switch");
+  assert.equal(agentHtml.includes('data-field="showContextMeter"'), false, "Agent -> Tools must not duplicate showContextMeter switch");
+  assert.ok(agentHtml.includes('data-action="jump-search-hit" data-tab="widgets" data-widget-sub="composer"'), "Agent -> Tools must cross-link to Widgets -> Composer & Screen");
+
+  // Limits tab removes duplicate widgetGearBehavior & disables Card Width range in pill layout
+  const limPillHtml = v5Ui.rv5RenderLimitsTabHtml({
+    limitsWidget: Object.assign({}, v5Core.RUDEX_LIMITS_DEFAULTS, { layout: "pill" }),
+    quotaSummary: {},
+    activeModelName: "Gemini",
+    isRu: true,
+    openDisclosures: { "lim-appearance": true, "lim-widget-placement": true },
+  });
+  assert.equal(limPillHtml.includes('data-action="set-widget-gear-behavior"'), false, "Limits tab must not duplicate widgetGearBehavior (canonical home: Settings -> Rudex Window)");
+  assert.ok(/data-limits-field="width"[^>]*\sdisabled/.test(limPillHtml), "Card Width slider must be disabled in pill layout");
+
+  // 2) Inline Tools popover suppresses floating .rx-chat-dock-row & .rx-live-queue-strip so pills never drop over composer
+  const inlinePopHtml = v5Ui.rv5BuildChatDockHtml({
+    agentProfile: { enabled: false },
+    defaultProfile: { enabled: false },
+    personaEnabled: false,
+    canQuickEnablePersona: true,
+    voiceInputMode: "dictation_stt",
+    liveEdits: [{ id: "q1", status: "pending", text: "wait" }],
+    liveEditInline: { showChatDock: true, dockPlacement: "inline", showContextMeter: true },
+    popoverOpen: true,
+    inlineTriggerMounted: true,
+    contextInfo: { usedTokens: 5000, maxTokens: 100000, pct: 5 },
+    isRu: true,
+  });
+  assert.ok(inlinePopHtml.includes('data-role="agentQuickPopover"'), "Inline Tools popover must render");
+  assert.equal(inlinePopHtml.includes('class="rx-chat-dock-row'), false, "Open inline Tools popover must suppress .rx-chat-dock-row so context pill never overlaps composer");
+  assert.equal(inlinePopHtml.includes('class="rx-live-queue-strip"'), false, "Open inline Tools popover must suppress .rx-live-queue-strip");
+
+  const aboveRightPopHtml = v5Ui.rv5BuildChatDockHtml({
+    agentProfile: { enabled: false },
+    defaultProfile: { enabled: false },
+    liveEditInline: { showChatDock: true, dockPlacement: "above-right" },
+    popoverOpen: true,
+    inlineTriggerMounted: false,
+    isRu: true,
+  });
+  assert.ok(aboveRightPopHtml.includes('class="rx-agent-popover is-align-right"'), "above-right dock placement must right-align agent popover");
+
+  // 3) Mixed-theme popover CSS scoping & Studio styles fixes
+  const extraCss = v5Core.rv5BuildExtraShadowCss();
+  assert.ok(extraCss.includes('.studio-root[data-app-theme="light"] .rx-ctx-popover') && extraCss.includes("--rx-fg-strong: var(--rx-theme-fg-strong, #141418);"), "Light app-theme popovers must scope --rx-* vars for mixed-theme contrast");
+  assert.ok(extraCss.includes('.studio-root[data-app-theme="dark"] .rx-agent-popover') && extraCss.includes("--rx-fg-strong: var(--rx-theme-fg-strong, #f4f5f8);"), "Dark app-theme popovers must scope --rx-* vars for mixed-theme contrast");
+  const studioCss = buildStudioStyles();
+  assert.ok(studioCss.includes(".modal-header-search .rx-search-empty"), "Empty search dropdown must float instead of stretching modal header");
+  assert.ok(studioCss.includes(".studio-root .rx-inspector-card.is-dragging") && studioCss.includes(".studio-root .wp-stage-canvas.is-dragging"), "120fps drag classes must match real DOM classes");
+  assert.ok(studioCss.includes('.studio-root[data-studio-theme="claude-light"] .rx-sm-pill.is-snow') && studioCss.includes("#0369a1"), "Snow status pill must have readable light-theme contrast");
+
+  // 4) Interactive studio-panel fixes: set-opt-val(voiceInputMode) re-enables voiceEnabled, open-persona-tab closes agentPopoverOpen, hide-tools-chip toast points to Widgets -> Composer
+  const { doc, win } = createMockDom();
+  const savedPatches = [];
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    telemetryEngine: createTelemetryEngine(),
+    translator: createDomTranslator({ document: doc, window: win }),
+    themeEngine: createThemeEngine({ document: doc, window: win }),
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      invoke: async (ch, arg) => {
+        if (ch === "agy-studio:get-state") {
+          return {
+            locale: "ru",
+            settings: {
+              panelEnabled: true,
+              optimization: { voiceEnabled: false, voiceInputMode: "native" },
+              liveEditInline: { showChatDock: true, dockPlacement: "inline" },
+            },
+          };
+        }
+        if (ch === "agy-studio:save-settings") {
+          savedPatches.push(arg);
+          return { ok: true };
+        }
+        return { ok: true, items: [], allItems: [] };
+      },
+    },
+  });
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 15));
+    const shadow = doc.getElementById("rudex-studio-host").shadowRoot;
+    const rootEl = shadow.querySelector(".studio-root");
+    const modalMount = shadow.querySelector(".modal-mount");
+    const clickAction = (attrs) => {
+      const btn = doc.createElement("button");
+      for (const [k, v] of Object.entries(attrs)) btn.setAttribute(`data-${k}`, String(v));
+      rootEl.appendChild(btn);
+      try { rootEl.dispatchEvent({ type: "click", target: btn }); } finally { btn.remove(); }
+    };
+
+    // Settings -> Voice & Motion must NOT render duplicate opt-sec-experimental block
+    panel.setOpen(true, { tab: "settings", subTab: "optimization" });
+    assert.equal(modalMount.innerHTML.includes("opt-sec-experimental"), false, "Settings -> Voice & Motion must not duplicate experimental agent toggles");
+
+    // Selecting voice_memo while voiceEnabled is false must re-enable voiceEnabled: true
+    clickAction({ action: "set-opt-val", key: "voiceInputMode", val: "voice_memo" });
+    assert.ok(
+      savedPatches.some((p) => p && p.optimization && p.optimization.voiceInputMode === "voice_memo" && p.optimization.voiceEnabled === true),
+      "Switching voiceInputMode to voice_memo must also re-enable voiceEnabled: true"
+    );
+
+    // Clicking open-persona-tab closes inline Tools popover & opens Agent -> Persona
+    clickAction({ action: "toggle-agent-popover" });
+    clickAction({ action: "open-persona-tab" });
+    const dockMount = shadow.querySelector(".rx-chat-dock-mount");
+    assert.equal(Boolean(dockMount && dockMount.innerHTML.includes('data-role="agentQuickPopover"')), false, "open-persona-tab must close agentQuickPopover");
+
+    // hide-tools-chip toast must direct user to Widgets -> Composer & Screen (canonical home)
+    clickAction({ action: "hide-tools-chip" });
+    assert.ok(
+      modalMount.innerHTML.includes("Виджеты → Панель ввода и экран") ||
+      fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8").includes("Виджеты → Панель ввода и экран"),
+      "hide-tools-chip toast must point to Widgets -> Composer & Screen"
+    );
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("Rudex v6.0.3 Full Audit — Hook anti-stealing & subagent dedup, missing-window rejection, Unix paint delta/error & Cyrillic Motion Bridge", () => {
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const tmpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-hook-audit-"));
+  const runHook = (payload) => {
+    const r = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify(payload),
+      env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpUd, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse((r.stdout || "{}").trim() || "{}");
+  };
+
+  try {
+    // 1) Old chat / explicit personaEnabled=false must NEVER steal pendingNewChatPersona or temp chat-* persona even on SessionStart
+    const oldConvId = "12345678-1234-4123-8123-1234567890ab";
+    const optOutConvId = "22345678-1234-4123-8123-1234567890ab";
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_persona_active.flag"), "1\n", "utf8");
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_chats.json"), JSON.stringify({
+      version: 1,
+      pendingNewChatPersona: {
+        enabled: true,
+        activePreset: "custom-new",
+        text: "Secret new-chat persona",
+        strict: true,
+        updatedAt: Date.now(),
+        claimedBy: "",
+      },
+      chats: {
+        "chat-temp-999": {
+          personaEnabled: true,
+          personaActivePreset: "custom-temp",
+          personaText: "Temp chat persona",
+          personaStrict: true,
+          updatedAt: Date.now(),
+        },
+        [oldConvId]: {
+          title: "Old Coding Chat",
+          personaEnabled: false,
+          personaText: "",
+          telemetry: { chatTokens: 1500 },
+          updatedAt: Date.now() - 10 * 60 * 1000,
+        },
+        [optOutConvId]: {
+          title: "Explicit Opt-Out Chat",
+          personaEnabled: false,
+          personaText: "",
+          updatedAt: Date.now(),
+        },
+      },
+    }), "utf8");
+
+    assert.deepEqual(
+      runHook({ hookEventName: "SessionStart", conversationId: oldConvId, initialNumSteps: 4 }),
+      {},
+      "Old chat with prior history must NEVER steal pendingNewChatPersona or temp chat-* persona"
+    );
+    assert.deepEqual(
+      runHook({ hookEventName: "SessionStart", conversationId: optOutConvId, initialNumSteps: 0 }),
+      {},
+      "Chat with explicit personaEnabled=false must NEVER steal pendingNewChatPersona or temp chat-*"
+    );
+
+    // 2) Subagent live-edit mirroring delivers strictly ONCE per subagent convId (dedup via notifiedSubagents)
+    const parentId = "33345678-1234-4123-8123-1234567890ab";
+    const subId = "44345678-1234-4123-8123-1234567890ab";
+    const qDir = path.join(tmpUd, "studio_live_edits", "queue");
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.writeFileSync(path.join(tmpUd, "studio_live_edits", "pending.flag"), "1\n", "utf8");
+    fs.writeFileSync(path.join(qDir, "le-sub-1.json"), JSON.stringify({
+      id: "le-sub-1",
+      chatKey: parentId,
+      text: "Check edge cases too",
+      createdAt: Date.now(),
+      status: "pending",
+    }), "utf8");
+    const subHit1 = runHook({ hookEventName: "PreInvocation", conversationId: subId, parentConversationId: parentId, isSubagent: true });
+    assert.ok(Array.isArray(subHit1.injectSteps) && subHit1.injectSteps.length === 1, "Subagent must receive mirrored live edit once");
+    const subHit2 = runHook({ hookEventName: "PreInvocation", conversationId: subId, parentConversationId: parentId, isSubagent: true });
+    assert.deepEqual(subHit2, {}, "Same subagent must NOT receive duplicate mirrored live edit on second turn");
+  } finally {
+    fs.rmSync(tmpUd, { recursive: true, force: true });
+  }
+
+  // 3) Windows rudex-pc.exe explicit missing window rejection on screenshot, click_name & click_ocr
+  if (process.platform === "win32") {
+    const pcExe = path.join(SKILL_DIR, "pc-engine", "bin", "rudex-pc.exe");
+    const tmpPc = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-pcwin-"));
+    try {
+      const runDirect = (tool, req) => {
+        const reqF = path.join(tmpPc, `${tool}-${Math.random().toString(36).slice(2)}.req.json`);
+        const outF = path.join(tmpPc, `${tool}-${Math.random().toString(36).slice(2)}.out.json`);
+        fs.writeFileSync(reqF, JSON.stringify(req), "utf8");
+        spawnSync(pcExe, ["--direct", tool, "--req-file", reqF, "--out-file", outF], { encoding: "utf8" });
+        return JSON.parse(fs.readFileSync(outF, "utf8"));
+      };
+      const missWin = "__RUDEX_NONEXISTENT_WINDOW_99999__";
+      const sRes = runDirect("desktop_observe", { view: "screenshot", window: missWin });
+      assert.equal(sRes.ok, false, "Explicit missing window on screenshot must fail instead of falling back");
+      assert.match(String(sRes.error || ""), /Target window not found/i);
+
+      const cnRes = runDirect("desktop_run", { script: 'click_name "OK"', window: missWin, background: true });
+      assert.equal(cnRes.ok, false, "Explicit missing window on click_name must fail instead of falling back");
+      assert.match(String(cnRes.error || ""), /Target window not found/i);
+
+      const coRes = runDirect("desktop_run", { script: 'click_ocr "OK"', window: missWin, background: true });
+      assert.equal(coRes.ok, false, "Explicit missing window on click_ocr must fail instead of falling back");
+      assert.match(String(coRes.error || ""), /Target window not found/i);
+    } finally {
+      fs.rmSync(tmpPc, { recursive: true, force: true });
+    }
+  }
+
+  // 4) Unix desktop_paint clear, clear:false delta draw & malformed commands_json handling
+  const tmpUnix = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-unixpaint-"));
+  try {
+    const unixPc = require(path.join(SKILL_DIR, "pc-engine", "rudex-pc-unix.js"));
+    const unixEng = unixPc.createEngine({ platform: "linux", homedir: tmpUnix, env: { XDG_CONFIG_HOME: tmpUnix } });
+    const blankPath = path.join(tmpUnix, "blank.png");
+    const clrRes = unixEng.executeTool("desktop_paint", { action: "clear", width: 80, height: 70, output_path: blankPath });
+    assert.equal(clrRes.ok, true);
+    assert.equal(clrRes.cleared, true);
+    assert.ok(fs.existsSync(blankPath) && fs.statSync(blankPath).size > 50, "Unix action='clear' with output_path must write blank PNG");
+
+    const deltaOut = path.join(tmpUnix, "delta.png");
+    const deltaRes = unixEng.executeTool("desktop_paint", {
+      action: "draw",
+      clear: false,
+      image_path: blankPath,
+      output_path: deltaOut,
+      open_in_paint: false,
+      commands: [{ tool: "circle", cx: 40, cy: 35, r: 15, fill: "#E11D48" }],
+    });
+    assert.equal(deltaRes.ok, true, JSON.stringify(deltaRes));
+    assert.equal(deltaRes.width, 80);
+    assert.equal(deltaRes.height, 70);
+    assert.ok(fs.existsSync(deltaOut) && fs.statSync(deltaOut).size > 50, "Unix clear=false delta draw must preserve base dimensions & write PNG");
+
+    const badJsonRes = unixEng.executeTool("desktop_paint", { action: "draw", commands_json: "{not-valid-json" });
+    assert.equal(badJsonRes.ok, false);
+    assert.match(String(badJsonRes.error || ""), /Invalid JSON/i);
+  } finally {
+    fs.rmSync(tmpUnix, { recursive: true, force: true });
+  }
+
+  // 5) rudex-motion.js Cyrillic AE/CapCut slug + paired KFTypeScaleY + AE startTime/flip_x/text + missing-ffmpeg error
+  const motion = require(path.join(REPO_ROOT, "skills", "rudex-pc", "scripts", "rudex-motion.js"));
+  const tmpMot = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-motion-"));
+  try {
+    const imgPath = path.join(tmpMot, "кадр с пробелом.png");
+    const ihdr = Buffer.alloc(24);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]).copy(ihdr, 0);
+    ihdr.writeUInt32BE(640, 16);
+    ihdr.writeUInt32BE(360, 20);
+    fs.writeFileSync(imgPath, ihdr);
+
+    const spec = {
+      name: "Аниме Эдит 2026...",
+      width: 640,
+      height: 360,
+      fps: 30,
+      duration: 2.0,
+      layers: [
+        {
+          id: "hero",
+          image_path: imgPath,
+          start: 0.5,
+          end: 2.0,
+          source_start: 0.25,
+          flip_x: true,
+          scale: 1.2,
+          keyframes: { scale: [{ time: 0.5, value: 1.0 }, { time: 1.5, value: 1.4 }] },
+        },
+        { id: "missing_src" },
+      ],
+      texts: [{ text: "Привет мир", start: 0, end: 1.5, font_size: 56, color: "#FF3366" }],
+    };
+
+    const aeDir = path.join(tmpMot, "ae");
+    const aeRes = motion.exportAfterEffectsJsx(spec, { output_path: path.join(aeDir, "Аниме_Эдит.jsx") });
+    assert.equal(aeRes.ok, true);
+    assert.equal(aeRes.layers_exported, 1, "layers_exported must count only layers with valid source path");
+    const jsxTxt = fs.readFileSync(aeRes.jsx_path, "utf8");
+    assert.equal(jsxTxt.charCodeAt(0), 0xFEFF);
+    assert.ok(jsxTxt.includes("lyr_0.startTime = 0.2500;"), "AE export must set startTime = tStart - srcStart");
+    assert.ok(jsxTxt.includes("[-120.00, 120.00]"), "AE export must negate Scale X when flip_x is true");
+    assert.ok(jsxTxt.includes("txtDoc_0.fontSize = 56;") && jsxTxt.includes("txtDoc_0.fillColor = [1.000, 0.200, 0.400];"), "AE text layers must export fontSize & fillColor");
+
+    // Default Cyrillic filename must not collapse to _.jsx
+    const aeDefault = motion.exportAfterEffectsJsx(spec, {});
+    try {
+      assert.ok(path.basename(aeDefault.jsx_path).includes("Аниме_Эдит_2026.jsx"), `Cyrillic slug must stay readable: ${aeDefault.jsx_path}`);
+    } finally {
+      try { fs.unlinkSync(aeDefault.jsx_path); } catch {}
+    }
+
+    // CapCut paired KFTypeScaleX + KFTypeScaleY + BOM root_meta_info.json
+    const ccRoot = path.join(tmpMot, "cc");
+    fs.mkdirSync(ccRoot, { recursive: true });
+    fs.writeFileSync(path.join(ccRoot, "root_meta_info.json"), "\uFEFF" + JSON.stringify({ all_draft_store: [], draft_ids: 0 }), "utf8");
+    const ccRes = motion.exportCapCutDraft(spec, { drafts_dir: ccRoot });
+    assert.equal(ccRes.ok, true);
+    assert.equal(ccRes.registered_in_capcut_home, true, "CapCut export must handle UTF-8 BOM root_meta_info.json");
+    assert.equal(ccRes.draft_name, "Аниме Эдит 2026", "Trailing dots must be stripped from CapCut folder name");
+    const dc = JSON.parse(fs.readFileSync(ccRes.draft_content_path, "utf8"));
+    const kfProps = dc.tracks[0].segments[0].common_keyframes.map((k) => k.property_type);
+    assert.deepEqual(kfProps, ["KFTypeScaleX", "KFTypeScaleY"], "CapCut scale keyframes must emit paired X and Y tracks");
+
+    // Missing ffmpeg on non-WAV file raises actionable error
+    const fakeMp3 = path.join(tmpMot, "track.mp3");
+    fs.writeFileSync(fakeMp3, Buffer.from("ID3dummydata", "utf8"));
+    const origPath = process.env.PATH;
+    const origPathWin = process.env.Path;
+    try {
+      process.env.PATH = "";
+      if (process.platform === "win32") process.env.Path = "";
+      assert.throws(
+        () => motion.analyzeAudioFile(fakeMp3),
+        /ffmpeg not found/i,
+        "Non-WAV input without ffmpeg must throw clear ffmpeg guidance"
+      );
+    } finally {
+      process.env.PATH = origPath;
+      if (origPathWin !== undefined) process.env.Path = origPathWin;
+    }
+  } finally {
+    fs.rmSync(tmpMot, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.0.3 New Chat Persona Isolation — 3-layer end-to-end (i18n-main IPC, rudex-hook one-shot/TTL & studio-panel UI)", async () => {
+  const Module = require("module");
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const tmpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-newchat-iso-"));
+
+  // 1) Backend i18n-main.js real IPC handlers (activate-chat & save-persona)
+  const origLoad = Module._load;
+  const ipcHandlers = new Map();
+  const fakeElectron = {
+    app: {
+      getPath: () => tmpUd,
+      getVersion: () => "2.0.0",
+      isReady: () => true,
+      whenReady: () => Promise.resolve(),
+      on: () => {},
+      once: () => {},
+    },
+    BrowserWindow: { getAllWindows: () => [] },
+    webContents: { getAllWebContents: () => [] },
+    ipcMain: {
+      handle: (ch, fn) => { ipcHandlers.set(ch, fn); },
+      on: () => {},
+    },
+    Menu: {},
+    dialog: {},
+    shell: {},
+    protocol: {},
+    clipboard: {},
+    nativeImage: {},
+  };
+
+  try {
+    const uuidA = "a1111111-2222-4333-8444-555555555555";
+    const uuidB = "b2222222-2222-4333-8444-555555555555";
+    const chatsFile = path.join(tmpUd, "agy_studio_chats.json");
+
+    // Seed stale pendingNewChatPersona + existing Chat B with personaEnabled: false
+    fs.writeFileSync(chatsFile, JSON.stringify({
+      version: 1,
+      pendingNewChatPersona: {
+        enabled: true,
+        activePreset: "custom-stale",
+        text: "STALE LEAK PERSONA",
+        strict: true,
+        updatedAt: Date.now(),
+        claimedBy: "",
+      },
+      chats: {
+        [uuidB]: {
+          title: "Clean Existing Chat B",
+          personaEnabled: false,
+          personaText: "",
+          personaStrict: true,
+          updatedAt: Date.now() - 60000,
+        },
+      },
+    }), "utf8");
+
+    Module._load = function (req) {
+      return req === "electron" ? fakeElectron : origLoad.apply(this, arguments);
+    };
+    const mainPath = path.join(SCRIPTS_DIR, "i18n-main.js");
+    delete require.cache[require.resolve(mainPath)];
+    require(mainPath);
+    await new Promise((r) => setTimeout(r, 15));
+    Module._load = origLoad;
+
+    const activateChat = ipcHandlers.get("agy-studio:activate-chat");
+    const savePersona = ipcHandlers.get("agy-studio:save-persona");
+    assert.equal(typeof activateChat, "function", "i18n-main.js must register agy-studio:activate-chat");
+    assert.equal(typeof savePersona, "function", "i18n-main.js must register agy-studio:save-persona");
+
+    // 1a) Entering __new__ with draftPersona=null must NOT resurrect stale pendingNewChatPersona
+    const resNew1 = await activateChat({}, { chatKey: "__new__", draftPersona: null });
+    assert.equal(resNew1.chat.personaEnabled, false, "New Chat with draftPersona=null must start OFF (never resurrect stale pendingNewChatPersona)");
+    assert.equal(JSON.parse(fs.readFileSync(chatsFile, "utf8")).pendingNewChatPersona, null, "Stale pendingNewChatPersona must be cleared to null on disk");
+
+    // 1b) Explicitly arming Persona ON in __new__ sets pendingNewChatPersona & survives focus-sync with explicit draftPersona
+    const resArm = await savePersona({}, { chatKey: "__new__", personaEnabled: true, personaText: "Pirate style", personaActivePreset: "custom", strict: true });
+    assert.equal(resArm.chat.personaEnabled, true);
+    const resFocus = await activateChat({}, {
+      chatKey: "__new__",
+      draftPersona: { personaEnabled: true, personaText: "Pirate style", personaActivePreset: "custom", personaStrict: true },
+      clearDraftPersona: false,
+    });
+    assert.equal(resFocus.chat.personaEnabled, true, "Armed New Chat must keep persona active on focus-sync when caller passes explicit draftPersona");
+
+    // 1c) Promoting armed __new__ -> real uuidA persists on uuidA & immediately clears pendingNewChatPersona so next New Chat starts OFF
+    const resPromo = await activateChat({}, {
+      chatKey: uuidA,
+      title: "Pirate Chat",
+      promoteFromNew: { personaEnabled: true, personaText: "Pirate style", personaActivePreset: "custom", personaStrict: true },
+    });
+    assert.equal(resPromo.chat.personaEnabled, true);
+    const afterPromoDisk = JSON.parse(fs.readFileSync(chatsFile, "utf8"));
+    assert.equal(afterPromoDisk.pendingNewChatPersona, null, "Binding pendingNewChatPersona to a real UUID must immediately null pendingNewChatPersona");
+    assert.equal(afterPromoDisk.chats[uuidA].personaEnabled, true);
+
+    const resNextNew = await activateChat({}, { chatKey: "__new__", draftPersona: null, clearDraftPersona: true });
+    assert.equal(resNextNew.chat.personaEnabled, false, "Subsequent New Chat after Pirate Chat must start clean OFF");
+
+    // 1d) fallbackPersona must NEVER overwrite an existing chat's personaEnabled: false back to true
+    const resB = await activateChat({}, {
+      chatKey: uuidB,
+      fallbackPersona: { personaEnabled: true, personaText: "LEAK", personaActivePreset: "custom", personaStrict: true },
+    });
+    assert.equal(resB.chat.personaEnabled, false, "fallbackPersona must NEVER flip existing chat personaEnabled:false back to true");
+
+    // 1e) Saving persona on any real UUID (or disabling on chat-*) clears any stray pendingNewChatPersona
+    await savePersona({}, { chatKey: "__new__", personaEnabled: true, personaText: "Temp armed", strict: true });
+    assert.ok(JSON.parse(fs.readFileSync(chatsFile, "utf8")).pendingNewChatPersona, "Sanity: pending armed");
+    await savePersona({}, { chatKey: uuidA, personaEnabled: false, personaText: "", strict: true });
+    assert.equal(JSON.parse(fs.readFileSync(chatsFile, "utf8")).pendingNewChatPersona, null, "save-persona on a real UUID must clear pendingNewChatPersona");
+  } finally {
+    Module._load = origLoad;
+  }
+
+  // 2) Hook layer (rudex-hook.js): one-shot nulling, >2m temp claim rejection, >60s/token-bearing chat-* rejection, abandoned other-UUID rejection
+  const tmpHookUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-hook-iso-"));
+  const runHook = (payload) => {
+    const r = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify(payload),
+      env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpHookUd, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse((r.stdout || "{}").trim() || "{}");
+  };
+  try {
+    fs.writeFileSync(path.join(tmpHookUd, "agy_studio_persona_active.flag"), "1\n", "utf8");
+    const hChatsPath = path.join(tmpHookUd, "agy_studio_chats.json");
+
+    // 2a) One-shot consumption: Chat C1 consumes pendingNewChatPersona and nulls it -> Chat C2 starts clean (0 tokens)
+    const c1 = "c1111111-1111-4111-8111-111111111111";
+    const c2 = "c2222222-2222-4222-8222-222222222222";
+    fs.writeFileSync(hChatsPath, JSON.stringify({
+      version: 1,
+      lastActiveChatKey: "__new__",
+      pendingNewChatPersona: { enabled: true, activePreset: "custom", text: "One-shot voice", strict: true, updatedAt: Date.now(), claimedBy: "" },
+      chats: {},
+    }), "utf8");
+    const h1 = runHook({ hookEventName: "SessionStart", conversationId: c1, initialNumSteps: 0 });
+    assert.ok(Array.isArray(h1.injectSteps) && h1.injectSteps.length === 1, "Chat C1 must consume armed pendingNewChatPersona");
+    assert.equal(JSON.parse(fs.readFileSync(hChatsPath, "utf8")).pendingNewChatPersona, null, "rudex-hook.js must immediately null pendingNewChatPersona after claiming");
+    const h2 = runHook({ hookEventName: "SessionStart", conversationId: c2, initialNumSteps: 0 });
+    assert.deepEqual(h2, {}, "Next unrelated New Chat C2 must receive 0 persona tokens");
+
+    // 2b) Expired >2m temp claimedBy="chat-*" is rejected & self-healed to null
+    const c3 = "c3333333-3333-4333-8333-333333333333";
+    fs.writeFileSync(hChatsPath, JSON.stringify({
+      version: 1,
+      lastActiveChatKey: "__new__",
+      pendingNewChatPersona: { enabled: true, activePreset: "custom", text: "Expired temp claim", strict: true, updatedAt: Date.now() - 3 * 60 * 1000, claimedBy: "chat-old-1" },
+      chats: {},
+    }), "utf8");
+    assert.deepEqual(runHook({ hookEventName: "SessionStart", conversationId: c3, initialNumSteps: 0 }), {}, "Expired >2m temp chat-* claim must be rejected");
+    assert.equal(JSON.parse(fs.readFileSync(hChatsPath, "utf8")).pendingNewChatPersona, null, "Expired temp claim must be self-healed to null");
+
+    // 2c) Abandoned unclaimed draft when lastActiveChatKey is another UUID is rejected & self-healed
+    const c4 = "c4444444-4444-4444-8444-444444444444";
+    const otherUuid = "99999999-9999-4999-8999-999999999999";
+    fs.writeFileSync(hChatsPath, JSON.stringify({
+      version: 1,
+      lastActiveChatKey: otherUuid,
+      pendingNewChatPersona: { enabled: true, activePreset: "custom", text: "Abandoned draft", strict: true, updatedAt: Date.now(), claimedBy: "" },
+      chats: {},
+    }), "utf8");
+    assert.deepEqual(runHook({ hookEventName: "SessionStart", conversationId: c4, initialNumSteps: 0 }), {}, "Abandoned draft when lastActiveChatKey is another UUID must not leak");
+    assert.equal(JSON.parse(fs.readFileSync(hChatsPath, "utf8")).pendingNewChatPersona, null);
+
+    // 2d) Stale (>60s) or token-bearing chat-* temp entry cannot be stolen by a new chat
+    const c5 = "c5555555-5555-4555-8555-555555555555";
+    fs.writeFileSync(hChatsPath, JSON.stringify({
+      version: 1,
+      lastActiveChatKey: "__new__",
+      pendingNewChatPersona: null,
+      chats: {
+        "chat-stale-1": { personaEnabled: true, personaText: "Old temp", updatedAt: Date.now() - 120 * 1000 },
+        "chat-used-2": { personaEnabled: true, personaText: "Used temp", updatedAt: Date.now(), telemetry: { chatTokens: 50 } },
+      },
+    }), "utf8");
+    assert.deepEqual(runHook({ hookEventName: "SessionStart", conversationId: c5, initialNumSteps: 0 }), {}, "Stale >60s or token-bearing chat-* must never be stolen by a New Chat");
+  } finally {
+    fs.rmSync(tmpHookUd, { recursive: true, force: true });
+    fs.rmSync(tmpUd, { recursive: true, force: true });
+  }
+
+  // 3) UI layer (studio-panel.js): cold boot blank __new__, stale ?focusedId URL override, and armed unsent __new__ -> existing 1-msg chat non-promotion
+  const { doc, win } = createMockDom();
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  Object.assign(globalThis, v5Core, v5Ui);
+
+  const chatAUuid = "aaaa1111-2222-4333-8444-555555555555";
+  const chatBUuid = "bbbb1111-2222-4333-8444-555555555555";
+  const main = doc.createElement("main");
+  const feed = doc.createElement("div");
+  main.appendChild(feed);
+  const compForm = doc.createElement("form");
+  compForm.setAttribute("data-testid", "composer");
+  const compEd = doc.createElement("div");
+  compEd.setAttribute("contenteditable", "true");
+  compEd.setAttribute("role", "textbox");
+  compForm.appendChild(compEd);
+  main.appendChild(compForm);
+  doc.body.appendChild(main);
+
+  const activateCalls = [];
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    telemetryEngine: createTelemetryEngine(),
+    translator: createDomTranslator({ document: doc, window: win }),
+    themeEngine: createThemeEngine({ document: doc, window: win }),
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        if (ch === "agy-studio:get-state") {
+          return {
+            locale: "ru",
+            settings: { panelEnabled: true, customPresets: [{ id: "p-1", title: "Test", body: "Speak concisely" }] },
+            chat: { personaEnabled: true, personaActivePreset: "p-1", personaText: "Speak concisely", personaStrict: true },
+          };
+        }
+        if (ch === "agy-studio:activate-chat") {
+          activateCalls.push(payload);
+          return { ok: true, chatKey: payload.chatKey, chat: { personaEnabled: false, personaActivePreset: "custom", personaText: "", personaStrict: true } };
+        }
+        if (ch === "agy-studio:save-persona") {
+          return { ok: true, exists: Boolean(payload.personaEnabled), chatKey: payload.chatKey, chat: { personaEnabled: payload.personaEnabled, personaActivePreset: payload.personaActivePreset, personaText: payload.personaText, personaStrict: true } };
+        }
+        return { ok: true, items: [], allItems: [] };
+      },
+    },
+  });
+
+  try {
+    panel.init();
+    panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+    await new Promise((r) => setTimeout(r, 15));
+
+    // 3a) Cold boot on blank __new__ must send clearDraftPersona: true even when get-state hydrated Persona ON
+    const bootAct = activateCalls.find((c) => c.chatKey === "__new__");
+    assert.ok(bootAct, "Cold boot on empty feed must activate __new__");
+    assert.equal(bootAct.clearDraftPersona, true, "Cold boot onto blank __new__ must pass clearDraftPersona: true");
+    assert.equal(bootAct.draftPersona, null);
+
+    // 3b) Switching from populated Chat A to blank New Chat with stale ?focusedId=<chatAUuid> must still switch to __new__
+    win.location.search = `?focusedId=${chatAUuid}`;
+    win.location.href = `vscode-file://workbench/index.html?focusedId=${chatAUuid}`;
+    const uA = doc.createElement("div");
+    uA.setAttribute("data-testid", "user-message-content");
+    uA.textContent = "Hello from A";
+    feed.appendChild(uA);
+    panel.setOpen(false);
+    panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(activateCalls[activateCalls.length - 1].chatKey, chatAUuid);
+
+    // Now clear feed (simulate clicking + New Chat while URL still holds stale ?focusedId=<chatAUuid>!)
+    feed.innerHTML = "";
+    panel.setOpen(false);
+    panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+    await new Promise((r) => setTimeout(r, 15));
+    const backToNew = activateCalls[activateCalls.length - 1];
+    assert.equal(backToNew.chatKey, "__new__", "Blank New Chat must override stale URL ?focusedId of previously populated chat");
+    assert.equal(backToNew.clearDraftPersona, true);
+
+    // 3c) Arming persona in unsent __new__, then clicking an existing 1-message Chat B (without sending!) must NOT promote onto Chat B
+    const shadow = doc.getElementById("rudex-studio-host").shadowRoot;
+    const rootEl = shadow.querySelector(".studio-root");
+    const armBtn = doc.createElement("button");
+    armBtn.setAttribute("data-action", "quick-enable-persona");
+    rootEl.appendChild(armBtn);
+    try { rootEl.dispatchEvent({ type: "click", target: armBtn }); } finally { armBtn.remove(); }
+    await new Promise((r) => setTimeout(r, 10));
+
+    win.location.search = `?focusedId=${chatBUuid}`;
+    win.location.href = `vscode-file://workbench/index.html?focusedId=${chatBUuid}`;
+    const uB = doc.createElement("div");
+    uB.setAttribute("data-testid", "user-message-content");
+    uB.textContent = "Existing message in B";
+    feed.appendChild(uB);
+    panel.setOpen(false);
+    panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+    await new Promise((r) => setTimeout(r, 15));
+    const swB = activateCalls[activateCalls.length - 1];
+    assert.equal(swB.chatKey, chatBUuid);
+    assert.equal(swB.promoteFromNew, null, "Switching from unsent armed __new__ to existing 1-msg Chat B must NOT promote persona onto Chat B");
+    assert.equal(swB.fallbackPersona, null, "Switching from unsent armed __new__ to existing 1-msg Chat B must pass fallbackPersona: null");
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("Rudex v6.0.3 SmartSelfCheck precision (3D+reference photo omits UI) & Turn-1 rollback re-injection", () => {
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const tmpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v603-smartcheck-"));
+  const runHook = (payload) => {
+    const r = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify(payload),
+      env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpUd, RUDEX_SKIP_AUTO_REPATCH: "1" }),
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse((r.stdout || "{}").trim() || "{}");
+  };
+
+  try {
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_smart_check.flag"), "1\n", "utf8");
+    const trPath = path.join(tmpUd, "transcript.jsonl");
+    // Simulate a Turn 1 with a reference cat photo (media image) + 3D WebGL scene prompt (no UI layout words)
+    fs.writeFileSync(trPath, JSON.stringify({
+      source: "USER_EXPLICIT",
+      content: "<USER_REQUEST>Сделай 3D сцену каракала в ванне на Three.js по этому фото</USER_REQUEST>",
+      media: [{ mimeType: "image/png", path: "cat.png" }],
+    }) + "\n", "utf8");
+
+    const conv3d = "d1111111-1111-4111-8111-111111111111";
+    const r1 = runHook({ hookEventName: "PreInvocation", conversationId: conv3d, initialNumSteps: 18, transcriptPath: trPath });
+    assert.ok(Array.isArray(r1.injectSteps) && r1.injectSteps.length === 1);
+    const msg1 = r1.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(msg1.includes("3D / Canvas / SVG"), "3D scene prompt must inject scene3d check");
+    assert.equal(msg1.includes("Визуальная проверка UI"), false, "3D scene with reference photo must NOT unnecessarily inject UI layout check");
+
+    // Normal forward progression (step 19 >= 18) must emit 0 redundant tokens
+    assert.deepEqual(
+      runHook({ hookEventName: "PreInvocation", conversationId: conv3d, initialNumSteps: 19, transcriptPath: trPath }),
+      {},
+      "Forward step progression must stay deduplicated (0 tokens)"
+    );
+
+    // Turn-1 restart / context rollback (step drops 18 -> 0) MUST re-inject smartSelfCheck!
+    const rRollback = runHook({ hookEventName: "PreInvocation", conversationId: conv3d, initialNumSteps: 0, transcriptPath: trPath });
+    assert.ok(Array.isArray(rRollback.injectSteps) && rRollback.injectSteps.length === 1, "Turn-1 rollback (step 18 -> 0) must re-inject smartSelfCheck");
+
+    // UI bug screenshot prompt (image + bug cue, no 3D) still injects ui check
+    const uiTr = path.join(tmpUd, "ui-transcript.jsonl");
+    fs.writeFileSync(uiTr, JSON.stringify({
+      source: "USER_EXPLICIT",
+      content: "<USER_REQUEST>Почини этот баг</USER_REQUEST>",
+      media: [{ mimeType: "image/png", path: "bug.png" }],
+    }) + "\n", "utf8");
+    const rUi = runHook({ hookEventName: "PreInvocation", conversationId: "d2222222-2222-4222-8222-222222222222", initialNumSteps: 0, transcriptPath: uiTr });
+    assert.ok(Array.isArray(rUi.injectSteps) && rUi.injectSteps[0].systemMessage.systemMessage.includes("Визуальная проверка UI"), "Image + bug cue must still trigger UI visual check");
+
+    // Creative paint rollback (step 10 -> 0) re-injects cleanly while step 11 stays deduplicated
+    fs.writeFileSync(path.join(tmpUd, "agy_studio_creative_paint.flag"), "1\n", "utf8");
+    const convArt = "d3333333-3333-4333-8333-333333333333";
+    const cp1 = runHook({ hookEventName: "PreInvocation", conversationId: convArt, initialNumSteps: 10, lastUserInput: "Нарисуй скетч аниме" });
+    assert.ok(Array.isArray(cp1.injectSteps) && cp1.injectSteps.length === 1);
+    assert.deepEqual(runHook({ hookEventName: "PreInvocation", conversationId: convArt, initialNumSteps: 11, lastUserInput: "Нарисуй скетч аниме" }), {});
+    const cpRoll = runHook({ hookEventName: "PreInvocation", conversationId: convArt, initialNumSteps: 0, lastUserInput: "Нарисуй скетч аниме" });
+    assert.ok(Array.isArray(cpRoll.injectSteps) && cpRoll.injectSteps.length === 1, "Creative paint anchor must re-inject on step rollback (10 -> 0)");
+  } finally {
+    fs.rmSync(tmpUd, { recursive: true, force: true });
+  }
+});
+
+test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local Image IPC & PC Control Copy", async () => {
+  const Module = require("module");
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  const annotatorMod = require(path.join(RES_DIR, "rudex-annotator.js"));
+  Object.assign(globalThis, v5Core, v5Ui);
+
+  // 1) Popover full visibility: flex-shrink:0 prevents Flexbox from slicing row #8 ("Микрофон") in half
+  const extraCss = v5Core.rv5BuildExtraShadowCss();
+  assert.ok(/\.rx-agent-popover\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0;/.test(extraCss), ".rx-agent-popover > * must set flex-shrink: 0");
+  assert.ok(/\.rx-pop-toggles\s*\{[^}]*flex-shrink:\s*0;/.test(extraCss), ".rx-pop-toggles must set flex-shrink: 0 so overflow:hidden never collapses height");
+  assert.ok(/\.rx-pop-row\s*\{[^}]*flex-shrink:\s*0;/.test(extraCss), ".rx-pop-row must set flex-shrink: 0");
+  assert.ok(extraCss.includes("var(--rx-pop-max-h, min(78vh, 560px))"), ".rx-agent-popover fallback max-height must fit all 8 rows cleanly");
+
+  // 2) Screenshot Annotator crisp resolution: 3840px 4K native buffer, zero upscaling on small images, lossless PNG, onExportedImage callback
+  const { doc: annDoc, win: annWin } = createMockDom();
+  const drawnSizes = [];
+  const exportedUrls = [];
+  let loadedImgSpec = { w: 320, h: 240 };
+  annWin.Image = class FakeImage {
+    set src(v) {
+      this._src = v;
+      this.naturalWidth = loadedImgSpec.w;
+      this.naturalHeight = loadedImgSpec.h;
+      this.width = loadedImgSpec.w;
+      this.height = loadedImgSpec.h;
+      if (typeof this.onload === "function") this.onload();
+    }
+  };
+  const fakeCanvas = annDoc.createElement("canvas");
+  fakeCanvas.width = 0;
+  fakeCanvas.height = 0;
+  fakeCanvas.getContext = () => ({
+    clearRect: () => {},
+    drawImage: (_img, _x, _y, w, h) => { drawnSizes.push({ w, h }); },
+    save: () => {},
+    restore: () => {},
+    beginPath: () => {},
+    stroke: () => {},
+    fill: () => {},
+  });
+  fakeCanvas.toDataURL = (mime) => `data:${mime || "image/png"};base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==`;
+  const mountEl = annDoc.createElement("div");
+  const origMountQs = mountEl.querySelector.bind(mountEl);
+  mountEl.querySelector = (sel) => {
+    if (String(sel).includes('data-ann-role="canvas"') && String(mountEl.innerHTML || "").includes('data-ann-role="canvas"')) {
+      return fakeCanvas;
+    }
+    return origMountQs(sel);
+  };
+  annDoc.body.appendChild(mountEl);
+  const ann = annotatorMod.createScreenshotAnnotator({
+    doc: annDoc,
+    win: annWin,
+    mountEl,
+    getLocale: () => "ru",
+    onExportedImage: (url) => { exportedUrls.push(url); },
+  });
+  // Small 320x240 source must NEVER be bilinearly upscaled onto a bigger buffer
+  loadedImgSpec = { w: 320, h: 240 };
+  ann.open({ dataUrl: "data:image/png;base64,AAAA" });
+  assert.deepEqual(drawnSizes[drawnSizes.length - 1], { w: 320, h: 240 }, "Annotator must keep 320x240 native pixels without blurry bilinear upscaling");
+  assert.equal(fakeCanvas.width, 320);
+  assert.equal(fakeCanvas.height, 240);
+  // 4K 3840x2160 source must preserve full 3840x2160 resolution (no legacy 2200px cap)
+  loadedImgSpec = { w: 3840, h: 2160 };
+  ann.loadImageDataUrl("data:image/png;base64,BBBB");
+  assert.deepEqual(drawnSizes[drawnSizes.length - 1], { w: 3840, h: 2160 }, "Annotator must preserve crisp 4K 3840x2160 native resolution");
+  assert.equal(fakeCanvas.width, 3840);
+  assert.equal(fakeCanvas.height, 2160);
+  ann.close();
+  // Lightbox Edit trigger picks largest loaded <img> inside dialog
+  const { doc: lbDoc } = createMockDom();
+  const dlg = lbDoc.createElement("div");
+  dlg.setAttribute("role", "dialog");
+  const tinyIcon = lbDoc.createElement("img");
+  tinyIcon.naturalWidth = 24; tinyIcon.naturalHeight = 24; tinyIcon.complete = true;
+  tinyIcon.setAttribute("src", "data:image/png;base64,ICON");
+  const bigShot = lbDoc.createElement("img");
+  bigShot.naturalWidth = 1920; bigShot.naturalHeight = 1080; bigShot.complete = true;
+  bigShot.getBoundingClientRect = () => ({ left: 100, top: 60, right: 1100, bottom: 660, width: 1000, height: 600 });
+  bigShot.setAttribute("src", "data:image/png;base64,FULLSHOT");
+  dlg.appendChild(tinyIcon);
+  dlg.appendChild(bigShot);
+  lbDoc.body.appendChild(dlg);
+  let pickedLightboxImg = null;
+  v5Ui.rv5InjectImageEditTriggers(lbDoc, true, (info) => { pickedLightboxImg = info && info.imgEl; });
+  const lbEditBtn = dlg.querySelector('[data-rudex-img-edit-btn="lightbox"]');
+  assert.ok(lbEditBtn, "Lightbox Edit button must mount inside dialog");
+  lbEditBtn.dispatchEvent({ type: "click", preventDefault: () => {}, stopPropagation: () => {} });
+  assert.equal(pickedLightboxImg, bigShot, "Lightbox Edit button must select the largest loaded <img>, not the first tiny icon");
+
+  // 3) Backend readLocalImageAsDataUrl security & Cyrillic/spaces file:// URI support
+  const tmpImgDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v610-localimg-"));
+  const origLoad = Module._load;
+  const fakeElectron = {
+    app: { getPath: () => tmpImgDir, getVersion: () => "2.0.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {}, once: () => {} },
+    BrowserWindow: { getAllWindows: () => [] },
+    webContents: { getAllWebContents: () => [] },
+    ipcMain: { handle: () => {}, on: () => {} },
+    Menu: {}, dialog: {}, shell: {}, protocol: {}, clipboard: {}, nativeImage: {},
+  };
+  try {
+    Module._load = function (req) {
+      return req === "electron" ? fakeElectron : origLoad.apply(this, arguments);
+    };
+    const mainPath = path.join(SCRIPTS_DIR, "i18n-main.js");
+    delete require.cache[require.resolve(mainPath)];
+    const i18nMain = require(mainPath);
+    Module._load = origLoad;
+
+    const pngPath = path.join(tmpImgDir, "скрин экрана 1.png");
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]);
+    fs.writeFileSync(pngPath, pngBytes);
+    const urlMod = require("node:url");
+    const okUri = i18nMain.readLocalImageAsDataUrl(urlMod.pathToFileURL(pngPath).href);
+    assert.equal(okUri.ok, true, JSON.stringify(okUri));
+    assert.equal(okUri.mimeType, "image/png");
+    assert.ok(okUri.dataUrl.startsWith("data:image/png;base64,"));
+
+    assert.equal(i18nMain.readLocalImageAsDataUrl("relative/path.png").error, "RELATIVE_PATH_NOT_ALLOWED");
+    const txtPath = path.join(tmpImgDir, "secret.txt");
+    fs.writeFileSync(txtPath, "nope", "utf8");
+    assert.equal(i18nMain.readLocalImageAsDataUrl(txtPath).error, "UNSUPPORTED_IMAGE_TYPE");
+    assert.equal(i18nMain.readLocalImageAsDataUrl(pngPath, { maxBytes: 8 }).error, "FILE_TOO_LARGE");
+  } finally {
+    Module._load = origLoad;
+    fs.rmSync(tmpImgDir, { recursive: true, force: true });
+  }
+
+  // 4) Updated PC Control UI copy (RU & EN) + v6.1.0 README / plugin.json readiness
+  const pcRu = v5Ui.rv5RenderPcControlTabHtml({ isRu: true, platform: "win32", pcControl: { enabled: true } });
+  assert.ok(pcRu.includes("MS Paint") && pcRu.includes("CapCut") && pcRu.includes("никогда не заменяет терминал"), "RU PC Control tab must describe supplement-only scope accurately");
+  const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
+  assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
+  const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+  assert.ok(readmeRaw.includes("## Что нового в v6.1.0") && readmeRaw.includes("version-6.1.0"), "README.md must include v6.1.0 badge and changelog");
+});
+
+test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
+  const Module = require("module");
+  const optMod = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  const uninstaller = require(path.join(SCRIPTS_DIR, "uninstall.js"));
+  Object.assign(globalThis, v5Core, v5Ui);
+
+  // 1) patchMendelVoiceExperimentsPayload locks enable-dictation-rework:true in dictation_stt & 0% mutation in native
+  const sttPatched = optMod.patchMendelVoiceExperimentsPayload({
+    experimentConfig: {
+      experiments: [
+        { keyString: "enable-audio-transcription", disabled: true },
+        { keyString: "enable-dictation-rework", disabled: false },
+      ],
+    },
+  }, "dictation_stt", true);
+  assert.equal(sttPatched.patched, true);
+  const sttExps = sttPatched.payload.experimentConfig.experiments;
+  assert.equal(sttExps.find((e) => e.keyString === "enable-audio-transcription").disabled, false);
+  assert.equal(sttExps.find((e) => e.keyString === "enable-dictation-rework").disabled, true, "dictation_stt must disable enable-dictation-rework to stop silent fallback to Voice Memo");
+
+  const nativePatched = optMod.patchMendelVoiceExperimentsPayload({
+    experimentConfig: { experiments: [{ keyString: "enable-audio-transcription", disabled: true }] },
+  }, "native", true);
+  assert.equal(nativePatched.patched, false, "native mode must apply 0% mutation to Mendel payload");
+
+  // 2) Main-World VM: pre-attached WS.onmessage retroactive wrap + 5-byte gRPC-Web framed GetMendelFlags + orphanMicSweepTimer guard + WS error cleanup + composerDraftsEnabled:false media cache
+  const capturedWsMessages = [];
+  class FakeWebSocket {
+    constructor(url) { this.url = url; this._onmsg = null; }
+    get onmessage() { return this._onmsg; }
+    set onmessage(fn) { this._onmsg = fn; }
+    send() {}
+    addEventListener() {}
+    removeEventListener() {}
+  }
+  // Open persistent /connect-websocket and bind .onmessage BEFORE Rudex Main-World patch executes!
+  const preAttachedWs = new FakeWebSocket("wss://127.0.0.1:9999/connect-websocket");
+  preAttachedWs.onmessage = (ev) => { capturedWsMessages.push(JSON.parse(ev.data)); };
+
+  const postedToRenderer = [];
+  let gumCallCount = 0;
+  const createdTracks = [];
+  const fakeWin = {
+    location: { href: "vscode-file://workbench/index.html", protocol: "vscode-file:" },
+    WebSocket: FakeWebSocket,
+    Response,
+    Headers,
+    Uint8Array,
+    TextEncoder,
+    TextDecoder,
+    URL: { createObjectURL: () => "blob:worklet-1", revokeObjectURL: () => {} },
+    Blob,
+    navigator: {
+      mediaDevices: {
+        getUserMedia: async () => {
+          gumCallCount += 1;
+          const trk = { kind: "audio", readyState: "live", stop() { this.readyState = "ended"; }, addEventListener() {} };
+          createdTracks.push(trk);
+          return { getTracks: () => [trk], getAudioTracks: () => [trk], addEventListener() {} };
+        },
+      },
+    },
+    postMessage: (m) => { postedToRenderer.push(m); },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: global.setTimeout.bind(global),
+    clearTimeout: global.clearTimeout.bind(global),
+    addEventListener: () => {},
+    fetch: async (url) => {
+      if (String(url).includes("/GetMendelFlags")) {
+        // Build 5-byte gRPC-Web framed JSON + 0x80 trailer frame
+        const bodyBytes = new TextEncoder().encode(JSON.stringify({
+          experimentConfig: { experiments: [{ keyString: "enable-audio-transcription", disabled: true }, { keyString: "enable-dictation-rework", disabled: false }] },
+        }));
+        const trailerBytes = new TextEncoder().encode("grpc-status:0\r\n");
+        const framed = new Uint8Array(5 + bodyBytes.length + 5 + trailerBytes.length);
+        framed[0] = 0x00;
+        framed[1] = (bodyBytes.length >>> 24) & 0xff;
+        framed[2] = (bodyBytes.length >>> 16) & 0xff;
+        framed[3] = (bodyBytes.length >>> 8) & 0xff;
+        framed[4] = bodyBytes.length & 0xff;
+        framed.set(bodyBytes, 5);
+        const tOff = 5 + bodyBytes.length;
+        framed[tOff] = 0x80;
+        framed[tOff + 1] = 0; framed[tOff + 2] = 0; framed[tOff + 3] = 0; framed[tOff + 4] = trailerBytes.length;
+        framed.set(trailerBytes, tOff + 5);
+        return new Response(framed, {
+          status: 200,
+          headers: { "content-type": "application/grpc-web+json", "content-length": String(framed.length) },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    },
+  };
+  fakeWin.window = fakeWin;
+  fakeWin.globalThis = fakeWin;
+
+  const mwPayload = optMod.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceInputMode: "dictation_stt", composerDraftsEnabled: false }, "ru");
+  vm.createContext(fakeWin);
+  vm.runInContext(optMod.buildMainWorldVoicePatchScript(mwPayload), fakeWin);
+
+  // 2a) Pre-attached WS.onmessage retroactively wrapped on .send() -> patches GetMendelFlags response!
+  preAttachedWs.send(JSON.stringify({ type: "start", streamId: "m-pre-1", procedure: "/exa.language_server_pb.LanguageServerService/GetMendelFlags", payload: {} }));
+  preAttachedWs.onmessage({
+    data: JSON.stringify({
+      type: "data",
+      streamId: "m-pre-1",
+      payload: { experimentConfig: { experiments: [{ keyString: "enable-audio-transcription", disabled: true }, { keyString: "enable-dictation-rework", disabled: false }] } },
+    }),
+  });
+  assert.equal(capturedWsMessages.length, 1);
+  const wsExps = capturedWsMessages[0].payload.experimentConfig.experiments;
+  assert.equal(wsExps.find((e) => e.keyString === "enable-audio-transcription").disabled, false, "Pre-attached WS.onmessage must retroactively patch GetMendelFlags");
+  assert.equal(wsExps.find((e) => e.keyString === "enable-dictation-rework").disabled, true);
+
+  // 2b) 5-byte gRPC-Web framed /GetMendelFlags HTTP response patched cleanly with 0x80 trailer preserved & stale content-length removed
+  const grpcRes = await fakeWin.fetch("https://127.0.0.1:9999/exa.language_server_pb.LanguageServerService/GetMendelFlags", { method: "POST" });
+  assert.equal(grpcRes.headers.get("content-length"), null, "Patched gRPC-Web response must strip stale content-length");
+  const ab = new Uint8Array(await grpcRes.arrayBuffer());
+  assert.equal(ab[0], 0x00);
+  const fLen = (((ab[1] << 24) >>> 0) + (ab[2] << 16) + (ab[3] << 8) + ab[4]) >>> 0;
+  const decodedGrpc = JSON.parse(new TextDecoder().decode(ab.subarray(5, 5 + fLen)));
+  assert.equal(decodedGrpc.experimentConfig.experiments.find((e) => e.keyString === "enable-audio-transcription").disabled, false, "5-byte gRPC-Web GetMendelFlags must be patched");
+  assert.equal(ab[5 + fLen], 0x80, "gRPC-Web 0x80 trailer frame must be preserved intact");
+
+  // 2c) orphanMicSweepTimer cleared on fresh getUserMedia + WS error cleans up cloudStreamsById
+  preAttachedWs.send(JSON.stringify({ type: "start", streamId: "stt-err-1", procedure: "/exa.language_server_pb.LanguageServerService/StreamAudioTranscription", payload: {} }));
+  preAttachedWs.onmessage({ data: JSON.stringify({ type: "error", streamId: "stt-err-1", error: "transient" }) });
+  await fakeWin.navigator.mediaDevices.getUserMedia({ audio: true });
+  assert.equal(gumCallCount, 1);
+  assert.equal(createdTracks[0].readyState, "live", "Fresh getUserMedia stream must stay live (never killed by orphanMicSweepTimer)");
+
+  // 3) Backend syncHostVoiceFlagOverride + uninstall.js app_storage.json preservation & cleanup
+  const tmpVoiceUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v610-voiceflag-"));
+  const origLoad = Module._load;
+  const fakeElectron = {
+    app: { getPath: () => tmpVoiceUd, getVersion: () => "2.0.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {}, once: () => {} },
+    BrowserWindow: { getAllWindows: () => [] },
+    webContents: { getAllWebContents: () => [] },
+    ipcMain: { handle: () => {}, on: () => {} },
+    Menu: {}, dialog: {}, shell: {}, protocol: {}, clipboard: {}, nativeImage: {},
+  };
+  try {
+    const appStoragePath = path.join(tmpVoiceUd, "app_storage.json");
+    fs.writeFileSync(appStoragePath, JSON.stringify({
+      "jetski.developer.customFlagOverrides": JSON.stringify({ "my-dev-flag": true, "enable-audio-transcription": false, "__rudexVoiceStt": true }),
+    }), "utf8");
+    Module._load = function (req) {
+      return req === "electron" ? fakeElectron : origLoad.apply(this, arguments);
+    };
+    const mainPath = path.join(SCRIPTS_DIR, "i18n-main.js");
+    delete require.cache[require.resolve(mainPath)];
+    const i18nMain = require(mainPath);
+    Module._load = origLoad;
+
+    const rStt = i18nMain.syncHostVoiceFlagOverride("dictation_stt", { userDataDir: tmpVoiceUd });
+    assert.equal(rStt.ok, true);
+    assert.equal(rStt.overrides["my-dev-flag"], true, "syncHostVoiceFlagOverride must preserve unrelated user dev flags");
+    assert.equal(rStt.overrides["enable-audio-transcription"], true);
+    assert.equal(rStt.overrides.__rudexVoiceStt, undefined);
+
+    const rNat = i18nMain.syncHostVoiceFlagOverride("native", { userDataDir: tmpVoiceUd });
+    assert.equal(rNat.overrides["my-dev-flag"], true);
+    assert.equal("enable-audio-transcription" in rNat.overrides, false, "native mode must remove enable-audio-transcription cleanly");
+
+    // Re-set flag and confirm uninstall.js cleans it while keeping my-dev-flag
+    i18nMain.syncHostVoiceFlagOverride("voice_memo", { userDataDir: tmpVoiceUd });
+    uninstaller.runUninstall({ userDataDir: tmpVoiceUd, homeDir: tmpVoiceUd, tmpDir: tmpVoiceUd, resourcesDir: path.join(tmpVoiceUd, "no-res"), skipProcessKill: true, skipPathLookup: true });
+    const afterUninst = JSON.parse(JSON.parse(fs.readFileSync(appStoragePath, "utf8"))["jetski.developer.customFlagOverrides"]);
+    assert.equal(afterUninst["my-dev-flag"], true, "uninstall.js must preserve user dev flags");
+    assert.equal("enable-audio-transcription" in afterUninst, false, "uninstall.js must remove enable-audio-transcription from app_storage.json");
+  } finally {
+    Module._load = origLoad;
+    fs.rmSync(tmpVoiceUd, { recursive: true, force: true });
+  }
+
+  // 4) studio-panel.js: sync-voice-flag-override ordering + qEd Stop (never Cancel!) + Fhd Voice Memo Live Edit while spinner runs
+  const { doc, win } = createMockDom();
+  const lsStore = new Map();
+  win.localStorage = {
+    getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+    setItem: (k, v) => lsStore.set(k, String(v)),
+    removeItem: (k) => lsStore.delete(k),
+  };
+  const ipcTrace = [];
+  const liveEditSends = [];
+
+  const mainEl = doc.createElement("main");
+  const respEl = doc.createElement("div");
+  respEl.setAttribute("data-testid", "agent-response");
+  const spinEl = doc.createElement("svg");
+  spinEl.setAttribute("class", "animate-spin");
+  respEl.appendChild(spinEl);
+  mainEl.appendChild(respEl);
+
+  const compForm = doc.createElement("form");
+  compForm.setAttribute("data-testid", "composer");
+  // qEd recording bar with Cancel recording FIRST in DOM order + sibling Stop button
+  const qedBar = doc.createElement("div");
+  let cancelRecClicked = 0;
+  let stopRecClicked = 0;
+  const cancelRecBtn = doc.createElement("button");
+  cancelRecBtn.setAttribute("aria-label", "Cancel recording");
+  cancelRecBtn.click = () => { cancelRecClicked += 1; };
+  const stopRecBtn = doc.createElement("button");
+  stopRecBtn.setAttribute("aria-label", "Stop");
+  stopRecBtn.click = () => {
+    stopRecClicked += 1;
+    // Simulate Antigravity mounting Fhd waveform pill when Stop is clicked
+    qedBar.remove();
+    const fhdPill = doc.createElement("div");
+    fhdPill.setAttribute("data-no-scroll-jump", "true");
+    const aud = doc.createElement("audio");
+    aud.setAttribute("src", "data:audio/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwH/////////");
+    const rmAudBtn = doc.createElement("button");
+    rmAudBtn.setAttribute("aria-label", "Remove audio");
+    fhdPill.appendChild(aud);
+    fhdPill.appendChild(rmAudBtn);
+    compForm.appendChild(fhdPill);
+  };
+  qedBar.appendChild(cancelRecBtn);
+  qedBar.appendChild(stopRecBtn);
+  compForm.appendChild(qedBar);
+
+  const compEd = doc.createElement("div");
+  compEd.setAttribute("contenteditable", "true");
+  compEd.setAttribute("role", "textbox");
+  compForm.appendChild(compEd);
+  const sendBtn = doc.createElement("button");
+  sendBtn.setAttribute("data-testid", "send-button");
+  sendBtn.setAttribute("aria-label", "Send message");
+  compForm.appendChild(sendBtn);
+  mainEl.appendChild(compForm);
+  doc.body.appendChild(mainEl);
+
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    telemetryEngine: createTelemetryEngine(),
+    translator: createDomTranslator({ document: doc, window: win }),
+    themeEngine: createThemeEngine({ document: doc, window: win }),
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      invoke: async (ch, arg) => {
+        ipcTrace.push({ ch, arg });
+        if (ch === "agy-studio:get-state") {
+          return { locale: "ru", settings: { panelEnabled: true, liveEditInline: { enabled: true, sendKey: "enter" } } };
+        }
+        if (ch === "agy-studio:sync-voice-flag-override") {
+          return { ok: true, changed: true, serialized: '{"my-dev-flag":true,"enable-audio-transcription":true}' };
+        }
+        if (ch === "agy-studio:send-live-edit") {
+          liveEditSends.push(arg);
+          return { ok: true, item: { id: "le-voice-memo-1", status: "pending" }, items: [], allItems: [] };
+        }
+        return { ok: true, items: [], allItems: [] };
+      },
+    },
+  });
+
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 4a) syncHostVoiceInputModeFlag calls sync-voice-flag-override BEFORE storage:update-items with merged JSON
+    ipcTrace.length = 0;
+    panel.syncHostVoiceInputModeFlag("dictation_stt");
+    await new Promise((r) => setTimeout(r, 20));
+    const idxSync = ipcTrace.findIndex((x) => x.ch === "agy-studio:sync-voice-flag-override");
+    const idxStor = ipcTrace.findIndex((x) => x.ch === "storage:update-items");
+    assert.ok(idxSync >= 0 && idxStor > idxSync, "sync-voice-flag-override must run BEFORE storage:update-items so other dev flags are never clobbered");
+    assert.equal(ipcTrace[idxStor].arg["jetski.developer.customFlagOverrides"], '{"my-dev-flag":true,"enable-audio-transcription":true}');
+
+    // 4b) Clicking Send while agent spinner is active & qEd recording bar is up stops recording via "Stop" (NEVER "Cancel recording") and sends audio as Live Edit!
+    let prevented = false;
+    doc.listeners.get("click").forEach((fn) => fn({
+      type: "click",
+      target: sendBtn,
+      preventDefault: () => { prevented = true; },
+      stopPropagation: () => {},
+      stopImmediatePropagation: () => {},
+    }));
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(prevented, true, "Send click during active spinner + voice recording must be intercepted for Live Edit");
+    assert.equal(cancelRecClicked, 0, "findActiveVoiceDictationButton MUST NEVER click 'Cancel recording'");
+    assert.equal(stopRecClicked, 1, "Send must click sibling 'Stop' button exactly once (zero double-stop)");
+    assert.equal(liveEditSends.length, 1, "Stopped Voice Memo waveform pill must be submitted via agy-studio:send-live-edit");
+    assert.ok(Array.isArray(liveEditSends[0].files) && liveEditSends[0].files.length === 1 && liveEditSends[0].files[0].mime.startsWith("audio/"), "Live Edit payload must contain captured Voice Memo audio file");
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("Rudex v6.1.0 Regression Guards — Zero UUID/__new__ disco ping-pong, hi-res cancel clock, in-flight submitted persona handoff, Turbo flex-shrink & 3D flicker self-check", async () => {
+  // 1) Static contract checks: no Date.now() - lastCancelClickAt mismatch, Turbo flex-shrink protection, scene3d temporal flicker prompt
+  const spSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+  assert.equal(/Date\.now\(\)\s*-\s*state\.lastCancelClickAt/.test(spSrc), false, "lastCancelClickAt uses nowHiRes() and must never be subtracted from Date.now()");
+  assert.ok(/nowHiRes\(\)\s*-\s*state\.lastCancelClickAt/.test(spSrc), "lastCancelClickAt bridge guard must use nowHiRes()");
+
+  const teSrc = fs.readFileSync(path.join(RES_DIR, "theme-engine.js"), "utf8");
+  assert.ok(teSrc.includes('[data-testid="permissions-selector-trigger"]'), "theme-engine must guard Turbo permissions button with flex-shrink: 0");
+
+  // 2) Hook in-flight submitted New Chat persona handoff survives mid-turn chat switch & stub telemetry record without leaking to unrelated chats
+  const tmpHookUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v610-inflight-"));
+  const hChatsPath = path.join(tmpHookUd, "agy_studio_chats.json");
+  const flagPath = path.join(tmpHookUd, "agy_studio_persona_active.flag");
+  const smartFlagPath = path.join(tmpHookUd, "agy_studio_smart_check.flag");
+  const trA = path.join(tmpHookUd, "trA.jsonl");
+  const trB = path.join(tmpHookUd, "trB.jsonl");
+  const trOff = path.join(tmpHookUd, "trOff.jsonl");
+  const runHook = (payloadObj) => {
+    const out = execFileSync(process.execPath, [path.join(SCRIPTS_DIR, "rudex-hook.js")], {
+      input: JSON.stringify(payloadObj),
+      env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpHookUd }),
+      encoding: "utf8",
+    });
+    return JSON.parse((out || "{}").trim() || "{}");
+  };
+  try {
+    fs.writeFileSync(flagPath, "1\n", "utf8");
+    const convA = "a1111111-1111-4111-8111-111111111111";
+    const convB = "b2222222-2222-4222-8222-222222222222";
+    const convOff = "c3333333-3333-4333-8333-333333333333";
+    const otherActive = "d4444444-4444-4444-8444-444444444444";
+    fs.writeFileSync(trA, JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\nРазбери баг с дискотекой в чате\n</USER_REQUEST>" }) + "\n", "utf8");
+    fs.writeFileSync(trB, JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\nСовершенно другой новый чат про погоду\n</USER_REQUEST>" }) + "\n", "utf8");
+    fs.writeFileSync(trOff, JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\nРазбери баг с дискотекой в чате\n</USER_REQUEST>" }) + "\n", "utf8");
+    fs.writeFileSync(hChatsPath, JSON.stringify({
+      version: 1,
+      lastActiveChatKey: otherActive,
+      pendingNewChatPersona: null,
+      inFlightNewChatPersonas: [{
+        enabled: true,
+        text: "Пиратский голос тест",
+        activePreset: "custom-pirate",
+        strict: true,
+        promptNorm: "разбери баг с дискотекой в чате",
+        tempKey: "",
+        submittedAt: Date.now(),
+      }],
+      chats: {
+        // Simulate save-chat-telemetry creating a default stub record BEFORE SessionStart fired
+        [convA]: { title: "", personaEnabled: false, personaExplicitOff: false, personaText: "", updatedAt: Date.now(), telemetry: { chatTokens: 12 } },
+        // Explicitly turned OFF by user -> must NEVER claim in-flight persona even with matching prompt
+        [convOff]: { title: "", personaEnabled: false, personaExplicitOff: true, personaText: "", updatedAt: Date.now() },
+      },
+    }), "utf8");
+
+    const resB = runHook({ hookEventName: "SessionStart", conversationId: convB, initialNumSteps: 0, transcriptPath: trB });
+    assert.deepEqual(resB, {}, "Unrelated New Chat with different prompt must NOT steal in-flight submitted persona");
+
+    const resOff = runHook({ hookEventName: "SessionStart", conversationId: convOff, initialNumSteps: 0, transcriptPath: trOff });
+    assert.deepEqual(resOff, {}, "Chat with explicit personaExplicitOff must NOT claim in-flight persona");
+
+    const resA = runHook({ hookEventName: "SessionStart", conversationId: convA, initialNumSteps: 1, transcriptPath: trA });
+    assert.ok(Array.isArray(resA.injectSteps) && resA.injectSteps.length === 1, "Submitted New Chat must receive its persona even after user switched to another chat and stub telemetry existed");
+    assert.ok(resA.injectSteps[0].systemMessage.systemMessage.includes("Пиратский голос тест"));
+    const afterA = JSON.parse(fs.readFileSync(hChatsPath, "utf8"));
+    assert.equal(afterA.chats[convA].personaEnabled, true);
+    assert.equal(afterA.inFlightNewChatPersonas.length, 0, "Consumed in-flight persona must be removed one-shot");
+
+    // 3D smartSelfCheck includes consecutive animation frames check
+    fs.writeFileSync(smartFlagPath, "1\n", "utf8");
+    const tr3d = path.join(tmpHookUd, "tr3d.jsonl");
+    fs.writeFileSync(tr3d, JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\nBuild a 3D Three.js pirate ship scene\n</USER_REQUEST>" }) + "\n", "utf8");
+    const res3d = runHook({ hookEventName: "SessionStart", conversationId: "e5555555-5555-4555-8555-555555555555", initialNumSteps: 0, transcriptPath: tr3d });
+    const s3d = (res3d.injectSteps || []).map((x) => x.systemMessage && x.systemMessage.systemMessage || "").join("\n");
+    assert.ok(s3d.includes("3D / Canvas / SVG") && s3d.includes("последовательным кадрам"), "scene3d self-check must remind to verify consecutive animation frames");
+  } finally {
+    fs.rmSync(tmpHookUd, { recursive: true, force: true });
+  }
+
+  // 3) UI Disco Regression: empty feed with stale ?focusedId=<uuid> stays stably on __new__ across repeated ticks (zero UUID <-> __new__ ping-pong)
+  const { doc, win } = createMockDom();
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  Object.assign(globalThis, v5Core, v5Ui);
+  const chatUuid = "f6666666-6666-4666-8666-666666666666";
+  const main = doc.createElement("main");
+  const feed = doc.createElement("div");
+  main.appendChild(feed);
+  const compForm = doc.createElement("form");
+  compForm.setAttribute("data-testid", "composer");
+  const compEd = doc.createElement("div");
+  compEd.setAttribute("contenteditable", "true");
+  compEd.setAttribute("role", "textbox");
+  compForm.appendChild(compEd);
+  main.appendChild(compForm);
+  doc.body.appendChild(main);
+
+  const actKeys = [];
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    telemetryEngine: createTelemetryEngine(),
+    translator: createDomTranslator({ document: doc, window: win }),
+    themeEngine: createThemeEngine({ document: doc, window: win }),
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        if (ch === "agy-studio:get-state") return { locale: "ru", settings: { panelEnabled: true } };
+        if (ch === "agy-studio:activate-chat") {
+          actKeys.push(payload.chatKey);
+          return {
+            ok: true,
+            chatKey: payload.chatKey,
+            chat: payload.chatKey === chatUuid
+              ? { personaEnabled: true, personaActivePreset: "custom", personaText: "Тест", personaStrict: true }
+              : { personaEnabled: false, personaActivePreset: "custom", personaText: "", personaStrict: true },
+          };
+        }
+        return { ok: true, items: [], allItems: [] };
+      },
+    },
+  });
+  try {
+    panel.init();
+    win.location.search = `?focusedId=${chatUuid}`;
+    win.location.href = `vscode-file://workbench/index.html?focusedId=${chatUuid}`;
+    const uEl = doc.createElement("div");
+    uEl.setAttribute("data-testid", "user-message-content");
+    uEl.textContent = "Привет";
+    feed.appendChild(uEl);
+    panel.setOpen(true);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(actKeys[actKeys.length - 1], chatUuid);
+
+    // Clear feed while ?focusedId=<chatUuid> stays in URL (like cancelling/reverting the only message)
+    actKeys.length = 0;
+    feed.innerHTML = "";
+    for (let k = 0; k < 5; k += 1) {
+      panel.setOpen(k % 2 === 0);
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.deepEqual(actKeys, ["__new__"], "Repeated poll ticks on empty feed with stale URL UUID must switch once to __new__ and NEVER ping-pong back to chatUuid");
+  } finally {
+    panel.destroy();
   }
 });

@@ -5,7 +5,7 @@ set "USER_ARGS=%*"
 setlocal EnableDelayedExpansion
 
 echo ========================================================
-echo   Rudex v6.0.2 -- Installer ^& Antigravity Patcher
+echo   Rudex v6.1.0 -- Installer ^& Antigravity Patcher
 echo ========================================================
 echo.
 
@@ -96,10 +96,14 @@ if !EXIT_CODE! neq 0 (
 
 if "!READONLY_OR_NORESTART!"=="1" exit /b 0
 echo.
-echo Rudex v6.0.2 installed cleanly!
-if "!WAS_RUNNING!"=="1" if defined AGY_EXE (
-  echo Relaunching Antigravity...
-  start "" "!AGY_EXE!"
+echo Rudex v6.1.0 installed cleanly!
+if "!WAS_RUNNING!"=="1" (
+  if defined AGY_EXE (
+    echo Relaunching Antigravity...
+    start "" "!AGY_EXE!"
+  ) else (
+    echo Launch or restart Antigravity to activate Rudex.
+  )
 ) else (
   echo Launch or restart Antigravity to activate Rudex.
 )

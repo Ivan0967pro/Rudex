@@ -1750,7 +1750,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.0.2", dictEntries: 4074, dynamicRulesCount: 485 };
+    : { version: "6.1.0", dictEntries: 4074, dynamicRulesCount: 485 };
 
   const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
 
@@ -1900,6 +1900,8 @@ function createStudioPanel(options) {
     hydrationIgnoreUntil: 0,
     pendingNewSendAt: 0,
     lastCancelClickAt: 0,
+    mwAgentRunning: null,
+    mwAgentRunningAt: 0,
     lastPromotedPersona: null,
     lastTempKey: "",
     lastTempKeyAt: 0,
@@ -1919,6 +1921,9 @@ function createStudioPanel(options) {
       strict: true,
     },
     newChatDraftPersona: null,
+    knownNonEmptyChatUuids: new Set(),
+    suppressedStaleChatUuid: "",
+    cancelledEmptyChatUuid: "",
     settings: {
       panelEnabled: true,
       pinned: true,
@@ -1951,7 +1956,7 @@ function createStudioPanel(options) {
       agentProfileDefault: typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false },
       customAgentPresets: [],
       quotaAutomation: typeof RUDEX_QUOTA_AUTOMATION_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_QUOTA_AUTOMATION_DEFAULTS) : { notifyOnReset: true, notifyWhenClosed: false, notifySound: true, autoContinueEnabled: false, autoContinueScope: "all", autoContinueChatKeys: [], autoContinueCurrentKey: "", autoContinuePrompt: "", autoContinueRetryFirst: true },
-      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: true, voiceChunkMs: 40, voiceDspFilter: true, voiceDisableWinIsolation: true, voiceAutoGain: true, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false, smartSelfCheck: false, protectPersonalChrome: false },
+      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: true, voiceChunkMs: 40, voiceDspFilter: true, voiceDisableWinIsolation: true, voiceAutoGain: true, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false, smartSelfCheck: false, protectPersonalChrome: false, creativePaintMode: false },
       pcControl: typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false },
     },
     pcStatus: null,
@@ -2117,6 +2122,7 @@ function createStudioPanel(options) {
   const composerOrigFiles = []; // Ring buffer of attached non-image files (PDF, code, docs, etc.)
   const pendingComposerReads = new Set(); // In-flight FileReader promises so instant Enter after paste/drop never races
   const liveEditLocalPreviews = new Map(); // id -> { images: [{ name, previewDataUrl }], files: [{ name }] }
+  const lastSubmittedUserTextByChat = new Map(); // chatKey -> latest submitted user text (survives virtual-scroll unmount!)
   const draftDataUrlToFileName = new Map(); // dataUrlSig -> persisted draft fileName (avoids re-sending MBs on every keystroke)
   const lastSavedDraftByChat = new Map(); // chatKey -> { text, atts: [{ name, mime, isImage, fileName }] }
   const draftTextCacheByChat = new Map(); // chatKey -> instant synchronous text cache (pre-warmed from boot-state-sync)
@@ -3064,6 +3070,17 @@ function createStudioPanel(options) {
           : {},
       };
     }
+    if (remote.chat && !state.hasActivatedChat && typeof remote.chat === "object") {
+      state.chatPersona = {
+        enabled: Boolean(remote.chat.personaEnabled),
+        activePreset: remote.chat.personaActivePreset || "custom",
+        text: typeof remote.chat.personaText === "string" ? remote.chat.personaText : "",
+        strict: typeof remote.chat.personaStrict === "boolean" ? remote.chat.personaStrict : state.settings.personaStrictMode !== false,
+      };
+      if (!state.draftDirty && !state.draftPersonaText) {
+        state.draftPersonaText = state.chatPersona.text;
+      }
+    }
     if (remote.chat && remote.chat.agentProfile && typeof remote.chat.agentProfile === "object") {
       state.chatAgentProfile = typeof rv5NormalizeAgentProfile === "function"
         ? rv5NormalizeAgentProfile(remote.chat.agentProfile)
@@ -3124,22 +3141,35 @@ function createStudioPanel(options) {
       .trim();
   }
 
+  function detectExplicitHeaderChatTitle() {
+    if (!doc || typeof doc.querySelector !== "function") return "";
+    try {
+      const ignored = /^(antigravity|new chat|новый чат|untitled|start a new chat|начать новый чат)$/i;
+      const titleEl = doc.querySelector('[data-testid="conversation-title"], [data-testid="chat-title"], main header h1, main header h2');
+      const t1 = titleEl && titleEl.textContent ? cleanTitleStr(titleEl.textContent) : "";
+      if (t1 && !ignored.test(t1)) return t1.slice(0, 60);
+    } catch (_e) {}
+    return "";
+  }
+
   function detectChatTitle() {
     if (!doc) return "";
     try {
       const ignored = /^(antigravity|new chat|новый чат|untitled)$/i;
-      if (typeof doc.querySelector === "function") {
-        const titleEl = doc.querySelector('[data-testid="conversation-title"], [data-testid="chat-title"], main header h1, main header h2');
-        const t1 = titleEl && titleEl.textContent ? cleanTitleStr(titleEl.textContent) : "";
-        if (t1 && !ignored.test(t1)) return t1.slice(0, 60);
-        const navEl = doc.querySelector('[aria-current="page"], [aria-selected="true"], [data-active="true"], [data-state="active"]');
-        if (navEl && typeof navEl.getAttribute === "function" && (!hostEl || (typeof hostEl.contains !== "function" || !hostEl.contains(navEl)))) {
-          const t2 = cleanTitleStr(navEl.getAttribute("title") || navEl.textContent || "");
+      const explicitHeader = detectExplicitHeaderChatTitle();
+      if (explicitHeader) return explicitHeader;
+      if (typeof doc.querySelectorAll === "function") {
+        const navCandidates = doc.querySelectorAll('aside [aria-current="page"], aside [aria-selected="true"], aside [data-active="true"], aside [data-state="active"], nav [aria-current="page"], nav [aria-selected="true"], nav [data-active="true"], nav [data-state="active"], [data-conversation-id][aria-selected="true"], [data-cascade-id][aria-selected="true"], [data-session-id][aria-selected="true"], [data-chat-id][aria-selected="true"]');
+        for (let i = 0; navCandidates && i < navCandidates.length; i += 1) {
+          const navEl = navCandidates[i];
+          if (!navEl || isUiOverlayNode(navEl)) continue;
+          const kp = extractKeyPartsFromEl(navEl);
+          const ancConv = typeof navEl.closest === "function" ? navEl.closest('[data-conversation-id], [data-cascade-id], [data-session-id], [data-chat-id], a[href]') : null;
+          if (!kp.uuid && (!ancConv || !extractKeyPartsFromEl(ancConv).uuid)) continue;
+          const t2 = cleanTitleStr((typeof navEl.getAttribute === "function" && navEl.getAttribute("title")) || navEl.textContent || "");
           if (t2 && !ignored.test(t2)) return t2.slice(0, 60);
         }
       }
-      const dt = cleanTitleStr(doc.title || "");
-      if (dt && !ignored.test(dt)) return dt.slice(0, 60);
     } catch (_e) {}
     return "";
   }
@@ -3291,28 +3321,42 @@ function createStudioPanel(options) {
     }
   }
 
-  function findExplicitActiveSidebarUuid(activeTitle) {
+  function findExplicitActiveSidebarUuid(activeTitle, ignoreDerivedUuid) {
     if (!doc || typeof doc.querySelectorAll !== "function") return "";
     try {
+      const staleDerived = ignoreDerivedUuid ? String(ignoreDerivedUuid).toLowerCase() : "";
       // 1. Explicitly marked active sidebar/nav conversation rows (never triggers on blank New Chat where no chat row is active)
       const activeNodes = doc.querySelectorAll('[aria-current="page"], [aria-current="true"], [aria-selected="true"], [data-active="true"], [data-selected="true"], [data-state="active"], [data-rudex-sidebar-surface="active"], aside [class*="bg-sidebar-accent"], nav [class*="bg-sidebar-accent"]');
       for (let i = 0; activeNodes && i < activeNodes.length; i += 1) {
         const el = activeNodes[i];
         if (!el || isUiOverlayNode(el)) continue;
+        const isOnlyDerived = typeof el.getAttribute === "function"
+          && el.getAttribute("data-rudex-sidebar-surface") === "active"
+          && !el.getAttribute("aria-current")
+          && el.getAttribute("aria-selected") !== "true"
+          && el.getAttribute("data-active") !== "true"
+          && el.getAttribute("data-selected") !== "true"
+          && el.getAttribute("data-state") !== "active"
+          && !/\bbg-sidebar-accent\b/.test(typeof el.className === "string" ? el.className : "");
+        const checkCandidate = (candUuid) => {
+          if (!candUuid) return "";
+          if (isOnlyDerived && staleDerived && candUuid === staleDerived) return "";
+          return candUuid;
+        };
         const pSelf = extractKeyPartsFromEl(el);
-        if (pSelf.uuid) return pSelf.uuid;
+        if (checkCandidate(pSelf.uuid)) return pSelf.uuid;
         if (typeof el.closest === "function") {
           const anc = el.closest('[data-conversation-id], [data-cascade-id], [data-session-id], [data-chat-id], a[href]');
           if (anc && !isUiOverlayNode(anc)) {
             const pAnc = extractKeyPartsFromEl(anc);
-            if (pAnc.uuid) return pAnc.uuid;
+            if (checkCandidate(pAnc.uuid)) return pAnc.uuid;
           }
         }
         if (typeof el.querySelector === "function") {
           const desc = el.querySelector('[data-conversation-id], [data-cascade-id], [data-session-id], [data-chat-id], a[href]');
           if (desc && !isUiOverlayNode(desc)) {
             const pDesc = extractKeyPartsFromEl(desc);
-            if (pDesc.uuid) return pDesc.uuid;
+            if (checkCandidate(pDesc.uuid)) return pDesc.uuid;
           }
         }
       }
@@ -3387,11 +3431,15 @@ function createStudioPanel(options) {
     }
     if (doc && typeof doc.querySelectorAll === "function") {
       try {
+        const anchorNode = editable || container;
         const paneHosts = doc.querySelectorAll("[data-chat-drop-id], main[data-conversation-id], [data-pane-id] [data-conversation-id]");
         const foundUuids = [];
         for (let i = 0; paneHosts && i < paneHosts.length; i += 1) {
           const ph = paneHosts[i];
           if (!ph || isUiOverlayNode(ph) || isHiddenAncestor(ph, doc.body)) continue;
+          if (anchorNode && typeof ph.contains === "function" && !ph.contains(anchorNode) && !(container && typeof container.contains === "function" && container.contains(ph))) {
+            continue;
+          }
           const u = extractAttrUuid(ph);
           if (u && foundUuids.indexOf(u) === -1) foundUuids.push(u);
         }
@@ -3407,9 +3455,6 @@ function createStudioPanel(options) {
         if (urlU) return urlU;
       }
     } catch (_e) {}
-    if (state.activeChatKey && UUID_RE.test(String(state.activeChatKey))) {
-      return String(state.activeChatKey).toLowerCase();
-    }
     return "";
   }
 
@@ -3421,35 +3466,94 @@ function createStudioPanel(options) {
       }
     } catch (_e) {}
     const cleanUrl = rawUrl.replace(/([?&#](?:token|bootstrap|bootstrapToken)=[^&#]*)/gi, "");
-    const title = detectChatTitle();
-
-    // 1. Prefer explicit focused/active composer pane conversation UUID (handles multi-pane Split View accurately!)
-    if (typeof rv5FindNativeComposer === "function") {
-      const nc = rv5FindNativeComposer(doc);
-      if (nc && (nc.editable || nc.container)) {
-        const paneUuid = resolveComposerConversationId(nc.container, nc.editable);
-        if (paneUuid) return { key: paneUuid, isNew: false, title };
-      }
+    const explicitHeaderTitle = detectExplicitHeaderChatTitle();
+    const title = explicitHeaderTitle || detectChatTitle();
+    const hasMsgs = (snap.userMsgCount > 0 || snap.respCount > 0);
+    if (hasMsgs) {
+      state.suppressedStaleChatUuid = "";
+      state.cancelledEmptyChatUuid = "";
     }
+    const prevChatHadMsgs = Boolean(
+      state.hasActivatedChat &&
+      state.activeChatKey &&
+      UUID_RE.test(state.activeChatKey) &&
+      (state.knownNonEmptyChatUuids.has(state.activeChatKey) || state.telemetry.prevUserCount > 0 || state.telemetry.prevRespCount > 0)
+    );
+
+    const activeUuidLower = prevChatHadMsgs ? String(state.activeChatKey || "").toLowerCase() : "";
+    const keepCancelledUuid = Boolean(!hasMsgs && activeUuidLower && state.cancelledEmptyChatUuid === activeUuidLower);
+    const stalePrevUuid = keepCancelledUuid
+      ? ""
+      : (activeUuidLower || (!hasMsgs && state.activeChatKey === "__new__" ? String(state.suppressedStaleChatUuid || "").toLowerCase() : ""));
 
     const focParamMatch = /[?&#](?:focusedId|conversationId|cascadeId)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(cleanUrl);
     if (focParamMatch && focParamMatch[1]) {
-      return { key: focParamMatch[1].toLowerCase(), isNew: false, title };
+      const focUuid = focParamMatch[1].toLowerCase();
+      if (hasMsgs) state.knownNonEmptyChatUuids.add(focUuid);
+      if (hasMsgs || explicitHeaderTitle || focUuid !== stalePrevUuid) {
+        if (hasMsgs || explicitHeaderTitle || (state.suppressedStaleChatUuid && focUuid !== state.suppressedStaleChatUuid)) {
+          state.suppressedStaleChatUuid = "";
+        }
+        return { key: focUuid, isNew: false, title };
+      }
     }
 
     const urlUuid = extractUuid(cleanUrl);
-    if (urlUuid) return { key: urlUuid, isNew: false, title };
+    if (urlUuid) {
+      if (hasMsgs) state.knownNonEmptyChatUuids.add(urlUuid);
+      if (hasMsgs || explicitHeaderTitle || urlUuid !== stalePrevUuid) {
+        if (hasMsgs || explicitHeaderTitle || (state.suppressedStaleChatUuid && urlUuid !== state.suppressedStaleChatUuid)) {
+          state.suppressedStaleChatUuid = "";
+        }
+        return { key: urlUuid, isNew: false, title };
+      }
+    }
 
-    if (snap.userMsgCount === 0 && snap.respCount === 0) {
-      // On cold boot or chat switch, sidebar active UUID / header title often appear 300-1500ms BEFORE chat messages finish hydrating!
-      const explicitSideUuid = findExplicitActiveSidebarUuid(title);
-      if (explicitSideUuid) return { key: explicitSideUuid, isNew: false, title };
+    let paneUuid = "";
+    if (typeof rv5FindNativeComposer === "function") {
+      const nc = rv5FindNativeComposer(doc);
+      if (nc && (nc.editable || nc.container)) {
+        paneUuid = resolveComposerConversationId(nc.container, nc.editable);
+      }
+    }
+
+    if (!hasMsgs) {
+      // Empty feed: distinguish a genuinely blank New Chat ("__new__") from a sidebar switch still hydrating messages.
+      // Never let a chat UUID that ALREADY had messages keep claiming an empty New Chat screen,
+      // and remember the suppressed UUID while staying on "__new__" so poll ticks cannot ping-pong UUID <-> __new__.
+      const explicitSideUuid = findExplicitActiveSidebarUuid(explicitHeaderTitle, stalePrevUuid);
+      if (explicitSideUuid && !(explicitSideUuid === stalePrevUuid && !explicitHeaderTitle)) {
+        state.suppressedStaleChatUuid = "";
+        return { key: explicitSideUuid, isNew: false, title: explicitHeaderTitle || title };
+      }
+      if (
+        paneUuid &&
+        !state.knownNonEmptyChatUuids.has(paneUuid) &&
+        paneUuid !== stalePrevUuid &&
+        Boolean(explicitHeaderTitle)
+      ) {
+        state.suppressedStaleChatUuid = "";
+        return { key: paneUuid, isNew: false, title: explicitHeaderTitle };
+      }
+      if (stalePrevUuid) {
+        state.suppressedStaleChatUuid = stalePrevUuid;
+      }
+      state.cancelledEmptyChatUuid = "";
       state.pendingNewSendAt = 0;
       return { key: "__new__", isNew: true, title: "" };
     }
 
+    // Non-empty feed: prefer explicit focused/active composer pane conversation UUID (handles multi-pane Split View accurately!)
+    if (paneUuid) {
+      state.knownNonEmptyChatUuids.add(paneUuid);
+      return { key: paneUuid, isNew: false, title };
+    }
+
     const domParts = findActiveSidebarKeyParts(title);
-    if (domParts.uuid) return { key: domParts.uuid, isNew: false, title };
+    if (domParts.uuid) {
+      state.knownNonEmptyChatUuids.add(domParts.uuid);
+      return { key: domParts.uuid, isNew: false, title };
+    }
 
     if (state.hasActivatedChat && state.activeChatKey === "__new__" && snap.userMsgCount <= 1) {
       const now = Date.now();
@@ -3565,7 +3669,7 @@ function createStudioPanel(options) {
           }
         }
         if (!isGenerating && typeof lastResp.querySelectorAll === "function") {
-          const busyNodes = lastResp.querySelectorAll('[aria-busy="true"]');
+          const busyNodes = lastResp.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin, [role="progressbar"], [data-testid*="spinner"]');
           for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
             const bn = busyNodes[i];
             if (!bn || hasMarkdownRootAncestor(bn, lastResp) || isHiddenAncestor(bn, doc.body)) continue;
@@ -3618,6 +3722,34 @@ function createStudioPanel(options) {
         }
         if (!isGenerating && hasActiveSwarmOrSubagentsInDom()) {
           isGenerating = true;
+        }
+        // When an audio pill / attachment or typed text is in the composer, Antigravity's DFd unmounts [data-testid="input-cancel-button"]
+        // and renders [data-testid="send-button"] even while the agent is STILL running! Consult our Main-World React fiber mirror.
+        if (!isGenerating) {
+          const mwFresh = state.mwAgentRunningAt > 0 && (Date.now() - state.mwAgentRunningAt) < 2500;
+          if (mwFresh && state.mwAgentRunning === true) {
+            isGenerating = true;
+          }
+          const hasCompContent = Boolean(
+            nativeComp && nativeComp.container && (
+              (nativeComp.editable && typeof rv5ReadEditableText === "function" && rv5ReadEditableText(nativeComp.editable)) ||
+              hasComposerAttachments(nativeComp.container, nativeComp.editable)
+            )
+          );
+          if (hasCompContent || (state.telemetry && state.telemetry.wasGenerating)) {
+            refreshMainWorldRunningState();
+            // Brief bridge while the 2ms Main-World fiber probe resolves right after an attachment hides input-cancel-button
+            if (
+              !isGenerating &&
+              hasCompContent &&
+              webFrame && typeof webFrame.executeJavaScript === "function" &&
+              state.telemetry && state.telemetry.wasGenerating &&
+              state.mwAgentRunning !== false &&
+              (!state.lastCancelClickAt || (nowHiRes() - state.lastCancelClickAt) > 2500)
+            ) {
+              isGenerating = true;
+            }
+          }
         }
       }
 
@@ -3701,8 +3833,6 @@ function createStudioPanel(options) {
     const isPromotion = wasActivated && prevKey === "__new__" && detected.key !== "__new__" && snap.userMsgCount <= 1 && (
       state.pendingNewSendAt > 0 ||
       Date.now() < draftJustSubmittedUntil ||
-      state.newChatDraftPersona !== null ||
-      state.newChatDraftAgentProfile !== null ||
       (pastColdBoot && (snap.isGenerating || tel.isGenerating))
     );
     state.pendingNewSendAt = 0;
@@ -3725,6 +3855,7 @@ function createStudioPanel(options) {
       flushChatTelemetry(prevKey, prevTitle, tel);
     }
 
+    const stayingInNew = wasActivated && prevKey === "__new__" && detected.isNew;
     let promoPayload = null;
     let fallbackPersona = null;
     if (isPromotion) {
@@ -3747,6 +3878,7 @@ function createStudioPanel(options) {
           personaActivePreset: promoPayload.personaActivePreset,
           personaText: promoPayload.personaText,
           personaStrict: promoPayload.personaStrict !== false,
+          fromKey: detected.key,
           at: Date.now(),
         };
         fallbackPersona = {
@@ -3771,7 +3903,11 @@ function createStudioPanel(options) {
           personaText: state.chatPersona.text,
           personaStrict: state.chatPersona.strict !== false,
         };
-      } else if (state.lastPromotedPersona && Date.now() - state.lastPromotedPersona.at < 20000) {
+      } else if (
+        state.lastPromotedPersona &&
+        Date.now() - state.lastPromotedPersona.at < 20000 &&
+        (!state.lastPromotedPersona.fromKey || state.lastPromotedPersona.fromKey === migrateFromKey)
+      ) {
         fallbackPersona = {
           personaEnabled: true,
           personaActivePreset: state.lastPromotedPersona.personaActivePreset || "custom",
@@ -3780,12 +3916,13 @@ function createStudioPanel(options) {
         };
       }
     } else {
-      const stayingInNew = prevKey === "__new__" && detected.isNew;
       if (!stayingInNew) {
         state.newChatDraftPersona = null;
         state.newChatDraftAgentProfile = null;
       }
       state.lastPromotedPersona = null;
+      state.mwAgentRunning = null;
+      state.mwAgentRunningAt = 0;
       if (wasActivated && ((UUID_RE.test(prevKey) && UUID_RE.test(detected.key) && prevKey !== detected.key) || (prevKey !== "__new__" && detected.isNew))) {
         state.agentPopoverOpen = false;
         state.contextPopoverOpen = false;
@@ -3851,6 +3988,7 @@ function createStudioPanel(options) {
     renderStructure();
     updateLiveDom();
 
+    const clearDraftPersona = Boolean(detected.isNew && (!stayingInNew || !state.newChatDraftPersona));
     // Always invoke activate-chat BEFORE get-composer-draft so migrateFromKey migrates the disk draft key first!
     invokeIpc("agy-studio:activate-chat", {
       chatKey: detected.key,
@@ -3859,6 +3997,7 @@ function createStudioPanel(options) {
       migrateFromKey,
       fallbackPersona,
       draftPersona: detected.isNew ? state.newChatDraftPersona : null,
+      clearDraftPersona,
       draftAgentProfile: detected.isNew ? state.newChatDraftAgentProfile : null,
     }).then((res) => {
       if (state.destroyed || seq !== state.activeChatSwitchSeq || !res || !res.chat) return;
@@ -4278,6 +4417,7 @@ function createStudioPanel(options) {
     if (state.isOpen && state.activeTab === "live-edits") renderStructure();
     const draftChatKey = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
     const msgSnap = countHostUserMessages();
+    const rememberedDraftAnchor = lastSubmittedUserTextByChat.get(draftChatKey) || lastSubmittedUserTextByChat.get(state.activeChatKey || "") || "";
     const respCount = doc && typeof doc.querySelectorAll === "function" ? doc.querySelectorAll('[data-testid="agent-response"]').length : 0;
     invokeIpc("agy-studio:send-live-edit", {
       chatKey: draftChatKey,
@@ -4285,10 +4425,10 @@ function createStudioPanel(options) {
       title: state.activeChatTitle || "",
       text,
       urgent: Boolean(state.inlineUrgent || (state.settings.liveEditInline && state.settings.liveEditInline.urgentIntercept)),
-      anchorUserText: msgSnap.lastText || "",
+      anchorUserText: msgSnap.lastText || rememberedDraftAnchor || "",
       anchorUserCount: msgSnap.count || 0,
       anchorStepIndex: typeof msgSnap.lastStepIndex === "number" ? msgSnap.lastStepIndex : -1,
-      anchorRespIdx: Math.max(0, respCount - 1),
+      anchorRespIdx: respCount > 0 ? respCount - 1 : -1,
       images: imgs.map((im) => ({ name: im.name, sourcePath: im.sourcePath || "", dataUrl: im.dataUrl || "" })),
       fallbackAny: !UUID_RE.test(String(draftChatKey || "")),
     }).then((res) => {
@@ -4449,7 +4589,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "5.9.0";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.1.0";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -4496,9 +4636,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.0.2" },
+          installed: realU.installed || { version: pluginMeta.version || "6.1.0" },
           remote: {
-            version: pluginMeta.version || "6.0.2",
+            version: pluginMeta.version || "6.1.0",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -5465,6 +5605,30 @@ function createStudioPanel(options) {
   function findActiveVoiceDictationButton() {
     if (!doc || typeof doc.querySelectorAll !== "function") return null;
     try {
+      // 1. Native Antigravity qEd voice-memo recording bar (contains Cancel recording + Stop button):
+      //    NEVER return the "Cancel recording" button (clicking it discards the audio!) — locate its sibling Stop button instead.
+      const cancelRecBtns = doc.querySelectorAll('button[aria-label="Cancel recording"], button[aria-label="Отменить запись"], button[aria-label*="cancel record" i], button[aria-label*="отмен" i][aria-label*="запис" i]');
+      for (let i = 0; cancelRecBtns && i < cancelRecBtns.length; i += 1) {
+        const cb = cancelRecBtns[i];
+        if (!cb || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(cb))) continue;
+        let bar = cb.parentElement;
+        for (let d = 0; bar && d < 3; d += 1) {
+          if (typeof bar.querySelectorAll === "function") {
+            const barBtns = bar.querySelectorAll('button, [role="button"]');
+            for (let j = 0; barBtns && j < barBtns.length; j += 1) {
+              const b = barBtns[j];
+              if (!b || b === cb || isSendButtonEl(b)) continue;
+              const bLbl = String((b.getAttribute && (b.getAttribute("aria-label") || b.getAttribute("title"))) || "").trim().toLowerCase();
+              if (/cancel|discard|delete|remove|close|отмен|удал|закры/i.test(bLbl)) continue;
+              if (/^(?:stop|finish|done|останов|заверш|готов)/i.test(bLbl) || /stop\s+record|останов\S*\s+запис/i.test(bLbl)) {
+                return b;
+              }
+            }
+          }
+          bar = bar.parentElement;
+        }
+      }
+      // 2. Active STT dictation / recording Stop button (strictly excluding Cancel/Discard buttons)
       const sel =
         'button[data-rudex-comp-mic-active="1"], ' +
         '[role="button"][data-rudex-comp-mic-active="1"], ' +
@@ -5479,9 +5643,7 @@ function createStudioPanel(options) {
         'button[aria-pressed="true"][aria-label*="voice" i], ' +
         'button[aria-label*="stop dictat" i], ' +
         'button[aria-label*="stop record" i], ' +
-        'button[aria-label*="cancel record" i], ' +
-        'button[aria-label*="останов" i][aria-label*="запис" i], ' +
-        'button[aria-label*="отмен" i][aria-label*="запис" i]';
+        'button[aria-label*="останов" i][aria-label*="запис" i]';
       const nodes = doc.querySelectorAll(sel);
       for (let i = 0; nodes && i < nodes.length; i += 1) {
         let cand = nodes[i];
@@ -5492,6 +5654,8 @@ function createStudioPanel(options) {
           if (inner) cand = inner;
         }
         if (isSendButtonEl(cand)) continue;
+        const cLbl = String((cand.getAttribute && (cand.getAttribute("aria-label") || cand.getAttribute("title"))) || "").toLowerCase();
+        if (/cancel|discard|отмен/i.test(cLbl)) continue;
         return cand;
       }
     } catch (_e) {}
@@ -7061,7 +7225,7 @@ function createStudioPanel(options) {
     ];
     const hasWp = Boolean(draft.wallpaper && draft.wallpaper.type && draft.wallpaper.type !== "none");
     const curPresetObj = spFindThemePreset(draft.presetId);
-    const isGlassTheme = Boolean(curPresetObj && (curPresetObj.optical === true || /glass|liquid/i.test(curPresetObj.id || "")));
+    const isGlassTheme = Boolean(curPresetObj && (curPresetObj.optical === true || /glass|liquid|midnight-neon/i.test(curPresetObj.id || "")));
     const glassActive = hasWp || isGlassTheme;
     const solidMsgMode = draft.messageStyle === "solid";
 
@@ -7361,88 +7525,6 @@ function createStudioPanel(options) {
     `;
   }
 
-  function renderSupplementsTab() {
-    const tr = t();
-    const isRu = state.locale !== "en";
-    const list = state.liveEdits || [];
-    const draftImgs = state.liveEditDraftImages || [];
-    const isBusy = state.telemetry.isGenerating;
-    const canSend = Boolean((state.liveEditDraftText && state.liveEditDraftText.trim()) || draftImgs.length > 0) && !state.liveEditBusy;
-
-    return `
-      <div class="hint-banner">${iconSvg("bolt", 14)}<span>${escHtml(isBusy ? tr.suppActiveHint : tr.suppIdleHint)}</span></div>
-
-      <div class="section-group">
-        <div class="card card-pad" style="display:flex;flex-direction:column;gap:10px">
-          <textarea class="le-textarea" style="min-height:92px" data-role="liveEditInput" placeholder="${escAttr(tr.suppPlaceholder)}">${escHtml(state.liveEditDraftText)}</textarea>
-          ${draftImgs.length > 0 ? `
-            <div class="le-thumbs">
-              ${draftImgs.map((im, idx) => `
-                <div class="le-thumb-chip">
-                  ${im.previewDataUrl ? `<img class="le-thumb-img" src="${escAttr(im.previewDataUrl)}" alt=""/>` : iconSvg("image", 14)}
-                  <span class="le-thumb-name">${escHtml(im.name || ("img-" + (idx + 1)))}</span>
-                  <button type="button" class="preset-del-btn" data-action="remove-live-edit-img" data-idx="${idx}" title="${escAttr(tr.tooltipRemove)}">${iconSvg("close", 11)}</button>
-                </div>
-              `).join("")}
-            </div>
-          ` : ""}
-          ${state.liveEditError ? `<span class="toast-text is-err">${escHtml(state.liveEditError)}</span>` : ""}
-          <div class="le-actions">
-            <button type="button" class="btn btn-sm" data-action="pick-live-edit-images">${iconSvg("image", 13)}${escHtml(tr.suppPickPhoto)}</button>
-            <div style="display:flex;align-items:center;gap:8px">
-              ${list.length > 0 ? `<button type="button" class="btn btn-sm" data-action="clear-live-edits">${iconSvg("trash", 12)}${escHtml(tr.suppClearBtn)}</button>` : ""}
-              ${!isBusy && state.liveEditDraftText.trim() ? `<button type="button" class="btn btn-sm" data-action="insert-supplement-to-chat">${escHtml(tr.suppInsertChatBtn)}</button>` : ""}
-              <button type="button" class="btn btn-sm btn-primary" ${canSend ? "" : "disabled"} data-action="send-live-edit">${iconSvg("send", 12)}${escHtml(tr.suppSendBtn)}</button>
-            </div>
-          </div>
-        </div>
-        <span class="toast-text${state.toastError ? " is-err" : ""}" data-role="toast">${escHtml(state.toastMsg)}</span>
-      </div>
-
-      <div class="section-group">
-        ${list.length === 0 ? `<div class="empty-msg">${escHtml(tr.suppEmpty)}</div>` : `
-          <div class="le-feed" style="max-height:260px">
-            ${list.slice().reverse().map((it) => {
-              const st = formatLiveEditStatus(it.status, tr);
-              const tStr = new Date(it.createdAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-              const imgs = Array.isArray(it.images) ? it.images : [];
-              return `
-                <div class="le-item">
-                  <div class="le-item-top">
-                    <span class="num">${escHtml(tStr)}${imgs.length > 0 ? ` · ${imgs.length} ${escHtml(tr.suppPhotoCount)}` : ""}</span>
-                    <span class="le-status-pill ${st.cls}">${escHtml(st.label)}</span>
-                  </div>
-                  ${it.text ? `<span style="color:var(--rx-fg-strong);word-break:break-word;white-space:pre-wrap">${escHtml(it.text)}</span>` : ""}
-                  ${imgs.length > 0 ? `
-                    <div class="le-thumbs">
-                      ${imgs.map((im) => `<span class="le-thumb-chip">${iconSvg("image", 12)}<span class="le-thumb-name">${escHtml(im.name || "image")}</span></span>`).join("")}
-                    </div>
-                  ` : ""}
-                </div>
-              `;
-            }).join("")}
-          </div>
-        `}
-      </div>
-
-      <div class="section-group">
-        <span class="section-label">${escHtml(isRu ? "Перенос и резервная копия (JSON)" : "Transfer & Backup (JSON)")}</span>
-        <div class="card">
-          <div class="row-item">
-            <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Экспорт и импорт всех настроек Rudex" : "Export & Import Full Rudex Config")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Сохраните конфиг в JSON-файл для переноса на другой ПК или быстрого восстановления." : "Save your full configuration to a JSON file to share or restore on another PC.")}</span>
-            </div>
-            <div style="display:flex;gap:6px;flex-shrink:0">
-              <button type="button" class="btn btn-sm" data-action="export-config-json">${escHtml(isRu ? "Экспорт JSON" : "Export JSON")}</button>
-              <button type="button" class="btn btn-sm" data-action="import-config-json">${escHtml(isRu ? "Импорт JSON" : "Import JSON")}</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
   function renderOptimizationSub(isRu) {
     const opt = typeof sanitizeOptimizationSettings === "function"
       ? sanitizeOptimizationSettings(state.settings.optimization)
@@ -7536,8 +7618,8 @@ function createStudioPanel(options) {
               </div>
               ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}" placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
             </div>
-            <div style="${voiceBadgeInactiveStyle}"${!isSttVoiceMode ? ' aria-disabled="true"' : ""}>
-              ${optToggle("voiceShowBadge", isRu ? "Зелёный таймер записи и статус микрофона" : "Green Recording Timer & Mic Status Pill", isRu ? "Работает в режиме «Диктовка + таймер»; мигает красным, если микрофон отключён или заглушён." : "Active in «Dictation + Timer» mode; flashes red if mic is missing, muted, or denied.")}
+            <div style="${voiceBadgeInactiveStyle}"${!opt.voiceEnabled || !isSttVoiceMode ? ' aria-disabled="true"' : ""}>
+              ${optToggle("voiceShowBadge", isRu ? "Зелёный таймер записи и статус микрофона" : "Green Recording Timer & Mic Status Pill", isRu ? "Работает в режиме «Диктовка текстом»; мигает красным, если микрофон отключён или заглушён." : "Active in «Text Dictation» mode; flashes red if mic is missing, muted, or denied.")}
             </div>
             ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов (выкл. по умолчанию)" : "IT-Term Auto-Cleanup (off by default)", isRu ? "Исправляет двойные пробелы и слова вроде «гитхаб → GitHub»." : "Fixes double spaces and common developer terms (off by default).")}
           </div>
@@ -7564,14 +7646,6 @@ function createStudioPanel(options) {
             </div>
           </div>
           ${optToggle("animFreezeHidden", isRu ? "Приостанавливать анимации при свёрнутом окне" : "Pause Animations When Window Is Minimized", isRu ? "Экономит заряд и GPU, когда Antigravity свёрнут." : "Saves battery & GPU while Antigravity is minimized.")}
-        </div>
-      </div>
-
-      <div class="section-group" data-opt-sec="opt-sec-experimental">
-        <span class="section-label">${isRu ? "Экспериментальные функции агента (по умолчанию ВЫКЛ)" : "Experimental Agent Features (OFF by default)"}</span>
-        <div class="card">
-          ${optToggle("smartSelfCheck", isRu ? "Умная проверка слепых зон (UI / 3D / ПК / Git)" : "Smart Blind-Spot Self-Check (UI / 3D / PC / Git)", isRu ? "По умолчанию выключена, чтобы системные инструкции моделей Google работали в чистом виде и свободно обновлялись. При включении добавляет 1 кэшируемую подсказку (~75 токенов, 0 доп. шагов) только в задачах с вёрсткой/скриншотами, 3D-ракурсами (+X/-X) и релизами Git." : "Off by default so stock Google model instructions remain 100% untouched. When enabled, adds a cached ~75-token check (0 extra turns) only on UI/screenshot, 3D multi-angle, and Git release tasks.")}
-          ${optToggle("protectPersonalChrome", isRu ? "Защищать личный Chrome от локальных превью (localhost)" : "Protect Personal Chrome from localhost Previews", isRu ? "По умолчанию выключена. При включении перенаправляет localhost / 127.0.0.1 / file:// из chrome-devtools во встроенный изолированный субагент browser, не затрагивая ваши личные вкладки Chrome." : "Off by default. When enabled, redirects localhost / 127.0.0.1 / file:// from chrome-devtools to the built-in isolated browser subagent so your personal Chrome tabs stay untouched.")}
         </div>
       </div>
     `;
@@ -8025,7 +8099,7 @@ function createStudioPanel(options) {
         monitorHtml: "",
         exportHtml: "",
         isRu,
-        isLight: state.theme === "light",
+        isLight: state.appTheme === "light",
         openDisclosures: state.openDisclosures,
         studioUi: spNormalizeStudioUi(state.settings.studioUi),
       });
@@ -8510,7 +8584,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.0.2";
+    const ver = inst.version || pluginMeta.version || "6.1.0";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4068;
     const dynCount = pluginMeta.dynamicRulesCount || 485;
@@ -8614,13 +8688,10 @@ function createStudioPanel(options) {
         <div class="card">
           <div class="row-item">
             <div class="row-info">
-              <span class="row-title">${state.locale !== "en" ? "Резервная копия профиля Rudex (JSON)" : "Backup / Share Rudex Profile (JSON)"}</span>
-              <span class="row-desc">${state.locale !== "en" ? "Темы, шрифты, правки элементов, переименования, хоткеи, лимиты и пресеты агента" : "Themes, fonts, element overrides, custom labels, hotkeys, limits & agent presets"}</span>
+              <span class="row-title">${state.locale !== "en" ? "Пресеты и резервная копия профиля (JSON)" : "Saved Presets & Profile Backup (JSON)"}</span>
+              <span class="row-desc">${state.locale !== "en" ? "Экспорт, импорт и 1-клик профили всех настроек Rudex находятся во вкладке «Пресеты»." : "Export, import, and 1-click profiles for all Rudex settings live under Presets."}</span>
             </div>
-            <div style="display:flex;gap:6px;flex-shrink:0">
-              <button type="button" class="btn btn-sm" data-action="export-config-json">${state.locale !== "en" ? "Экспорт" : "Export"}</button>
-              <button type="button" class="btn btn-sm" data-action="import-config-json">${state.locale !== "en" ? "Импорт" : "Import"}</button>
-            </div>
+            <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="jump-search-hit" data-tab="settings" data-set-sub="presets">${state.locale !== "en" ? "Пресеты ↗" : "Presets ↗"}</button>
           </div>
           <div class="row-item"><span class="row-title">${escHtml(tr.pluginVersion)}</span><span class="kbd num">${escHtml(verDisplay)}</span></div>
           <div class="row-item">
@@ -8647,23 +8718,23 @@ function createStudioPanel(options) {
       { k: "прицел элемент цвет размер переимен скрыть проекты сайдбар зоны расположение сдвиг двигать область рамка группа picker inspector rename override zones position offset marquee region", label: isRu ? "Прицел, область и расположение элементов" : "Element Picker, Region & Positioning", path: isRu ? "Оформление → Элементы" : "Appearance → Elements", tab: "appearance", appSub: "elements" },
       { k: "снег зима мороз зимнее оформление скрыть снег надпись кнопка убрать включить seasonal snow frost holiday touches hide dismiss", label: isRu ? "Зимнее оформление, снег и кнопка «Скрыть снег ×»" : "Holiday Snow, Frost & «Hide snow ×» Button", path: isRu ? "Оформление → Тема" : "Appearance → Theme", tab: "appearance", appSub: "theme" },
       { k: "карта экрана панель ввода расположение инструменты налезание пересечение зазор карандаш скриншот микрофон screen map composer tools placement inline overlap offset pencil badge voice", label: isRu ? "Панель ввода, карта экрана, «Инструменты» и снег" : "Composer Bar, Screen Map, «Tools» & Snow", path: isRu ? "Виджеты → Панель ввода и экран" : "Widgets → Composer & Screen", tab: "widgets", widgetSub: "composer" },
-      { k: "лимит квот экран 5ч недел таймер дн час стил дизайн размер удержан модел уведомлен восстановлен закрыт автопродолжен продолж quota limit bar timer days hours style resize lock notify alert reset auto continue resume", label: isRu ? "Лимиты, стиль, таймер сброса и автопродолжение" : "Limits, Style, Reset Timer & Auto-Continue", path: isRu ? "Виджеты → Лимиты" : "Widgets → Limits", tab: "widgets", widgetSub: "limits" },
-      { k: "мини окно виджет капсул tps плавающ закреп размер удержан mini widget capsule dock resize lock", label: isRu ? "Мини-окно (TPS), размер и расположение" : "Mini Widget (TPS), Resize & Placement", path: isRu ? "Виджеты → Мини-окно" : "Widgets → Mini", tab: "widgets", widgetSub: "mini" },
+      { k: "лимит квот экран 5ч недел таймер дн час стил дизайн размер удержан модел уведомлен восстановлен закрыт автопродолжен продолж quota limit bar timer days hours style resize lock notify alert reset auto continue resume", label: isRu ? "Лимиты, стиль, таймер сброса и автопродолжение" : "Limits, Style, Reset Timer & Auto-Continue", path: isRu ? "Виджеты → Лимиты Antigravity" : "Widgets → Antigravity Limits", tab: "widgets", widgetSub: "limits" },
+      { k: "мини окно виджет капсул tps плавающ закреп размер удержан mini widget capsule dock resize lock", label: isRu ? "Мини-окно (TPS), размер и расположение" : "Mini Widget (TPS), Resize & Placement", path: isRu ? "Виджеты → Мини-окно (TPS)" : "Widgets → Mini Widget (TPS)", tab: "widgets", widgetSub: "mini" },
       { k: "монитор tps график экспорт скачать контекст чата zip архив чат квот monitor export download chat context archive", label: isRu ? "Скачать контекст чата (ZIP) и монитор TPS" : "Download Chat Context (ZIP) & TPS Monitor", path: isRu ? "Виджеты → Монитор и Экспорт" : "Widgets → Monitor & Export", tab: "widgets", widgetSub: "monitor" },
-      { k: "инструмент субагент тумблер браузер поиск на лету правк контекст модел только чтение readonly tool subagent browser live edit context window", label: isRu ? "Инструменты агента, чтение, контекст и правки на лету" : "Agent Tools, Read-Only, Context & Live Edits", path: isRu ? "Агент → Инструменты" : "Agent → Tools", tab: "persona", agentSub: "tools" },
-      { k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (приложения, окна, фон, звук, Paint)" : "PC Control (Apps, Windows, Background, Audio, Paint)", path: isRu ? "Управление ПК" : "PC Control", tab: "pc-control" },
-      { k: "характер персона промпт инструкц agents.md persona system prompt", label: isRu ? "Характер агента (для текущего чата)" : "Chat Agent Persona", path: isRu ? "Агент → Характер" : "Agent → Persona", tab: "persona", agentSub: "persona" },
-      { k: "пресет режим агент preset mode", label: isRu ? "Пресеты поведения агента" : "Agent Behavior Presets", path: isRu ? "Агент → Пресеты" : "Agent → Presets", tab: "persona", agentSub: "presets" },
+      { k: "инструмент субагент тумблер браузер поиск на лету правк контекст модел только чтение readonly слепых зон самопроверк chrome localhost цензур арт рисован творч tool subagent browser live edit context window experimental blind-spot self-check censorship art creative paint", label: isRu ? "Инструменты агента, правки на лету и экспериментальные режимы" : "Agent Tools, Live Edits & Experimental Features", path: isRu ? "Агент → Инструменты и правки" : "Agent → Tools & Live Edits", tab: "persona", agentSub: "tools" },
+      { k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват gui тест capcut after effects биты звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (фон, GUI-тесты, Paint, CapCut / AE)" : "PC Control (Background, GUI Tests, Paint, CapCut / AE)", path: isRu ? "Управление ПК" : "PC Control", tab: "pc-control" },
+      { k: "характер персона промпт инструкц agents.md persona system prompt", label: isRu ? "Характер агента (для текущего чата)" : "Chat Agent Persona", path: isRu ? "Агент → Характер чата" : "Agent → Chat Persona", tab: "persona", agentSub: "persona" },
+      { k: "пресет профиль режим агент preset profile mode", label: isRu ? "Профили поведения агента" : "Agent Behavior Profiles", path: isRu ? "Агент → Профили агента" : "Agent → Agent Profiles", tab: "persona", agentSub: "presets" },
       { k: "история черновик сообщен буфер навсегда бессрочно draft history last 20 permanent", label: isRu ? "Черновики и история последних 20 сообщений" : "Drafts & Last 20 Messages History", path: isRu ? "История" : "History", tab: "history" },
       { k: "мастерская правил rule rules", label: isRu ? "Мастерская: Правила (Rules)" : "Workshop: Rules", path: isRu ? "Мастерская → Правила" : "Workshop → Rules", tab: "workshop", wsSub: "rules" },
       { k: "мастерская скилл skill skills", label: isRu ? "Мастерская: Скиллы (Skills)" : "Workshop: Skills", path: isRu ? "Мастерская → Скиллы" : "Workshop → Skills", tab: "workshop", wsSub: "skills" },
       { k: "мастерская mcp сервер server", label: isRu ? "Мастерская: MCP-серверы" : "Workshop: MCP Servers", path: isRu ? "Мастерская → MCP" : "Workshop → MCP", tab: "workshop", wsSub: "mcp" },
       { k: "мастерская хук hook плагин plugin", label: isRu ? "Мастерская: Плагины и Хуки" : "Workshop: Plugins & Hooks", path: isRu ? "Мастерская → Плагины и Хуки" : "Workshop → Plugins & Hooks", tab: "workshop", wsSub: "hooks" },
-      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик масштаб scale zoom обновл бекап json сброс настроек system language update backup translator worklog reset", label: isRu ? "Язык, перевод мыслей и шагов, масштаб, сброс и бекап" : "Language, Translators, Scale, Reset & Backup", path: isRu ? "Настройки → Система" : "Settings → System", tab: "settings", setSub: "system" },
+      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик масштаб scale zoom обновл бекап json сброс настроек system language update backup translator worklog reset", label: isRu ? "Язык, перевод мыслей и шагов, масштаб, сброс и обновления" : "Language, Translators, Scale, Reset & Updates", path: isRu ? "Настройки → Система и язык" : "Settings → System & Language", tab: "settings", setSub: "system" },
       { k: "пресет сохранен профиль настроек переключ один клик шаблон экспорт импорт json бекап backup preset profile settings save switch export import", label: isRu ? "Пресеты настроек Rudex и бекап JSON (в 1 клик)" : "Saved Rudex Settings Presets & JSON Backup", path: isRu ? "Настройки → Пресеты" : "Settings → Presets", tab: "settings", setSub: "presets" },
       { k: "окно rudex studio макет сайдбар тема дизайн масштаб шестеренк виджет window layout sidebar rail topbar scale gear", label: isRu ? "Дизайн, макет, масштаб окна Rudex и кнопка ⚙" : "Rudex Window Design, Scale & ⚙ Button", path: isRu ? "Настройки → Окно Rudex" : "Settings → Rudex Window", tab: "settings", setSub: "studio" },
       { k: "клавиш хоткей shortcut hotkey keybind дзен zen скриншот карандаш annotator", label: isRu ? "Горячие клавиши, Дзен и скриншот с карандашом" : "Hotkeys, Zen Mode & Screenshot Annotator", path: isRu ? "Настройки → Клавиши" : "Settings → Hotkeys", tab: "settings", setSub: "hotkeys" },
-      { k: "голос диктовк микрофон аудио gemini дословн редактур задержк поиск веб актуальн год анимац плавност voice dictation mic audio verbatim latency search freshness year animation motion", label: isRu ? "Голосовой ввод Gemini, веб-поиск и анимации" : "Gemini Voice, Web Search & Animations", path: isRu ? "Настройки → Голос, поиск и плавность" : "Settings → Voice, Search & Motion", tab: "settings", setSub: "optimization" },
+      { k: "голос диктовк волна микрофон аудио gemini дословн редактур задержк поиск веб актуальн год анимац плавност voice dictation memo waveform mic audio verbatim latency search freshness year animation motion", label: isRu ? "Голосовой ввод Gemini, веб-поиск и анимации" : "Gemini Voice, Web Search & Animations", path: isRu ? "Настройки → Голос и плавность" : "Settings → Voice & Motion", tab: "settings", setSub: "optimization" },
     ].filter((it) => {
       const hay = `${it.k} ${it.label} ${it.path || ""}`.toLowerCase();
       return tokens.every((tok) => hay.includes(tok));
@@ -8726,7 +8797,7 @@ function createStudioPanel(options) {
             label: isRu ? "Управление ПК" : "PC Control",
             ic: "monitor",
             title: isRu ? "Продвинутое управление ПК (Rudex PC)" : "Advanced PC Control (Rudex PC)",
-            sub: isRu ? "Фоновый запуск программ и игр, окна, браузер и графика без перехвата мыши (Windows, macOS, Linux)" : "Background apps, games, windows, browser & drawing without hijacking your mouse (Windows, macOS, Linux)",
+            sub: isRu ? "Фоновое управление приложениями и окнами, GUI-тесты, Paint и мост CapCut/AE без перехвата мыши" : "Zero-hijack background apps & windows, live GUI testing, MS Paint & optional CapCut/AE bridge",
             dot: Boolean(state.settings.pcControl && state.settings.pcControl.enabled === true),
           },
           {
@@ -8910,7 +8981,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.0.2")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.1.0")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -10622,11 +10693,261 @@ function createStudioPanel(options) {
     return false;
   }
 
-  function isAgentRunningNow() {
-    if (state.telemetry && state.telemetry.isGenerating) return true;
+  function isSendPendingNow() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const busyBtns = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
+      const pendingBtns = doc.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"]');
+      for (let i = 0; pendingBtns && i < pendingBtns.length; i += 1) {
+        const b = pendingBtns[i];
+        if (!b) continue;
+        if (hostEl && (b === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(b)))) continue;
+        if (!isHiddenAncestor(b, doc.body)) return true;
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  let mwRunningProbeInFlight = false;
+  let mwRunningProbeLastAt = 0;
+
+  function buildMainWorldIsRunningProbeScript() {
+    return `(() => {
+      try {
+        const roots = [];
+        const sendBtn = document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]');
+        if (sendBtn) roots.push(sendBtn);
+        const box = document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer');
+        if (box) roots.push(box);
+        const boolKeys = ["isRunning", "isGenerating", "isStreaming", "isAgentRunning", "isInvocationRunning", "canCancel", "isExecuting"];
+        for (let r = 0; r < roots.length; r += 1) {
+          let curEl = roots[r];
+          for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
+            const keys = Object.keys(curEl);
+            let fiber = null;
+            for (let ki = 0; ki < keys.length; ki += 1) {
+              if (keys[ki].startsWith("__reactFiber$") || keys[ki].startsWith("__reactInternalInstance$")) {
+                fiber = curEl[keys[ki]];
+                break;
+              }
+            }
+            let f = fiber;
+            for (let hop = 0; f && hop < 18; hop += 1) {
+              const p = f.memoizedProps || f.pendingProps;
+              if (p && typeof p === "object") {
+                for (let bi = 0; bi < boolKeys.length; bi += 1) {
+                  const bk = boolKeys[bi];
+                  if (typeof p[bk] === "boolean") {
+                    return p[bk];
+                  }
+                }
+              }
+              f = f.return;
+            }
+            curEl = curEl.parentElement;
+          }
+        }
+      } catch (_e) {}
+      return null;
+    })()`;
+  }
+
+  function refreshMainWorldRunningState() {
+    if (state.destroyed || !webFrame || typeof webFrame.executeJavaScript !== "function") return;
+    const now = Date.now();
+    if (mwRunningProbeInFlight || (now - mwRunningProbeLastAt) < 180) return;
+    mwRunningProbeInFlight = true;
+    mwRunningProbeLastAt = now;
+    Promise.resolve(webFrame.executeJavaScript(buildMainWorldIsRunningProbeScript(), true))
+      .then((res) => {
+        if (state.destroyed) return;
+        if (typeof res === "boolean") {
+          state.mwAgentRunning = res;
+          state.mwAgentRunningAt = Date.now();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        mwRunningProbeInFlight = false;
+      });
+  }
+
+  function buildMainWorldReactMediaScript(probeToken, wantKind) {
+    const safeTok = JSON.stringify(String(probeToken || ""));
+    const safeKind = JSON.stringify(String(wantKind || "image"));
+    return `(async () => {
+      try {
+        const tok = ${safeTok};
+        const wantKind = ${safeKind};
+        const target = document.querySelector('[data-rudex-media-probe="' + tok + '"]');
+        if (!target) return { ok: false };
+        const u8ToBase64 = (u8) => {
+          let bin = "";
+          const chunk = 8192;
+          for (let i = 0; i < u8.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + chunk, u8.length)));
+          }
+          return btoa(bin);
+        };
+        const inferMime = (m, uriStr) => {
+          if (typeof m === "string" && m.indexOf("/") !== -1) return m.toLowerCase();
+          const u = String(uriStr || "").toLowerCase();
+          if (/\\.png(?:\\?|#|$)/.test(u)) return "image/png";
+          if (/\\.jpe?g(?:\\?|#|$)/.test(u)) return "image/jpeg";
+          if (/\\.webp(?:\\?|#|$)/.test(u)) return "image/webp";
+          if (/\\.gif(?:\\?|#|$)/.test(u)) return "image/gif";
+          if (/\\.ogg(?:\\?|#|$)/.test(u)) return "audio/ogg";
+          if (/\\.wav(?:\\?|#|$)/.test(u)) return "audio/wav";
+          if (/\\.mp3(?:\\?|#|$)/.test(u)) return "audio/mpeg";
+          if (/\\.m4a(?:\\?|#|$)/.test(u)) return "audio/mp4";
+          if (/\\.webm(?:\\?|#|$)/.test(u)) return "audio/webm";
+          return wantKind === "audio" ? "audio/webm" : "image/png";
+        };
+        const extractFromMediaObj = async (obj) => {
+          if (!obj || typeof obj !== "object") return null;
+          const rawMime = typeof obj.mimeType === "string" ? obj.mimeType : (typeof obj.mime === "string" ? obj.mime : "");
+          const rawUri = typeof obj.uri === "string" ? obj.uri.trim() : (typeof obj.url === "string" ? obj.url.trim() : "");
+          const mime = inferMime(rawMime, rawUri);
+          if (wantKind === "image" && !mime.startsWith("image/") && rawMime) return null;
+          if (wantKind === "audio" && !mime.startsWith("audio/") && rawMime) return null;
+          const pl = obj.payload && typeof obj.payload === "object" ? obj.payload : null;
+          const inlineVal = (pl && pl.case === "inlineData" && pl.value)
+            ? pl.value
+            : (obj.inlineData && (obj.inlineData.value || obj.inlineData.data || obj.inlineData))
+              || (pl && pl.inlineData)
+              || null;
+          if (inlineVal) {
+            if (typeof inlineVal === "string") {
+              if (inlineVal.startsWith("data:" + wantKind + "/")) return { ok: true, dataUrl: inlineVal, mimeType: mime };
+              if (inlineVal.length > 64) return { ok: true, dataUrl: "data:" + mime + ";base64," + inlineVal, mimeType: mime };
+            } else if (inlineVal instanceof Uint8Array && inlineVal.byteLength > 64) {
+              return { ok: true, dataUrl: "data:" + mime + ";base64," + u8ToBase64(inlineVal), mimeType: mime };
+            } else if (inlineVal instanceof ArrayBuffer && inlineVal.byteLength > 64) {
+              return { ok: true, dataUrl: "data:" + mime + ";base64," + u8ToBase64(new Uint8Array(inlineVal)), mimeType: mime };
+            } else if (ArrayBuffer.isView && ArrayBuffer.isView(inlineVal) && inlineVal.byteLength > 64) {
+              return { ok: true, dataUrl: "data:" + mime + ";base64," + u8ToBase64(new Uint8Array(inlineVal.buffer, inlineVal.byteOffset, inlineVal.byteLength)), mimeType: mime };
+            } else if (inlineVal && typeof inlineVal === "object" && inlineVal.data && (inlineVal.data instanceof Uint8Array || ArrayBuffer.isView(inlineVal.data))) {
+              const v = inlineVal.data instanceof Uint8Array ? inlineVal.data : new Uint8Array(inlineVal.data.buffer, inlineVal.data.byteOffset, inlineVal.data.byteLength);
+              if (v.byteLength > 64) return { ok: true, dataUrl: "data:" + mime + ";base64," + u8ToBase64(v), mimeType: mime };
+            }
+          }
+          if (rawUri) {
+            if (rawUri.startsWith("data:" + wantKind + "/")) return { ok: true, dataUrl: rawUri, mimeType: mime };
+            if (rawUri.startsWith("blob:") || rawUri.startsWith("/static/") || rawUri.startsWith("http://127.0.0.1") || rawUri.startsWith("http://localhost")) {
+              try {
+                const resp = await fetch(rawUri);
+                if (resp && resp.ok) {
+                  const blob = await resp.blob();
+                  if (blob && blob.size > 64) {
+                    const bData = await new Promise((res) => {
+                      const fr = new FileReader();
+                      fr.onload = () => res(typeof fr.result === "string" ? fr.result : "");
+                      fr.onerror = () => res("");
+                      fr.readAsDataURL(blob);
+                    });
+                    if (bData && bData.startsWith("data:" + wantKind + "/")) return { ok: true, dataUrl: bData, mimeType: blob.type || mime };
+                  }
+                }
+              } catch (_fe) {}
+            }
+            if (rawUri.startsWith("file://") || /^[a-zA-Z]:[\\\\/]/.test(rawUri) || rawUri.startsWith("/")) {
+              return { ok: true, uri: rawUri, mimeType: mime };
+            }
+          }
+          return null;
+        };
+        const seenObjs = new Set();
+        const candidates = [];
+        const scanObj = (obj, depth) => {
+          if (!obj || typeof obj !== "object" || depth > 4 || seenObjs.has(obj)) return;
+          if (typeof Node !== "undefined" && obj instanceof Node) return;
+          if (obj === window || obj === document) return;
+          seenObjs.add(obj);
+          if (Array.isArray(obj)) {
+            for (let i = 0; i < obj.length && i < 16; i += 1) scanObj(obj[i], depth + 1);
+            return;
+          }
+          const hasMediaShape = Boolean(
+            (obj.payload && typeof obj.payload === "object" && obj.payload.case === "inlineData") ||
+            (typeof obj.mimeType === "string" && obj.mimeType.toLowerCase().startsWith(wantKind + "/")) ||
+            (typeof obj.uri === "string" && (obj.uri.startsWith("file://") || obj.uri.startsWith("/static/") || obj.uri.startsWith("blob:")))
+          );
+          if (hasMediaShape) candidates.push(obj);
+          const mediaPropKeys = ["media", "attachment", "item", "file", "data", "value", "image", "audio", "mediaItems", "attachments", "items"];
+          for (let ki = 0; ki < mediaPropKeys.length; ki += 1) {
+            const k = mediaPropKeys[ki];
+            if (k in obj && obj[k] && typeof obj[k] === "object") {
+              scanObj(obj[k], depth + 1);
+            }
+          }
+        };
+        let curEl = target;
+        for (let elHop = 0; curEl && elHop < 7; elHop += 1) {
+          const keys = Object.keys(curEl);
+          for (let ki = 0; ki < keys.length; ki += 1) {
+            const k = keys[ki];
+            if (k.startsWith("__reactProps$")) {
+              scanObj(curEl[k], 0);
+            } else if (k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")) {
+              let f = curEl[k];
+              for (let hop = 0; f && hop < 18; hop += 1) {
+                if (f.memoizedProps) scanObj(f.memoizedProps, 0);
+                if (f.pendingProps && f.pendingProps !== f.memoizedProps) scanObj(f.pendingProps, 0);
+                f = f.return;
+              }
+            }
+          }
+          if (candidates.length > 0) break;
+          curEl = curEl.parentElement;
+        }
+        // Prefer inlineData payloads over bare URIs, and larger buffers first
+        candidates.sort((a, b) => {
+          const sa = (a.payload && a.payload.value && a.payload.value.byteLength) || (a.payload && typeof a.payload.value === "string" ? a.payload.value.length : 0) || 0;
+          const sb = (b.payload && b.payload.value && b.payload.value.byteLength) || (b.payload && typeof b.payload.value === "string" ? b.payload.value.length : 0) || 0;
+          return sb - sa;
+        });
+        for (let ci = 0; ci < candidates.length; ci += 1) {
+          const res = await extractFromMediaObj(candidates[ci]);
+          if (res && res.ok) return res;
+        }
+      } catch (_e) {}
+      return { ok: false };
+    })()`;
+  }
+
+  async function extractMainWorldReactMedia(domNode, wantKind) {
+    if (!domNode || !webFrame || typeof webFrame.executeJavaScript !== "function" || typeof domNode.setAttribute !== "function") {
+      return null;
+    }
+    const token = `rmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      domNode.setAttribute("data-rudex-media-probe", token);
+      const res = await webFrame.executeJavaScript(buildMainWorldReactMediaScript(token, wantKind || "image"), true);
+      if (res && res.ok) {
+        if (typeof res.dataUrl === "string" && res.dataUrl.startsWith(`data:${wantKind || "image"}/`)) {
+          return { dataUrl: res.dataUrl, mimeType: res.mimeType || "" };
+        }
+        if (res.uri && (wantKind || "image") === "image") {
+          const diskRes = await invokeIpc("agy-studio:read-local-image", { uri: res.uri });
+          if (diskRes && diskRes.ok && typeof diskRes.dataUrl === "string" && diskRes.dataUrl.startsWith("data:image/")) {
+            return { dataUrl: diskRes.dataUrl, mimeType: diskRes.mimeType || "image/png", width: diskRes.width || 0, height: diskRes.height || 0 };
+          }
+        }
+      }
+    } catch (_e) {
+    } finally {
+      try {
+        if (typeof domNode.removeAttribute === "function") domNode.removeAttribute("data-rudex-media-probe");
+      } catch (_re) {}
+    }
+    return null;
+  }
+
+  function isAgentRunningNow() {
+    if (state.telemetry && state.telemetry.isGenerating) return true;
+    if (state.mwAgentRunning === true && state.mwAgentRunningAt > 0 && (Date.now() - state.mwAgentRunningAt) < 2500) return true;
+    if (!doc || typeof doc.querySelectorAll !== "function") return false;
+    try {
+      const busyBtns = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
       for (let i = 0; busyBtns && i < busyBtns.length; i += 1) {
         const b = busyBtns[i];
         if (!b) continue;
@@ -10673,7 +10994,7 @@ function createStudioPanel(options) {
               return true;
             }
           }
-          const busyNodes = lastR.querySelectorAll('[aria-busy="true"]');
+          const busyNodes = lastR.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin, [role="progressbar"], [data-testid*="spinner"]');
           for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
             if (!busyNodes[i] || hasMarkdownRootAncestor(busyNodes[i], lastR) || isHiddenAncestor(busyNodes[i], doc.body)) continue;
             return true;
@@ -10710,7 +11031,7 @@ function createStudioPanel(options) {
         const w = Number(imgEl.naturalWidth) || Number(imgEl.width) || 0;
         const h = Number(imgEl.naturalHeight) || Number(imgEl.height) || 0;
         if (w > 0 && h > 0) {
-          const maxDim = 2200;
+          const maxDim = 3840;
           const scale = Math.min(1, maxDim / Math.max(w, h));
           const c = doc.createElement("canvas");
           c.width = Math.max(1, Math.round(w * scale));
@@ -11108,23 +11429,44 @@ function createStudioPanel(options) {
     if (!scope || typeof scope.querySelectorAll !== "function") return out;
     const audios = scope.querySelectorAll("audio");
     const seenEl = new Set();
+    const seenRemoveBtns = new Set();
+    const removeBtnSel = 'button[aria-label="Remove audio"], button[aria-label="Удалить аудио"], button[aria-label*="remove audio" i], button[aria-label*="удали" i][aria-label*="аудио" i]';
     for (let i = 0; audios && i < audios.length; i += 1) {
       const a = audios[i];
       if (!a || seenEl.has(a) || isNodeConsumedForLiveEdit(a)) continue;
       if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(a)) continue;
       const rawSrc = String((a.getAttribute && a.getAttribute("src")) || a.src || "").trim();
-      if (!rawSrc) continue;
       seenEl.add(a);
       let removeBtn = null;
+      let pillEl = a.parentElement || a;
       let cur = a.parentElement;
       for (let d = 0; cur && cur !== scope && d < 5; d += 1) {
         if (typeof cur.querySelector === "function") {
-          removeBtn = cur.querySelector('button[aria-label="Remove audio"], button[aria-label="Удалить аудио"], button[aria-label*="remove audio" i], button[aria-label*="удали" i][aria-label*="аудио" i]');
-          if (removeBtn) break;
+          removeBtn = cur.querySelector(removeBtnSel);
+          if (removeBtn) {
+            pillEl = cur;
+            break;
+          }
         }
         cur = cur.parentElement;
       }
-      out.push({ audioEl: a, src: rawSrc, removeBtn });
+      if (!rawSrc && !removeBtn) continue;
+      if (removeBtn) seenRemoveBtns.add(removeBtn);
+      out.push({ audioEl: a, pillEl, src: rawSrc, removeBtn });
+    }
+    // Also detect Antigravity native Fhd waveform pills (div[data-no-scroll-jump] / Remove audio button) even if <audio src> isn't mounted yet
+    const rmBtns = scope.querySelectorAll(removeBtnSel);
+    for (let i = 0; rmBtns && i < rmBtns.length; i += 1) {
+      const rm = rmBtns[i];
+      if (!rm || seenRemoveBtns.has(rm) || isNodeConsumedForLiveEdit(rm)) continue;
+      if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(rm)) continue;
+      const pill = (typeof rm.closest === "function" && rm.closest('[data-no-scroll-jump], [data-testid="input-attachment"]')) || rm.parentElement || rm;
+      if (!pill || isNodeConsumedForLiveEdit(pill)) continue;
+      const innerAudio = typeof pill.querySelector === "function" ? pill.querySelector("audio") : null;
+      if (innerAudio && seenEl.has(innerAudio)) continue;
+      seenRemoveBtns.add(rm);
+      const rawSrc = innerAudio ? String((innerAudio.getAttribute && innerAudio.getAttribute("src")) || innerAudio.src || "").trim() : "";
+      out.push({ audioEl: innerAudio || pill, pillEl: pill, src: rawSrc, removeBtn: rm });
     }
     return out;
   }
@@ -11229,8 +11571,14 @@ function createStudioPanel(options) {
           bestCand = c;
         }
       }
-      if (bestCand && bestMae <= 28) {
+      const maeLimit = (tw > 0 && tw <= 360 && th > 0 && th <= 360) ? 42 : 28;
+      if (bestCand && bestMae <= maeLimit) {
         return rememberAndReturn(bestCand);
+      }
+      // Antigravity compresses composer thumbnails down to <=10 KB JPEG (quality 0.01), which can skew RGB MAE slightly.
+      // When there is unambiguously 1 thumbnail and 1 fresh higher-res aspect-matching original, prefer crisp full-res.
+      if (smallThumb && eligible.length === 1 && aspectMatches.length === 1 && (now - eligible[0].ts) <= 15 * 60 * 1000 && bestMae <= 58) {
+        return rememberAndReturn(eligible[0]);
       }
       // If EVERY candidate in the pool had a valid fingerprint and NONE visually matched this thumbnail,
       // do NOT open a completely different screenshot by mistake!
@@ -11317,23 +11665,53 @@ function createStudioPanel(options) {
       });
     };
 
-    // 1. If the DOM image itself is already high-resolution (>=600px on longest side), use it directly
-    if (Math.max(natW, natH) >= 600) {
-      const directUrl = (rawSrc.startsWith("data:image/") || rawSrc.startsWith("blob:")) ? rawSrc : imageElToDataUrl(im);
-      openWith(directUrl);
-      return;
-    }
-
-    // 2. Antigravity downscales composer thumbnails (~160-320px): check our full-res paste/drop/upload cache first!
+    // 1. ALWAYS check our full-res paste/drop/upload cache FIRST when a strictly higher-res original exists
+    //    (upgrades both 10KB <=320px composer thumbnails AND 1024px lightbox previews back to native 1920px/2560px!)
     const cachedFull = findFullResForThumbnail(im);
     if (cachedFull) {
       openWith(cachedFull);
       return;
     }
 
-    // 3. Fallback: if clipboard still holds the full-res screenshot with matching aspect ratio AND visual fingerprint, grab it seamlessly!
+    // 2. Query Antigravity's own Main-World React fiber Media object (crisp 1024px/1MB payload.value or media.uri)
+    //    Recovers crisp quality even after app restarts, draft restores, built-in screenshot tool, or + -> Files!
+    const needHigherRes = Math.max(natW, natH) < 1200 || Boolean(info.fromLightbox);
+    if (needHigherRes) {
+      const probeTargets = [im, info.thumbWrapper, info.dialogEl].filter(Boolean);
+      for (let pi = 0; pi < probeTargets.length; pi += 1) {
+        const mwMedia = await extractMainWorldReactMedia(probeTargets[pi], "image");
+        if (state.destroyed) return;
+        if (mwMedia && mwMedia.dataUrl && mwMedia.dataUrl.startsWith("data:image/")) {
+          const probeDims = await new Promise((resolve) => {
+            const ImgCtor = (win && win.Image) || (typeof Image !== "undefined" ? Image : null);
+            if (!ImgCtor) { resolve({ w: mwMedia.width || 0, h: mwMedia.height || 0 }); return; }
+            const pr = new ImgCtor();
+            pr.onload = () => resolve({ w: pr.naturalWidth || pr.width || 0, h: pr.naturalHeight || pr.height || 0 });
+            pr.onerror = () => resolve({ w: 0, h: 0 });
+            pr.src = mwMedia.dataUrl;
+          });
+          if (state.destroyed) return;
+          if (probeDims.w > natW * 1.1 || probeDims.h > natH * 1.1 || Math.max(natW, natH) <= 360) {
+            cacheOriginalImageDataUrl(mwMedia.dataUrl, `fiber-${Date.now()}.png`, mwMedia.mimeType || "image/png");
+            openWith(mwMedia.dataUrl);
+            return;
+          }
+          break;
+        }
+      }
+    }
+
+    // 3. If the DOM image itself is already crisp high-resolution (>=900px), use it directly
+    if (Math.max(natW, natH) >= 900) {
+      const directUrl = (rawSrc.startsWith("data:image/") || rawSrc.startsWith("blob:")) ? rawSrc : imageElToDataUrl(im);
+      openWith(directUrl);
+      return;
+    }
+
+    // 4. Fallback: if clipboard still holds the full-res screenshot with matching aspect ratio AND visual fingerprint, grab it seamlessly!
     const fallbackUrl = (rawSrc.startsWith("data:image/") || rawSrc.startsWith("blob:")) ? rawSrc : imageElToDataUrl(im);
     const thumbFp = computeImageVisualFingerprint(im);
+    const clipMaeLimit = (natW > 0 && natW <= 360 && natH > 0 && natH <= 360) ? 42 : 28;
     invokeIpc("agy-studio:read-clipboard-image").then((res) => {
       if (state.destroyed) return;
       if (res && res.ok && res.dataUrl) {
@@ -11344,7 +11722,7 @@ function createStudioPanel(options) {
             const cw = probe.naturalWidth || probe.width || 0;
             const ch = probe.naturalHeight || probe.height || 0;
             const clipFp = thumbFp ? computeImageVisualFingerprint(probe) : null;
-            const visuallyMatches = !(thumbFp && clipFp) || visualFingerprintMae(thumbFp, clipFp) <= 28;
+            const visuallyMatches = !(thumbFp && clipFp) || visualFingerprintMae(thumbFp, clipFp) <= clipMaeLimit;
             if (visuallyMatches && (cw > natW * 1.25 || ch > natH * 1.25) && isAspectRatioMatch(cw, ch, natW, natH)) {
               cacheOriginalImageDataUrl(res.dataUrl, `clipboard-${Date.now()}.png`, "image/png");
               openWith(res.dataUrl);
@@ -11530,6 +11908,20 @@ function createStudioPanel(options) {
       }
     } catch (_e) {}
 
+    const pushMergedToHostStorage = (targetMode, fallbackSerialized, forcePush) => {
+      Promise.resolve(invokeIpc("agy-studio:sync-voice-flag-override", { mode: targetMode, existingSerialized: fallbackSerialized || "" }))
+        .catch(() => null)
+        .then((res) => {
+          if (state.destroyed) return;
+          const hasMerged = Boolean(res && res.ok && typeof res.serialized === "string");
+          const merged = hasMerged ? res.serialized : fallbackSerialized;
+          const shouldPush = forcePush || Boolean(hasMerged && res.changed);
+          if (shouldPush && typeof merged === "string") {
+            invokeIpc("storage:update-items", { [key]: merged });
+          }
+        });
+    };
+
     if (isStt || isMemo) {
       obj["enable-audio-transcription"] = isStt;
       const serialized = JSON.stringify(obj);
@@ -11544,7 +11936,7 @@ function createStudioPanel(options) {
           win.dispatchEvent(new win.CustomEvent("agy-flag-overrides-write"));
         }
       } catch (_e) {}
-      invokeIpc("storage:update-items", { [key]: serialized });
+      pushMergedToHostStorage(mode, serialized, true);
       return true;
     }
 
@@ -11569,9 +11961,12 @@ function createStudioPanel(options) {
           win.dispatchEvent(new win.CustomEvent("agy-flag-overrides-write"));
         }
       } catch (_e) {}
-      invokeIpc("storage:update-items", { [key]: serialized });
+      pushMergedToHostStorage("native", serialized, true);
       return true;
     }
+    // Even without localStorage marker, ask main process to clean any stale enable-audio-transcription override in app_storage.json
+    // and push the cleaned result to Antigravity's in-memory storageManager when changed so RAM cannot flush the stale value back.
+    pushMergedToHostStorage(mode || "native", "", false);
     return false;
   }
 
@@ -11794,7 +12189,7 @@ html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
   background: rgba(239, 68, 68, 0.30) !important;
 }
 [data-rudex-voice-memo-bar="1"] .rx-vm-btn.is-cancel:hover {
-  background: rgba(255, 255, 255, 0.10) !important;
+  background: color-mix(in srgb, var(--foreground, currentColor) 10%, transparent) !important;
 }
 [data-rudex-voice-memo-bar="1"] .rx-vm-sq {
   width: 8px !important;
@@ -12261,9 +12656,6 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (!btn) return false;
     if (hostEl && (btn === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(btn)))) return false;
     if (btn.hasAttribute("data-rudex-inline-tools") || btn.hasAttribute("data-rudex-img-edit-btn") || btn.closest && btn.closest('[data-rudex-voice-memo-bar="1"]')) return false;
-    const isAudioClipMode = Boolean(state.settings && state.settings.optimization && state.settings.optimization.voiceInputMode === "audio_clip");
-    if (!isAudioClipMode && !voiceMemoRecState.active && !voiceMemoRecState.starting) return false;
-
     const tipId = String((btn.getAttribute && btn.getAttribute("data-tooltip-id")) || "");
     const lbl = String((btn.getAttribute && (btn.getAttribute("aria-label") || btn.getAttribute("title"))) || "").toLowerCase();
     const isLocalRecMic = btn.getAttribute && btn.getAttribute("data-rudex-local-rec-mic") === "1";
@@ -12272,6 +12664,12 @@ button[data-rudex-local-rec-mic="1"] svg {
       || lbl === "record voice memo"
       || lbl === "записать голосовое"
       || (/record voice|записать голосовое|диктов/i.test(lbl) && !isSendButtonEl(btn));
+    if (isMicBtn) {
+      // Starting a fresh dictation/recording clears any prior send-abort guard immediately
+      voiceAbortedOnSendUntil = 0;
+    }
+    const isAudioClipMode = Boolean(state.settings && state.settings.optimization && state.settings.optimization.voiceInputMode === "audio_clip");
+    if (!isAudioClipMode && !voiceMemoRecState.active && !voiceMemoRecState.starting) return false;
     if (!isMicBtn) return false;
 
     const { container } = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : {};
@@ -12438,6 +12836,9 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (typeof e.preventDefault === "function") e.preventDefault();
           if (typeof e.stopPropagation === "function") e.stopPropagation();
         }
+        if (!state.agentPopoverOpen) {
+          sampleStreamTick();
+        }
         state.agentPopoverOpen = !state.agentPopoverOpen;
         if (state.agentPopoverOpen) state.contextPopoverOpen = false;
         renderChatDockMount();
@@ -12519,7 +12920,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (trUsable) {
         const popLeft = Math.max(8, Math.min(popRightLimit - popW, Math.round(tr.right - popW)));
         const popBottom = Math.max(12, Math.round(vh - tr.top + 8));
-        const popMaxH = Math.max(180, Math.min(440, Math.round(tr.top - 24)));
+        const popMaxH = Math.max(180, Math.min(620, Math.round(tr.top - 24)));
         const nextGeomSig = `inline-pop|${popLeft}|${popW}|${popBottom}|${popMaxH}`;
         if (nextGeomSig !== lastChatDockGeomSig) {
           lastChatDockGeomSig = nextGeomSig;
@@ -12536,7 +12937,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if ((le.dockPlacement || "inline") === "inline" || (le.dockPlacement || "inline") === "compact-icon") {
         const popLeft = Math.max(8, Math.min(popRightLimit - popW, Math.round(rect.right - popW)));
         const popBottom = Math.max(12, Math.round(vh - rect.top + 8));
-        const popMaxH = Math.max(180, Math.min(440, Math.round(rect.top - 24)));
+        const popMaxH = Math.max(180, Math.min(620, Math.round(rect.top - 24)));
         const nextGeomSig = `comp-pop|${popLeft}|${popW}|${popBottom}|${popMaxH}`;
         if (nextGeomSig !== lastChatDockGeomSig) {
           lastChatDockGeomSig = nextGeomSig;
@@ -12663,7 +13064,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       hideChatDockIfVisible();
       return;
     }
-    const popMaxH = Math.max(180, Math.min(440, Math.round(anchorTop - 24)));
+    const popMaxH = Math.max(180, Math.min(620, Math.round(anchorTop - 24)));
     const nextGeomSig = `flex|${dockLeft}|${availW}|${dockBottom}|${popMaxH}`;
     if (nextGeomSig !== lastChatDockGeomSig) {
       lastChatDockGeomSig = nextGeomSig;
@@ -12693,6 +13094,13 @@ button[data-rudex-local-rec-mic="1"] svg {
     const hasExactCtx = Number(tel.exactContextTokens) > 0;
     const usedCtxTok = hasExactCtx ? Number(tel.exactContextTokens) : Number(tel.chatTokens) || 0;
     const hasActivePersona = Boolean(state.chatPersona && state.chatPersona.enabled && state.chatPersona.text && state.chatPersona.text.trim());
+    const canQuickEnablePersona = Boolean(
+      !hasActivePersona && (
+        (state.draftPersonaText && state.draftPersonaText.trim()) ||
+        (state.chatPersona && state.chatPersona.text && state.chatPersona.text.trim()) ||
+        (state.settings.customPresets && state.settings.customPresets.length > 0)
+      )
+    );
     const curOpt = state.settings.optimization || {};
     const effDockVoiceMode = curOpt.voiceEnabled !== false
       ? (curOpt.voiceInputMode === "native" || curOpt.voiceInputMode === "voice_memo" || curOpt.voiceInputMode === "audio_clip" ? curOpt.voiceInputMode : "dictation_stt")
@@ -12701,6 +13109,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       agentProfile: state.chatAgentProfile,
       defaultProfile: state.settings.agentProfileDefault,
       personaEnabled: hasActivePersona,
+      canQuickEnablePersona,
       voiceInputMode: effDockVoiceMode,
       customPresets: state.settings.customAgentPresets || [],
       liveEdits: state.liveEdits || [],
@@ -13268,7 +13677,8 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     const isContentEditableLexical = editable.tagName !== "TEXTAREA" && editable.tagName !== "INPUT";
     const isRealLexical = Boolean(isContentEditableLexical && editable.getAttribute && editable.getAttribute("data-lexical-editor") === "true");
-    if (resetComposition && isContentEditableLexical) {
+    // Never blur/focus a real Lexical editor (causes visible text & focus-ring flickering after voice send)
+    if (resetComposition && isContentEditableLexical && !isRealLexical) {
       try {
         if (typeof editable.blur === "function") editable.blur();
         if (typeof editable.focus === "function") editable.focus();
@@ -13373,6 +13783,14 @@ button[data-rudex-local-rec-mic="1"] svg {
           audioDataUrl = fetched;
           const mm = /^data:(audio\/[^;,]+)/i.exec(fetched);
           if (mm) audioMime = mm[1].toLowerCase();
+        }
+      }
+      if (!audioDataUrl) {
+        const mwAud = await extractMainWorldReactMedia(clip.pillEl || clip.audioEl, "audio");
+        if (mwAud && mwAud.dataUrl && mwAud.dataUrl.startsWith("data:audio/")) {
+          audioDataUrl = mwAud.dataUrl;
+          const mm = /^data:(audio\/[^;,]+)/i.exec(mwAud.dataUrl);
+          audioMime = (mm && mm[1]) ? mm[1].toLowerCase() : (mwAud.mimeType || "audio/webm").toLowerCase();
         }
       }
       if (!audioDataUrl) {
@@ -13566,6 +13984,16 @@ button[data-rudex-local-rec-mic="1"] svg {
         seenImgEls.add(im);
         let dataUrl = findFullResForThumbnail(im, usedOrigImages, { allowSameRes: true });
         if (!dataUrl || !dataUrl.startsWith("data:image/")) {
+          const nw = Number(im.naturalWidth) || Number(im.width) || 0;
+          const nh = Number(im.naturalHeight) || Number(im.height) || 0;
+          if (Math.max(nw, nh) <= 420) {
+            const mwImg = await extractMainWorldReactMedia(im, "image");
+            if (mwImg && mwImg.dataUrl && mwImg.dataUrl.startsWith("data:image/")) {
+              dataUrl = mwImg.dataUrl;
+            }
+          }
+        }
+        if (!dataUrl || !dataUrl.startsWith("data:image/")) {
           dataUrl = imageElToDataUrl(im);
         }
         if (!dataUrl || !dataUrl.startsWith("data:image/")) {
@@ -13669,15 +14097,23 @@ button[data-rudex-local-rec-mic="1"] svg {
       const seenAttachmentSigs = new Set();
       // If local Voice Message recorder is active, finalize it directly into Live Edit files
       const localVoiceFinalized = await finalizeLocalVoiceMemoForLiveEdit(files, usedAudioFiles, seenAttachmentSigs);
-      // If native Antigravity voice is actively recording with NO typed text yet, stop recording first and wait briefly for speech flush or <audio> clip
+      // If native Antigravity voice is actively recording with NO typed text yet, stop recording first and wait for speech flush or <audio> / Fhd waveform pill
+      let stoppedRecAlready = false;
       if (!localVoiceFinalized && !preText) {
         const activeRecBtn = findActiveVoiceDictationButton();
         if (activeRecBtn && typeof activeRecBtn.click === "function") {
+          stoppedRecAlready = true;
           try { activeRecBtn.click(); } catch (_e) {}
           const waitStart = Date.now();
-          while (Date.now() - waitStart < 550) {
+          while (Date.now() - waitStart < 1500) {
             if (findComposerAudioClips(scope).length > 0 || Boolean(rv5ReadEditableText(editable))) break;
             await new Promise((r) => (win && typeof win.setTimeout === "function" ? win.setTimeout(r, 45) : setTimeout(r, 45)));
+          }
+          if (pendingComposerReads.size > 0) {
+            await Promise.race([
+              Promise.all(Array.from(pendingComposerReads)),
+              new Promise((r) => (win && typeof win.setTimeout === "function" ? win.setTimeout(r, 600) : setTimeout(r, 600))),
+            ]);
           }
         }
       }
@@ -13698,8 +14134,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       submittedOk = true;
       const wasVoiceActive = isVoiceDictationActive();
-      if (wasVoiceActive) {
-        stopActiveVoiceDictationIfAny({ abortStream: false });
+      if (!stoppedRecAlready && wasVoiceActive) {
+        // Live Edit already captured the text: abort trailing cloud STT frames immediately so late transcription never re-populates & flickers in the cleared composer!
+        stopActiveVoiceDictationIfAny({ abortStream: true });
       }
       recordLiveEditDedupeState(text, images, files, sendNowMs);
       liveEditSentAtMs = sendNowMs;
@@ -13747,24 +14184,22 @@ button[data-rudex-local-rec-mic="1"] svg {
       const clearToken = ++liveEditClearToken;
       userTypedAfterLiveEdit = false;
       const isLiveCancelled = () => clearToken !== liveEditClearToken || userTypedAfterLiveEdit || (!wasVoiceActive && isVoiceDictationActive());
-      // Pass 0: Clear Lexical cleanly via Main-World setEditorState (awaited before releasing lock!)
-      const mwClearP = clearEditableRobust(editable, text, { allowRaw: "initial", resetComposition: wasVoiceActive, isCancelled: isLiveCancelled });
-      // Follow-up passes stop immediately once composer is empty (except voice flush within 1.5s)
+      // Pass 0: Clear Lexical cleanly via Main-World setEditorState (awaited before releasing lock, zero blur/focus flicker!)
+      const mwClearP = clearEditableRobust(editable, text, { allowRaw: "initial", resetComposition: false, isCancelled: isLiveCancelled });
+      // Quiet follow-up sweeps only if trailing text still lingers (no blur/focus flicker cascade)
       if (win && typeof win.setTimeout === "function") {
         const scheduleFollowupClear = (delayMs, passOpts) => {
           win.setTimeout(() => {
             if (state.destroyed || isLiveCancelled()) return;
             const remTxt = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(editable) : "";
             if (!remTxt) return;
-            clearEditableRobust(editable, text, Object.assign({}, passOpts, { isCancelled: isLiveCancelled }));
+            clearEditableRobust(editable, text, Object.assign({}, passOpts, { resetComposition: false, isCancelled: isLiveCancelled }));
           }, delayMs);
         };
-        scheduleFollowupClear(45, { allowRaw: false });
-        scheduleFollowupClear(150, { allowRaw: false });
-        scheduleFollowupClear(340, { allowRaw: false, resetComposition: wasVoiceActive });
+        scheduleFollowupClear(120, { allowRaw: false });
+        scheduleFollowupClear(420, { allowRaw: false });
         if (wasVoiceActive) {
-          scheduleFollowupClear(750, { allowRaw: false, resetComposition: true });
-          scheduleFollowupClear(1400, { allowRaw: false, resetComposition: true });
+          scheduleFollowupClear(950, { allowRaw: false });
         }
       }
       const attClearP = clearComposerAttachmentsComplete(scope, container, editable, consumedNodes, removeBtns);
@@ -13799,7 +14234,11 @@ button[data-rudex-local-rec-mic="1"] svg {
           : null;
         const searchStart = (outerComp && outerComp.parentElement) || editable;
         let paneRoot = (searchStart && typeof searchStart.closest === "function" && searchStart.closest('[data-conversation-id], [data-pane-id], main')) || doc;
-        if (paneRoot !== doc && typeof paneRoot.querySelectorAll === "function" && paneRoot.querySelectorAll('[data-testid="agent-response"]').length === 0) {
+        if (
+          paneRoot !== doc &&
+          typeof paneRoot.querySelectorAll === "function" &&
+          paneRoot.querySelectorAll('[data-testid="user-message"], [data-testid="user-message-bubble"], [data-testid="user-message-content"]').length === 0
+        ) {
           paneRoot = doc;
         }
         const rNodes = paneRoot.querySelectorAll('[data-testid="agent-response"]');
@@ -13825,13 +14264,18 @@ button[data-rudex-local-rec-mic="1"] svg {
           const cNode = (typeof lastUserNode.getAttribute === "function" && lastUserNode.getAttribute("data-testid") === "user-message-content")
             ? lastUserNode
             : (typeof lastUserNode.querySelector === "function" ? lastUserNode.querySelector('[data-testid="user-message-content"]') : null);
-          if (cNode) {
-            anchorUserText = String(cNode.textContent || "").replace(/\s+/g, " ").trim().slice(0, 140);
+          const rawUserTxt = cNode ? cNode.textContent : lastUserNode.textContent;
+          if (rawUserTxt) {
+            anchorUserText = String(rawUserTxt).replace(/\s+/g, " ").trim().slice(0, 140);
           }
           const sv = typeof lastUserNode.getAttribute === "function" ? lastUserNode.getAttribute("data-step-index") : null;
           if (sv !== null && sv !== "" && Number.isFinite(Number(sv))) {
             anchorStepIndex = Number(sv);
           }
+        }
+        if (!anchorUserText) {
+          const remembered = lastSubmittedUserTextByChat.get(submitKey) || lastSubmittedUserTextByChat.get(state.activeChatKey || "") || "";
+          if (remembered) anchorUserText = remembered;
         }
       } catch (_e) {}
       const previewImgs = images.map((im) => ({ name: im.name, previewDataUrl: im.dataUrl }));
@@ -15041,6 +15485,17 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function captureAndRecordUserSubmission(container, editable, source, submitOpts) {
     if (!editable) return;
+    // If the user switched to a blank New Chat and submitted before the next stream poll tick,
+    // immediately reset to "__new__" so the previous chat's Persona is never flushed or inherited.
+    try {
+      if (state.hasActivatedChat && state.activeChatKey && state.activeChatKey !== "__new__") {
+        const preSnap = collectDomTelemetry();
+        const preDet = detectChatIdentity(preSnap);
+        if (preDet && preDet.isNew) {
+          switchChatIfNeeded(preDet, preSnap);
+        }
+      }
+    } catch (_e) {}
     const sOpts = submitOpts && typeof submitOpts === "object" ? submitOpts : {};
     const viaStopAndSendButton = Boolean(sOpts.viaStopAndSendButton);
     const chatKey = state.activeChatKey || "__new__";
@@ -15080,9 +15535,26 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     invokeIpc("agy-studio:clear-composer-draft", { chatKey });
 
-    // Auto-flush dirty Persona edits right before Turn 1 submits so Persona activates on the very first try
-    if (state.chatPersona && state.chatPersona.enabled && state.draftDirty && String(state.draftPersonaText || "").trim()) {
-      persistPersona(true);
+    // Auto-flush dirty Persona edits (or arm an in-flight submitted handoff for New/temp chats so switching chats mid-turn never drops Persona)
+    const isUnpromotedPersonaChat = chatKey === "__new__" || String(chatKey).startsWith("chat-");
+    if (
+      state.chatPersona &&
+      state.chatPersona.enabled &&
+      String(state.draftPersonaText || state.chatPersona.text || "").trim() &&
+      (state.draftDirty || isUnpromotedPersonaChat)
+    ) {
+      persistPersona(true, isUnpromotedPersonaChat ? { markSubmitted: true, promptText: sentText } : undefined);
+    }
+
+    // Remember latest submitted user message text for this chat so live-edit anchoring survives virtual-scroll unmounts!
+    if (source === "chat" && typeof sentText === "string" && sentText.trim()) {
+      const rememberedNorm = sentText.replace(/\s+/g, " ").trim().slice(0, 140);
+      if (chatKey) lastSubmittedUserTextByChat.set(chatKey, rememberedNorm);
+      if (state.activeChatKey && state.activeChatKey !== chatKey) lastSubmittedUserTextByChat.set(state.activeChatKey, rememberedNorm);
+      while (lastSubmittedUserTextByChat.size > 40) {
+        const oldestKey = lastSubmittedUserTextByChat.keys().next().value;
+        lastSubmittedUserTextByChat.delete(oldestKey);
+      }
     }
 
     // Clear any orphaned pending live edits (and supersede aborted-turn delivered bubbles if user cancelled & re-sent!)
@@ -15128,6 +15600,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         const curMsgs = countHostUserMessages();
         if (curMsgs.count > prevMsgSnap.count) return true;
         if (normSentFull && normalizeSpeechText(curMsgs.lastText) === normSentFull) return true;
+        if (isSendPendingNow()) return false;
         if (isAgentRunningNow()) return true;
         return false;
       };
@@ -15143,11 +15616,11 @@ button[data-rudex-local-rec-mic="1"] svg {
         clearEditableRobust(editable, sentText, {
           allowRaw: passIdx >= 2,
           forceKeystroke: passIdx >= 1,
-          resetComposition: wasVoiceActive,
+          resetComposition: false,
           isCancelled: isNormalCancelled,
         });
       };
-      const delays = wasVoiceActive ? [280, 620, 1150, 1800] : [220, 550, 1100];
+      const delays = wasVoiceActive ? [900, 1600] : [350, 850];
       for (let di = 0; di < delays.length; di += 1) {
         win.setTimeout(() => runConfirmedSweep(di), delays[di]);
       }
@@ -16887,15 +17360,21 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
   }
 
-  function persistPersona(enabledOverride) {
+  function persistPersona(enabledOverride, opts) {
     const nextEnabled = typeof enabledOverride === "boolean" ? enabledOverride : state.chatPersona.enabled;
+    const pOpts = opts && typeof opts === "object" ? opts : {};
     const presetId = state.chatPersona.activePreset || "custom";
-    const textVal = state.draftPersonaText;
+    const textVal = state.draftDirty
+      ? state.draftPersonaText
+      : (state.draftPersonaText || (state.chatPersona && state.chatPersona.text) || "");
     const targetChatKey = state.activeChatKey || "__new__";
     const targetChatTitle = state.activeChatTitle || "";
     const tr = t();
     const saveSeq = ++state.personaSaveSeq;
 
+    if (!nextEnabled || !textVal.trim()) {
+      state.lastPromotedPersona = null;
+    }
     if (targetChatKey === "__new__") {
       state.newChatDraftPersona = nextEnabled && textVal.trim()
         ? { personaEnabled: true, personaActivePreset: presetId, personaText: textVal, personaStrict: state.chatPersona.strict !== false }
@@ -16910,6 +17389,8 @@ button[data-rudex-local-rec-mic="1"] svg {
       personaActivePreset: presetId,
       strict: state.chatPersona.strict !== false,
       customPresets: state.settings.customPresets || [],
+      markSubmitted: Boolean(pOpts.markSubmitted),
+      promptText: typeof pOpts.promptText === "string" ? pOpts.promptText : "",
     }).then((res) => {
       if (state.destroyed) return res;
       if (saveSeq === state.personaSaveSeq) {
@@ -16924,6 +17405,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           strict: typeof res.chat.personaStrict === "boolean" ? res.chat.personaStrict : state.chatPersona.strict !== false,
         };
         if (typeof res.rulePath === "string" && res.rulePath) state.personaFilePath = res.rulePath;
+        renderChatDockMount();
         renderStructure();
       }
       if (res && res.ok === false) {
@@ -17608,7 +18090,36 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "quick-disable-persona") {
       state.chatPersona.enabled = false;
+      state.lastPromotedPersona = null;
+      if (!state.activeChatKey || state.activeChatKey === "__new__") {
+        state.newChatDraftPersona = null;
+      }
       persistPersona(false);
+      renderChatDockMount();
+      if (state.isOpen) renderStructure();
+      return;
+    }
+    if (action === "quick-enable-persona") {
+      let body = String(state.draftPersonaText || (state.chatPersona && state.chatPersona.text) || "").trim();
+      if (!body) {
+        const customs = state.settings.customPresets || [];
+        const picked = customs.find((p) => p && p.id === state.chatPersona.activePreset && String(p.body || "").trim())
+          || customs[customs.length - 1];
+        if (picked && String(picked.body || "").trim()) {
+          body = String(picked.body).trim();
+          state.chatPersona.activePreset = picked.id;
+        }
+      }
+      if (!body) {
+        state.agentPopoverOpen = false;
+        setOpen(true, { tab: "persona", agentSub: "persona" });
+        return;
+      }
+      state.draftPersonaText = body;
+      state.draftDirty = false;
+      state.chatPersona.enabled = true;
+      state.chatPersona.text = body;
+      persistPersona(true);
       renderChatDockMount();
       if (state.isOpen) renderStructure();
       return;
@@ -17634,6 +18145,10 @@ button[data-rudex-local-rec-mic="1"] svg {
         optCtrl.setDictating(false);
       }
       saveSettingsPatch({ optimization: { voiceEnabled: true, voiceInputMode: nextMode } });
+      const modeLbl = state.locale !== "en"
+        ? (nextMode === "voice_memo" ? "Микрофон: Голосовая волна ▶" : (nextMode === "native" ? "Микрофон: Стандарт Antigravity" : "Микрофон: Диктовка текстом (STT)"))
+        : (nextMode === "voice_memo" ? "Microphone: Voice Memo ▶" : (nextMode === "native" ? "Microphone: Antigravity Standard" : "Microphone: Text Dictation (STT)"));
+      setToast(modeLbl, false);
       renderChatDockMount();
       if (state.isOpen) renderStructure();
       return;
@@ -17672,7 +18187,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const cur = Object.assign({}, state.settings.liveEditInline || {});
       cur.showChatDock = false;
       saveSettingsPatch({ liveEditInline: cur });
-      setToast(state.locale !== "en" ? "Кнопка «Инструменты» скрыта (вернуть: Агент → Инструменты и правки)" : "«Tools» button hidden (restore in Agent → Tools & Live Edits)", false);
+      setToast(state.locale !== "en" ? "Кнопка «Инструменты» скрыта (вернуть: Виджеты → Панель ввода и экран)" : "«Tools» button hidden (restore in Widgets → Composer & Screen)", false);
       return;
     }
     if (action === "toggle-quota-auto-bool") {
@@ -18246,7 +18761,12 @@ button[data-rudex-local-rec-mic="1"] svg {
       else setOpen(true, { tab: "widgets", widgetSub: "mini" });
       return;
     }
-    if (action === "open-persona-tab") { setOpen(true, { tab: "persona", agentSub: "persona" }); return; }
+    if (action === "open-persona-tab") {
+      state.agentPopoverOpen = false;
+      renderChatDockMount();
+      setOpen(true, { tab: "persona", agentSub: "persona" });
+      return;
+    }
     if (action === "open-export-limits") {
       setOpen(true, { tab: "widgets", widgetSub: "monitor" });
       return;
@@ -18895,10 +19415,23 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "toggle-persona-enabled") {
       const next = !state.chatPersona.enabled;
       if (next && !state.draftPersonaText.trim()) {
-        setToast(tr.personaEmptyWarn, true);
-        return;
+        const fallbackBody = String((state.chatPersona && state.chatPersona.text) || "").trim();
+        const customs = state.settings.customPresets || [];
+        const pickedPreset = !fallbackBody && customs.length > 0
+          ? (customs.find((p) => p && p.id === state.chatPersona.activePreset && String(p.body || "").trim()) || customs[customs.length - 1])
+          : null;
+        if (fallbackBody) {
+          state.draftPersonaText = fallbackBody;
+        } else if (pickedPreset && String(pickedPreset.body || "").trim()) {
+          state.draftPersonaText = String(pickedPreset.body).trim();
+          state.chatPersona.activePreset = pickedPreset.id;
+        } else {
+          setToast(tr.personaEmptyWarn, true);
+          return;
+        }
       }
       state.chatPersona.enabled = next;
+      state.chatPersona.text = state.draftPersonaText;
       renderStructure();
       persistPersona(next);
       return;
@@ -19832,6 +20365,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             state._domDictatingSync = false;
             optCtrl.setDictating(false);
           }
+          renderChatDockMount();
         }
         saveSettingsPatch({ optimization: { [key]: nextVal } });
         renderStructure();
@@ -19845,7 +20379,11 @@ button[data-rudex-local-rec-mic="1"] svg {
         const val = (key === "voiceChunkMs" || key === "chromiumCacheCapMb" || key === "lsMaxProcs" || key === "lsFileWatchMaxDirs" || key === "lsMaxTrackedWorkspaces")
           ? Number(rawV)
           : rawV;
-        const curOpt = Object.assign({}, state.settings.optimization || {}, { [key]: val });
+        const optPatch = { [key]: val };
+        if (key === "voiceInputMode" && val !== "native") {
+          optPatch.voiceEnabled = true;
+        }
+        const curOpt = Object.assign({}, state.settings.optimization || {}, optPatch);
         state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(curOpt) : curOpt;
         const optCtrl = ensureRudexOptimizer();
         if (optCtrl) optCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale);
@@ -19859,8 +20397,9 @@ button[data-rudex-local-rec-mic="1"] svg {
             state._domDictatingSync = false;
             optCtrl.setDictating(false);
           }
+          renderChatDockMount();
         }
-        saveSettingsPatch({ optimization: { [key]: val } });
+        saveSettingsPatch({ optimization: optPatch });
         renderStructure();
       }
       return;
@@ -21312,6 +21851,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           chatKey: state.activeChatKey || "__new__",
           title: state.activeChatTitle || "",
           draftPersona: state.activeChatKey === "__new__" ? state.newChatDraftPersona : null,
+          clearDraftPersona: Boolean((state.activeChatKey || "__new__") === "__new__" && !state.newChatDraftPersona),
         });
       };
       win.addEventListener("focus", focusSyncHandler);
@@ -21442,7 +21982,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         const rawT = e.target.nodeType === 3 ? e.target.parentElement : e.target;
         if (!rawT || typeof rawT.closest !== "function") return;
         if (hostEl && (rawT === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(rawT)))) return;
-        if (rawT.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]')) {
+        if (rawT.closest('aside, nav, header button, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-testid*="new-chat" i], [data-testid*="new-conversation" i], button[aria-label*="new chat" i], button[aria-label*="новый чат" i], button[title*="new chat" i], button[title*="новый чат" i]')) {
           if (typeof navChangeHandler === "function") navChangeHandler();
         }
       };
@@ -21678,6 +22218,25 @@ button[data-rudex-local-rec-mic="1"] svg {
               }
             }
           }
+          if (!targetInEditable && editable && container && !e.shiftKey) {
+            // After stopping a native qEd voice-memo recording, focus often lands on document.body or a composer button instead of editable.
+            // Allow Enter to send the recorded audio pill (or stop-and-send an active recording) as a Live Edit while agent is running.
+            const focusNode = targetEl && targetEl !== doc.body && targetEl !== doc.documentElement ? targetEl : activeEl;
+            const inOtherField = Boolean(
+              focusNode && typeof focusNode.closest === "function" &&
+              focusNode.closest('#rudex-studio-host, [role="dialog"], [role="alertdialog"], .monaco-editor, input, textarea, select')
+            );
+            const inCompOrBody = !focusNode
+              || focusNode === doc.body
+              || focusNode === doc.documentElement
+              || (typeof container.contains === "function" && container.contains(focusNode));
+            if (!inOtherField && inCompOrBody && le && le.enabled && isAgentRunningNow()) {
+              const scopeForEnter = getComposerAttachmentScope(container);
+              if (findComposerAudioClips(scopeForEnter).length > 0 || voiceMemoRecState.active || findActiveVoiceDictationButton()) {
+                targetInEditable = true;
+              }
+            }
+          }
           if (editable && targetInEditable) {
             // Skip ONLY when a genuinely visible autocomplete/mention/slash popup attached to the composer is open!
             // Ignore hidden/collapsed 0x0 menus (even if they have child nodes!), header/sidebar menus, and unrelated popups.
@@ -21724,8 +22283,10 @@ button[data-rudex-local-rec-mic="1"] svg {
               }
             } catch (_e) {}
             if (hasOpenPopup) return;
-            const runningNow = isAgentRunningNow();
+            const pendingNow = isSendPendingNow();
+            const runningNow = !pendingNow && isAgentRunningNow();
             const hasCtrl = Boolean(e.ctrlKey || e.metaKey);
+            if (pendingNow) return;
             if (le && le.enabled && runningNow) {
               const wantCtrl = le.sendKey === "ctrl+enter";
               if (wantCtrl === hasCtrl) {
@@ -21791,6 +22352,8 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (!looksSend) return;
         const viaStopAndSendButton = Boolean(hasSendWord && /stop|record|dictat|останов|запис|диктов/i.test(meta));
         const le = state.settings.liveEditInline;
+        const pendingNow = isSendPendingNow();
+        if (pendingNow) return;
         const runningNow = isAgentRunningNow();
         if (le && le.enabled && runningNow && (liveEditSendInFlight || (!isPointerPhase && Date.now() - lastLiveSendInterceptAt < 450))) {
           e.__rudexSendHandled = true;
@@ -21801,7 +22364,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         const txt = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(editable) : "";
         const hasAtt = hasComposerAttachments(container, editable);
-        if (!txt && !hasAtt && !voiceMemoRecState.active) return;
+        if (!txt && !hasAtt && !voiceMemoRecState.active && !findActiveVoiceDictationButton()) return;
         if (le && le.enabled && runningNow) {
           e.__rudexSendHandled = true;
           if (isPointerPhase) lastLiveSendInterceptAt = Date.now();
@@ -21833,6 +22396,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       cancelClickHandler = (e) => {
         const rawT = e && e.target ? (e.target.nodeType === 3 ? e.target.parentElement : e.target) : null;
         if (!rawT || typeof rawT.closest !== "function") return;
+        if (rawT.closest('aside, nav, [data-testid="sidebar"]') && !(hostEl && typeof hostEl.contains === "function" && hostEl.contains(rawT))) {
+          state.suppressedStaleChatUuid = "";
+          state.cancelledEmptyChatUuid = "";
+        }
         const btn = rawT.closest('button, [role="button"]');
         if (!btn) return;
         if (hostEl && (btn === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(btn)))) return;
@@ -21861,6 +22428,12 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         if (isHardCancel || isComposerCancel) {
           state.lastCancelClickAt = nowHiRes();
+          state.mwAgentRunning = false;
+          state.mwAgentRunningAt = Date.now();
+          if (state.telemetry) state.telemetry.isGenerating = false;
+          if (state.activeChatKey && UUID_RE.test(state.activeChatKey)) {
+            state.cancelledEmptyChatUuid = String(state.activeChatKey).toLowerCase();
+          }
           const curMsgs = countHostUserMessages();
           const latestUserText = curMsgs && curMsgs.lastText ? String(curMsgs.lastText).trim() : "";
           const normLatest = latestUserText.replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
@@ -22209,6 +22782,9 @@ button[data-rudex-local-rec-mic="1"] svg {
               renderChatDockMount();
             }
           });
+        },
+        onExportedImage: (dataUrl) => {
+          cacheOriginalImageDataUrl(dataUrl, `rudex-edit-${Date.now()}.png`, "image/png");
         },
         onNotify: (msg) => {
           setToast(msg, false);
@@ -22856,7 +23432,11 @@ button[data-rudex-local-rec-mic="1"] svg {
     } else if (!next) {
       state.appearanceDockedRight = false;
     }
+    const wasOpen = state.isOpen;
     state.isOpen = next;
+    if (next && !wasOpen) {
+      sampleStreamTick();
+    }
     if (next && state.activeTab === "appearance") {
       state.appearanceLivePreview = true;
       loadSystemFontsOnce();

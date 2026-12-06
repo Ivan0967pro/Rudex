@@ -169,9 +169,16 @@ async function buildAndVerifyReleaseArtifacts(options = {}) {
     if (!found || !found.pluginJson || found.pluginJson.version !== readiness.version) {
       throw new Error(`Extracted release archive failed findPluginRootInDir check`);
     }
-    const extractedInstallSh = fs.readFileSync(path.join(found.sourceDir, "install.sh"), "utf8");
-    if (extractedInstallSh.includes("\r\n")) {
-      throw new Error("Extracted install.sh contains CRLF inside release ZIP");
+    for (const shRel of [
+      "install.sh",
+      "uninstall.sh",
+      path.join("skills", "rudex", "scripts", "hook-runner.sh"),
+      path.join("skills", "rudex", "pc-engine", "pc-runner.sh"),
+    ]) {
+      const shFull = path.join(found.sourceDir, shRel);
+      if (fs.existsSync(shFull) && fs.readFileSync(shFull, "utf8").includes("\r\n")) {
+        throw new Error(`Extracted ${shRel} contains CRLF inside release ZIP`);
+      }
     }
   } finally {
     try { fs.rmSync(verifyExtractDir, { recursive: true, force: true }); } catch (_e) {}
@@ -248,6 +255,7 @@ async function runCli() {
     return;
   }
 
+  let finalBuilt = built;
   try {
     // 1. Ensure git working tree is clean & pushed to origin/main
     const dirty = execFileSync("git", ["status", "--porcelain"], { cwd: REPO_ROOT, encoding: "utf8", windowsHide: true }).trim();
@@ -285,7 +293,6 @@ async function runCli() {
     execFileSync("git", ["push", "origin", built.tagName], { cwd: REPO_ROOT, stdio: "inherit", windowsHide: true });
 
     // 3. Rebuild archive now if commitSha was empty earlier so EOCD matches exact HEAD
-    let finalBuilt = built;
     if (built.commitSha !== headSha) {
       try { fs.rmSync(built.outDir, { recursive: true, force: true }); } catch (_e) {}
       finalBuilt = await buildAndVerifyReleaseArtifacts({ repoRoot: REPO_ROOT, commitSha: headSha });
@@ -336,6 +343,9 @@ async function runCli() {
     console.log(`STATUS=RELEASE_PUBLISHED (${finalBuilt.tagName})`);
   } finally {
     try { fs.rmSync(built.outDir, { recursive: true, force: true }); } catch (_e) {}
+    if (finalBuilt && finalBuilt.outDir && finalBuilt.outDir !== built.outDir) {
+      try { fs.rmSync(finalBuilt.outDir, { recursive: true, force: true }); } catch (_e) {}
+    }
   }
 }
 

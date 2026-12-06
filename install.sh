@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.0.2 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
+# Rudex v6.1.0 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
 # Local usage:  ./install.sh [--dry-run|--status|--plugin-only|--uninstall|--no-restart|--force]
 # Remote usage: curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 # =============================================================================
@@ -11,7 +11,7 @@ REPO_NAME="Rudex"
 BRANCH="${RUDEX_BRANCH:-main}"
 
 echo "========================================================"
-echo "  Rudex v6.0.2 -- Installer & Antigravity Patcher"
+echo "  Rudex v6.1.0 -- Installer & Antigravity Patcher"
 echo "========================================================"
 echo ""
 
@@ -39,6 +39,8 @@ find_node() {
     "$HOME/.volta/bin/node" \
     "$HOME/.asdf/shims/node" \
     "$HOME/.mise/shims/node" \
+    "$HOME/.local/share/fnm/aliases/default/bin/node" \
+    "$HOME/.fnm/aliases/default/bin/node" \
     "$HOME/.local/bin/node"; do
     if [ -x "$cand" ]; then
       printf '%s\n' "$cand"
@@ -187,7 +189,7 @@ is_antigravity_running() {
 }
 
 close_antigravity() {
-  pkill -TERM -x "sherpa-onnx-online-websocket-server" 2>/dev/null || true
+  pkill -TERM -f "[s]herpa-onnx-online-websocket-server" 2>/dev/null || true
   if [ "$OS_TYPE" = "Darwin" ]; then
     osascript -e 'tell application "Antigravity" to quit' 2>/dev/null || true
     osascript -e 'tell application "Google Antigravity" to quit' 2>/dev/null || true
@@ -395,7 +397,7 @@ else
 fi
 
 echo ""
-echo "[Rudex] Rudex v6.0.2 installed cleanly!"
+echo "[Rudex] Rudex v6.1.0 installed cleanly!"
 
 if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   echo "[Rudex] Relaunching Antigravity..."
