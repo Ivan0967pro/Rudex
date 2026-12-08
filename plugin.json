@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "rudex",
   "displayName": "Rudex",
-  "version": "6.3.2",
+  "version": "6.3.3",
   "description": "Русский интерфейс и кастомизация Google Antigravity 2.0 (Windows, macOS, Linux): 19 тем, стили Claude/Codex/OpenCode, обои, «Прицел», реальные лимиты, диктовка и голосовая волна, черновики, правки на лету, аннотатор, Характер чата и фоновый контроль ПК.",
   "logo": "assets/logo.svg",
   "author": {

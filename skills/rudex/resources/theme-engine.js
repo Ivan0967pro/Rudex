@@ -6040,6 +6040,17 @@ function createThemeEngine(options = {}) {
   let lastHadThemeOverride = false;
   let pendingFastConfig = null;
   let fastRafId = 0;
+  let fastThrottleTimer = 0;
+  let fastSettleTimer = 0;
+  let lastFastCssAt = 0;
+  let hasFastCssSample = false;
+  let fastDeferredFullSync = false;
+  let lastFastStructSig = "";
+  let lastFastWallpaperSig = "";
+  let lastFastWallpaperSrc = "";
+  let lastFastFontUrl = "";
+  const FAST_CSS_MIN_INTERVAL_MS = 85;
+  const FAST_SETTLE_DELAY_MS = 170;
   let sendAlignRafId = 0;
   let compResizeObserver = null;
   let observedCompEls = new Set();
@@ -10284,7 +10295,74 @@ function createThemeEngine(options = {}) {
     return cachedHostIsLight;
   }
 
-  function applySync(rawAppearance) {
+  function fastNowMs() {
+    try {
+      if (win && win.performance && typeof win.performance.now === "function") {
+        return win.performance.now();
+      }
+    } catch (_e) {}
+    return Date.now();
+  }
+
+  function clearFastTimers() {
+    if (fastRafId && win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(fastRafId); } catch (_e) {}
+    }
+    fastRafId = 0;
+    const clearTo = (win && typeof win.clearTimeout === "function")
+      ? (id) => win.clearTimeout(id)
+      : (typeof clearTimeout === "function" ? (id) => clearTimeout(id) : null);
+    if (fastThrottleTimer && clearTo) {
+      try { clearTo(fastThrottleTimer); } catch (_e) {}
+    }
+    fastThrottleTimer = 0;
+    if (fastSettleTimer && clearTo) {
+      try { clearTo(fastSettleTimer); } catch (_e) {}
+    }
+    fastSettleTimer = 0;
+  }
+
+  function buildFastWallpaperSig(cfg) {
+    const wp = cfg && cfg.wallpaper ? cfg.wallpaper : null;
+    if (!wp || wp.type === "none") return "none";
+    const gc = Array.isArray(wp.gradColors) ? wp.gradColors.join(",") : "";
+    return [
+      wp.type,
+      wp.gradientPreset || "",
+      wp.gradStyle || "",
+      gc,
+      wp.gradAngle,
+      wp.gradAnimated ? 1 : 0,
+      wp.gradSpeed,
+      wp.mediaFile || "",
+      wp.mediaMime || "",
+      wp.fit || "",
+      wp.posX,
+      wp.posY,
+      wp.offsetX,
+      wp.offsetY,
+      wp.dim,
+      wp.blur,
+      wp.opacity,
+      wp.brightness,
+      wp.contrast,
+      wp.saturate,
+      wp.hue,
+      wp.scale,
+      wp.rotate,
+      wp.flipX ? 1 : 0,
+      wp.flipY ? 1 : 0,
+      wp.vignette,
+      wp.tintEnabled ? 1 : 0,
+      wp.tintOpacity,
+      wp.tintBlend || "",
+      wp.playbackRate,
+      wp.pauseWhenHidden ? 1 : 0,
+    ].join("|");
+  }
+
+  function applySync(rawAppearance, syncOpts) {
+    const isFastDrag = Boolean(syncOpts && syncOpts.isFastDrag);
     currentConfig = normalizeAppearance(rawAppearance);
     const resolvedSrcCheck = resolveWallpaperSrc(currentConfig);
     if (resolvedSrcCheck !== lastAttemptedMediaSrc) {
@@ -10314,7 +10392,9 @@ function createThemeEngine(options = {}) {
     const hasBorderPreset = effectiveConfig.borderPreset !== "crisp";
     const hasSurfaceOverride =
       hasCornersOverride || hasBorderPreset || effectiveConfig.radius !== 12 || effectiveConfig.borderStrength !== 50 || effectiveConfig.messageStyle !== "glass";
-    const hostIsLight = resolveEffectiveHostIsLight(effectiveConfig);
+    const hostIsLight = (isFastDrag && cachedHostIsLight !== null && lastCssText)
+      ? cachedHostIsLight
+      : resolveEffectiveHostIsLight(effectiveConfig);
     const isLight = hasThemeOverride
       ? teResolveThemeVars(effectiveConfig).mode === "light"
       : hostIsLight;
@@ -10331,7 +10411,29 @@ function createThemeEngine(options = {}) {
     const hasHideSnowBtn = effectiveConfig.hideSnowDismissBtn === true;
     const hasContextWindowCfg = teHasCustomContextWindow(effectiveConfig);
     const hasHiddenElements = teHasHiddenElements(effectiveConfig);
-    if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
+    const hiddenCount = Array.isArray(effectiveConfig.hiddenElements) ? effectiveConfig.hiddenElements.length : 0;
+    const ovCount = Array.isArray(effectiveConfig.elementOverrides) ? effectiveConfig.elementOverrides.length : 0;
+    const structSig = [
+      hasThemeOverride ? 1 : 0,
+      hasAccentOverride ? 1 : 0,
+      hasSidebarOverride ? 1 : 0,
+      hasBorderColorOverride ? 1 : 0,
+      hasWallpaper ? effectiveConfig.wallpaper.type : "0",
+      hasCustomTypo ? 1 : 0,
+      hasCornersOverride ? 1 : 0,
+      hasUiStyle ? 1 : 0,
+      hasElementOverrides ? ovCount : 0,
+      hasSurfaceOverride ? 1 : 0,
+      effComposerEffect,
+      effSnowEngine,
+      hasHideSnowBtn ? 1 : 0,
+      hasContextWindowCfg ? 1 : 0,
+      hasHiddenElements ? hiddenCount : 0,
+      effectiveConfig.nativeContextIndicator === true ? "1" : (effectiveConfig.nativeContextIndicator === false ? "0" : ""),
+    ].join("|");
+    const canSkipHeavyPasses = Boolean(isFastDrag && lastCssText && structSig === lastFastStructSig);
+
+    if (!canSkipHeavyPasses && doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
       try {
         doc.documentElement.setAttribute("data-rudex-composer-effect", effComposerEffect);
         if (doc.documentElement.dataset && doc.documentElement.dataset.rudexComposerEffect !== effComposerEffect) {
@@ -10353,7 +10455,7 @@ function createThemeEngine(options = {}) {
       } catch (_e) {}
     }
 
-    if (hasSeasonalSnowOff) {
+    if (!canSkipHeavyPasses && hasSeasonalSnowOff) {
       removeSyntheticComposerSnow(null);
     }
 
@@ -10372,13 +10474,22 @@ function createThemeEngine(options = {}) {
       lastHadThemeOverride = false;
       cachedHostThemeSig = "";
       cachedHostIsLight = null;
+      lastFastStructSig = "";
+      lastFastWallpaperSig = "";
+      lastFastWallpaperSrc = "";
+      lastFastFontUrl = "";
+      fastDeferredFullSync = false;
       removeStyleNode();
       removeFontLinkNode();
       removeBgLayer();
       return currentConfig;
     }
 
-    ensureFontLinkNode(teBuildWebFontUrl(effectiveConfig));
+    const fontUrl = teBuildWebFontUrl(effectiveConfig);
+    if (!canSkipHeavyPasses || fontUrl !== lastFastFontUrl) {
+      ensureFontLinkNode(fontUrl);
+      lastFastFontUrl = fontUrl;
+    }
     const cssText = buildThemeCss(effectiveConfig, { hostIsLight, forceNativeSnow: !hasSeasonalFactory });
     const existingStyle = doc && typeof doc.getElementById === "function"
       ? doc.getElementById(STYLE_ID)
@@ -10396,12 +10507,28 @@ function createThemeEngine(options = {}) {
     themeScanActive = hasThemeOverride || hasUiStyle || hasSidebarOverride || hasBorderColorOverride || hasCornersOverride;
     emptyRespWatchActive = hasWallpaper || hasThemeOverride || hasSurfaceOverride || hasUiStyle || hasCornersOverride || hasBorderPreset || effectiveConfig.borderStrength !== 50;
     activeThemeIsLight = Boolean(hasThemeOverride && isLight);
+    let resolvedVarsForYiq = null;
     try {
-      const rv = teResolveThemeVars(effectiveConfig);
-      activeSidebarYiq = teGetYiq((rv && (rv.sidebarBg || rv.canvasBg)) || "#141416");
+      resolvedVarsForYiq = teResolveThemeVars(effectiveConfig);
+      activeSidebarYiq = teGetYiq((resolvedVarsForYiq && (resolvedVarsForYiq.sidebarBg || resolvedVarsForYiq.canvasBg)) || "#141416");
     } catch (_e) {
       activeSidebarYiq = isLight ? 235 : 20;
     }
+
+    const wpSig = buildFastWallpaperSig(effectiveConfig);
+    if (canSkipHeavyPasses) {
+      if (wpSig !== lastFastWallpaperSig || resolvedSrcCheck !== lastFastWallpaperSrc) {
+        applyWallpaper(effectiveConfig, isLight);
+        lastFastWallpaperSig = wpSig;
+        lastFastWallpaperSrc = resolvedSrcCheck;
+      } else if (bgLayer && bgLayer.style && hasThemeOverride && resolvedVarsForYiq && resolvedVarsForYiq.canvasBg) {
+        bgLayer.style.backgroundColor = resolvedVarsForYiq.canvasBg;
+      }
+      // Defer heavy DOM scans & seasonal sprite cache rebuilds until drag settles or flushes
+      fastDeferredFullSync = true;
+      return currentConfig;
+    }
+
     applyWallpaper(effectiveConfig, isLight);
     if (emptyRespWatchActive) {
       syncEmptyAgentResponsesNow();
@@ -10419,16 +10546,67 @@ function createThemeEngine(options = {}) {
     }
     syncAutumnEngine(effectiveConfig, isLight);
     syncHiddenElementsShield(effectiveConfig);
+    lastFastStructSig = structSig;
+    lastFastWallpaperSig = wpSig;
+    lastFastWallpaperSrc = resolvedSrcCheck;
+    fastDeferredFullSync = false;
     return currentConfig;
   }
 
   function apply(rawAppearance) {
     pendingFastConfig = null;
-    if (fastRafId && win && typeof win.cancelAnimationFrame === "function") {
-      try { win.cancelAnimationFrame(fastRafId); } catch (_e) {}
-      fastRafId = 0;
+    clearFastTimers();
+    fastDeferredFullSync = false;
+    hasFastCssSample = false;
+    lastFastCssAt = 0;
+    return applySync(rawAppearance, { isFastDrag: false });
+  }
+
+  function scheduleFastSettle() {
+    const setTo = (win && typeof win.setTimeout === "function")
+      ? (fn, ms) => win.setTimeout(fn, ms)
+      : (typeof setTimeout === "function" ? (fn, ms) => setTimeout(fn, ms) : null);
+    const clearTo = (win && typeof win.clearTimeout === "function")
+      ? (id) => win.clearTimeout(id)
+      : (typeof clearTimeout === "function" ? (id) => clearTimeout(id) : null);
+    if (!setTo) return;
+    if (fastSettleTimer && clearTo) {
+      try { clearTo(fastSettleTimer); } catch (_e) {}
+      fastSettleTimer = 0;
     }
-    return applySync(rawAppearance);
+    fastSettleTimer = setTo(() => {
+      fastSettleTimer = 0;
+      if (pendingFastConfig !== null || fastDeferredFullSync) {
+        const target = pendingFastConfig !== null ? pendingFastConfig : currentConfig;
+        pendingFastConfig = null;
+        if (fastRafId && win && typeof win.cancelAnimationFrame === "function") {
+          try { win.cancelAnimationFrame(fastRafId); } catch (_e) {}
+          fastRafId = 0;
+        }
+        if (fastThrottleTimer && clearTo) {
+          try { clearTo(fastThrottleTimer); } catch (_e) {}
+          fastThrottleTimer = 0;
+        }
+        fastDeferredFullSync = false;
+        applySync(target, { isFastDrag: false });
+        lastFastCssAt = fastNowMs();
+        hasFastCssSample = true;
+      }
+    }, FAST_SETTLE_DELAY_MS);
+  }
+
+  function queueFastRaf() {
+    if (fastRafId) return;
+    fastRafId = win.requestAnimationFrame(() => {
+      fastRafId = 0;
+      if (pendingFastConfig !== null) {
+        const nextCfg = pendingFastConfig;
+        pendingFastConfig = null;
+        applySync(nextCfg, { isFastDrag: true });
+        lastFastCssAt = fastNowMs();
+        hasFastCssSample = true;
+      }
+    });
   }
 
   function applyFast(rawAppearance) {
@@ -10436,18 +10614,46 @@ function createThemeEngine(options = {}) {
     if (!win || typeof win.requestAnimationFrame !== "function") {
       const cfgToApply = pendingFastConfig;
       pendingFastConfig = null;
-      return applySync(cfgToApply);
+      clearFastTimers();
+      fastDeferredFullSync = false;
+      return applySync(cfgToApply, { isFastDrag: false });
     }
-    if (fastRafId) return currentConfig;
-    fastRafId = win.requestAnimationFrame(() => {
-      fastRafId = 0;
-      if (pendingFastConfig !== null) {
-        const nextCfg = pendingFastConfig;
-        pendingFastConfig = null;
-        applySync(nextCfg);
+    scheduleFastSettle();
+    if (fastRafId || fastThrottleTimer) return currentConfig;
+    const now = fastNowMs();
+    const elapsed = hasFastCssSample ? (now - lastFastCssAt) : FAST_CSS_MIN_INTERVAL_MS;
+    if (elapsed >= FAST_CSS_MIN_INTERVAL_MS || elapsed < 0) {
+      queueFastRaf();
+    } else {
+      const setTo = (win && typeof win.setTimeout === "function")
+        ? (fn, ms) => win.setTimeout(fn, ms)
+        : (typeof setTimeout === "function" ? (fn, ms) => setTimeout(fn, ms) : null);
+      if (setTo) {
+        const waitMs = Math.max(1, Math.ceil(FAST_CSS_MIN_INTERVAL_MS - elapsed));
+        fastThrottleTimer = setTo(() => {
+          fastThrottleTimer = 0;
+          if (pendingFastConfig !== null) queueFastRaf();
+        }, waitMs);
+      } else {
+        queueFastRaf();
       }
-    });
+    }
     return currentConfig;
+  }
+
+  function flushFast() {
+    if (pendingFastConfig === null && !fastDeferredFullSync) {
+      clearFastTimers();
+      return currentConfig;
+    }
+    const target = pendingFastConfig !== null ? pendingFastConfig : currentConfig;
+    pendingFastConfig = null;
+    clearFastTimers();
+    fastDeferredFullSync = false;
+    const res = applySync(target, { isFastDrag: false });
+    lastFastCssAt = fastNowMs();
+    hasFastCssSample = true;
+    return res;
   }
 
   function syncSeasonalNow() {
@@ -10472,13 +10678,24 @@ function createThemeEngine(options = {}) {
     if (prevEff !== nextEff || prevEng !== nextEng || !seasonalActive || !autumnEngine) {
       return applyFast(rawAppearance);
     }
-    // Cancel any stale pending applyFast rAF so it cannot overwrite the live-dragged seasonal values
+    // Cancel any stale pending applyFast rAF/throttle so it cannot overwrite live-dragged seasonal values
     if (pendingFastConfig !== null) {
       pendingFastConfig = nextNorm;
     }
     if (fastRafId && win && typeof win.cancelAnimationFrame === "function") {
       try { win.cancelAnimationFrame(fastRafId); } catch (_e) {}
       fastRafId = 0;
+    }
+    if (fastThrottleTimer) {
+      const clearTo = (win && typeof win.clearTimeout === "function")
+        ? (id) => win.clearTimeout(id)
+        : (typeof clearTimeout === "function" ? (id) => clearTimeout(id) : null);
+      if (clearTo) {
+        try { clearTo(fastThrottleTimer); } catch (_e) {}
+      }
+      fastThrottleTimer = 0;
+    }
+    if (!fastDeferredFullSync) {
       pendingFastConfig = null;
     }
     currentConfig = nextNorm;
@@ -10496,6 +10713,7 @@ function createThemeEngine(options = {}) {
   return {
     apply,
     applyFast,
+    flushFast,
     applySeasonalFast,
     scanWallpaperShells,
     clearWallpaperShells,
@@ -10503,13 +10721,17 @@ function createThemeEngine(options = {}) {
     syncSeasonalNow,
     setBootWallpaperDeferred,
     isBootWallpaperDeferred: () => bootWallpaperDeferred,
-    getCurrent: () => normalizeAppearance(currentConfig),
+    getCurrent: () => normalizeAppearance(pendingFastConfig !== null ? pendingFastConfig : currentConfig),
     destroy: () => {
       pendingFastConfig = null;
-      if (fastRafId && win && typeof win.cancelAnimationFrame === "function") {
-        try { win.cancelAnimationFrame(fastRafId); } catch (_e) {}
-        fastRafId = 0;
-      }
+      clearFastTimers();
+      fastDeferredFullSync = false;
+      hasFastCssSample = false;
+      lastFastCssAt = 0;
+      lastFastStructSig = "";
+      lastFastWallpaperSig = "";
+      lastFastWallpaperSrc = "";
+      lastFastFontUrl = "";
       removeDomReadyListener();
       wallpaperActive = false;
       themeScanActive = false;

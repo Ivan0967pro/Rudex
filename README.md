@@ -4,7 +4,7 @@
   <p><strong>Русский интерфейс, студия кастомизации, реальные лимиты, стабильный голос и фоновое управление ПК для Google Antigravity 2.0</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.3.2-d97757?style=flat-square" alt="Version 6.3.2" />
+    <img src="https://img.shields.io/badge/version-6.3.3-d97757?style=flat-square" alt="Version 6.3.3" />
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" />
     <img src="https://img.shields.io/badge/locale-RU%20%E2%86%94%20EN-788c5d?style=flat-square" alt="RU / EN" />
@@ -17,7 +17,7 @@
     <a href="#скриншоты">Скриншоты</a> ·
     <a href="#горячие-клавиши">Горячие клавиши</a> ·
     <a href="#приватность-безопасность-и-откат">Приватность и откат</a> ·
-    <a href="#что-нового-в-v632">Что нового в v6.3.2</a>
+    <a href="#что-нового-в-v633">Что нового в v6.3.3</a>
   </p>
 </div>
 
@@ -212,12 +212,24 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-## Что нового в v6.3.2
+## Что нового в v6.3.3
+
+- **Плавный выбор цвета в палитрах без лагов и 100% загрузки ядра** — `applyFast()` в `theme-engine.js` переведён с пересборки полного 97 КБ `<style>` на каждый кадр (`60–240 Гц`) на адаптивный throttle (`85 мс`, ~11–12 Гц от конца предыдущей перерисовки) с мгновенным первым кадром (`0 мс` задержки) и доводкой через `170 мс` после паузы или сразу по `change` (`flushFast()`).
+- **Без DOM-сканов и пересборки атласа спрайтов при перетаскивании** — во время активного движения по палитре/ползункам (`isFastDrag`) при неизменной структуре темы пропускаются `syncComposerPartsNow()`, `syncEmptyAgentResponsesNow()`, `syncHiddenElementsShield()`, `applyWallpaper()` (если параметры обоев не менялись), сброс атласа частиц `syncAutumnEngine()` / `clearSpriteCache()` и переключение `existing.disabled`, а итоговое состояние аккуратно применяется один раз на остановке/отпускании.
+- **Плавный предпросмотр Studio и отказ от спама titlebar IPC / DWM** — `syncTheme()` внутри `applyThemeFastToHost()` коалесится через `requestAnimationFrame` (нативные 60–144 FPS для самого окна Studio без лишних forced layout), а `agy-studio:sync-titlebar-overlay` и Win32 `setTitleBarOverlay` переведены на debounce `140 мс`; из сигнатуры заголовка убрано неиспользуемое поле `cardBg` (0 IPC при перетаскивании «Фон карточек», акцента и границ).
+- **Чистый DOM-апдейт в `studio-panel.js`** — `handleAppearanceFieldInput()` и `markAppearanceDirty()` больше не сканируют `.theme-card`, `.accent-dot-btn` и кнопки футера на каждый пиксель, если тема уже `custom` и dirty-состояние не менялось; отпускание `<input type="color">` / `<input type="range">` и коммит инспектора элементов сразу вызывают полную синхронизацию.
+
+<details>
+<summary><strong>История изменений v6.3.2</strong></summary>
+
+### v6.3.2
 
 - **Настройка FPS и отключение заморозки для снега и осенних листьев** — в *Оформление → Обои и эффекты* (для обоих эффектов `rudex-seasonal.js`) добавлен выбор частоты кадров (**Авто 30/60**, **30 FPS**, **60 FPS**, **Макс 120+** в частоте монитора) и тумблер **«Замораживать в неактивном окне»** (`pauseOnBlur`, можно отключить, чтобы анимация шла постоянно при работе со вторым окном).
 - **Исправлено ложное определение «агент работает» в старых чатах с субагентами (на основе PR #2)** — исторические свёрнутые сводки (`«Запущено 2 субагента»` / `«Started 2 subagents»`, `worked-for-collapsible`), статичные детерминированные `[role="progressbar"]`, `isStreaming: true` от голосовой диктовки и работа в соседней панели **Split View** больше не перехватывают обычные сообщения в очередь дополнений (учтена проверка всех видимых спиннеров и явных активных глаголов).
 - **Встроенный браузер без наложения текста и перекрытия окон (на основе PR #1)** — устранён двойной наложенный текст в прозрачной адресной строке браузера (`data-rudex-transparent-input` с защитой от коротких хоткей-бейджей), а **Rudex Studio** и **Аннотатор скриншотов** уведомляют нативный `wcv:set-portal-overlay-open`, чтобы больше не прятаться за `WebContentsView`.
 - **Изоляция карточек подтверждения команд и ровные вложения (на основе PR #1)** — карточки подтверждения команд (`font-mono` / `radiogroup` / общие доки) больше не стилизуются как поле ввода чата в темах Claude Code / Codex / OpenCode, выровнены моноширинные оверлеи и сброшен двойной отступ строки миниатюр (`[data-rudex-comp-attach-row="1"]`).
+
+</details>
 
 <details>
 <summary><strong>История изменений v6.3.1</strong></summary>

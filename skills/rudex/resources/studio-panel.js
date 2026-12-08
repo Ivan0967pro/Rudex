@@ -2021,7 +2021,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.3.2", dictEntries: 4150, dynamicRulesCount: 512 };
+    : { version: "6.3.3", dictEntries: 4150, dynamicRulesCount: 512 };
 
   const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
 
@@ -2417,6 +2417,11 @@ function createStudioPanel(options) {
   let silentQuotaCloakTimer = null;
   let lastTitleBarOverlaySig = "";
   let titleBarBootTimer = null;
+  let titleBarFastTimer = null;
+  let pendingTitleBarCfg = null;
+  let syncThemeRafId = 0;
+  let lastDirtyUiSig = "";
+  const TITLEBAR_FAST_DEBOUNCE_MS = 140;
   let quotaScrapeTimers = [];
   const composerOrigImages = []; // Ring buffer of full-resolution pasted/dropped/uploaded images before Antigravity downscales thumbnails
   const composerOrigFiles = []; // Ring buffer of attached non-image files (PDF, code, docs, etc.)
@@ -4968,7 +4973,7 @@ function createStudioPanel(options) {
     const preset = spFindThemePreset(cfg.presetId);
     const hasWp = Boolean(cfg.wallpaper && cfg.wallpaper.type && cfg.wallpaper.type !== "none");
     const isGlassPreset = cfg.presetId === "liquid-glass" || cfg.presetId === "obsidian-glass" || cfg.presetId === "midnight-neon";
-    const sig = `${cfg.presetId}|${cfg.canvasBg}|${cfg.cardBg}|${cfg.customSidebarBg ? cfg.sidebarBg : ""}|${hasWp ? "wp" : "no"}`;
+    const sig = `${cfg.presetId}|${cfg.presetId === "custom" ? cfg.canvasBg : ""}|${cfg.customSidebarBg ? cfg.sidebarBg : ""}|${hasWp ? "wp" : "no"}`;
     if (!force && sig === lastTitleBarOverlaySig) return;
     lastTitleBarOverlaySig = sig;
     try {
@@ -5001,8 +5006,78 @@ function createStudioPanel(options) {
     } catch (_e) {}
   }
 
+  function clearFastHostTimers() {
+    if (syncThemeRafId && win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(syncThemeRafId); } catch (_e) {}
+    }
+    syncThemeRafId = 0;
+    const clearTo = (win && typeof win.clearTimeout === "function")
+      ? (id) => win.clearTimeout(id)
+      : (typeof clearTimeout === "function" ? (id) => clearTimeout(id) : null);
+    if (titleBarFastTimer && clearTo) {
+      try { clearTo(titleBarFastTimer); } catch (_e) {}
+    }
+    titleBarFastTimer = null;
+    pendingTitleBarCfg = null;
+  }
+
+  function scheduleSyncThemeFast() {
+    if (!win || typeof win.requestAnimationFrame !== "function") {
+      syncTheme();
+      return;
+    }
+    if (syncThemeRafId) return;
+    syncThemeRafId = win.requestAnimationFrame(() => {
+      syncThemeRafId = 0;
+      if (!state.destroyed) syncTheme();
+    });
+  }
+
+  function scheduleTitleBarOverlayFast(cfg) {
+    const setTo = (win && typeof win.setTimeout === "function")
+      ? (fn, ms) => win.setTimeout(fn, ms)
+      : (typeof setTimeout === "function" ? (fn, ms) => setTimeout(fn, ms) : null);
+    const clearTo = (win && typeof win.clearTimeout === "function")
+      ? (id) => win.clearTimeout(id)
+      : (typeof clearTimeout === "function" ? (id) => clearTimeout(id) : null);
+    if (!setTo) {
+      syncHostTitleBarOverlay(cfg, false);
+      return;
+    }
+    pendingTitleBarCfg = cfg;
+    if (titleBarFastTimer && clearTo) {
+      try { clearTo(titleBarFastTimer); } catch (_e) {}
+      titleBarFastTimer = null;
+    }
+    titleBarFastTimer = setTo(() => {
+      titleBarFastTimer = null;
+      const nextCfg = pendingTitleBarCfg;
+      pendingTitleBarCfg = null;
+      if (!state.destroyed && nextCfg) {
+        syncHostTitleBarOverlay(nextCfg, false);
+      }
+    }, TITLEBAR_FAST_DEBOUNCE_MS);
+  }
+
+  function flushThemeFastToHost(appCfg) {
+    const cfg = appCfg || state.appearanceDraft;
+    clearFastHostTimers();
+    if (themeEngine) {
+      if (state.mounted && typeof themeEngine.setBootWallpaperDeferred === "function") {
+        try { themeEngine.setBootWallpaperDeferred(false); } catch (_e) {}
+      }
+      try {
+        if (typeof themeEngine.flushFast === "function") themeEngine.flushFast();
+        else if (typeof themeEngine.apply === "function") themeEngine.apply(cfg);
+      } catch (_e) {}
+    }
+    syncTheme();
+    syncHostTitleBarOverlay(cfg, false);
+  }
+
   function applyThemeToHost(appCfg) {
     const cfg = appCfg || state.settings.appearance;
+    clearFastHostTimers();
     if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
       try {
         doc.documentElement.setAttribute("data-rudex-hide-snow-btn", cfg && cfg.hideSnowDismissBtn === true ? "1" : "0");
@@ -5038,8 +5113,8 @@ function createStudioPanel(options) {
         else if (typeof themeEngine.apply === "function") themeEngine.apply(cfg);
       } catch (_e) {}
     }
-    syncTheme();
-    syncHostTitleBarOverlay(cfg, false);
+    scheduleSyncThemeFast();
+    scheduleTitleBarOverlayFast(cfg);
   }
 
   function applyLiveEditsPayload(payload) {
@@ -5340,7 +5415,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.3.2";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.3.3";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -5378,6 +5453,22 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.3.3": {
+      ru: [
+        { icon: "bolt", title: "Плавные палитры без лагов CPU", desc: "Пересборка CSS при выборе цвета ограничена адаптивным throttle (~11–12 Гц) вместо 60–240 Гц на каждый пиксель." },
+        { icon: "sparkles", title: "Без сброса спрайтов на лету", desc: "При перетаскивании цвета пропускаются DOM-сканы и пересборка атласа снега/листьев — финализация сразу по отпусканию." },
+        { icon: "monitor", title: "Ноль спама в заголовок Windows", desc: "Titlebar IPC / DWM переведены на debounce 140 мс, а «Фон карточек», акцент и границы больше не дёргают заголовок." },
+        { icon: "sliders", title: "FPS и пауза снега / листьев", desc: "Выбор частоты кадров (Авто 30/60, 30, 60, Макс 120+ FPS) и отключение заморозки в фоне." },
+        { icon: "layout", title: "Быстрый предпросмотр Studio", desc: "Окно Studio обновляется на нативных 60–144 FPS через rAF без лишних пересчётов карточек тем и футера." },
+      ],
+      en: [
+        { icon: "bolt", title: "Smooth Color Pickers, Low CPU", desc: "Adaptive CSS throttle (~11–12 Hz) replaces heavy 60–240 Hz full stylesheet rebuilds while dragging colors." },
+        { icon: "sparkles", title: "No Mid-Drag Sprite Rebuilds", desc: "Skips DOM rescans and snow/leaf atlas wipes during active drag, settling cleanly on release or pause." },
+        { icon: "monitor", title: "Zero Titlebar DWM IPC Flood", desc: "Debounced titlebar overlay sync (140 ms) and excluded cardBg, accent & border changes from titlebar IPC." },
+        { icon: "sliders", title: "Snow & Leaves FPS + Blur Control", desc: "Pick frame rate (Auto 30/60, 30, 60, Max 120+ FPS) and optionally keep animating when unfocused." },
+        { icon: "layout", title: "Fluid Studio Live Preview", desc: "Studio Shadow DOM variables coalesce via rAF at native 60–144 FPS without redundant DOM queries." },
+      ],
+    },
     "6.3.2": {
       ru: [
         { icon: "sparkles", title: "FPS и пауза снега / листьев", desc: "Выбор частоты кадров (Авто 30/60, 30, 60, Макс 120+ FPS) и отключение заморозки в фоне." },
@@ -5429,7 +5520,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.3.2").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.3.3").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -5471,9 +5562,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.3.2" },
+          installed: realU.installed || { version: pluginMeta.version || "6.3.3" },
           remote: {
-            version: pluginMeta.version || "6.3.2",
+            version: pluginMeta.version || "6.3.3",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -5485,7 +5576,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.3.2").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.3.3").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -10145,7 +10236,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.3.2";
+    const ver = inst.version || pluginMeta.version || "6.3.3";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -10637,7 +10728,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.3.2")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.3.3")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -12259,6 +12350,7 @@ function createStudioPanel(options) {
 
   function renderStructure() {
     if (!rootEl || state.destroyed) return;
+    lastDirtyUiSig = "";
     syncTheme();
     if (modalMountEl) {
       let prevScrollTop = 0;
@@ -20155,10 +20247,11 @@ button[data-rudex-local-rec-mic="1"] svg {
     else list.push(item);
     state.appearanceDraft.elementOverrides = list;
     inspectorLiveEditUntil = Date.now() + 950;
-    applyThemeFastToHost(state.appearanceDraft);
     if (o.liveOnly) {
+      applyThemeFastToHost(state.appearanceDraft);
       scheduleInspectorPersist();
     } else {
+      applyThemeToHost(state.appearanceDraft);
       if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
         win.clearTimeout(inspSaveTimer);
         inspSaveTimer = null;
@@ -20599,21 +20692,26 @@ button[data-rudex-local-rec-mic="1"] svg {
   }
 
   function markAppearanceDirty() {
+    const wasDirty = state.appearanceDirty;
     state.appearanceDirty = true;
     state.appearanceLivePreview = true;
     applyThemeFastToHost(state.appearanceDraft);
-    if (modalMountEl && typeof modalMountEl.querySelector === "function") {
-      const applyBtn = modalMountEl.querySelector('[data-action="apply-appearance"]');
-      if (applyBtn && applyBtn.classList) applyBtn.classList.add("btn-primary");
-      const toastEl = modalMountEl.querySelector('.drawer-sticky-footer [data-role="toast"]');
-      if (toastEl && !state.toastMsg) {
-        toastEl.className = "studio-dirty-pill";
-        toastEl.textContent = t().appDirtyBadge;
+    const dirtyUiSig = `${state.appearanceUndoStack.length}|${state.appearanceRedoStack.length}|${state.toastMsg ? 1 : 0}`;
+    if (!wasDirty || dirtyUiSig !== lastDirtyUiSig) {
+      lastDirtyUiSig = dirtyUiSig;
+      if (modalMountEl && typeof modalMountEl.querySelector === "function") {
+        const applyBtn = modalMountEl.querySelector('[data-action="apply-appearance"]');
+        if (applyBtn && applyBtn.classList) applyBtn.classList.add("btn-primary");
+        const toastEl = modalMountEl.querySelector('.drawer-sticky-footer [data-role="toast"]');
+        if (toastEl && !state.toastMsg) {
+          toastEl.className = "studio-dirty-pill";
+          toastEl.textContent = t().appDirtyBadge;
+        }
+        const undoBtn = modalMountEl.querySelector('[data-role="appUndoBtn"]');
+        const redoBtn = modalMountEl.querySelector('[data-role="appRedoBtn"]');
+        if (undoBtn) undoBtn.disabled = state.appearanceUndoStack.length === 0;
+        if (redoBtn) redoBtn.disabled = state.appearanceRedoStack.length === 0;
       }
-      const undoBtn = modalMountEl.querySelector('[data-role="appUndoBtn"]');
-      const redoBtn = modalMountEl.querySelector('[data-role="appRedoBtn"]');
-      if (undoBtn) undoBtn.disabled = state.appearanceUndoStack.length === 0;
-      if (redoBtn) redoBtn.disabled = state.appearanceRedoStack.length === 0;
     }
   }
 
@@ -22797,7 +22895,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.3.2").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.3.3").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -24029,20 +24127,23 @@ button[data-rudex-local-rec-mic="1"] svg {
     const tr = t();
     const draft = state.appearanceDraft;
     let labelText = null;
-    let needsRerenderDots = false;
+    let needsRerenderThemeCards = false;
+    let needsRerenderAccentDots = false;
 
     if (field === "accentColor") {
       draft.accentColor = String(rawVal || "#3b82f6").toLowerCase();
       draft.customAccent = true;
-      needsRerenderDots = true;
+      needsRerenderAccentDots = true;
       if (modalMountEl) {
         const hEl = modalMountEl.querySelector('[data-app-hex-field="accentColor"]');
         if (hEl) hEl.value = draft.accentColor;
       }
     } else if (field === "canvasBg" || field === "cardBg") {
       draft[field] = String(rawVal || "#09090b").toLowerCase();
-      draft.presetId = "custom";
-      needsRerenderDots = true;
+      if (draft.presetId !== "custom") {
+        draft.presetId = "custom";
+        needsRerenderThemeCards = true;
+      }
       if (modalMountEl) {
         const hEl = modalMountEl.querySelector(`[data-app-hex-field="${field}"]`);
         if (hEl) hEl.value = draft[field];
@@ -24264,11 +24365,13 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (labelText !== null && modalMountEl) {
       setLiveSlot(modalMountEl, `[data-live-app-val="${field}"]`, labelText, false);
     }
-    if (needsRerenderDots && modalMountEl) {
+    if (needsRerenderThemeCards && modalMountEl) {
       const cards = modalMountEl.querySelectorAll(".theme-card");
       for (let i = 0; i < cards.length; i += 1) {
         cards[i].classList.toggle("is-selected", cards[i].getAttribute("data-id") === draft.presetId);
       }
+    }
+    if (needsRerenderAccentDots && modalMountEl) {
       const dots = modalMountEl.querySelectorAll(".accent-dot-btn");
       for (let i = 0; i < dots.length; i += 1) {
         dots[i].classList.toggle("is-selected", dots[i].getAttribute("data-val") === draft.accentColor);
@@ -25356,6 +25459,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       } else if (target.getAttribute("data-app-field") && String(target.getAttribute("data-app-field")).startsWith("studioUi.")) {
         handleAppearanceFieldInput(target);
         flushDebouncedSettingsSave("studioUi", { studioUi: spNormalizeStudioUi(state.settings.studioUi) });
+      } else if (target.getAttribute("data-app-field") && (target.type === "color" || target.type === "range")) {
+        handleAppearanceFieldInput(target);
+        flushThemeFastToHost(state.appearanceDraft);
       } else if (target.tagName === "SELECT" && target.getAttribute("data-limits-field")) {
         const lf = target.getAttribute("data-limits-field");
         const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : Object.assign({}, state.settings.limitsWidget);
@@ -27599,6 +27705,8 @@ button[data-rudex-local-rec-mic="1"] svg {
       cancelPendingResizeHold(studioResizeState, sh);
       studioResizeState = null;
     }
+    clearFastHostTimers();
+    lastDirtyUiSig = "";
     const extraDebouncedTimers = Object.keys(debouncedSaveTimers).map((k) => debouncedSaveTimers[k]);
     for (const k of Object.keys(debouncedSaveTimers)) delete debouncedSaveTimers[k];
     for (const k of Object.keys(debouncedSavePending)) delete debouncedSavePending[k];

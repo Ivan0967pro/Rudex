@@ -422,7 +422,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.3.2");
+  assert.equal(pkg.version, "6.3.3");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11437,7 +11437,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.3.2", "plugin.json must be bumped to 6.3.2");
+  assert.equal(pkg.version, "6.3.3", "plugin.json must be bumped to 6.3.3");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14614,7 +14614,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.3.2", "plugin.json must be bumped to 6.3.2");
+  assert.equal(pluginManifest.version, "6.3.3", "plugin.json must be bumped to 6.3.3");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15248,11 +15248,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.3.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.3.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.3.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.3.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.3.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.3.3"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.3.3"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.3.3"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.3.3"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.3.3"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -18958,7 +18958,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.3.2");
+  assert.equal(readiness.version, "6.3.3");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -18966,7 +18966,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.3.2.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.3.3.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20773,7 +20773,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok(readmeRaw.includes("## Что нового в v6.3.2") && readmeRaw.includes("version-6.3.2"), "README.md must include v6.3.2 badge and changelog");
+  assert.ok(readmeRaw.includes("## Что нового в v6.3.3") && readmeRaw.includes("version-6.3.3"), "README.md must include v6.3.3 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -27118,5 +27118,244 @@ test("145) v6.3.2 seasonal animation pauseOnBlur toggle and fpsMode (auto/30/60/
     assert.equal(savedPatch && savedPatch.appearance && savedPatch.appearance.autumnLeaves.pauseOnBlur, false);
   } finally {
     panel.destroy();
+  }
+});
+
+test("146) v6.3.3 color-picker drag throttles 97KB CSS rebuilds, skips seasonal/DOM spam, debounces titlebar IPC & flushes cleanly", () => {
+  function createFakeClock() {
+    let now = 1000;
+    let nextId = 1;
+    const timers = new Map();
+    const rafs = new Map();
+    return {
+      get now() { return now; },
+      performance: { now: () => now },
+      setTimeout: (fn, ms) => {
+        const id = nextId++;
+        timers.set(id, { fn, due: now + Math.max(0, Number(ms) || 0) });
+        return id;
+      },
+      clearTimeout: (id) => { timers.delete(id); },
+      requestAnimationFrame: (fn) => {
+        const id = nextId++;
+        rafs.set(id, fn);
+        return id;
+      },
+      cancelAnimationFrame: (id) => { rafs.delete(id); },
+      flushRaf: () => {
+        const batch = Array.from(rafs.entries());
+        rafs.clear();
+        for (const [, fn] of batch) fn(now);
+      },
+      advance: (ms) => {
+        const target = now + ms;
+        while (true) {
+          let nextEntry = null;
+          for (const [id, entry] of timers.entries()) {
+            if (entry.due <= target && (!nextEntry || entry.due < nextEntry.entry.due)) {
+              nextEntry = { id, entry };
+            }
+          }
+          if (!nextEntry) break;
+          now = nextEntry.entry.due;
+          timers.delete(nextEntry.id);
+          nextEntry.entry.fn();
+        }
+        now = target;
+      },
+      pendingTimers: () => timers.size,
+      pendingRafs: () => rafs.size,
+    };
+  }
+
+  // 1) themeEngine.applyFast(): immediate first frame, throttled rapid drag, zero mid-drag seasonal re-apply, exact flushFast & settle
+  const clk1 = createFakeClock();
+  const { doc, win } = createMockDom();
+  Object.assign(win, {
+    performance: clk1.performance,
+    setTimeout: clk1.setTimeout,
+    clearTimeout: clk1.clearTimeout,
+    requestAnimationFrame: clk1.requestAnimationFrame,
+    cancelAnimationFrame: clk1.cancelAnimationFrame,
+  });
+
+  let seasonalApplyCalls = 0;
+  const engine = createThemeEngine({
+    document: doc,
+    window: win,
+    createSeasonalComposerEngine: () => ({
+      apply: () => { seasonalApplyCalls += 1; },
+      syncAnchors: () => {},
+      destroy: () => {},
+    }),
+  });
+  try {
+    const baseCfg = {
+      presetId: "custom",
+      canvasBg: "#101018",
+      cardBg: "#181822",
+      accentColor: "#3b82f6",
+      customAccent: true,
+      composerEffect: "snow",
+    };
+    engine.apply(baseCfg);
+    const styleEl = doc.getElementById("rudex-studio-theme");
+    assert.ok(styleEl, "#rudex-studio-theme must exist after initial apply");
+
+    let styleWrites = 0;
+    let prevCss = styleEl.textContent;
+    const countStyleChange = () => {
+      const cur = styleEl.textContent;
+      if (cur !== prevCss) {
+        styleWrites += 1;
+        prevCss = cur;
+      }
+    };
+    const prevSetAttr = doc.documentElement.setAttribute.bind(doc.documentElement);
+    let rootAttrWrites = 0;
+    doc.documentElement.setAttribute = (k, v) => {
+      rootAttrWrites += 1;
+      return prevSetAttr(k, v);
+    };
+    seasonalApplyCalls = 0;
+
+    // First applyFast after cold start applies on the very next rAF (0ms extra delay)
+    engine.applyFast(Object.assign({}, baseCfg, { canvasBg: "#111120" }));
+    clk1.flushRaf();
+    countStyleChange();
+    assert.equal(styleWrites, 1, "First applyFast must fire immediately on next rAF");
+    assert.ok(styleEl.textContent.includes("#111120"), "First applyFast must write the new color");
+    assert.equal(seasonalApplyCalls, 0, "Fast drag tick must defer seasonal sprite rebuild");
+    assert.equal(rootAttrWrites, 0, "Fast drag tick must skip redundant root data-rudex-* attribute writes");
+
+    // 30 consecutive rapid drag ticks (every 5ms = 200Hz burst over 150ms, 144Hz-like rAF)
+    styleWrites = 0;
+    for (let i = 1; i <= 30; i += 1) {
+      const hex = `#2001${String(i).padStart(2, "0")}`;
+      engine.applyFast(Object.assign({}, baseCfg, { canvasBg: hex, accentColor: `#3002${String(i).padStart(2, "0")}` }));
+      clk1.advance(5);
+      clk1.flushRaf();
+      countStyleChange();
+    }
+    assert.ok(
+      styleWrites <= 3,
+      `30 rapid drag ticks over 150ms must coalesce into <= 3 style writes (got ${styleWrites})`
+    );
+    assert.equal(seasonalApplyCalls, 0, "Seasonal engine must NOT wipe sprite cache during active drag");
+
+    // flushFast() immediately applies final color & deferred full sync
+    engine.applyFast(Object.assign({}, baseCfg, { canvasBg: "#aa55cc", accentColor: "#ee4488" }));
+    engine.flushFast();
+    assert.ok(styleEl.textContent.includes("#aa55cc") && styleEl.textContent.includes("#ee4488"), "flushFast() must immediately write final colors");
+    assert.equal(seasonalApplyCalls, 1, "flushFast() must run deferred seasonal sync once");
+
+    // Idle settle timer (170ms) automatically finalizes pending drag color & seasonal sync
+    seasonalApplyCalls = 0;
+    engine.applyFast(Object.assign({}, baseCfg, { canvasBg: "#33ee77" }));
+    clk1.advance(200);
+    clk1.flushRaf();
+    assert.ok(styleEl.textContent.includes("#33ee77"), "Settle timer must automatically commit final color after pause");
+    assert.equal(seasonalApplyCalls, 1, "Settle timer must run full seasonal sync once after drag ends");
+
+    // destroy() clears any queued fast timers & rAF cleanly
+    engine.applyFast(Object.assign({}, baseCfg, { canvasBg: "#778899" }));
+    engine.destroy();
+    assert.equal(clk1.pendingRafs(), 0, "destroy() must cancel pending fast rAF");
+    assert.equal(clk1.pendingTimers(), 0, "destroy() must cancel pending fast throttle/settle timers");
+  } finally {
+    engine.destroy();
+  }
+
+  // 2) studio-panel.js: cardBg produces 0 titlebar IPCs; canvasBg debounces 25 drags into 1 IPC; change flushes immediately
+  const clk2 = createFakeClock();
+  const { doc: pDoc, win: pWin } = createMockDom();
+  const titleBarNativeCalls = [];
+  const titleBarIpcCalls = [];
+  Object.assign(pWin, {
+    performance: clk2.performance,
+    setTimeout: clk2.setTimeout,
+    clearTimeout: clk2.clearTimeout,
+    requestAnimationFrame: clk2.requestAnimationFrame,
+    cancelAnimationFrame: clk2.cancelAnimationFrame,
+    electronNativeAPI: { setTitleBarOverlay: (o) => titleBarNativeCalls.push(o) },
+  });
+  const te2 = createThemeEngine({ document: pDoc, window: pWin });
+  const panel = createStudioPanel({
+    document: pDoc,
+    window: pWin,
+    themeEngine: te2,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        if (ch === "agy-studio:sync-titlebar-overlay") titleBarIpcCalls.push(payload);
+        return { ok: true };
+      },
+      on: () => {},
+      sendSync: () => "ru",
+    },
+  });
+  try {
+    panel.init();
+    panel.applyRemoteState({
+      locale: "ru",
+      settings: {
+        appearance: { presetId: "custom", canvasBg: "#111218", cardBg: "#1a1b24", accentColor: "#3b82f6" },
+      },
+    });
+    panel.setOpen(true, { tab: "appearance", appSubTab: "theme" });
+    clk2.advance(500);
+    clk2.flushRaf();
+    titleBarIpcCalls.length = 0;
+    titleBarNativeCalls.length = 0;
+
+    const host = pDoc.getElementById("rudex-studio-host");
+    const rootEl = host.shadowRoot.querySelector(".studio-root");
+
+    // Drag cardBg 25 times -> 0 titlebar IPCs & 0 setTitleBarOverlay calls, Studio --rx-theme-surface updates via rAF
+    const cardInput = pDoc.createElement("input");
+    cardInput.type = "color";
+    cardInput.setAttribute("data-app-field", "cardBg");
+    rootEl.appendChild(cardInput);
+    for (let i = 1; i <= 25; i += 1) {
+      cardInput.value = `#2020${String(i).padStart(2, "0")}`;
+      rootEl.dispatchEvent({ type: "input", target: cardInput });
+      clk2.advance(6);
+    }
+    clk2.flushRaf();
+    clk2.advance(300);
+    clk2.flushRaf();
+    assert.equal(titleBarIpcCalls.length, 0, "Dragging cardBg must NOT fire sync-titlebar-overlay IPC");
+    assert.equal(titleBarNativeCalls.length, 0, "Dragging cardBg must NOT call setTitleBarOverlay");
+    assert.equal(
+      rootEl.style.getPropertyValue("--rx-theme-surface"),
+      "#202025",
+      "Studio Shadow DOM preview var --rx-theme-surface must reflect latest cardBg via rAF"
+    );
+
+    // Drag canvasBg 25 times (6ms apart) -> 0 IPCs mid-drag, exactly 1 debounced IPC after idle
+    const canvasInput = pDoc.createElement("input");
+    canvasInput.type = "color";
+    canvasInput.setAttribute("data-app-field", "canvasBg");
+    rootEl.appendChild(canvasInput);
+    for (let i = 1; i <= 25; i += 1) {
+      canvasInput.value = `#3030${String(i).padStart(2, "0")}`;
+      rootEl.dispatchEvent({ type: "input", target: canvasInput });
+      clk2.advance(6);
+    }
+    assert.equal(titleBarIpcCalls.length, 0, "Active canvasBg drag must debounce sync-titlebar-overlay IPC");
+    clk2.advance(160);
+    clk2.flushRaf();
+    assert.equal(titleBarIpcCalls.length, 1, "25 canvasBg input events must coalesce into 1 titlebar IPC after idle");
+    assert.equal(titleBarIpcCalls[0].appearance.canvasBg, "#303025");
+
+    // Releasing color picker (change event) immediately flushes both CSS and titlebar IPC with 0ms wait
+    canvasInput.value = "#445566";
+    rootEl.dispatchEvent({ type: "change", target: canvasInput });
+    assert.equal(titleBarIpcCalls.length, 2, "change event on color input must flush titlebar IPC immediately");
+    assert.equal(titleBarIpcCalls[1].appearance.canvasBg, "#445566");
+    const hostStyle = pDoc.getElementById("rudex-studio-theme");
+    assert.ok(hostStyle && hostStyle.textContent.includes("#445566"), "change event must flush host theme CSS immediately");
+  } finally {
+    panel.destroy();
+    te2.destroy();
   }
 });
