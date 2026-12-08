@@ -10,7 +10,7 @@ if not defined AGY_EXE if exist "%ProgramFiles%\Antigravity\Antigravity.exe" set
 if not defined AGY_EXE if exist "%ProgramFiles(x86)%\Antigravity\Antigravity.exe" set "AGY_EXE=%ProgramFiles(x86)%\Antigravity\Antigravity.exe"
 
 echo ========================================================
-echo   Rudex v6.3.1 -- Installer ^& Antigravity Patcher
+echo   Rudex v6.3.2 -- Installer ^& Antigravity Patcher
 echo ========================================================
 echo.
 
@@ -89,7 +89,7 @@ if not "%EXIT_CODE%"=="0" (
 
 if "%READONLY_MODE%"=="1" exit /b 0
 echo.
-echo Rudex v6.3.1 installed cleanly!
+echo Rudex v6.3.2 installed cleanly!
 if "%NO_RESTART%"=="1" (
   if defined ON_EXIT_FLAG (
     echo Close and reopen Antigravity once -- the passive on-exit activator will unlock app.asar automatically.

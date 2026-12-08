@@ -504,6 +504,8 @@ const DEFAULT_AUTUMN_LEAVES = Object.freeze({
   cursorRepel: true,
   cursorFade: false,
   cursorStrength: 100,
+  pauseOnBlur: true,
+  fpsMode: "auto", // "auto" (30/60) | "30" | "60" | "120" (native max rAF)
   palette: "classic",
   accentColor: "",
   uiStyle: "antigravity",
@@ -525,10 +527,19 @@ const DEFAULT_SNOW_CONFIG = Object.freeze({
   cursorRepel: true,
   cursorFade: false,
   cursorStrength: 100,
+  pauseOnBlur: true,
+  fpsMode: "auto", // "auto" (30/60) | "30" | "60" | "120" (native max rAF)
   palette: "classic",
   accentColor: "",
   uiStyle: "antigravity",
 });
+
+function normalizeSeasonalFpsMode(raw) {
+  const s = typeof raw === "string" || typeof raw === "number" ? String(raw).trim().toLowerCase() : "";
+  if (s === "30" || s === "60" || s === "120" || s === "auto") return s;
+  if (s === "max" || s === "native" || s === "unlimited" || s === "144" || s === "240") return "120";
+  return "auto";
+}
 
 function normalizeAutumnLeavesConfig(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -565,6 +576,8 @@ function normalizeAutumnLeavesConfig(raw) {
     cursorRepel: src.cursorRepel !== false,
     cursorFade: src.cursorFade === true,
     cursorStrength: clamp(src.cursorStrength, 10, 200, DEFAULT_AUTUMN_LEAVES.cursorStrength),
+    pauseOnBlur: src.pauseOnBlur !== false,
+    fpsMode: normalizeSeasonalFpsMode(src.fpsMode),
     palette,
     accentColor,
     uiStyle,
@@ -606,6 +619,8 @@ function normalizeSnowConfig(raw) {
     cursorRepel: src.cursorRepel !== false,
     cursorFade: src.cursorFade === true,
     cursorStrength: clamp(src.cursorStrength, 10, 200, DEFAULT_SNOW_CONFIG.cursorStrength),
+    pauseOnBlur: src.pauseOnBlur !== false,
+    fpsMode: normalizeSeasonalFpsMode(src.fpsMode),
     palette,
     accentColor,
     uiStyle,
@@ -841,8 +856,17 @@ function createAutumnLeavesEngine(opts) {
   const SPRITE_SIZE = 112;
   const MAX_SPRITE_CACHE = 76;
   // Calm 30 FPS in idle to cut CPU/GPU/battery drain; boost to 60 FPS during active cursor repel / typing gusts
+  // Users can override via config.fpsMode ("auto" | "30" | "60" | "120") and disable blur freeze via pauseOnBlur: false.
   const IDLE_FRAME_MS = 1000 / 30;
   const BOOST_FRAME_MS = 1000 / 60;
+  const isBlurPaused = () => Boolean(windowBlurred && config.pauseOnBlur !== false);
+  const getTargetFrameIntervalMs = (wallNow) => {
+    const mode = config.fpsMode || "auto";
+    if (mode === "120") return 0; // Native display refresh rate (120/144/240 Hz)
+    if (mode === "60") return BOOST_FRAME_MS;
+    if (mode === "30") return IDLE_FRAME_MS;
+    return wallNow < boostUntilMs ? BOOST_FRAME_MS : IDLE_FRAME_MS;
+  };
   const CORNER_TR_W = 168;
   const CORNER_TR_H = 152;
   const CORNER_BL_W = 96;
@@ -5854,7 +5878,7 @@ function createAutumnLeavesEngine(opts) {
         } else if (active && !destroyed) {
           lastTickMs = 0;
           syncAnchors();
-          if (!reducedMotion && !windowBlurred) ensureRafRunning();
+          if (!reducedMotion && !isBlurPaused()) ensureRafRunning();
         }
       };
       doc.addEventListener("visibilitychange", visibilityHandler);
@@ -5869,7 +5893,9 @@ function createAutumnLeavesEngine(opts) {
         pointer.vy = 0;
         pointer.lastMoveMs = 0;
         targets.forEach((entry) => { entry.prevCursorLx = NaN; });
-        stopRaf();
+        if (config.pauseOnBlur !== false) {
+          stopRaf();
+        }
       };
       windowFocusHandler = () => {
         windowBlurred = false;
@@ -5973,7 +5999,7 @@ function createAutumnLeavesEngine(opts) {
 
   const frameTick = (ts) => {
     rafId = null;
-    if (!active || destroyed || reducedMotion || docHidden || windowBlurred) return;
+    if (!active || destroyed || reducedMotion || docHidden || isBlurPaused()) return;
     if (targets.size === 0) return;
 
     const wallNow = nowMs();
@@ -5982,9 +6008,8 @@ function createAutumnLeavesEngine(opts) {
       lastFrameMs = 0;
       lastTickMs = 0;
     }
-    const isBoosted = wallNow < boostUntilMs;
-    const minInterval = isBoosted ? BOOST_FRAME_MS : IDLE_FRAME_MS;
-    if (lastFrameMs > 0 && (now - lastFrameMs) < minInterval * 0.85) {
+    const minInterval = getTargetFrameIntervalMs(wallNow);
+    if (minInterval > 0 && lastFrameMs > 0 && (now - lastFrameMs) < minInterval * 0.85) {
       rafId = win.requestAnimationFrame(frameTick);
       return;
     }
@@ -6050,13 +6075,13 @@ function createAutumnLeavesEngine(opts) {
       stepAndRenderEntry(entry, dt, false, wallNow);
     });
 
-    if (active && !destroyed && !reducedMotion && !docHidden && !windowBlurred && win && typeof win.requestAnimationFrame === "function") {
+    if (active && !destroyed && !reducedMotion && !docHidden && !isBlurPaused() && win && typeof win.requestAnimationFrame === "function") {
       rafId = win.requestAnimationFrame(frameTick);
     }
   };
 
   const ensureRafRunning = () => {
-    if (!active || destroyed || reducedMotion || docHidden || windowBlurred || targets.size === 0) return;
+    if (!active || destroyed || reducedMotion || docHidden || isBlurPaused() || targets.size === 0) return;
     if (rafId !== null) return;
     if (!win || typeof win.requestAnimationFrame !== "function") {
       renderStaticFrameAll();
@@ -6455,6 +6480,11 @@ function createAutumnLeavesEngine(opts) {
     });
 
     syncAnchors();
+    if (isBlurPaused()) {
+      stopRaf();
+    } else if (!reducedMotion && !docHidden && targets.size > 0) {
+      ensureRafRunning();
+    }
     if (hadTargets && (modeChanged || visualChanged || pileChanged || pileModeChanged || pileAmountChanged || fallHeightDelta !== 0) && !reducedMotion) {
       renderStaticFrameAll();
     }
@@ -6496,6 +6526,8 @@ function createAutumnLeavesEngine(opts) {
       mode: config.mode,
       count: targets.size,
       reducedMotion,
+      pausedByBlur: isBlurPaused(),
+      rafRunning: rafId !== null,
       pointerActive: pointerListenersAttached,
       cornerPaints: cornerPaintCount,
       config: Object.assign({}, config),

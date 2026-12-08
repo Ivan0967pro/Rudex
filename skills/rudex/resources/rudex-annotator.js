@@ -186,6 +186,7 @@ function createScreenshotAnnotator(options) {
   const onSendLiveEdit = typeof opts.onSendLiveEdit === "function" ? opts.onSendLiveEdit : null;
   const onExportedImage = typeof opts.onExportedImage === "function" ? opts.onExportedImage : null;
   const onNotify = typeof opts.onNotify === "function" ? opts.onNotify : null;
+  const onVisibilityChange = typeof opts.onVisibilityChange === "function" ? opts.onVisibilityChange : null;
 
   const st = {
     open: false,
@@ -445,6 +446,7 @@ function createScreenshotAnnotator(options) {
   function open(openOpts) {
     const o = openOpts && typeof openOpts === "object" ? openOpts : {};
     st.open = true;
+    try { if (onVisibilityChange) onVisibilityChange(true); } catch (_e) {}
     st.noteText = String(o.noteText || "");
     st.statusMsg = "";
     st.pendingTextPos = null;
@@ -486,6 +488,7 @@ function createScreenshotAnnotator(options) {
     cancelDrawRaf();
     st.captureSeq += 1;
     st.open = false;
+    try { if (onVisibilityChange) onVisibilityChange(false); } catch (_e) {}
     st.loading = false;
     st.attaching = false;
     if (mountEl) mountEl.style.visibility = "";

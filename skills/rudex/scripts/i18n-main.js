@@ -215,6 +215,8 @@ const DEFAULT_AUTUMN_LEAVES = {
   cursorStrength: 100,
   cornerGlow: true,
   typingGust: true,
+  pauseOnBlur: true,
+  fpsMode: "auto",
   palette: "classic",
 };
 const DEFAULT_SNOW_CONFIG = {
@@ -230,6 +232,8 @@ const DEFAULT_SNOW_CONFIG = {
   fallHeight: 158,
   cornerGlow: true,
   typingGust: true,
+  pauseOnBlur: true,
+  fpsMode: "auto",
   palette: "classic",
   engine: "rudex",
 };
@@ -702,6 +706,11 @@ function sanitizeAppearance(raw) {
   };
   const alSrc = src.autumnLeaves && typeof src.autumnLeaves === "object" && !Array.isArray(src.autumnLeaves) ? src.autumnLeaves : {};
   const alPal = typeof alSrc.palette === "string" ? alSrc.palette.trim().toLowerCase() : "";
+  const normFpsMode = (v) => {
+    const s = typeof v === "string" || typeof v === "number" ? String(v).trim().toLowerCase() : "";
+    if (s === "30" || s === "60" || s === "120" || s === "auto") return s;
+    return "auto";
+  };
   const alPileMode = resolvePileMode(alSrc, DEFAULT_AUTUMN_LEAVES.pileMode);
   const autumnLeaves = {
     density: Math.round(clampNum(alSrc.density, 15, 100, DEFAULT_AUTUMN_LEAVES.density)),
@@ -716,6 +725,8 @@ function sanitizeAppearance(raw) {
     cursorStrength: Math.round(clampNum(alSrc.cursorStrength, 10, 200, DEFAULT_AUTUMN_LEAVES.cursorStrength)),
     cornerGlow: alSrc.cornerGlow !== false,
     typingGust: alSrc.typingGust !== false,
+    pauseOnBlur: alSrc.pauseOnBlur !== false,
+    fpsMode: normFpsMode(alSrc.fpsMode),
     palette: VALID_AUTUMN_PALETTES.has(alPal) ? alPal : DEFAULT_AUTUMN_LEAVES.palette,
   };
   const snSrc = src.snowConfig && typeof src.snowConfig === "object" && !Array.isArray(src.snowConfig) ? src.snowConfig : {};
@@ -734,6 +745,8 @@ function sanitizeAppearance(raw) {
     fallHeight: Math.round(clampNum(snSrc.fallHeight, 80, 360, DEFAULT_SNOW_CONFIG.fallHeight)),
     cornerGlow: snSrc.cornerGlow !== false,
     typingGust: snSrc.typingGust !== false,
+    pauseOnBlur: snSrc.pauseOnBlur !== false,
+    fpsMode: normFpsMode(snSrc.fpsMode),
     palette: VALID_SNOW_PALETTES.has(snPal) ? snPal : DEFAULT_SNOW_CONFIG.palette,
     engine: VALID_SNOW_ENGINES.has(snSrc.engine) ? snSrc.engine : DEFAULT_SNOW_CONFIG.engine,
   };
@@ -5142,7 +5155,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.3.1");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.3.2");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -10059,7 +10072,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.3.1",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.3.2",
         outPath,
       });
       return res;

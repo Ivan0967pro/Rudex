@@ -1203,6 +1203,8 @@ function spDefaultAppearance() {
       cursorRepel: true,
       cursorFade: false,
       cursorStrength: 100,
+      pauseOnBlur: true,
+      fpsMode: "auto",
       palette: "classic",
     },
     snowConfig: {
@@ -1218,6 +1220,8 @@ function spDefaultAppearance() {
       fallHeight: 158,
       cornerGlow: true,
       typingGust: true,
+      pauseOnBlur: true,
+      fpsMode: "auto",
       palette: "classic",
       engine: "rudex",
     },
@@ -1364,6 +1368,8 @@ function spNormalizeAutumnLeaves(raw) {
     cursorRepel: src.cursorRepel !== false,
     cursorFade: src.cursorFade === true,
     cursorStrength: clamp(src.cursorStrength, 10, 200, 100),
+    pauseOnBlur: src.pauseOnBlur !== false,
+    fpsMode: ["auto", "30", "60", "120"].indexOf(String(src.fpsMode || "").trim()) >= 0 ? String(src.fpsMode).trim() : "auto",
     palette: pal,
   };
 }
@@ -1393,6 +1399,8 @@ function spNormalizeSnowConfig(raw) {
     fallHeight: clamp(src.fallHeight, 80, 360, 158),
     cornerGlow: src.cornerGlow !== false,
     typingGust: src.typingGust !== false,
+    pauseOnBlur: src.pauseOnBlur !== false,
+    fpsMode: ["auto", "30", "60", "120"].indexOf(String(src.fpsMode || "").trim()) >= 0 ? String(src.fpsMode).trim() : "auto",
     palette: pal,
     engine: src.engine === "native" ? "native" : "rudex",
   };
@@ -2013,7 +2021,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.3.1", dictEntries: 4150, dynamicRulesCount: 512 };
+    : { version: "6.3.2", dictEntries: 4150, dynamicRulesCount: 512 };
 
   const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
 
@@ -2366,6 +2374,8 @@ function createStudioPanel(options) {
   let popoverMountEl = null;
   let exportDoneTimer = null;
   let overlayDodgeTimer = null;
+  let wcvPortalActive = false;
+  let wcvPortalReassertTimer = null;
   let overlayDodgeRafId = 0;
   let overlaySettleTimers = [];
   let layoutResizeObs = null;
@@ -4255,8 +4265,10 @@ function createStudioPanel(options) {
       return { isGenerating: false, hasCancelBtn: false, isThinking: false, thinkingSec: 0, respFloatTok: 0, respTokens: 0, chatTokens: 0, userMsgCount: 0, respCount: 0, lastResp: null, firstUserNorm: "", modelName: "", contextLabel: "" };
     }
     try {
-      const rawResponses = doc.querySelectorAll('[data-testid="agent-response"]');
-      const rawUserMsgs = doc.querySelectorAll('[data-testid="user-message-content"]');
+      const activeScope = resolveActiveConversationScope();
+      const queryRoot = activeScope || doc;
+      const rawResponses = queryRoot.querySelectorAll('[data-testid="agent-response"]');
+      const rawUserMsgs = queryRoot.querySelectorAll('[data-testid="user-message-content"]');
       const responses = [];
       for (let i = 0; rawResponses && i < rawResponses.length; i += 1) {
         const r = rawResponses[i];
@@ -4276,8 +4288,8 @@ function createStudioPanel(options) {
       const lastResp = respCount > 0 ? responses[respCount - 1] : null;
 
       let hasCancelBtn = false;
-      if (typeof doc.querySelectorAll === "function") {
-        const cancelEls = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]');
+      if (typeof queryRoot.querySelectorAll === "function") {
+        const cancelEls = queryRoot.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]');
         for (let i = 0; cancelEls && i < cancelEls.length; i += 1) {
           const cb = cancelEls[i];
           if (!cb || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(cb))) continue;
@@ -4288,8 +4300,8 @@ function createStudioPanel(options) {
         }
       }
       let isGenerating = hasCancelBtn;
-      if (!isGenerating && typeof doc.querySelectorAll === "function") {
-        const pendingBtns = doc.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
+      if (!isGenerating && typeof queryRoot.querySelectorAll === "function") {
+        const pendingBtns = queryRoot.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
         for (let i = 0; pendingBtns && i < pendingBtns.length; i += 1) {
           const pb = pendingBtns[i];
           if (!pb || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(pb))) continue;
@@ -4301,8 +4313,8 @@ function createStudioPanel(options) {
       }
       let isThinking = false;
       const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запущено\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
+      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|starting\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запускает\S*\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
+      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|started\s+\d+\s+subagents?|invoked\s+subagent:|запущен[оаы]?\s+(?:\d+\s+)?субагент\S*|show\s+\d+\s+more\s+subagents?|показать\s+ещ[её]\s+\d+\s+субагент\S*|subagent\s+ended|субагент\S*\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
       if (lastResp) {
         const statusEls = typeof lastResp.querySelectorAll === "function"
           ? lastResp.querySelectorAll('h6, [role="status"], [data-testid*="status"]')
@@ -4328,6 +4340,10 @@ function createStudioPanel(options) {
           for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
             const bn = busyNodes[i];
             if (!bn || hasMarkdownRootAncestor(bn, lastResp) || isHiddenAncestor(bn, doc.body)) continue;
+            if (typeof bn.getAttribute === "function" && bn.getAttribute("role") === "progressbar") {
+              const vNow = bn.getAttribute("aria-valuenow");
+              if (vNow !== null && vNow !== "" && bn.getAttribute("data-state") !== "indeterminate") continue;
+            }
             isGenerating = true;
             break;
           }
@@ -4335,9 +4351,9 @@ function createStudioPanel(options) {
       }
       if (!isGenerating) {
         const composerBtnSet = new Set();
-        const composerBtns = doc.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title], button[data-testid="input-cancel-button"]');
+        const composerBtns = queryRoot.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title], button[data-testid="input-cancel-button"]');
         for (let i = 0; composerBtns && i < composerBtns.length; i += 1) composerBtnSet.add(composerBtns[i]);
-        const nativeComp = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+        const nativeComp = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(queryRoot) : null;
         if (nativeComp && nativeComp.container && typeof nativeComp.container.querySelectorAll === "function") {
           const ncBtns = nativeComp.container.querySelectorAll("button[aria-label], button[title], button[data-testid]");
           for (let i = 0; ncBtns && i < ncBtns.length; i += 1) composerBtnSet.add(ncBtns[i]);
@@ -5324,7 +5340,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.3.1";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.3.2";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -5362,6 +5378,22 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.3.2": {
+      ru: [
+        { icon: "sparkles", title: "FPS и пауза снега / листьев", desc: "Выбор частоты кадров (Авто 30/60, 30, 60, Макс 120+ FPS) и отключение заморозки в фоне." },
+        { icon: "bolt", title: "Старые чаты с субагентами без зависаний", desc: "Завершённые «Запущено N субагента», диктовка, прогресс-бары и Split View больше не блокируют отправку." },
+        { icon: "monitor", title: "Встроенный браузер без багов", desc: "Убран двойной текст в адресной строке, а Studio и Аннотатор больше не прячутся за окном браузера." },
+        { icon: "layout", title: "Карточки команд и ровные вложения", desc: "Карточки подтверждения команд изолированы от стиля чата, моно-шрифт и миниатюры выровнены." },
+        { icon: "sliders", title: "Конструктор виджетов и автоязык", desc: "Скрытие любых плашек («Думает», RU/EN, TPS, квоты) + пресет «Минимум» и автоязык по ОС." },
+      ],
+      en: [
+        { icon: "sparkles", title: "Snow & Leaves FPS + Blur Control", desc: "Pick frame rate (Auto 30/60, 30, 60, Max 120+ FPS) and optionally keep animating when unfocused." },
+        { icon: "bolt", title: "Idle Subagent Chats Send Normally", desc: "Past subagent summaries, voice dictation, static progress bars & Split View no longer hijack messages." },
+        { icon: "monitor", title: "Built-in Browser Polish", desc: "Fixed doubled URL bar text and kept Studio & Screenshot Annotator above WebContentsView." },
+        { icon: "layout", title: "Command Cards & Attachment Alignment", desc: "Isolated command-approval cards from composer themes with aligned monospace overlays & thumbnails." },
+        { icon: "sliders", title: "Custom Widgets & Auto-Locale", desc: "Toggle any badge (Thinking, RU/EN, TPS, quota) + Minimal preset & OS RU/EN auto-detection." },
+      ],
+    },
     "6.3.1": {
       ru: [
         { icon: "bolt", title: "Совместимость со свежим Antigravity", desc: "Исправлен запуск при конфликте lastAgentCount в tray.js + автооткат при ошибках патча." },
@@ -5397,7 +5429,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.3.1").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.3.2").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -5439,9 +5471,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.3.1" },
+          installed: realU.installed || { version: pluginMeta.version || "6.3.2" },
           remote: {
-            version: pluginMeta.version || "6.3.1",
+            version: pluginMeta.version || "6.3.2",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -5453,7 +5485,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.3.1").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.3.2").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -8057,6 +8089,31 @@ function createStudioPanel(options) {
               </div>
               <button type="button" class="switch${sc.typingGust ? " is-on" : ""}" role="switch" aria-checked="${sc.typingGust ? "true" : "false"}" data-action="toggle-snow-flag" data-key="typingGust" aria-label="${escAttr(isRu ? "Порыв при печати" : "Typing wind gust")}"><span class="switch-thumb"></span></button>
             </div>
+            <div class="row-item opt-row-stack">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Качество анимации (FPS)" : "Animation Frame Rate (FPS)")}</span>
+                <span class="row-desc">${escHtml(sc.fpsMode === "120"
+                  ? (isRu ? "Максимальная плавность в частоте монитора (120 / 144 / 240 Гц без лимита)." : "Uncapped native display refresh rate (120 / 144 / 240 Hz).")
+                  : (sc.fpsMode === "60"
+                    ? (isRu ? "Постоянные 60 FPS даже в покое — идеально для мощного ПК." : "Steady 60 FPS even while idle — great for desktop PCs.")
+                    : (sc.fpsMode === "30"
+                      ? (isRu ? "Экономные 30 FPS для минимальной нагрузки на GPU и батарею." : "Power-saving 30 FPS for minimal GPU & battery usage.")
+                      : (isRu ? "Авто: спокойные 30 FPS в покое и разгон до 60 FPS при движении мыши и печати." : "Auto: calm 30 FPS when idle, boosting to 60 FPS during cursor movement & typing."))))}</span>
+              </div>
+              <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Качество анимации снега (FPS)" : "Snow animation frame rate")}">
+                <button type="button" class="subtab-btn${sc.fpsMode === "auto" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="auto">${escHtml(isRu ? "Авто 30/60" : "Auto 30/60")}</button>
+                <button type="button" class="subtab-btn${sc.fpsMode === "30" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="30">30 FPS</button>
+                <button type="button" class="subtab-btn${sc.fpsMode === "60" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="60">60 FPS</button>
+                <button type="button" class="subtab-btn${sc.fpsMode === "120" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="120">${escHtml(isRu ? "Макс (120+)" : "Max (120+)")}</button>
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Замораживать в неактивном окне" : "Pause when window loses focus")}</span>
+                <span class="row-desc">${escHtml(isRu ? "При переключении на второе окно анимация ставится на паузу. Отключите, чтобы снег шёл постоянно." : "Pauses animation while another window is focused. Turn off to keep snow falling continuously.")}</span>
+              </div>
+              <button type="button" class="switch${sc.pauseOnBlur !== false ? " is-on" : ""}" role="switch" aria-checked="${sc.pauseOnBlur !== false ? "true" : "false"}" data-action="toggle-snow-flag" data-key="pauseOnBlur" aria-label="${escAttr(isRu ? "Замораживать снег в неактивном окне" : "Pause snow when window loses focus")}"><span class="switch-thumb"></span></button>
+            </div>
           ` : ""}
           ${eff === "snow" ? `
             <div class="row-item${snowAvail ? "" : " is-disabled"}"${snowAvail ? "" : ' aria-disabled="true" inert'}>
@@ -8159,6 +8216,31 @@ function createStudioPanel(options) {
                 <span class="row-desc">${escHtml(isRu ? "При наборе текста лёгкий порыв ветра приподнимает листья на кромке." : "A gentle gust lifts resting rim leaves as you type.")}</span>
               </div>
               <button type="button" class="switch${al.typingGust ? " is-on" : ""}" role="switch" aria-checked="${al.typingGust ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="typingGust" aria-label="${escAttr(isRu ? "Порыв при печати" : "Typing wind gust")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Качество анимации (FPS)" : "Animation Frame Rate (FPS)")}</span>
+                <span class="row-desc">${escHtml(al.fpsMode === "120"
+                  ? (isRu ? "Максимальная плавность в частоте монитора (120 / 144 / 240 Гц без лимита)." : "Uncapped native display refresh rate (120 / 144 / 240 Hz).")
+                  : (al.fpsMode === "60"
+                    ? (isRu ? "Постоянные 60 FPS даже в покое — идеально для мощного ПК." : "Steady 60 FPS even while idle — great for desktop PCs.")
+                    : (al.fpsMode === "30"
+                      ? (isRu ? "Экономные 30 FPS для минимальной нагрузки на GPU и батарею." : "Power-saving 30 FPS for minimal GPU & battery usage.")
+                      : (isRu ? "Авто: спокойные 30 FPS в покое и разгон до 60 FPS при движении мыши и печати." : "Auto: calm 30 FPS when idle, boosting to 60 FPS during cursor movement & typing."))))}</span>
+              </div>
+              <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Качество анимации листьев (FPS)" : "Leaf animation frame rate")}">
+                <button type="button" class="subtab-btn${al.fpsMode === "auto" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="auto">${escHtml(isRu ? "Авто 30/60" : "Auto 30/60")}</button>
+                <button type="button" class="subtab-btn${al.fpsMode === "30" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="30">30 FPS</button>
+                <button type="button" class="subtab-btn${al.fpsMode === "60" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="60">60 FPS</button>
+                <button type="button" class="subtab-btn${al.fpsMode === "120" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="120">${escHtml(isRu ? "Макс (120+)" : "Max (120+)")}</button>
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Замораживать в неактивном окне" : "Pause when window loses focus")}</span>
+                <span class="row-desc">${escHtml(isRu ? "При переключении на второе окно анимация ставится на паузу. Отключите, чтобы листья падали постоянно." : "Pauses animation while another window is focused. Turn off to keep leaves falling continuously.")}</span>
+              </div>
+              <button type="button" class="switch${al.pauseOnBlur !== false ? " is-on" : ""}" role="switch" aria-checked="${al.pauseOnBlur !== false ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="pauseOnBlur" aria-label="${escAttr(isRu ? "Замораживать листья в неактивном окне" : "Pause leaves when window loses focus")}"><span class="switch-thumb"></span></button>
             </div>
           ` : ""}
         </div>
@@ -10063,7 +10145,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.3.1";
+    const ver = inst.version || pluginMeta.version || "6.3.2";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -10555,7 +10637,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.3.1")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.3.2")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -12700,9 +12782,40 @@ function createStudioPanel(options) {
     return false;
   }
 
+  function resolveActiveConversationScope() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return null;
+    try {
+      const views = doc.querySelectorAll('[data-testid="conversation-view"]');
+      if (!views || views.length <= 1) return null;
+      let visibleCount = 0;
+      for (let i = 0; i < views.length; i += 1) {
+        if (views[i] && !isHiddenAncestor(views[i], doc.body)) visibleCount += 1;
+      }
+      if (visibleCount <= 1) return null;
+      const ae = doc.activeElement;
+      if (ae && typeof ae.closest === "function") {
+        const aeView = ae.closest('[data-testid="conversation-view"]');
+        if (aeView && !isHiddenAncestor(aeView, doc.body)) return aeView;
+      }
+      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+      const anchor = (nc && (nc.editable || nc.container)) || null;
+      if (anchor && typeof anchor.closest === "function") {
+        const ncView = anchor.closest('[data-testid="conversation-view"]');
+        if (ncView && !isHiddenAncestor(ncView, doc.body)) return ncView;
+      }
+    } catch (_e) {}
+    return null;
+  }
+
   function hasActiveSwarmOrSubagentsInDom() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
+      const activeScope = resolveActiveConversationScope();
+      const isOtherPaneNode = (el) => {
+        if (!activeScope || !el || typeof el.closest !== "function") return false;
+        const ownView = el.closest('[data-testid="conversation-view"]');
+        return Boolean(ownView && ownView !== activeScope);
+      };
       // 1. Explicit Stop Subagent / Stop All Subagents controls
       const stopSubBtns = doc.querySelectorAll(
         '[data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], ' +
@@ -12712,26 +12825,46 @@ function createStudioPanel(options) {
       );
       for (let i = 0; stopSubBtns && i < stopSubBtns.length; i += 1) {
         const b = stopSubBtns[i];
-        if (!b || isUiOverlayNode(b) || isHiddenAncestor(b, doc.body)) continue;
+        if (!b || isUiOverlayNode(b) || isOtherPaneNode(b) || isHiddenAncestor(b, doc.body)) continue;
         return true;
       }
       // 2. Active Swarm header/tab/roster counters (Unicode-safe boundaries — JS \b fails on Cyrillic!)
-      const SW_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+      // Require an explicit active verb/state next to "субагент*" so historical "Запущено 2 субагента" /
+      // "Показать ещё 3 субагента" collapsible summaries in idle chats NEVER false-positive as running.
+      const SW_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+(?:работа\S*|в\s+работе|выполня\S*|активн\S*))(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
       const SW_CTX_WORD_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:done|finished|waiting|готово|завершено|жд[её]т|ожидает|swarm|рой|роя|agents?|агент\S*|workers?|воркер\S*|subagents?|субагент\S*|manage|управление|overview|обзор|board|доска)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+      const SW_HISTORY_OR_IDLE_RE = /^(?:started\s+\d+\s+subagents?|show\s+\d+\s+more\s+subagents?|запущен[оаы]?\s+\d+\s+субагент\S*|показать\s+ещ[её]\s+\d+\s+субагент\S*)$|^(?:invoked\s+subagent:|запущен\s+субагент:)|swarm\s+stalled|no\s+swarm\s+in\s+this\s+conversation|рой\s+остановился|в\s+этом\s+чате\s+нет\s+активного\s+роя|subagent\s+ended|субагент\S*\s+завершил/i;
+      const SW_STARTING_SUBAGENT_RE = /^(?:starting\s+[1-9]\d*\s+subagents?|запускает\S*\s+[1-9]\d*\s+субагент\S*)$/i;
       const directSwActive = typeof doc.getElementById === "function" ? doc.getElementById("sw-active") : null;
-      if (directSwActive && !isHiddenAncestor(directSwActive, doc.body)) {
+      if (directSwActive && !isOtherPaneNode(directSwActive) && !isHiddenAncestor(directSwActive, doc.body)) {
         const swTxt = String(directSwActive.textContent || "").trim();
-        if (SW_ACTIVE_COUNT_RE.test(swTxt)) return true;
+        if (SW_ACTIVE_COUNT_RE.test(swTxt) && !SW_HISTORY_OR_IDLE_RE.test(swTxt)) return true;
       }
       const swarmCandidates = doc.querySelectorAll(
         '.swarm-tabbar, #swarm-pane header, #swarm-roster, [data-testid*="swarm"], [data-testid*="subagent"], [id*="swarm"], [class*="swarm"]'
       );
       for (let i = 0; swarmCandidates && i < swarmCandidates.length && i < 48; i += 1) {
         const el = swarmCandidates[i];
-        if (!el || isUiOverlayNode(el) || isHiddenAncestor(el, doc.body)) continue;
-        if (typeof el.closest === "function" && el.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-markdown-root], [data-testid="user-message-content"], .monaco-editor, code, pre')) continue;
+        if (!el || isUiOverlayNode(el) || isOtherPaneNode(el) || isHiddenAncestor(el, doc.body)) continue;
+        if (typeof el.closest === "function" && el.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-markdown-root], [data-testid="user-message-content"], [data-testid="worked-for-collapsible"], .monaco-editor, code, pre')) continue;
         const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
         if (!txt) continue;
+        const elTid = typeof el.getAttribute === "function" ? String(el.getAttribute("data-testid") || "") : "";
+        // Antigravity's historical subagent collapsible ("Started N subagents" / "Запущено N субагентов") stays in DOM permanently
+        // after subagents finish or stop. Only treat it as live when actively "Starting N subagents", displaying an active verb count,
+        // or carrying any visible live spinner.
+        if (elTid === "subagent-group-collapsible" || (typeof el.closest === "function" && el.closest('[data-testid="subagent-group-collapsible"]'))) {
+          if (SW_STARTING_SUBAGENT_RE.test(txt)) return true;
+          if (txt.length <= 260 && SW_ACTIVE_COUNT_RE.test(txt) && !SW_HISTORY_OR_IDLE_RE.test(txt)) return true;
+          if (typeof el.querySelectorAll === "function") {
+            const spinners = el.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin');
+            for (let si = 0; spinners && si < spinners.length; si += 1) {
+              if (spinners[si] && !isHiddenAncestor(spinners[si], doc.body)) return true;
+            }
+          }
+          continue;
+        }
+        if (SW_HISTORY_OR_IDLE_RE.test(txt)) continue;
         if (txt.length <= 260 && SW_ACTIVE_COUNT_RE.test(txt) && SW_CTX_WORD_RE.test(txt)) {
           return true;
         }
@@ -12741,6 +12874,7 @@ function createStudioPanel(options) {
             const b = badges[bi];
             if (!b || b.childElementCount > 0) continue;
             const bt = String(b.textContent || "").trim();
+            if (!bt || SW_HISTORY_OR_IDLE_RE.test(bt)) continue;
             if (/^(?:working|running|thinking|streaming|работает|работают|в\s+работе|думает|выполняет)$/i.test(bt) && !isHiddenAncestor(b, doc.body)) return true;
             if (SW_ACTIVE_COUNT_RE.test(bt) && bt.length <= 42 && !isHiddenAncestor(b, doc.body)) return true;
           }
@@ -12753,7 +12887,8 @@ function createStudioPanel(options) {
   function isSendPendingNow() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const pendingBtns = doc.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"]');
+      const rootScope = resolveActiveConversationScope() || doc;
+      const pendingBtns = rootScope.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"]');
       for (let i = 0; pendingBtns && i < pendingBtns.length; i += 1) {
         const b = pendingBtns[i];
         if (!b) continue;
@@ -12770,49 +12905,61 @@ function createStudioPanel(options) {
   function buildMainWorldIsRunningProbeScript() {
     return `(() => {
       try {
-        const roots = [];
-        const pushUnique = (el) => { if (el && roots.indexOf(el) === -1) roots.push(el); };
+        const focusedRoots = [];
+        const fallbackRoots = [];
+        const pushUnique = (arr, el) => { if (el && arr.indexOf(el) === -1) arr.push(el); };
         const ae = document.activeElement;
         if (ae && typeof ae.closest === "function") {
           const aeBox = ae.closest('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer, form');
           if (aeBox) {
-            pushUnique(aeBox.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
-            pushUnique(aeBox);
+            pushUnique(focusedRoots, aeBox.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+            pushUnique(focusedRoots, aeBox);
           }
         }
-        pushUnique(document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
-        pushUnique(document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer'));
+        pushUnique(fallbackRoots, document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+        pushUnique(fallbackRoots, document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer'));
         const boolKeys = ["isRunning", "isGenerating", "isStreaming", "isAgentRunning", "isInvocationRunning", "canCancel", "isExecuting", "hasActiveSubagents", "isSwarmActive"];
-        let sawFalse = false;
-        for (let r = 0; r < roots.length; r += 1) {
-          let curEl = roots[r];
-          for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
-            const keys = Object.keys(curEl);
-            let fiber = null;
-            for (let ki = 0; ki < keys.length; ki += 1) {
-              if (keys[ki].startsWith("__reactFiber$") || keys[ki].startsWith("__reactInternalInstance$")) {
-                fiber = curEl[keys[ki]];
-                break;
-              }
-            }
-            let f = fiber;
-            for (let hop = 0; f && hop < 18; hop += 1) {
-              const p = f.memoizedProps || f.pendingProps;
-              if (p && typeof p === "object") {
-                for (let bi = 0; bi < boolKeys.length; bi += 1) {
-                  const bk = boolKeys[bi];
-                  if (typeof p[bk] === "boolean") {
-                    if (p[bk] === true) return true;
-                    sawFalse = true;
-                  }
+        const isVoiceAudioProps = (p) => Boolean(
+          p && ("audioPhase" in p || "hasMicrophone" in p || "isAudioStreamingAvailable" in p || "isSubmittingAudio" in p || "isFinalizing" in p)
+        );
+        const probeRoots = (roots) => {
+          let sawFalse = false;
+          for (let r = 0; r < roots.length; r += 1) {
+            let curEl = roots[r];
+            for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
+              const keys = Object.keys(curEl);
+              let fiber = null;
+              for (let ki = 0; ki < keys.length; ki += 1) {
+                if (keys[ki].startsWith("__reactFiber$") || keys[ki].startsWith("__reactInternalInstance$")) {
+                  fiber = curEl[keys[ki]];
+                  break;
                 }
               }
-              f = f.return;
+              let f = fiber;
+              for (let hop = 0; f && hop < 18; hop += 1) {
+                const p = f.memoizedProps || f.pendingProps;
+                if (p && typeof p === "object") {
+                  for (let bi = 0; bi < boolKeys.length; bi += 1) {
+                    const bk = boolKeys[bi];
+                    if (bk === "isStreaming" && isVoiceAudioProps(p)) continue;
+                    if (typeof p[bk] === "boolean") {
+                      if (p[bk] === true) return true;
+                      sawFalse = true;
+                    }
+                  }
+                }
+                f = f.return;
+              }
+              curEl = curEl.parentElement;
             }
-            curEl = curEl.parentElement;
           }
+          return sawFalse ? false : null;
+        };
+        if (focusedRoots.length > 0) {
+          const focusedRes = probeRoots(focusedRoots);
+          if (typeof focusedRes === "boolean") return focusedRes;
         }
-        if (sawFalse) return false;
+        return probeRoots(fallbackRoots);
       } catch (_e) {}
       return null;
     })()`;
@@ -13022,7 +13169,8 @@ function createStudioPanel(options) {
   function hasIdleNativeSendButtonNow() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const sendBtns = doc.querySelectorAll('[data-testid="send-button"], [data-testid="input-send-button"], button.agy-send-button');
+      const rootScope = resolveActiveConversationScope() || doc;
+      const sendBtns = rootScope.querySelectorAll('[data-testid="send-button"], [data-testid="input-send-button"], button.agy-send-button');
       for (let i = 0; sendBtns && i < sendBtns.length; i += 1) {
         const b = sendBtns[i];
         if (!b) continue;
@@ -13041,7 +13189,9 @@ function createStudioPanel(options) {
   function hasLiveDomAgentRunningSignal() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const busyBtns = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]');
+      const activeScope = resolveActiveConversationScope();
+      const queryRoot = activeScope || doc;
+      const busyBtns = queryRoot.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]');
       for (let i = 0; busyBtns && i < busyBtns.length; i += 1) {
         const b = busyBtns[i];
         if (!b) continue;
@@ -13056,9 +13206,9 @@ function createStudioPanel(options) {
       if (hasActiveSwarmOrSubagentsInDom()) return true;
       // Also check composer stop/cancel/queue buttons by aria-label/title (covers active subagent & div composer states!)
       const compBtnSet = new Set();
-      const labeledBtns = doc.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title]');
+      const labeledBtns = queryRoot.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title]');
       for (let i = 0; labeledBtns && i < labeledBtns.length; i += 1) compBtnSet.add(labeledBtns[i]);
-      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(activeScope || doc) : null;
       if (nc && nc.container && typeof nc.container.querySelectorAll === "function") {
         const ncBtns = nc.container.querySelectorAll("button[aria-label], button[title], button[data-testid]");
         for (let i = 0; ncBtns && i < ncBtns.length; i += 1) compBtnSet.add(ncBtns[i]);
@@ -13079,10 +13229,10 @@ function createStudioPanel(options) {
         }
       }
       const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запущено\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
+      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|started\s+\d+\s+subagents?|invoked\s+subagent:|запущен[оаы]?\s+(?:\d+\s+)?субагент\S*|show\s+\d+\s+more\s+subagents?|показать\s+ещ[её]\s+\d+\s+субагент\S*|subagent\s+ended|субагент\S*\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
+      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|starting\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запускает\S*\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
       // Check visible streaming / waiting-for-subagent status inside the latest agent response if pollStream hasn't ticked yet
-      const resps = doc.querySelectorAll('[data-testid="agent-response"]');
+      const resps = queryRoot.querySelectorAll('[data-testid="agent-response"]');
       if (resps && resps.length > 0) {
         const lastR = resps[resps.length - 1];
         if (lastR && !isHiddenAncestor(lastR, doc.body) && typeof lastR.querySelectorAll === "function") {
@@ -13096,7 +13246,12 @@ function createStudioPanel(options) {
           }
           const busyNodes = lastR.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin, [role="progressbar"], [data-testid*="spinner"]');
           for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
-            if (!busyNodes[i] || hasMarkdownRootAncestor(busyNodes[i], lastR) || isHiddenAncestor(busyNodes[i], doc.body)) continue;
+            const bn = busyNodes[i];
+            if (!bn || hasMarkdownRootAncestor(bn, lastR) || isHiddenAncestor(bn, doc.body)) continue;
+            if (typeof bn.getAttribute === "function" && bn.getAttribute("role") === "progressbar") {
+              const vNow = bn.getAttribute("aria-valuenow");
+              if (vNow !== null && vNow !== "" && bn.getAttribute("data-state") !== "indeterminate") continue;
+            }
             return true;
           }
         }
@@ -13212,7 +13367,7 @@ function createStudioPanel(options) {
       return false;
     }
     if (!doc || typeof rv5FindNativeComposer !== "function") return false;
-    const { container, editable } = rv5FindNativeComposer(doc);
+    const { container, editable } = rv5FindNativeComposer(resolveActiveConversationScope() || doc);
     if (!editable) return false;
     const curText = typeof rv5ReadEditableText === "function" ? String(rv5ReadEditableText(editable) || "").trim() : String(editable.textContent || "").trim();
     if (curText) {
@@ -21031,9 +21186,16 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       return;
     }
+    if (action === "set-autumn-fps-mode") {
+      const fm = String(actionEl.getAttribute("data-val") || "auto").trim();
+      if (fm === "auto" || fm === "30" || fm === "60" || fm === "120") {
+        updateAutumnLeavesField("fpsMode", fm, false);
+      }
+      return;
+    }
     if (action === "toggle-autumn-flag") {
       const aKey = String(actionEl.getAttribute("data-key") || "");
-      if (aKey === "pile" || aKey === "pileCursor" || aKey === "cornerGlow" || aKey === "typingGust" || aKey === "cursorRepel" || aKey === "cursorFade") {
+      if (aKey === "pile" || aKey === "pileCursor" || aKey === "cornerGlow" || aKey === "typingGust" || aKey === "cursorRepel" || aKey === "cursorFade" || aKey === "pauseOnBlur") {
         const curAl = spNormalizeAutumnLeaves(state.settings.appearance && state.settings.appearance.autumnLeaves);
         updateAutumnLeavesField(aKey, !curAl[aKey], false);
       }
@@ -21056,9 +21218,16 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       return;
     }
+    if (action === "set-snow-fps-mode") {
+      const sfm = String(actionEl.getAttribute("data-val") || "auto").trim();
+      if (sfm === "auto" || sfm === "30" || sfm === "60" || sfm === "120") {
+        updateSnowConfigField("fpsMode", sfm, false);
+      }
+      return;
+    }
     if (action === "toggle-snow-flag") {
       const sKey = String(actionEl.getAttribute("data-key") || "");
-      if (sKey === "pile" || sKey === "pileCursor" || sKey === "cursorRepel" || sKey === "cursorFade" || sKey === "cornerGlow" || sKey === "typingGust") {
+      if (sKey === "pile" || sKey === "pileCursor" || sKey === "cursorRepel" || sKey === "cursorFade" || sKey === "cornerGlow" || sKey === "typingGust" || sKey === "pauseOnBlur") {
         const curSc = spNormalizeSnowConfig(state.settings.appearance && state.settings.appearance.snowConfig);
         updateSnowConfigField(sKey, !curSc[sKey], false);
       }
@@ -22628,7 +22797,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.3.1").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.3.2").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -26524,6 +26693,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         onNotify: (msg) => {
           setToast(msg, false);
         },
+        onVisibilityChange: () => syncWcvPortalOverlay(),
       });
     }
 
@@ -27138,6 +27308,61 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
   }
 
+  function isAnyRudexFullOverlayOpen() {
+    return Boolean(state.isOpen || (annotatorCtrl && typeof annotatorCtrl.isOpen === "function" && annotatorCtrl.isOpen()));
+  }
+
+  function hasNativeHostPortalOverlay() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return false;
+    try {
+      const nodes = doc.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [data-slot="dialog-overlay"]');
+      for (let i = 0; nodes && i < nodes.length; i += 1) {
+        const el = nodes[i];
+        if (!el) continue;
+        if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(el)) continue;
+        if (isHiddenAncestor(el, doc.body)) continue;
+        if (typeof el.getBoundingClientRect === "function") {
+          const rect = el.getBoundingClientRect();
+          if (rect && rect.width > 0 && rect.height > 0) return true;
+        } else {
+          return true;
+        }
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  function syncWcvPortalOverlay(forceClose) {
+    const wantOpen = !forceClose && isAnyRudexFullOverlayOpen();
+    if (wantOpen) {
+      wcvPortalActive = true;
+      invokeIpc("wcv:set-portal-overlay-open", true);
+      if (wcvPortalReassertTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(wcvPortalReassertTimer);
+        wcvPortalReassertTimer = null;
+      }
+      if (win && typeof win.setTimeout === "function") {
+        wcvPortalReassertTimer = win.setTimeout(() => {
+          wcvPortalReassertTimer = null;
+          if (!state.destroyed && isAnyRudexFullOverlayOpen()) {
+            invokeIpc("wcv:set-portal-overlay-open", true);
+          }
+        }, 140);
+      }
+      return;
+    }
+    if (wcvPortalReassertTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(wcvPortalReassertTimer);
+      wcvPortalReassertTimer = null;
+    }
+    if (wcvPortalActive) {
+      wcvPortalActive = false;
+      if (!hasNativeHostPortalOverlay()) {
+        invokeIpc("wcv:set-portal-overlay-open", false);
+      }
+    }
+  }
+
   function setOpen(nextOpen, opts) {
     const next = Boolean(nextOpen);
     const forceDiscard = Boolean(opts && opts.forceDiscard);
@@ -27271,6 +27496,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
     }
     state.isOpen = next;
+    syncWcvPortalOverlay();
     if (next && !wasOpen) {
       sampleStreamTick();
     }
@@ -27376,7 +27602,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const extraDebouncedTimers = Object.keys(debouncedSaveTimers).map((k) => debouncedSaveTimers[k]);
     for (const k of Object.keys(debouncedSaveTimers)) delete debouncedSaveTimers[k];
     for (const k of Object.keys(debouncedSavePending)) delete debouncedSavePending[k];
-    for (const timer of [settleTimer, repaintTimer, streamSampleTimer, turnSyncTimer, toastTimer, thinkingScanTimer, draftSaveTimer, draftFollowupTimer, draftChipRecheckTimer, draftRestoreTimer, draftEarlyTextTimer, titleBarBootTimer, inspSaveTimer, limitsSaveTimer, studioUiSaveTimer, quotaAutoSaveTimer, silentQuotaSyncTimer, silentQuotaFollowupTimer, silentQuotaCloakTimer, exportDoneTimer, overlayDodgeTimer, pendingConfirmTimer, liveEditIdleFlushTimer].concat(extraDebouncedTimers)) {
+    for (const timer of [settleTimer, repaintTimer, streamSampleTimer, turnSyncTimer, toastTimer, thinkingScanTimer, draftSaveTimer, draftFollowupTimer, draftChipRecheckTimer, draftRestoreTimer, draftEarlyTextTimer, titleBarBootTimer, inspSaveTimer, limitsSaveTimer, studioUiSaveTimer, quotaAutoSaveTimer, silentQuotaSyncTimer, silentQuotaFollowupTimer, silentQuotaCloakTimer, exportDoneTimer, overlayDodgeTimer, pendingConfirmTimer, liveEditIdleFlushTimer, wcvPortalReassertTimer].concat(extraDebouncedTimers)) {
       if (timer && win && typeof win.clearTimeout === "function") win.clearTimeout(timer);
     }
     for (const qt of quotaScrapeTimers.concat(navBurstTimers, overlaySettleTimers)) {
@@ -27385,7 +27611,8 @@ button[data-rudex-local-rec-mic="1"] svg {
     quotaScrapeTimers = [];
     navBurstTimers = [];
     overlaySettleTimers = [];
-    settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftChipRecheckTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = pendingConfirmTimer = liveEditIdleFlushTimer = null;
+    settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftChipRecheckTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = pendingConfirmTimer = liveEditIdleFlushTimer = wcvPortalReassertTimer = null;
+    syncWcvPortalOverlay(true);
     orphanLiveEditFlushInFlight = false;
     autoFlushedLiveEditIds.clear();
     composerOrigImages.length = 0;

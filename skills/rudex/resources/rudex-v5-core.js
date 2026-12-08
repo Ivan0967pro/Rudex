@@ -1163,12 +1163,14 @@ function rv5FindNativeComposer(doc) {
     if (/\b(?:inputarea|ime-text-area)\b/.test(cls)) return true;
     return false;
   };
-  const winRef = doc.defaultView || (typeof window !== "undefined" ? window : null);
+  const ownerDoc = (doc && doc.ownerDocument) || doc;
+  const winRef = (ownerDoc && ownerDoc.defaultView) || (typeof window !== "undefined" ? window : null);
+  const bodyRef = ownerDoc ? ownerDoc.body : null;
   const isNodeVisiblyRendered = (el) => {
     if (!el) return false;
     try {
       let cur = el;
-      for (let d = 0; cur && cur.nodeType === 1 && cur !== doc.body && d < 10; d += 1) {
+      for (let d = 0; cur && cur.nodeType === 1 && cur !== bodyRef && d < 10; d += 1) {
         if (typeof cur.hasAttribute === "function" && (cur.hasAttribute("hidden") || cur.getAttribute("aria-hidden") === "true")) {
           return false;
         }

@@ -10,7 +10,7 @@ if not defined AGY_EXE if exist "%ProgramFiles%\Antigravity\Antigravity.exe" set
 if not defined AGY_EXE if exist "%ProgramFiles(x86)%\Antigravity\Antigravity.exe" set "AGY_EXE=%ProgramFiles(x86)%\Antigravity\Antigravity.exe"
 
 echo ========================================================
-echo   Rudex v6.3.1 -- Uninstaller (Restore English UI)
+echo   Rudex v6.3.2 -- Uninstaller (Restore English UI)
 echo ========================================================
 echo.
 

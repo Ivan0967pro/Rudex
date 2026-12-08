@@ -422,7 +422,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.3.1");
+  assert.equal(pkg.version, "6.3.2");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11437,7 +11437,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.3.1", "plugin.json must be bumped to 6.3.1");
+  assert.equal(pkg.version, "6.3.2", "plugin.json must be bumped to 6.3.2");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14614,7 +14614,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.3.1", "plugin.json must be bumped to 6.3.1");
+  assert.equal(pluginManifest.version, "6.3.2", "plugin.json must be bumped to 6.3.2");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15248,11 +15248,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.3.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.3.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.3.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.3.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.3.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.3.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.3.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.3.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.3.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.3.2"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -18958,7 +18958,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.3.1");
+  assert.equal(readiness.version, "6.3.2");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -18966,7 +18966,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.3.1.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.3.2.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20773,7 +20773,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok(readmeRaw.includes("## Что нового в v6.3.1") && readmeRaw.includes("version-6.3.1"), "README.md must include v6.3.1 badge and changelog");
+  assert.ok(readmeRaw.includes("## Что нового в v6.3.2") && readmeRaw.includes("version-6.3.2"), "README.md must include v6.3.2 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -26625,4 +26625,498 @@ function updateMenuState(step) {
   const instSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "install.js"), "utf8");
   assert.ok(instSrc.includes("patchResult.patchedFiles"), "install.js syntax checks must include all patchedFiles");
   assert.ok(instSrc.includes("(function (exports, require, module, __filename, __dirname)"), "verifyJsFilesSyntax must use CJS wrapSafe wrapper");
+});
+
+test("143) v6.3.2 idle chats with historical subagents, static progressbars, voice streaming & Split View do not false-positive as running", async () => {
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+  const { createTelemetryEngine } = require(path.join(RES_DIR, "telemetry-engine.js"));
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1440;
+  win.innerHeight = 900;
+
+  let capturedProbeScript = "";
+  const composer = doc.createElement("div");
+  composer.setAttribute("data-testid", "composer");
+  const editable = doc.createElement("div");
+  editable.setAttribute("contenteditable", "true");
+  editable.setAttribute("role", "textbox");
+  editable.textContent = "";
+  const sendBtn = doc.createElement("button");
+  sendBtn.setAttribute("data-testid", "send-button");
+  sendBtn.setAttribute("aria-label", "Send");
+  composer.appendChild(editable);
+  composer.appendChild(sendBtn);
+  doc.body.appendChild(composer);
+
+  const mockIpc = {
+    invoke: (ch) => {
+      if (ch === "agy-studio:get-state") return Promise.resolve({ locale: "ru", settings: { viewMode: "mini" } });
+      return Promise.resolve({ ok: true });
+    },
+    sendSync: () => "ru",
+    on: () => {},
+  };
+
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    ipcRenderer: mockIpc,
+    telemetryEngine: createTelemetryEngine(),
+    webFrame: {
+      executeJavaScript: (script) => {
+        if (typeof script === "string" && script.includes("__reactFiber$")) capturedProbeScript = script;
+        return Promise.resolve(false);
+      },
+    },
+  });
+
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 1) Historical RU/EN subagent collapsibles stay idle
+    const subCollapsible = doc.createElement("div");
+    subCollapsible.setAttribute("data-testid", "subagent-group-collapsible");
+    const subSummaryBtn = doc.createElement("button");
+    subCollapsible.appendChild(subSummaryBtn);
+    doc.body.appendChild(subCollapsible);
+
+    for (const label of [
+      "Запущено 2 субагента",
+      "Запущен 1 субагент",
+      "Запущены 3 субагента",
+      "Запущено 5 субагентов",
+      "Started 2 subagents",
+      "Started 1 subagent",
+      "Показать ещё 3 субагента",
+      "Show 3 more subagents",
+      "Запущен субагент: Researcher",
+      "Invoked subagent: Researcher",
+    ]) {
+      subSummaryBtn.textContent = label;
+      assert.equal(panel.isAgentRunningNow(), false, `Historical summary "${label}" must NOT mark idle chat as running`);
+    }
+
+    const workedFor = doc.createElement("div");
+    workedFor.setAttribute("data-testid", "worked-for-collapsible");
+    const nestedSub = doc.createElement("div");
+    nestedSub.setAttribute("data-testid", "subagent-summary");
+    nestedSub.textContent = "Запущено 2 субагента";
+    workedFor.appendChild(nestedSub);
+    doc.body.appendChild(workedFor);
+    assert.equal(panel.isAgentRunningNow(), false, "worked-for-collapsible must be ignored");
+    doc.body.removeChild(workedFor);
+
+    // 2) Active subagent states MUST still report running (including second visible spinner behind hidden first spinner)
+    subSummaryBtn.textContent = "Starting 2 subagents";
+    assert.equal(panel.isAgentRunningNow(), true);
+    subSummaryBtn.textContent = "Запускается 2 субагента";
+    assert.equal(panel.isAgentRunningNow(), true);
+    subSummaryBtn.textContent = "2 субагента · 1 работает";
+    assert.equal(panel.isAgentRunningNow(), true, "Expanded collapsible with active count verb must report running");
+
+    subSummaryBtn.textContent = "Запущено 2 субагента";
+    const hiddenSpin = doc.createElement("svg");
+    hiddenSpin.setAttribute("class", "animate-spin");
+    hiddenSpin.setAttribute("hidden", "");
+    hiddenSpin.style.display = "none";
+    const liveSpin = doc.createElement("svg");
+    liveSpin.setAttribute("class", "animate-spin");
+    subCollapsible.appendChild(hiddenSpin);
+    subCollapsible.appendChild(liveSpin);
+    assert.equal(panel.isAgentRunningNow(), true, "Visible second spinner inside subagent collapsible must report running");
+    subCollapsible.removeChild(liveSpin);
+    assert.equal(panel.isAgentRunningNow(), false, "Hidden-only spinner must stay idle");
+    subCollapsible.removeChild(hiddenSpin);
+    doc.body.removeChild(subCollapsible);
+
+    const swarmBar = doc.createElement("div");
+    swarmBar.setAttribute("data-testid", "swarm-status");
+    swarmBar.textContent = "2 субагента работают";
+    doc.body.appendChild(swarmBar);
+    assert.equal(panel.isAgentRunningNow(), true);
+    swarmBar.textContent = "2 subagents running";
+    assert.equal(panel.isAgentRunningNow(), true);
+    swarmBar.textContent = "Рой остановился — нет активных агентов";
+    assert.equal(panel.isAgentRunningNow(), false);
+    swarmBar.textContent = "В этом чате нет активного роя";
+    assert.equal(panel.isAgentRunningNow(), false);
+    doc.body.removeChild(swarmBar);
+
+    // 3) Agent-response status headers & determinate vs indeterminate progressbar
+    const resp = doc.createElement("div");
+    resp.setAttribute("data-testid", "agent-response");
+    const statusH6 = doc.createElement("h6");
+    statusH6.textContent = "Запущено 2 субагента";
+    resp.appendChild(statusH6);
+    const detBar = doc.createElement("div");
+    detBar.setAttribute("role", "progressbar");
+    detBar.setAttribute("aria-valuenow", "100");
+    resp.appendChild(detBar);
+    doc.body.appendChild(resp);
+    assert.equal(panel.isAgentRunningNow(), false);
+
+    statusH6.textContent = "Запускается 2 субагента";
+    assert.equal(panel.isAgentRunningNow(), true);
+    statusH6.textContent = "Готово";
+    assert.equal(panel.isAgentRunningNow(), false);
+
+    detBar.setAttribute("data-state", "indeterminate");
+    assert.equal(panel.isAgentRunningNow(), true);
+    detBar.removeAttribute("aria-valuenow");
+    detBar.removeAttribute("data-state");
+    assert.equal(panel.isAgentRunningNow(), true);
+    doc.body.removeChild(resp);
+
+    // 4) Main-World React fiber probe ignores voice isStreaming:true & isolates Split View
+    editable.textContent = "Draft text";
+    await new Promise((r) => setTimeout(r, 630));
+    panel.pollStream();
+    assert.ok(capturedProbeScript.includes("__reactFiber$"));
+
+    const voiceBtn = {
+      __reactFiber$test: {
+        memoizedProps: { isStreaming: true, audioPhase: "recording", hasMicrophone: true },
+        return: { memoizedProps: { isRunning: false }, return: null },
+      },
+      parentElement: null,
+    };
+    assert.equal(vm.runInNewContext(capturedProbeScript, { document: { activeElement: null, querySelector: (s) => (s.includes("send-button") ? voiceBtn : null) } }), false);
+
+    const runningBtn = { __reactFiber$test: { memoizedProps: { isRunning: true }, return: null }, parentElement: null };
+    assert.equal(vm.runInNewContext(capturedProbeScript, { document: { activeElement: null, querySelector: (s) => (s.includes("send-button") ? runningBtn : null) } }), true);
+
+    const idleFocusedBtn = { __reactFiber$test: { memoizedProps: { isRunning: false }, return: null }, parentElement: null };
+    const focusedComposerBox = { querySelector: (s) => (s.includes("send-button") ? idleFocusedBtn : null), parentElement: null };
+    assert.equal(
+      vm.runInNewContext(capturedProbeScript, {
+        document: {
+          activeElement: { closest: () => focusedComposerBox },
+          querySelector: (s) => (s.includes("send-button") ? runningBtn : null),
+        },
+      }),
+      false
+    );
+
+    // 5) Split View DOM scoping
+    doc.body.removeChild(composer);
+    const pane1 = doc.createElement("div");
+    pane1.setAttribute("data-testid", "conversation-view");
+    const pane1Comp = doc.createElement("div");
+    pane1Comp.setAttribute("data-testid", "composer");
+    const pane1Ed = doc.createElement("div");
+    pane1Ed.setAttribute("contenteditable", "true");
+    pane1Ed.setAttribute("role", "textbox");
+    const pane1Cancel = doc.createElement("button");
+    pane1Cancel.setAttribute("data-testid", "input-cancel-button");
+    pane1Comp.appendChild(pane1Ed);
+    pane1Comp.appendChild(pane1Cancel);
+    pane1.appendChild(pane1Comp);
+
+    const pane2 = doc.createElement("div");
+    pane2.setAttribute("data-testid", "conversation-view");
+    const pane2Comp = doc.createElement("div");
+    pane2Comp.setAttribute("data-testid", "composer");
+    const pane2Ed = doc.createElement("div");
+    pane2Ed.setAttribute("contenteditable", "true");
+    pane2Ed.setAttribute("role", "textbox");
+    const pane2Send = doc.createElement("button");
+    pane2Send.setAttribute("data-testid", "send-button");
+    pane2Send.setAttribute("aria-label", "Send");
+    pane2Comp.appendChild(pane2Ed);
+    pane2Comp.appendChild(pane2Send);
+    pane2.appendChild(pane2Comp);
+
+    doc.body.appendChild(pane1);
+    doc.body.appendChild(pane2);
+
+    doc.activeElement = pane2Ed;
+    assert.equal(panel.isAgentRunningNow(), false, "Idle focused Split-View pane must not inherit running state from sibling pane");
+    doc.activeElement = pane1Ed;
+    assert.equal(panel.isAgentRunningNow(), true, "Running focused Split-View pane must report true");
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("144) v6.3.2 command-approval card isolation, transparent browser URL bar, attach-row padding & WCV portal overlay", () => {
+  const { createThemeEngine, buildThemeCss } = require(path.join(RES_DIR, "theme-engine.js"));
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+  const { doc: tDoc, win: tWin } = createMockDom();
+  tWin.innerWidth = 1440;
+  tWin.innerHeight = 900;
+  const appRoot = tDoc.createElement("div");
+  appRoot.id = "root";
+  appRoot.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 900 });
+  tDoc.body.appendChild(appRoot);
+
+  const sharedDock = tDoc.createElement("div");
+  sharedDock.getBoundingClientRect = () => ({ left: 320, top: 610, width: 760, height: 270 });
+  sharedDock.style.backgroundColor = "rgb(25, 25, 25)";
+  appRoot.appendChild(sharedDock);
+
+  // Command-approval card with monospace textarea + overlay + radio/choice row
+  const approvalCard = tDoc.createElement("div");
+  approvalCard.getBoundingClientRect = () => ({ left: 320, top: 610, width: 760, height: 170 });
+  approvalCard.style.backgroundColor = "rgb(38, 38, 36)";
+  const cmdWrap = tDoc.createElement("div");
+  cmdWrap.getBoundingClientRect = () => ({ left: 332, top: 640, width: 736, height: 34 });
+  const cmdInput = tDoc.createElement("textarea");
+  cmdInput.className = "font-mono";
+  cmdInput.getBoundingClientRect = () => ({ left: 332, top: 640, width: 736, height: 34 });
+  const cmdOverlay = tDoc.createElement("div");
+  cmdOverlay.className = "pointer-events-none font-mono";
+  cmdOverlay.textContent = "git status --short";
+  cmdOverlay.getBoundingClientRect = () => ({ left: 332, top: 640, width: 736, height: 34 });
+  cmdWrap.appendChild(cmdInput);
+  cmdWrap.appendChild(cmdOverlay);
+  const approvalChoices = tDoc.createElement("div");
+  approvalChoices.getBoundingClientRect = () => ({ left: 332, top: 682, width: 736, height: 88 });
+  const allowBtn = tDoc.createElement("button");
+  allowBtn.textContent = "1 Yes, allow once";
+  allowBtn.getBoundingClientRect = () => ({ left: 332, top: 682, width: 220, height: 28 });
+  approvalChoices.appendChild(allowBtn);
+  approvalCard.appendChild(cmdWrap);
+  approvalCard.appendChild(approvalChoices);
+  sharedDock.appendChild(approvalCard);
+
+  // Genuine chat composer
+  const realComposer = tDoc.createElement("div");
+  realComposer.getBoundingClientRect = () => ({ left: 320, top: 790, width: 760, height: 90 });
+  realComposer.style.backgroundColor = "rgb(48, 48, 48)";
+  const inputRow = tDoc.createElement("div");
+  inputRow.getBoundingClientRect = () => ({ left: 320, top: 790, width: 760, height: 48 });
+  const chatInput = tDoc.createElement("div");
+  chatInput.setAttribute("contenteditable", "true");
+  chatInput.getBoundingClientRect = () => ({ left: 334, top: 799, width: 700, height: 24 });
+  inputRow.appendChild(chatInput);
+  const toolbar = tDoc.createElement("div");
+  toolbar.getBoundingClientRect = () => ({ left: 320, top: 846, width: 760, height: 32 });
+  const sendBtn = tDoc.createElement("button");
+  sendBtn.setAttribute("data-testid", "input-send-button");
+  sendBtn.getBoundingClientRect = () => ({ left: 1030, top: 798, width: 28, height: 28 });
+  toolbar.appendChild(sendBtn);
+  realComposer.appendChild(inputRow);
+  realComposer.appendChild(toolbar);
+  sharedDock.appendChild(realComposer);
+
+  // Built-in browser URL bar (transparent input over formatted overlay) vs normal search box with 1-char shortcut badge
+  const urlWrap = tDoc.createElement("div");
+  const urlInp = tDoc.createElement("input");
+  urlInp.value = "https://github.com/Ivan0967pro/Rudex";
+  const urlOverlay = tDoc.createElement("div");
+  urlOverlay.className = "pointer-events-none absolute";
+  urlOverlay.textContent = "github.com/Ivan0967pro/Rudex";
+  urlWrap.appendChild(urlInp);
+  urlWrap.appendChild(urlOverlay);
+  appRoot.appendChild(urlWrap);
+
+  const searchWrap = tDoc.createElement("div");
+  const searchInp = tDoc.createElement("input");
+  searchInp.value = "kanban";
+  const kbdBadge = tDoc.createElement("span");
+  kbdBadge.className = "pointer-events-none absolute";
+  kbdBadge.textContent = "k";
+  searchWrap.appendChild(searchInp);
+  searchWrap.appendChild(kbdBadge);
+  appRoot.appendChild(searchWrap);
+
+  tWin.getComputedStyle = (el) => ({
+    backgroundColor: (el && el.style && el.style.backgroundColor) || "rgba(0, 0, 0, 0)",
+    backgroundImage: "none",
+    borderTopWidth: "0px",
+    borderTopColor: "transparent",
+    pointerEvents: el && el.classList && el.classList.contains("pointer-events-none") ? "none" : "auto",
+    getPropertyValue: () => "",
+  });
+
+  const engine = createThemeEngine({ document: tDoc, window: tWin });
+  try {
+    engine.apply({ presetId: "claude-code-dark", uiStyle: { preset: "claude-code", composer: "claude-code" }, wallpaper: { type: "none" } });
+    assert.equal(realComposer.getAttribute("data-rudex-theme-composer"), "1", "Real chat composer must be tagged");
+    assert.equal(sharedDock.getAttribute("data-rudex-theme-composer"), null, "Shared dock must never be tagged");
+    assert.equal(approvalCard.getAttribute("data-rudex-theme-composer"), null, "Command-approval card must never be tagged");
+    assert.equal(cmdOverlay.getAttribute("data-rudex-comp-placeholder"), null, "Syntax overlay must not become composer placeholder");
+    assert.equal(approvalChoices.getAttribute("data-rudex-comp-toolbar"), null, "Approval options must not collapse into toolbar");
+    assert.equal(urlInp.getAttribute("data-rudex-transparent-input"), "1", "Browser URL bar overlay input must be marked transparent");
+    assert.equal(searchInp.getAttribute("data-rudex-transparent-input"), null, "Single-char shortcut hint badge must NOT false-mark search input transparent");
+  } finally {
+    engine.destroy();
+  }
+  assert.equal(urlInp.getAttribute("data-rudex-transparent-input"), null, "destroy() must clean up data-rudex-transparent-input");
+
+  const css = buildThemeCss({
+    presetId: "claude-code-dark",
+    uiStyle: { preset: "claude-code", composer: "claude-code" },
+    typography: { uiFont: "claude-sans", monoFont: "claude-mono" },
+    wallpaper: { type: "none" },
+  }, { hostIsLight: false });
+  assert.ok(css.includes('textarea:not([class*="font-mono"])'), "UI font must exclude font-mono textareas");
+  assert.ok(css.includes('[class*="font-mono"] *'), "Monospace rule must include children of font-mono overlays");
+  assert.ok(css.includes(':not([class*="text-transparent"])') && css.includes(':not([data-rudex-transparent-input="1"])'), "Forced input color must spare transparent inputs");
+  assert.ok(/\[data-rudex-comp-attach-row="1"\]\s*\{\s*padding:\s*0\s*!important;\s*margin:\s*0 0 8px 0\s*!important;/.test(css), "Attach row must reset padding");
+
+  // WCV portal overlay IPC on Studio open/close + native dialog guard
+  const { doc: sDoc, win: sWin } = createMockDom();
+  const wcvCalls = [];
+  const panel = createStudioPanel({
+    document: sDoc,
+    window: sWin,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        if (ch === "wcv:set-portal-overlay-open") wcvCalls.push(Boolean(payload));
+        return { ok: true };
+      },
+      on: () => {},
+      sendSync: () => "ru",
+    },
+  });
+  try {
+    panel.init();
+    panel.setOpen(true);
+    panel.setOpen(false);
+    assert.deepEqual(wcvCalls, [true, false], "Studio must notify wcv:set-portal-overlay-open on open and close");
+
+    // When a visible native dialog is open, closing Studio must NOT send false
+    wcvCalls.length = 0;
+    const dlg = sDoc.createElement("div");
+    dlg.setAttribute("role", "dialog");
+    dlg.getBoundingClientRect = () => ({ left: 100, top: 100, width: 320, height: 200 });
+    sDoc.body.appendChild(dlg);
+    panel.setOpen(true);
+    panel.setOpen(false);
+    assert.deepEqual(wcvCalls, [true], "Must keep WCV portal open when a native dialog is still visible");
+    sDoc.body.removeChild(dlg);
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("145) v6.3.2 seasonal animation pauseOnBlur toggle and fpsMode (auto/30/60/120) for leaves & snow", () => {
+  const seasonal = require(path.join(RES_DIR, "rudex-seasonal.js"));
+  const te = require(path.join(RES_DIR, "theme-engine.js"));
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+
+  // 1) Normalizers preserve defaults (pauseOnBlur=true, fpsMode="auto") and explicit overrides
+  assert.equal(seasonal.normalizeAutumnLeavesConfig({}).pauseOnBlur, true);
+  assert.equal(seasonal.normalizeAutumnLeavesConfig({}).fpsMode, "auto");
+  assert.equal(seasonal.normalizeAutumnLeavesConfig({ pauseOnBlur: false, fpsMode: "120" }).pauseOnBlur, false);
+  assert.equal(seasonal.normalizeAutumnLeavesConfig({ pauseOnBlur: false, fpsMode: "120" }).fpsMode, "120");
+  assert.equal(seasonal.normalizeSnowConfig({ pauseOnBlur: false, fpsMode: "60" }).pauseOnBlur, false);
+  assert.equal(seasonal.normalizeSnowConfig({ pauseOnBlur: false, fpsMode: "60" }).fpsMode, "60");
+  assert.equal(seasonal.normalizeSnowConfig({ fpsMode: "invalid" }).fpsMode, "auto");
+
+  const normApp = te.normalizeAppearance({
+    autumnLeaves: { pauseOnBlur: false, fpsMode: "120" },
+    snowConfig: { pauseOnBlur: false, fpsMode: "60" },
+  });
+  assert.equal(normApp.autumnLeaves.pauseOnBlur, false);
+  assert.equal(normApp.autumnLeaves.fpsMode, "120");
+  assert.equal(normApp.snowConfig.pauseOnBlur, false);
+  assert.equal(normApp.snowConfig.fpsMode, "60");
+
+  // 2) Live window.blur behavior: pauses by default, stays animating when pauseOnBlur=false, resumes on live toggle
+  const { doc, win } = createMockDom();
+  const listeners = new Map();
+  let nextRaf = 1;
+  const activeRafs = new Map();
+  win.innerWidth = 1440;
+  win.innerHeight = 900;
+  win.addEventListener = (ev, fn) => {
+    if (!listeners.has(ev)) listeners.set(ev, new Set());
+    listeners.get(ev).add(fn);
+  };
+  win.removeEventListener = (ev, fn) => {
+    if (listeners.has(ev)) listeners.get(ev).delete(fn);
+  };
+  win.requestAnimationFrame = (cb) => {
+    const id = nextRaf++;
+    activeRafs.set(id, cb);
+    return id;
+  };
+  win.cancelAnimationFrame = (id) => { activeRafs.delete(id); };
+  doc.hasFocus = () => true;
+  const origCreateEl = doc.createElement.bind(doc);
+  const stubCtx = new Proxy({}, { get: (_t, prop) => (prop === "canvas" ? {} : () => ({ addColorStop() {} })) });
+  doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    if (String(tag || "").toLowerCase() === "canvas") el.getContext = () => stubCtx;
+    return el;
+  };
+
+  const comp = doc.createElement("div");
+  comp.className = "surface-composer";
+  comp.setAttribute("data-testid", "agent-input-box");
+  comp.setAttribute("data-rudex-theme-composer", "1");
+  comp.getBoundingClientRect = () => ({ left: 320, top: 760, width: 720, height: 96, right: 1040, bottom: 856 });
+  const compEd = doc.createElement("div");
+  compEd.setAttribute("contenteditable", "true");
+  compEd.setAttribute("role", "textbox");
+  compEd.getBoundingClientRect = () => ({ left: 332, top: 772, width: 696, height: 48, right: 1028, bottom: 820 });
+  comp.appendChild(compEd);
+  doc.body.appendChild(comp);
+
+  const engine = seasonal.createSeasonalComposerEngine({ doc, win });
+  try {
+    engine.apply({ enabled: true, mode: "autumn", pauseOnBlur: true, fpsMode: "auto" });
+    assert.equal(engine.getStats().pausedByBlur, false);
+    assert.equal(engine.getStats().rafRunning, true);
+
+    // Fire blur -> pauses when pauseOnBlur=true
+    for (const fn of listeners.get("blur") || []) fn();
+    assert.equal(engine.getStats().pausedByBlur, true, "Must pause on blur when pauseOnBlur=true");
+    assert.equal(engine.getStats().rafRunning, false, "rAF must stop on blur when pauseOnBlur=true");
+
+    // Live-toggle pauseOnBlur=false while still blurred -> immediately resumes!
+    engine.apply({ enabled: true, mode: "autumn", pauseOnBlur: false, fpsMode: "120" });
+    assert.equal(engine.getStats().pausedByBlur, false, "Must unpause immediately when pauseOnBlur=false");
+    assert.equal(engine.getStats().rafRunning, true, "rAF must resume immediately even while window is blurred");
+    assert.equal(engine.getStats().config.fpsMode, "120");
+  } finally {
+    engine.destroy();
+  }
+
+  // 3) Studio UI exposes FPS mode & pauseOnBlur toggle for both autumn leaves and snow
+  const { doc: pDoc, win: pWin } = createMockDom();
+  let savedPatch = null;
+  const panel = createStudioPanel({
+    document: pDoc,
+    window: pWin,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        if (ch === "agy-studio:save-settings") savedPatch = payload;
+        return { ok: true };
+      },
+      on: () => {},
+      sendSync: () => "ru",
+    },
+  });
+  try {
+    panel.init();
+    panel.applyRemoteState({ settings: { appearance: { composerEffect: "autumn", autumnLeaves: { pauseOnBlur: true, fpsMode: "auto" } } } });
+    panel.setOpen(true, { tab: "appearance", appSubTab: "wallpaper" });
+    const host = pDoc.getElementById("rudex-studio-host");
+    const rootEl = host.shadowRoot.querySelector(".studio-root");
+    const modal = host.shadowRoot.querySelector(".modal-mount");
+    assert.ok(modal.innerHTML.includes('data-action="set-autumn-fps-mode"'), "Autumn FPS buttons must render");
+    assert.ok(modal.innerHTML.includes('data-action="toggle-autumn-flag" data-key="pauseOnBlur"'), "Autumn pauseOnBlur switch must render");
+
+    const fpsBtn = pDoc.createElement("button");
+    fpsBtn.setAttribute("data-action", "set-autumn-fps-mode");
+    fpsBtn.setAttribute("data-val", "120");
+    rootEl.appendChild(fpsBtn);
+    rootEl.dispatchEvent({ type: "click", target: fpsBtn });
+    fpsBtn.remove();
+    assert.equal(savedPatch && savedPatch.appearance && savedPatch.appearance.autumnLeaves.fpsMode, "120");
+
+    const blurBtn = pDoc.createElement("button");
+    blurBtn.setAttribute("data-action", "toggle-autumn-flag");
+    blurBtn.setAttribute("data-key", "pauseOnBlur");
+    rootEl.appendChild(blurBtn);
+    rootEl.dispatchEvent({ type: "click", target: blurBtn });
+    blurBtn.remove();
+    assert.equal(savedPatch && savedPatch.appearance && savedPatch.appearance.autumnLeaves.pauseOnBlur, false);
+  } finally {
+    panel.destroy();
+  }
 });
