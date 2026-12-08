@@ -584,7 +584,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.3.0";
+  const versionStr = pkg.version || "6.3.1";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -903,10 +903,18 @@ function pruneObsoleteEntries(destDir, srcDir, opts = {}) {
 }
 
 function verifyJsFilesSyntax(files) {
+  const seen = new Set();
   for (const file of files) {
+    if (!file) continue;
+    const key = path.resolve(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
     if (!fs.existsSync(file)) throw new Error(`Missing output file for syntax check: ${file}`);
     const code = fs.readFileSync(file, "utf8");
-    new vm.Script(code, { filename: path.basename(file) });
+    const clean = code.replace(/^\uFEFF/, "").replace(/^#!.*\r?\n/, "");
+    // Match Node/Electron CommonJS wrapSafe semantics so duplicate top-level let/const declarations are caught reliably
+    const wrapped = `(function (exports, require, module, __filename, __dirname) {\n${clean}\n});`;
+    new vm.Script(wrapped, { filename: path.basename(file) });
   }
 }
 
@@ -1424,7 +1432,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.3.0";
+    let pkgVer = "6.3.1";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -1998,6 +2006,11 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
     path.join(distDir, "i18nData", "agy-workshop.js"),
     path.join(distDir, "i18nData", "perf-cache-engine.js"),
   ];
+  for (const rel of (patchResult && Array.isArray(patchResult.patchedFiles) ? patchResult.patchedFiles : [])) {
+    if (typeof rel === "string" && rel.endsWith(".js")) {
+      syntaxTargets.push(path.join(distDir, rel));
+    }
+  }
   verifyJsFilesSyntax(syntaxTargets);
 
   // Stage & syntax verification succeeded! Retire live app.asar now unless caller defers until after deployStagedApp.
@@ -2788,6 +2801,11 @@ function runInstall(options = {}) {
       path.join(info.appDir, "dist", "i18nMain.js"),
       path.join(info.appDir, "dist", "preload.js"),
     ];
+    for (const rel of (patchResult && Array.isArray(patchResult.patchedFiles) ? patchResult.patchedFiles : [])) {
+      if (typeof rel === "string" && rel.endsWith(".js")) {
+        postInstallSyntaxTargets.push(path.join(info.appDir, "dist", rel));
+      }
+    }
     verifyJsFilesSyntax(postInstallSyntaxTargets);
 
     // Retire live app.asar ONLY AFTER resources/app is deployed and syntax-verified!

@@ -422,7 +422,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.3.0");
+  assert.equal(pkg.version, "6.3.1");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11437,7 +11437,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.3.0", "plugin.json must be bumped to 6.3.0");
+  assert.equal(pkg.version, "6.3.1", "plugin.json must be bumped to 6.3.1");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14614,7 +14614,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.3.0", "plugin.json must be bumped to 6.3.0");
+  assert.equal(pluginManifest.version, "6.3.1", "plugin.json must be bumped to 6.3.1");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15248,11 +15248,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.3.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.3.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.3.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.3.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.3.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.3.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.3.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.3.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.3.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.3.1"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -18958,7 +18958,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.3.0");
+  assert.equal(readiness.version, "6.3.1");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -18966,7 +18966,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.3.0.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.3.1.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20773,7 +20773,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok(readmeRaw.includes("## Что нового в v6.3.0") && readmeRaw.includes("version-6.3.0"), "README.md must include v6.3.0 badge and changelog");
+  assert.ok(readmeRaw.includes("## Что нового в v6.3.1") && readmeRaw.includes("version-6.3.1"), "README.md must include v6.3.1 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -26526,4 +26526,103 @@ test("141) Widget indicator customization (S/M/Limits), OS default locale auto-d
   } finally {
     panel.destroy();
   }
+});
+
+test("142) v6.3.1 tray.js lastAgentCount collision fix, updater.js/menu.js prefixed identifiers & CJS syntax auto-fallback", () => {
+  const es = require(path.join(SCRIPTS_DIR, "electron-shell.js"));
+
+  // 1) verifyCjsSyntax rejects duplicate top-level let declarations identically to Electron CJS wrapSafe
+  assert.throws(
+    () => es.verifyCjsSyntax('"use strict";\nlet lastAgentCount = 0;\nlet lastAgentCount = null;\n', "tray.js"),
+    /already been declared/i
+  );
+
+  // 2) Newer Antigravity dist/tray.js declaring stock `let lastAgentCount = null;` patches cleanly without collision
+  const newStockTray = `"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.updateTrayAgentCount = updateTrayAgentCount;
+const electron_1 = require("electron");
+const utils_1 = require("./utils");
+// Keep tray as a global variable to prevent it from being garbage collected.
+let tray = null;
+let contextMenu = null;
+let pendingTitle = '';
+let lastAgentCount = null;
+function updateTrayAgentCount(count) {
+    if (count === lastAgentCount) return;
+    lastAgentCount = count;
+    if (tray && contextMenu) {
+        const countItem = contextMenu.items.find((item) => item.id === 'running-agents');
+        if (countItem) {
+            countItem.label =
+                (count > 0 ? \`\${count}\` : 'No') +
+                    ' agent' +
+                    (count === 1 ? '' : 's') +
+                    ' running';
+            tray.setContextMenu(contextMenu);
+        }
+    }
+}
+`;
+  const trayWarns = [];
+  const patchedTray = es.patchTrayJs(newStockTray, trayWarns);
+  assert.equal(trayWarns.length, 0, `Expected 0 warnings patching new tray.js, got: ${trayWarns.join("; ")}`);
+  assert.ok(patchedTray.includes("let __rudexLastAgentCount = 0;"), "Rudex must inject prefixed __rudexLastAgentCount");
+  assert.ok(patchedTray.includes("let lastAgentCount = null;"), "Stock Google lastAgentCount must stay untouched");
+  assert.ok(patchedTray.includes("__rudexFormatAgentCountLabel(count)"), "New updateTrayAgentCount label must be localized");
+  assert.doesNotThrow(() => es.verifyCjsSyntax(patchedTray, "tray.js"), "Patched new tray.js must compile cleanly as CJS");
+
+  // 3) patchUpdaterJs tolerates stock `let currentStep = null;` without duplicate identifier and preserves exports
+  const newStockUpdater = `"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.applyHostUpdate = applyHostUpdate;
+const electron_1 = require("electron");
+const utils_1 = require("./utils");
+const MenuUpdateStep = { CheckForUpdates: 'a', CheckingForUpdates: 'b', DownloadingUpdate: 'c', RestartToUpdate: 'd' };
+let currentStep = null;
+exports.updateActions = {
+    [MenuUpdateStep.CheckForUpdates]: () => checkForUpdates(true),
+    [MenuUpdateStep.CheckingForUpdates]: undefined,
+    [MenuUpdateStep.DownloadingUpdate]: undefined,
+    [MenuUpdateStep.RestartToUpdate]: () => void quitAndInstall(),
+};
+function applyHostUpdate() {}
+function updateMenuState(step) {
+    const menu = electron_1.Menu.getApplicationMenu();
+    if (menu) {
+        const item = menu.getMenuItemById('check-for-updates');
+        if (item) {
+            item.label = step;
+            item.enabled = exports.updateActions[step] !== undefined;
+        }
+    }
+}
+`;
+  const updWarns = [];
+  const patchedUpd = es.patchUpdaterJs(newStockUpdater, updWarns);
+  assert.ok(patchedUpd.includes("let __rudexCurrentStep = MenuUpdateStep.CheckForUpdates;"));
+  assert.ok(patchedUpd.includes("exports.getCurrentStepLabel = __rudexGetCurrentStepLabel;"));
+  assert.doesNotThrow(() => es.verifyCjsSyntax(patchedUpd, "updater.js"), "Patched updater.js must compile cleanly even with stock currentStep");
+
+  // 4) patchElectronShell safely keeps unpatched stock secondary file on SyntaxError instead of crashing Electron
+  const tmpApp = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-tray-fb-"));
+  try {
+    const dist = path.join(tmpApp, "dist");
+    fs.mkdirSync(dist, { recursive: true });
+    fs.writeFileSync(path.join(dist, "main.js"), '"use strict";\nconst electron_1 = require("electron");\n', "utf8");
+    fs.writeFileSync(path.join(dist, "preload.js"), '"use strict";\nconst electron_1 = require("electron");\n', "utf8");
+    const collidingTray = newStockTray.replace("let lastAgentCount = null;", "let __rudexLastAgentCount = null;\nlet lastAgentCount = null;");
+    fs.writeFileSync(path.join(dist, "tray.js"), collidingTray, "utf8");
+    const res = es.patchElectronShell(tmpApp, "/* preload */", { stampVersion: "6.3.1" });
+    assert.equal(fs.readFileSync(path.join(dist, "tray.js"), "utf8"), collidingTray, "Broken optional patch must fall back to unpatched stock tray.js");
+    assert.equal(res.patchedFiles.includes("tray.js"), false, "Skipped tray.js must not be reported as patched");
+    assert.ok(res.warnings.some((w) => w.includes("tray.js") && w.includes("kept stock file")), "Must log clear fallback warning for tray.js");
+  } finally {
+    fs.rmSync(tmpApp, { recursive: true, force: true });
+  }
+
+  // 5) verifyJsFilesSyntax in install.js covers all secondary patchedFiles
+  const instSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "install.js"), "utf8");
+  assert.ok(instSrc.includes("patchResult.patchedFiles"), "install.js syntax checks must include all patchedFiles");
+  assert.ok(instSrc.includes("(function (exports, require, module, __filename, __dirname)"), "verifyJsFilesSyntax must use CJS wrapSafe wrapper");
 });

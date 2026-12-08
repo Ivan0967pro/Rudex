@@ -589,7 +589,24 @@ async function runCli() {
     if (isPrerelease) {
       console.log(`REMOTE_PRERELEASE_PUBLISHED=${finalBuilt.tagName} (sha256=${finalBuilt.sha256})`);
     } else {
-      const remoteCheck = await checkRemoteRelease({ bypassCache: true });
+      let remoteCheck = null;
+      const maxAttempts = 6;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        remoteCheck = await checkRemoteRelease({ bypassCache: true });
+        if (
+          remoteCheck &&
+          remoteCheck.ok &&
+          remoteCheck.remote &&
+          remoteCheck.remote.source === "release" &&
+          remoteCheck.remote.version === finalBuilt.version &&
+          remoteCheck.remote.sha256 === finalBuilt.sha256
+        ) {
+          break;
+        }
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
       if (!remoteCheck || !remoteCheck.ok || !remoteCheck.remote) {
         throw new Error(
           `Post-publish remote release verification failed: ${(remoteCheck && remoteCheck.error) || "empty response"}`

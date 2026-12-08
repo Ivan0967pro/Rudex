@@ -2,6 +2,15 @@
 
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
+
+function verifyCjsSyntax(code, filename) {
+  const clean = String(code == null ? "" : code)
+    .replace(/^\uFEFF/, "")
+    .replace(/^#!.*\r?\n/, "");
+  const wrapped = `(function (exports, require, module, __filename, __dirname) {\n${clean}\n});`;
+  new vm.Script(wrapped, { filename: filename || "module.js" });
+}
 
 const I18N_MAIN_SOURCE = fs.readFileSync(path.join(__dirname, "i18n-main.js"), "utf8");
 
@@ -619,22 +628,23 @@ const i18nMain_1 = require("./i18nMain");
 // Keep tray as a global variable to prevent it from being garbage collected.
 let tray = null;
 let contextMenu = null;
-let lastAgentCount = 0;
+let __rudexLastAgentCount = 0;
 
-function formatAgentCountLabel(count) {
+function __rudexFormatAgentCountLabel(count) {
+    const safeCount = typeof count === 'number' && Number.isFinite(count) ? count : 0;
     if (i18nMain_1.isRu()) {
-        if (count <= 0) return 'Агенты не запущены';
-        const verb = i18nMain_1.ruPlural(count, 'Запущен', 'Запущено', 'Запущено');
-        const noun = i18nMain_1.ruPlural(count, 'агент', 'агента', 'агентов');
-        return \`\${verb} \${count} \${noun}\`;
+        if (safeCount <= 0) return 'Агенты не запущены';
+        const verb = i18nMain_1.ruPlural(safeCount, 'Запущен', 'Запущено', 'Запущено');
+        const noun = i18nMain_1.ruPlural(safeCount, 'агент', 'агента', 'агентов');
+        return \`\${verb} \${safeCount} \${noun}\`;
     }
-    return (count > 0 ? \`\${count}\` : 'No') + ' agent' + (count === 1 ? '' : 's') + ' running';
+    return (safeCount > 0 ? \`\${safeCount}\` : 'No') + ' agent' + (safeCount === 1 ? '' : 's') + ' running';
 }
 
-function refreshTrayLocale() {
+function __rudexRefreshTrayLocale() {
     if (!tray || !contextMenu) return;
     const countItem = contextMenu.items.find((item) => item.id === 'running-agents');
-    if (countItem) countItem.label = formatAgentCountLabel(lastAgentCount);
+    if (countItem) countItem.label = __rudexFormatAgentCountLabel(__rudexLastAgentCount);
     const openItem = contextMenu.items.find((item) => item.id === 'open-app');
     if (openItem) openItem.label = i18nMain_1.tr(\`Открыть \${electron_1.app.getName()}\`, \`Open \${electron_1.app.getName()}\`);
     const toggleItem = contextMenu.items.find((item) => item.id === 'toggle-locale');
@@ -647,12 +657,10 @@ function refreshTrayLocale() {
     if (reopenItem) reopenItem.label = i18nMain_1.tr('Открыть локально', 'Reopen Locally');
     tray.setContextMenu(contextMenu);
 }
-i18nMain_1.onLocaleChange(refreshTrayLocale);`,
+i18nMain_1.onLocaleChange(__rudexRefreshTrayLocale);`,
     "tray.js setup + refreshTrayLocale",
-    (text, warns) =>
-      tryReplaceExact(
-        text,
-        `function updateTrayAgentCount(count) {
+    (text, warns) => {
+      const exactTarget = `function updateTrayAgentCount(count) {
     if (tray && contextMenu) {
         const countItem = contextMenu.items.find((item) => item.id === 'running-agents');
         if (countItem) {
@@ -664,20 +672,32 @@ i18nMain_1.onLocaleChange(refreshTrayLocale);`,
             tray.setContextMenu(contextMenu);
         }
     }
-}`,
-        `function updateTrayAgentCount(count) {
-    lastAgentCount = count;
+}`;
+      const exactReplacement = `function updateTrayAgentCount(count) {
+    __rudexLastAgentCount = count;
     if (tray && contextMenu) {
         const countItem = contextMenu.items.find((item) => item.id === 'running-agents');
         if (countItem) {
-            countItem.label = formatAgentCountLabel(count);
+            countItem.label = __rudexFormatAgentCountLabel(count);
             tray.setContextMenu(contextMenu);
         }
     }
-}`,
-        "tray.js updateTrayAgentCount",
-        warns
-      ).text,
+}`;
+      if (text.includes(exactTarget)) {
+        return replaceExact(text, exactTarget, exactReplacement, "tray.js updateTrayAgentCount");
+      }
+      // Newer Antigravity builds track stock `let lastAgentCount = null;` inside updateTrayAgentCount(count).
+      // Patch flexibly without touching Google's variable declaration or early-return cache logic.
+      const labelExprRe = /\(\s*count\s*>\s*0\s*\?\s*`\$\{count\}`\s*:\s*['"]No['"]\s*\)\s*\+\s*['"] agent['"]\s*\+\s*\(\s*count\s*===\s*1\s*\?\s*['"]['"]\s*:\s*['"]s['"]\s*\)\s*\+\s*['"] running['"]/;
+      const fnHeadRe = /function updateTrayAgentCount\s*\(\s*count\s*\)\s*\{/;
+      if (fnHeadRe.test(text) && labelExprRe.test(text)) {
+        let out = text.replace(fnHeadRe, (m) => `${m}\n    __rudexLastAgentCount = count;`);
+        out = out.replace(labelExprRe, "__rudexFormatAgentCountLabel(count)");
+        return out;
+      }
+      warns.push("Optional patch target not found [tray.js updateTrayAgentCount]");
+      return text;
+    },
     warnings
   );
 }
@@ -703,8 +723,8 @@ function patchUpdaterJs(src, warnings) {
     [MenuUpdateStep.DownloadingUpdate]: undefined,
     [MenuUpdateStep.RestartToUpdate]: () => void quitAndInstall(),
 };
-let currentStep = MenuUpdateStep.CheckForUpdates;
-function getStepLabel(step) {
+let __rudexCurrentStep = MenuUpdateStep.CheckForUpdates;
+function __rudexGetStepLabel(step) {
     switch (step) {
         case MenuUpdateStep.CheckingForUpdates:
             return i18nMain_1.tr('Проверка обновлений…', 'Checking for Updates...');
@@ -717,11 +737,11 @@ function getStepLabel(step) {
             return i18nMain_1.tr('Проверить обновления', 'Check for Updates');
     }
 }
-function getCurrentStepLabel() {
-    return getStepLabel(currentStep);
+function __rudexGetCurrentStepLabel() {
+    return __rudexGetStepLabel(__rudexCurrentStep);
 }
-function triggerCurrentUpdateAction() {
-    const action = exports.updateActions[currentStep];
+function __rudexTriggerCurrentUpdateAction() {
+    const action = exports.updateActions[__rudexCurrentStep];
     action?.();
 }`,
         "updater.js step helpers",
@@ -733,7 +753,7 @@ function triggerCurrentUpdateAction() {
         out = tryReplaceExact(
           out,
           `exports.applyHostUpdate = applyHostUpdate;`,
-          `exports.applyHostUpdate = applyHostUpdate;\nexports.getStepLabel = getStepLabel;\nexports.getCurrentStepLabel = getCurrentStepLabel;\nexports.triggerCurrentUpdateAction = triggerCurrentUpdateAction;`,
+          `exports.applyHostUpdate = applyHostUpdate;\nexports.getStepLabel = __rudexGetStepLabel;\nexports.getCurrentStepLabel = __rudexGetCurrentStepLabel;\nexports.triggerCurrentUpdateAction = __rudexTriggerCurrentUpdateAction;`,
           "updater.js exports",
           warns
         ).text;
@@ -749,11 +769,11 @@ function triggerCurrentUpdateAction() {
         }
     }
 }`,
-          `let rudexQuitHooked = false;
+          `let __rudexQuitHooked = false;
 function updateMenuState(step) {
-    currentStep = step;
-    if (step === MenuUpdateStep.RestartToUpdate && !rudexQuitHooked) {
-        rudexQuitHooked = true;
+    __rudexCurrentStep = step;
+    if (step === MenuUpdateStep.RestartToUpdate && !__rudexQuitHooked) {
+        __rudexQuitHooked = true;
         try {
             if (typeof electron_updater_1 !== 'undefined' && electron_updater_1 && electron_updater_1.autoUpdater && typeof electron_updater_1.autoUpdater.once === 'function') {
                 electron_updater_1.autoUpdater.once('before-quit-for-update', () => {
@@ -766,13 +786,13 @@ function updateMenuState(step) {
     if (menu) {
         const item = menu.getMenuItemById('check-for-updates');
         if (item) {
-            item.label = getStepLabel(step);
+            item.label = __rudexGetStepLabel(step);
             item.enabled = exports.updateActions[step] !== undefined;
             electron_1.Menu.setApplicationMenu(menu);
         }
     }
 }
-i18nMain_1.onLocaleChange(() => updateMenuState(currentStep));`,
+i18nMain_1.onLocaleChange(() => updateMenuState(__rudexCurrentStep));`,
           "updater.js updateMenuState",
           warns
         ).text;
@@ -845,11 +865,11 @@ function patchMenuJs(src, warnings) {
         out,
         `function configureViewZoomMenu(appMenu) {
     const viewMenuItem = appMenu.items?.find((item) => item.label === 'View');`,
-        `function findSubmenuItem(appMenu, enLabel, ruLabel) {
+        `function __rudexFindSubmenuItem(appMenu, enLabel, ruLabel) {
     return appMenu.items?.find((item) => item.label === enLabel || item.label === ruLabel);
 }
 function configureViewZoomMenu(appMenu) {
-    const viewMenuItem = findSubmenuItem(appMenu, 'View', 'Вид');`,
+    const viewMenuItem = __rudexFindSubmenuItem(appMenu, 'View', 'Вид');`,
         "menu.js configureViewZoomMenu view lookup",
         warns
       );
@@ -858,7 +878,7 @@ function configureViewZoomMenu(appMenu) {
         out = replaceExact(
           out,
           `const editSubmenu = appMenu.items?.find((item) => item.label === 'Edit')?.submenu;`,
-          `const editSubmenu = findSubmenuItem(appMenu, 'Edit', 'Правка')?.submenu;`,
+          `const editSubmenu = __rudexFindSubmenuItem(appMenu, 'Edit', 'Правка')?.submenu;`,
           "menu.js configureEditMenu edit lookup"
         );
       }
@@ -1076,13 +1096,13 @@ function configureViewZoomMenu(appMenu) {
     }
     submenuItem.submenu.insert(position, item);
 }`,
-          `const SUBMENU_ALIASES = {
+          `const __RUDEX_SUBMENU_ALIASES = {
     File: 'Файл',
     View: 'Вид',
     Help: 'Справка',
 };
 function addItemToSubmenu(appMenu, submenuLabel, position, item) {
-    const submenuItem = findSubmenuItem(appMenu, submenuLabel, SUBMENU_ALIASES[submenuLabel] || submenuLabel);
+    const submenuItem = __rudexFindSubmenuItem(appMenu, submenuLabel, __RUDEX_SUBMENU_ALIASES[submenuLabel] || submenuLabel);
     if (!submenuItem?.submenu) {
         return;
     }
@@ -2024,7 +2044,20 @@ function patchElectronShell(appDir, preloadSnippet, options = {}) {
       continue;
     }
     const orig = fs.readFileSync(full, "utf8");
-    const updated = fn(orig, warnings);
+    const fileWarns = [];
+    let updated;
+    try {
+      updated = fn(orig, fileWarns);
+      if (updated !== orig) {
+        verifyCjsSyntax(updated, rel);
+      }
+    } catch (err) {
+      warnings.push(
+        `Skipped optional file patch [${rel}]: syntax/patch validation failed (${err && err.message ? err.message : String(err)}); kept stock file`
+      );
+      continue;
+    }
+    for (let wi = 0; wi < fileWarns.length; wi += 1) warnings.push(fileWarns[wi]);
     fs.writeFileSync(full, updated, "utf8");
     patchedFiles.push(rel);
   }
@@ -2034,8 +2067,10 @@ function patchElectronShell(appDir, preloadSnippet, options = {}) {
 
 module.exports = {
   I18N_MAIN_SOURCE,
+  verifyCjsSyntax,
   patchElectronShell,
   patchMainJs,
+  patchTrayJs,
   patchUpdaterJs,
   patchIpcHandlersJs,
 };

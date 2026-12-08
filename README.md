@@ -4,7 +4,7 @@
   <p><strong>Русский интерфейс, студия кастомизации, реальные лимиты, стабильный голос и фоновое управление ПК для Google Antigravity 2.0</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.3.0-d97757?style=flat-square" alt="Version 6.3.0" />
+    <img src="https://img.shields.io/badge/version-6.3.1-d97757?style=flat-square" alt="Version 6.3.1" />
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" />
     <img src="https://img.shields.io/badge/locale-RU%20%E2%86%94%20EN-788c5d?style=flat-square" alt="RU / EN" />
@@ -17,7 +17,7 @@
     <a href="#скриншоты">Скриншоты</a> ·
     <a href="#горячие-клавиши">Горячие клавиши</a> ·
     <a href="#приватность-безопасность-и-откат">Приватность и откат</a> ·
-    <a href="#что-нового-в-v630">Что нового в v6.3.0</a>
+    <a href="#что-нового-в-v631">Что нового в v6.3.1</a>
   </p>
 </div>
 
@@ -212,7 +212,17 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-## Что нового в v6.3.0
+## Что нового в v6.3.1
+
+- **Исправлен запуск на свежих сборках Antigravity 2.0 (`tray.js`)** — устранён конфликт имён `SyntaxError: Identifier 'lastAgentCount' has already been declared` после добавления гугловской переменной `let lastAgentCount = null;` в `dist/tray.js`: все инжектируемые top-level переменные и хелперы в `tray.js`, `updater.js` и `menu.js` переведены на изолированные `__rudex*`-имена, добавлена гибкая поддержка нового `updateTrayAgentCount(count)`.
+- **Автозащита от будущих обновлений Antigravity** — `patchElectronShell()` теперь проверяет каждый из 13 вторичных файлов (`tray.js`, `menu.js`, `updater.js`, `ipcHandlers.js` и др.) через CommonJS `vm.Script` и при любой синтаксической несовместимости автоматически оставляет стоковый файл с предупреждением вместо краша приложения; `verifyJsFilesSyntax()` в `install.js` проверяет все пропатченные `.js`-файлы.
+- **Снег, осенние листья и гибкие виджеты (v6.3.x)** — единый Canvas2D-движок с 4 палитрами и сугробами, конструктор всех показателей мини-капсулы (`S`), карточки (`M`) и виджета лимитов + пресет «Минимум», мульти-оконный TPS (`+N` / «Другие окна»).
+- **Новый Rudex Studio и автоязык по ОС (v6.3.x)** — 6 чистых вкладок, 19 тем, 4 стиля UI, компактная стеклянная плашка «Что нового» с умным обходом виджетов/шапки, автоопределение `RU`/`EN` по локали ОС, Full-HD скриншоты и атомарная автодосылка «дополнений на лету».
+
+<details>
+<summary><strong>Полный список изменений v6.3.0</strong></summary>
+
+### v6.3.0
 
 - **Единый сезонный движок снега и осенних листьев (`rudex-seasonal.js`)** — общий Canvas2D-движок в *Оформление → Обои и эффекты*: **4 палитры снега** (`classic`, `glacier`, `aurora`, `silver`) + **4 палитры осенних листьев** (`classic`, `amber`, `crimson`, `nordic`), **5 ботанических силуэтов** (`maple`, `birch`, `oak`, `ginkgo`, `aspen` — осина), скапливание на грани (`pile`, `pileMode`, `pileAmount`, `pileCursor`), реакция на курсор (`cursorRepel`, `cursorFade`), высота падения (`fallHeight`), корректный слой под открытыми dropdown-меню и поповерами (`z-index: 12`, снег не пропадает при нажатии кнопок), спокойный idle **30 FPS** (60 FPS при взаимодействии), пауза на `window.blur` и `prefers-reduced-motion`.
 - **Гибкий конструктор виджетов, WAAPI FLIP и мульти-оконный TPS (`Другие окна`)** — in-place обновление DOM виджетов без пересборки `innerHTML` (`rv5PatchLimitsWidgetDom`), открытый редактор всех показателей мини-капсулы (`S`), развёрнутой карточки (`M`: статус «Думает / Готов», быстрый язык `RU/EN`, TPS, график, токены, квота, модель, характер, другие окна, экспорт + пресеты «Минимум» / «По умолчанию») и виджета лимитов (`Неделя`, `5ч`, таймер сброса), плавный GPU WAAPI FLIP без двойных анимаций и прыжков `middle-right`, гистерезис обхода оверлеев (`>= 2px`), live-реестр нескольких окон Antigravity с бейджем `+N` и списком **«Другие окна»**.
@@ -231,6 +241,8 @@ node skills/rudex/scripts/install.js --dry-run
 - **Ядро, лимиты, телеметрия и кэш** — раздельные якоря сброса `5ч`/`Неделя`, точное различие `null` vs proto3 `0%`, `extractThinkingSeconds` для `500 ms` и полных слов, `domVersion` и O(1)-кэширование однотекстовых узлов в `telemetry-engine.js`, потоковый SHA-256 по 1 МБ в `electron-shell.js`.
 - **Защита от самовосстановления скилла и полное удаление по умолчанию** — `uninstall.js` / `Uninstall-Rudex.cmd` / `uninstall.sh` / `install.ps1 -Uninstall` / `install.sh --uninstall` теперь по умолчанию полностью удаляют `plugins/rudex`, `plugin_data/rudex`, `mcp/rudex_pc` и записи `rudex_pc` в `mcp_config.json` (с retry + rename-aside при Windows-блокировках; добавлен opt-in `--keep-plugin` / `-KeepPlugin` для отката только UI). При чистой переустановке Antigravity (`appMeta === null` и нет `app.asar.orig-*`) `runAutoRepatchGuard` больше не перепатчивает чистую установку, а автоматически очищает осиротевший `plugins/rudex` и ставит `rudex_uninstalled.flag`; tombstone-флаги проверяются в `electron-shell.js` (`_needsRepatch`) и всех WSH/CMD/POSIX watcher'ах, `--no-sync-plugin` не стирает tombstone, а живое удаление плагина в UI защищено от пересоздания `plugins/rudex` (`noMkdir: true`, `hasRudexPluginFiles` по `&&`, остановка `rudex-pc.exe`).
 - **Усиление `rudex-pc` и моста `rudex-motion.js`** — защита хостового Antigravity от фонового `Alt+F4` и Unix `close` (вкл. `hwnd: "anti"`), строгая блокировка оболочек, версионированных интерпретаторов и LOLBins при `allowHostShell: false` даже с пустыми `args`, проверка trailing dots / NTFS ADS / UNC / 5-hop `.lnk`, строгий allowlist `http(s)`/`about:blank` в `goto`, изоляция `path`/`output_path` в `%TEMP%` / приватном каталоге, отключение 10 legacy-инструментов по `--mcp`, pipe-демон с `SessionId`/`FILE_FLAG_FIRST_PIPE_INSTANCE`/`Deny NetworkSid`, а в `rudex-motion.js` — честный `bpm: 0` на тишине, защита от перезаписи `.jsx` и `try/finally` вокруг `endUndoGroup()`. (*Примечание:* Windows PE `rudex-pc.exe` не подписан Authenticode.)
+
+</details>
 
 ---
 
