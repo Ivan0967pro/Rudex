@@ -92,15 +92,6 @@ function sanitizeOptimizationSettings(raw) {
   const animMode = VALID_ANIM_MODES.has(src.animMode)
     ? src.animMode
     : DEFAULT_OPTIMIZATION_SETTINGS.animMode;
-  const rawMaxProcs = Number(src.lsMaxProcs);
-  const lsMaxProcs = Number.isFinite(rawMaxProcs) && rawMaxProcs > 0
-    ? Math.round(rxOptClamp(rawMaxProcs, 2, 32, 0))
-    : 0;
-  const rawCapMb = src.chromiumCacheCapMb;
-  const chromiumCacheCapMb =
-    rawCapMb === undefined || rawCapMb === null || rawCapMb === "" || Number(rawCapMb) === 0
-      ? 0
-      : Math.round(rxOptClamp(rawCapMb, 50, 512, 100));
   const isLegacyV1 = !src.voiceSchemaV2 && src.voiceInputMode === "voice_message";
   const rawVoiceMode = src.voiceInputMode === "voice_message" ? "dictation_stt" : src.voiceInputMode;
   const voiceInputMode = VALID_VOICE_INPUT_MODES.has(rawVoiceMode)
@@ -183,16 +174,16 @@ function cleanDictationText(text) {
   out = out.replace(/\s+([.,!?;:])/g, "$1");
   // Normalize unambiguous Russian ASR misrecognitions of Antigravity / Rudex / dev terms (zero Russian homonym risk)
   out = out
-    .replace(/(^|[^\p{L}\p{N}_])(?:антигра[еюи]те|анти\s*гравити)(?=$|[^\p{L}\p{N}_])/giu, "$1Antigravity")
-    .replace(/(^|[^\p{L}\p{N}_])(?:ру\s+декс|рудекс)(?=$|[^\p{L}\p{N}_])/giu, "$1Rudex")
-    .replace(/(^|[^\p{L}\p{N}_])(?:ги[тд]\s*ха[бх]|ги[тд]ха)(?=$|[^\p{L}\p{N}_])/giu, "$1GitHub")
-    .replace(/(^|[^\p{L}\p{N}_])кишировани([еяюи]|ем|ям|ями|ях)(?=$|[^\p{L}\p{N}_])/giu, "$1кэшировани$2")
-    .replace(/(^|[^\p{L}\p{N}_])пауэр\s+шелл(?=$|[^\p{L}\p{N}_])/giu, "$1PowerShell")
-    .replace(/(^|[^\p{L}\p{N}_])тайп\s+скрипт(?=$|[^\p{L}\p{N}_])/giu, "$1TypeScript")
-    .replace(/(^|[^\p{L}\p{N}_])джава\s+скрипт(?=$|[^\p{L}\p{N}_])/giu, "$1JavaScript")
-    .replace(/(^|[^\p{L}\p{N}_])веб\s+сокет(?=$|[^\p{L}\p{N}_])/giu, "$1WebSocket");
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:антигра[еюи]те|анти\s*гравити)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Antigravity")
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ру\s+декс|рудекс)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Rudex")
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ги[тд]\s*ха[бх]|ги[тд]ха)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1GitHub")
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])кишировани([еяюи]|ем|ям|ями|ях)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1кэшировани$2")
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])пауэр\s+шелл(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1PowerShell")
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])тайп\s+скрипт(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1TypeScript")
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])джава\s+скрипт(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1JavaScript")
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])веб\s+сокет(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1WebSocket");
   // Collapse immediate exact word stutter ("привет привет" -> "привет"), skipping numbers/short prepositions
-  out = out.replace(/(^|[^\p{L}\p{N}_])([\p{L}]{3,})\s+\2(?=$|[^\p{L}\p{N}_])/giu, "$1$2");
+  out = out.replace(/(^|[^\p{L}\p{M}\p{N}_])([\p{L}\p{M}]{3,})\s+\2(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1$2");
   return (leadingSpace ? " " : "") + out + (trailingSpace ? " " : "");
 }
 
@@ -267,6 +258,7 @@ class AudioStreamingProcessor extends AudioWorkletProcessor {
   }
 
   shapeSample(x, sr) {
+    if (!Number.isFinite(x)) x = 0;
     if (!USE_DSP) return x;
     // 1. Sample-rate-calibrated 65Hz DC-blocker / high-pass filter (preserves vocal fundamentals & consonants)
     if (this.hpSr !== sr) {
@@ -365,6 +357,19 @@ function patchStreamAudioStartPayload(payload, langs, cfg) {
   }
 
   if (cfg && cfg.voiceVerbatimMode === true) {
+    const trimTailAtWordBoundary = (str, maxLen) => {
+      if (typeof str !== "string" || str.length <= maxLen) return str;
+      let start = str.length - maxLen;
+      if (start > 0 && /[\p{L}\p{M}\p{N}_]/u.test(str[start - 1]) && /[\p{L}\p{M}\p{N}_]/u.test(str[start])) {
+        const wsIdx = str.slice(start).search(/\s/);
+        if (wsIdx !== -1) {
+          let nextStart = start + wsIdx;
+          while (nextStart < str.length && /\s/.test(str[nextStart])) nextStart += 1;
+          if (nextStart < str.length) start = nextStart;
+        }
+      }
+      return str.slice(start);
+    };
     if (Array.isArray(payload.context) && payload.context.length > 0) {
       const trimmedCtx = [];
       for (let i = 0; i < payload.context.length; i += 1) {
@@ -374,7 +379,7 @@ function patchStreamAudioStartPayload(payload, langs, cfg) {
         if (target === "open_file_names") {
           trimmedCtx.push(entry);
         } else if (target === "current_text_box" && typeof entry.text === "string" && entry.text.trim()) {
-          const shortTxt = entry.text.length > 120 ? entry.text.slice(-120) : entry.text;
+          const shortTxt = trimTailAtWordBoundary(entry.text, 120);
           trimmedCtx.push({ target, text: shortTxt });
         }
       }
@@ -384,7 +389,7 @@ function patchStreamAudioStartPayload(payload, langs, cfg) {
       }
     }
     if (typeof payload.preCursorText === "string" && payload.preCursorText.length > 120) {
-      payload.preCursorText = payload.preCursorText.slice(-120);
+      payload.preCursorText = trimTailAtWordBoundary(payload.preCursorText, 120);
       patched = true;
     }
     if (typeof payload.postCursorText === "string" && payload.postCursorText.length > 0) {
@@ -411,7 +416,7 @@ function guardInterimTranscript(segState, incomingText, nowMs) {
     return txt;
   }
 
-  const words = trimmed.toLowerCase().replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
+  const words = trimmed.toLowerCase().replace(/ё/g, "е").match(/[\p{L}\p{M}\p{N}]+/gu) || [];
   const wc = words.length;
   const peakWc = Number(segState.peakWordCount) || 0;
   const gapMs = segState.lastInterimAt > 0 ? Math.max(0, now - segState.lastInterimAt) : 0;
@@ -419,7 +424,7 @@ function guardInterimTranscript(segState, incomingText, nowMs) {
   // Guard mid-segment server truncation ONLY when incomingText still overlaps peakInterim within the same continuous phrase!
   // If Gemini rolled over to a brand-new utterance (low overlap or >4.5s pause), reset cleanly so continuous speech NEVER repeats old sentences.
   if (peakWc >= 4 && wc > 0 && wc < Math.floor(peakWc * 0.68) && segState.peakInterim) {
-    const peakWords = String(segState.peakInterim).toLowerCase().replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) || [];
+    const peakWords = String(segState.peakInterim).toLowerCase().replace(/ё/g, "е").match(/[\p{L}\p{M}\p{N}]+/gu) || [];
     const peakSet = new Set(peakWords);
     let overlap = 0;
     for (let i = 0; i < words.length; i += 1) {
@@ -462,7 +467,7 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
 
   const tokenize = (s) => {
     const out = [];
-    const re = /[\p{L}\p{N}]+/gu;
+    const re = /[\p{L}\p{M}\p{N}]+/gu;
     let m;
     while ((m = re.exec(s)) !== null) {
       out.push({
@@ -475,9 +480,11 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
     return out;
   };
 
-  const wordsClose = (a, b, allowPrefix) => {
+  const wordsClose = (a, b, allowPrefix, allowClippedRestore) => {
     if (a === b) return true;
     if (allowPrefix && a.length >= 2 && b.startsWith(a)) return true;
+    // Allow isFinal to restore a streaming-clipped word onset/coda (e.g. interim "ывает" -> final "срабатывает", "антивиру" -> "антивирус")
+    if (allowClippedRestore && a.length >= 4 && b.length > a.length && (b.endsWith(a) || b.startsWith(a))) return true;
     if (a.length < 4 || b.length < 4) return false;
     const maxLen = Math.max(a.length, b.length);
     const maxEdits = maxLen >= 8 ? 3 : (maxLen >= 6 ? 2 : 1);
@@ -522,21 +529,30 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
     let fi = 0;
     let matchedBeforeLast = 0;
     let lastMatched = false;
+    const isNonShortenedFinal = finalStr.length >= draft.length;
     for (let di = 0; di < dWords.length; di += 1) {
       const isLast = di === dWords.length - 1;
       const dw = dWords[di].norm;
       let foundAt = -1;
+      let span = 1;
       const maxSearch = Math.min(fWords.length, fi + 6);
       for (let k = fi; k < maxSearch; k += 1) {
-        if (wordsClose(dw, fWords[k].norm, isLast)) {
+        if (wordsClose(dw, fWords[k].norm, isLast, isNonShortenedFinal)) {
           foundAt = k;
+          span = 1;
+          break;
+        }
+        // Handle a single glued interim token split cleanly back into two words in isFinal (e.g. "онлайнчат" -> "онлайн чат")
+        if (isNonShortenedFinal && dw.length >= 6 && k + 1 < fWords.length && wordsClose(dw, fWords[k].norm + fWords[k + 1].norm, false, false)) {
+          foundAt = k;
+          span = 2;
           break;
         }
       }
       if (foundAt !== -1) {
         if (isLast) lastMatched = true;
         else matchedBeforeLast += 1;
-        fi = foundAt + 1;
+        fi = foundAt + span;
       }
     }
     const needBeforeLast = dWords.length - 1;
@@ -560,6 +576,8 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
     for (let fi = fWords.length - 2; fi >= minAnchorIdx; fi -= 1) {
       if (wordsClose(dw, fWords[fi].norm, back === 1)) {
         const trailing = fWords.slice(fi + 1);
+        const anchorSep = trailing.length > 0 ? finalStr.slice(fWords[fi].end, trailing[0].start) : "";
+        if (/^[-'’\u2010\u2011]$/.test(anchorSep)) continue;
         if (trailing.length >= 1 && trailing.length <= 6) {
           const allNew = trailing.every((tw) => !recentDraftNorms.some((rdw) => wordsClose(rdw, tw.norm, false)));
           if (allNew) {
@@ -575,6 +593,159 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
   }
 
   return draft;
+}
+
+/**
+ * Pure self-contained helper: prevents duplicate text insertion during active voice dictation,
+ * including sending a message mid-dictation without stopping the microphone (suppresses trailing
+ * echoes of already-sent speech, strips already-sent cumulative prefixes when a continuous stream
+ * remains open, and drops duplicate consecutive `isFinal: true` flushes on `EndAudioSession`).
+ */
+function dedupeDictationTranscription(streamState, incomingText, isFinal, nowMs) {
+  const txt = typeof incomingText === "string" ? incomingText : "";
+  if (!streamState || typeof streamState !== "object") {
+    return { drop: false, text: txt };
+  }
+  if (streamState.abortedOnSend === true) {
+    return { drop: true, text: "" };
+  }
+  const now = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const tokenize = (s) => {
+    const out = [];
+    // Keep intra-word hyphenated and apostrophe compounds (e.g. "что-то", "онлайн-чат", "it's") as single tokens
+    const re = /[\p{L}\p{M}\p{N}]+(?:[-'’\u2010\u2011][\p{L}\p{M}\p{N}]+)*/gu;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      out.push({
+        norm: m[0].toLowerCase().replace(/ё/g, "е").replace(/[\u2010\u2011]/g, "-").replace(/’/g, "'"),
+        start: m.index,
+        end: m.index + m[0].length,
+      });
+    }
+    return out;
+  };
+  const stripLeadingWordCount = (raw, count) => {
+    if (count <= 0) return raw;
+    const toks = tokenize(raw);
+    if (toks.length <= count) return "";
+    // Never slice inside a hyphenated/apostrophe compound word (e.g. "что-то", "онлайн-чат")
+    const sep = raw.slice(toks[count - 1].end, toks[count].start);
+    if (/^[-'’\u2010\u2011]$/.test(sep)) return null;
+    const sliceStart = toks[count].start;
+    return raw.slice(sliceStart).replace(/^[\s,.;:!?-]+/, "").trim();
+  };
+  const inTokens = tokenize(txt);
+  const norm = inTokens.map((t) => t.norm).join(" ");
+
+  if (streamState.suppressAfterSendUntil > 0) {
+    if (now <= streamState.suppressAfterSendUntil) {
+      if (!norm) return { drop: true, text: "" };
+      const rawBaseNorm = typeof streamState.sentBaselineNorm === "string" ? streamState.sentBaselineNorm.trim() : "";
+      const baseNorm = rawBaseNorm ? tokenize(rawBaseNorm).map((t) => t.norm).join(" ") : "";
+      const sentAt = Number(streamState.sentAt) || 0;
+      if (baseNorm) {
+        const baseWords = baseNorm.split(" ").filter(Boolean);
+        const isWholeWordPrefix = baseNorm.startsWith(norm + " ");
+        const isWholeWordSuffix = norm.length >= 4 && baseNorm.endsWith(" " + norm);
+        const isImmediateInterimHead =
+          !isFinal &&
+          (now - sentAt) < 650 &&
+          inTokens.length === 1 &&
+          baseWords[0] &&
+          baseWords[0].length > norm.length &&
+          baseWords[0].startsWith(norm) &&
+          !/^[-']/.test(baseWords[0].slice(norm.length));
+        if (norm === baseNorm || isWholeWordPrefix || isWholeWordSuffix || isImmediateInterimHead) {
+          return { drop: true, text: "" };
+        }
+        if (norm.startsWith(baseNorm + " ")) {
+          const tail = stripLeadingWordCount(txt, baseWords.length);
+          if (tail === null) {
+            streamState.suppressAfterSendUntil = 0;
+            streamState.sentBaselineNorm = "";
+            return { drop: false, text: txt };
+          }
+          if (!tail) return { drop: true, text: "" };
+          if (isFinal) {
+            streamState.suppressAfterSendUntil = 0;
+            streamState.sentBaselineNorm = "";
+            streamState.lastFinalNorm = norm;
+            streamState.lastFinalAt = now;
+            streamState.lastFinalText = txt;
+            streamState.sawNewInterimAfterFinal = false;
+          } else {
+            streamState.sawNewInterimAfterFinal = true;
+          }
+          return { drop: false, text: tail };
+        }
+        const baseSet = new Set(baseWords);
+        let overlap = 0;
+        for (let i = 0; i < inTokens.length; i += 1) {
+          if (baseSet.has(inTokens[i].norm)) overlap += 1;
+        }
+        if (inTokens.length > 0 && (overlap / inTokens.length) >= 0.6) {
+          return { drop: true, text: "" };
+        }
+        if (now - sentAt < 350) {
+          return { drop: true, text: "" };
+        }
+        streamState.suppressAfterSendUntil = 0;
+        streamState.sentBaselineNorm = "";
+      } else {
+        if (isFinal || (now - sentAt) <= 900) {
+          return { drop: true, text: "" };
+        }
+        streamState.suppressAfterSendUntil = 0;
+      }
+    } else {
+      streamState.suppressAfterSendUntil = 0;
+      streamState.sentBaselineNorm = "";
+    }
+  }
+
+  const prevFinalNorm = typeof streamState.lastFinalNorm === "string" ? streamState.lastFinalNorm : "";
+  const prevFinalAt = Number(streamState.lastFinalAt) || 0;
+  if (!isFinal) {
+    if (norm) {
+      if (prevFinalNorm && !streamState.sawNewInterimAfterFinal && norm === prevFinalNorm && (now - prevFinalAt) <= 1500) {
+        return { drop: true, text: "" };
+      }
+      streamState.sawNewInterimAfterFinal = true;
+    }
+    return { drop: false, text: txt };
+  }
+
+  if (norm && prevFinalNorm && (now - prevFinalAt) <= 4000) {
+    const endRequested = (Number(streamState.endRequestedAt) || 0) > 0;
+    if ((!streamState.sawNewInterimAfterFinal || endRequested) && norm === prevFinalNorm) {
+      return { drop: true, text: "" };
+    }
+    if (!streamState.sawNewInterimAfterFinal && prevFinalNorm.indexOf(" ") !== -1 && norm.startsWith(prevFinalNorm + " ")) {
+      const prevWordCount = prevFinalNorm.split(" ").filter(Boolean).length;
+      const tail = stripLeadingWordCount(txt, prevWordCount);
+      if (tail === null) {
+        streamState.lastFinalNorm = norm;
+        streamState.lastFinalAt = now;
+        streamState.lastFinalText = txt;
+        streamState.sawNewInterimAfterFinal = false;
+        return { drop: false, text: txt };
+      }
+      if (!tail) return { drop: true, text: "" };
+      streamState.lastFinalNorm = norm;
+      streamState.lastFinalAt = now;
+      streamState.lastFinalText = txt;
+      streamState.sawNewInterimAfterFinal = false;
+      return { drop: false, text: tail };
+    }
+  }
+
+  if (norm) {
+    streamState.lastFinalNorm = norm;
+    streamState.lastFinalAt = now;
+    streamState.lastFinalText = txt;
+    streamState.sawNewInterimAfterFinal = false;
+  }
+  return { drop: false, text: txt };
 }
 
 /**
@@ -693,7 +864,7 @@ function patchMendelVoiceExperimentsPayload(payload, voiceInputMode, voiceEnable
   }
   const mode = String(voiceInputMode || "");
   const wantStt = mode === "dictation_stt" && voiceEnabled !== false;
-  const wantMemo = mode === "voice_memo";
+  const wantMemo = mode === "voice_memo" && voiceEnabled !== false;
   if (!wantStt && !wantMemo) {
     return { patched: false, payload };
   }
@@ -881,21 +1052,31 @@ html[data-rudex-mic-error="1"] button[aria-label="Остановить запи�
   align-items: center;
   gap: 6px;
   height: 24px;
-  padding: 0 9px;
+  padding: 0 10px 0 8px;
   border-radius: 999px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
-  color: rgba(248, 250, 252, 0.92);
-  background: rgba(20, 26, 23, 0.90);
-  border: 1px solid rgba(34, 197, 94, 0.48);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  color: rgba(244, 245, 248, 0.94);
+  background: rgba(19, 19, 23, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(34, 197, 94, 0.22), 0 6px 20px rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
   pointer-events: none;
   user-select: none;
   opacity: 0;
   transform: translate3d(-4px, -50%, 0);
-  transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1), transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms ease, background-color 140ms ease;
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 170ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+html[data-theme="light"] #rudex-voice-badge,
+body[data-theme="light"] #rudex-voice-badge,
+html.light #rudex-voice-badge {
+  color: rgba(17, 19, 24, 0.92);
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(10, 12, 16, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 0 0 1px rgba(34, 197, 94, 0.28), 0 6px 18px rgba(15, 23, 42, 0.12);
 }
 #rudex-voice-badge.is-visible {
   opacity: 1;
@@ -906,29 +1087,42 @@ html[data-rudex-mic-error="1"] button[aria-label="Остановить запи�
   height: 6px;
   border-radius: 50%;
   background: #22c55e;
-  box-shadow: 0 0 7px rgba(34, 197, 94, 0.82);
-  animation: rxVoicePulse 1.15s ease-in-out infinite;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.2), 0 0 8px rgba(34, 197, 94, 0.72);
+  animation: rxVoicePulse 1.2s ease-in-out infinite;
 }
 #rudex-voice-badge.is-mic-error {
-  background: rgba(31, 20, 22, 0.92);
-  border-color: rgba(239, 68, 68, 0.62);
+  background: rgba(28, 18, 20, 0.90);
+  border-color: rgba(239, 68, 68, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(239, 68, 68, 0.28), 0 6px 20px rgba(0, 0, 0, 0.38);
+}
+html[data-theme="light"] #rudex-voice-badge.is-mic-error,
+body[data-theme="light"] #rudex-voice-badge.is-mic-error,
+html.light #rudex-voice-badge.is-mic-error {
+  background: rgba(254, 242, 242, 0.94);
+  border-color: rgba(239, 68, 68, 0.34);
+  color: #991b1b;
 }
 #rudex-voice-badge.is-mic-error .rx-vb-dot {
   background: #ef4444;
-  box-shadow: 0 0 7px rgba(239, 68, 68, 0.88);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.22), 0 0 8px rgba(239, 68, 68, 0.78);
 }
 @keyframes rxVoicePulse {
   0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(0.75); opacity: 0.48; }
+  50% { transform: scale(0.76); opacity: 0.5; }
 }
 #rudex-voice-badge .rx-vb-time {
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
-  color: rgba(248, 250, 252, 0.9);
+  letter-spacing: 0.015em;
+  color: inherit;
   font-size: 11px;
 }
 #rudex-voice-badge.is-mic-error .rx-vb-time {
   color: #fca5a5;
+}
+html[data-theme="light"] #rudex-voice-badge.is-mic-error .rx-vb-time,
+body[data-theme="light"] #rudex-voice-badge.is-mic-error .rx-vb-time,
+html.light #rudex-voice-badge.is-mic-error .rx-vb-time {
+  color: #b91c1c;
 }
 @media (prefers-reduced-motion: reduce) {
   .animate-slideIn, .animate-overview-panel, #rudex-voice-badge {
@@ -1074,8 +1268,10 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
   };
 
   const fmtResetMs = (ms) => {
-    if (!Number.isFinite(ms) || ms <= 30000) return "";
-    const totalMin = Math.max(1, Math.ceil(ms / 60000));
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    // Match Antigravity 44.9.1 native Gwa countdown formatter (Math.floor + <1m)
+    const totalMin = Math.floor(ms / 60000);
+    if (totalMin <= 0) return isRu ? "<1 мин" : "<1m";
     const days = Math.floor(totalMin / 1440);
     const hours = Math.floor((totalMin % 1440) / 60);
     const mins = totalMin % 60;
@@ -1093,17 +1289,22 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
   };
 
   const toPct = (v, isFraction, isUsed) => {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
     const n = Number(v);
     if (!Number.isFinite(n) || n < 0) return null;
     let pct = isFraction && n <= 1.0001 ? n * 100 : n;
     if (pct > 100.01) return null;
     if (isUsed) pct = 100 - pct;
-    return Math.round(Math.max(0, Math.min(100, pct)) * 10) / 10;
+    const clamped = Math.max(0, Math.min(100, pct));
+    // Preserve exact native Antigravity xlc() integer parity (Math.round(remainingFraction * 100)):
+    // snap IEEE-754 float noise (e.g. 0.29 * 100 -> 29) only when integer rounding stays identical.
+    const snapped = Math.round(clamped * 10000) / 10000;
+    return Math.round(snapped) === Math.round(clamped) ? snapped : clamped;
   };
 
   const inferWindowKind = (hintStr, resetMs, durVal) => {
     const h = String(hintStr || "").toLowerCase();
-    if (/five[_\s-]*hour|5[_\s-]*h(?:our|r)?s?\b|5\s*ч\b|5[-\s]*час|пятичас|short[_\s-]*term|burst/.test(h)) return "fiveHour";
+    if (/five[_\s-]*hour|5[_\s-]*h(?:our|r)?s?\b|5\s*ч(?=$|[^a-zа-яё0-9_])|5[-\s]*час|пятичас|short[_\s-]*term|burst/.test(h)) return "fiveHour";
     if (/week|weekly|7[_\s-]*d(?:ay)?s?\b|7\s*д|недел|long[_\s-]*term/.test(h)) return "weekly";
     if (durVal !== undefined && durVal !== null) {
       let durSec = 0;
@@ -1123,32 +1324,39 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
   };
 
   const acc = {
-    gemini: { fiveHourRem: null, weeklyRem: null, fiveHourReset: "", weeklyReset: "" },
-    claudeGpt: { fiveHourRem: null, weeklyRem: null, fiveHourReset: "", weeklyReset: "" },
+    gemini: { fiveHourRem: null, weeklyRem: null, fiveHourReset: "", weeklyReset: "", fiveHourResetAtMs: 0, weeklyResetAtMs: 0 },
+    claudeGpt: { fiveHourRem: null, weeklyRem: null, fiveHourReset: "", weeklyReset: "", fiveHourResetAtMs: 0, weeklyResetAtMs: 0 },
   };
   let hits = 0;
   let isAuthoritative = false;
 
-  const recordSample = (fam, winKind, pct, resetStr) => {
+  const recordSample = (fam, winKind, pct, resetStr, resetMsVal) => {
     if (!fam || !winKind || pct === null) return;
     const dst = acc[fam];
     if (!dst) return;
     hits += 1;
+    const resetAtMs = typeof resetMsVal === "number" && Number.isFinite(resetMsVal) && resetMsVal > 0
+      ? Math.round(now + resetMsVal)
+      : 0;
     if (winKind === "fiveHour") {
       const isTighter = dst.fiveHourRem === null || pct < dst.fiveHourRem;
       if (isTighter) {
         dst.fiveHourRem = pct;
         if (resetStr) dst.fiveHourReset = resetStr;
-      } else if (resetStr && !dst.fiveHourReset) {
-        dst.fiveHourReset = resetStr;
+        if (resetAtMs > 0) dst.fiveHourResetAtMs = resetAtMs;
+      } else {
+        if (resetStr && !dst.fiveHourReset) dst.fiveHourReset = resetStr;
+        if (resetAtMs > 0 && !dst.fiveHourResetAtMs) dst.fiveHourResetAtMs = resetAtMs;
       }
     } else if (winKind === "weekly") {
       const isTighter = dst.weeklyRem === null || pct < dst.weeklyRem;
       if (isTighter) {
         dst.weeklyRem = pct;
         if (resetStr) dst.weeklyReset = resetStr;
-      } else if (resetStr && !dst.weeklyReset) {
-        dst.weeklyReset = resetStr;
+        if (resetAtMs > 0) dst.weeklyResetAtMs = resetAtMs;
+      } else {
+        if (resetStr && !dst.weeklyReset) dst.weeklyReset = resetStr;
+        if (resetAtMs > 0 && !dst.weeklyResetAtMs) dst.weeklyResetAtMs = resetAtMs;
       }
     }
   };
@@ -1197,7 +1405,10 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
       const v = node[primaryIdFields[i]];
       if (typeof v === "string" && v) {
         const f = classifyFam(v);
-        if (f) { ownFam = f; primaryFamHit = f; }
+        if (f && (!primaryFamHit || (primaryFamHit === "gemini" && f === "claudeGpt"))) {
+          ownFam = f;
+          primaryFamHit = f;
+        }
         const w = inferWindowKind(v, 0, null);
         if (w) ownWin = w;
       }
@@ -1223,27 +1434,37 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
 
     // Check if this object itself carries a quota metric
     let pct = null;
-    if (node.remainingFraction !== undefined) { pct = toPct(node.remainingFraction, true, false); ownHasQuota = true; }
-    else if (node.remaining_fraction !== undefined) { pct = toPct(node.remaining_fraction, true, false); ownHasQuota = true; }
-    else if (node.remainingPercentage !== undefined) { pct = toPct(node.remainingPercentage, false, false); ownHasQuota = true; }
-    else if (node.remaining_percentage !== undefined) { pct = toPct(node.remaining_percentage, false, false); ownHasQuota = true; }
-    else if (node.remainingPercent !== undefined) { pct = toPct(node.remainingPercent, false, false); ownHasQuota = true; }
-    else if (node.remaining_percent !== undefined) { pct = toPct(node.remaining_percent, false, false); ownHasQuota = true; }
-    else if (node.percentRemaining !== undefined) { pct = toPct(node.percentRemaining, false, false); ownHasQuota = true; }
-    else if (node.percent_remaining !== undefined) { pct = toPct(node.percent_remaining, false, false); ownHasQuota = true; }
-    else if (node.remainingPct !== undefined) { pct = toPct(node.remainingPct, false, false); ownHasQuota = true; }
-    else if (node.remaining_pct !== undefined) { pct = toPct(node.remaining_pct, false, false); ownHasQuota = true; }
+    let hasExplicitInvalidMetric = false;
+    const readMetric = (rawVal, isFrac, isUsed) => {
+      const parsed = toPct(rawVal, isFrac, isUsed);
+      if (parsed === null) hasExplicitInvalidMetric = true;
+      return parsed;
+    };
+    if (node.remainingFraction !== undefined) { pct = readMetric(node.remainingFraction, true, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remaining_fraction !== undefined) { pct = readMetric(node.remaining_fraction, true, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remainingPercentage !== undefined) { pct = readMetric(node.remainingPercentage, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remaining_percentage !== undefined) { pct = readMetric(node.remaining_percentage, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remainingPercent !== undefined) { pct = readMetric(node.remainingPercent, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remaining_percent !== undefined) { pct = readMetric(node.remaining_percent, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.percentRemaining !== undefined) { pct = readMetric(node.percentRemaining, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.percent_remaining !== undefined) { pct = readMetric(node.percent_remaining, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remainingPct !== undefined) { pct = readMetric(node.remainingPct, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remaining_pct !== undefined) { pct = readMetric(node.remaining_pct, false, false); if (pct !== null) ownHasQuota = true; }
+    else if (node.remaining && typeof node.remaining === "object" && node.remaining.case === "remainingFraction") {
+      pct = readMetric(node.remaining.value, true, false);
+      if (pct !== null) ownHasQuota = true;
+    }
     else if (node.remaining !== undefined && ownHasQuota) {
       const remNum = Number(node.remaining);
       const looksFraction = Number.isFinite(remNum) && ((remNum > 0 && remNum < 1) || (remNum === 1 && String(node.remaining).includes(".")));
-      pct = toPct(node.remaining, looksFraction, false);
+      pct = readMetric(node.remaining, looksFraction, false);
     }
-    else if (node.usedFraction !== undefined && ownHasQuota) { pct = toPct(node.usedFraction, true, true); }
-    else if (node.used_fraction !== undefined && ownHasQuota) { pct = toPct(node.used_fraction, true, true); }
-    else if (node.usedPercentage !== undefined && ownHasQuota) { pct = toPct(node.usedPercentage, false, true); }
-    else if (node.used_percentage !== undefined && ownHasQuota) { pct = toPct(node.used_percentage, false, true); }
-    else if (node.usedPercent !== undefined && ownHasQuota) { pct = toPct(node.usedPercent, false, true); }
-    else if (node.used_percent !== undefined && ownHasQuota) { pct = toPct(node.used_percent, false, true); }
+    else if (node.usedFraction !== undefined && ownHasQuota) { pct = readMetric(node.usedFraction, true, true); }
+    else if (node.used_fraction !== undefined && ownHasQuota) { pct = readMetric(node.used_fraction, true, true); }
+    else if (node.usedPercentage !== undefined && ownHasQuota) { pct = readMetric(node.usedPercentage, false, true); }
+    else if (node.used_percentage !== undefined && ownHasQuota) { pct = readMetric(node.used_percentage, false, true); }
+    else if (node.usedPercent !== undefined && ownHasQuota) { pct = readMetric(node.usedPercent, false, true); }
+    else if (node.used_percent !== undefined && ownHasQuota) { pct = readMetric(node.used_percent, false, true); }
 
     const rawReset = node.resetTime !== undefined ? node.resetTime
       : (node.reset_time !== undefined ? node.reset_time
@@ -1278,7 +1499,7 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
       "refreshWindowLabel" in node ||
       "refresh_window_label" in node ||
       (ownHasQuota && rawReset !== undefined && keys.length <= 16);
-    if (pct === null && node.disabled !== true && (isExplicitlyExhausted || (isBucketOrQuotaLeaf && resetMs > 0))) {
+    if (pct === null && node.disabled !== true && (isExplicitlyExhausted || (!hasExplicitInvalidMetric && isBucketOrQuotaLeaf && resetMs > 0))) {
       pct = 0;
       ownHasQuota = true;
     }
@@ -1295,9 +1516,9 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
 
     if (pct !== null && ownHasQuota && ownFam) {
       if (resolvedWin) {
-        recordSample(ownFam, resolvedWin, pct, resetStr);
+        recordSample(ownFam, resolvedWin, pct, resetStr, resetMs);
       } else if (pct === 100 && !rawReset && (ownWin === "fiveHour" || ownWin === "weekly")) {
-        recordSample(ownFam, ownWin, pct, "");
+        recordSample(ownFam, ownWin, pct, "", 0);
       }
     }
 
@@ -1338,11 +1559,21 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   const patchMendelSrc = patchMendelVoiceExperimentsPayload.toString();
   const guardInterimSrc = guardInterimTranscript.toString();
   const reconcileFinalSrc = reconcileVerbatimFinalTranscript.toString();
+  const dedupeTranscriptionSrc = dedupeDictationTranscription.toString();
   return `(() => {
   "use strict";
+  const _pmOrigin = (() => {
+    try {
+      const loc = typeof location !== "undefined" && location ? location : (typeof window !== "undefined" && window ? window.location : null);
+      if (loc && (loc.protocol === "http:" || loc.protocol === "https:") && loc.origin && loc.origin !== "null") {
+        return loc.origin;
+      }
+    } catch (_pe) {}
+    return "*";
+  })();
   if (window.__RUDEX_VOICE_OPT_INSTALLED__) {
     try {
-      window.postMessage({ __rudexVoice: "opt-config", payload: ${safeInit} }, "*");
+      window.postMessage({ __rudexVoice: "opt-config", payload: ${safeInit} }, _pmOrigin);
     } catch (_e) {}
     return;
   }
@@ -1462,6 +1693,42 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     }, 1800);
   }
 
+  const restoreCallbacks = [];
+  const registerRestore = (fn) => { if (typeof fn === "function") restoreCallbacks.push(fn); };
+  const addBoundedSet = (set, value, maxSize) => {
+    if (!set || value === undefined || value === null || value === "") return;
+    if (set.has(value)) {
+      set.delete(value);
+      set.add(value);
+      return;
+    }
+    const cap = maxSize > 0 ? maxSize : 64;
+    while (set.size >= cap) {
+      const oldest = set.values().next().value;
+      if (oldest === undefined) break;
+      set.delete(oldest);
+    }
+    set.add(value);
+  };
+  const registerWindowListener = (type, fn, options) => {
+    if (typeof window.addEventListener !== "function" || typeof fn !== "function") return;
+    window.addEventListener(type, fn, options);
+    registerRestore(() => {
+      try {
+        if (typeof window.removeEventListener === "function") {
+          window.removeEventListener(type, fn, options);
+        }
+      } catch (_rl) {}
+    });
+  };
+  let sharedUtf8Decoder = null;
+  const getUtf8Decoder = () => {
+    if (!sharedUtf8Decoder && typeof TextDecoder === "function") {
+      sharedUtf8Decoder = new TextDecoder("utf-8");
+    }
+    return sharedUtf8Decoder;
+  };
+
   const patchCtrl = {
     enabled: true,
     disabled: false,
@@ -1471,9 +1738,21 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       cfg.voiceEnabled = false;
       safeClearTimeout(orphanMicSweepTimer);
       orphanMicSweepTimer = null;
+      safeClearTimeout(mendelProbeTimer);
+      mendelProbeTimer = null;
+      mendelProbeInFlight = false;
       try { clearObservedQuotaFetchReqs(); } catch (_e) {}
-      try { abortActiveVoiceStreamsOnSend(); } catch (_e) {}
+      try { abortActiveVoiceStreamsOnSend({ silent: true }); } catch (_e) {}
       try { stopOrphanedDictationStreams(true); } catch (_e) {}
+      try { mendelPollFns.clear(); } catch (_e) {}
+      try { mendelWsStreamIds.clear(); } catch (_e) {}
+      try { suppressedCloudStreamIds.clear(); } catch (_e) {}
+      try { abortedOnSendStreamIds.clear(); } catch (_e) {}
+      try { abortedOnSendSessionIds.clear(); } catch (_e) {}
+      try { passiveVoiceStreamIds.clear(); } catch (_e) {}
+      try { syntheticQuotaWsStreamIds.clear(); } catch (_e) {}
+      try { quotaWsStreamIds.clear(); } catch (_e) {}
+      try { nonQuotaWsStreamIds.clear(); } catch (_e) {}
       try {
         const UrlObj = typeof URL !== "undefined" && URL ? URL : (_win && _win.URL ? _win.URL : null);
         if (UrlObj && typeof UrlObj.revokeObjectURL === "function") {
@@ -1484,11 +1763,18 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           cachedWorkletBlobUrl = "";
         }
       } catch (_e) {}
+      for (let ri = restoreCallbacks.length - 1; ri >= 0; ri -= 1) {
+        try { restoreCallbacks[ri](); } catch (_re) {}
+      }
+      restoreCallbacks.length = 0;
       try {
         if (rawOrigFetchRef && window.fetch && window.fetch.__rudexVoicePatched) {
           window.fetch = rawOrigFetchRef;
         }
       } catch (_e) {}
+      try { delete window.__RUDEX_VOICE_OPT_INSTALLED__; } catch (_e) {}
+      try { delete window.__RUDEX_FILE_OBS_INSTALLED__; } catch (_e) {}
+      try { delete window.__RUDEX_NAV_OBS_INSTALLED__; } catch (_e) {}
     },
   };
   window.__RUDEX_VOICE_PATCH__ = patchCtrl;
@@ -1498,9 +1784,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   // so stock Google Antigravity voice (and any future Google updates) run 100% natively with zero interference.
   const isVoiceOptActive = () => !isPatchDisabled() && cfg.voiceEnabled === true && cfg.voiceInputMode === "dictation_stt";
   const getMendelOverrideMode = () => {
-    if (isPatchDisabled()) return "native";
+    if (isPatchDisabled() || cfg.voiceEnabled === false) return "native";
     if (cfg.voiceInputMode === "voice_memo") return "voice_memo";
-    if (cfg.voiceInputMode === "dictation_stt" && cfg.voiceEnabled !== false) return "dictation_stt";
+    if (cfg.voiceInputMode === "dictation_stt") return "dictation_stt";
     return "native";
   };
 
@@ -1510,22 +1796,82 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   ${patchMendelSrc}
   ${guardInterimSrc}
   ${reconcileFinalSrc}
+  ${dedupeTranscriptionSrc}
 
   const mendelWsStreamIds = new Set();
   const mendelPollFns = new Map();
+  let mendelRpcSeq = 0;
+  let mendelProbeInFlight = false;
+  let mendelProbeTimer = null;
+  function looksLikeMendelPollFn(fn) {
+    try {
+      const s = Function.prototype.toString.call(fn);
+      return /GetMendelFlags|mendel|experimentConfig/i.test(s);
+    } catch (_e) {
+      return false;
+    }
+  }
   function triggerLiveMendelRefresh() {
     if (isPatchDisabled() || mendelPollFns.size === 0) return;
     safeSetTimeout(() => {
       if (isPatchDisabled()) return;
-      for (const fn of Array.from(mendelPollFns.values())) {
-        try { if (typeof fn === "function") fn(); } catch (_me) {}
+      const entries = Array.from(mendelPollFns.entries());
+      const confirmed = entries.filter(([, meta]) => meta && meta.confirmed && typeof meta.fn === "function");
+      if (confirmed.length > 0) {
+        for (let i = 0; i < confirmed.length; i += 1) {
+          try { confirmed[i][1].fn(); } catch (_me) {}
+        }
+        return;
       }
+      if (mendelProbeInFlight) return;
+      const candidates = entries.filter(([, meta]) => meta && typeof meta.fn === "function" && !meta.probedNonMendel);
+      if (candidates.length === 0) return;
+      mendelProbeInFlight = true;
+      let idx = 0;
+      const probeNext = () => {
+        mendelProbeTimer = null;
+        if (isPatchDisabled() || idx >= candidates.length) {
+          mendelProbeInFlight = false;
+          return;
+        }
+        const [id, meta] = candidates[idx];
+        idx += 1;
+        if (!mendelPollFns.has(id) || meta.probedNonMendel) {
+          probeNext();
+          return;
+        }
+        const seqBefore = mendelRpcSeq;
+        try { meta.fn(); } catch (_me) {}
+        if (mendelRpcSeq > seqBefore) {
+          meta.confirmed = true;
+          mendelProbeInFlight = false;
+          return;
+        }
+        mendelProbeTimer = safeSetTimeout(() => {
+          mendelProbeTimer = null;
+          if (isPatchDisabled()) {
+            mendelProbeInFlight = false;
+            return;
+          }
+          if (mendelRpcSeq > seqBefore) {
+            meta.confirmed = true;
+            mendelProbeInFlight = false;
+            return;
+          }
+          meta.probedNonMendel = true;
+          mendelPollFns.delete(id);
+          probeNext();
+        }, 80);
+      };
+      probeNext();
     }, 0);
   }
   try {
     if (typeof window.setInterval === "function" && !window.setInterval.__rudexMendelHook) {
-      const origWinSetInt = window.setInterval.bind(window);
-      const origWinClrInt = typeof window.clearInterval === "function" ? window.clearInterval.bind(window) : null;
+      const rawWinSetInt = window.setInterval;
+      const rawWinClrInt = typeof window.clearInterval === "function" ? window.clearInterval : null;
+      const origWinSetInt = rawWinSetInt.bind(window);
+      const origWinClrInt = rawWinClrInt ? rawWinClrInt.bind(window) : null;
       const wrappedSetInt = function rudexMendelSetInterval(fn, delay) {
         const id = origWinSetInt.apply(this, arguments);
         try {
@@ -1534,13 +1880,16 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               const fk = mendelPollFns.keys().next().value;
               if (fk !== undefined) mendelPollFns.delete(fk);
             }
-            mendelPollFns.set(id, fn);
+            mendelPollFns.set(id, { fn, confirmed: looksLikeMendelPollFn(fn), probedNonMendel: false });
           }
         } catch (_ie) {}
         return id;
       };
       wrappedSetInt.__rudexMendelHook = true;
       window.setInterval = wrappedSetInt;
+      registerRestore(() => {
+        if (window.setInterval === wrappedSetInt) window.setInterval = rawWinSetInt;
+      });
       if (origWinClrInt && !window.clearInterval.__rudexMendelHook) {
         const wrappedClrInt = function rudexMendelClearInterval(id) {
           try { mendelPollFns.delete(id); } catch (_ce) {}
@@ -1548,26 +1897,71 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         };
         wrappedClrInt.__rudexMendelHook = true;
         window.clearInterval = wrappedClrInt;
+        registerRestore(() => {
+          if (window.clearInterval === wrappedClrInt) window.clearInterval = rawWinClrInt;
+        });
       }
     }
   } catch (_mhe) {}
 
   let lastQuotaRpcSig = "";
   let lastQuotaRpcAt = 0;
+  let quotaRpcSeq = 0;
   let forceNextQuotaEmit = false;
   let lastObservedAccountEmail = "";
   let lastAccountEventAt = 0;
+  const QUOTA_REQ_TTL_MS = 10 * 60 * 1000;
+  const MAX_SAFE_HEADERS = 24;
+  const MAX_HEADER_VAL_LEN = 4096;
   const observedQuotaFetchReqs = Object.create(null);
   const observedQuotaWsReqs = Object.create(null);
   const wsPendingRpcByStreamId = new Map();
+  const quotaWsStreamIds = new Set();
+  const nonQuotaWsStreamIds = new Set();
   const syntheticQuotaWsStreamIds = new Set();
   let syntheticQuotaWsSeq = 0;
   let origFetchRef = null;
   let rawOrigFetchRef = null;
   let origWsSendRef = null;
+  const isQuotaReqFresh = (rec, nowMs) => Boolean(rec && typeof rec.savedAt === "number" && (nowMs - rec.savedAt) <= QUOTA_REQ_TTL_MS);
+  const pruneExpiredQuotaReqs = () => {
+    const now = Date.now();
+    for (const k of Object.keys(observedQuotaFetchReqs)) {
+      if (!isQuotaReqFresh(observedQuotaFetchReqs[k], now)) delete observedQuotaFetchReqs[k];
+    }
+    for (const k of Object.keys(observedQuotaWsReqs)) {
+      const rec = observedQuotaWsReqs[k];
+      if (!isQuotaReqFresh(rec, now) || !rec.ws || rec.ws.readyState === 2 || rec.ws.readyState === 3) {
+        delete observedQuotaWsReqs[k];
+      }
+    }
+    for (const [sid, rec] of wsPendingRpcByStreamId.entries()) {
+      if (!isQuotaReqFresh(rec, now)) wsPendingRpcByStreamId.delete(sid);
+    }
+  };
   const QUOTA_PAYLOAD_RE = /remaining(?:Fraction|_fraction|Percentage|_percentage|Percent|_percent|Pct|_pct)|percent(?:Remaining|_remaining)|used(?:Percentage|_percentage|Percent|_percent|Fraction|_fraction)|quota(?:Info|_info|Pools|_pools|Buckets|_buckets|Status|_status|Summary|_summary)|refreshWindowLabel|refresh_window_label|bucketId|bucket_id|rateLimits|rate_limits|modelQuotas|model_quotas|clientModelConfigs|client_model_configs|cascadeModelConfigData|cascade_model_config_data|availableModels|available_models|usageLimits|usage_limits|userStatus|user_status|authStatus|auth_status/;
   const QUOTA_FETCH_URL_RE = /(?:^|\\/|_|-)((?:Retrieve|Get|Fetch|List|Stream|Watch)?(?:User|Model|Cascade|Command|Auth|Account)?(?:Quota|Usage|RateLimit|UserStatus|AuthStatus|UserInfo|ModelConfig|AvailableModel|Credit|Entitlement|Billing|Subscription|Bootstrap))|Quota|UsageLimit|RateLimit|UserStatus|AuthStatus|ModelConfig|AvailableModel/i;
   const SKIP_FETCH_URL_RE = /StreamAgent|StreamCascade|SendUser|AppendAgent|WatchAgent|ListAgent|SearchAgent|Trajectory|Transcript|ReadFile|WriteFile|EditFile|ReadAgent|GetDiff|GetHover|GetDefinition|GetReferences|GetInputCompletion|SendInputCompletion|Artifact|Heartbeat|Telemetry|StreamAudio|SendAudio|EndAudio|Narration|AcquireHostMic|GetRepoInfo|Terminal|Shell/i;
+  const USER_SEND_RPC_RE = /(?:^|\\/)(?:SendUser[A-Za-z]*Message|SendUserCascadeMessage|AppendUserMessage|SubmitUserMessage|SendChatMessage|EnqueueUserMessage)(?:\\b|$|\\?)/i;
+  function extractUserSendTextHint(payload) {
+    try {
+      if (!payload || typeof payload !== "object") return "";
+      if (typeof payload.text === "string" && payload.text.trim()) return payload.text.trim();
+      if (typeof payload.message === "string" && payload.message.trim()) return payload.message.trim();
+      if (typeof payload.prompt === "string" && payload.prompt.trim()) return payload.prompt.trim();
+      const items = Array.isArray(payload.items) ? payload.items : (Array.isArray(payload.parts) ? payload.parts : null);
+      if (items) {
+        const parts = [];
+        for (let i = 0; i < items.length && i < 16; i += 1) {
+          const it = items[i];
+          if (typeof it === "string" && it.trim()) parts.push(it.trim());
+          else if (it && typeof it.text === "string" && it.text.trim()) parts.push(it.text.trim());
+        }
+        if (parts.length > 0) return parts.join(" ");
+      }
+    } catch (_eh) {}
+    return "";
+  }
   function looksLikeQuotaPayload(str) {
     if (isPatchDisabled() || typeof str !== "string" || str.length < 20 || str.length > 2500000) return false;
     if (QUOTA_PAYLOAD_RE.test(str)) return true;
@@ -1578,6 +1972,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       for (const k of Object.keys(observedQuotaFetchReqs)) delete observedQuotaFetchReqs[k];
       for (const k of Object.keys(observedQuotaWsReqs)) delete observedQuotaWsReqs[k];
       wsPendingRpcByStreamId.clear();
+      quotaWsStreamIds.clear();
+      nonQuotaWsStreamIds.clear();
     } catch (_e) {}
   }
   function notifyAccountChangeIfNeeded(email, signedOut, explicitLogout) {
@@ -1619,17 +2015,27 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   }
   function cloneSafeHeaders(rawHeaders) {
     const out = {};
+    let count = 0;
+    const put = (k, v) => {
+      if (count >= MAX_SAFE_HEADERS || !k || v == null) return;
+      const ks = String(k).slice(0, 128);
+      const vs = String(v);
+      if (!ks || vs.length > MAX_HEADER_VAL_LEN) return;
+      out[ks] = vs;
+      count += 1;
+    };
     try {
       if (!rawHeaders) return out;
       if (typeof rawHeaders.forEach === "function") {
-        rawHeaders.forEach((v, k) => { if (k && v != null) out[String(k)] = String(v); });
+        rawHeaders.forEach((v, k) => put(k, v));
       } else if (Array.isArray(rawHeaders)) {
-        for (let i = 0; i < rawHeaders.length; i += 1) {
-          if (Array.isArray(rawHeaders[i]) && rawHeaders[i][0]) out[String(rawHeaders[i][0])] = String(rawHeaders[i][1] || "");
+        for (let i = 0; i < rawHeaders.length && count < MAX_SAFE_HEADERS; i += 1) {
+          if (Array.isArray(rawHeaders[i]) && rawHeaders[i][0]) put(rawHeaders[i][0], rawHeaders[i][1] || "");
         }
       } else if (typeof rawHeaders === "object") {
         for (const k of Object.keys(rawHeaders)) {
-          if (rawHeaders[k] != null) out[k] = String(rawHeaders[k]);
+          if (count >= MAX_SAFE_HEADERS) break;
+          if (rawHeaders[k] != null) put(k, rawHeaders[k]);
         }
       }
     } catch (_e) {}
@@ -1694,11 +2100,12 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     }
   }
   function replayObservedQuotaRpc(notifyResult) {
+    pruneExpiredQuotaReqs();
     const fn = origFetchRef;
     const fetchTargets = [];
-    if (observedQuotaFetchReqs.summary) fetchTargets.push(observedQuotaFetchReqs.summary);
-    if (observedQuotaFetchReqs.status) fetchTargets.push(observedQuotaFetchReqs.status);
-    if (fetchTargets.length === 0 && observedQuotaFetchReqs.models) fetchTargets.push(observedQuotaFetchReqs.models);
+    if (observedQuotaFetchReqs.summary) fetchTargets.push({ slot: "summary", req: observedQuotaFetchReqs.summary });
+    if (observedQuotaFetchReqs.status) fetchTargets.push({ slot: "status", req: observedQuotaFetchReqs.status });
+    if (fetchTargets.length === 0 && observedQuotaFetchReqs.models) fetchTargets.push({ slot: "models", req: observedQuotaFetchReqs.models });
 
     const wsTargets = [];
     for (const slot of ["summary", "status", "models"]) {
@@ -1717,20 +2124,25 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
     if (typeof fn === "function" && fetchTargets.length > 0) {
       for (let i = 0; i < fetchTargets.length; i += 1) {
-        const req = fetchTargets[i];
+        const { slot, req } = fetchTargets[i];
         const reqInit = { method: req.method, headers: Object.assign({}, req.headers) };
         if (req.body !== undefined) reqInit.body = req.body;
         if (req.credentials !== undefined) reqInit.credentials = req.credentials;
         tasks.push(
           fn(req.url, reqInit).then((res) => {
-            if (!res || !res.ok || typeof res.clone !== "function") return false;
-            const beforeAt = lastQuotaRpcAt;
+            if (!res || !res.ok || typeof res.clone !== "function") {
+              if (res && (res.status === 401 || res.status === 403)) {
+                delete observedQuotaFetchReqs[slot];
+              }
+              return false;
+            }
+            const beforeSeq = quotaRpcSeq;
             const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "").toLowerCase() : "";
             const cloned = res.clone();
             if ((ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1) && typeof cloned.arrayBuffer === "function") {
-              return cloned.arrayBuffer().then((ab) => { observeQuotaBuffer(ab); return lastQuotaRpcAt > beforeAt; }).catch(() => false);
+              return cloned.arrayBuffer().then((ab) => { observeQuotaBuffer(ab); return quotaRpcSeq > beforeSeq; }).catch(() => false);
             }
-            return cloned.text().then((txt) => { observeQuotaJsonText(txt); return lastQuotaRpcAt > beforeAt; }).catch(() => false);
+            return cloned.text().then((txt) => { observeQuotaJsonText(txt); return quotaRpcSeq > beforeSeq; }).catch(() => false);
           }).catch(() => false)
         );
       }
@@ -1744,9 +2156,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         tasks.push(
           new Promise((resolve) => {
             try {
-              const beforeAt = lastQuotaRpcAt;
+              const beforeSeq = quotaRpcSeq;
               const sid = "rudex-q-" + Date.now() + "-" + (++syntheticQuotaWsSeq);
-              syntheticQuotaWsStreamIds.add(sid);
+              addBoundedSet(syntheticQuotaWsStreamIds, sid, 64);
+              addBoundedSet(quotaWsStreamIds, sid, 64);
               const startFrame = JSON.stringify({
                 streamId: sid,
                 type: "start",
@@ -1756,12 +2169,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               origWsSendRef.call(rec.ws, startFrame);
               if (_setTimeout) {
                 safeSetTimeout(() => {
-                  syntheticQuotaWsStreamIds.delete(sid);
-                  resolve(lastQuotaRpcAt > beforeAt);
+                  resolve(quotaRpcSeq > beforeSeq);
                 }, 900);
+                // Retain synthetic streamId longer so slow (>900ms) server replies never leak into host WS router
+                safeSetTimeout(() => {
+                  syntheticQuotaWsStreamIds.delete(sid);
+                  quotaWsStreamIds.delete(sid);
+                }, 15000);
               } else {
-                syntheticQuotaWsStreamIds.delete(sid);
-                resolve(lastQuotaRpcAt > beforeAt);
+                resolve(quotaRpcSeq > beforeSeq);
               }
             } catch (_wsErr) {
               resolve(false);
@@ -1795,6 +2211,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     forceNextQuotaEmit = false;
     lastQuotaRpcSig = sig;
     lastQuotaRpcAt = now;
+    quotaRpcSeq += 1;
     postToPreload("quota-rpc", extracted);
   }
   function parseOneQuotaJsonChunk(chunk) {
@@ -1831,7 +2248,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         ? buf
         : (buf instanceof ArrayBuffer ? new Uint8Array(buf) : (ArrayBuffer.isView && ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : null));
       if (!bytes || bytes.byteLength < 12 || bytes.byteLength > 2500000) return;
-      const dec = new TextDecoder("utf-8");
+      const dec = getUtf8Decoder();
+      if (!dec) return;
       // Handle Connect / gRPC-Web 5-byte length-prefixed JSON envelopes ([flags, len32be, payload...])
       if (bytes.byteLength >= 7 && (bytes[0] === 0 || bytes[0] === 2)) {
         const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1859,10 +2277,38 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       if (!reader) return false;
       const isFramed = ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1;
       const dec = new TextDecoder("utf-8");
-      let binBuf = new Uint8Array(0);
+      let binChunks = [];
+      let binTotalBytes = 0;
+      let expectedFrameTotal = 0;
       let txtBuf = "";
-      const maybeSaveSnap = (beforeAt, sampleTxt) => {
-        if (pendingSnap && lastQuotaRpcAt > beforeAt) {
+      const resetBinBuf = () => {
+        binChunks = [];
+        binTotalBytes = 0;
+        expectedFrameTotal = 0;
+      };
+      const readHeaderByte = (idx) => {
+        let pos = idx;
+        for (let ci = 0; ci < binChunks.length; ci += 1) {
+          const c = binChunks[ci];
+          if (pos < c.byteLength) return c[pos];
+          pos -= c.byteLength;
+        }
+        return 0;
+      };
+      const mergeBinChunks = () => {
+        if (binChunks.length === 0) return new Uint8Array(0);
+        if (binChunks.length === 1) return binChunks[0];
+        const out = new Uint8Array(binTotalBytes);
+        let p = 0;
+        for (let ci = 0; ci < binChunks.length; ci += 1) {
+          const c = binChunks[ci];
+          out.set(c, p);
+          p += c.byteLength;
+        }
+        return out;
+      };
+      const maybeSaveSnap = (beforeSeq, sampleTxt) => {
+        if (pendingSnap && quotaRpcSeq > beforeSeq) {
           const isFull = typeof sampleTxt === "string" && sampleTxt.indexOf("buckets") !== -1 && sampleTxt.indexOf("groups") !== -1;
           observedQuotaFetchReqs[isFull ? "summary" : "status"] = pendingSnap;
         }
@@ -1885,38 +2331,57 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             }
             if (value && value.byteLength > 0) {
               if (isFramed) {
-                if (binBuf.byteLength + value.byteLength <= 2500000) {
-                  const merged = new Uint8Array(binBuf.byteLength + value.byteLength);
-                  merged.set(binBuf, 0);
-                  merged.set(value, binBuf.byteLength);
-                  binBuf = merged;
-                  let offset = 0;
-                  let frames = 0;
-                  let malformed = false;
-                  while (offset + 5 <= binBuf.byteLength && frames < 64) {
-                    const flags = binBuf[offset];
-                    if (flags !== 0 && flags !== 1 && flags !== 2 && flags !== 3) { malformed = true; break; }
-                    const len = new DataView(binBuf.buffer, binBuf.byteOffset + offset + 1, 4).getUint32(0, false);
-                    if (len === 0) {
-                      offset += 5;
-                      frames += 1;
-                      continue;
+                if (binTotalBytes + value.byteLength <= 2500000) {
+                  binChunks.push(value);
+                  binTotalBytes += value.byteLength;
+                  if (expectedFrameTotal === 0 && binTotalBytes >= 5) {
+                    const hdrFlags = readHeaderByte(0);
+                    if (hdrFlags !== 0 && hdrFlags !== 1 && hdrFlags !== 2 && hdrFlags !== 3) {
+                      resetBinBuf();
+                    } else {
+                      const hdrLen = (((readHeaderByte(1) << 24) >>> 0) + (readHeaderByte(2) << 16) + (readHeaderByte(3) << 8) + readHeaderByte(4)) >>> 0;
+                      if (hdrLen > 2500000) resetBinBuf();
+                      else expectedFrameTotal = 5 + hdrLen;
                     }
-                    if (len > 2500000) { malformed = true; break; }
-                    if (offset + 5 + len > binBuf.byteLength) break;
-                    if ((flags & 1) === 0) {
-                      const beforeAt = lastQuotaRpcAt;
-                      const frameTxt = dec.decode(binBuf.subarray(offset + 5, offset + 5 + len));
-                      observeQuotaJsonText(frameTxt);
-                      maybeSaveSnap(beforeAt, frameTxt);
-                    }
-                    offset += 5 + len;
-                    frames += 1;
                   }
-                  if (malformed) binBuf = new Uint8Array(0);
-                  else if (offset > 0) binBuf = binBuf.subarray(offset);
+                  if (expectedFrameTotal > 0 && binTotalBytes >= expectedFrameTotal) {
+                    const merged = mergeBinChunks();
+                    let offset = 0;
+                    let frames = 0;
+                    let malformed = false;
+                    while (offset + 5 <= merged.byteLength && frames < 64) {
+                      const flags = merged[offset];
+                      if (flags !== 0 && flags !== 1 && flags !== 2 && flags !== 3) { malformed = true; break; }
+                      const len = new DataView(merged.buffer, merged.byteOffset + offset + 1, 4).getUint32(0, false);
+                      if (len === 0) {
+                        offset += 5;
+                        frames += 1;
+                        continue;
+                      }
+                      if (len > 2500000) { malformed = true; break; }
+                      if (offset + 5 + len > merged.byteLength) break;
+                      if ((flags & 1) === 0) {
+                        const beforeSeq = quotaRpcSeq;
+                        const frameTxt = dec.decode(merged.subarray(offset + 5, offset + 5 + len));
+                        observeQuotaJsonText(frameTxt);
+                        maybeSaveSnap(beforeSeq, frameTxt);
+                      }
+                      offset += 5 + len;
+                      frames += 1;
+                    }
+                    if (malformed || offset >= merged.byteLength) {
+                      resetBinBuf();
+                    } else {
+                      const rem = merged.subarray(offset);
+                      binChunks = [rem];
+                      binTotalBytes = rem.byteLength;
+                      expectedFrameTotal = rem.byteLength >= 5
+                        ? (5 + new DataView(rem.buffer, rem.byteOffset + 1, 4).getUint32(0, false))
+                        : 0;
+                    }
+                  }
                 } else {
-                  binBuf = new Uint8Array(0);
+                  resetBinBuf();
                 }
               } else {
                 txtBuf += dec.decode(value, { stream: true });
@@ -1925,21 +2390,23 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 if (nlIdx !== -1) {
                   const ready = txtBuf.slice(0, nlIdx);
                   txtBuf = txtBuf.slice(nlIdx + 1);
-                  const beforeAt = lastQuotaRpcAt;
+                  const beforeSeq = quotaRpcSeq;
                   observeQuotaJsonText(ready);
-                  maybeSaveSnap(beforeAt, ready);
+                  maybeSaveSnap(beforeSeq, ready);
                 }
               }
             }
             if (done) {
-              if (isFramed && binBuf.byteLength >= 12) {
-                const beforeAt = lastQuotaRpcAt;
-                observeQuotaBuffer(binBuf);
-                maybeSaveSnap(beforeAt, "");
+              if (isFramed && binTotalBytes >= 12) {
+                const finalBuf = mergeBinChunks();
+                resetBinBuf();
+                const beforeSeq = quotaRpcSeq;
+                observeQuotaBuffer(finalBuf);
+                maybeSaveSnap(beforeSeq, "");
               } else if (!isFramed && txtBuf.trim()) {
-                const beforeAt = lastQuotaRpcAt;
+                const beforeSeq = quotaRpcSeq;
                 observeQuotaJsonText(txtBuf);
-                maybeSaveSnap(beforeAt, txtBuf);
+                maybeSaveSnap(beforeSeq, txtBuf);
               }
               return;
             }
@@ -1998,7 +2465,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
   function postToPreload(kind, payload) {
     try {
-      window.postMessage({ __rudexVoice: kind, payload }, "*");
+      window.postMessage({ __rudexVoice: kind, payload }, _pmOrigin);
     } catch (_e) {}
   }
 
@@ -2019,25 +2486,40 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     if (!out) return lead || trail ? " " : "";
     out = out.replace(/\\s+([.,!?;:])/g, "$1");
     out = out
-      .replace(/(^|[^\\p{L}\\p{N}_])(?:антигра[еюи]те|анти\\s*гравити)(?=$|[^\\p{L}\\p{N}_])/giu, "$1Antigravity")
-      .replace(/(^|[^\\p{L}\\p{N}_])(?:ру\\s+декс|рудекс)(?=$|[^\\p{L}\\p{N}_])/giu, "$1Rudex")
-      .replace(/(^|[^\\p{L}\\p{N}_])(?:ги[тд]\\s*ха[бх]|ги[тд]ха)(?=$|[^\\p{L}\\p{N}_])/giu, "$1GitHub")
-      .replace(/(^|[^\\p{L}\\p{N}_])кишировани([еяюи]|ем|ям|ями|ях)(?=$|[^\\p{L}\\p{N}_])/giu, "$1кэшировани$2")
-      .replace(/(^|[^\\p{L}\\p{N}_])пауэр\\s+шелл(?=$|[^\\p{L}\\p{N}_])/giu, "$1PowerShell")
-      .replace(/(^|[^\\p{L}\\p{N}_])тайп\\s+скрипт(?=$|[^\\p{L}\\p{N}_])/giu, "$1TypeScript")
-      .replace(/(^|[^\\p{L}\\p{N}_])джава\\s+скрипт(?=$|[^\\p{L}\\p{N}_])/giu, "$1JavaScript")
-      .replace(/(^|[^\\p{L}\\p{N}_])веб\\s+сокет(?=$|[^\\p{L}\\p{N}_])/giu, "$1WebSocket");
-    out = out.replace(/(^|[^\\p{L}\\p{N}_])([\\p{L}]{3,})\\s+\\2(?=$|[^\\p{L}\\p{N}_])/giu, "$1$2");
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])(?:антигра[еюи]те|анти\\s*гравити)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1Antigravity")
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])(?:ру\\s+декс|рудекс)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1Rudex")
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])(?:ги[тд]\\s*ха[бх]|ги[тд]ха)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1GitHub")
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])кишировани([еяюи]|ем|ям|ями|ях)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1кэшировани$2")
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])пауэр\\s+шелл(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1PowerShell")
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])тайп\\s+скрипт(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1TypeScript")
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])джава\\s+скрипт(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1JavaScript")
+      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])веб\\s+сокет(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1WebSocket");
+    out = out.replace(/(^|[^\\p{L}\\p{M}\\p{N}_])([\\p{L}\\p{M}]{3,})\\s+\\2(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1$2");
     return (lead ? " " : "") + out + (trail ? " " : "");
   }
 
-  // Native Gemini Cloud StreamAudioTranscription tracking for Verbatim Anti-Rewrite & Fast-Stop Finalizer
+  // Native Gemini Cloud StreamAudioTranscription tracking for Verbatim Anti-Rewrite, Mid-Send Deduplication & Fast-Stop Finalizer
   const cloudStreamsById = new Map();
   const cloudStreamsBySession = new Map();
   const suppressedCloudStreamIds = new Set();
   const abortedOnSendStreamIds = new Set();
+  const abortedOnSendSessionIds = new Set();
+  const passiveVoiceStreamIds = new Set();
+  let recentVoiceStreamId = "";
+  let recentVoiceStreamAt = 0;
+  let postSendSuppressUntil = 0;
   const wsRawOnMsgMap = new WeakMap();
   const wsMessageListenersMap = new WeakMap();
+  const normalizeVoiceBaseline = (s) => {
+    if (typeof s !== "string" || !s) return "";
+    const toks = s
+      .toLowerCase()
+      .replace(/ё/g, "е")
+      .replace(/[\\u2010\\u2011]/g, "-")
+      .replace(/’/g, "'")
+      .match(/[\\p{L}\\p{M}\\p{N}]+(?:[-'][\\p{L}\\p{M}\\p{N}]+)*/gu);
+    return toks ? toks.join(" ") : "";
+  };
 
   function makeMessageEvent(initObj) {
     const MsgEv = typeof MessageEvent === "function" ? MessageEvent : (_win && typeof _win.MessageEvent === "function" ? _win.MessageEvent : null);
@@ -2090,8 +2572,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     const outText = draft ? cleanText(draft) : "";
     const wsRef = st.ws;
     const sid = st.streamId;
-    if (suppressedCloudStreamIds.size > 64) suppressedCloudStreamIds.clear();
-    suppressedCloudStreamIds.add(sid);
+    addBoundedSet(suppressedCloudStreamIds, sid, 64);
     cleanupCloudStream(st);
     if (outText) {
       deliverSyntheticToSocket(wsRef, {
@@ -2155,20 +2636,96 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     return null;
   }
 
-  function abortActiveVoiceStreamsOnSend() {
+  function abortActiveVoiceStreamsOnSend(opts) {
+    const silent = Boolean(opts && opts.silent);
+    const now = Date.now();
+    let abortedAny = false;
     if (cloudStreamsById.size > 0) {
       const list = Array.from(cloudStreamsById.values());
       for (let i = 0; i < list.length; i += 1) {
         const st = list[i];
         if (!st) continue;
-        abortedOnSendStreamIds.add(st.streamId);
+        st.abortedOnSend = true;
+        st.lastInterim = "";
+        st.peakInterim = "";
+        st.peakWordCount = 0;
+        st.lastFinalNorm = "";
+        st.lastFinalText = "";
+        st.sawNewInterimAfterFinal = false;
+        st.sentBaselineNorm = "";
+        st.suppressAfterSendUntil = 0;
+        addBoundedSet(abortedOnSendStreamIds, st.streamId, 64);
+        if (st.sessionId) addBoundedSet(abortedOnSendSessionIds, st.sessionId, 64);
         cleanupCloudStream(st);
+        abortedAny = true;
       }
+    }
+    if (passiveVoiceStreamIds.size > 0) {
+      for (const psid of Array.from(passiveVoiceStreamIds)) {
+        addBoundedSet(abortedOnSendStreamIds, psid, 64);
+        passiveVoiceStreamIds.delete(psid);
+        abortedAny = true;
+      }
+    }
+    if (recentVoiceStreamId && (now - recentVoiceStreamAt) <= 15000) {
+      addBoundedSet(abortedOnSendStreamIds, recentVoiceStreamId, 64);
+      abortedAny = true;
+    }
+    postSendSuppressUntil = now + 2500;
+    if (abortedAny && !silent && isVoiceOptActive()) {
       emitVoiceState(false, { mode: "cloud", abortedOnSend: true });
     }
   }
 
-  window.addEventListener("message", (ev) => {
+  function markVoiceStreamsSentInPlace(sentHintText) {
+    const now = Date.now();
+    if (cloudStreamsById.size > 0) {
+      const list = Array.from(cloudStreamsById.values());
+      for (let i = 0; i < list.length; i += 1) {
+        const st = list[i];
+        if (!st || st.closed) continue;
+        if (st.settleTimer) {
+          safeClearInterval(st.settleTimer);
+          st.settleTimer = null;
+        }
+        if (st.endRequestedAt > 0) {
+          st.abortedOnSend = true;
+          addBoundedSet(abortedOnSendStreamIds, st.streamId, 64);
+          if (st.sessionId) addBoundedSet(abortedOnSendSessionIds, st.sessionId, 64);
+          cleanupCloudStream(st);
+          continue;
+        }
+        const baseSrc = (typeof sentHintText === "string" && sentHintText.trim())
+          ? sentHintText.trim()
+          : String(st.peakInterim || st.lastInterim || st.lastFinalText || "").trim();
+        st.sentAt = now;
+        st.suppressAfterSendUntil = now + 2600;
+        st.sentBaselineNorm = normalizeVoiceBaseline(cfg.voiceTextCleanup ? cleanText(baseSrc) : baseSrc);
+        st.lastInterim = "";
+        st.peakInterim = "";
+        st.peakWordCount = 0;
+        st.sawNewInterimAfterFinal = false;
+      }
+    }
+    if (passiveVoiceStreamIds.size > 0) {
+      for (const psid of Array.from(passiveVoiceStreamIds)) {
+        addBoundedSet(abortedOnSendStreamIds, psid, 64);
+        passiveVoiceStreamIds.delete(psid);
+      }
+    }
+    if (recentVoiceStreamId && !cloudStreamsById.has(recentVoiceStreamId) && (now - recentVoiceStreamAt) <= 15000) {
+      addBoundedSet(abortedOnSendStreamIds, recentVoiceStreamId, 64);
+      postSendSuppressUntil = now + 2200;
+    }
+  }
+
+  const onSyncAbortVoiceEvent = () => {
+    if (isPatchDisabled()) return;
+    abortActiveVoiceStreamsOnSend();
+  };
+  registerWindowListener("rudex:abort-voice-on-send", onSyncAbortVoiceEvent);
+
+  const onWindowMsg = (ev) => {
     if (!ev || ev.source !== window || !ev.data || typeof ev.data !== "object") return;
     const kind = ev.data.__rudexVoice;
     if (kind === "disable-all") {
@@ -2186,8 +2743,6 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       if (!isVoiceOptActive()) {
         safeClearTimeout(orphanMicSweepTimer);
         orphanMicSweepTimer = null;
-        suppressedCloudStreamIds.clear();
-        abortedOnSendStreamIds.clear();
         if (cloudStreamsById.size > 0) {
           for (const st of Array.from(cloudStreamsById.values())) {
             if (st && st.settleTimer) {
@@ -2209,11 +2764,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     if (kind === "request-quota-refresh") {
       replayObservedQuotaRpc(true);
     }
-  });
+  };
+  registerWindowListener("message", onWindowMsg);
 
+  const onUnloadSweep = () => { stopOrphanedDictationStreams(true); };
   try {
-    window.addEventListener("pagehide", () => { stopOrphanedDictationStreams(true); });
-    window.addEventListener("beforeunload", () => { stopOrphanedDictationStreams(true); });
+    registerWindowListener("pagehide", onUnloadSweep);
+    registerWindowListener("beforeunload", onUnloadSweep);
   } catch (_e) {}
 
   // 1. Upgrade AudioWorklet.prototype.addModule ONLY for Dictation (/audio_processor.js).
@@ -2231,7 +2788,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (!ttPolicyTried) {
           ttPolicyTried = true;
           if (typeof window.trustedTypes.createPolicy === "function") {
-            ttPolicy = window.trustedTypes.createPolicy("rudex-voice-worklet", { createScriptURL: (u) => u });
+            ttPolicy = window.trustedTypes.createPolicy("rudex-voice-worklet", {
+              createScriptURL: (u) => (typeof u === "string" && u.startsWith("blob:") ? u : ""),
+            });
           }
         }
         if (ttPolicy && typeof ttPolicy.createScriptURL === "function") {
@@ -2242,7 +2801,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     };
     if (AWProto && typeof AWProto.addModule === "function" && !AWProto.__rudexPatched) {
       const origAddModule = AWProto.addModule;
-      AWProto.addModule = function rudexAddModule(moduleURL, options) {
+      let workletConsecFailures = 0;
+      const wrappedAddModule = function rudexAddModule(moduleURL, options) {
         try {
           const urlStr = typeof moduleURL === "string"
             ? moduleURL
@@ -2252,18 +2812,34 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             const blobUrl = getWorkletBlobUrl();
             if (blobUrl) {
               const safeUrl = typeof moduleURL === "string" ? blobUrl : wrapTrustedScriptUrl(blobUrl);
-              return origAddModule.call(this, safeUrl, options).catch(() => {
-                workletDisabledAfterMismatch = true;
+              return origAddModule.call(this, safeUrl, options).then((res) => {
+                workletConsecFailures = 0;
+                return res;
+              }, (err) => {
+                const errName = err && err.name ? String(err.name) : "";
+                const isTransient = errName === "InvalidStateError" || errName === "AbortError";
+                if (!isTransient) {
+                  workletConsecFailures += 1;
+                  if (errName === "SecurityError" || errName === "SyntaxError" || workletConsecFailures >= 3) {
+                    workletDisabledAfterMismatch = true;
+                  }
+                }
                 return origAddModule.call(this, moduleURL, options);
               });
             }
           }
         } catch (_e) {
-          workletDisabledAfterMismatch = true;
+          workletConsecFailures += 1;
+          if (workletConsecFailures >= 3) workletDisabledAfterMismatch = true;
         }
         return origAddModule.call(this, moduleURL, options);
       };
+      AWProto.addModule = wrappedAddModule;
       AWProto.__rudexPatched = true;
+      registerRestore(() => {
+        if (AWProto.addModule === wrappedAddModule) AWProto.addModule = origAddModule;
+        delete AWProto.__rudexPatched;
+      });
       if (typeof window.AudioWorkletNode === "function" && !window.AudioWorkletNode.__rudexGuarded) {
         const OrigAWN = window.AudioWorkletNode;
         const GuardedAWN = function RudexGuardedAudioWorkletNode(ctx, name, opts) {
@@ -2280,6 +2856,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         try { Object.setPrototypeOf(GuardedAWN, OrigAWN); } catch (_sp) {}
         GuardedAWN.__rudexGuarded = true;
         window.AudioWorkletNode = GuardedAWN;
+        registerRestore(() => {
+          if (window.AudioWorkletNode === GuardedAWN) window.AudioWorkletNode = OrigAWN;
+        });
       }
     }
   } catch (_e) {}
@@ -2289,7 +2868,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   try {
     const md = _nav && _nav.mediaDevices;
     if (md && typeof md.getUserMedia === "function" && !md.__rudexMicPatched) {
-      const origGum = md.getUserMedia.bind(md);
+      const rawOrigGum = md.getUserMedia;
+      const origGum = rawOrigGum.bind(md);
       let pendingMicFailureTimer = null;
       const clearPendingMicFailure = () => {
         if (pendingMicFailureTimer) {
@@ -2325,12 +2905,23 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             clearMuteTimer();
             liveDictationStreams.delete(stream);
             try {
-              if (isSttMode() || reportedMuteError) {
+              const anotherActive = liveDictationStreams.size > 0 || cloudStreamsById.size > 0;
+              if (reportedMuteError) {
                 reportedMuteError = false;
+                emitVoiceState(anotherActive && isSttMode(), { mode: "cloud", micStatus: "ok", micError: "" });
+              } else if (isSttMode() && !anotherActive) {
                 emitVoiceState(false, { mode: "cloud", micStatus: "ok", micError: "" });
               }
             } catch (_se) {}
           };
+          // Safety sweep if getUserMedia succeeded but worklet/WS init subsequently failed without stopping tracks
+          if (!stream.__rudexVoiceMemoStream) {
+            safeSetTimeout(() => {
+              if (!isPatchDisabled() && liveDictationStreams.has(stream) && cloudStreamsById.size === 0) {
+                scheduleOrphanMicSweep();
+              }
+            }, 6000);
+          }
           if (track.readyState === "ended") {
             stopBadgeNow();
             return stream;
@@ -2401,11 +2992,12 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         emitVoiceState(false, { mode: "cloud", micStatus: "error", micError: errName });
         throw err;
       };
-      md.getUserMedia = function rudexGetUserMedia(constraints) {
+      const wrappedGum = function rudexGetUserMedia(constraints) {
         try {
-          const audioObj = constraints && typeof constraints === "object" && constraints.audio && typeof constraints.audio === "object"
-            ? constraints.audio
-            : null;
+          const rawAudio = constraints && typeof constraints === "object" ? constraints.audio : null;
+          const audioObj = rawAudio && typeof rawAudio === "object"
+            ? rawAudio
+            : (rawAudio === true ? {} : null);
           // Live Voice Mode passes autoGainControl: false and relies on full-duplex AEC + voiceIsolation
           if (isVoiceOptActive() && audioObj && audioObj.autoGainControl !== false) {
             clearOrphanMicSweep();
@@ -2418,15 +3010,20 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               nextAudio.autoGainControl = true;
             }
             const nextConstraints = Object.assign({}, constraints, { audio: nextAudio });
+            const hadDeviceOrIso = "deviceId" in audioObj || "voiceIsolation" in audioObj;
             return origGum(nextConstraints).then(attachMicHealthMonitor).catch((err) => {
               const name = err && err.name ? String(err.name) : "";
-              if (name === "OverconstrainedError" || name === "NotFoundError") {
+              if (name === "OverconstrainedError" || (name === "NotFoundError" && hadDeviceOrIso)) {
                 const relaxed = Object.assign({}, nextAudio);
                 delete relaxed.deviceId;
                 delete relaxed.voiceIsolation;
                 return origGum(Object.assign({}, constraints, { audio: relaxed }))
                   .then(attachMicHealthMonitor)
-                  .catch(() => origGum(constraints).then(attachMicHealthMonitor).catch(reportMicFailure));
+                  .catch((err2) => {
+                    const n2 = err2 && err2.name ? String(err2.name) : "";
+                    if (n2 === "NotFoundError" || rawAudio === true) return reportMicFailure(err2);
+                    return origGum(constraints).then(attachMicHealthMonitor).catch(reportMicFailure);
+                  });
               }
               return reportMicFailure(err);
             });
@@ -2434,7 +3031,12 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         } catch (_e) {}
         return origGum(constraints);
       };
+      md.getUserMedia = wrappedGum;
       md.__rudexMicPatched = true;
+      registerRestore(() => {
+        if (md.getUserMedia === wrappedGum) md.getUserMedia = rawOrigGum;
+        delete md.__rudexMicPatched;
+      });
     }
   } catch (_e) {}
 
@@ -2459,10 +3061,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (!ws || ws.__rudexMsgWrapped) return;
         ws.__rudexMsgWrapped = true;
         ws.addEventListener("close", () => {
-          suppressedCloudStreamIds.clear();
-          abortedOnSendStreamIds.clear();
           if (cloudStreamsById.size > 0) {
-            for (const st of Array.from(cloudStreamsById.values())) cleanupCloudStream(st);
+            for (const st of Array.from(cloudStreamsById.values())) {
+              if (st && st.ws === ws) cleanupCloudStream(st);
+            }
+          }
+          if (cloudStreamsById.size === 0) {
+            suppressedCloudStreamIds.clear();
+            abortedOnSendStreamIds.clear();
           }
         });
       };
@@ -2477,17 +3083,49 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           return u.indexOf("127.0.0.1") !== -1 || u.indexOf("localhost") !== -1 || u.indexOf("[::1]") !== -1;
         } catch (_e) { return false; }
       };
-      const handleWsQuotaText = (rawStr) => {
-        const beforeAt = lastQuotaRpcAt;
+      const extractWsStreamIdFast = (rawStr) => {
+        if (typeof rawStr !== "string" || rawStr.indexOf('"streamId"') === -1) return "";
+        const head = rawStr.length > 384 ? rawStr.slice(0, 384) : rawStr;
+        let m = /"streamId"\\s*:\\s*"([^"]+)"/.exec(head);
+        if (!m && rawStr.length > 384) {
+          const tail = rawStr.slice(-256);
+          m = /"streamId"\\s*:\\s*"([^"]+)"/.exec(tail);
+        }
+        return m ? m[1] : "";
+      };
+      const handleWsQuotaText = (rawStr, knownSid) => {
+        if (typeof rawStr !== "string" || rawStr.length < 20) return;
+        const sid = knownSid !== undefined ? knownSid : extractWsStreamIdFast(rawStr);
+        if (sid) {
+          if (nonQuotaWsStreamIds.has(sid) || cloudStreamsById.has(sid) || suppressedCloudStreamIds.has(sid) || abortedOnSendStreamIds.has(sid) || mendelWsStreamIds.has(sid)) {
+            if (rawStr.length < 256 && (rawStr.indexOf('"type":"end"') !== -1 || rawStr.indexOf('"type":"error"') !== -1)) {
+              nonQuotaWsStreamIds.delete(sid);
+            }
+            return;
+          }
+          const isTrackedQuota = quotaWsStreamIds.has(sid) || syntheticQuotaWsStreamIds.has(sid) || wsPendingRpcByStreamId.has(sid);
+          if (isTrackedQuota) {
+            if (rawStr.length < 256 && (rawStr.indexOf('"type":"end"') !== -1 || rawStr.indexOf('"type":"error"') !== -1)) {
+              quotaWsStreamIds.delete(sid);
+              wsPendingRpcByStreamId.delete(sid);
+              return;
+            }
+          } else if (rawStr.length > 262144 || rawStr.indexOf('"transcription"') !== -1 || rawStr.indexOf("SendAudioChunk") !== -1) {
+            return;
+          }
+        } else if (rawStr.length > 262144 || rawStr.indexOf('"transcription"') !== -1) {
+          return;
+        }
+        const beforeSeq = quotaRpcSeq;
         observeQuotaJsonText(rawStr);
-        if (wsPendingRpcByStreamId.size > 0 && lastQuotaRpcAt > beforeAt && rawStr.indexOf('"streamId"') !== -1) {
+        if (sid && wsPendingRpcByStreamId.size > 0 && quotaRpcSeq > beforeSeq) {
           try {
-            const m = /"streamId"\\s*:\\s*"([^"]+)"/.exec(rawStr);
-            const pend = m && wsPendingRpcByStreamId.get(m[1]);
+            const pend = wsPendingRpcByStreamId.get(sid);
             if (pend) {
               const isFull = rawStr.indexOf("buckets") !== -1 && rawStr.indexOf("groups") !== -1;
               observedQuotaWsReqs[isFull ? "summary" : "status"] = pend;
-              wsPendingRpcByStreamId.delete(m[1]);
+              addBoundedSet(quotaWsStreamIds, sid, 64);
+              wsPendingRpcByStreamId.delete(sid);
             }
           } catch (_pe) {}
         }
@@ -2511,46 +3149,51 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         };
         try {
           if (ev && typeof ev.data === "string") {
+            const fastSid = extractWsStreamIdFast(ev.data);
             if (!ev.__rudexQuotaSeen) {
               ev.__rudexQuotaSeen = true;
-              handleWsQuotaText(ev.data);
+              handleWsQuotaText(ev.data, fastSid);
             }
-            if (syntheticQuotaWsStreamIds.size > 0 && ev.data.indexOf("rudex-q-") !== -1) {
-              const sm = /"streamId"\\s*:\\s*"(rudex-q-[^"]+)"/.exec(ev.data);
-              if (sm && syntheticQuotaWsStreamIds.has(sm[1])) {
-                if (ev.data.indexOf('"end"') !== -1 || ev.data.indexOf('"error"') !== -1) {
-                  syntheticQuotaWsStreamIds.delete(sm[1]);
-                }
-                return finishOutcome(true, null);
+            if (fastSid && fastSid.indexOf("rudex-q-") === 0) {
+              if (ev.data.indexOf('"end"') !== -1 || ev.data.indexOf('"error"') !== -1) {
+                syntheticQuotaWsStreamIds.delete(fastSid);
+                quotaWsStreamIds.delete(fastSid);
               }
+              return finishOutcome(true, null);
             }
-            if (mendelWsStreamIds.size > 0 && ev.data.indexOf('"streamId"') !== -1) {
+            if (fastSid && mendelWsStreamIds.size > 0 && mendelWsStreamIds.has(fastSid)) {
               try {
                 const mFrame = JSON.parse(ev.data);
-                const mSid = mFrame && mFrame.streamId ? String(mFrame.streamId) : "";
-                if (mSid && mendelWsStreamIds.has(mSid)) {
-                  if (mFrame.type === "end" || mFrame.type === "error") {
-                    mendelWsStreamIds.delete(mSid);
-                  } else if (mFrame.type === "data" && mFrame.payload && typeof mFrame.payload === "object") {
-                    const mMode = getMendelOverrideMode();
-                    if (mMode === "dictation_stt" || mMode === "voice_memo") {
-                      const mRes = patchMendelVoiceExperimentsPayload(mFrame.payload, mMode, cfg.voiceEnabled);
-                      if (mRes.patched) {
-                        mFrame.payload = mRes.payload;
-                        const synthMendelEv = makeMessageEvent({
-                          data: JSON.stringify(mFrame),
-                          origin: ev.origin,
-                          lastEventId: ev.lastEventId,
-                        });
-                        return finishOutcome(false, synthMendelEv);
-                      }
+                if (mFrame.type === "end" || mFrame.type === "error") {
+                  mendelWsStreamIds.delete(fastSid);
+                } else if (mFrame.type === "data" && mFrame.payload && typeof mFrame.payload === "object") {
+                  const mMode = getMendelOverrideMode();
+                  if (mMode === "dictation_stt" || mMode === "voice_memo") {
+                    const mRes = patchMendelVoiceExperimentsPayload(mFrame.payload, mMode, cfg.voiceEnabled);
+                    if (mRes.patched) {
+                      mFrame.payload = mRes.payload;
+                      const synthMendelEv = makeMessageEvent({
+                        data: JSON.stringify(mFrame),
+                        origin: ev.origin,
+                        lastEventId: ev.lastEventId,
+                      });
+                      return finishOutcome(false, synthMendelEv);
                     }
                   }
                 }
               } catch (_mWsErr) {}
             }
-            const hasStreamState = cloudStreamsById.size > 0 || suppressedCloudStreamIds.size > 0 || abortedOnSendStreamIds.size > 0;
-            if (hasStreamState || (isVoiceOptActive() && ev.data.indexOf('"transcription"') !== -1)) {
+            const isKnownVoiceSid = Boolean(
+              fastSid && (
+                cloudStreamsById.has(fastSid) ||
+                suppressedCloudStreamIds.has(fastSid) ||
+                abortedOnSendStreamIds.has(fastSid) ||
+                passiveVoiceStreamIds.has(fastSid)
+              )
+            );
+            const hasTranscriptionKey = ev.data.indexOf('"transcription"') !== -1;
+            const inPostSendWindow = postSendSuppressUntil > 0 && Date.now() <= postSendSuppressUntil;
+            if (isKnownVoiceSid || (hasTranscriptionKey && (isVoiceOptActive() || inPostSendWindow || abortedOnSendStreamIds.size > 0))) {
               const parsed = JSON.parse(ev.data);
               const sid = parsed && parsed.streamId;
               if (sid && suppressedCloudStreamIds.has(sid)) {
@@ -2560,11 +3203,25 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               if (sid && abortedOnSendStreamIds.has(sid)) {
                 if (parsed.type === "end" || parsed.type === "error") {
                   abortedOnSendStreamIds.delete(sid);
+                  passiveVoiceStreamIds.delete(sid);
+                  return finishOutcome(false, ev);
+                }
+                if (parsed.type === "data" && parsed.payload && parsed.payload.complete && !parsed.payload.transcription) {
                   return finishOutcome(false, ev);
                 }
                 return finishOutcome(true, null);
               }
+              if (sid && passiveVoiceStreamIds.has(sid)) {
+                if (parsed.type === "end" || parsed.type === "error") {
+                  passiveVoiceStreamIds.delete(sid);
+                }
+                return finishOutcome(false, ev);
+              }
               const st = sid ? cloudStreamsById.get(sid) : null;
+              if (!st && hasTranscriptionKey && inPostSendWindow) {
+                if (sid) addBoundedSet(abortedOnSendStreamIds, sid, 64);
+                return finishOutcome(true, null);
+              }
               if (parsed && (parsed.type === "end" || parsed.type === "error") && st) {
                 cleanupCloudStream(st);
                 return finishOutcome(false, ev);
@@ -2574,15 +3231,35 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                   st.sessionId = String(parsed.payload.ready.sessionId);
                   cloudStreamsBySession.set(st.sessionId, st);
                 } else if (parsed.payload.transcription && typeof parsed.payload.transcription.text === "string") {
+                  if (sid) {
+                    recentVoiceStreamId = String(sid);
+                    recentVoiceStreamAt = Date.now();
+                  }
                   let nextTxt = parsed.payload.transcription.text;
                   const isFinal = Boolean(parsed.payload.transcription.isFinal);
+                  const nowTs = Date.now();
                   if (isVoiceOptActive()) {
+                    const rawIncomingTxt = nextTxt;
+                    if (st && st.suppressAfterSendUntil > 0 && nowTs > st.suppressAfterSendUntil) {
+                      st.suppressAfterSendUntil = 0;
+                      st.sentBaselineNorm = "";
+                    }
+                    const ddPreInput = st && st.suppressAfterSendUntil > 0
+                      ? (cfg.voiceTextCleanup ? cleanText(nextTxt) : nextTxt)
+                      : nextTxt;
+                    const ddPre = st && st.suppressAfterSendUntil > 0
+                      ? dedupeDictationTranscription(st, ddPreInput, isFinal, nowTs)
+                      : null;
+                    if (ddPre && ddPre.drop) {
+                      return finishOutcome(true, null);
+                    }
+                    if (ddPre) nextTxt = ddPre.text;
                     if (!isFinal) {
                       if (st && cfg.voiceVerbatimMode === true) {
-                        nextTxt = guardInterimTranscript(st, nextTxt, Date.now());
+                        nextTxt = guardInterimTranscript(st, nextTxt, nowTs);
                       } else if (st) {
                         st.lastInterim = nextTxt;
-                        st.lastInterimAt = Date.now();
+                        st.lastInterimAt = nowTs;
                       }
                       if (cfg.voiceTextCleanup) nextTxt = cleanText(nextTxt);
                     } else {
@@ -2599,6 +3276,24 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                       }
                       if (st && st.endRequestedAt > 0 && cfg.voiceFastFinalize === true && !st.closed) {
                         armFastFinalize(st);
+                      }
+                    }
+                    if (st && !ddPre) {
+                      const ddPost = dedupeDictationTranscription(st, nextTxt, isFinal, nowTs);
+                      if (ddPost.drop) {
+                        return finishOutcome(true, null);
+                      }
+                      nextTxt = ddPost.text;
+                    } else if (st && ddPre && isFinal) {
+                      const postNormSrc = ddPre.text === ddPreInput
+                        ? nextTxt
+                        : (cfg.voiceTextCleanup ? cleanText(rawIncomingTxt) : rawIncomingTxt);
+                      const postNorm = normalizeVoiceBaseline(postNormSrc);
+                      if (postNorm) {
+                        st.lastFinalNorm = postNorm;
+                        st.lastFinalAt = nowTs;
+                        st.lastFinalText = postNormSrc;
+                        st.sawNewInterimAfterFinal = false;
                       }
                     }
                   }
@@ -2731,27 +3426,50 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         attachPassiveQuotaListener(this);
         try {
           if (typeof data === "string" && isConnectWs(this)) {
+            if (data.indexOf("SendAudioChunk") !== -1) {
+              const sidChunk = extractWsStreamIdFast(data);
+              if (sidChunk) addBoundedSet(nonQuotaWsStreamIds, sidChunk, 256);
+              if (abortedOnSendSessionIds.size > 0 || (isVoiceOptActive() && cloudStreamsById.size > 0)) {
+                const headChunk = data.length > 512 ? data.slice(0, 512) : data;
+                const sm = /"sessionId"\\s*:\\s*"([^"]+)"/.exec(headChunk);
+                const sessId = sm ? sm[1] : "";
+                if (sessId && abortedOnSendSessionIds.has(sessId)) {
+                  return;
+                }
+                if (isVoiceOptActive() && cloudStreamsById.size > 0) {
+                  const st = findCloudStreamBySession(sessId);
+                  if (st) st.lastAudioChunkAt = Date.now();
+                }
+              }
+              return origSend.call(this, data);
+            }
+            let startMsg = null;
             if (data.indexOf('"start"') !== -1 && data.indexOf('"procedure"') !== -1) {
               try {
-                const startMsg = JSON.parse(data);
-                if (startMsg && startMsg.type === "start" && typeof startMsg.procedure === "string") {
-                  if (startMsg.streamId && /\\/GetMendelFlags$/i.test(startMsg.procedure)) {
+                const parsedStart = JSON.parse(data);
+                if (parsedStart && parsedStart.type === "start" && typeof parsedStart.procedure === "string") {
+                  startMsg = parsedStart;
+                  const proc = startMsg.procedure;
+                  const sidStr = startMsg.streamId ? String(startMsg.streamId) : "";
+                  if (sidStr && /\\/GetMendelFlags$/i.test(proc)) {
+                    mendelRpcSeq += 1;
                     ensureOnMessageWrapped(this);
-                    if (mendelWsStreamIds.size > 32) mendelWsStreamIds.clear();
-                    mendelWsStreamIds.add(String(startMsg.streamId));
+                    addBoundedSet(mendelWsStreamIds, sidStr, 32);
+                    addBoundedSet(nonQuotaWsStreamIds, sidStr, 256);
                   }
-                  const slot = classifyQuotaRpcSlot(startMsg.procedure);
+                  const slot = classifyQuotaRpcSlot(proc);
                   if (slot) {
+                    if (sidStr) addBoundedSet(quotaWsStreamIds, sidStr, 64);
                     observedQuotaWsReqs[slot] = {
                       ws: this,
-                      procedure: startMsg.procedure,
+                      procedure: proc,
                       payload: startMsg.payload && typeof startMsg.payload === "object" ? startMsg.payload : {},
                       savedAt: Date.now(),
                     };
-                  } else if (startMsg.streamId && /quota|usage|limit|status|model|user|account/i.test(startMsg.procedure)) {
-                    wsPendingRpcByStreamId.set(String(startMsg.streamId), {
+                  } else if (sidStr && !SKIP_FETCH_URL_RE.test(proc) && /quota|usage|limit|status|model|user|account|auth|credit|billing/i.test(proc)) {
+                    wsPendingRpcByStreamId.set(sidStr, {
                       ws: this,
-                      procedure: startMsg.procedure,
+                      procedure: proc,
                       payload: startMsg.payload && typeof startMsg.payload === "object" ? startMsg.payload : {},
                       savedAt: Date.now(),
                     });
@@ -2759,22 +3477,32 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                       const firstKey = wsPendingRpcByStreamId.keys().next().value;
                       if (firstKey !== undefined) wsPendingRpcByStreamId.delete(firstKey);
                     }
+                  } else if (sidStr) {
+                    addBoundedSet(nonQuotaWsStreamIds, sidStr, 256);
+                  }
+                  if (USER_SEND_RPC_RE.test(proc) && (cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId)) {
+                    markVoiceStreamsSentInPlace(extractUserSendTextHint(startMsg.payload));
                   }
                 }
               } catch (_wsCapErr) {}
             }
-            if (isVoiceOptActive() && data.indexOf("StreamAudioTranscription") !== -1) {
-              const msg = JSON.parse(data);
-              if (msg && msg.type === "start" && typeof msg.procedure === "string" && /StreamAudioTranscription$/i.test(msg.procedure) && msg.payload && typeof msg.payload === "object") {
+            if (startMsg && /StreamAudioTranscription$/i.test(startMsg.procedure)) {
+              postSendSuppressUntil = 0;
+              if (startMsg.streamId) {
+                const newSid = String(startMsg.streamId);
+                abortedOnSendStreamIds.delete(newSid);
+                suppressedCloudStreamIds.delete(newSid);
+                addBoundedSet(nonQuotaWsStreamIds, newSid, 256);
+              }
+              if (isVoiceOptActive() && startMsg.payload && typeof startMsg.payload === "object") {
                 clearOrphanMicSweep();
                 sweepStaleCloudStreams();
                 wrapOnMessage(this);
                 ensureOnMessageWrapped(this);
-                if (msg.streamId) {
-                  suppressedCloudStreamIds.delete(msg.streamId);
-                  cloudStreamsById.set(msg.streamId, {
+                if (startMsg.streamId) {
+                  cloudStreamsById.set(startMsg.streamId, {
                     ws: this,
-                    streamId: msg.streamId,
+                    streamId: startMsg.streamId,
                     sessionId: "",
                     createdAt: Date.now(),
                     lastInterim: "",
@@ -2782,6 +3510,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                     peakWordCount: 0,
                     lastInterimAt: 0,
                     lastAudioChunkAt: 0,
+                    lastFinalNorm: "",
+                    lastFinalText: "",
+                    lastFinalAt: 0,
+                    sawNewInterimAfterFinal: false,
+                    sentAt: 0,
+                    suppressAfterSendUntil: 0,
+                    sentBaselineNorm: "",
+                    abortedOnSend: false,
                     committedAny: false,
                     endRequestedAt: 0,
                     settleTimer: null,
@@ -2789,25 +3525,28 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                   });
                 }
                 const langs = Array.isArray(cfg.languages) ? cfg.languages.filter(Boolean) : [];
-                const patchRes = patchStreamAudioStartPayload(msg.payload, langs, cfg);
+                const patchRes = patchStreamAudioStartPayload(startMsg.payload, langs, cfg);
                 if (patchRes.patched) {
-                  data = JSON.stringify(msg);
+                  data = JSON.stringify(startMsg);
                 }
                 emitVoiceState(true, { mode: "cloud", languages: patchRes.languages });
+              } else if (startMsg.streamId) {
+                addBoundedSet(passiveVoiceStreamIds, String(startMsg.streamId), 16);
               }
-            } else if (isVoiceOptActive() && cloudStreamsById.size > 0 && data.indexOf("SendAudioChunk") !== -1) {
-              try {
-                const msg = JSON.parse(data);
-                const sid = msg && msg.payload && msg.payload.sessionId ? String(msg.payload.sessionId) : "";
-                const st = findCloudStreamBySession(sid);
-                if (st) st.lastAudioChunkAt = Date.now();
-              } catch (_ca) {}
-            } else if (isVoiceOptActive() && data.indexOf("EndAudioSession") !== -1) {
-              const msg = JSON.parse(data);
+            } else if (isVoiceOptActive() && ((startMsg && /EndAudioSession$/i.test(startMsg.procedure)) || (!startMsg && data.indexOf("EndAudioSession") !== -1))) {
+              const msg = startMsg || JSON.parse(data);
               const sid = msg && msg.payload && msg.payload.sessionId ? String(msg.payload.sessionId) : "";
+              if (sid) abortedOnSendSessionIds.delete(sid);
               const st = findCloudStreamBySession(sid);
-              if (st && !st.closed && cfg.voiceFastFinalize === true) {
-                armFastFinalize(st);
+              if (st && !st.closed) {
+                st.endRequestedAt = Date.now();
+                if (st.suppressAfterSendUntil > st.endRequestedAt) {
+                  st.abortedOnSend = true;
+                  addBoundedSet(abortedOnSendStreamIds, st.streamId, 64);
+                  cleanupCloudStream(st);
+                } else if (cfg.voiceFastFinalize === true) {
+                  armFastFinalize(st);
+                }
               }
               emitVoiceState(false, { mode: "cloud" });
               scheduleOrphanMicSweep();
@@ -2824,6 +3563,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         return origSend.call(this, data);
       };
       WS.prototype.__rudexWsPatched = true;
+      registerRestore(() => {
+        try { WS.prototype.send = origSend; } catch (_rs) {}
+        try { if (typeof origAddEvt === "function") WS.prototype.addEventListener = origAddEvt; } catch (_ra) {}
+        try { if (typeof origRemoveEvt === "function") WS.prototype.removeEventListener = origRemoveEvt; } catch (_rr) {}
+        try { if (origOnMsgDesc) Object.defineProperty(WS.prototype, "onmessage", origOnMsgDesc); } catch (_ro) {}
+        delete WS.prototype.__rudexWsPatched;
+      });
     }
   } catch (_e) {}
 
@@ -2848,6 +3594,18 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             if (/\\/(?:Logout|SignOut|ClearAuth|RevokeAuth|SwitchAccount|SelectAccount)(?:\\b|$|\\?)/i.test(url)) {
               notifyAccountChangeIfNeeded("", true, true);
             }
+            if (USER_SEND_RPC_RE.test(url) && (cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId)) {
+              let hint = "";
+              try {
+                if (init && typeof init.body === "string" && init.body[0] === "{") {
+                  hint = extractUserSendTextHint(JSON.parse(init.body));
+                }
+              } catch (_sh) {}
+              markVoiceStreamsSentInPlace(hint);
+            }
+          }
+          if (url.indexOf("StreamAudioTranscription") !== -1) {
+            postSendSuppressUntil = 0;
           }
           if (isVoiceOptActive() && url.indexOf("StreamAudioTranscription") !== -1 && init && init.body) {
             const langs = Array.isArray(cfg.languages) ? cfg.languages.filter(Boolean) : [];
@@ -2898,8 +3656,16 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               }
             } catch (_eEnd) {}
             const st = findCloudStreamBySession(sid);
-            if (st && !st.closed && cfg.voiceFastFinalize === true) {
-              armFastFinalize(st);
+            if (sid) abortedOnSendSessionIds.delete(sid);
+            if (st && !st.closed) {
+              st.endRequestedAt = Date.now();
+              if (st.suppressAfterSendUntil > st.endRequestedAt) {
+                st.abortedOnSend = true;
+                addBoundedSet(abortedOnSendStreamIds, st.streamId, 64);
+                cleanupCloudStream(st);
+              } else if (cfg.voiceFastFinalize === true) {
+                armFastFinalize(st);
+              }
             }
             emitVoiceState(false, { mode: "cloud" });
             scheduleOrphanMicSweep();
@@ -2909,6 +3675,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         try {
           const url = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
           const isLocalOrigin = !url || url.startsWith("/") || url.indexOf("127.0.0.1") !== -1 || url.indexOf("localhost") !== -1 || url.indexOf("[::1]") !== -1;
+          if (isLocalOrigin && /\\/GetMendelFlags(?:\\b|$|\\?)/i.test(url)) {
+            mendelRpcSeq += 1;
+          }
           const mFetchMode = getMendelOverrideMode();
           if (isLocalOrigin && (mFetchMode === "dictation_stt" || mFetchMode === "voice_memo") && /\\/GetMendelFlags(?:\\b|$|\\?)/i.test(url) && resPromise && typeof resPromise.then === "function" && typeof Response === "function") {
             return resPromise.then((res) => {
@@ -2920,13 +3689,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                   if (typeof Headers === "function" && hdrs) {
                     const outH = new Headers(hdrs);
                     outH.delete("content-length");
+                    outH.delete("content-encoding");
                     return outH;
                   }
                 } catch (_he) {}
                 return hdrs;
               };
               const isFramedCt = ct.indexOf("grpc-web") !== -1 || ct.indexOf("connect+") !== -1;
-              if (isFramedCt && typeof res.clone().arrayBuffer === "function" && typeof Uint8Array === "function" && typeof TextDecoder === "function" && typeof TextEncoder === "function") {
+              if (isFramedCt && typeof res.arrayBuffer === "function" && typeof Uint8Array === "function" && typeof TextDecoder === "function" && typeof TextEncoder === "function") {
                 return res.clone().arrayBuffer().then((ab) => {
                   const buf = new Uint8Array(ab);
                   if (buf.length < 5) return res;
@@ -2962,7 +3732,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 // Also handle framed JSON even if content-type didn't declare grpc-web/connect+
                 if (rawTxt[0] !== "{") {
                   const firstBrace = rawTxt.indexOf("{");
-                  if (firstBrace > 0 && firstBrace <= 8 && typeof res.clone().arrayBuffer === "function" && typeof Uint8Array === "function" && typeof TextDecoder === "function" && typeof TextEncoder === "function") {
+                  if (firstBrace > 0 && firstBrace <= 8 && typeof res.arrayBuffer === "function" && typeof Uint8Array === "function" && typeof TextDecoder === "function" && typeof TextEncoder === "function") {
                     return res.clone().arrayBuffer().then((ab) => {
                       const buf = new Uint8Array(ab);
                       if (buf.length < 5) return res;
@@ -3019,17 +3789,17 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 }
                 if ((ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1) && typeof cloned.arrayBuffer === "function") {
                   cloned.arrayBuffer().then((ab) => {
-                    const beforeAt = lastQuotaRpcAt;
+                    const beforeSeq = quotaRpcSeq;
                     observeQuotaBuffer(ab);
-                    if (rudexPendingFetchSnap && lastQuotaRpcAt > beforeAt) {
+                    if (rudexPendingFetchSnap && quotaRpcSeq > beforeSeq) {
                       observedQuotaFetchReqs.summary = observedQuotaFetchReqs.summary || rudexPendingFetchSnap;
                     }
                   }).catch(() => {});
                 } else {
                   cloned.text().then((txt) => {
-                    const beforeAt = lastQuotaRpcAt;
+                    const beforeSeq = quotaRpcSeq;
                     observeQuotaJsonText(txt);
-                    if (rudexPendingFetchSnap && lastQuotaRpcAt > beforeAt) {
+                    if (rudexPendingFetchSnap && quotaRpcSeq > beforeSeq) {
                       const isFullSummary = txt.indexOf("buckets") !== -1 && txt.indexOf("groups") !== -1;
                       observedQuotaFetchReqs[isFullSummary ? "summary" : "status"] = rudexPendingFetchSnap;
                     }
@@ -3082,35 +3852,44 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       const inpProto = typeof HTMLInputElement !== "undefined" ? HTMLInputElement.prototype : null;
       if (inpProto && typeof inpProto.click === "function" && !inpProto.__rudexFileClickPatched) {
         const origInpClick = inpProto.click;
-        inpProto.click = function rudexFileInputClick() {
+        const wrappedInpClick = function rudexFileInputClick() {
           try {
-            const inStudio = this && typeof this.closest === "function" && Boolean(this.closest("#rudex-studio-host"));
-            if (this && !inStudio && String(this.type || "").toLowerCase() === "file" && !this.__rudexFileObsBound) {
-              this.__rudexFileObsBound = true;
-              this.addEventListener("change", () => {
-                try {
-                  if (isSyntheticRestore()) return;
-                  if (this.files && this.files.length > 0) readFileList(this.files);
-                } catch (_e) {}
-              });
+            if (!isPatchDisabled()) {
+              const inStudio = this && typeof this.closest === "function" && Boolean(this.closest("#rudex-studio-host"));
+              if (this && !inStudio && String(this.type || "").toLowerCase() === "file" && !this.__rudexFileObsBound) {
+                this.__rudexFileObsBound = true;
+                this.addEventListener("change", () => {
+                  try {
+                    if (isPatchDisabled() || isSyntheticRestore()) return;
+                    if (this.files && this.files.length > 0) readFileList(this.files);
+                  } catch (_e) {}
+                });
+              }
             }
           } catch (_e) {}
           return origInpClick.apply(this, arguments);
         };
+        inpProto.click = wrappedInpClick;
         inpProto.__rudexFileClickPatched = true;
+        registerRestore(() => {
+          try {
+            if (inpProto.click === wrappedInpClick) inpProto.click = origInpClick;
+            delete inpProto.__rudexFileClickPatched;
+          } catch (_ri) {}
+        });
       }
-      window.addEventListener("drop", (ev) => {
+      const onFileDrop = (ev) => {
         try {
-          if (isSyntheticRestore()) return;
+          if (isPatchDisabled() || isSyntheticRestore()) return;
           if (ev && ev.target && typeof ev.target.closest === "function" && ev.target.closest("#rudex-studio-host")) return;
           if (ev && ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length > 0) {
             readFileList(ev.dataTransfer.files);
           }
         } catch (_e) {}
-      }, true);
-      window.addEventListener("paste", (ev) => {
+      };
+      const onFilePaste = (ev) => {
         try {
-          if (isSyntheticRestore()) return;
+          if (isPatchDisabled() || isSyntheticRestore()) return;
           if (ev && ev.target && typeof ev.target.closest === "function" && ev.target.closest("#rudex-studio-host")) return;
           const items = ev && ev.clipboardData && ev.clipboardData.items;
           if (!items || !items.length) return;
@@ -3121,7 +3900,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             }
           }
         } catch (_e) {}
-      }, true);
+      };
+      registerWindowListener("drop", onFileDrop, true);
+      registerWindowListener("paste", onFilePaste, true);
       // Passively observe native Antigravity Voice Memo MediaRecorder audio blobs (64kbps oPb, NOT 24kbps kDb STT backup!)
       try {
         const OrigMR = window.MediaRecorder;
@@ -3129,13 +3910,21 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           const WrappedMR = function RudexMediaRecorder(stream, options) {
             const inst = new OrigMR(stream, options);
             try {
-              if (stream) {
-                stream.__rudexActiveRecorders = (stream.__rudexActiveRecorders || 0) + 1;
-                if (typeof inst.addEventListener === "function") {
-                  inst.addEventListener("stop", () => {
-                    if (stream.__rudexActiveRecorders > 0) stream.__rudexActiveRecorders -= 1;
-                  }, { once: true });
-                }
+              if (stream && typeof inst.addEventListener === "function") {
+                let recActive = false;
+                const incRec = () => {
+                  if (recActive) return;
+                  recActive = true;
+                  stream.__rudexActiveRecorders = (stream.__rudexActiveRecorders || 0) + 1;
+                };
+                const decRec = () => {
+                  if (!recActive) return;
+                  recActive = false;
+                  if (stream.__rudexActiveRecorders > 0) stream.__rudexActiveRecorders -= 1;
+                };
+                inst.addEventListener("start", incRec);
+                inst.addEventListener("stop", decRec);
+                inst.addEventListener("error", decRec);
               }
               if (stream && stream.__rudexVoiceMemoStream) return inst;
               // Skip stock Antigravity kDb's 24kbps background STT disaster-recovery recorder so text dictation never emits phantom .webm files
@@ -3186,6 +3975,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           }
           WrappedMR.__rudexMrPatched = true;
           window.MediaRecorder = WrappedMR;
+          registerRestore(() => {
+            if (window.MediaRecorder === WrappedMR) window.MediaRecorder = OrigMR;
+          });
         }
       } catch (_mre) {}
     }
@@ -3215,11 +4007,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             };
             wrapped.__rudexNavPatched = true;
             window.history[m] = wrapped;
+            registerRestore(() => {
+              if (window.history && window.history[m] === wrapped) window.history[m] = orig;
+            });
           }
         });
       }
-      window.addEventListener("popstate", emitNav, true);
-      window.addEventListener("hashchange", emitNav, true);
+      registerWindowListener("popstate", emitNav, true);
+      registerWindowListener("hashchange", emitNav, true);
     }
   } catch (_e) {}
 })();`;
@@ -3373,8 +4168,50 @@ function createRudexOptimizer(options = {}) {
   let styleEl = null;
   let badgeEl = null;
   let badgeTimer = null;
+  let badgePosRafId = 0;
   let badgeResizeObs = null;
   let badgeObservedEl = null;
+  let cachedMicBtn = null;
+  const getPostMessageOrigin = () => {
+    try {
+      const loc = win && win.location ? win.location : (typeof location !== "undefined" ? location : null);
+      if (loc && (loc.protocol === "http:" || loc.protocol === "https:") && loc.origin && loc.origin !== "null") {
+        return loc.origin;
+      }
+    } catch (_pe) {}
+    return "*";
+  };
+  const cancelScheduledBadgePos = () => {
+    if (badgePosRafId && win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(badgePosRafId); } catch (_ce) {}
+    }
+    badgePosRafId = 0;
+  };
+  const schedulePositionBadge = () => {
+    if (destroyed || !badgeEl) return;
+    if (win && typeof win.requestAnimationFrame === "function") {
+      if (badgePosRafId) return;
+      badgePosRafId = win.requestAnimationFrame(() => {
+        badgePosRafId = 0;
+        if (!destroyed && badgeEl) positionBadge();
+      });
+    } else {
+      positionBadge();
+    }
+  };
+  const readMicInfoCached = (forceRescan) => {
+    if (!forceRescan && cachedMicBtn && cachedMicBtn.isConnected === true && !isSendActionButton(cachedMicBtn)) {
+      const cls = typeof cachedMicBtn.className === "string" ? cachedMicBtn.className : "";
+      const lbl = typeof cachedMicBtn.getAttribute === "function" ? String(cachedMicBtn.getAttribute("aria-label") || "").toLowerCase() : "";
+      const pressed = typeof cachedMicBtn.getAttribute === "function" ? String(cachedMicBtn.getAttribute("aria-pressed") || "") : "";
+      const markAct = typeof cachedMicBtn.getAttribute === "function" ? cachedMicBtn.getAttribute("data-rudex-comp-mic-active") === "1" : false;
+      const isAct = markAct || /\bbg-red-500\b/.test(cls) || pressed === "true" || /stop record|stop dictat|остановить запись|останов.*запис/.test(lbl);
+      return { button: cachedMicBtn, active: isAct };
+    }
+    const found = findNativeDictationButton(doc);
+    cachedMicBtn = found && found.button ? found.button : null;
+    return found;
+  };
   let dictating = false;
   let dictatingStartedAt = 0;
   let micErrorText = "";
@@ -3402,7 +4239,7 @@ function createRudexOptimizer(options = {}) {
     }
     try {
       if (typeof win.postMessage === "function") {
-        win.postMessage({ __rudexVoice: "opt-config", payload }, "*");
+        win.postMessage({ __rudexVoice: "opt-config", payload }, getPostMessageOrigin());
       }
     } catch (_e) {}
     try {
@@ -3526,7 +4363,7 @@ function createRudexOptimizer(options = {}) {
     let topPx = Math.max(24, vh - 34);
     let anchored = false;
     try {
-      const micInfo = findNativeDictationButton(doc);
+      const micInfo = readMicInfoCached(false);
       let comp = findComposerAnchorEl();
       if (!comp && micInfo && micInfo.button) {
         if (typeof micInfo.button.closest === "function") {
@@ -3593,10 +4430,13 @@ function createRudexOptimizer(options = {}) {
       if (micInfo && micInfo.button && typeof micInfo.button.getBoundingClientRect === "function") {
         const mr = micInfo.button.getBoundingClientRect();
         if (mr && mr.width > 8 && mr.height > 8) {
-          // Scan ALL visible buttons in document (never fooled by tooltip/div wrappers around Send!)
+          // Scan visible sibling buttons scoped to composer container (avoids O(all chat buttons) layout thrash)
           let hasRightSibling = false;
           const studioHost = typeof doc.getElementById === "function" ? doc.getElementById("rudex-studio-host") : null;
-          const allBtns = typeof doc.querySelectorAll === "function" ? doc.querySelectorAll('button, [role="button"]') : null;
+          const scanRoot = (comp && typeof comp.querySelectorAll === "function")
+            ? comp
+            : ((micInfo.button.parentElement && typeof micInfo.button.parentElement.querySelectorAll === "function") ? micInfo.button.parentElement : doc);
+          const allBtns = typeof scanRoot.querySelectorAll === "function" ? scanRoot.querySelectorAll('button, [role="button"]') : null;
           for (let i = 0; allBtns && i < allBtns.length; i += 1) {
             const sb = allBtns[i];
             if (!sb || sb === micInfo.button) continue;
@@ -3659,7 +4499,10 @@ function createRudexOptimizer(options = {}) {
       if (comp && typeof win.ResizeObserver === "function" && badgeObservedEl !== comp) {
         disconnectBadgeResizeObs();
         badgeObservedEl = comp;
-        badgeResizeObs = new win.ResizeObserver(() => { positionBadge(); });
+        badgeResizeObs = new win.ResizeObserver(() => {
+          cancelScheduledBadgePos();
+          positionBadge();
+        });
         badgeResizeObs.observe(comp);
       }
     } catch (_e) {}
@@ -3694,6 +4537,8 @@ function createRudexOptimizer(options = {}) {
     const hasErr = Boolean(micErrorText);
     if ((!dictating && !hasErr) || !isVoiceSttEnabledNow() || !settings.voiceShowBadge) {
       disconnectBadgeResizeObs();
+      cancelScheduledBadgePos();
+      cachedMicBtn = null;
       if (badgeTimer && win && typeof win.clearInterval === "function") {
         win.clearInterval(badgeTimer);
         badgeTimer = null;
@@ -3735,15 +4580,16 @@ function createRudexOptimizer(options = {}) {
     }
     positionBadge();
     if (!badgeTimer && win && typeof win.setInterval === "function") {
+      let badgeTick = 0;
       badgeTimer = win.setInterval(() => {
         if ((!dictating && !micErrorText) || !badgeEl) {
           disconnectBadgeResizeObs();
           if (badgeTimer) { win.clearInterval(badgeTimer); badgeTimer = null; }
           return;
         }
-        // DOM liveness self-heal: if native mic button is visibly idle for >1.8s, never leave green timer stuck
-        if (dictating && !micErrorText && dictatingStartedAt > 0 && Date.now() - dictatingStartedAt > 1800) {
-          const natMic = findNativeDictationButton(doc);
+        badgeTick += 1;
+        if (dictating && !micErrorText && dictatingStartedAt > 0 && (badgeTick % 4 === 0) && Date.now() - dictatingStartedAt > 1800) {
+          const natMic = readMicInfoCached(badgeTick % 12 === 0);
           if (natMic && natMic.active === false) {
             setDictating(false);
             return;
@@ -3751,9 +4597,10 @@ function createRudexOptimizer(options = {}) {
         }
         const tEl = badgeEl.querySelector(".rx-vb-time");
         if (tEl) {
-          tEl.textContent = micErrorText ? micErrorText : formatElapsed(Date.now() - (dictatingStartedAt || Date.now()));
+          const nextTxt = micErrorText ? micErrorText : formatElapsed(Date.now() - (dictatingStartedAt || Date.now()));
+          if (tEl.textContent !== nextTxt) tEl.textContent = nextTxt;
         }
-        positionBadge();
+        if (badgeTick % 9 === 0) schedulePositionBadge();
       }, 220);
     }
   }
@@ -3830,7 +4677,7 @@ function createRudexOptimizer(options = {}) {
   }
 
   function onWindowResize() {
-    if ((dictating || micErrorText) && badgeEl) positionBadge();
+    if ((dictating || micErrorText) && badgeEl) schedulePositionBadge();
   }
 
   function attachListeners() {
@@ -3869,9 +4716,15 @@ function createRudexOptimizer(options = {}) {
 
   function abortVoiceOnSend() {
     if (destroyed) return;
+    if (win && typeof win.dispatchEvent === "function") {
+      try {
+        const EvCtor = typeof win.Event === "function" ? win.Event : (typeof Event === "function" ? Event : null);
+        if (EvCtor) win.dispatchEvent(new EvCtor("rudex:abort-voice-on-send"));
+      } catch (_se) {}
+    }
     if (win && typeof win.postMessage === "function") {
       try {
-        win.postMessage({ __rudexVoice: "abort-on-send", payload: { ts: Date.now() } }, "*");
+        win.postMessage({ __rudexVoice: "abort-on-send", payload: { ts: Date.now() } }, getPostMessageOrigin());
       } catch (_e) {}
     }
     setDictating(false);
@@ -3889,14 +4742,27 @@ function createRudexOptimizer(options = {}) {
   }
 
   function destroy() {
-    destroyed = true;
     setDictating(false);
+    if (badgeTimer && win && typeof win.clearInterval === "function") {
+      try { win.clearInterval(badgeTimer); } catch (_e) {}
+      badgeTimer = null;
+    }
+    if (badgeEl) {
+      try {
+        badgeEl.classList.remove("is-visible");
+        if (badgeEl.parentNode) badgeEl.parentNode.removeChild(badgeEl);
+      } catch (_e) {}
+      badgeEl = null;
+    }
+    destroyed = true;
     if (micErrorClearTimer && win && typeof win.clearTimeout === "function") {
       try { win.clearTimeout(micErrorClearTimer); } catch (_e) {}
       micErrorClearTimer = null;
     }
     micErrorText = "";
     disconnectBadgeResizeObs();
+    cancelScheduledBadgePos();
+    cachedMicBtn = null;
     try {
       if (doc) {
         doc.removeEventListener("visibilitychange", syncHiddenState);
@@ -3929,6 +4795,292 @@ function createRudexOptimizer(options = {}) {
   };
 }
 
+/**
+ * Surgical, version-resilient in-memory patch for Antigravity's native Hub UI bundle (`/main.js`).
+ * Keeps the stock native Context Window & Quota component (`context-usage-indicator` +
+ * `context-usage-panel` + live `model-quota-panel`) rendered even in brand-new empty chats
+ * (and during turn-1 loading before the backend sends `contextWindowUsage`), while still
+ * strictly respecting Antigravity's own `contextUsageIndicatorEnabled` setting.
+ * Caches exact server-reported `maxTokens` per model in `localStorage("rudex.ctxMaxByModel")`.
+ * Atomic fail-open: returns `{ changed: false, code: rawSrc }` unless BOTH the component
+ * definition and the composer call site match cleanly.
+ */
+function patchAntigravityMainBundle(rawSrc) {
+  if (typeof rawSrc !== "string" || rawSrc.length < 128) {
+    return { changed: false, code: rawSrc, reason: "empty" };
+  }
+  if (rawSrc.includes("__rudexCtxMaxCache")) {
+    return { changed: false, code: rawSrc, reason: "already_patched" };
+  }
+  let markerIdx = rawSrc.indexOf('"data-testid":"context-usage-indicator"');
+  if (markerIdx < 0) markerIdx = rawSrc.indexOf("'data-testid':'context-usage-indicator'");
+  if (markerIdx < 0) {
+    const mLoose = /["']data-testid["']\s*:\s*["']context-usage-indicator["']/.exec(rawSrc);
+    if (mLoose) markerIdx = mLoose.index;
+  }
+  if (markerIdx < 0) {
+    return { changed: false, code: rawSrc, reason: "indicator_marker_missing" };
+  }
+
+  const winStart = Math.max(0, markerIdx - 760);
+  const winSlice = rawSrc.slice(winStart, markerIdx + 64);
+  const fnRe = /function\s+([A-Za-z0-9_$]+)\(\{conversationId:([A-Za-z0-9_$]+)\}\)\{([\s\S]{0,480}?)if\(!\2\)return null;/;
+  const fm = fnRe.exec(winSlice);
+  if (!fm) {
+    return { changed: false, code: rawSrc, reason: "component_signature_mismatch" };
+  }
+  const fnName = fm[1];
+  const idVar = fm[2];
+  const bodyBeforeNull = fm[3];
+
+  const fallbackBlock =
+    `function ${fnName}({conversationId:${idVar},rudexModel:_rxM}){${bodyBeforeNull}` +
+    `var _rxEl=globalThis.__rudexModelTriggerEl;if(!_rxEl||!_rxEl.isConnected){_rxEl=typeof document!=="undefined"&&typeof document.querySelector==="function"?(globalThis.__rudexModelTriggerEl=document.querySelector('[data-testid="model-selector-trigger"]')):null;}` +
+    `var _rxDomL=_rxEl?String(_rxEl.textContent||"").trim().toLowerCase():"";` +
+    `var _rxBaseK=String((_rxM&&(_rxM.label||_rxM.modelId))||"").trim().toLowerCase();` +
+    `var _rxTagM=/\\b([12]m|\\d{2,4}k)\\b/i.exec(_rxDomL);` +
+    `var _rxK=_rxBaseK?(_rxTagM&&!_rxBaseK.includes(_rxTagM[1])?_rxBaseK+"|"+_rxTagM[1]:_rxBaseK):_rxDomL;` +
+    `var _rxC=globalThis.__rudexCtxMaxCache||(globalThis.__rudexCtxMaxCache=(()=>{try{var p=JSON.parse(localStorage.getItem("rudex.ctxMaxByModel")||"{}");return p&&typeof p==="object"&&!Array.isArray(p)?p:{}}catch(_e){return{}}})());` +
+    `if(${idVar}&&${idVar}.maxTokens>0&&_rxK&&_rxC[_rxK]!==${idVar}.maxTokens){var _rxKs=Object.keys(_rxC);if(_rxKs.length>=64){delete _rxC[_rxKs[0]];}_rxC[_rxK]=${idVar}.maxTokens;try{localStorage.setItem("rudex.ctxMaxByModel",JSON.stringify(_rxC))}catch(_e){}}` +
+    `if(!${idVar}){var _rxT=(_rxK&&_rxC[_rxK]>0)?_rxC[_rxK]:(_rxBaseK&&_rxC[_rxBaseK]>0?_rxC[_rxBaseK]:0);` +
+    `if(!_rxT){var _rxL=_rxDomL||_rxBaseK;var _rxMm=/\\b([12])m\\b/i.exec(_rxL),_rxKm=/\\b(\\d{2,4})k\\b/i.exec(_rxL);` +
+    `_rxT=_rxMm?parseInt(_rxMm[1],10)*1e6:(_rxKm&&parseInt(_rxKm[1],10)>=32&&parseInt(_rxKm[1],10)<=4096?parseInt(_rxKm[1],10)*1e3:(/gemini/.test(_rxL)?(/1\\.5\\s*pro/.test(_rxL)?2e6:1e6):(/gpt-?4\\.1/.test(_rxL)?1e6:(/gpt-?5|codex/.test(_rxL)?4e5:(/grok/.test(_rxL)?256e3:(/claude|opus|sonnet|haiku|\\bo[134](?:\\b|-)/.test(_rxL)?2e5:(/gpt-?4|chatgpt|deepseek|qwen|llama|mistral/.test(_rxL)?128e3:1e6)))))));}` +
+    `${idVar}={usedTokens:0,maxTokens:_rxT,usedFraction:0,instructionTokens:0,conversationTokens:0,freeTokens:_rxT,compactedSinceLastCall:!1};}`;
+
+  let out = rawSrc.slice(0, winStart + fm.index) + fallbackBlock + rawSrc.slice(winStart + fm.index + fm[0].length);
+
+  const escFn = fnName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const callRe = new RegExp(
+    `contextUsageIndicator:([A-Za-z0-9_$]+)&&([A-Za-z0-9_$]+)\\?([A-Za-z0-9_$]+)\\.(createElement|jsx|jsxs)\\(${escFn},\\{conversationId:\\2\\}\\):(void 0|null)`
+  );
+  let callHit = null;
+  let searchPos = 0;
+  while (true) {
+    const idx = out.indexOf("contextUsageIndicator:", searchPos);
+    if (idx < 0) break;
+    const cwStart = Math.max(0, idx - 320);
+    const cwSlice = out.slice(cwStart, idx + 220);
+    const cm = callRe.exec(cwSlice);
+    if (cm) {
+      const modM = /currentModelConfig:([A-Za-z0-9_$]+)/.exec(cwSlice.slice(0, cm.index));
+      const rep = `contextUsageIndicator:${cm[1]}?${cm[3]}.${cm[4]}(${fnName},{conversationId:${cm[2]}${modM ? `,rudexModel:${modM[1]}` : ""}}):${cm[5]}`;
+      out = out.slice(0, cwStart + cm.index) + rep + out.slice(cwStart + cm.index + cm[0].length);
+      callHit = true;
+      break;
+    }
+    searchPos = idx + 22;
+  }
+  if (!callHit) {
+    return { changed: false, code: rawSrc, reason: "caller_signature_mismatch" };
+  }
+  return { changed: true, code: out, reason: "patched", fnName };
+}
+
+/**
+ * Early document_start preload hook that pairs with i18n-main's loopback `/main.js`
+ * `webRequest.onBeforeRequest` interceptor. Fetches `/main.js?rudex_raw=1` same-origin,
+ * applies `patchAntigravityMainBundle`, and executes in the Main World via `webFrame.executeJavaScript`.
+ * Always fails open to appending stock `<script src="/main.js?rudex_raw=1">` on any error.
+ */
+function bootMainWorldNativeContextPatch(options) {
+  const opts = options && typeof options === "object" ? options : {};
+  const win = opts.window || (typeof window !== "undefined" ? window : null);
+  const doc = opts.document || (typeof document !== "undefined" ? document : null);
+  const webFrame = opts.webFrame || null;
+  const ipc = opts.ipcRenderer || null;
+  const fetchFn = typeof opts.fetch === "function"
+    ? opts.fetch
+    : (typeof fetch === "function" ? fetch : (win && typeof win.fetch === "function" ? win.fetch.bind(win) : null));
+  if (!win || !doc || !webFrame || typeof webFrame.executeJavaScript !== "function" || !ipc || typeof ipc.sendSync !== "function" || !fetchFn) {
+    return false;
+  }
+  try {
+    if (win.top && win !== win.top) return false;
+  } catch (_e) {
+    return false;
+  }
+  let locOrigin = "";
+  try {
+    const loc = win.location;
+    if (!loc || (loc.protocol !== "https:" && loc.protocol !== "http:")) return false;
+    if (loc.hostname !== "127.0.0.1" && loc.hostname !== "localhost") return false;
+    locOrigin = String(loc.origin || `${loc.protocol}//${loc.host}`);
+  } catch (_e) {
+    return false;
+  }
+
+  let armed = false;
+  try {
+    armed = Boolean(ipc.sendSync("agy-studio:register-hub-bundle-hook", { origin: locOrigin }));
+  } catch (_e) {
+    return false;
+  }
+  if (!armed) return false;
+
+  let started = false;
+  let fallbackInjected = false;
+  let execDone = false;
+  let watchdogTimer = null;
+
+  const hasMountedRoot = () => {
+    try {
+      const r = typeof doc.getElementById === "function" ? doc.getElementById("root") : null;
+      return Boolean(r && r.childNodes && r.childNodes.length > 0);
+    } catch (_e) {
+      return false;
+    }
+  };
+
+  const clearWatchdog = () => {
+    if (watchdogTimer && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(watchdogTimer); } catch (_e) {}
+    }
+    watchdogTimer = null;
+  };
+
+  const injectStockFallback = (rawUrlStr) => {
+    if (fallbackInjected || execDone || hasMountedRoot()) return;
+    fallbackInjected = true;
+    clearWatchdog();
+    const doAppend = () => {
+      try {
+        if (hasMountedRoot()) return;
+        const sc = doc.createElement("script");
+        try {
+          if (typeof doc.querySelectorAll === "function") {
+            const origScripts = doc.querySelectorAll("script[src]");
+            for (let si = 0; origScripts && si < origScripts.length; si += 1) {
+              const os = origScripts[si];
+              const sr = typeof os.getAttribute === "function" ? String(os.getAttribute("src") || "") : String(os.src || "");
+              if (sr.includes("main.js") && !sr.includes("rudex_raw")) {
+                const tp = typeof os.getAttribute === "function" ? os.getAttribute("type") : os.type;
+                if (tp) sc.type = tp;
+                const nc = os.nonce || (typeof os.getAttribute === "function" ? os.getAttribute("nonce") : "");
+                if (nc && typeof sc.setAttribute === "function") sc.setAttribute("nonce", nc);
+                const co = typeof os.getAttribute === "function" ? os.getAttribute("crossorigin") : null;
+                if (co !== null && co !== undefined && typeof sc.setAttribute === "function") sc.setAttribute("crossorigin", co);
+                break;
+              }
+            }
+          }
+        } catch (_ae) {}
+        sc.src = rawUrlStr;
+        const parent = doc.body || doc.head || doc.documentElement;
+        if (parent && typeof parent.appendChild === "function") parent.appendChild(sc);
+      } catch (_e) {}
+    };
+    if (doc.readyState === "loading" && typeof doc.addEventListener === "function") {
+      doc.addEventListener("DOMContentLoaded", doAppend, { once: true });
+    } else {
+      doAppend();
+    }
+  };
+
+  const waitForDomRoot = () => {
+    try {
+      if (doc.readyState !== "loading" || (typeof doc.getElementById === "function" && doc.getElementById("root"))) {
+        return Promise.resolve();
+      }
+    } catch (_e) {}
+    return new Promise((resolve) => {
+      if (typeof doc.addEventListener === "function") {
+        doc.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
+      } else {
+        resolve();
+      }
+    });
+  };
+
+  const runForCancelledUrl = (cancelledUrl) => {
+    if (started || !cancelledUrl) return;
+    started = true;
+    let rawUrlStr = "/main.js?rudex_raw=1";
+    try {
+      const u = new URL(cancelledUrl, locOrigin);
+      u.searchParams.set("rudex_raw", "1");
+      rawUrlStr = u.toString();
+    } catch (_e) {}
+
+    if (typeof win.setTimeout === "function") {
+      watchdogTimer = win.setTimeout(() => {
+        if (!execDone && !hasMountedRoot()) injectStockFallback(rawUrlStr);
+      }, 8000);
+    }
+
+    const loadPatchedPromise = Promise.resolve()
+      .then(() => fetchFn(rawUrlStr, { credentials: "same-origin" }))
+      .then((res) => {
+        if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 0}`);
+        return res.text();
+      })
+      .then((rawCode) => patchAntigravityMainBundle(rawCode));
+
+    loadPatchedPromise
+      .then(async (patched) => {
+        await waitForDomRoot();
+        if (fallbackInjected || hasMountedRoot()) {
+          if (patched && typeof patched === "object") patched.code = "";
+          clearWatchdog();
+          return;
+        }
+        if (!patched || !patched.changed || !patched.code) {
+          if (patched && typeof patched === "object") patched.code = "";
+          injectStockFallback(rawUrlStr);
+          return;
+        }
+        let runCode = `${patched.code}\n;void 0;`;
+        patched.code = "";
+        await webFrame.executeJavaScript(runCode, false);
+        runCode = "";
+        execDone = true;
+        clearWatchdog();
+      })
+      .catch((err) => {
+        try { console.warn("[Rudex] Native context bundle patch fallback:", err && err.message ? err.message : err); } catch (_e) {}
+        injectStockFallback(rawUrlStr);
+      });
+  };
+
+  const tryConsume = () => {
+    if (started) return true;
+    let cancelledUrl = "";
+    try {
+      cancelledUrl = String(ipc.sendSync("agy-studio:consume-cancelled-main-js") || "");
+    } catch (_e) {
+      cancelledUrl = "";
+    }
+    if (cancelledUrl) {
+      runForCancelledUrl(cancelledUrl);
+      return true;
+    }
+    return false;
+  };
+
+  if (tryConsume()) return true;
+
+  if (typeof win.addEventListener === "function") {
+    const onScriptError = (ev) => {
+      if (started) {
+        try { win.removeEventListener("error", onScriptError, true); } catch (_e) {}
+        return;
+      }
+      const tgt = ev && ev.target;
+      if (!tgt || String(tgt.tagName || "").toUpperCase() !== "SCRIPT") return;
+      const srcAttr = typeof tgt.getAttribute === "function" ? String(tgt.getAttribute("src") || "") : String(tgt.src || "");
+      if (!srcAttr.includes("main.js") || srcAttr.includes("rudex_raw")) return;
+      if (tryConsume()) {
+        try { win.removeEventListener("error", onScriptError, true); } catch (_e) {}
+      }
+    };
+    try { win.addEventListener("error", onScriptError, true); } catch (_e) {}
+  }
+
+  if (doc.readyState === "loading" && typeof doc.addEventListener === "function") {
+    try { doc.addEventListener("DOMContentLoaded", () => { tryConsume(); }, { once: true }); } catch (_e) {}
+  }
+  return true;
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     DEFAULT_OPTIMIZATION_SETTINGS,
@@ -3944,6 +5096,7 @@ if (typeof module !== "undefined" && module.exports) {
     patchStreamAudioStartPayload,
     guardInterimTranscript,
     reconcileVerbatimFinalTranscript,
+    dedupeDictationTranscription,
     patchWsStreamAudioFrame,
     patchGrpcWebStreamAudioBody,
     cleanIncomingWsTranscriptionFrame,
@@ -3954,6 +5107,8 @@ if (typeof module !== "undefined" && module.exports) {
     buildMainWorldVoicePatchScript,
     buildVoiceMainWorldPayload,
     bootMainWorldVoiceEarly,
+    patchAntigravityMainBundle,
+    bootMainWorldNativeContextPatch,
     findNativeDictationButton,
     createRudexOptimizer,
   };

@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$sysRoot   = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
 $engineDir = Split-Path -Parent $PSScriptRoot
 $srcDir    = $PSScriptRoot
 $binDir    = Join-Path $engineDir 'bin'
@@ -45,7 +46,7 @@ public static class UiaInteropGen {
     Push-Location $binDir
     try {
         if (Test-Path $interopDll) { Remove-Item $interopDll -Force }
-        [UiaInteropGen]::Generate('C:\Windows\System32\UIAutomationCore.dll', $interopDll)
+        [UiaInteropGen]::Generate((Join-Path $sysRoot 'System32\UIAutomationCore.dll'), $interopDll)
     } finally {
         Pop-Location
     }
@@ -53,13 +54,17 @@ public static class UiaInteropGen {
 
 if ($InteropOnly) { exit 0 }
 
-$fx = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+$fx = Join-Path $sysRoot 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $fx 'csc.exe'
-$outExe = Join-Path $binDir 'rudex-pc-build.exe'
+$stageDir = Join-Path $binDir '.build_stage'
+if (-not (Test-Path $stageDir)) {
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+}
+$outExe = Join-Path $stageDir 'rudex-pc.exe'
 $targetExe = Join-Path $binDir 'rudex-pc.exe'
 $csFiles = Get-ChildItem -Path $srcDir -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName }
 
-$winmdDir = 'C:\Windows\System32\WinMetadata'
+$winmdDir = Join-Path $sysRoot 'System32\WinMetadata'
 $refs = @(
     $interopDll,
     (Join-Path $fx 'System.dll'),
@@ -76,13 +81,16 @@ $refs = @(
     (Join-Path $winmdDir 'Windows.Storage.winmd')
 )
 
-$argList = @('/nologo', '/target:exe', '/platform:x64', '/optimize+', '/unsafe+', '/langversion:5', "/out:$outExe")
+$argList = @('/nologo', '/target:exe', '/platform:x64', '/optimize+', '/unsafe+', '/langversion:5', '/warn:4', "/out:$outExe")
 foreach ($r in $refs) { $argList += "/reference:$r" }
 $argList += $csFiles
 
 Write-Host "Compiling $($csFiles.Count) C# files -> $targetExe..."
 & $csc @argList
-if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
+if ($LASTEXITCODE -ne 0) {
+    Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    throw "csc.exe failed with exit code $LASTEXITCODE"
+}
 
 try {
     Copy-Item -Path $outExe -Destination $targetExe -Force
@@ -91,7 +99,7 @@ try {
     Move-Item -Path $targetExe -Destination $oldExe -Force
     Copy-Item -Path $outExe -Destination $targetExe -Force
 }
-Remove-Item -Path $outExe -Force -ErrorAction SilentlyContinue
+Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
 Get-ChildItem -Path $binDir -Filter 'rudex-pc.old*' -ErrorAction SilentlyContinue | ForEach-Object {
     try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch { }
 }

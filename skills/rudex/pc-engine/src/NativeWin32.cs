@@ -62,8 +62,10 @@ namespace WinPilot
         public const uint CWP_SKIPTRANSPARENT = 0x0004;
         public const uint BM_GETCHECK = 0x00F0;
         public const uint BM_CLICK = 0x00F5;
+        public const uint EM_GETPASSWORDCHAR = 0x00D2;
         public const int GWL_STYLE = -16;
         public const int BS_TYPEMASK = 0x0F;
+        public const int ES_PASSWORD = 0x0020;
         public const uint PW_RENDERFULLCONTENT = 0x00000002;
         public const int SRCCOPY = 0x00CC0020;
 
@@ -184,10 +186,19 @@ namespace WinPilot
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
         public static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
 
+        public const int GWL_EXSTYLE = -20;
+        public const long WS_EX_TOPMOST = 0x00000008L;
+
         public static int GetWindowStyle(IntPtr hWnd)
         {
             if (IntPtr.Size == 8) return (int)GetWindowLongPtr64(hWnd, GWL_STYLE).ToInt64();
             return GetWindowLong32(hWnd, GWL_STYLE);
+        }
+
+        public static long GetWindowExStyle(IntPtr hWnd)
+        {
+            if (IntPtr.Size == 8) return GetWindowLongPtr64(hWnd, GWL_EXSTYLE).ToInt64();
+            return (long)GetWindowLong32(hWnd, GWL_EXSTYLE);
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -251,7 +262,7 @@ namespace WinPilot
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
         public const uint SMTO_ABORTIFHUNG = 0x0002;
@@ -259,6 +270,16 @@ namespace WinPilot
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr SendMessageTimeout(
             IntPtr hWnd, uint Msg, IntPtr wParam, string lParam,
+            uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+            uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd, uint Msg, IntPtr wParam, StringBuilder lParam,
             uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
         [DllImport("user32.dll")]
@@ -1219,8 +1240,10 @@ namespace WinPilot
                 SetForegroundWindow(hwnd);
                 if (WaitForForeground(hwnd, 32)) return true;
                 // Second safe foreground retry via temporary topmost toggle (NEVER taps Alt/VK_MENU which activates app menu bars!)
+                bool wasTopmost = (GetWindowExStyle(hwnd) & WS_EX_TOPMOST) != 0;
                 SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                SetWindowPos(hwnd, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                if (!wasTopmost)
+                    SetWindowPos(hwnd, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
                 BringWindowToTop(hwnd);
                 SetForegroundWindow(hwnd);
                 return WaitForForeground(hwnd, 45);
@@ -1343,6 +1366,7 @@ namespace WinPilot
                         {
                             SetClipboardDwordFlag("ExcludeClipboardContentFromMonitorProcessing", 0);
                             SetClipboardDwordFlag("CanIncludeInClipboardHistory", 0);
+                            SetClipboardDwordFlag("CanUploadToCloudClipboard", 0);
                         }
                         return true;
                     }
@@ -1673,20 +1697,635 @@ namespace WinPilot
                 cur = ppid;
             }
 
-            // Also protect direct children of Antigravity / selfPid
+            // Also protect direct children of Antigravity / language_server (NOT selfPid, so kill_process can terminate launched child apps)
             foreach (KeyValuePair<int, int> kv in parentMap)
             {
                 if (protectedSet.Contains(kv.Value))
                 {
                     string pName;
                     if (nameMap.TryGetValue(kv.Value, out pName) &&
-                        (pName.Contains("antigravity") || pName.Contains("language_server") || kv.Value == selfPid))
+                        (pName.Contains("antigravity") || pName.Contains("language_server")))
                     {
                         protectedSet.Add(kv.Key);
                     }
                 }
             }
             return protectedSet;
+        }
+
+        public static string StripOuterQuotes(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = raw.Trim();
+            while (s.Length >= 2 && ((s[0] == '"' && s[s.Length - 1] == '"') || (s[0] == '\'' && s[s.Length - 1] == '\'')))
+            {
+                s = s.Substring(1, s.Length - 2).Trim();
+            }
+            return s;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetLongPathNameW(string lpszShortPath, StringBuilder lpszLongPath, uint cchBuffer);
+
+        private static string TryGetLongPathSingle(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            try
+            {
+                StringBuilder sb = new StringBuilder(1024);
+                uint len = GetLongPathNameW(path, sb, (uint)sb.Capacity);
+                if (len > sb.Capacity)
+                {
+                    sb = new StringBuilder((int)len + 2);
+                    len = GetLongPathNameW(path, sb, (uint)sb.Capacity);
+                }
+                if (len > 0 && len < sb.Capacity)
+                    return sb.ToString();
+            }
+            catch { }
+            return path;
+        }
+
+        public static string GetCanonicalLongPath(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath)) return "";
+            if (System.IO.File.Exists(fullPath) || System.IO.Directory.Exists(fullPath))
+                return TryGetLongPathSingle(fullPath);
+
+            Stack<string> tail = new Stack<string>();
+            string cur = fullPath.TrimEnd('\\', '/');
+            while (!string.IsNullOrEmpty(cur))
+            {
+                if (System.IO.Directory.Exists(cur) || System.IO.File.Exists(cur))
+                {
+                    string resolved = TryGetLongPathSingle(cur);
+                    while (tail.Count > 0)
+                        resolved = System.IO.Path.Combine(resolved, tail.Pop());
+                    return resolved;
+                }
+                string parent = System.IO.Path.GetDirectoryName(cur);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase))
+                    break;
+                string leaf = System.IO.Path.GetFileName(cur);
+                if (!string.IsNullOrEmpty(leaf)) tail.Push(leaf);
+                cur = parent;
+            }
+            return fullPath;
+        }
+
+        private static bool IsAsciiLetter(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        }
+
+        private static bool IsSchemeChar(char c)
+        {
+            return IsAsciiLetter(c) || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
+        }
+
+        public static bool IsHttpOrHttpsUri(string raw)
+        {
+            string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s)) return false;
+            Uri u;
+            if (!Uri.TryCreate(s, UriKind.Absolute, out u)) return false;
+            return (string.Equals(u.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
+                   !string.IsNullOrEmpty(u.Host);
+        }
+
+        public static bool IsAllowedGotoUri(string raw, out string normalized, out string error)
+        {
+            normalized = null;
+            error = null;
+            string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s))
+            {
+                error = "goto requires a non-empty URL";
+                return false;
+            }
+            if (s.IndexOf('\0') >= 0 || s.IndexOf('\r') >= 0 || s.IndexOf('\n') >= 0)
+            {
+                error = "Blocked goto URL containing control characters";
+                return false;
+            }
+            if (IsUncOrDevicePath(s))
+            {
+                error = "Blocked UNC/device path in goto: only http://, https://, and about:blank are allowed";
+                return false;
+            }
+            if (string.Equals(s, "about:blank", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = "about:blank";
+                return true;
+            }
+            if (s.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Blocked URI scheme in goto: only http://, https://, and about:blank are allowed";
+                return false;
+            }
+            // Reject drive paths (C:\...) or explicit non-http(s) colon schemes (ms-msdt:..., javascript:..., file:...)
+            int colonIdx = s.IndexOf(':');
+            if (colonIdx == 1 && IsAsciiLetter(s[0]))
+            {
+                error = "Blocked local filesystem path in goto: only http://, https://, and about:blank are allowed";
+                return false;
+            }
+            if (s.IndexOf("://", StringComparison.Ordinal) < 0)
+            {
+                // Detect scheme:opaque (e.g. ms-msdt:..., file:..., javascript:..., data:..., shell:...)
+                // while still allowing host:port shorthand like localhost:3000 or example.com:8080/path
+                if (colonIdx >= 2)
+                {
+                    int slashIdx = s.IndexOfAny(new char[] { '/', '\\', '?', '#' });
+                    if (slashIdx < 0 || colonIdx < slashIdx)
+                    {
+                        string afterColon = s.Substring(colonIdx + 1);
+                        int portEnd = 0;
+                        while (portEnd < afterColon.Length && afterColon[portEnd] >= '0' && afterColon[portEnd] <= '9')
+                            portEnd++;
+                        bool looksLikeHostPort = portEnd > 0 && (portEnd == afterColon.Length || afterColon[portEnd] == '/' || afterColon[portEnd] == '?' || afterColon[portEnd] == '#');
+                        if (!looksLikeHostPort)
+                        {
+                            error = "Blocked URI scheme in goto: only http://, https://, and about:blank are allowed";
+                            return false;
+                        }
+                    }
+                }
+                s = "https://" + s;
+            }
+            Uri u;
+            if (!Uri.TryCreate(s, UriKind.Absolute, out u))
+            {
+                error = "Invalid URL in goto: " + s;
+                return false;
+            }
+            if (!string.Equals(u.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Blocked URI scheme '" + u.Scheme + "://' in goto: only http://, https://, and about:blank are allowed";
+                return false;
+            }
+            if (string.IsNullOrEmpty(u.Host))
+            {
+                error = "Invalid HTTP(S) URL in goto: missing host";
+                return false;
+            }
+            normalized = u.AbsoluteUri;
+            return true;
+        }
+
+        public static bool IsUncOrDevicePath(string raw)
+        {
+            string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s)) return false;
+            if (s.StartsWith("\\\\", StringComparison.Ordinal) ||
+                s.StartsWith("//", StringComparison.Ordinal) ||
+                s.StartsWith("\\??\\", StringComparison.Ordinal))
+                return true;
+            if (s.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                Uri u;
+                if (Uri.TryCreate(s, UriKind.Absolute, out u) && u.IsUnc) return true;
+                string rest = s.Substring(5);
+                if (rest.StartsWith("//", StringComparison.Ordinal) && rest.Length > 2 && rest[2] != '/')
+                {
+                    if (!rest.StartsWith("//localhost/", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool IsAllowedSteamLaunchUri(string raw)
+        {
+            string s = StripOuterQuotes(raw);
+            const string prefix = "steam://rungameid/";
+            if (string.IsNullOrEmpty(s) || s.Length <= prefix.Length) return false;
+            if (!s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            for (int i = prefix.Length; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c < '0' || c > '9') return false;
+            }
+            return true;
+        }
+
+        public static bool HasNtfsAlternateDataStream(string raw)
+        {
+            string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s)) return false;
+            if (s.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            {
+                Uri u;
+                if (Uri.TryCreate(s, UriKind.Absolute, out u) && u.IsFile)
+                    s = u.LocalPath;
+                else
+                    s = s.Substring(7).TrimStart('/');
+            }
+            if (IsHttpOrHttpsUri(s) || IsAllowedSteamLaunchUri(s)) return false;
+            int startIdx = (s.Length >= 2 && IsAsciiLetter(s[0]) && s[1] == ':') ? 2 : 0;
+            return s.IndexOf(':', startIdx) >= 0;
+        }
+
+        public static bool IsDisallowedLaunchUri(string raw)
+        {
+            string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s)) return false;
+            if (s.IndexOf("://", StringComparison.Ordinal) >= 0)
+                return !IsHttpOrHttpsUri(s) && !IsAllowedSteamLaunchUri(s);
+            int colonIdx = s.IndexOf(':');
+            if (colonIdx >= 2)
+            {
+                int sepIdx = s.IndexOfAny(new char[] { '\\', '/' });
+                if (sepIdx < 0 || colonIdx < sepIdx)
+                {
+                    if (IsAsciiLetter(s[0]))
+                    {
+                        bool allScheme = true;
+                        for (int i = 1; i < colonIdx; i++)
+                        {
+                            if (!IsSchemeChar(s[i])) { allScheme = false; break; }
+                        }
+                        if (allScheme) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public static string ExtractLocalPathForSafetyCheck(string raw)
+        {
+            string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s)) return "";
+            if (IsHttpOrHttpsUri(s) || IsAllowedSteamLaunchUri(s)) return "";
+            if (s.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    Uri u;
+                    if (Uri.TryCreate(s, UriKind.Absolute, out u) && u.IsFile)
+                        return u.LocalPath;
+                }
+                catch { }
+                return s.Substring(7).TrimStart('/');
+            }
+            // Never return "" for non-http(s) URI schemes so callers cannot silently bypass safety checks
+            return s;
+        }
+
+        private static readonly HashSet<string> BlockedLaunchExeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "cmd", "powershell", "powershell_ise", "pwsh", "wt", "conhost",
+            "wsl", "wslg", "bash", "git-bash", "sh", "zsh", "dash", "fish", "ash", "busybox",
+            "cscript", "wscript", "mshta",
+            "rundll32", "regsvr32", "msiexec", "msdt", "certutil", "forfiles", "wmic",
+            "bitsadmin", "reg", "sc", "schtasks",
+            "pcalua", "msbuild", "csc", "vbc", "installutil", "regasm", "regsvcs",
+            "cmstp", "mavinject", "odbcconf", "syncappvpublishingserver", "presentationhost",
+            "dotnet", "java", "javaw", "python", "pythonw", "python3", "py", "pyw",
+            "node", "npm", "npx", "bun", "deno", "perl", "ruby", "php", "lua", "env",
+            "hh", "control", "ssh", "scp", "sftp", "ftp", "telnet", "curl", "wget",
+            "tar", "git", "winget", "choco", "diskpart", "bcdedit", "cipher",
+            "vssadmin", "wbadmin", "icacls", "takeown", "net", "net1", "at", "taskkill",
+            "pcwrun", "wlrmdr", "scriptrunner", "mmc", "netsh", "runas",
+            "provlaunch", "certreq", "extrac32", "jsc", "ieexec", "openconsole"
+        };
+
+        private static readonly HashSet<string> BlockedScriptExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".bat", ".cmd", ".ps1", ".ps2", ".psm1", ".psd1", ".ps1xml", ".pssc", ".psc1", ".psc2", ".cdxml",
+            ".msh", ".msh1", ".msh2", ".mshxml", ".msh1xml", ".msh2xml",
+            ".vbs", ".vbe", ".vb", ".vba",
+            ".js", ".jse", ".mjs", ".cjs",
+            ".wsf", ".wsh", ".hta", ".msc", ".sct", ".wsc",
+            ".py", ".pyw", ".pyz", ".pyzw", ".rb", ".pl", ".php", ".lua", ".sh", ".bash", ".zsh",
+            ".com", ".scr", ".pif",
+            ".url", ".msi", ".msp", ".mst", ".msix", ".appx", ".appinstaller", ".jar", ".jnlp", ".reg", ".cpl", ".inf",
+            ".chm", ".appref-ms", ".scf", ".application", ".gadget", ".xbap",
+            ".iso", ".vhd", ".vhdx", ".docm", ".xlsm", ".xll",
+            ".ocx", ".dll", ".sys", ".drv",
+            ".settingcontent-ms", ".library-ms", ".searchconnector-ms", ".website", ".diagcab"
+        };
+
+        private static bool IsVersionedRuntimeName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string[] prefixes = new string[] { "pythonw", "python", "py", "ruby", "perl", "php", "node" };
+            for (int p = 0; p < prefixes.Length; p++)
+            {
+                string pref = prefixes[p];
+                if (name.Length > pref.Length && name.StartsWith(pref, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool allVer = true;
+                    bool hasDigit = false;
+                    for (int i = pref.Length; i < name.Length; i++)
+                    {
+                        char c = name[i];
+                        if (c >= '0' && c <= '9') hasDigit = true;
+                        else if (c != '.' && c != '-' && c != '_') { allVer = false; break; }
+                    }
+                    if (allVer && hasDigit) return true;
+                }
+            }
+            return false;
+        }
+
+        private static string ExtractNormalizedExeStem(string targetPath)
+        {
+            string local = ExtractLocalPathForSafetyCheck(targetPath);
+            if (string.IsNullOrEmpty(local)) return "";
+            string cleaned = local.Trim().TrimEnd('.', ' ');
+            if (string.IsNullOrEmpty(cleaned)) return "";
+            if (!IsUncOrDevicePath(cleaned) && !HasNtfsAlternateDataStream(cleaned) && cleaned.IndexOf("://", StringComparison.Ordinal) < 0)
+            {
+                try
+                {
+                    string canon = GetCanonicalLongPath(cleaned);
+                    if (!string.IsNullOrEmpty(canon))
+                        cleaned = canon.Trim().TrimEnd('.', ' ');
+                }
+                catch { }
+            }
+            string name = "";
+            try { name = System.IO.Path.GetFileName(cleaned).Trim().TrimEnd('.', ' ').ToLowerInvariant(); }
+            catch { return ""; }
+            if (name.EndsWith(".exe", StringComparison.Ordinal))
+                name = name.Substring(0, name.Length - 4).TrimEnd('.', ' ');
+            return name;
+        }
+
+        public static bool IsShellInterpreterExe(string targetPath)
+        {
+            string local = ExtractLocalPathForSafetyCheck(targetPath);
+            if (string.IsNullOrEmpty(local)) return false;
+            if (IsDisallowedLaunchUri(targetPath)) return true;
+            if (HasNtfsAlternateDataStream(local)) return true;
+            string name = ExtractNormalizedExeStem(targetPath);
+            if (string.IsNullOrEmpty(name)) return false;
+            return BlockedLaunchExeNames.Contains(name) || IsVersionedRuntimeName(name);
+        }
+
+        public static bool IsExplorerWithUnsafeArgs(string targetPath, string procArgs)
+        {
+            if (string.IsNullOrWhiteSpace(procArgs)) return false;
+            string name = ExtractNormalizedExeStem(targetPath);
+            if (name != "explorer") return false;
+            string a = procArgs.Trim();
+            if (IsUncOrDevicePath(a) || a.IndexOf("\\\\", StringComparison.Ordinal) >= 0) return true;
+            if (a.IndexOf("://", StringComparison.Ordinal) >= 0 && !IsHttpOrHttpsUri(a)) return true;
+            string[] tokens = a.Split(new char[] { ' ', '\t', ',', ';', '=' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                string tok = StripOuterQuotes(tokens[i]);
+                if (string.IsNullOrEmpty(tok) || tok.StartsWith("/", StringComparison.Ordinal)) continue;
+                if (IsDisallowedLaunchUri(tok) || IsUncOrDevicePath(tok) || HasNtfsAlternateDataStream(tok)) return true;
+                if (IsDirectScriptFile(tok) || IsShellInterpreterExe(tok)) return true;
+                string cleaned = tok.Trim().TrimEnd('.', ' ');
+                if (cleaned.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                    cleaned.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool IsDirectScriptFile(string targetPath)
+        {
+            string local = ExtractLocalPathForSafetyCheck(targetPath);
+            if (string.IsNullOrEmpty(local)) return false;
+            if (IsDisallowedLaunchUri(targetPath)) return true;
+            if (HasNtfsAlternateDataStream(local)) return true;
+            string cleaned = local.Trim().TrimEnd('.', ' ');
+            if (string.IsNullOrEmpty(cleaned)) return false;
+            string rawExt = "";
+            try { rawExt = System.IO.Path.GetExtension(cleaned).Trim().TrimEnd('.', ' ').ToLowerInvariant(); }
+            catch { return true; }
+            if (!string.IsNullOrEmpty(rawExt) && BlockedScriptExtensions.Contains(rawExt))
+                return true;
+            if (!IsUncOrDevicePath(cleaned) && cleaned.IndexOf("://", StringComparison.Ordinal) < 0)
+            {
+                try
+                {
+                    string canon = GetCanonicalLongPath(cleaned);
+                    if (!string.IsNullOrEmpty(canon))
+                    {
+                        string canonClean = canon.Trim().TrimEnd('.', ' ');
+                        string canonExt = System.IO.Path.GetExtension(canonClean).Trim().TrimEnd('.', ' ').ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(canonExt) && BlockedScriptExtensions.Contains(canonExt))
+                            return true;
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        public static bool IsShortcutFile(string targetPath)
+        {
+            string local = ExtractLocalPathForSafetyCheck(targetPath);
+            if (string.IsNullOrEmpty(local)) return false;
+            string cleaned = local.Trim().TrimEnd('.', ' ');
+            return cleaned.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool ResolveShortcutIterative(string initialPath, string initialArgs, int maxHops, out string finalTarget, out string finalArgs, out string error)
+        {
+            finalTarget = StripOuterQuotes(initialPath);
+            finalArgs = initialArgs ?? "";
+            error = null;
+            if (maxHops < 1) maxHops = 5;
+
+            HashSet<string> visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int hop = 0; hop < maxHops; hop++)
+            {
+                if (IsUncOrDevicePath(finalTarget))
+                {
+                    error = "Blocked UNC/device shortcut target: " + finalTarget;
+                    return false;
+                }
+                if (HasNtfsAlternateDataStream(finalTarget))
+                {
+                    error = "Blocked NTFS alternate data stream path: " + finalTarget;
+                    return false;
+                }
+                if (!IsShortcutFile(finalTarget))
+                    return true;
+
+                string canonicalLnk = finalTarget.Trim().TrimEnd('.', ' ');
+                try { canonicalLnk = System.IO.Path.GetFullPath(canonicalLnk); } catch { }
+                if (!visited.Add(canonicalLnk))
+                {
+                    error = "Blocked circular .lnk shortcut chain: " + finalTarget;
+                    return false;
+                }
+                string scTarget, scArgs, scWd;
+                if (!AppResolver.ResolveShortcutTarget(canonicalLnk, out scTarget, out scArgs, out scWd) || string.IsNullOrWhiteSpace(scTarget))
+                {
+                    error = "Blocked unresolved or invalid .lnk shortcut (fail-closed): " + finalTarget;
+                    return false;
+                }
+                finalTarget = StripOuterQuotes(scTarget);
+                if (!string.IsNullOrWhiteSpace(scArgs))
+                {
+                    finalArgs = string.IsNullOrWhiteSpace(finalArgs) ? scArgs.Trim() : (scArgs.Trim() + " " + finalArgs.Trim());
+                }
+            }
+
+            if (IsUncOrDevicePath(finalTarget))
+            {
+                error = "Blocked UNC/device shortcut target: " + finalTarget;
+                return false;
+            }
+            if (HasNtfsAlternateDataStream(finalTarget))
+            {
+                error = "Blocked NTFS alternate data stream path: " + finalTarget;
+                return false;
+            }
+            if (IsShortcutFile(finalTarget))
+            {
+                error = "Blocked .lnk shortcut chain exceeding max depth (" + maxHops + ")";
+                return false;
+            }
+            return true;
+        }
+
+        private static string EnsureTrailingBackslash(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return dir;
+            return dir.EndsWith("\\", StringComparison.Ordinal) ? dir : (dir + "\\");
+        }
+
+        private static void RejectReparsePointsUnderRoot(string targetFull, string rootWithSlash)
+        {
+            string cur = targetFull.TrimEnd('\\', '/');
+            string rootTrim = rootWithSlash.TrimEnd('\\', '/');
+            while (!string.IsNullOrEmpty(cur) && cur.Length > rootTrim.Length)
+            {
+                try
+                {
+                    if (System.IO.File.Exists(cur) || System.IO.Directory.Exists(cur))
+                    {
+                        System.IO.FileAttributes attrs = System.IO.File.GetAttributes(cur);
+                        if ((attrs & System.IO.FileAttributes.ReparsePoint) != 0)
+                            throw new ArgumentException("Blocked symlink/junction inside output path: " + cur);
+                    }
+                }
+                catch (ArgumentException) { throw; }
+                catch { }
+                string parent = System.IO.Path.GetDirectoryName(cur);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase))
+                    break;
+                cur = parent;
+            }
+        }
+
+        public static string ValidateSafeTempOutputPath(string rawPath, string[] allowedExtensions, string paramName)
+        {
+            string label = string.IsNullOrEmpty(paramName) ? "path" : paramName;
+            string s = StripOuterQuotes(rawPath);
+            if (string.IsNullOrWhiteSpace(s))
+                throw new ArgumentException("Invalid " + label + ": path is empty");
+            if (s.IndexOf('\0') >= 0 || s.IndexOf('\r') >= 0 || s.IndexOf('\n') >= 0)
+                throw new ArgumentException("Invalid " + label + ": control characters are not allowed");
+            if (IsUncOrDevicePath(s))
+                throw new ArgumentException("Blocked " + label + ": UNC and device paths are not allowed");
+            if (HasNtfsAlternateDataStream(s))
+                throw new ArgumentException("Blocked " + label + ": NTFS alternate data streams are not allowed");
+            if (s.TrimEnd('.', ' ') != s)
+                throw new ArgumentException("Blocked " + label + ": trailing dots or spaces are not allowed");
+
+            string full;
+            try { full = System.IO.Path.GetFullPath(s); }
+            catch (Exception ex) { throw new ArgumentException("Invalid " + label + ": " + ex.Message); }
+
+            string ext = (System.IO.Path.GetExtension(full) ?? "").ToLowerInvariant();
+            bool extOk = false;
+            if (allowedExtensions != null)
+            {
+                for (int i = 0; i < allowedExtensions.Length; i++)
+                {
+                    if (string.Equals(ext, allowedExtensions[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        extOk = true;
+                        break;
+                    }
+                }
+            }
+            if (!extOk)
+                throw new ArgumentException("Blocked " + label + ": extension '" + ext + "' is not allowed (allowed: " + string.Join(", ", allowedExtensions ?? new string[0]) + ")");
+
+            string tempRoot = EnsureTrailingBackslash(GetCanonicalLongPath(System.IO.Path.GetFullPath(System.IO.Path.GetTempPath())));
+            string canonFull = GetCanonicalLongPath(full);
+            if (!canonFull.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Blocked " + label + ": output path must be inside TEMP directory (" + tempRoot + ")");
+
+            RejectReparsePointsUnderRoot(canonFull, tempRoot);
+            return full;
+        }
+
+        public static string ValidateSafeTempOutputDir(string rawDir, string paramName)
+        {
+            string label = string.IsNullOrEmpty(paramName) ? "out_dir" : paramName;
+            string s = StripOuterQuotes(rawDir);
+            if (string.IsNullOrWhiteSpace(s))
+                throw new ArgumentException("Invalid " + label + ": directory path is empty");
+            if (s.IndexOf('\0') >= 0 || s.IndexOf('\r') >= 0 || s.IndexOf('\n') >= 0)
+                throw new ArgumentException("Invalid " + label + ": control characters are not allowed");
+            if (IsUncOrDevicePath(s))
+                throw new ArgumentException("Blocked " + label + ": UNC and device paths are not allowed");
+            if (HasNtfsAlternateDataStream(s))
+                throw new ArgumentException("Blocked " + label + ": NTFS alternate data streams are not allowed");
+
+            string full;
+            try { full = System.IO.Path.GetFullPath(s); }
+            catch (Exception ex) { throw new ArgumentException("Invalid " + label + ": " + ex.Message); }
+
+            string tempRoot = EnsureTrailingBackslash(GetCanonicalLongPath(System.IO.Path.GetFullPath(System.IO.Path.GetTempPath())));
+            string canonDir = EnsureTrailingBackslash(GetCanonicalLongPath(full));
+            if (!canonDir.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Blocked " + label + ": output directory must be inside TEMP directory (" + tempRoot + ")");
+
+            RejectReparsePointsUnderRoot(canonDir.TrimEnd('\\'), tempRoot);
+            return full;
+        }
+
+        public static string ValidateSafeCommandsFilePath(string rawPath)
+        {
+            string s = StripOuterQuotes(rawPath);
+            if (string.IsNullOrWhiteSpace(s))
+                throw new ArgumentException("Invalid commands_file: path is empty");
+            if (s.IndexOf('\0') >= 0 || s.IndexOf('\r') >= 0 || s.IndexOf('\n') >= 0)
+                throw new ArgumentException("Invalid commands_file: control characters are not allowed");
+            if (IsUncOrDevicePath(s))
+                throw new ArgumentException("Blocked commands_file: UNC and device paths are not allowed");
+            if (HasNtfsAlternateDataStream(s))
+                throw new ArgumentException("Blocked commands_file: NTFS alternate data streams are not allowed");
+            if (s.TrimEnd('.', ' ') != s)
+                throw new ArgumentException("Blocked commands_file: trailing dots or spaces are not allowed");
+
+            string full;
+            try { full = System.IO.Path.GetFullPath(s); }
+            catch (Exception ex) { throw new ArgumentException("Invalid commands_file: " + ex.Message); }
+
+            string ext = (System.IO.Path.GetExtension(full) ?? "").ToLowerInvariant();
+            if (ext != ".json")
+                throw new ArgumentException("Blocked commands_file: only .json files are allowed (got '" + ext + "')");
+
+            return full;
+        }
+
+        public static bool IsAllowedPaintImageExtension(string path)
+        {
+            string local = StripOuterQuotes(path);
+            if (string.IsNullOrEmpty(local)) return false;
+            string ext = "";
+            try { ext = System.IO.Path.GetExtension(local).Trim().ToLowerInvariant(); }
+            catch { return false; }
+            return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
+                   ext == ".gif" || ext == ".webp" || ext == ".tif" || ext == ".tiff" ||
+                   ext == ".ico" || ext == ".svg" || ext == ".psd" || ext == ".kra" ||
+                   ext == ".xcf" || ext == ".pdn" || ext == ".clip" || ext == ".avif" ||
+                   ext == ".heic" || ext == ".heif" || ext == ".jxl";
         }
 
         [ComImport]
@@ -1865,13 +2504,17 @@ namespace WinPilot
 
         public static string GetControlText(IntPtr hWnd)
         {
-            int len = (int)SendMessage(hWnd, WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero).ToInt64();
+            IntPtr lenRes;
+            int len = 0;
+            if (SendMessageTimeout(hWnd, WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 1000, out lenRes) != IntPtr.Zero)
+                len = (int)lenRes.ToInt64();
             if (len > 0)
             {
                 int cap = Math.Min(len + 1, 2048);
                 StringBuilder sb = new StringBuilder(cap);
-                SendMessage(hWnd, WM_GETTEXT, new IntPtr(cap), sb);
-                return sb.ToString();
+                IntPtr txtRes;
+                if (SendMessageTimeout(hWnd, WM_GETTEXT, new IntPtr(cap), sb, SMTO_ABORTIFHUNG, 1000, out txtRes) != IntPtr.Zero)
+                    return sb.ToString();
             }
             int wlen = GetWindowTextLength(hWnd);
             if (wlen > 0)
@@ -1934,6 +2577,7 @@ namespace WinPilot
                 string shortType = null;
                 int controlTypeId = 50000;
                 bool isInter = true;
+                bool isPwd = false;
                 bool canInv = false, canVal = false, canTog = false, canSel = false;
                 int toggleState = -1;
                 string name = "";
@@ -1950,7 +2594,9 @@ namespace WinPilot
                         controlTypeId = 50002;
                         canInv = true;
                         canTog = true;
-                        toggleState = (int)SendMessage(ch, BM_GETCHECK, IntPtr.Zero, IntPtr.Zero).ToInt64();
+                        IntPtr chkRes;
+                        toggleState = SendMessageTimeout(ch, BM_GETCHECK, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 1000, out chkRes) != IntPtr.Zero
+                            ? (int)chkRes.ToInt64() : -1;
                     }
                     else if (style == 4 || style == 9)
                     {
@@ -1958,7 +2604,9 @@ namespace WinPilot
                         controlTypeId = 50013;
                         canInv = true;
                         canSel = true;
-                        toggleState = (int)SendMessage(ch, BM_GETCHECK, IntPtr.Zero, IntPtr.Zero).ToInt64();
+                        IntPtr radRes;
+                        toggleState = SendMessageTimeout(ch, BM_GETCHECK, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 1000, out radRes) != IntPtr.Zero
+                            ? (int)radRes.ToInt64() : -1;
                     }
                     else
                     {
@@ -1972,7 +2620,12 @@ namespace WinPilot
                     shortType = "Edit";
                     controlTypeId = 50004;
                     canVal = true;
-                    val = TrimClean(GetControlText(ch), 64);
+                    int editStyle = GetWindowStyle(ch);
+                    IntPtr pwdCharRes;
+                    bool hasPwdChar = SendMessageTimeout(ch, EM_GETPASSWORDCHAR, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out pwdCharRes) != IntPtr.Zero
+                        && pwdCharRes != IntPtr.Zero;
+                    isPwd = ((editStyle & ES_PASSWORD) != 0) || hasPwdChar;
+                    val = isPwd ? "[REDACTED]" : TrimClean(GetControlText(ch), 64);
                 }
                 else if (cls.Contains("COMBOBOX"))
                 {
@@ -2001,6 +2654,7 @@ namespace WinPilot
                 info.Name = name;
                 info.AutomationId = "";
                 info.Value = val;
+                info.IsPassword = isPwd;
                 info.ToggleState = toggleState;
                 info.Left = rc.Left;
                 info.Top = rc.Top;

@@ -22,7 +22,8 @@ const TEL_SKIPPED_TAGS = new Set([
   "NOSCRIPT",
 ]);
 
-const TEL_THINKING_RE = /(?:Thought|Thinking|Думал|Думает)[^0-9]{0,12}(?:(\d+)\s*(?:час(?:а|ов)?|hrs?|h|ч)\s*)?(?:(\d+)\s*(?:мин(?:ут[уы]?)?|mins?|m|м)\s*)?(?:(\d+(?:[.,]\d+)?)\s*(?:сек(?:унд[уы]?)?|secs?|s|с))?/i;
+const TEL_THINKING_RE = /(?:Thought|Thinking|Думал[аи]?|Думает)[^0-9]{0,12}(?:(\d+)\s*(?:час(?:а|ов)?|hours?|hrs?|h(?![a-zа-яё])|ч(?![a-zа-яё]))(?:\s*(?:,|and|и)?\s*))?(?:(\d+)\s*(?:мин(?:ут[уы]?)?|minutes?|mins?|m(?![a-zа-яё])|м(?![a-zа-яё]))(?:\s*(?:,|and|и)?\s*))?(?:(\d+(?:[.,]\d+)?)\s*(?:сек(?:унд[уы]?)?|seconds?|secs?|s(?![a-zа-яё])|с(?![a-zа-яё])))?/i;
+const TEL_THINKING_MS_RE = /(?:Thought|Thinking|Думал[аи]?|Думает)[^0-9]{0,12}(\d+(?:[.,]\d+)?)\s*(?:milliseconds?|msecs?|ms|миллисекунд[уы]?|мсек|мс)(?![a-zа-яё])/i;
 
 // Non-decoding gap threshold (ms): pauses > 1.2s with zero token growth (tool execution,
 // subagent wait, or next-step TTFT/thinking) close the current decode burst so wall-clock
@@ -357,6 +358,11 @@ function extractThinkingSeconds(lastRespEl) {
       if (!node || telHasMarkdownRootAncestor(node, lastRespEl)) continue;
       const txt = telGetRawNodeText(node);
       if (!txt) continue;
+      const msMatch = TEL_THINKING_MS_RE.exec(txt);
+      if (msMatch && msMatch[1]) {
+        const msVal = parseFloat(msMatch[1].replace(",", "."));
+        if (Number.isFinite(msVal) && msVal > 0) return Math.round(msVal) / 1000;
+      }
       const m = TEL_THINKING_RE.exec(txt);
       if (m && (m[1] || m[2] || m[3])) {
         const hrs = m[1] ? parseInt(m[1], 10) : 0;
@@ -508,7 +514,9 @@ function sanitizeTelemetryRecord(raw) {
   }
 
   peakTps = Math.max(peakTps, lastAvgTps);
-  const lastDecodeSec = telToNonNegFloat(src.lastDecodeSec != null ? src.lastDecodeSec : lastDurSec);
+  const lastDecodeSec = hasBogusMetric
+    ? telToNonNegFloat(history[0] && history[0].decodeSec != null ? history[0].decodeSec : lastDurSec)
+    : telToNonNegFloat(src.lastDecodeSec != null ? src.lastDecodeSec : lastDurSec);
 
   return {
     lastAvgTps,
@@ -695,24 +703,97 @@ function createTelemetryEngine(options = {}) {
   const opts = options && typeof options === "object" ? options : {};
   const userMsgCache = new WeakMap();
   const completedRespCache = new WeakMap();
+  const COMPLETED_RECHECK_MS = typeof opts.completedRecheckMs === "number" && opts.completedRecheckMs >= 0
+    ? opts.completedRecheckMs
+    : 1500;
+  let internalDomVersion = 0;
 
-  function countSingleUserMsg(u) {
-    if (!u) return 0;
-    if (typeof u === "object") {
-      const rawLen = typeof u.textContent === "string" ? u.textContent.length : -1;
-      const cached = userMsgCache.get(u);
-      if (cached !== undefined && cached.len === rawLen) return cached.tok;
-      const text = telIsElementNode(u)
-        ? extractVisibleResponseText(u)
-        : (typeof u.textContent === "string" ? u.textContent : "");
-      const tok = estimateTokens(text);
-      userMsgCache.set(u, { len: rawLen, tok });
-      return tok;
+  function resolveDomVersion(explicitVersion) {
+    if (explicitVersion !== undefined && explicitVersion !== null) return explicitVersion;
+    if (typeof opts.getDomVersion === "function") {
+      try {
+        const v = opts.getDomVersion();
+        if (v !== undefined && v !== null) return v;
+      } catch {}
     }
-    return 0;
+    return undefined;
   }
 
-  function countSingleResponse(r, activeLast, precomputedLastRespTok) {
+  function isLiveBrowserNode(node) {
+    return typeof Node === "function" && node instanceof Node;
+  }
+
+  function readCheapTextLen(node) {
+    // O(1) length check for single-Text-node elements (avoids allocating concatenated subtree string)
+    if (node.childNodes && node.childNodes.length === 1) {
+      const fc = node.firstChild || node.childNodes[0];
+      if (fc && fc.nodeType === 3 && typeof fc.length === "number") {
+        return fc.length;
+      }
+    }
+    return typeof node.textContent === "string" ? node.textContent.length : -1;
+  }
+
+  function readNodeShape(node) {
+    const cn = node.childNodes;
+    const childLen = cn && typeof cn.length === "number" ? cn.length : -1;
+    const first = node.firstChild !== undefined ? node.firstChild : (cn && childLen > 0 ? cn[0] : null);
+    const last = node.lastChild !== undefined ? node.lastChild : (cn && childLen > 0 ? cn[childLen - 1] : null);
+    return { childLen, first, last };
+  }
+
+  function countSingleCachedNode(node, cache, domVer, nowMs, extractFn) {
+    const cached = cache.get(node);
+    const hasDomVer = domVer !== undefined;
+    if (cached !== undefined) {
+      if (hasDomVer && cached.domVer === domVer && cached.internalVer === internalDomVersion) {
+        return cached.tok;
+      }
+      if (!hasDomVer && cached.internalVer === internalDomVersion && isLiveBrowserNode(node) && COMPLETED_RECHECK_MS > 0) {
+        const shape = readNodeShape(node);
+        if (
+          shape.childLen === cached.childLen &&
+          shape.first === cached.first &&
+          shape.last === cached.last &&
+          (nowMs - cached.checkedAt) < COMPLETED_RECHECK_MS
+        ) {
+          return cached.tok;
+        }
+      }
+    }
+    const rawLen = readCheapTextLen(node);
+    if (cached !== undefined && cached.len === rawLen && cached.internalVer === internalDomVersion) {
+      if (hasDomVer) cached.domVer = domVer;
+      cached.checkedAt = nowMs;
+      return cached.tok;
+    }
+    const shape = readNodeShape(node);
+    const tok = estimateTokens(extractFn(node));
+    cache.set(node, {
+      len: rawLen,
+      tok,
+      domVer: hasDomVer ? domVer : undefined,
+      internalVer: internalDomVersion,
+      childLen: shape.childLen,
+      first: shape.first,
+      last: shape.last,
+      checkedAt: nowMs,
+    });
+    return tok;
+  }
+
+  function countSingleUserMsg(u, domVer, nowMs) {
+    if (!u || typeof u !== "object") return 0;
+    return countSingleCachedNode(
+      u,
+      userMsgCache,
+      domVer,
+      nowMs,
+      (el) => (telIsElementNode(el) ? extractVisibleResponseText(el) : (typeof el.textContent === "string" ? el.textContent : ""))
+    );
+  }
+
+  function countSingleResponse(r, activeLast, precomputedLastRespTok, domVer, nowMs) {
     if (!r) return 0;
     if (r === activeLast) {
       if (typeof precomputedLastRespTok === "number" && Number.isFinite(precomputedLastRespTok) && precomputedLastRespTok >= 0) {
@@ -721,21 +802,27 @@ function createTelemetryEngine(options = {}) {
       return estimateTokens(extractVisibleResponseText(r));
     }
     if (typeof r === "object") {
-      const rawLen = typeof r.textContent === "string" ? r.textContent.length : -1;
-      const cached = completedRespCache.get(r);
-      if (cached !== undefined && cached.len === rawLen) return cached.tok;
-      const tok = estimateTokens(extractVisibleResponseText(r));
-      completedRespCache.set(r, { len: rawLen, tok });
-      return tok;
+      return countSingleCachedNode(r, completedRespCache, domVer, nowMs, extractVisibleResponseText);
     }
     return 0;
   }
 
-  function countChatTokens(userMsgs, responses, lastResp, precomputedLastRespTok) {
+  function invalidateMessageCache(node) {
+    if (node && typeof node === "object") {
+      userMsgCache.delete(node);
+      completedRespCache.delete(node);
+      return;
+    }
+    internalDomVersion += 1;
+  }
+
+  function countChatTokens(userMsgs, responses, lastResp, precomputedLastRespTok, domVersion) {
+    const domVer = resolveDomVersion(domVersion);
+    const nowMs = typeof opts.now === "function" ? opts.now() : Date.now();
     let total = 0;
     if (userMsgs && typeof userMsgs.length === "number") {
       for (let i = 0; i < userMsgs.length; i += 1) {
-        total += countSingleUserMsg(userMsgs[i]);
+        total += countSingleUserMsg(userMsgs[i], domVer, nowMs);
       }
     }
     if (responses && typeof responses.length === "number") {
@@ -743,7 +830,7 @@ function createTelemetryEngine(options = {}) {
         ? responses[responses.length - 1]
         : lastResp;
       for (let i = 0; i < responses.length; i += 1) {
-        total += countSingleResponse(responses[i], activeLast, precomputedLastRespTok);
+        total += countSingleResponse(responses[i], activeLast, precomputedLastRespTok, domVer, nowMs);
       }
     }
     return total;
@@ -815,7 +902,11 @@ function createTelemetryEngine(options = {}) {
 
     if (delta > 0) {
       tel.tpsWindow.push({ t: hiNow, tok: totalGained });
-      tel.tpsWindow = tel.tpsWindow.filter((entry) => hiNow - entry.t <= 1600);
+      let dropIdx = 0;
+      while (dropIdx < tel.tpsWindow.length && hiNow - tel.tpsWindow[dropIdx].t > 1600) {
+        dropIdx += 1;
+      }
+      if (dropIdx > 0) tel.tpsWindow.splice(0, dropIdx);
 
       const winLen = tel.tpsWindow.length;
       const spanMs = winLen >= 2 ? (tel.tpsWindow[winLen - 1].t - tel.tpsWindow[0].t) : 0;
@@ -1262,7 +1353,7 @@ function createTelemetryEngine(options = {}) {
     );
 
     tel.exactRespTokens = outTok;
-    if (visOutTok > 0) tel.exactVisibleTokens = visOutTok;
+    tel.exactVisibleTokens = visOutTok > 0 ? visOutTok : 0;
     tel.exactContextTokens = ctxTok;
     tel.exactCacheTokens = cacheTok;
 
@@ -1318,6 +1409,7 @@ function createTelemetryEngine(options = {}) {
 
   return {
     countChatTokens,
+    invalidateMessageCache,
     processTick,
     applyExactTranscriptMetrics,
   };

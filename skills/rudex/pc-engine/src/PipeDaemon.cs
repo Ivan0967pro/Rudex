@@ -5,27 +5,228 @@ using System.IO;
 using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 
 namespace WinPilot
 {
     public static class PipeDaemon
     {
-        public static readonly string PipeName = "rudex_pc_v1_" + SanitizePipeToken(Environment.UserName);
+        public static readonly string PipeName = BuildPipeName();
+        private static readonly string PipeMutexName = "Local\\" + PipeName + "_mtx";
         private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(15);
+        private const int ClientReadTimeoutMs = 5000;
+        private const int ClientResponseTimeoutMs = 60000;
+        private const int MaxPipeLineBytes = 16 * 1024 * 1024;
+        private const int MaxServerInstances = 8;
+
+        private const uint PIPE_ACCESS_DUPLEX = 0x00000003;
+        private const uint FILE_FLAG_OVERLAPPED = 0x40000000;
+        private const uint FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000;
+        private const uint PIPE_TYPE_BYTE = 0x00000000;
+        private const uint PIPE_READMODE_BYTE = 0x00000000;
+        private const uint PIPE_WAIT = 0x00000000;
+        private const uint PIPE_REJECT_REMOTE_CLIENTS = 0x00000008;
+
+        private sealed class DaemonState
+        {
+            public readonly CommandRouter Router;
+            public readonly object RouterLock = new object();
+            public int StoppingFlag;
+            public long LastActivityTicks;
+
+            public DaemonState(CommandRouter router)
+            {
+                Router = router;
+                LastActivityTicks = DateTime.UtcNow.Ticks;
+            }
+        }
+
+        private static string GetCurrentUserSidString()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    if (identity != null && identity.User != null)
+                        return identity.User.Value ?? "";
+                }
+            }
+            catch { }
+            return Environment.UserDomainName + "\\" + Environment.UserName;
+        }
+
+        private static string BuildPipeName()
+        {
+            int sessionId = 0;
+            try
+            {
+                using (Process cur = Process.GetCurrentProcess())
+                {
+                    sessionId = cur.SessionId;
+                }
+            }
+            catch { sessionId = 0; }
+            string sidHash = ShortSha256Hex(GetCurrentUserSidString(), 8);
+            return "rudex_pc_v2_s" + sessionId.ToString() + "_" + SanitizePipeToken(Environment.UserName) + "_" + sidHash;
+        }
+
+        private static string ShortSha256Hex(string input)
+        {
+            return ShortSha256Hex(input, 4);
+        }
+
+        private static string ShortSha256Hex(string input, int byteCount)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(input ?? ""));
+                int count = byteCount > hash.Length ? hash.Length : byteCount;
+                StringBuilder hex = new StringBuilder(count * 2);
+                for (int i = 0; i < count; i++)
+                    hex.Append(hash[i].ToString("x2"));
+                return hex.ToString();
+            }
+        }
 
         private static string SanitizePipeToken(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "user";
             StringBuilder sb = new StringBuilder(raw.Length);
-            for (int i = 0; i < raw.Length && sb.Length < 32; i++)
+            bool stripped = false;
+            for (int i = 0; i < raw.Length; i++)
             {
                 char c = raw[i];
                 if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
-                    sb.Append(c);
+                {
+                    if (sb.Length < 32) sb.Append(c);
+                    else stripped = true;
+                }
+                else
+                {
+                    stripped = true;
+                }
             }
-            return sb.Length > 0 ? sb.ToString() : "user";
+            if (!stripped && sb.Length > 0) return sb.ToString();
+            string hash8 = ShortSha256Hex(raw);
+            string prefix = sb.Length > 0 ? (sb.Length > 23 ? sb.ToString(0, 23) : sb.ToString()) : "user";
+            return prefix + "_" + hash8;
+        }
+
+        private static PipeSecurity BuildUserOnlyPipeSecurity()
+        {
+            PipeSecurity ps = new PipeSecurity();
+            ps.SetAccessRuleProtection(true, false);
+            try
+            {
+                SecurityIdentifier networkSid = new SecurityIdentifier(WellKnownSidType.NetworkSid, null);
+                ps.AddAccessRule(new PipeAccessRule(networkSid, PipeAccessRights.FullControl, AccessControlType.Deny));
+            }
+            catch { }
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            {
+                if (identity != null && identity.User != null)
+                {
+                    ps.AddAccessRule(new PipeAccessRule(identity.User, PipeAccessRights.FullControl, AccessControlType.Allow));
+                    ps.SetOwner(identity.User);
+                }
+            }
+            return ps;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SECURITY_ATTRIBUTES
+        {
+            public int nLength;
+            public IntPtr lpSecurityDescriptor;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool bInheritHandle;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern SafePipeHandle CreateNamedPipeW(
+            string lpName,
+            uint dwOpenMode,
+            uint dwPipeMode,
+            uint nMaxInstances,
+            uint nOutBufferSize,
+            uint nInBufferSize,
+            uint nDefaultTimeOut,
+            ref SECURITY_ATTRIBUTES lpSecurityAttributes);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CancelIoEx(SafeHandle hFile, IntPtr lpOverlapped);
+
+        private static NamedPipeServerStream CreateSecuredPipeServer(PipeSecurity pipeSecurity, bool firstInstance)
+        {
+            byte[] sdBytes = pipeSecurity.GetSecurityDescriptorBinaryForm();
+            GCHandle sdPin = GCHandle.Alloc(sdBytes, GCHandleType.Pinned);
+            try
+            {
+                SECURITY_ATTRIBUTES sa = new SECURITY_ATTRIBUTES();
+                sa.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
+                sa.lpSecurityDescriptor = sdPin.AddrOfPinnedObject();
+                sa.bInheritHandle = false;
+                uint openMode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (firstInstance ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0u);
+                uint pipeMode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+                SafePipeHandle handle = CreateNamedPipeW(
+                    "\\\\.\\pipe\\" + PipeName,
+                    openMode,
+                    pipeMode,
+                    (uint)MaxServerInstances,
+                    4096,
+                    4096,
+                    0,
+                    ref sa);
+                if (handle == null || handle.IsInvalid)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (handle != null) handle.Dispose();
+                    throw new IOException("CreateNamedPipeW failed (firstInstance=" + firstInstance + ", err=" + err + ")");
+                }
+                return new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
+            }
+            finally
+            {
+                sdPin.Free();
+            }
+        }
+
+        private static void PokePipeToWake()
+        {
+            try
+            {
+                using (NamedPipeClientStream poke = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.None, TokenImpersonationLevel.None))
+                {
+                    poke.Connect(200);
+                }
+            }
+            catch { }
+        }
+
+        private static bool IsDaemonMutexHeld()
+        {
+            Mutex existing = null;
+            try
+            {
+                if (Mutex.TryOpenExisting(PipeMutexName, out existing))
+                {
+                    return true;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (existing != null)
+                {
+                    try { existing.Dispose(); } catch { }
+                }
+            }
+            return false;
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -99,28 +300,58 @@ namespace WinPilot
 
         public static int RunServer()
         {
+            bool createdNew = false;
+            Mutex instanceMutex = null;
+            try
+            {
+                instanceMutex = new Mutex(true, PipeMutexName, out createdNew);
+                if (!createdNew)
+                {
+                    return 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("[rudex-pc] Failed to acquire daemon mutex: " + ex.Message);
+                if (instanceMutex != null)
+                {
+                    try { instanceMutex.Dispose(); } catch { }
+                    instanceMutex = null;
+                }
+                return 1;
+            }
+
             CommandRouter router = new CommandRouter();
             router.InitRuntimeIfConfigured();
-            long lastActivityTicks = DateTime.UtcNow.Ticks;
-            int stoppingFlag = 0;
+            DaemonState state = new DaemonState(router);
+            PipeSecurity pipeSecurity = BuildUserOnlyPipeSecurity();
+
+            NamedPipeServerStream listener = null;
+            try
+            {
+                listener = CreateSecuredPipeServer(pipeSecurity, true);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("[rudex-pc] Refusing to start competing/squatted pipe server: " + ex.Message);
+                if (instanceMutex != null)
+                {
+                    if (createdNew) { try { instanceMutex.ReleaseMutex(); } catch { } }
+                    try { instanceMutex.Dispose(); } catch { }
+                }
+                return 1;
+            }
 
             Thread watchdog = new Thread(delegate()
             {
-                while (Volatile.Read(ref stoppingFlag) == 0)
+                while (Volatile.Read(ref state.StoppingFlag) == 0)
                 {
                     Thread.Sleep(5000);
-                    long last = Interlocked.Read(ref lastActivityTicks);
+                    long last = Interlocked.Read(ref state.LastActivityTicks);
                     if (DateTime.UtcNow - new DateTime(last, DateTimeKind.Utc) > IdleTimeout)
                     {
-                        Volatile.Write(ref stoppingFlag, 1);
-                        try
-                        {
-                            using (NamedPipeClientStream poke = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut))
-                            {
-                                poke.Connect(200);
-                            }
-                        }
-                        catch { }
+                        Volatile.Write(ref state.StoppingFlag, 1);
+                        PokePipeToWake();
                         break;
                     }
                 }
@@ -130,72 +361,206 @@ namespace WinPilot
 
             try
             {
-                while (Volatile.Read(ref stoppingFlag) == 0)
+                while (Volatile.Read(ref state.StoppingFlag) == 0)
                 {
-                    NamedPipeServerStream server = new NamedPipeServerStream(
-                        PipeName,
-                        PipeDirection.InOut,
-                        NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous);
+                    NamedPipeServerStream server = listener;
+                    listener = null;
 
                     try
                     {
+                        if (server == null)
+                        {
+                            server = CreateSecuredPipeServer(pipeSecurity, false);
+                        }
                         server.WaitForConnection();
-                        Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
-                        if (Volatile.Read(ref stoppingFlag) != 0)
+                        Interlocked.Exchange(ref state.LastActivityTicks, DateTime.UtcNow.Ticks);
+                        if (Volatile.Read(ref state.StoppingFlag) != 0)
                         {
                             server.Dispose();
                             break;
                         }
 
-                        // Handle client inline or on pool thread; serialize COM-friendly work cleanly
-                        HandleClient(server, router, ref stoppingFlag, ref lastActivityTicks);
+                        // Pre-create next listener BEFORE handling client so the pipe stays continuously owned and never drops concurrent callers
+                        try
+                        {
+                            listener = CreateSecuredPipeServer(pipeSecurity, false);
+                        }
+                        catch
+                        {
+                            listener = null;
+                        }
+
+                        NamedPipeServerStream clientPipe = server;
+                        ThreadPool.QueueUserWorkItem(delegate(object unused)
+                        {
+                            try { HandleClient(clientPipe, state); }
+                            catch { try { clientPipe.Dispose(); } catch { } }
+                        });
+                        server = null;
+                    }
+                    catch (IOException)
+                    {
+                        if (server != null) { try { server.Dispose(); } catch { } }
+                        if (Volatile.Read(ref state.StoppingFlag) == 0)
+                            Thread.Sleep(25);
                     }
                     catch
                     {
-                        try { server.Dispose(); } catch { }
+                        bool failedCreate = (server == null);
+                        if (server != null) { try { server.Dispose(); } catch { } }
+                        if (failedCreate && Volatile.Read(ref state.StoppingFlag) == 0)
+                            Thread.Sleep(25);
                     }
                 }
             }
             finally
             {
-                Volatile.Write(ref stoppingFlag, 1);
+                Volatile.Write(ref state.StoppingFlag, 1);
+                if (listener != null) { try { listener.Dispose(); } catch { } }
+                try { InputEngine.ReleaseAllHeldKeys(); } catch { }
                 try { ShellSessionManager.KillAllSessions(); } catch { }
                 try { router.StopRadar(); } catch { }
                 try { LiveHudOverlay.Hide(); } catch { }
+                if (instanceMutex != null)
+                {
+                    if (createdNew) { try { instanceMutex.ReleaseMutex(); } catch { } }
+                    try { instanceMutex.Dispose(); } catch { }
+                }
             }
             return 0;
         }
 
-        private static void HandleClient(NamedPipeServerStream server, CommandRouter router, ref int stoppingFlag, ref long lastActivityTicks)
+        private static string ReadLineWithTimeout(PipeStream stream, Encoding enc, int timeoutMs, out bool timedOut, out bool oversized)
         {
+            timedOut = false;
+            oversized = false;
+            byte[] chunk = new byte[4096];
+            List<byte> buf = new List<byte>(256);
+            Stopwatch sw = Stopwatch.StartNew();
+            while (true)
+            {
+                int remaining = timeoutMs - (int)sw.ElapsedMilliseconds;
+                if (remaining <= 0)
+                {
+                    timedOut = true;
+                    return null;
+                }
+                IAsyncResult ar = stream.BeginRead(chunk, 0, chunk.Length, null, null);
+                WaitHandle wh = ar.AsyncWaitHandle;
+                if (!wh.WaitOne(remaining))
+                {
+                    timedOut = true;
+                    try
+                    {
+                        SafePipeHandle sph = stream.SafePipeHandle;
+                        if (sph != null && !sph.IsClosed && !sph.IsInvalid)
+                            CancelIoEx(sph, IntPtr.Zero);
+                    }
+                    catch { }
+                    try { stream.Close(); } catch { }
+                    try
+                    {
+                        if (wh.WaitOne(200))
+                        {
+                            try { stream.EndRead(ar); } catch { }
+                        }
+                    }
+                    catch { }
+                    try { wh.Close(); } catch { }
+                    return null;
+                }
+                int n;
+                try { n = stream.EndRead(ar); }
+                catch { try { wh.Close(); } catch { } return null; }
+                try { wh.Close(); } catch { }
+                if (n <= 0)
+                {
+                    return buf.Count > 0 ? enc.GetString(buf.ToArray()) : null;
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    byte b = chunk[i];
+                    if (b == (byte)'\n')
+                    {
+                        return enc.GetString(buf.ToArray());
+                    }
+                    if (b != (byte)'\r')
+                    {
+                        if (buf.Count >= MaxPipeLineBytes)
+                        {
+                            oversized = true;
+                            return null;
+                        }
+                        buf.Add(b);
+                    }
+                }
+            }
+        }
+
+        private static void HandleClient(NamedPipeServerStream server, DaemonState state)
+        {
+            UTF8Encoding utf8NoBom = new UTF8Encoding(false);
             using (server)
-            using (StreamReader reader = new StreamReader(server, new UTF8Encoding(false), false, 4096, true))
-            using (StreamWriter writer = new StreamWriter(server, new UTF8Encoding(false), 4096, true))
+            using (StreamWriter writer = new StreamWriter(server, utf8NoBom, 4096, true))
             {
                 writer.AutoFlush = true;
-                string line = reader.ReadLine();
-                Interlocked.Exchange(ref lastActivityTicks, DateTime.UtcNow.Ticks);
-                if (string.IsNullOrEmpty(line)) return;
+                bool timedOut;
+                bool oversized;
+                string line = ReadLineWithTimeout(server, utf8NoBom, ClientReadTimeoutMs, out timedOut, out oversized);
+                Interlocked.Exchange(ref state.LastActivityTicks, DateTime.UtcNow.Ticks);
+                if (oversized)
+                {
+                    Dictionary<string, object> oErr = new Dictionary<string, object>();
+                    oErr["ok"] = false;
+                    oErr["error"] = "Pipe request exceeds 16 MiB limit";
+                    try { writer.WriteLine(JsonLite.Serialize(oErr)); } catch { }
+                    return;
+                }
+                if (timedOut || string.IsNullOrEmpty(line)) return;
 
                 Dictionary<string, object> req = JsonLite.ParseObject(line);
+                if (req == null)
+                {
+                    Dictionary<string, object> pErr = new Dictionary<string, object>();
+                    pErr["ok"] = false;
+                    pErr["error"] = "Invalid JSON pipe request";
+                    writer.WriteLine(JsonLite.Serialize(pErr));
+                    return;
+                }
                 string tool = JsonLite.GetStr(req, "tool", "");
                 if (tool == "__shutdown")
                 {
-                    Volatile.Write(ref stoppingFlag, 1);
+                    Volatile.Write(ref state.StoppingFlag, 1);
                     Dictionary<string, object> ack = new Dictionary<string, object>();
                     ack["ok"] = true;
                     ack["stopping"] = true;
-                    writer.WriteLine(JsonLite.Serialize(ack));
+                    try { writer.WriteLine(JsonLite.Serialize(ack)); } catch { }
+                    PokePipeToWake();
                     return;
                 }
 
-                Dictionary<string, object> args = req != null && req.ContainsKey("args")
+                Dictionary<string, object> args = (req.ContainsKey("args")
                     ? (req["args"] as Dictionary<string, object>)
-                    : new Dictionary<string, object>();
+                    : null) ?? new Dictionary<string, object>();
 
-                Dictionary<string, object> resp = router.Execute(tool, args);
+                Dictionary<string, object> resp;
+                try
+                {
+                    lock (state.RouterLock)
+                    {
+                        resp = state.Router.Execute(tool, args);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    resp = new Dictionary<string, object>();
+                    resp["ok"] = false;
+                    resp["error"] = ex.Message;
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref state.LastActivityTicks, DateTime.UtcNow.Ticks);
+                }
                 writer.WriteLine(JsonLite.Serialize(resp));
             }
         }
@@ -208,37 +573,74 @@ namespace WinPilot
             string payload = JsonLite.Serialize(req);
 
             string resp;
-            if (TryCallPipe(payload, 120, out resp)) return resp;
+            bool requestSent;
+            if (TryCallPipe(payload, 200, out resp, out requestSent)) return resp;
+            if (requestSent)
+                throw new IOException("rudex-pc daemon closed connection after receiving request");
 
-            // Spawn background daemon if not running
-            if (tool == "__shutdown") return "{\"ok\":true,\"already_stopped\":true}";
-
-            string exe = Assembly.GetExecutingAssembly().Location;
-            SpawnDetachedDaemon(exe);
+            // Spawn background daemon only if no daemon instance mutex is held
+            if (tool == "__shutdown")
+            {
+                if (!IsDaemonMutexHeld()) return "{\"ok\":true,\"already_stopped\":true}";
+            }
+            else if (!IsDaemonMutexHeld())
+            {
+                string exe = Assembly.GetExecutingAssembly().Location;
+                SpawnDetachedDaemon(exe);
+            }
 
             Stopwatch sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < 2500)
             {
-                if (TryCallPipe(payload, 150, out resp)) return resp;
+                if (TryCallPipe(payload, 200, out resp, out requestSent)) return resp;
+                if (requestSent)
+                    throw new IOException("rudex-pc daemon closed connection after receiving request");
                 Thread.Sleep(35);
             }
             throw new TimeoutException("Timed out waiting for rudex-pc daemon pipe");
         }
 
-        private static bool TryCallPipe(string payload, int timeoutMs, out string response)
+        private static bool VerifyPipeOwnedByCurrentUser(NamedPipeClientStream client)
         {
-            response = null;
             try
             {
-                using (NamedPipeClientStream client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut))
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    if (identity == null || identity.User == null) return false;
+                    PipeSecurity acl = client.GetAccessControl();
+                    IdentityReference owner = acl.GetOwner(typeof(SecurityIdentifier));
+                    SecurityIdentifier ownerSid = owner as SecurityIdentifier;
+                    if (ownerSid == null) return false;
+                    return ownerSid.Equals(identity.User);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool TryCallPipe(string payload, int timeoutMs, out string response, out bool requestSent)
+        {
+            response = null;
+            requestSent = false;
+            try
+            {
+                using (NamedPipeClientStream client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.None))
                 {
                     client.Connect(timeoutMs);
-                    using (StreamWriter writer = new StreamWriter(client, new UTF8Encoding(false), 4096, true))
-                    using (StreamReader reader = new StreamReader(client, new UTF8Encoding(false), false, 4096, true))
+                    if (!VerifyPipeOwnedByCurrentUser(client))
+                        return false;
+                    UTF8Encoding utf8NoBom = new UTF8Encoding(false);
+                    using (StreamWriter writer = new StreamWriter(client, utf8NoBom, 4096, true))
                     {
                         writer.AutoFlush = true;
                         writer.WriteLine(payload);
-                        response = reader.ReadLine();
+                        requestSent = true;
+                        bool timedOut;
+                        bool oversized;
+                        response = ReadLineWithTimeout(client, utf8NoBom, ClientResponseTimeoutMs, out timedOut, out oversized);
+                        if (timedOut || oversized) return false;
                         return !string.IsNullOrEmpty(response);
                     }
                 }

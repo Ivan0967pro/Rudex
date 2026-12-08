@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
@@ -36,8 +37,8 @@ const STREAM_HIGH_WATER_MARK = 64 * 1024;
 const LOG_SLICE_BYTES = 256 * 1024;
 const MAX_BRAIN_CANDIDATES = 60;
 
-const ZIP32_MAX_ENTRIES = 0xffff;
-const ZIP32_MAX_UINT32 = 0xffffffff;
+const ZIP32_MAX_ENTRIES = 0xfffe;
+const ZIP32_MAX_UINT32 = 0xfffffffe;
 const ZIP_UTF8_FLAG = 0x0800;
 const ZIP_VERSION_MADE_BY_UNIX = 0x0314;
 const ZIP_VERSION_NEEDED = 20;
@@ -187,7 +188,17 @@ function buildCentralHeader(nameLen, method, dosTime, dosDate, crc, compSize, un
 }
 
 function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
-  const commentBuf = comment ? Buffer.from(String(comment), "utf8").subarray(0, 0xffff) : Buffer.alloc(0);
+  let commentBuf = Buffer.alloc(0);
+  if (comment) {
+    const raw = Buffer.from(String(comment), "utf8");
+    if (raw.length <= 0xffff) {
+      commentBuf = raw;
+    } else {
+      let end = 0xffff;
+      while (end > 0 && (raw[end] & 0xc0) === 0x80) end -= 1;
+      commentBuf = raw.subarray(0, end);
+    }
+  }
   const eocd = Buffer.alloc(22 + commentBuf.length);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4);
@@ -579,14 +590,16 @@ async function writeZipFile(outPath, entries, mtime, opts = {}) {
   const list = Array.isArray(entries) ? entries : [];
   await fs.promises.mkdir(path.dirname(outPath), { recursive: true });
 
-  const outStream = fs.createWriteStream(outPath, { highWaterMark: STREAM_HIGH_WATER_MARK });
+  const tmpToken = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  const tmpOutPath = `${outPath}.rudex-zip-${tmpToken}.tmp`;
+  const outStream = fs.createWriteStream(tmpOutPath, { highWaterMark: STREAM_HIGH_WATER_MARK });
   const writer = createStreamWriter(outStream);
   const seenLower = new Set();
   const centralChunks = [];
   let centralDirSize = 0;
   let entryCount = 0;
   let offset = 0;
-  const spillBase = `${outPath}.part-${process.pid}-${Math.random().toString(36).slice(2, 7)}.tmp`;
+  const spillBase = `${outPath}.part-${tmpToken}.tmp`;
 
   try {
     for (let i = 0; i < list.length; i++) {
@@ -718,10 +731,17 @@ async function writeZipFile(outPath, entries, mtime, opts = {}) {
     await writer.writeChunk(eocd);
     await writer.endAndClose();
 
+    try {
+      await fs.promises.rename(tmpOutPath, outPath);
+    } catch (_rnErr) {
+      await fs.promises.copyFile(tmpOutPath, outPath);
+      await fs.promises.unlink(tmpOutPath).catch(() => {});
+    }
+
     return offset + centralDirSize + eocd.length;
   } catch (err) {
     await writer.destroyAndWait().catch(() => {});
-    await fs.promises.unlink(outPath).catch(() => {});
+    await fs.promises.unlink(tmpOutPath).catch(() => {});
     throw err;
   }
 }
@@ -1166,7 +1186,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.1.0",
+    pluginVersion = "6.3.0",
     outPath = "",
   } = options;
 
@@ -1489,15 +1509,68 @@ const RELEASE_TOP_FILES = [
   "uninstall.sh",
 ];
 
-const RELEASE_TOP_DIRS = ["assets", "docs", "skills", "tests"];
+const RELEASE_TOP_DIRS = ["assets", "skills"];
+const RELEASE_DEV_TOP_DIRS = ["docs", "tests"];
 
-function shouldSkipReleaseEntry(entryName, isDir) {
+const REQUIRED_RELEASE_REL_PATHS = [
+  "plugin.json",
+  "hooks.json",
+  "install.ps1",
+  "install.sh",
+  "uninstall.sh",
+  "Install-Rudex.cmd",
+  "Uninstall-Rudex.cmd",
+  "skills/rudex/SKILL.md",
+  "skills/rudex/resources/dictionary-ru.json",
+  "skills/rudex/resources/dom-translator.js",
+  "skills/rudex/resources/dynamic-rules-ru.js",
+  "skills/rudex/resources/rudex-annotator.js",
+  "skills/rudex/resources/rudex-optimizer.js",
+  "skills/rudex/resources/rudex-seasonal.js",
+  "skills/rudex/resources/rudex-v5-core.js",
+  "skills/rudex/resources/rudex-v5-ui.js",
+  "skills/rudex/resources/studio-panel.js",
+  "skills/rudex/resources/studio-styles.js",
+  "skills/rudex/resources/telemetry-engine.js",
+  "skills/rudex/resources/theme-engine.js",
+  "skills/rudex/scripts/agy-workshop.js",
+  "skills/rudex/scripts/electron-shell.js",
+  "skills/rudex/scripts/hook-runner.cmd",
+  "skills/rudex/scripts/hook-runner.sh",
+  "skills/rudex/scripts/i18n-main.js",
+  "skills/rudex/scripts/install.js",
+  "skills/rudex/scripts/perf-cache-engine.js",
+  "skills/rudex/scripts/release.js",
+  "skills/rudex/scripts/rudex-hook.js",
+  "skills/rudex/scripts/thinking-translator.js",
+  "skills/rudex/scripts/uninstall.js",
+  "skills/rudex/scripts/updater-core.js",
+  "skills/rudex/scripts/zip-builder.js",
+  "skills/rudex/pc-engine/bin/rudex-pc.exe",
+  "skills/rudex/pc-engine/bin/Interop.UIAutomationClient.dll",
+  "skills/rudex/pc-engine/rudex-pc-unix.js",
+  "skills/rudex/pc-engine/pc-runner.sh",
+  "skills/rudex-pc/SKILL.md",
+  "skills/rudex-pc/references/paint-studio.md",
+  "skills/rudex-pc/scripts/rudex-motion.js",
+  "skills/rudex-pc/references/motion-studio.md",
+];
+
+function shouldSkipReleaseEntry(entryName, isDir, relPath = "", includeDevFiles = false) {
   if (!entryName) return true;
   if (entryName === ".DS_Store" || entryName === "Thumbs.db") return true;
   if (/\.log$/i.test(entryName)) return true;
   if (/\.old(\.|$|-)/i.test(entryName) || /^rudex-pc\.old/i.test(entryName)) return true;
-  if (isDir && (entryName === ".git" || entryName === "node_modules" || entryName === "obj" || entryName === "bin-tmp")) {
-    return true;
+  if (isDir) {
+    if (entryName === ".git" || entryName === "node_modules" || entryName === "obj" || entryName === "bin-tmp") {
+      return true;
+    }
+    if (!includeDevFiles) {
+      const norm = String(relPath || "").replace(/\\/g, "/");
+      if (norm === "skills/rudex/pc-engine/src" || norm.endsWith("/pc-engine/src")) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -1505,6 +1578,7 @@ function shouldSkipReleaseEntry(entryName, isDir) {
 function collectPluginReleaseEntries(repoRoot, opts = {}) {
   const resolvedRepo = path.resolve(repoRoot || path.resolve(__dirname, "..", "..", ".."));
   const prefix = typeof opts.prefix === "string" ? opts.prefix.replace(/^\/+|\/+$/g, "") : "rudex";
+  const includeDevFiles = Boolean(opts && opts.includeDevFiles === true);
   const withPrefix = (rel) => (prefix ? `${prefix}/${rel}` : rel);
   const entries = [];
 
@@ -1514,9 +1588,9 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
     const st = fs.statSync(full);
     if (st.isFile()) {
       const isSh = /\.sh$/i.test(topFile);
-      const isCmd = /\.cmd$/i.test(topFile);
+      const isWinScript = /\.(?:cmd|bat|ps1)$/i.test(topFile);
       if (isSh) {
-        const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"), "utf8");
+        const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r/g, "\n"), "utf8");
         entries.push({
           name: withPrefix(topFile),
           data: lfData,
@@ -1524,8 +1598,8 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
           mtime: st.mtime,
           executable: true,
         });
-      } else if (isCmd) {
-        const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r?\n/g, "\r\n"), "utf8");
+      } else if (isWinScript) {
+        const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r|\n/g, "\r\n"), "utf8");
         entries.push({
           name: withPrefix(topFile),
           data: crlfData,
@@ -1549,17 +1623,17 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
     if (!fs.existsSync(absDir)) return;
     const list = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const ent of list) {
-      if (shouldSkipReleaseEntry(ent.name, ent.isDirectory())) continue;
-      const full = path.join(absDir, ent.name);
       const rel = `${relDir}/${ent.name}`;
+      if (shouldSkipReleaseEntry(ent.name, ent.isDirectory(), rel, includeDevFiles)) continue;
+      const full = path.join(absDir, ent.name);
       if (ent.isDirectory()) {
         walkDir(full, rel);
       } else if (ent.isFile()) {
         const st = fs.statSync(full);
         const isSh = /\.sh$/i.test(rel);
-        const isCmd = /\.cmd$/i.test(rel);
+        const isWinScript = /\.(?:cmd|bat|ps1)$/i.test(rel);
         if (isSh) {
-          const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"), "utf8");
+          const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r/g, "\n"), "utf8");
           entries.push({
             name: withPrefix(rel),
             data: lfData,
@@ -1567,8 +1641,8 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
             mtime: st.mtime,
             executable: true,
           });
-        } else if (isCmd) {
-          const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r?\n/g, "\r\n"), "utf8");
+        } else if (isWinScript) {
+          const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r|\n/g, "\r\n"), "utf8");
           entries.push({
             name: withPrefix(rel),
             data: crlfData,
@@ -1589,29 +1663,22 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
     }
   };
 
-  for (const dirName of RELEASE_TOP_DIRS) {
+  const topDirs = includeDevFiles ? RELEASE_TOP_DIRS.concat(RELEASE_DEV_TOP_DIRS) : RELEASE_TOP_DIRS;
+  for (const dirName of topDirs) {
     walkDir(path.join(resolvedRepo, dirName), dirName);
   }
 
-  const requiredRelPaths = [
-    "plugin.json",
-    "hooks.json",
-    "skills/rudex/SKILL.md",
-    "skills/rudex/scripts/install.js",
-    "skills/rudex/scripts/rudex-hook.js",
-    "skills/rudex/pc-engine/rudex-pc-unix.js",
-    "skills/rudex/pc-engine/pc-runner.sh",
-    "skills/rudex-pc/SKILL.md",
-    "skills/rudex-pc/references/paint-studio.md",
-    "skills/rudex-pc/scripts/rudex-motion.js",
-    "skills/rudex-pc/references/motion-studio.md",
-  ];
+  const requiredRelPaths = REQUIRED_RELEASE_REL_PATHS;
   const entryNames = new Set(entries.map((e) => e.name));
+  const missingReq = [];
   for (const reqRel of requiredRelPaths) {
     const expectedName = withPrefix(reqRel);
     if (!entryNames.has(expectedName)) {
-      throw new Error(`Missing required Rudex file in release archive: ${reqRel}`);
+      missingReq.push(reqRel);
     }
+  }
+  if (missingReq.length > 0) {
+    throw new Error(`Missing required Rudex file(s) in release archive: ${missingReq.join(", ")}`);
   }
 
   return entries;
@@ -1623,7 +1690,10 @@ async function buildPluginReleaseArchive(options = {}) {
   if (!outPath) {
     throw new Error("outPath is required for buildPluginReleaseArchive");
   }
-  const entries = collectPluginReleaseEntries(repoRoot, { prefix: options.prefix });
+  const entries = collectPluginReleaseEntries(repoRoot, {
+    prefix: options.prefix,
+    includeDevFiles: Boolean(options.includeDevFiles === true),
+  });
   const comment = options.commitSha ? String(options.commitSha).trim().toLowerCase() : "";
   const sizeBytes = await writeZipFile(outPath, entries, options.mtime || undefined, { comment });
   return {
@@ -1645,4 +1715,7 @@ module.exports = {
   buildChatExportArchive,
   collectPluginReleaseEntries,
   buildPluginReleaseArchive,
+  REQUIRED_RELEASE_REL_PATHS,
+  ZIP32_MAX_ENTRIES,
+  ZIP32_MAX_UINT32,
 };

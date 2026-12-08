@@ -7,15 +7,136 @@ process.noAsar = true;
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { detectAntigravity, getUserDataDir } = require("./install.js");
+const {
+  detectAntigravity,
+  getUserDataDir,
+  findBackups,
+  hasValidAsarHeader,
+  acquireInstallLock,
+  releaseInstallLock,
+} = require("./install.js");
+
+const STALE_RESOURCE_ARTIFACT_RE = /^(?:app\.(rudex|ru)-(outdated|prev|removed)-|\.rudex-staging-|app\.asar(?:\.[^\\/]+)?\.rudex-(?:tmp|restore))/;
+
+function startsWithAsarPicklePrefix(filePath) {
+  let fd = null;
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return false;
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size < 4) return false;
+    const buf = Buffer.allocUnsafe(4);
+    fd = fs.openSync(filePath, "r");
+    const n = fs.readSync(fd, buf, 0, 4, 0);
+    return n === 4 && buf.readUInt32LE(0) === 4;
+  } catch (_e) {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (_c) {}
+    }
+  }
+}
+
+const WATCHER_FILE_PATTERNS = [
+  /^rudex-post-app-update(?:-[^\\/]+)?\.(?:sh|lock|cmd|log|js|vbs)$/i,
+  /^rudex-on-exit-activate(?:-[^\\/]+)?\.(?:sh|lock|cmd|log|js|vbs)$/i,
+  /^rudex-activate-[^\\/]+\.cmd$/i,
+  /^rudex-update-restart-[^\\/]+\.(?:cmd|js)$/i,
+];
+
+function cleanWatcherArtifactsInDir(dirPath) {
+  if (!dirPath || !fs.existsSync(dirPath)) return;
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isFile() && !ent.isSymbolicLink()) continue;
+      if (WATCHER_FILE_PATTERNS.some((re) => re.test(ent.name))) {
+        safeRemove(path.join(dirPath, ent.name));
+      }
+    }
+  } catch (_e) {}
+}
+
+const RETRYABLE_RM_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EMFILE", "EACCES"]);
+
+function sleepSyncShort(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms | 0));
+  } catch (_e) {
+    const end = Date.now() + Math.max(1, ms | 0);
+    while (Date.now() < end) {}
+  }
+}
 
 function safeRemove(targetPath) {
   if (!targetPath || !fs.existsSync(targetPath)) return false;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      fs.rmSync(targetPath, { recursive: true, force: true });
+      if (!fs.existsSync(targetPath)) return true;
+    } catch (err) {
+      lastErr = err;
+      const code = err && err.code ? String(err.code) : "";
+      if (attempt < 3 && RETRYABLE_RM_CODES.has(code)) {
+        sleepSyncShort(60 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
+  }
+  // Windows lock fallback: rename-aside so canonical plugins/rudex (or locked file) is vacated immediately
+  const lastCode = lastErr && lastErr.code ? String(lastErr.code) : "";
+  if (fs.existsSync(targetPath) && (!lastCode || RETRYABLE_RM_CODES.has(lastCode))) {
+    const asidePath = `${targetPath}.rudex-removed-${process.pid}-${Date.now()}`;
+    try {
+      fs.renameSync(targetPath, asidePath);
+      try { fs.rmSync(asidePath, { recursive: true, force: true }); } catch (_rmAside) {}
+      if (!fs.existsSync(targetPath)) return true;
+    } catch (_rnErr) {}
+  }
+  console.warn(`Warning: failed to remove ${targetPath}:`, lastErr && lastErr.message ? lastErr.message : lastErr);
+  return false;
+}
+
+function stripRudexMcpEntries(mcpJsonPath) {
   try {
-    fs.rmSync(targetPath, { recursive: true, force: true });
+    if (!mcpJsonPath || !fs.existsSync(mcpJsonPath)) return false;
+    const raw = fs.readFileSync(mcpJsonPath, "utf8").replace(/^\uFEFF/, "");
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+    const servers = obj.mcpServers;
+    if (!servers || typeof servers !== "object" || Array.isArray(servers)) return false;
+    let dirty = false;
+    for (const key of Object.keys(servers)) {
+      const kLow = String(key).toLowerCase();
+      const entry = servers[key];
+      const cmdStr = entry && typeof entry === "object"
+        ? `${String(entry.command || "")} ${Array.isArray(entry.args) ? entry.args.join(" ") : ""}`.toLowerCase()
+        : "";
+      if (
+        kLow === "rudex_pc" ||
+        kLow === "rudex-pc" ||
+        kLow === "winpilot" ||
+        kLow === "winpilot_winpilot-desktop" ||
+        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh/.test(cmdStr)
+      ) {
+        delete servers[key];
+        dirty = true;
+      }
+    }
+    if (!dirty) return false;
+    const tmpPath = `${mcpJsonPath}.rudex-tmp-${process.pid}-${Date.now()}`;
+    const serialized = JSON.stringify(obj, null, 2) + "\n";
+    try {
+      fs.writeFileSync(tmpPath, serialized, "utf8");
+      fs.renameSync(tmpPath, mcpJsonPath);
+    } catch (_rn) {
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_u) {}
+      fs.writeFileSync(mcpJsonPath, serialized, "utf8");
+    }
     return true;
-  } catch (err) {
-    console.warn(`Warning: failed to remove ${targetPath}:`, err && err.message ? err.message : err);
+  } catch (_e) {
     return false;
   }
 }
@@ -23,18 +144,29 @@ function safeRemove(targetPath) {
 function restoreAsarAtomic(backupPath, asarPath) {
   const tmpPath = `${asarPath}.rudex-restore-${process.pid}-${Date.now()}.tmp`;
   try {
+    const expectedSize = fs.statSync(backupPath).size;
+    if (expectedSize <= 0) {
+      throw new Error(`Backup archive is empty: ${backupPath}`);
+    }
     fs.copyFileSync(backupPath, tmpPath);
+    if (fs.statSync(tmpPath).size !== expectedSize) {
+      throw new Error(`Truncated temp copy while restoring stock app.asar`);
+    }
     try {
       fs.renameSync(tmpPath, asarPath);
     } catch {
       fs.copyFileSync(tmpPath, asarPath);
       try { fs.unlinkSync(tmpPath); } catch {}
     }
-    return true;
+    const finalSize = fs.statSync(asarPath).size;
+    if (finalSize !== expectedSize) {
+      throw new Error(`Restored app.asar size mismatch (expected ${expectedSize}, got ${finalSize})`);
+    }
+    return { ok: true, expectedSize };
   } catch (err) {
     try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
     console.warn(`Warning: failed to restore stock app.asar:`, err && err.message ? err.message : err);
-    return false;
+    return { ok: false, expectedSize: 0 };
   }
 }
 
@@ -46,21 +178,12 @@ function runUninstall(options = {}) {
   const info = options.resourcesDir
     ? (() => {
         const rDir = path.resolve(options.resourcesDir);
-        const backups = [];
-        try {
-          if (fs.existsSync(rDir)) {
-            for (const name of fs.readdirSync(rDir)) {
-              const m = /^app\.asar\.orig-(.+)$/.exec(name);
-              if (m) backups.push({ name, version: m[1], path: path.join(rDir, name) });
-            }
-          }
-        } catch {}
         return {
           found: fs.existsSync(rDir),
           resourcesDir: rDir,
           asarPath: path.join(rDir, "app.asar"),
           appDir: path.join(rDir, "app"),
-          backups,
+          backups: findBackups(rDir),
         };
       })()
     : detectAntigravity({ env: effEnv, platform: effPlatform, skipPathLookup: Boolean(options.skipPathLookup) });
@@ -69,68 +192,252 @@ function runUninstall(options = {}) {
   const pluginsBase = path.join(geminiConfigDir, "plugins");
 
   let restored = false;
+  let hadResourceError = false;
   if (info.found) {
-    // Ensure stock app.asar exists and is non-empty (restore from newest semver backup if missing or truncated)
-    const hasValidAsar =
-      fs.existsSync(info.asarPath) &&
-      (() => {
-        try {
-          return fs.statSync(info.asarPath).size > 0;
-        } catch {
-          return false;
-        }
-      })();
-    if (!hasValidAsar && info.backups.length > 0) {
-      restored = restoreAsarAtomic(info.backups[0].path, info.asarPath);
-    }
+    const getFileSizeSafe = (p) => {
+      try {
+        return fs.existsSync(p) ? fs.statSync(p).size : 0;
+      } catch {
+        return 0;
+      }
+    };
+    const hasStaleArtifacts = (() => {
+      try {
+        return fs.existsSync(info.resourcesDir) && fs.readdirSync(info.resourcesDir).some((n) => STALE_RESOURCE_ARTIFACT_RE.test(n));
+      } catch {
+        return false;
+      }
+    })();
+    const needsResourceWork = fs.existsSync(info.appDir) || info.backups.length > 0 || hasStaleArtifacts;
 
-    // Remove patched appDir and backups only when stock app.asar is verified on disk
-    if (fs.existsSync(info.asarPath) && fs.statSync(info.asarPath).size > 0) {
-      if (fs.existsSync(info.appDir)) {
-        if (safeRemove(info.appDir)) console.log(`Removed patched app dir: ${info.appDir}`);
+    if (needsResourceWork) {
+      let lockHandle = null;
+      try {
+        lockHandle = acquireInstallLock(info.resourcesDir, {
+          waitMs: typeof options.lockWaitMs === "number" ? options.lockWaitMs : 10000,
+          staleMs: typeof options.lockStaleMs === "number" ? options.lockStaleMs : 5 * 60 * 1000,
+        });
+      } catch (lockErr) {
+        hadResourceError = true;
+        console.warn(
+          `Warning: failed to acquire install lock in ${info.resourcesDir}:`,
+          lockErr && lockErr.message ? lockErr.message : lockErr
+        );
       }
-      if (fs.existsSync(info.resourcesDir)) {
-        for (const name of fs.readdirSync(info.resourcesDir)) {
-          if (/^(?:app\.(rudex|ru)-(outdated|prev|removed)-|\.rudex-staging-)/.test(name)) {
-            if (safeRemove(path.join(info.resourcesDir, name))) console.log(`Removed stale dir: ${name}`);
+
+      if (lockHandle) {
+        let metaBakPath = "";
+        const metaPath = path.join(info.appDir, "rudex-patch-meta.json");
+        const restoreDisarmedMeta = () => {
+          if (!metaBakPath) return;
+          try {
+            if (fs.existsSync(metaBakPath) && !fs.existsSync(metaPath)) {
+              fs.renameSync(metaBakPath, metaPath);
+            }
+          } catch (_rmErr) {}
+          metaBakPath = "";
+        };
+
+        try {
+          const backups = findBackups(info.resourcesDir);
+          // Read patch metadata first (preferring backupAsarSize over sourceAsarSize).
+          // Verify chosenBackup size & ASAR header BEFORE touching app.asar or disarming metaPath!
+          let patchMeta = null;
+          try {
+            if (fs.existsSync(metaPath)) {
+              patchMeta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+            }
+          } catch (_me) {}
+          const expectedMetaSize = (() => {
+            if (typeof options.expectedAsarSize === "number" && options.expectedAsarSize > 0) {
+              return options.expectedAsarSize;
+            }
+            if (
+              patchMeta &&
+              (!info.appVersion || !patchMeta.appVersion || info.appVersion === patchMeta.appVersion)
+            ) {
+              if (typeof patchMeta.backupAsarSize === "number" && patchMeta.backupAsarSize > 0) {
+                return patchMeta.backupAsarSize;
+              }
+              if (typeof patchMeta.sourceAsarSize === "number" && patchMeta.sourceAsarSize > 0) {
+                return patchMeta.sourceAsarSize;
+              }
+            }
+            return 0;
+          })();
+
+          // Pick matching backup by recorded backupAsarName / expectedMetaSize, falling back to newest semver backup
+          const preferredName =
+            patchMeta && typeof patchMeta.backupAsarName === "string" ? patchMeta.backupAsarName.trim() : "";
+          const chosenBackup =
+            (preferredName &&
+              backups.find(
+                (b) => b.name === preferredName && (expectedMetaSize <= 0 || getFileSizeSafe(b.path) === expectedMetaSize)
+              )) ||
+            (expectedMetaSize > 0 && backups.find((b) => getFileSizeSafe(b.path) === expectedMetaSize)) ||
+            backups[0] ||
+            null;
+          const backupSize = chosenBackup ? getFileSizeSafe(chosenBackup.path) : 0;
+          const backupIsRealAsar = Boolean(
+            chosenBackup && typeof hasValidAsarHeader === "function" && hasValidAsarHeader(chosenBackup.path)
+          );
+
+          const existingAsarSize = getFileSizeSafe(info.asarPath);
+          const existingIsRealAsar = Boolean(
+            existingAsarSize > 0 && typeof hasValidAsarHeader === "function" && hasValidAsarHeader(info.asarPath)
+          );
+          const hasValidAsar =
+            existingAsarSize > 0 &&
+            (expectedMetaSize <= 0 || existingAsarSize === expectedMetaSize) &&
+            (!backupIsRealAsar || existingIsRealAsar);
+
+          const requireAsarHeader = Boolean(
+            options.requireAsarHeader ||
+              existingIsRealAsar ||
+              backupSize >= 64 * 1024 ||
+              (chosenBackup && startsWithAsarPicklePrefix(chosenBackup.path)) ||
+              (patchMeta && (patchMeta.unpackedCount > 0 || (typeof patchMeta.sourceAsarHash === "string" && patchMeta.sourceAsarHash.length > 0)))
+          );
+
+          let expectedAsarSize = expectedMetaSize;
+          let preCheckPassed = hasValidAsar;
+
+          if (!hasValidAsar && chosenBackup) {
+            if (backupSize <= 0) {
+              console.warn(`Warning: backup "${chosenBackup.name}" is empty; refusing to overwrite app.asar or remove patch metadata.`);
+              hadResourceError = true;
+            } else if (expectedMetaSize > 0 && backupSize !== expectedMetaSize) {
+              console.warn(
+                `Warning: backup "${chosenBackup.name}" size (${backupSize}) does not match expected ASAR size (${expectedMetaSize}); refusing to overwrite app.asar or remove patch metadata.`
+              );
+              hadResourceError = true;
+            } else if (requireAsarHeader && !backupIsRealAsar) {
+              console.warn(
+                `Warning: backup "${chosenBackup.name}" failed ASAR header verification; refusing to overwrite app.asar or remove patch metadata.`
+              );
+              hadResourceError = true;
+            } else {
+              preCheckPassed = true;
+              expectedAsarSize = expectedMetaSize > 0 ? expectedMetaSize : backupSize;
+              // Temporarily rename metaPath to disarm live background watchers during atomic restore;
+              // restore it immediately if restoreAsarAtomic or post-restore verification fails.
+              if (fs.existsSync(metaPath)) {
+                const candidateBak = `${metaPath}.rudex-disarm-${process.pid}-${Date.now()}`;
+                try {
+                  fs.renameSync(metaPath, candidateBak);
+                  metaBakPath = candidateBak;
+                } catch (_rnErr) {
+                  metaBakPath = "";
+                }
+              }
+              const resRestore = restoreAsarAtomic(chosenBackup.path, info.asarPath);
+              restored = resRestore.ok;
+              if (!restored) {
+                hadResourceError = true;
+                restoreDisarmedMeta();
+              }
+            }
           }
-        }
-        for (const b of info.backups) {
-          if (safeRemove(b.path)) console.log(`Removed backup: ${b.name}`);
+
+          // Remove patched appDir and backups only when pre-checks passed AND stock app.asar is verified on disk
+          const curAsarSize = getFileSizeSafe(info.asarPath);
+          const headerOk = (!backupIsRealAsar && !requireAsarHeader) || hasValidAsarHeader(info.asarPath);
+          const asarVerified =
+            preCheckPassed &&
+            !hadResourceError &&
+            curAsarSize > 0 &&
+            headerOk &&
+            (expectedAsarSize > 0 ? curAsarSize === expectedAsarSize : true);
+          if (asarVerified) {
+            if (metaBakPath) {
+              safeRemove(metaBakPath);
+              metaBakPath = "";
+            }
+            if (fs.existsSync(info.appDir)) {
+              if (safeRemove(info.appDir)) console.log(`Removed patched app dir: ${info.appDir}`);
+              else hadResourceError = true;
+            }
+            if (fs.existsSync(info.resourcesDir)) {
+              for (const name of fs.readdirSync(info.resourcesDir)) {
+                if (STALE_RESOURCE_ARTIFACT_RE.test(name)) {
+                  if (safeRemove(path.join(info.resourcesDir, name))) console.log(`Removed stale artifact: ${name}`);
+                }
+              }
+              for (const b of backups) {
+                if (safeRemove(b.path)) console.log(`Removed backup: ${b.name}`);
+                else hadResourceError = true;
+              }
+            }
+          } else {
+            restoreDisarmedMeta();
+            if (fs.existsSync(info.appDir)) {
+              hadResourceError = true;
+              console.warn(
+                `Skipped removing resources/app because stock app.asar could not be verified` +
+                (expectedAsarSize > 0 ? ` (expected ${expectedAsarSize} bytes, got ${curAsarSize})` : "") + "."
+              );
+            }
+          }
+          if (restored) console.log(`Restored stock app.asar: ${info.asarPath}`);
+        } finally {
+          restoreDisarmedMeta();
+          releaseInstallLock(lockHandle);
         }
       }
-    } else if (fs.existsSync(info.appDir)) {
-      console.warn("Skipped removing resources/app because stock app.asar could not be verified.");
     }
-    if (restored) console.log(`Restored stock app.asar: ${info.asarPath}`);
   } else {
     console.warn("Antigravity installation directory not detected; cleaning flags & rules only.");
   }
 
   if (options.resourcesOnly) {
-    console.log("STATUS=RESOURCES_RESTORED");
-    return;
+    console.log(hadResourceError ? "STATUS=ERROR" : "STATUS=RESOURCES_RESTORED");
+    return { ok: !hadResourceError, restored };
   }
 
-  // Disarm any pending passive on-exit activator or post-update watcher so stock app.asar cannot be unlinked on close
-  for (const actName of [
-    "rudex-on-exit-activate.lock",
-    "rudex-on-exit-activate.js",
-    "rudex-on-exit-activate.cmd",
-    "rudex-on-exit-activate.sh",
-    "rudex-post-app-update.lock",
-    "rudex-post-app-update.js",
-    "rudex-post-app-update.cmd",
-    "rudex-post-app-update.sh",
-  ]) {
-    safeRemove(path.join(effTmp, actName));
-  }
+  // Disarm ALL pending passive on-exit activators, post-update watchers, and restart scripts across tmpDir, userDataDir & Desktop
+  cleanWatcherArtifactsInDir(effTmp);
+  cleanWatcherArtifactsInDir(userDataDir);
+  const privateWatchersDir = path.join(userDataDir, "rudex-watchers");
+  cleanWatcherArtifactsInDir(privateWatchersDir);
+  try {
+    if (fs.existsSync(privateWatchersDir) && fs.readdirSync(privateWatchersDir).length === 0) {
+      fs.rmdirSync(privateWatchersDir);
+    }
+  } catch (_e) {}
+  // Also prune any empty private rudex-act-* temp watcher dirs created in effTmp
+  try {
+    if (fs.existsSync(effTmp)) {
+      for (const ent of fs.readdirSync(effTmp, { withFileTypes: true })) {
+        if (ent.isDirectory() && /^rudex-act-/.test(ent.name)) {
+          const d = path.join(effTmp, ent.name);
+          cleanWatcherArtifactsInDir(d);
+          try {
+            if (fs.readdirSync(d).length === 0) fs.rmdirSync(d);
+          } catch (_re) {}
+        }
+      }
+    }
+  } catch (_e) {}
+  safeRemove(path.join(effHome, "Desktop", "Rudex-Apply-Restart.cmd"));
 
-  // Stop any running local Sherpa-ONNX dictation server & Rudex PC Engine silently before cleanup (NEVER Antigravity.exe)
+  // Stop any running local watcher processes, Sherpa-ONNX dictation server & Rudex PC Engine silently (NEVER Antigravity.exe)
   if (!options.skipProcessKill) {
     try {
       const { spawnSync } = require("child_process");
       if (effPlatform === "win32") {
+        // Terminate lingering WSH watcher processes targeting rudex-on-exit-activate / rudex-post-app-update
+        try {
+          spawnSync(
+            "powershell",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='cscript.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'rudex-(on-exit-activate|post-app-update)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            ],
+            { stdio: "ignore", windowsHide: true, timeout: 4000 }
+          );
+        } catch (_wk) {}
         const pcBin = path.join(pluginsBase, "rudex", "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe");
         if (fs.existsSync(pcBin)) {
           try { spawnSync(pcBin, ["--stop-daemon"], { stdio: "ignore", windowsHide: true, timeout: 1500 }); } catch (_sd) {}
@@ -138,6 +445,8 @@ function runUninstall(options = {}) {
         spawnSync("taskkill", ["/F", "/IM", "sherpa-onnx-online-websocket-server.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
         spawnSync("taskkill", ["/F", "/IM", "rudex-pc.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
       } else {
+        spawnSync("pkill", ["-f", "[r]udex-on-exit-activate"], { stdio: "ignore", timeout: 3000 });
+        spawnSync("pkill", ["-f", "[r]udex-post-app-update"], { stdio: "ignore", timeout: 3000 });
         spawnSync("pkill", ["-f", "[s]herpa-onnx-online-websocket-server"], { stdio: "ignore", timeout: 4000 });
         spawnSync("pkill", ["-f", "rudex-pc-unix\\.js"], { stdio: "ignore", timeout: 4000 });
       }
@@ -163,6 +472,7 @@ function runUninstall(options = {}) {
     path.join(userDataDir, "studio_smart_check_anchors.json"),
     path.join(userDataDir, "studio_creative_paint_anchors.json"),
     path.join(userDataDir, "studio_thinking_anchors.json"),
+    path.join(userDataDir, "studio_deep_stop_anchors.json"),
     path.join(userDataDir, "studio_live_edits", "pending.flag"),
     path.join(userDataDir, "rudex-quota-notify.js"),
     path.join(userDataDir, "rudex-quota-notify-payload.json"),
@@ -190,8 +500,14 @@ function runUninstall(options = {}) {
           if (dirty) {
             storageObj[key] = Object.keys(parsedFlags).length > 0 ? JSON.stringify(parsedFlags) : "{}";
             const tmpPath = `${appStoragePath}.rudex-tmp-${process.pid}-${Date.now()}`;
-            fs.writeFileSync(tmpPath, JSON.stringify(storageObj), "utf8");
-            fs.renameSync(tmpPath, appStoragePath);
+            const serialized = JSON.stringify(storageObj);
+            try {
+              fs.writeFileSync(tmpPath, serialized, "utf8");
+              fs.renameSync(tmpPath, appStoragePath);
+            } catch (_rnErr) {
+              try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+              fs.writeFileSync(appStoragePath, serialized, "utf8");
+            }
             console.log(`Cleaned voice flag override in ${appStoragePath}`);
           }
         }
@@ -243,29 +559,88 @@ function runUninstall(options = {}) {
     path.join(pluginsBase, "antigravity-ru", "hooks.json"),
     path.join(geminiConfigDir, "rules", "antigravity-ru-persona.md"),
     path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_pc"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "winpilot_winpilot-desktop"),
   ];
   for (const r of ruleFiles) {
     if (safeRemove(r)) console.log(`Removed persona rule: ${r}`);
   }
-
-  if (options.removePlugin) {
-    for (const name of ["rudex", "antigravity-ru"]) {
-      const p = path.join(pluginsBase, name);
-      if (safeRemove(p)) console.log(`Removed plugin: ${p}`);
-    }
-  } else if (safeRemove(path.join(pluginsBase, "antigravity-ru"))) {
-    console.log("Removed legacy plugin: antigravity-ru");
+  for (const mcpFile of [
+    path.join(effHome, ".gemini", "antigravity", "mcp_config.json"),
+    path.join(geminiConfigDir, "mcp_config.json"),
+  ]) {
+    if (stripRudexMcpEntries(mcpFile)) console.log(`Cleaned Rudex MCP entries in ${mcpFile}`);
   }
 
+  const writeUninstallTombstones = (reason) => {
+    const payload = JSON.stringify({ uninstalledAt: new Date().toISOString(), reason: reason || "uninstall" }) + "\n";
+    const rudexPluginDir = path.join(pluginsBase, "rudex");
+    if (fs.existsSync(rudexPluginDir)) {
+      try {
+        fs.writeFileSync(path.join(rudexPluginDir, ".rudex-uninstalled"), payload, "utf8");
+      } catch (_te) {}
+    }
+    if (userDataDir && fs.existsSync(userDataDir)) {
+      try {
+        fs.writeFileSync(path.join(userDataDir, "rudex_uninstalled.flag"), payload, "utf8");
+      } catch (_ue) {}
+    }
+  };
+
+  // Default uninstall performs full removal (UI + plugins/rudex + plugin_data/rudex + mcp/rudex_pc).
+  // Pass --keep-plugin (or keepPlugin: true / removePlugin: false) for UI-only rollback.
+  const shouldRemovePlugin = options.keepPlugin === true
+    ? false
+    : (typeof options.removePlugin === "boolean" ? options.removePlugin : true);
+
+  if (shouldRemovePlugin) {
+    let rudexStillExists = false;
+    for (const name of ["rudex", "antigravity-ru"]) {
+      const p = path.join(pluginsBase, name);
+      if (fs.existsSync(p)) {
+        if (safeRemove(p)) console.log(`Removed plugin: ${p}`);
+        else if (name === "rudex") {
+          hadResourceError = true;
+          rudexStillExists = true;
+        }
+      }
+    }
+    for (const extraDir of [
+      path.join(effHome, ".gemini", "antigravity", "plugin_data", "rudex"),
+      path.join(effHome, ".gemini", "antigravity", "plugin_data", "antigravity-ru"),
+    ]) {
+      if (safeRemove(extraDir)) console.log(`Removed plugin data: ${extraDir}`);
+    }
+    // Always write userData tombstone (and plugin tombstone if rudex dir remained locked) so in-memory hooks/watchers abort cleanly
+    writeUninstallTombstones(rudexStillExists ? "uninstall-locked-plugin" : "uninstall-full");
+  } else {
+    if (safeRemove(path.join(pluginsBase, "antigravity-ru"))) {
+      console.log("Removed legacy plugin: antigravity-ru");
+    }
+    // Write tombstones so a cached in-memory SessionStart hook (runAutoRepatchGuard) never self-repatches after UI-only uninstall
+    writeUninstallTombstones("uninstall-keep-plugin");
+  }
+
+  if (hadResourceError) {
+    console.log("STATUS=ERROR");
+    return { ok: false, restored };
+  }
   console.log("STATUS=RESTORED_ENGLISH");
+  return { ok: true, restored };
 }
 
 if (require.main === module) {
   const args = new Set(process.argv.slice(2));
-  runUninstall({
-    removePlugin: args.has("--remove-plugin"),
+  const keepPlugin = args.has("--keep-plugin");
+  // --remove-plugin is accepted as a backwards-compatible no-op alias (full removal is now the default)
+  const removePlugin = !keepPlugin;
+  const res = runUninstall({
+    removePlugin,
+    keepPlugin,
     resourcesOnly: args.has("--resources-only"),
   });
+  if (res && res.ok === false) {
+    process.exit(1);
+  }
 }
 
-module.exports = { runUninstall };
+module.exports = { runUninstall, safeRemove };

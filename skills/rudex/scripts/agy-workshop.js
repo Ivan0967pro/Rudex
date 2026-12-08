@@ -1,14 +1,27 @@
 "use strict";
 
-process.noAsar = true;
-
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
 const SAFE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,60}$/i;
-const SAFE_RULE_FILE_RE = /^[a-zA-Z0-9._-]{1,80}$/;
+const SAFE_RULE_FILE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
+const WIN_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+const UNSAFE_META_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isWindowsReservedDeviceName(fileName) {
+  const base = path.basename(String(fileName || "").trim());
+  const firstSeg = base.split(".")[0].trim();
+  return WIN_RESERVED_DEVICE_RE.test(firstSeg);
+}
+
+const CYR_TO_LATIN = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "yo", ж: "zh", з: "z",
+  и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r",
+  с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch",
+  ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+};
 
 let cachedSystemFonts = null;
 let cachedSystemFontsAt = 0;
@@ -33,22 +46,55 @@ function readJsonSafe(filePath) {
   try {
     if (!fs.existsSync(filePath)) return null;
     const raw = fs.readFileSync(filePath, "utf8");
-    return raw ? JSON.parse(raw) : null;
+    const cleaned = raw.replace(/^\uFEFF/, "").trim();
+    return cleaned ? JSON.parse(cleaned) : null;
   } catch {
     return null;
   }
 }
 
+function isSymlinkPath(targetPath) {
+  if (!targetPath || typeof targetPath !== "string") return false;
+  try {
+    return fs.lstatSync(targetPath).isSymbolicLink();
+  } catch (err) {
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) return false;
+    return true;
+  }
+}
+
 function writeFileAtomic(filePath, content) {
+  if (isSymlinkPath(filePath)) {
+    const err = new Error("PATH_NOT_ALLOWED");
+    err.code = "SYMLINK_NOT_ALLOWED";
+    throw err;
+  }
   const dir = path.dirname(filePath);
+  if (isSymlinkPath(dir)) {
+    const err = new Error("PATH_NOT_ALLOWED");
+    err.code = "SYMLINK_NOT_ALLOWED";
+    throw err;
+  }
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
-  fs.writeFileSync(tmpPath, content, "utf8");
+  let renamed = false;
   try {
-    fs.renameSync(tmpPath, filePath);
-  } catch {
-    fs.writeFileSync(filePath, content, "utf8");
-    try { fs.unlinkSync(tmpPath); } catch {}
+    fs.writeFileSync(tmpPath, content, "utf8");
+    try {
+      fs.renameSync(tmpPath, filePath);
+      renamed = true;
+    } catch {
+      if (isSymlinkPath(filePath)) {
+        const err = new Error("PATH_NOT_ALLOWED");
+        err.code = "SYMLINK_NOT_ALLOWED";
+        throw err;
+      }
+      fs.writeFileSync(filePath, content, "utf8");
+    }
+  } finally {
+    if (!renamed) {
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+    }
   }
 }
 
@@ -73,52 +119,204 @@ function resolveRealOrParent(targetPath) {
   return resolved;
 }
 
+function isUncPath(p) {
+  return typeof p === "string" && /^(?:\\\\|\/\/)/.test(p.trim());
+}
+
+function isSafeWorkspaceRoot(workspacePath, allowedWorkspaces) {
+  if (!workspacePath || typeof workspacePath !== "string") return false;
+  const trimmed = workspacePath.trim();
+  if (!trimmed || isUncPath(trimmed)) return false;
+  const resolved = resolveRealOrParent(trimmed);
+  if (isUncPath(resolved)) return false;
+  const parsedRoot = path.parse(resolved).root;
+  const norm = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const normRoot = process.platform === "win32" ? parsedRoot.toLowerCase() : parsedRoot;
+  if (!norm || norm === normRoot) return false;
+  const homeNorm = process.platform === "win32"
+    ? resolveRealOrParent(os.homedir()).toLowerCase()
+    : resolveRealOrParent(os.homedir());
+  if (norm === homeNorm) return false;
+  if (process.platform === "win32") {
+    const winDir = (process.env.WINDIR || process.env.SystemRoot || "C:\\Windows").toLowerCase();
+    const pf = (process.env.ProgramFiles || "C:\\Program Files").toLowerCase();
+    const pf86 = (process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)").toLowerCase();
+    for (const sysDir of [winDir, pf, pf86]) {
+      if (sysDir && (norm === sysDir || norm.startsWith(sysDir + path.sep))) return false;
+    }
+  } else {
+    for (const sysDir of ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/System", "/Library", "/proc", "/sys", "/dev"]) {
+      if (norm === sysDir || norm.startsWith(sysDir + "/")) return false;
+    }
+  }
+  if (Array.isArray(allowedWorkspaces)) {
+    return allowedWorkspaces.length > 0 && isPathInside(resolved, allowedWorkspaces);
+  }
+  return true;
+}
+
 function isPathInside(candidatePath, allowedRoots) {
-  if (!candidatePath || typeof candidatePath !== "string") return false;
+  if (!candidatePath || typeof candidatePath !== "string" || isUncPath(candidatePath)) return false;
   const resolved = resolveRealOrParent(candidatePath);
+  if (isUncPath(resolved)) return false;
   const normCand = process.platform === "win32" ? resolved.toLowerCase() : resolved;
   for (let i = 0; i < allowedRoots.length; i += 1) {
     const root = allowedRoots[i];
     if (!root) continue;
     const r = resolveRealOrParent(root);
     const normRoot = process.platform === "win32" ? r.toLowerCase() : r;
-    if (normCand === normRoot || normCand.startsWith(normRoot + path.sep)) {
+    const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+    if (normCand === normRoot || normCand.startsWith(prefix)) {
       return true;
     }
   }
   return false;
 }
 
-function getAllowedRoots(workspacePath) {
+function getAllowedRoots(workspacePath, allowedWorkspaces) {
   const roots = [getGlobalConfigDir()];
   if (workspacePath && typeof workspacePath === "string" && workspacePath.trim()) {
-    const wp = path.resolve(workspacePath.trim());
-    if (fs.existsSync(wp)) {
-      roots.push(wp);
+    if (isSafeWorkspaceRoot(workspacePath, allowedWorkspaces)) {
+      const wp = path.resolve(workspacePath.trim());
+      if (fs.existsSync(wp)) {
+        roots.push(wp);
+      }
     }
   }
   return roots;
 }
 
-function resolveWorkspaceAgentsDir(workspacePath) {
+const ALLOWED_ROOT_RULE_NAMES = new Set(["agents.md", "agents.md.disabled", "gemini.md", "gemini.md.disabled"]);
+const WORKSPACE_AGENT_DIRS = [".agents", ".agent", "_agents", "_agent"];
+
+function isAllowedRuleLocation(candidatePath, workspacePath, allowedWorkspaces) {
+  if (!candidatePath || typeof candidatePath !== "string" || isUncPath(candidatePath)) return false;
+  const resolved = resolveRealOrParent(candidatePath);
+  const norm = (p) => (process.platform === "win32" ? resolveRealOrParent(p).toLowerCase() : resolveRealOrParent(p));
+  const candDir = norm(path.dirname(resolved));
+  const baseLow = path.basename(resolved).toLowerCase();
+  if (!/\.md(?:\.disabled)?$/i.test(baseLow)) return false;
+
+  const globalDir = getGlobalConfigDir();
+  if (candDir === norm(globalDir) && ALLOWED_ROOT_RULE_NAMES.has(baseLow)) return true;
+  if (candDir === norm(path.join(globalDir, "rules"))) return true;
+
+  if (workspacePath && typeof workspacePath === "string" && workspacePath.trim() && isSafeWorkspaceRoot(workspacePath, allowedWorkspaces)) {
+    const wp = path.resolve(workspacePath.trim());
+    if (fs.existsSync(wp)) {
+      if (candDir === norm(wp) && ALLOWED_ROOT_RULE_NAMES.has(baseLow)) return true;
+      for (const ad of WORKSPACE_AGENT_DIRS) {
+        if (candDir === norm(path.join(wp, ad, "rules"))) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isSamePathFs(a, b) {
+  if (a === b) return true;
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return String(a || "").toLowerCase() === String(b || "").toLowerCase();
+  }
+  return false;
+}
+
+function resolveWorkspaceAgentsDir(workspacePath, allowedWorkspaces) {
   if (!workspacePath || typeof workspacePath !== "string" || !workspacePath.trim()) return "";
+  if (!isSafeWorkspaceRoot(workspacePath, allowedWorkspaces)) return "";
   const wp = path.resolve(workspacePath.trim());
   if (!fs.existsSync(wp)) return "";
-  for (const cand of [".agents", ".agent", "_agents", "_agent"]) {
+  for (const cand of WORKSPACE_AGENT_DIRS) {
     const full = path.join(wp, cand);
     if (fs.existsSync(full)) return full;
   }
   return path.join(wp, ".agents");
 }
 
+function parseYamlScalar(rawVal) {
+  const val = String(rawVal || "").trim();
+  if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
+    try {
+      return JSON.parse(val);
+    } catch {
+      return val.slice(1, -1);
+    }
+  }
+  if (val.length >= 2 && val.startsWith("'") && val.endsWith("'")) {
+    return val.slice(1, -1).replace(/''/g, "'");
+  }
+  return val;
+}
+
+function parseYamlInlineArray(rawVal) {
+  const trimmed = String(rawVal || "").trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return null;
+  const inner = trimmed.slice(1, -1).trim();
+  if (!inner) return [];
+  const items = [];
+  let cur = "";
+  let quote = "";
+  let depth = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (quote) {
+      cur += ch;
+      if (quote === '"' && ch === "\\" && i + 1 < inner.length) {
+        cur += inner[i + 1];
+        i += 1;
+      } else if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
+        cur += inner[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === "[" || ch === "{") {
+      depth += 1;
+      cur += ch;
+    } else if (ch === "]" || ch === "}") {
+      depth -= 1;
+      if (depth < 0) return null;
+      cur += ch;
+    } else if (ch === "," && depth === 0) {
+      const part = cur.trim();
+      if (part) items.push(parseYamlScalar(part));
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (quote || depth !== 0) return null;
+  const tail = cur.trim();
+  if (tail) items.push(parseYamlScalar(tail));
+  return items;
+}
+
+function formatYamlScalar(value, forInlineArray) {
+  const s = String(value == null ? "" : value).replace(/\r?\n/g, " ").trim();
+  if (!s) return '""';
+  const needsQuote = forInlineArray
+    ? (/[:#"'{}[\],&*!?|<>=%@`\s]/.test(s) || /^(?:true|false|null|~)$/i.test(s))
+    : (/[:#"'{}[\],&*!?|<>=%@`]/.test(s) || s.length > 80);
+  return needsQuote ? JSON.stringify(s) : s;
+}
+
 function parseMarkdownFrontmatter(raw) {
   const text = String(raw || "").replace(/^\uFEFF/, "");
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+  const m = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)([\s\S]*)$/.exec(text);
   if (!m) {
     return { meta: {}, body: text };
   }
   const meta = {};
-  const lines = m[1].split(/\r?\n/);
+  const fmBody = typeof m[1] === "string" ? m[1] : "";
+  if (!fmBody) {
+    return { meta, body: m[2] || "" };
+  }
+  const lines = fmBody.split(/\r?\n/);
   let curKey = "";
   let blockStyle = "";
   for (let i = 0; i < lines.length; i += 1) {
@@ -126,7 +324,13 @@ function parseMarkdownFrontmatter(raw) {
     if (/^\s*#/.test(line)) continue;
     const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line);
     if (kv) {
-      curKey = kv[1].trim();
+      const nextKey = kv[1].trim();
+      if (UNSAFE_META_KEYS.has(nextKey)) {
+        curKey = "";
+        blockStyle = "";
+        continue;
+      }
+      curKey = nextKey;
       blockStyle = "";
       const val = kv[2].trim();
       if (val === ">" || val === ">-") {
@@ -135,21 +339,24 @@ function parseMarkdownFrontmatter(raw) {
       } else if (val === "|" || val === "|-") {
         blockStyle = "literal";
         meta[curKey] = "";
-      } else if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
-        try {
-          meta[curKey] = JSON.parse(val);
-        } catch {
-          meta[curKey] = val.slice(1, -1);
-        }
-      } else if (val.length >= 2 && val.startsWith("'") && val.endsWith("'")) {
-        meta[curKey] = val.slice(1, -1).replace(/''/g, "'");
+      } else if (val.length >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
+        meta[curKey] = parseYamlScalar(val);
+      } else if (val.startsWith("[") && val.endsWith("]")) {
+        const parsedArr = parseYamlInlineArray(val);
+        meta[curKey] = parsedArr !== null ? parsedArr : val;
       } else {
         meta[curKey] = val;
       }
-    } else if (curKey && /^\s+/.test(line)) {
+    } else if (curKey && (blockStyle === "array" || (blockStyle === "" && meta[curKey] === "")) && /^\s*-\s*(.*)$/.test(line)) {
+      const lm = /^\s*-\s*(.*)$/.exec(line);
+      if (!Array.isArray(meta[curKey])) meta[curKey] = [];
+      blockStyle = "array";
+      const itemRaw = lm[1].trim();
+      if (itemRaw) meta[curKey].push(parseYamlScalar(itemRaw));
+    } else if (curKey && /^\s+/.test(line) && !Array.isArray(meta[curKey])) {
       const joiner = blockStyle === "literal" ? "\n" : " ";
       meta[curKey] = (meta[curKey] ? meta[curKey] + joiner : "") + line.trim();
-    } else if (curKey && blockStyle === "literal" && line === "" && meta[curKey]) {
+    } else if (curKey && blockStyle === "literal" && line === "" && typeof meta[curKey] === "string" && meta[curKey]) {
       meta[curKey] += "\n";
     }
   }
@@ -157,23 +364,60 @@ function parseMarkdownFrontmatter(raw) {
 }
 
 function buildMarkdownWithFrontmatter(metaObj, body) {
-  const entries = Object.entries(metaObj || {}).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "");
+  const entries = Object.entries(metaObj || {}).filter(([k, v]) => {
+    if (!k || UNSAFE_META_KEYS.has(k)) return false;
+    if (v === undefined || v === null) return false;
+    if (Array.isArray(v)) return true;
+    return String(v).trim() !== "";
+  });
   if (entries.length === 0) return String(body || "");
   const fmLines = ["---"];
   for (const [k, v] of entries) {
-    const s = String(v).replace(/\r?\n/g, " ").trim();
-    if (/[:#"'{}[\],&*!?|<>=%@`]/.test(s) || s.length > 80) {
-      fmLines.push(`${k}: ${JSON.stringify(s)}`);
-    } else {
-      fmLines.push(`${k}: ${s}`);
+    if (Array.isArray(v)) {
+      const cleanItems = v.filter((it) => it !== undefined && it !== null);
+      if (cleanItems.length === 0) {
+        fmLines.push(`${k}: []`);
+      } else {
+        const hasNewline = cleanItems.some((it) => /\r?\n/.test(String(it)));
+        const inline = `[${cleanItems.map((it) => formatYamlScalar(it, true)).join(", ")}]`;
+        if (!hasNewline && inline.length <= 80) {
+          fmLines.push(`${k}: ${inline}`);
+        } else {
+          fmLines.push(`${k}:`);
+          for (const it of cleanItems) {
+            fmLines.push(`  - ${formatYamlScalar(it, false)}`);
+          }
+        }
+      }
+      continue;
     }
+    const rawStr = String(v);
+    if (/\r?\n/.test(rawStr)) {
+      fmLines.push(`${k}: |`);
+      const subLines = rawStr.replace(/\r\n/g, "\n").split("\n");
+      for (const sl of subLines) {
+        fmLines.push(sl ? `  ${sl}` : "");
+      }
+      continue;
+    }
+    fmLines.push(`${k}: ${formatYamlScalar(rawStr, false)}`);
   }
   fmLines.push("---", "");
   return fmLines.join("\n") + String(body || "").replace(/^\r?\n+/, "");
 }
 
-function scanRulesInDir(dirPath, scope, priority, out) {
+function isSafeReadableWorkshopFile(filePath, allowedRoots) {
+  if (!filePath || typeof filePath !== "string") return false;
+  if (isUncPath(filePath) || isSymlinkPath(filePath)) return false;
+  if (Array.isArray(allowedRoots) && allowedRoots.length > 0 && !isPathInside(filePath, allowedRoots)) {
+    return false;
+  }
+  return true;
+}
+
+function scanRulesInDir(dirPath, scope, priority, out, allowedRoots = null) {
   if (!dirPath || !fs.existsSync(dirPath)) return;
+  if (!isSafeReadableWorkshopFile(dirPath, allowedRoots)) return;
   let entries = [];
   try {
     entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -187,6 +431,7 @@ function scanRulesInDir(dirPath, scope, priority, out) {
     const isDisabledMd = /\.md\.disabled$/i.test(name);
     if (!isEnabledMd && !isDisabledMd) continue;
     const full = path.join(dirPath, name);
+    if (!isSafeReadableWorkshopFile(full, allowedRoots)) continue;
     const raw = readTextSafe(full);
     const { meta, body } = parseMarkdownFrontmatter(raw);
     out.push({
@@ -205,8 +450,9 @@ function scanRulesInDir(dirPath, scope, priority, out) {
   }
 }
 
-function scanSkillsInDir(skillsRoot, scope, pluginName, out) {
+function scanSkillsInDir(skillsRoot, scope, pluginName, out, allowedRoots = null) {
   if (!skillsRoot || !fs.existsSync(skillsRoot)) return;
+  if (!isSafeReadableWorkshopFile(skillsRoot, allowedRoots)) return;
   let entries = [];
   try {
     entries = fs.readdirSync(skillsRoot, { withFileTypes: true });
@@ -216,11 +462,12 @@ function scanSkillsInDir(skillsRoot, scope, pluginName, out) {
   for (const ent of entries) {
     if (!ent.isDirectory()) continue;
     const skillDir = path.join(skillsRoot, ent.name);
+    if (!isSafeReadableWorkshopFile(skillDir, allowedRoots)) continue;
     const skillMd = path.join(skillDir, "SKILL.md");
     const disabledMd = path.join(skillDir, "SKILL.md.disabled");
     const enabled = fs.existsSync(skillMd);
     const actualPath = enabled ? skillMd : (fs.existsSync(disabledMd) ? disabledMd : "");
-    if (!actualPath) continue;
+    if (!actualPath || !isSafeReadableWorkshopFile(actualPath, allowedRoots)) continue;
     const raw = readTextSafe(actualPath);
     const { meta, body } = parseMarkdownFrontmatter(raw);
     out.push({
@@ -239,9 +486,13 @@ function scanSkillsInDir(skillsRoot, scope, pluginName, out) {
   }
 }
 
-function readMcpServersFromFile(filePath, scope, out, pluginName = "") {
+function readMcpServersFromFile(filePath, scope, out, pluginName = "", allowedRoots = null) {
+  if (!isSafeReadableWorkshopFile(filePath, allowedRoots)) return;
   const data = readJsonSafe(filePath);
-  if (!data || typeof data !== "object") return;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return;
+  if (data.mcpServers !== undefined && (!data.mcpServers || typeof data.mcpServers !== "object" || Array.isArray(data.mcpServers))) {
+    return;
+  }
   const map = data.mcpServers && typeof data.mcpServers === "object" ? data.mcpServers : data;
   for (const [name, cfg] of Object.entries(map)) {
     if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
@@ -255,24 +506,29 @@ function readMcpServersFromFile(filePath, scope, out, pluginName = "") {
       command: typeof cfg.command === "string" ? cfg.command : "",
       args: Array.isArray(cfg.args) ? cfg.args.map(String) : [],
       url: typeof cfg.url === "string" ? cfg.url : (typeof cfg.serverUrl === "string" ? cfg.serverUrl : (typeof cfg.httpUrl === "string" ? cfg.httpUrl : "")),
-      env: cfg.env && typeof cfg.env === "object" ? cfg.env : {},
+      envKeys: cfg.env && typeof cfg.env === "object" && !Array.isArray(cfg.env) ? Object.keys(cfg.env) : [],
       disabled: Boolean(cfg.disabled),
     });
   }
 }
 
-function listCustomizations(options = {}) {
+function listCustomizations(options = {}, securityOpts = {}) {
   const globalDir = getGlobalConfigDir();
-  const workspacePath = typeof options.workspacePath === "string" && options.workspacePath.trim()
-    ? path.resolve(options.workspacePath.trim())
+  const allowedWorkspaces = Array.isArray(securityOpts && securityOpts.allowedWorkspaces) ? securityOpts.allowedWorkspaces : null;
+  const rawWs = typeof options.workspacePath === "string" ? options.workspacePath.trim() : "";
+  const workspacePath = rawWs && isSafeWorkspaceRoot(rawWs, allowedWorkspaces)
+    ? path.resolve(rawWs)
     : "";
-  const wsAgentsDir = resolveWorkspaceAgentsDir(workspacePath);
+  const wsAgentsDir = resolveWorkspaceAgentsDir(workspacePath, allowedWorkspaces);
 
   const rules = [];
   const skills = [];
   const mcpServers = [];
   const plugins = [];
   const hooks = [];
+
+  const globalRoots = [globalDir];
+  const wsRoots = workspacePath ? [workspacePath] : [];
 
   // 1. Rules
   if (workspacePath && fs.existsSync(workspacePath)) {
@@ -281,7 +537,7 @@ function listCustomizations(options = {}) {
       const disabledFp = `${enabledFp}.disabled`;
       const isEnabled = fs.existsSync(enabledFp);
       const fp = isEnabled ? enabledFp : (fs.existsSync(disabledFp) ? disabledFp : "");
-      if (fp) {
+      if (fp && isSafeReadableWorkshopFile(fp, wsRoots)) {
         const raw = readTextSafe(fp);
         const { meta, body } = parseMarkdownFrontmatter(raw);
         rules.push({
@@ -300,16 +556,16 @@ function listCustomizations(options = {}) {
       }
     }
     if (wsAgentsDir) {
-      scanRulesInDir(path.join(wsAgentsDir, "rules"), "workspace", 1, rules);
+      scanRulesInDir(path.join(wsAgentsDir, "rules"), "workspace", 1, rules, wsRoots);
     }
   }
-  scanRulesInDir(path.join(globalDir, "rules"), "global", 2, rules);
+  scanRulesInDir(path.join(globalDir, "rules"), "global", 2, rules, globalRoots);
   for (const gRoot of ["AGENTS.md", "GEMINI.md"]) {
     const enabledFp = path.join(globalDir, gRoot);
     const disabledFp = `${enabledFp}.disabled`;
     const isEnabled = fs.existsSync(enabledFp);
     const fp = isEnabled ? enabledFp : (fs.existsSync(disabledFp) ? disabledFp : "");
-    if (fp) {
+    if (fp && isSafeReadableWorkshopFile(fp, globalRoots)) {
       const raw = readTextSafe(fp);
       const { meta, body } = parseMarkdownFrontmatter(raw);
       rules.push({
@@ -330,41 +586,59 @@ function listCustomizations(options = {}) {
 
   // 2. Skills (workspace, global, and plugins)
   if (wsAgentsDir) {
-    scanSkillsInDir(path.join(wsAgentsDir, "skills"), "workspace", "", skills);
+    scanSkillsInDir(path.join(wsAgentsDir, "skills"), "workspace", "", skills, wsRoots);
   }
-  scanSkillsInDir(path.join(globalDir, "skills"), "global", "", skills);
+  scanSkillsInDir(path.join(globalDir, "skills"), "global", "", skills, globalRoots);
 
   // 3. Plugins & plugin hooks/skills
   const pluginsDir = path.join(globalDir, "plugins");
-  if (fs.existsSync(pluginsDir)) {
+  if (fs.existsSync(pluginsDir) && isSafeReadableWorkshopFile(pluginsDir, globalRoots)) {
     let pEntries = [];
     try { pEntries = fs.readdirSync(pluginsDir, { withFileTypes: true }); } catch {}
     for (const ent of pEntries) {
       if (!ent.isDirectory()) continue;
       const pDir = path.join(pluginsDir, ent.name);
-      const pJson = readJsonSafe(path.join(pDir, "plugin.json"));
+      if (!isSafeReadableWorkshopFile(pDir, globalRoots)) continue;
+      const pRoots = [pDir];
+      const pJsonPath = path.join(pDir, "plugin.json");
+      const pHooksPath = path.join(pDir, "hooks.json");
+      const pMcpPath = path.join(pDir, "mcp_config.json");
+      const pJson = isSafeReadableWorkshopFile(pJsonPath, pRoots) ? readJsonSafe(pJsonPath) : null;
       const pName = (pJson && (pJson.displayName || pJson.name)) || ent.name;
+      const hasSafeHooks = fs.existsSync(pHooksPath) && isSafeReadableWorkshopFile(pHooksPath, pRoots);
       plugins.push({
         id: ent.name,
         name: pName,
         version: (pJson && pJson.version) || "",
         description: (pJson && pJson.description) || "",
         dir: pDir,
-        hasHooks: fs.existsSync(path.join(pDir, "hooks.json")),
+        hasHooks: hasSafeHooks,
       });
-      scanSkillsInDir(path.join(pDir, "skills"), "plugin", pName, skills);
-      readMcpServersFromFile(path.join(pDir, "mcp_config.json"), "plugin", mcpServers, pName);
-      const pHooks = readJsonSafe(path.join(pDir, "hooks.json"));
-      if (pHooks && typeof pHooks === "object") {
+      scanSkillsInDir(path.join(pDir, "skills"), "plugin", pName, skills, pRoots);
+      readMcpServersFromFile(pMcpPath, "plugin", mcpServers, pName, pRoots);
+      const pHooks = hasSafeHooks ? readJsonSafe(pHooksPath) : null;
+      if (pHooks && typeof pHooks === "object" && !Array.isArray(pHooks)) {
         for (const [hName, hCfg] of Object.entries(pHooks)) {
           if (!hCfg || typeof hCfg !== "object") continue;
+          if (Array.isArray(hCfg)) {
+            hooks.push({
+              id: `plugin:${ent.name}:${hName}`,
+              name: hName,
+              scope: "plugin",
+              source: pName,
+              path: pHooksPath,
+              enabled: pHooks.enabled !== false,
+              events: [hName],
+            });
+            continue;
+          }
           const events = Object.keys(hCfg).filter((k) => k !== "enabled");
           hooks.push({
             id: `plugin:${ent.name}:${hName}`,
             name: hName,
             scope: "plugin",
             source: pName,
-            path: path.join(pDir, "hooks.json"),
+            path: pHooksPath,
             enabled: hCfg.enabled !== false,
             events,
           });
@@ -375,22 +649,35 @@ function listCustomizations(options = {}) {
 
   // 4. Hooks (global & workspace)
   const hookLocations = [
-    { scope: "global", file: path.join(globalDir, "hooks.json") },
+    { scope: "global", file: path.join(globalDir, "hooks.json"), roots: globalRoots },
   ];
   if (wsAgentsDir) {
-    hookLocations.push({ scope: "workspace", file: path.join(wsAgentsDir, "hooks.json") });
+    hookLocations.push({ scope: "workspace", file: path.join(wsAgentsDir, "hooks.json"), roots: wsRoots });
   }
   for (const loc of hookLocations) {
+    if (!isSafeReadableWorkshopFile(loc.file, loc.roots)) continue;
     const hData = readJsonSafe(loc.file);
-    if (!hData || typeof hData !== "object") continue;
+    if (!hData || typeof hData !== "object" || Array.isArray(hData)) continue;
     for (const [hName, hCfg] of Object.entries(hData)) {
       if (!hCfg || typeof hCfg !== "object") continue;
+      if (Array.isArray(hCfg)) {
+        hooks.push({
+          id: `${loc.scope}:${hName}`,
+          name: hName,
+          scope: loc.scope,
+          source: loc.scope,
+          path: loc.file,
+          enabled: hData.enabled !== false,
+          events: [hName],
+        });
+        continue;
+      }
       const events = Object.keys(hCfg).filter((k) => k !== "enabled");
       hooks.push({
         id: `${loc.scope}:${hName}`,
         name: hName,
         scope: loc.scope,
-        source: loc.scope === "workspace" ? "Проект" : "Глобально",
+        source: loc.scope,
         path: loc.file,
         enabled: hCfg.enabled !== false,
         events,
@@ -400,9 +687,9 @@ function listCustomizations(options = {}) {
 
   // 5. MCP servers
   if (wsAgentsDir) {
-    readMcpServersFromFile(path.join(wsAgentsDir, "mcp_config.json"), "workspace", mcpServers);
+    readMcpServersFromFile(path.join(wsAgentsDir, "mcp_config.json"), "workspace", mcpServers, "", wsRoots);
   }
-  readMcpServersFromFile(path.join(globalDir, "mcp_config.json"), "global", mcpServers);
+  readMcpServersFromFile(path.join(globalDir, "mcp_config.json"), "global", mcpServers, "", globalRoots);
 
   return {
     ok: true,
@@ -417,22 +704,37 @@ function listCustomizations(options = {}) {
   };
 }
 
-function saveRule(payload = {}) {
+function saveRule(payload = {}, securityOpts = {}) {
   const scope = payload.scope === "workspace" ? "workspace" : "global";
+  const allowedWorkspaces = Array.isArray(securityOpts && securityOpts.allowedWorkspaces) ? securityOpts.allowedWorkspaces : null;
   const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath.trim() : "";
-  const allowedRoots = getAllowedRoots(workspacePath);
+  const allowedRoots = getAllowedRoots(workspacePath, allowedWorkspaces);
   let targetPath = typeof payload.path === "string" && payload.path.trim() ? path.resolve(payload.path.trim()) : "";
 
   if (!targetPath) {
     const rawFile = typeof payload.fileName === "string" ? payload.fileName.trim() : "custom-rule.md";
-    let cleanFile = rawFile.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/^-+/, "");
-    if (!cleanFile) cleanFile = "custom-rule.md";
-    if (!/\.md$/i.test(cleanFile)) cleanFile += ".md";
-    if (!SAFE_RULE_FILE_RE.test(cleanFile)) {
+    const rawStem = /\.md$/i.test(rawFile) ? rawFile.replace(/\.md$/i, "") : rawFile;
+    let translit = "";
+    for (let i = 0; i < rawStem.length; i += 1) {
+      const ch = rawStem[i];
+      const low = ch.toLowerCase();
+      translit += Object.prototype.hasOwnProperty.call(CYR_TO_LATIN, low) ? CYR_TO_LATIN[low] : ch;
+    }
+    let cleanStem = translit
+      .replace(/[^a-zA-Z0-9._-]+/g, "-")
+      .replace(/^[._-]+|[._-]+$/g, "")
+      .replace(/\.{2,}/g, ".")
+      .slice(0, 77)
+      .replace(/[._-]+$/g, "");
+    if (!cleanStem || !/[a-zA-Z0-9]/.test(cleanStem)) {
+      cleanStem = `rule-${Date.now()}`;
+    }
+    const cleanFile = `${cleanStem}.md`;
+    if (!SAFE_RULE_FILE_RE.test(cleanFile) || cleanFile.startsWith(".") || isWindowsReservedDeviceName(cleanFile)) {
       return { ok: false, error: "INVALID_FILENAME" };
     }
     if (scope === "workspace") {
-      const wsAgents = resolveWorkspaceAgentsDir(workspacePath);
+      const wsAgents = resolveWorkspaceAgentsDir(workspacePath, allowedWorkspaces);
       if (!wsAgents) return { ok: false, error: "NO_WORKSPACE" };
       targetPath = path.join(wsAgents, "rules", cleanFile);
     } else {
@@ -440,17 +742,16 @@ function saveRule(payload = {}) {
     }
   }
 
-  if (!isPathInside(targetPath, allowedRoots)) {
+  if (isUncPath(payload.path) || !isPathInside(targetPath, allowedRoots)) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
   if (!/\.md(?:\.disabled)?$/i.test(path.basename(targetPath))) {
     return { ok: false, error: "INVALID_RULE_FILE" };
   }
-  try {
-    if (fs.existsSync(targetPath) && fs.lstatSync(targetPath).isSymbolicLink()) {
-      return { ok: false, error: "PATH_NOT_ALLOWED" };
-    }
-  } catch {
+  if (isWindowsReservedDeviceName(path.basename(targetPath))) {
+    return { ok: false, error: "INVALID_FILENAME" };
+  }
+  if (!isAllowedRuleLocation(targetPath, workspacePath, allowedWorkspaces)) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
 
@@ -458,30 +759,45 @@ function saveRule(payload = {}) {
   const baseNoDisabled = targetPath.replace(/\.disabled$/i, "");
   const finalPath = enabled ? baseNoDisabled : `${baseNoDisabled}.disabled`;
 
-  if (typeof payload.content === "string") {
-    writeFileAtomic(finalPath, payload.content);
-  } else if (typeof payload.body === "string") {
-    const meta = {};
-    if (payload.description) meta.description = String(payload.description).slice(0, 200);
-    if (payload.trigger && payload.trigger !== "always_on") meta.trigger = String(payload.trigger).slice(0, 40);
-    writeFileAtomic(finalPath, buildMarkdownWithFrontmatter(meta, payload.body));
-  } else if (fs.existsSync(targetPath) && targetPath !== finalPath) {
-    fs.renameSync(targetPath, finalPath);
+  if (!isPathInside(finalPath, allowedRoots) || !isAllowedRuleLocation(finalPath, workspacePath, allowedWorkspaces)) {
+    return { ok: false, error: "PATH_NOT_ALLOWED" };
+  }
+  if (isSymlinkPath(targetPath) || isSymlinkPath(finalPath)) {
+    return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
 
-  if (targetPath !== finalPath && fs.existsSync(targetPath)) {
+  try {
+    if (typeof payload.content === "string") {
+      writeFileAtomic(finalPath, payload.content);
+    } else if (typeof payload.body === "string") {
+      const existingRaw = fs.existsSync(targetPath) ? readTextSafe(targetPath) : (fs.existsSync(finalPath) ? readTextSafe(finalPath) : "");
+      const prevMeta = existingRaw ? parseMarkdownFrontmatter(existingRaw).meta : {};
+      const meta = Object.assign({}, prevMeta);
+      if (Object.prototype.hasOwnProperty.call(payload, "description")) {
+        if (payload.description) meta.description = String(payload.description).slice(0, 200);
+        else delete meta.description;
+      }
+      if (Object.prototype.hasOwnProperty.call(payload, "trigger")) {
+        if (payload.trigger && payload.trigger !== "always_on") meta.trigger = String(payload.trigger).slice(0, 40);
+        else delete meta.trigger;
+      }
+      writeFileAtomic(finalPath, buildMarkdownWithFrontmatter(meta, payload.body));
+    } else if (fs.existsSync(targetPath) && !isSamePathFs(targetPath, finalPath)) {
+      fs.renameSync(targetPath, finalPath);
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err && err.code === "SYMLINK_NOT_ALLOWED" ? "PATH_NOT_ALLOWED" : (err && err.message ? err.message : "WRITE_FAILED"),
+    };
+  }
+
+  if (!isSamePathFs(targetPath, finalPath) && fs.existsSync(targetPath)) {
     try { fs.unlinkSync(targetPath); } catch {}
   }
 
   return { ok: true, path: finalPath, enabled };
 }
-
-const CYR_TO_LATIN = {
-  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "yo", ж: "zh", з: "z",
-  и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r",
-  с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch",
-  ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
-};
 
 function slugifySkillName(input) {
   const lowered = String(input || "").toLowerCase();
@@ -525,16 +841,24 @@ function parseShellArgs(argsText) {
   return out;
 }
 
-function deleteRule(payload = {}) {
+function deleteRule(payload = {}, securityOpts = {}) {
+  const allowedWorkspaces = Array.isArray(securityOpts && securityOpts.allowedWorkspaces) ? securityOpts.allowedWorkspaces : null;
   const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath.trim() : "";
-  const filePath = typeof payload.path === "string" ? path.resolve(payload.path.trim()) : "";
-  if (!filePath || !isPathInside(filePath, getAllowedRoots(workspacePath))) {
+  const rawPath = typeof payload.path === "string" ? payload.path.trim() : "";
+  const filePath = rawPath && !isUncPath(rawPath) ? path.resolve(rawPath) : "";
+  if (!filePath || !isPathInside(filePath, getAllowedRoots(workspacePath, allowedWorkspaces))) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
   if (!/\.md(?:\.disabled)?$/i.test(path.basename(filePath))) {
     return { ok: false, error: "INVALID_RULE_FILE" };
   }
+  if (!isAllowedRuleLocation(filePath, workspacePath, allowedWorkspaces)) {
+    return { ok: false, error: "PATH_NOT_ALLOWED" };
+  }
   try {
+    if (isSymlinkPath(filePath)) {
+      return { ok: false, error: "PATH_NOT_ALLOWED" };
+    }
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
@@ -544,8 +868,9 @@ function deleteRule(payload = {}) {
   }
 }
 
-function saveSkill(payload = {}) {
+function saveSkill(payload = {}, securityOpts = {}) {
   const scope = payload.scope === "workspace" ? "workspace" : "global";
+  const allowedWorkspaces = Array.isArray(securityOpts && securityOpts.allowedWorkspaces) ? securityOpts.allowedWorkspaces : null;
   const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath.trim() : "";
   const rawSlug = typeof payload.slug === "string" && payload.slug.trim()
     ? slugifySkillName(payload.slug.trim())
@@ -556,13 +881,13 @@ function saveSkill(payload = {}) {
   }
   let baseDir = "";
   if (scope === "workspace") {
-    const wsAgents = resolveWorkspaceAgentsDir(workspacePath);
+    const wsAgents = resolveWorkspaceAgentsDir(workspacePath, allowedWorkspaces);
     if (!wsAgents) return { ok: false, error: "NO_WORKSPACE" };
     baseDir = path.join(wsAgents, "skills", slug);
   } else {
     baseDir = path.join(getGlobalConfigDir(), "skills", slug);
   }
-  if (!isPathInside(baseDir, getAllowedRoots(workspacePath))) {
+  if (!isPathInside(baseDir, getAllowedRoots(workspacePath, allowedWorkspaces))) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
 
@@ -573,20 +898,31 @@ function saveSkill(payload = {}) {
   const targetPath = path.join(baseDir, enabled ? "SKILL.md" : "SKILL.md.disabled");
   const otherPath = path.join(baseDir, enabled ? "SKILL.md.disabled" : "SKILL.md");
 
+  if (isSymlinkPath(path.dirname(baseDir)) || isSymlinkPath(baseDir) || isSymlinkPath(targetPath) || isSymlinkPath(otherPath)) {
+    return { ok: false, error: "PATH_NOT_ALLOWED" };
+  }
+
   const content = typeof payload.content === "string" && payload.content.trim()
     ? payload.content
     : buildMarkdownWithFrontmatter({ name, description }, body || `# ${name}\n\nОпишите инструкцию для агента...\n`);
 
-  writeFileAtomic(targetPath, content);
-  if (fs.existsSync(otherPath)) {
+  try {
+    writeFileAtomic(targetPath, content);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err && err.code === "SYMLINK_NOT_ALLOWED" ? "PATH_NOT_ALLOWED" : (err && err.message ? err.message : "WRITE_FAILED"),
+    };
+  }
+  if (fs.existsSync(otherPath) && !isSymlinkPath(otherPath)) {
     try { fs.unlinkSync(otherPath); } catch {}
   }
   return { ok: true, slug, path: targetPath, dir: baseDir, enabled };
 }
 
-function resolveMcpConfigPath(scope, workspacePath) {
+function resolveMcpConfigPath(scope, workspacePath, allowedWorkspaces) {
   if (scope === "workspace") {
-    const wsAgents = resolveWorkspaceAgentsDir(workspacePath);
+    const wsAgents = resolveWorkspaceAgentsDir(workspacePath, allowedWorkspaces);
     if (!wsAgents) return "";
     return path.join(wsAgents, "mcp_config.json");
   }
@@ -594,6 +930,7 @@ function resolveMcpConfigPath(scope, workspacePath) {
 }
 
 function readMcpConfigStrict(cfgPath) {
+  if (isSymlinkPath(cfgPath)) return { ok: false, error: "PATH_NOT_ALLOWED" };
   if (!fs.existsSync(cfgPath)) return { ok: true, exists: false, data: null };
   let raw = "";
   try {
@@ -613,19 +950,20 @@ function readMcpConfigStrict(cfgPath) {
   }
 }
 
-function saveMcpServer(payload = {}) {
+function saveMcpServer(payload = {}, securityOpts = {}) {
   if (payload.scope === "plugin") {
     return { ok: false, error: "PLUGIN_MCP_READONLY" };
   }
   const scope = payload.scope === "workspace" ? "workspace" : "global";
+  const allowedWorkspaces = Array.isArray(securityOpts && securityOpts.allowedWorkspaces) ? securityOpts.allowedWorkspaces : null;
   const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath.trim() : "";
   const name = typeof payload.name === "string" ? payload.name.trim().slice(0, 80) : "";
   const RESERVED_MCP_KEYS = new Set(["mcpServers", "__proto__", "constructor", "prototype"]);
   if (!name || RESERVED_MCP_KEYS.has(name) || /[^a-zA-Z0-9._-]/.test(name)) {
     return { ok: false, error: "INVALID_MCP_NAME" };
   }
-  const cfgPath = resolveMcpConfigPath(scope, workspacePath);
-  if (!cfgPath || !isPathInside(cfgPath, getAllowedRoots(workspacePath))) {
+  const cfgPath = resolveMcpConfigPath(scope, workspacePath, allowedWorkspaces);
+  if (!cfgPath || isSymlinkPath(cfgPath) || !isPathInside(cfgPath, getAllowedRoots(workspacePath, allowedWorkspaces))) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
   const readRes = readMcpConfigStrict(cfgPath);
@@ -633,12 +971,19 @@ function saveMcpServer(payload = {}) {
     return { ok: false, error: readRes.error };
   }
   const rootObj = readRes.data && typeof readRes.data === "object" ? readRes.data : {};
+  if (
+    Object.prototype.hasOwnProperty.call(rootObj, "mcpServers") &&
+    rootObj.mcpServers !== undefined &&
+    (!rootObj.mcpServers || typeof rootObj.mcpServers !== "object" || Array.isArray(rootObj.mcpServers))
+  ) {
+    return { ok: false, error: "MALFORMED_MCP_CONFIG" };
+  }
   const isFlatMap =
     !rootObj.mcpServers &&
     Object.values(rootObj).some((v) => v && typeof v === "object" && !Array.isArray(v) && (v.command || v.url || v.serverUrl || v.httpUrl));
-  const targetMap = isFlatMap ? rootObj : (rootObj.mcpServers && typeof rootObj.mcpServers === "object" ? rootObj.mcpServers : (rootObj.mcpServers = {}));
+  const targetMap = isFlatMap ? rootObj : (rootObj.mcpServers || (rootObj.mcpServers = {}));
 
-  const prev = targetMap[name] && typeof targetMap[name] === "object"
+  const prev = targetMap[name] && typeof targetMap[name] === "object" && !Array.isArray(targetMap[name])
     ? Object.assign({}, targetMap[name])
     : {};
   const next = Object.assign({}, prev);
@@ -648,7 +993,9 @@ function saveMcpServer(payload = {}) {
     else delete next.command;
   }
   if (Array.isArray(payload.args)) {
-    next.args = payload.args.map((a) => String(a)).filter(Boolean);
+    next.args = payload.args
+      .filter((a) => typeof a === "string" || typeof a === "number" || typeof a === "boolean")
+      .map((a) => (typeof a === "string" ? a : String(a)));
   } else if (typeof payload.argsText === "string") {
     const parsedArgs = parseShellArgs(payload.argsText);
     if (parsedArgs.length > 0) next.args = parsedArgs;
@@ -665,10 +1012,13 @@ function saveMcpServer(payload = {}) {
       delete next.httpUrl;
     }
   }
-  if (payload.env && typeof payload.env === "object") {
+  if (payload.env && typeof payload.env === "object" && !Array.isArray(payload.env)) {
     const cleanEnv = {};
     for (const [k, v] of Object.entries(payload.env)) {
-      if (k && String(k).trim()) cleanEnv[String(k).trim()] = String(v || "");
+      const key = k ? String(k).trim() : "";
+      if (key && !UNSAFE_META_KEYS.has(key)) {
+        cleanEnv[key] = v == null ? "" : String(v);
+      }
     }
     if (Object.keys(cleanEnv).length > 0) next.env = cleanEnv;
     else delete next.env;
@@ -683,31 +1033,59 @@ function saveMcpServer(payload = {}) {
   }
 
   targetMap[name] = next;
-  writeFileAtomic(cfgPath, JSON.stringify(rootObj, null, 2) + "\n");
+  try {
+    writeFileAtomic(cfgPath, JSON.stringify(rootObj, null, 2) + "\n");
+  } catch (err) {
+    return {
+      ok: false,
+      error: err && err.code === "SYMLINK_NOT_ALLOWED" ? "PATH_NOT_ALLOWED" : (err && err.message ? err.message : "WRITE_FAILED"),
+    };
+  }
   return { ok: true, name, path: cfgPath, server: next };
 }
 
-function deleteMcpServer(payload = {}) {
+function deleteMcpServer(payload = {}, securityOpts = {}) {
   if (payload.scope === "plugin") {
     return { ok: false, error: "PLUGIN_MCP_READONLY" };
   }
   const scope = payload.scope === "workspace" ? "workspace" : "global";
+  const allowedWorkspaces = Array.isArray(securityOpts && securityOpts.allowedWorkspaces) ? securityOpts.allowedWorkspaces : null;
   const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath.trim() : "";
   const name = typeof payload.name === "string" ? payload.name.trim() : "";
-  const cfgPath = resolveMcpConfigPath(scope, workspacePath);
+  const cfgPath = resolveMcpConfigPath(scope, workspacePath, allowedWorkspaces);
   const RESERVED_MCP_KEYS = new Set(["mcpServers", "__proto__", "constructor", "prototype"]);
-  if (!name || RESERVED_MCP_KEYS.has(name) || !cfgPath || !isPathInside(cfgPath, getAllowedRoots(workspacePath))) {
+  if (!name || RESERVED_MCP_KEYS.has(name) || !cfgPath || isSymlinkPath(cfgPath) || !isPathInside(cfgPath, getAllowedRoots(workspacePath, allowedWorkspaces))) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
   const readRes = readMcpConfigStrict(cfgPath);
   if (!readRes.ok) return { ok: false, error: readRes.error };
   const existing = readRes.data;
-  if (existing && existing.mcpServers && Object.prototype.hasOwnProperty.call(existing.mcpServers, name)) {
-    delete existing.mcpServers[name];
-    writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n");
-  } else if (existing && Object.prototype.hasOwnProperty.call(existing, name)) {
-    delete existing[name];
-    writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n");
+  if (
+    existing &&
+    Object.prototype.hasOwnProperty.call(existing, "mcpServers") &&
+    existing.mcpServers !== undefined &&
+    (!existing.mcpServers || typeof existing.mcpServers !== "object" || Array.isArray(existing.mcpServers))
+  ) {
+    return { ok: false, error: "MALFORMED_MCP_CONFIG" };
+  }
+  try {
+    if (existing && existing.mcpServers && typeof existing.mcpServers === "object" && !Array.isArray(existing.mcpServers)) {
+      if (Object.prototype.hasOwnProperty.call(existing.mcpServers, name)) {
+        delete existing.mcpServers[name];
+        writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n");
+      }
+    } else if (existing && Object.prototype.hasOwnProperty.call(existing, name)) {
+      const entry = existing[name];
+      if (entry && typeof entry === "object" && !Array.isArray(entry) && (entry.command || entry.url || entry.serverUrl || entry.httpUrl)) {
+        delete existing[name];
+        writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n");
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err && err.code === "SYMLINK_NOT_ALLOWED" ? "PATH_NOT_ALLOWED" : (err && err.message ? err.message : "WRITE_FAILED"),
+    };
   }
   return { ok: true };
 }

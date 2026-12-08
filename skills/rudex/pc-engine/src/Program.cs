@@ -1,7 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using System.Text;
+
+[assembly: AssemblyTitle("rudex-pc")]
+[assembly: AssemblyDescription("Rudex PC Desktop Automation Engine")]
+[assembly: AssemblyProduct("Rudex PC Engine")]
+[assembly: AssemblyVersion("6.3.0.0")]
+[assembly: AssemblyFileVersion("6.3.0.0")]
+[assembly: AssemblyInformationalVersion("6.3.0")]
 
 namespace WinPilot
 {
@@ -28,8 +36,19 @@ namespace WinPilot
 
             if (first == "--stop-daemon")
             {
-                Console.WriteLine(PipeDaemon.SendRequest("__shutdown", null));
-                return 0;
+                try
+                {
+                    Console.WriteLine(PipeDaemon.SendRequest("__shutdown", null));
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Dictionary<string, object> err = new Dictionary<string, object>();
+                    err["ok"] = false;
+                    err["error"] = ex.Message;
+                    Console.WriteLine(JsonLite.Serialize(err));
+                    return 1;
+                }
             }
 
             if (first == "--help" || first == "-h")
@@ -59,22 +78,47 @@ namespace WinPilot
             if (direct)
             {
                 CommandRouter router = new CommandRouter();
-                Dictionary<string, object> res = router.Execute(tool, toolArgs);
-                string serialized = JsonLite.Serialize(res);
-                if (!string.IsNullOrEmpty(outFile))
+                try
                 {
-                    try { System.IO.File.WriteAllText(outFile, serialized, new UTF8Encoding(false)); } catch { }
+                    Dictionary<string, object> res = router.Execute(tool, toolArgs);
+                    string serialized = JsonLite.Serialize(res);
+                    if (!string.IsNullOrEmpty(outFile))
+                    {
+                        try { System.IO.File.WriteAllText(outFile, serialized, new UTF8Encoding(false)); } catch { }
+                    }
+                    else
+                    {
+                        Console.WriteLine(serialized);
+                    }
+                    return JsonLite.GetBool(res, "ok", false) ? 0 : 1;
                 }
-                else
+                finally
                 {
-                    Console.WriteLine(serialized);
+                    try { InputEngine.ReleaseAllHeldKeys(); } catch { }
                 }
-                return JsonLite.GetBool(res, "ok", false) ? 0 : 1;
             }
             else
             {
-                string resp = PipeDaemon.SendRequest(tool, toolArgs);
-                Console.WriteLine(resp);
+                string resp;
+                try
+                {
+                    resp = PipeDaemon.SendRequest(tool, toolArgs);
+                }
+                catch (Exception ex)
+                {
+                    Dictionary<string, object> err = new Dictionary<string, object>();
+                    err["ok"] = false;
+                    err["error"] = ex.Message;
+                    resp = JsonLite.Serialize(err);
+                }
+                if (!string.IsNullOrEmpty(outFile))
+                {
+                    try { System.IO.File.WriteAllText(outFile, resp, new UTF8Encoding(false)); } catch { }
+                }
+                else
+                {
+                    Console.WriteLine(resp);
+                }
                 Dictionary<string, object> parsed = JsonLite.ParseObject(resp);
                 return JsonLite.GetBool(parsed, "ok", false) ? 0 : 1;
             }
@@ -157,7 +201,7 @@ namespace WinPilot
 
         private static void PrintHelp()
         {
-            Console.WriteLine("Rudex PC Desktop Automation Engine v7.2");
+            Console.WriteLine("Rudex PC Desktop Automation Engine v6.3.0");
             Console.WriteLine("Usage:");
             Console.WriteLine("  rudex-pc.exe --mcp                  Run MCP JSON-RPC 2.0 stdio server");
             Console.WriteLine("  rudex-pc.exe --daemon               Run warm Named Pipe daemon");

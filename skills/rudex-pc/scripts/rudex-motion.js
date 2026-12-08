@@ -42,31 +42,46 @@ function hasBinary(cmd) {
   return found;
 }
 
+function finiteOr(v, fallback) {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function isFiniteNumericInput(v) {
+  if (typeof v === "number") return Number.isFinite(v);
+  if (typeof v === "string" && v.trim() !== "") return Number.isFinite(Number(v));
+  return false;
+}
+
 function sanitizeFileSlug(raw, fallback) {
-  const cleaned = String(raw || "")
+  let cleaned = String(raw || "")
     .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_")
     .replace(/\s+/g, " ")
     .replace(/[. ]+$/g, "")
     .replace(/^[. ]+/g, "")
     .trim();
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(cleaned)) {
+    cleaned = `_${cleaned}`;
+  }
   return cleaned || fallback;
 }
 
 function parseHexColor(str, fallback = [255, 255, 255, 255]) {
   const s = String(str || "").trim().replace(/^#/, "");
-  if (s.length === 6) {
+  if (/^[0-9a-fA-F]{6}$/.test(s)) {
     const n = parseInt(s, 16);
-    if (Number.isFinite(n)) return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
   }
-  if (s.length === 8) {
+  if (/^[0-9a-fA-F]{8}$/.test(s)) {
     const n = parseInt(s, 16);
-    if (Number.isFinite(n)) return [(n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+    return [(n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
-  if (s.length === 3) {
+  if (/^[0-9a-fA-F]{3}$/.test(s)) {
     const r = parseInt(s[0] + s[0], 16);
     const g = parseInt(s[1] + s[1], 16);
     const b = parseInt(s[2] + s[2], 16);
-    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return [r, g, b, 255];
+    return [r, g, b, 255];
   }
   return fallback;
 }
@@ -138,6 +153,8 @@ function decodeWavPcm16Mono(buf) {
     throw new Error("Not a standard RIFF WAVE file");
   }
   let off = 12;
+  let audioFormat = 0;
+  let hasFmt = false;
   let channels = 1;
   let sampleRate = 44100;
   let bitsPerSample = 16;
@@ -146,16 +163,23 @@ function decodeWavPcm16Mono(buf) {
     const id = buf.toString("ascii", off, off + 4);
     const sz = buf.readUInt32LE(off + 4);
     if (id === "fmt " && sz >= 16) {
+      if (off + 24 > buf.length) {
+        throw new Error("Truncated WAV fmt chunk");
+      }
+      audioFormat = buf.readUInt16LE(off + 8);
       channels = buf.readUInt16LE(off + 10);
       sampleRate = buf.readUInt32LE(off + 12);
       bitsPerSample = buf.readUInt16LE(off + 22);
+      hasFmt = true;
     } else if (id === "data") {
       dataSlice = buf.subarray(off + 8, Math.min(buf.length, off + 8 + sz));
       break;
     }
-    off += 8 + sz + (sz % 2);
+    const step = 8 + sz + (sz % 2);
+    if (step <= 0) break;
+    off += step;
   }
-  if (!dataSlice || bitsPerSample !== 16 || channels < 1 || sampleRate < 1) {
+  if (!hasFmt || audioFormat !== 1 || !dataSlice || bitsPerSample !== 16 || channels < 1 || sampleRate < 1) {
     throw new Error("Unsupported WAV PCM format (expected 16-bit PCM RIFF WAVE)");
   }
   const frames = Math.floor(dataSlice.length / (2 * channels));
@@ -197,14 +221,25 @@ function loadAudioMonoFloat(audioPath, targetSr = 44100) {
       }
     }
   }
-  const rawBuf = fs.readFileSync(audioPath);
-  const isWav = rawBuf.length >= 12 && rawBuf.toString("ascii", 0, 4) === "RIFF" && rawBuf.toString("ascii", 8, 12) === "WAVE";
+  let isWav = false;
+  let fd = -1;
+  try {
+    fd = fs.openSync(audioPath, "r");
+    const hdr = Buffer.alloc(12);
+    const n = fs.readSync(fd, hdr, 0, 12, 0);
+    isWav = n >= 12 && hdr.toString("ascii", 0, 4) === "RIFF" && hdr.toString("ascii", 8, 12) === "WAVE";
+  } finally {
+    if (fd >= 0) {
+      try { fs.closeSync(fd); } catch (_e) {}
+    }
+  }
   if (!isWav) {
     if (!ffmpegAvailable) {
       throw new Error(`ffmpeg not found in PATH: install ffmpeg to analyze non-WAV media (or provide a 16-bit PCM .wav file): ${audioPath}`);
     }
     throw new Error(`ffmpeg could not decode audio stream from ${audioPath}${lastFfmpegErr ? `: ${lastFfmpegErr}` : ""}`);
   }
+  const rawBuf = fs.readFileSync(audioPath);
   return decodeWavPcm16Mono(rawBuf);
 }
 
@@ -282,11 +317,11 @@ function analyzeAudioFile(audioPath, opts = {}) {
     }
   }
 
-  // Estimate BPM via autocorrelation of flux in 78..182 BPM
+  // Estimate BPM via autocorrelation of flux in 78..182 BPM (0 on silence)
   const minLag = Math.max(1, Math.round(((60 / 182) * sampleRate) / hop));
   const maxLag = Math.max(minLag + 1, Math.round(((60 / 78) * sampleRate) / hop));
   let bestLag = Math.round(((60 / 120) * sampleRate) / hop);
-  let bestCorr = -1;
+  let bestCorr = 0;
   for (let lag = minLag; lag <= maxLag && lag < numHops; lag += 1) {
     let sum = 0;
     for (let i = 0; i + lag < numHops; i += 1) {
@@ -299,7 +334,9 @@ function analyzeAudioFile(audioPath, opts = {}) {
       bestLag = lag;
     }
   }
-  const bpm = Number(((60 * sampleRate) / (bestLag * hop)).toFixed(1));
+  const bpm = bestCorr > 0 && maxFlux > 1e-6
+    ? Number(((60 * sampleRate) / (bestLag * hop)).toFixed(1))
+    : 0;
 
   // Per-video-frame RMS envelope (for lip-sync & audio-reactive animation)
   const totalFrames = Math.max(1, Math.ceil(duration * fps));
@@ -345,13 +382,23 @@ function normalizeProjectSpec(rawSpec) {
     } catch (_e) {}
   }
 
-  const audioStart = Math.max(0, Number(spec.audio_start) || 0);
-  const bpm = Number(spec.bpm) || (audioAnalysis && audioAnalysis.bpm) || 128;
-  const duration = Math.max(0.5, Number(spec.duration) || (audioAnalysis ? Math.max(0.5, audioAnalysis.duration - audioStart) : 8.0));
+  const audioStart = Math.max(0, finiteOr(spec.audio_start, 0));
+  const rawBpm = finiteOr(spec.bpm, 0) || (audioAnalysis && audioAnalysis.bpm > 0 ? audioAnalysis.bpm : 0) || 128;
+  const bpm = Math.max(20, Math.min(400, Number.isFinite(rawBpm) ? rawBpm : 128));
+  const specDur = finiteOr(spec.duration, 0);
+  const duration = Math.max(0.5, specDur > 0 ? specDur : (audioAnalysis ? Math.max(0.5, audioAnalysis.duration - audioStart) : 8.0));
 
   let beats;
   if (Array.isArray(spec.beats)) {
-    beats = spec.beats.map((b) => (typeof b === "number" ? { time: b, strength: 0.85, kind: "beat" } : Object.assign({}, b)));
+    beats = spec.beats.map((b) => {
+      if (typeof b === "number") {
+        return { time: Number.isFinite(b) ? b : 0, strength: 0.85, kind: "beat" };
+      }
+      const obj = b && typeof b === "object" ? Object.assign({}, b) : {};
+      const tVal = Number(obj.time);
+      obj.time = Number.isFinite(tVal) ? tVal : 0;
+      return obj;
+    });
   } else if (audioAnalysis) {
     beats = audioAnalysis.beats
       .map((b) => ({ time: Number((b.time - audioStart).toFixed(4)), strength: b.strength, kind: b.kind }))
@@ -363,8 +410,10 @@ function normalizeProjectSpec(rawSpec) {
 
   if (beats.length === 0 && spec.generate_bpm_beats !== false && bpm > 0) {
     const step = 60 / bpm;
-    const offset = Number(spec.beat_offset) || 0;
-    for (let t = offset; t < duration; t += step) {
+    const rawOff = Number(spec.beat_offset);
+    const offset = Number.isFinite(rawOff) ? Math.max(0, rawOff) : 0;
+    const maxBeats = 20000;
+    for (let t = offset; t < duration && beats.length < maxBeats; t += step) {
       beats.push({ time: Number(t.toFixed(4)), strength: 0.85, kind: "beat" });
     }
   }
@@ -380,7 +429,7 @@ function normalizeProjectSpec(rawSpec) {
     beats,
     audio_path: spec.audio_path || "",
     audio_start: audioStart,
-    audio_volume: spec.audio_volume !== undefined ? Number(spec.audio_volume) : 1.0,
+    audio_volume: Math.max(0, Math.min(4, finiteOr(spec.audio_volume, 1.0))),
     background: spec.background || { from: "#141225" },
     layers: Array.isArray(spec.layers) ? spec.layers : [],
     texts: Array.isArray(spec.texts) ? spec.texts : [],
@@ -398,7 +447,10 @@ function resolveDefaultCapCutDraftsDir() {
     return path.join(localApp, "CapCut", "User Data", "Projects", "com.lveditor.draft");
   }
   if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Movies", "CapCut", "User Data", "Projects", "com.lveditor.draft");
+    const stdDir = path.join(os.homedir(), "Movies", "CapCut", "User Data", "Projects", "com.lveditor.draft");
+    const sandboxDir = path.join(os.homedir(), "Library", "Containers", "com.lemon.lvoverseas", "Data", "Movies", "CapCut", "User Data", "Projects", "com.lveditor.draft");
+    if (!fs.existsSync(stdDir) && fs.existsSync(sandboxDir)) return sandboxDir;
+    return stdDir;
   }
   return path.join(os.homedir(), "Documents", "CapCutDrafts");
 }
@@ -438,6 +490,7 @@ function exportCapCutDraft(specOrPath, opts = {}) {
 
   for (let i = 0; i < scene.layers.length; i += 1) {
     const l = scene.layers[i];
+    if (!l || typeof l !== "object") continue;
     const srcPath = l.path || l.video_path || l.image_path || (Array.isArray(l.frames) && l.frames[0] ? (typeof l.frames[0] === "string" ? l.frames[0] : l.frames[0].image_path) : "");
     if (!srcPath || !fs.existsSync(srcPath)) continue;
     const absPath = path.resolve(srcPath).replace(/\\/g, "/");
@@ -447,10 +500,12 @@ function exportCapCutDraft(specOrPath, opts = {}) {
     const speedId = capcutUuid();
     const canvasId = capcutUuid();
     const isVid = /\.(mp4|mov|m4v|webm|mkv|avi|wmv|flv)$/i.test(srcPath);
-    const startUs = Math.round((Number(l.start) || 0) * 1_000_000);
-    const endUs = Math.round((l.end !== undefined ? Number(l.end) : scene.duration) * 1_000_000);
+    const startSec = Math.max(0, finiteOr(l.start, 0));
+    const endSec = finiteOr(l.end, scene.duration);
+    const startUs = Math.round(startSec * 1_000_000);
+    const endUs = Math.round(endSec * 1_000_000);
     const segDurUs = Math.max(100_000, endUs - startUs);
-    const srcStartUs = Math.max(0, Math.round((Number(l.source_start) || 0) * 1_000_000));
+    const srcStartUs = Math.max(0, Math.round(finiteOr(l.source_start, 0) * 1_000_000));
 
     materials.videos.push({
       id: matId,
@@ -472,23 +527,30 @@ function exportCapCutDraft(specOrPath, opts = {}) {
     materials.speeds.push({ id: speedId, type: "speed", mode: 0, speed: 1.0, curve_speed: null });
     materials.canvases.push({ id: canvasId, type: "canvas_color", color: "", blur: 0.0, image: "" });
 
-    const normX = l.x !== undefined ? ((Number(l.x) - scene.width * 0.5) / (scene.width * 0.5)) : 0.0;
-    const normY = l.y !== undefined ? -((Number(l.y) - scene.height * 0.5) / (scene.height * 0.5)) : 0.0;
-    const sc = Number(l.scale) || 1.0;
+    const lx = finiteOr(l.x, scene.width * 0.5);
+    const ly = finiteOr(l.y, scene.height * 0.5);
+    const normX = (lx - scene.width * 0.5) / (scene.width * 0.5);
+    const normY = -((ly - scene.height * 0.5) / (scene.height * 0.5));
+    const sc = finiteOr(l.scale, 1.0);
+    const alphaVal = Math.max(0, Math.min(1, finiteOr(l.opacity, 1.0)));
+    const rotVal = finiteOr(l.rotation, 0.0);
 
     const commonKeyframes = [];
     if (l.keyframes && Array.isArray(l.keyframes.scale) && l.keyframes.scale.length > 0) {
-      const makeScaleKf = (propType) => ({
-        id: capcutUuid(),
-        property_type: propType,
-        keyframe_list: l.keyframes.scale.map((k) => ({
+      const validScaleKfs = l.keyframes.scale.filter((k) => k && typeof k === "object" && isFiniteNumericInput(k.time) && isFiniteNumericInput(k.value));
+      if (validScaleKfs.length > 0) {
+        const makeScaleKf = (propType) => ({
           id: capcutUuid(),
-          time_offset: Math.max(0, Math.round((Number(k.time) * 1_000_000) - startUs)),
-          values: [Number(k.value)],
-          curveType: "Line",
-        })),
-      });
-      commonKeyframes.push(makeScaleKf("KFTypeScaleX"), makeScaleKf("KFTypeScaleY"));
+          property_type: propType,
+          keyframe_list: validScaleKfs.map((k) => ({
+            id: capcutUuid(),
+            time_offset: Math.max(0, Math.round((Number(k.time) * 1_000_000) - startUs)),
+            values: [Number(k.value)],
+            curveType: "Line",
+          })),
+        });
+        commonKeyframes.push(makeScaleKf("KFTypeScaleX"), makeScaleKf("KFTypeScaleY"));
+      }
     }
 
     tracks.push({
@@ -506,9 +568,9 @@ function exportCapCutDraft(specOrPath, opts = {}) {
         volume: 1.0,
         visible: true,
         clip: {
-          alpha: l.opacity !== undefined ? Number(l.opacity) : 1.0,
+          alpha: alphaVal,
           flip: { horizontal: Boolean(l.flip_x), vertical: false },
-          rotation: Number(l.rotation) || 0.0,
+          rotation: rotVal,
           scale: { x: sc, y: sc },
           transform: { x: Number(normX.toFixed(4)), y: Number(normY.toFixed(4)) },
         },
@@ -518,23 +580,28 @@ function exportCapCutDraft(specOrPath, opts = {}) {
     });
   }
 
-  const textEntries = [
-    ...scene.texts.map((t) => ({ text: t.text, start: t.start || 0, end: t.end ?? scene.duration, y: t.y, color: t.color || "#FFFFFF", size: t.font_size || 52 })),
-    ...scene.subtitles.map((s) => ({ text: s.text, start: s.start || 0, end: s.end ?? scene.duration, y: s.y ?? scene.height * 0.86, color: s.color || "#FFFFFF", size: s.font_size || 42 })),
-  ];
-  if (textEntries.length > 0) {
-    const textSegments = [];
-    for (const te of textEntries) {
+  const buildTextTrackSegments = (list, defaultY, defaultSize) => {
+    const built = [];
+    for (const raw of list) {
+      if (!raw || typeof raw !== "object") continue;
       const matId = capcutUuid();
-      const startUs = Math.round(Number(te.start) * 1_000_000);
-      const durSegUs = Math.max(100_000, Math.round((Number(te.end) - Number(te.start)) * 1_000_000));
-      const rgb = parseHexColor(te.color).slice(0, 3).map((v) => Number((v / 255).toFixed(3)));
+      const tStart = Math.max(0, finiteOr(raw.start, 0));
+      const tEnd = finiteOr(raw.end, scene.duration);
+      const startUs = Math.round(tStart * 1_000_000);
+      const durSegUs = Math.max(100_000, Math.round((tEnd - tStart) * 1_000_000));
+      const endUs = startUs + durSegUs;
+      const fontSizePx = Math.max(8, finiteOr(raw.font_size, defaultSize));
+      const colorHex = String(raw.color || "#FFFFFF");
+      const rgba = parseHexColor(colorHex);
+      const rgb = rgba.slice(0, 3).map((v) => Number((v / 255).toFixed(3)));
+      const textAlpha = Number((rgba[3] / 255).toFixed(3));
+      const txtStr = String(raw.text || "");
       const contentObj = {
-        text: String(te.text || ""),
+        text: txtStr,
         styles: [{
-          fill: { content: { render_type: "solid", solid: { alpha: 1.0, color: rgb } } },
-          range: [0, String(te.text || "").length],
-          size: Math.max(8, Math.round(Number(te.size) / 6)),
+          fill: { content: { render_type: "solid", solid: { alpha: textAlpha, color: rgb } } },
+          range: [0, txtStr.length],
+          size: Math.max(8, Math.round(fontSizePx / 6)),
           bold: true,
           strokes: [{ content: { render_type: "solid", solid: { alpha: 1.0, color: [0, 0, 0] } }, width: 0.08 }],
         }],
@@ -544,42 +611,74 @@ function exportCapCutDraft(specOrPath, opts = {}) {
         type: "text",
         content: JSON.stringify(contentObj),
         alignment: 1,
-        font_size: Math.max(8, Math.round(Number(te.size) / 6)),
-        text_color: te.color || "#FFFFFF",
-        text_alpha: 1.0,
+        font_size: Math.max(8, Math.round(fontSizePx / 6)),
+        text_color: colorHex,
+        text_alpha: textAlpha,
         has_shadow: true,
         check_flag: 47,
-        global_alpha: 1.0,
+        global_alpha: textAlpha,
       });
-      const normY = te.y !== undefined ? -((Number(te.y) - scene.height * 0.5) / (scene.height * 0.5)) : -0.72;
-      textSegments.push({
-        id: capcutUuid(),
-        material_id: matId,
-        source_timerange: { start: 0, duration: durSegUs },
-        target_timerange: { start: startUs, duration: durSegUs },
-        speed: 1.0,
-        volume: 1.0,
-        visible: true,
-        clip: {
-          alpha: 1.0,
-          flip: { horizontal: false, vertical: false },
-          rotation: 0,
-          scale: { x: 1.0, y: 1.0 },
-          transform: { x: 0.0, y: Number(normY.toFixed(4)) },
+      const yPx = raw.y !== undefined ? finiteOr(raw.y, defaultY) : defaultY;
+      const xPx = raw.x !== undefined ? finiteOr(raw.x, scene.width * 0.5) : scene.width * 0.5;
+      const normX = (xPx - scene.width * 0.5) / (scene.width * 0.5);
+      const normY = -((yPx - scene.height * 0.5) / (scene.height * 0.5));
+      built.push({
+        startUs,
+        endUs,
+        segment: {
+          id: capcutUuid(),
+          material_id: matId,
+          source_timerange: { start: 0, duration: durSegUs },
+          target_timerange: { start: startUs, duration: durSegUs },
+          speed: 1.0,
+          volume: 1.0,
+          visible: true,
+          clip: {
+            alpha: textAlpha,
+            flip: { horizontal: false, vertical: false },
+            rotation: 0,
+            scale: { x: 1.0, y: 1.0 },
+            transform: { x: Number(normX.toFixed(4)), y: Number(normY.toFixed(4)) },
+          },
+          common_keyframes: [],
+          extra_material_refs: [],
         },
-        common_keyframes: [],
-        extra_material_refs: [],
       });
     }
-    tracks.push({ id: capcutUuid(), type: "text", attribute: 0, flag: 0, segments: textSegments });
+    built.sort((a, b) => a.startUs - b.startUs || a.endUs - b.endUs);
+    const lanes = [];
+    for (const item of built) {
+      let placed = false;
+      for (const lane of lanes) {
+        if (item.startUs >= lane.endUs) {
+          lane.segments.push(item.segment);
+          lane.endUs = item.endUs;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) lanes.push({ endUs: item.endUs, segments: [item.segment] });
+    }
+    return lanes;
+  };
+
+  for (const lane of buildTextTrackSegments(scene.texts, scene.height * 0.86, 52)) {
+    tracks.push({ id: capcutUuid(), type: "text", attribute: 0, flag: 0, segments: lane.segments });
+  }
+  for (const lane of buildTextTrackSegments(scene.subtitles, scene.height * 0.86, 42)) {
+    tracks.push({ id: capcutUuid(), type: "text", attribute: 0, flag: 0, segments: lane.segments });
   }
 
+  let capcutBeatsExported = 0;
   if (scene.audio_path && fs.existsSync(scene.audio_path)) {
     const absAudio = path.resolve(scene.audio_path).replace(/\\/g, "/");
     const audMatId = capcutUuid();
     const beatMatId = capcutUuid();
     const speedId = capcutUuid();
     const audioStartUs = Math.round(scene.audio_start * 1_000_000);
+    // CapCut user_beats live in source audio file coordinates (matching source_timerange.start)
+    const userBeatsUs = scene.beats.map((b) => Math.max(0, Math.round((finiteOr(b && b.time, 0) + scene.audio_start) * 1_000_000)));
+    capcutBeatsExported = userBeatsUs.length;
     materials.audios.push({
       id: audMatId,
       type: "extract_music",
@@ -593,7 +692,7 @@ function exportCapCutDraft(specOrPath, opts = {}) {
     materials.beats.push({
       id: beatMatId,
       type: "beats",
-      user_beats: scene.beats.map((b) => Math.round(b.time * 1_000_000)),
+      user_beats: userBeatsUs,
       ai_beats: { beat_speed_infos: [], beats_path: "", beats_url: "", melo_id: "" },
       enable_ai_beats: false,
       gear: 404,
@@ -608,7 +707,7 @@ function exportCapCutDraft(specOrPath, opts = {}) {
       segments: [{
         id: capcutUuid(),
         material_id: audMatId,
-        source_timerange: { start: Math.round(scene.audio_start * 1_000_000), duration: durUs },
+        source_timerange: { start: audioStartUs, duration: durUs },
         target_timerange: { start: 0, duration: durUs },
         speed: 1.0,
         volume: scene.audio_volume,
@@ -660,12 +759,16 @@ function exportCapCutDraft(specOrPath, opts = {}) {
 
   const rootMetaPath = path.join(baseDraftsDir, "root_meta_info.json");
   let registeredInRoot = false;
+  let rootWarning;
   if (fs.existsSync(rootMetaPath)) {
     try {
       const rawRoot = fs.readFileSync(rootMetaPath, "utf8");
       const parsedRoot = JSON.parse(rawRoot.replace(/^\uFEFF/, ""));
       if (parsedRoot && Array.isArray(parsedRoot.all_draft_store)) {
-        fs.writeFileSync(`${rootMetaPath}.rudex.bak`, rawRoot, "utf8");
+        const bakPath = `${rootMetaPath}.rudex.bak`;
+        const origBakPath = `${rootMetaPath}.rudex.orig.bak`;
+        if (!fs.existsSync(origBakPath)) fs.writeFileSync(origBakPath, rawRoot, "utf8");
+        fs.writeFileSync(bakPath, rawRoot, "utf8");
         parsedRoot.all_draft_store = parsedRoot.all_draft_store.filter((d) => d && d.draft_name !== rawName && d.draft_id !== draftId);
         parsedRoot.all_draft_store.unshift(Object.assign({
           cloud_draft_cover: false,
@@ -686,7 +789,9 @@ function exportCapCutDraft(specOrPath, opts = {}) {
         }
         registeredInRoot = true;
       }
-    } catch (_e) {}
+    } catch (err) {
+      rootWarning = `Failed to update root_meta_info.json: ${err && err.message ? err.message : String(err)}`;
+    }
   }
 
   return {
@@ -696,8 +801,9 @@ function exportCapCutDraft(specOrPath, opts = {}) {
     draft_dir: draftFolder,
     draft_content_path: contentFile,
     registered_in_capcut_home: registeredInRoot,
+    warning: rootWarning,
     tracks_created: tracks.length,
-    beats_exported: scene.beats.length,
+    beats_exported: capcutBeatsExported,
   };
 }
 
@@ -709,8 +815,14 @@ function exportAfterEffectsJsx(specOrPath, opts = {}) {
   const scene = normalizeProjectSpec(specOrPath);
   const safeBase = sanitizeFileSlug(scene.name, "Rudex_Project").replace(/\s+/g, "_");
   const jsxPath = path.resolve(opts.output_path || path.join(os.tmpdir(), `${safeBase}.jsx`));
-  const aepPath = opts.aep_path ? path.resolve(opts.aep_path) : jsxPath.replace(/\.jsx$/i, ".aep");
+  const aepPath = opts.aep_path
+    ? path.resolve(opts.aep_path)
+    : (/\.jsx$/i.test(jsxPath) ? jsxPath.replace(/\.jsx$/i, ".aep") : `${jsxPath}.aep`);
+  if (aepPath.toLowerCase() === jsxPath.toLowerCase()) {
+    throw new Error(`Refused to overwrite ExtendScript file: aep_path matches jsx output_path (${jsxPath})`);
+  }
   fs.mkdirSync(path.dirname(jsxPath), { recursive: true });
+  fs.mkdirSync(path.dirname(aepPath), { recursive: true });
 
   const esc = (s) => JSON.stringify(String(s || "")).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   const bgSpec = Array.isArray(scene.background) ? scene.background[0] : scene.background;
@@ -719,122 +831,143 @@ function exportAfterEffectsJsx(specOrPath, opts = {}) {
     "// Generated by Rudex Media Bridge — Adobe After Effects ExtendScript",
     "(function () {",
     "  app.beginUndoGroup('Rudex Project Build');",
-    "  if (!app.project) app.newProject();",
-    `  var comp = app.project.items.addComp(${esc(scene.name)}, ${scene.width}, ${scene.height}, 1.0, ${scene.duration.toFixed(3)}, ${scene.fps});`,
-    "  comp.motionBlur = true;",
-    "  comp.shutterAngle = 200;",
+    "  try {",
+    "    if (!app.project) app.newProject();",
+    `    var comp = app.project.items.addComp(${esc(scene.name)}, ${scene.width}, ${scene.height}, 1.0, ${scene.duration.toFixed(3)}, ${scene.fps});`,
+    "    comp.motionBlur = true;",
+    "    comp.shutterAngle = 200;",
     "",
-    "  // Background Solid",
-    `  var bgCol = [${bgRgb.join(", ")}];`,
-    "  var bgSolid = comp.layers.addSolid(bgCol, 'Background', comp.width, comp.height, 1.0, comp.duration);",
+    "    // Background Solid",
+    `    var bgCol = [${bgRgb.join(", ")}];`,
+    "    var bgSolid = comp.layers.addSolid(bgCol, 'Background', comp.width, comp.height, 1.0, comp.duration);",
     "",
-    "  // Beat Markers on Comp Timeline",
+    "    // Beat Markers on Comp Timeline",
   ];
 
-  for (let bi = 0; bi < Math.min(400, scene.beats.length); bi += 1) {
+  const exportedBeatCount = Math.min(400, scene.beats.length);
+  for (let bi = 0; bi < exportedBeatCount; bi += 1) {
     const b = scene.beats[bi];
-    lines.push(`  comp.markerProperty.setValueAtTime(${b.time.toFixed(4)}, new MarkerValue(${esc((b.kind || "beat").toUpperCase() + " " + (bi + 1))}));`);
+    const safeBt = finiteOr(b && b.time, 0);
+    lines.push(`    comp.markerProperty.setValueAtTime(${safeBt.toFixed(4)}, new MarkerValue(${esc(((b && b.kind) || "beat").toUpperCase() + " " + (bi + 1))}));`);
   }
 
-  lines.push("", "  // Audio Track");
+  lines.push("", "    // Audio Track");
   if (scene.audio_path && fs.existsSync(scene.audio_path)) {
+    const audVol = Math.max(0, finiteOr(scene.audio_volume, 1.0));
+    const audDb = audVol <= 0 ? -192 : Math.max(-96, Math.min(12, 20 * Math.log10(audVol)));
     lines.push(
-      `  var audFile = new File(${esc(path.resolve(scene.audio_path).replace(/\\/g, "/"))});`,
-      "  if (audFile.exists) {",
-      "    var audItem = app.project.importFile(new ImportOptions(audFile));",
-      "    var audLayer = comp.layers.add(audItem);",
-      "    audLayer.name = 'Master_Audio';",
-      `    audLayer.startTime = ${(-scene.audio_start).toFixed(4)};`,
-      "  }"
+      `    var audFile = new File(${esc(path.resolve(scene.audio_path).replace(/\\/g, "/"))});`,
+      "    if (audFile.exists) {",
+      "      var audItem = app.project.importFile(new ImportOptions(audFile));",
+      "      var audLayer = comp.layers.add(audItem);",
+      "      audLayer.name = 'Master_Audio';",
+      `      audLayer.startTime = ${(-scene.audio_start).toFixed(4)};`,
+      `      if (audLayer.property('Audio') && audLayer.property('Audio').property('Audio Levels')) { audLayer.property('Audio').property('Audio Levels').setValue([${audDb.toFixed(2)}, ${audDb.toFixed(2)}]); }`,
+      "    }"
     );
   }
 
-  lines.push("", "  var layerRefs = {};");
-  lines.push("  var easeSnapIn = new KeyframeEase(0, 82); var easeSnapOut = new KeyframeEase(0, 28);");
+  lines.push("", "    var layerRefs = {};");
+  lines.push("    var easeSnapIn = new KeyframeEase(0, 82); var easeSnapOut = new KeyframeEase(0, 28);");
 
   let exportedLayerCount = 0;
+  let skippedLayerCount = 0;
   for (let i = 0; i < scene.layers.length; i += 1) {
     const l = scene.layers[i];
+    if (!l || typeof l !== "object") { skippedLayerCount += 1; continue; }
     const srcPath = l.path || l.video_path || l.image_path || (Array.isArray(l.frames) && l.frames[0] ? (typeof l.frames[0] === "string" ? l.frames[0] : l.frames[0].image_path) : "");
-    if (!srcPath) continue;
+    if (!srcPath || !fs.existsSync(srcPath)) { skippedLayerCount += 1; continue; }
     exportedLayerCount += 1;
     const varName = `lyr_${i}`;
     const lid = l.id || varName;
-    const x0 = l.x !== undefined ? Number(l.x) : scene.width * 0.5;
-    const y0 = l.y !== undefined ? Number(l.y) : scene.height * 0.5;
-    const sc0 = (Number(l.scale) || 1.0) * 100;
+    const x0 = finiteOr(l.x, scene.width * 0.5);
+    const y0 = finiteOr(l.y, scene.height * 0.5);
+    const sc0 = finiteOr(l.scale, 1.0) * 100;
     const scX = l.flip_x ? -sc0 : sc0;
-    const tStart = Number(l.start) || 0;
-    const tEnd = l.end !== undefined ? Number(l.end) : scene.duration;
-    const srcStart = Math.max(0, Number(l.source_start) || 0);
-    const piv = Array.isArray(l.pivot) && l.pivot.length >= 2 ? l.pivot : [0.5, 0.5];
+    const tStart = Math.max(0, finiteOr(l.start, 0));
+    const tEnd = Math.max(tStart + 0.01, finiteOr(l.end, scene.duration));
+    const srcStart = Math.max(0, finiteOr(l.source_start, 0));
+    const rotDeg = finiteOr(l.rotation, 0);
+    const opacityPct = Math.max(0, Math.min(1, finiteOr(l.opacity, 1.0))) * 100;
+    const piv = [
+      Array.isArray(l.pivot) && l.pivot.length >= 2 ? finiteOr(l.pivot[0], 0.5) : 0.5,
+      Array.isArray(l.pivot) && l.pivot.length >= 2 ? finiteOr(l.pivot[1], 0.5) : 0.5,
+    ];
 
     lines.push(
-      `  var f_${i} = new File(${esc(path.resolve(srcPath).replace(/\\/g, "/"))});`,
-      `  if (f_${i}.exists) {`,
-      `    var ftg_${i} = app.project.importFile(new ImportOptions(f_${i}));`,
-      `    var ${varName} = comp.layers.add(ftg_${i});`,
-      `    ${varName}.name = ${esc(lid)};`,
-      `    ${varName}.motionBlur = true;`,
-      `    ${varName}.startTime = ${(tStart - srcStart).toFixed(4)};`,
-      `    ${varName}.inPoint = ${tStart.toFixed(4)};`,
-      `    ${varName}.outPoint = ${tEnd.toFixed(4)};`,
-      `    ${varName}.property('Transform').property('Anchor Point').setValue([ftg_${i}.width * ${piv[0]}, ftg_${i}.height * ${piv[1]}]);`,
-      `    ${varName}.property('Transform').property('Position').setValue([${x0.toFixed(2)}, ${y0.toFixed(2)}]);`,
-      `    ${varName}.property('Transform').property('Scale').setValue([${scX.toFixed(2)}, ${sc0.toFixed(2)}]);`,
-      `    ${varName}.property('Transform').property('Rotation').setValue(${(Number(l.rotation) || 0).toFixed(2)});`,
-      `    ${varName}.property('Transform').property('Opacity').setValue(${((l.opacity !== undefined ? Number(l.opacity) : 1.0) * 100).toFixed(1)});`,
-      `    layerRefs[${esc(lid)}] = ${varName};`
+      `    var f_${i} = new File(${esc(path.resolve(srcPath).replace(/\\/g, "/"))});`,
+      `    if (f_${i}.exists) {`,
+      `      var ftg_${i} = app.project.importFile(new ImportOptions(f_${i}));`,
+      `      var ${varName} = comp.layers.add(ftg_${i});`,
+      `      ${varName}.name = ${esc(lid)};`,
+      `      ${varName}.motionBlur = true;`,
+      `      ${varName}.startTime = ${(tStart - srcStart).toFixed(4)};`,
+      `      ${varName}.inPoint = ${tStart.toFixed(4)};`,
+      `      ${varName}.outPoint = ${tEnd.toFixed(4)};`,
+      `      ${varName}.property('Transform').property('Anchor Point').setValue([ftg_${i}.width * ${piv[0].toFixed(4)}, ftg_${i}.height * ${piv[1].toFixed(4)}]);`,
+      `      ${varName}.property('Transform').property('Position').setValue([${x0.toFixed(2)}, ${y0.toFixed(2)}]);`,
+      `      ${varName}.property('Transform').property('Scale').setValue([${scX.toFixed(2)}, ${sc0.toFixed(2)}]);`,
+      `      ${varName}.property('Transform').property('Rotation').setValue(${rotDeg.toFixed(2)});`,
+      `      ${varName}.property('Transform').property('Opacity').setValue(${opacityPct.toFixed(1)});`,
+      `      layerRefs[${esc(lid)}] = ${varName};`
     );
 
     if (l.keyframes && Array.isArray(l.keyframes.scale)) {
       for (const k of l.keyframes.scale) {
+        if (!k || typeof k !== "object" || !isFiniteNumericInput(k.time) || !isFiniteNumericInput(k.value)) continue;
+        const kt = Number(k.time);
         const kv = Number(k.value) * 100;
         const svX = (l.flip_x ? -kv : kv).toFixed(2);
         const svY = kv.toFixed(2);
         lines.push(
-          `    var skIdx = ${varName}.property('Transform').property('Scale').addKey(${Number(k.time).toFixed(4)});`,
-          `    ${varName}.property('Transform').property('Scale').setValueAtKey(skIdx, [${svX}, ${svY}]);`,
-          `    ${varName}.property('Transform').property('Scale').setTemporalEaseAtKey(skIdx, [easeSnapIn, easeSnapIn, easeSnapIn], [easeSnapOut, easeSnapOut, easeSnapOut]);`
+          `      var skIdx = ${varName}.property('Transform').property('Scale').addKey(${kt.toFixed(4)});`,
+          `      ${varName}.property('Transform').property('Scale').setValueAtKey(skIdx, [${svX}, ${svY}]);`,
+          `      ${varName}.property('Transform').property('Scale').setTemporalEaseAtKey(skIdx, [easeSnapIn, easeSnapIn, easeSnapIn], [easeSnapOut, easeSnapOut, easeSnapOut]);`
         );
       }
     }
-    lines.push("  }");
+    lines.push("    }");
   }
 
-  lines.push("", "  // Parent-Child Rig Hierarchy");
+  lines.push("", "    // Parent-Child Rig Hierarchy");
   for (const l of scene.layers) {
-    if (l.id && l.parent) {
-      lines.push(`  if (layerRefs[${esc(l.id)}] && layerRefs[${esc(l.parent)}]) { layerRefs[${esc(l.id)}].parent = layerRefs[${esc(l.parent)}]; }`);
+    if (l && l.id && l.parent) {
+      lines.push(`    if (layerRefs[${esc(l.id)}] && layerRefs[${esc(l.parent)}]) { layerRefs[${esc(l.id)}].parent = layerRefs[${esc(l.parent)}]; }`);
     }
   }
 
   const allTx = [...scene.texts, ...scene.subtitles];
   for (let ti = 0; ti < allTx.length; ti += 1) {
     const tx = allTx[ti];
-    const t0 = Number(tx.start) || 0;
-    const t1 = tx.end !== undefined ? Number(tx.end) : scene.duration;
-    const txX = tx.x !== undefined ? Number(tx.x) : scene.width * 0.5;
-    const txY = tx.y !== undefined ? Number(tx.y) : scene.height * 0.86;
-    const txSize = Math.max(10, Number(tx.font_size) || 48);
+    if (!tx || typeof tx !== "object") continue;
+    const t0 = Math.max(0, finiteOr(tx.start, 0));
+    const t1 = Math.max(t0 + 0.01, finiteOr(tx.end, scene.duration));
+    const txX = finiteOr(tx.x, scene.width * 0.5);
+    const txY = finiteOr(tx.y, scene.height * 0.86);
+    const txSize = Math.max(10, finiteOr(tx.font_size, 48));
     const txRgb = parseHexColor(tx.color || "#FFFFFF").slice(0, 3).map((v) => (v / 255).toFixed(3));
     lines.push(
-      `  var txtLyr_${ti} = comp.layers.addText(${esc(tx.text || "")});`,
-      `  var txtProp_${ti} = txtLyr_${ti}.property('Source Text');`,
-      `  var txtDoc_${ti} = txtProp_${ti}.value;`,
-      `  txtDoc_${ti}.fontSize = ${txSize};`,
-      `  txtDoc_${ti}.fillColor = [${txRgb.join(", ")}];`,
-      `  txtProp_${ti}.setValue(txtDoc_${ti});`,
-      `  txtLyr_${ti}.inPoint = ${t0.toFixed(4)};`,
-      `  txtLyr_${ti}.outPoint = ${t1.toFixed(4)};`,
-      `  txtLyr_${ti}.property('Transform').property('Position').setValue([${txX.toFixed(1)}, ${txY.toFixed(1)}]);`
+      `    var txtLyr_${ti} = comp.layers.addText(${esc(tx.text || "")});`,
+      `    var txtProp_${ti} = txtLyr_${ti}.property('Source Text');`,
+      `    var txtDoc_${ti} = txtProp_${ti}.value;`,
+      `    txtDoc_${ti}.fontSize = ${txSize};`,
+      `    txtDoc_${ti}.fillColor = [${txRgb.join(", ")}];`,
+      `    txtDoc_${ti}.justification = ParagraphJustification.CENTER_JUSTIFY;`,
+      `    txtProp_${ti}.setValue(txtDoc_${ti});`,
+      `    txtLyr_${ti}.inPoint = ${t0.toFixed(4)};`,
+      `    txtLyr_${ti}.outPoint = ${t1.toFixed(4)};`,
+      `    txtLyr_${ti}.property('Transform').property('Position').setValue([${txX.toFixed(1)}, ${txY.toFixed(1)}]);`
     );
   }
 
   lines.push(
     "",
-    `  app.project.save(new File(${esc(aepPath.replace(/\\/g, "/"))}));`,
-    "  app.endUndoGroup();",
+    `    var aepFile = new File(${esc(aepPath.replace(/\\/g, "/"))});`,
+    "    if (aepFile.parent && !aepFile.parent.exists) { aepFile.parent.create(); }",
+    "    app.project.save(aepFile);",
+    "  } finally {",
+    "    app.endUndoGroup();",
+    "  }",
     "})();"
   );
 
@@ -846,7 +979,8 @@ function exportAfterEffectsJsx(specOrPath, opts = {}) {
     aep_target_path: aepPath,
     comp_name: scene.name,
     layers_exported: exportedLayerCount,
-    beats_exported: scene.beats.length,
+    skipped_layers: skippedLayerCount,
+    beats_exported: exportedBeatCount,
   };
 }
 
@@ -857,16 +991,36 @@ function exportAfterEffectsJsx(specOrPath, opts = {}) {
 function parseCliArgs(argv) {
   const args = {};
   const pos = [];
+  const isFlagTok = (s) => /^--/.test(s) || /^-[a-zA-Z](?:=|$)/.test(s);
   for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    if (a.startsWith("--")) {
-      const key = a.slice(2).replace(/-/g, "_");
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        args[key] = next;
-        i += 1;
+    const a = String(argv[i] || "");
+    if (a.startsWith("--") && a.length > 2) {
+      const body = a.slice(2);
+      const eq = body.indexOf("=");
+      if (eq > 0) {
+        args[body.slice(0, eq).replace(/-/g, "_")] = body.slice(eq + 1);
       } else {
-        args[key] = true;
+        const key = body.replace(/-/g, "_");
+        const next = argv[i + 1];
+        if (next !== undefined && !isFlagTok(String(next))) {
+          args[key] = next;
+          i += 1;
+        } else {
+          args[key] = true;
+        }
+      }
+    } else if (/^-[a-zA-Z](?:=.*)?$/.test(a)) {
+      const key = a[1];
+      if (a[2] === "=") {
+        args[key] = a.slice(3);
+      } else {
+        const next = argv[i + 1];
+        if (next !== undefined && !isFlagTok(String(next))) {
+          args[key] = next;
+          i += 1;
+        } else {
+          args[key] = true;
+        }
       }
     } else {
       pos.push(a);
@@ -881,10 +1035,15 @@ async function runCli(argv) {
     const input = args.input || args.audio || args.i;
     if (!input) throw new Error("Missing --input <audio_or_video_path>");
     const res = analyzeAudioFile(input, args);
-    if (args.out) {
-      const outPath = path.resolve(args.out);
+    const outArg = args.out || args.output || args.o;
+    if (outArg && typeof outArg === "string") {
+      const outPath = path.resolve(outArg);
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
       fs.writeFileSync(outPath, JSON.stringify(res, null, 2), "utf8");
+      const summary = Object.assign({}, res, { out_path: outPath, frame_rms_count: Array.isArray(res.frame_rms) ? res.frame_rms.length : 0 });
+      delete summary.frame_rms;
+      process.stdout.write(JSON.stringify(summary) + "\n");
+      return;
     }
     process.stdout.write(JSON.stringify(res) + "\n");
     return;

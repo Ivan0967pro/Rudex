@@ -13,9 +13,9 @@ const path = require("path");
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const LAYOUT_KEY_PREFIX = "antigravity-multi-conversation-layout-v3-";
 
+// NOTE: "Code Cache" is intentionally excluded — deleting V8 bytecode caches degrades Electron startup speed.
 const SAFE_CHROMIUM_CACHE_DIRS = [
   "Cache",
-  "Code Cache",
   "GPUCache",
   "GrShaderCache",
   "ShaderCache",
@@ -25,7 +25,6 @@ const SAFE_CHROMIUM_CACHE_DIRS = [
 
 const SAFE_PARTITION_SUBDIRS = [
   "Cache",
-  "Code Cache",
   "GPUCache",
   "GrShaderCache",
   "ShaderCache",
@@ -199,7 +198,6 @@ function collectKnownConversationIds(geminiDir) {
  * conversations no longer exist on disk.
  */
 function analyzeAppStorageBloat(userDataDir, geminiDir) {
-  const storagePath = path.join(userDataDir, "app_storage.json");
   const out = {
     exists: false,
     bytes: 0,
@@ -208,7 +206,9 @@ function analyzeAppStorageBloat(userDataDir, geminiDir) {
     staleLayoutKeys: [],
     estimatedReclaimBytes: 0,
   };
-  if (!userDataDir || !fs.existsSync(storagePath)) return out;
+  if (!userDataDir || typeof userDataDir !== "string") return out;
+  const storagePath = path.join(userDataDir, "app_storage.json");
+  if (!fs.existsSync(storagePath)) return out;
   try {
     const raw = fs.readFileSync(storagePath, "utf8");
     out.exists = true;
@@ -248,7 +248,12 @@ function analyzeAppStorageBloat(userDataDir, geminiDir) {
       const uuids = tail.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || [];
       if (uuids.length > 0 && uuids.every((u) => !knownIds.has(u.toLowerCase()))) {
         out.staleLayoutKeys.push(k);
-        out.estimatedReclaimBytes += Buffer.byteLength(k, "utf8") + Buffer.byteLength(String(parsed[k] || ""), "utf8") + 10;
+        let valStr = "";
+        if (typeof parsed[k] === "string") valStr = parsed[k];
+        else if (parsed[k] !== null && parsed[k] !== undefined) {
+          try { valStr = JSON.stringify(parsed[k]); } catch { valStr = String(parsed[k]); }
+        }
+        out.estimatedReclaimBytes += Buffer.byteLength(k, "utf8") + Buffer.byteLength(valStr, "utf8") + 10;
       }
     }
   } catch {}
@@ -313,21 +318,34 @@ function pruneStaleAppStorage(options = {}) {
       const tmpPath = `${storagePath}.tmp-prune-${process.pid}-${Date.now()}`;
       fs.writeFileSync(tmpPath, nextRaw, "utf8");
       let renamed = false;
-      for (let attempt = 0; attempt < 3 && !renamed; attempt += 1) {
+      let lastRenCode = "";
+      // Short bounded retry spin (max 8 + 16 = 24ms total) to avoid freezing Electron's main thread
+      const maxAttempts = 3;
+      const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+      for (let attempt = 0; attempt < maxAttempts && !renamed; attempt += 1) {
         try {
           fs.renameSync(tmpPath, storagePath);
           renamed = true;
         } catch (renErr) {
           const code = renErr && renErr.code ? String(renErr.code) : "";
+          lastRenCode = code || (renErr && renErr.message ? String(renErr.message) : "RENAME_FAILED");
           if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") break;
+          if (attempt < maxAttempts - 1 && spinBuf) {
+            try { Atomics.wait(spinBuf, 0, 0, Math.min(20, 8 * (attempt + 1))); } catch {}
+          }
         }
       }
       if (!renamed) {
-        try {
-          fs.writeFileSync(storagePath, nextRaw, "utf8");
-        } finally {
-          try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
-        }
+        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+        return {
+          ok: false,
+          dryRun,
+          error: `ATOMIC_RENAME_FAILED:${lastRenCode || "LOCKED"}`,
+          removedKeys: 0,
+          bytesBefore,
+          bytesAfter: bytesBefore,
+          freedBytes: 0,
+        };
       }
     }
     return {
@@ -516,8 +534,36 @@ function inspectCacheDiagnostics(options = {}) {
   };
 }
 
+function countFilesInDirSafe(dirPath, maxDepth = 6) {
+  let count = 0;
+  if (!dirPath || !fs.existsSync(dirPath)) return 0;
+  function walk(cur, depth) {
+    if (depth > maxDepth) return;
+    let entries;
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }
+    for (let i = 0; i < entries.length; i += 1) {
+      const ent = entries[i];
+      if (ent.isSymbolicLink()) continue;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) walk(full, depth + 1);
+      else if (ent.isFile()) count += 1;
+    }
+  }
+  walk(dirPath, 0);
+  return count;
+}
+
+const CHROMIUM_LIVE_CACHE_FILE_RE = /^(?:index|the-real-index|LOCK|data_\d+|f_[0-9a-f]+|.+_[0-9a-f]+)$/i;
+
 function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex) {
   if (!dirPath || !fs.existsSync(dirPath)) return;
+  if (preserveLivePosixIndex) {
+    // On POSIX while Electron/Chromium is running, NEVER unlink cache data_*/f_* files underneath
+    // a live index (corrupts active cache and leaves unlinked open inodes returning bogus freedBytes).
+    stats.skippedLocked += countFilesInDirSafe(dirPath, 6);
+    stats.skippedLiveChromium = true;
+    return;
+  }
   let entries;
   try {
     entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -532,7 +578,7 @@ function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex) {
       emptyDirContentsSafe(full, stats, preserveLivePosixIndex);
       try { fs.rmdirSync(full); } catch {}
     } else if (ent.isFile()) {
-      if (preserveLivePosixIndex && (ent.name === "index" || ent.name === "the-real-index" || ent.name === "LOCK")) {
+      if (preserveLivePosixIndex && CHROMIUM_LIVE_CACHE_FILE_RE.test(ent.name)) {
         stats.skippedLocked += 1;
         continue;
       }
@@ -550,7 +596,7 @@ function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex) {
 }
 
 /**
- * Safely clears ONLY regenerable cache files (Chromium HTTP/Code/GPU caches,
+ * Safely clears ONLY regenerable cache files (Chromium HTTP/GPU caches — preserving V8 Code Cache,
  * Partition caches, expired Rudex live edits, orphaned .tmp files).
  * Never removes chats, cookies, Local Storage, credentials, or user settings.
  */
@@ -559,12 +605,13 @@ function cleanSafeCaches(options = {}) {
   const includeChromium = options.includeChromium !== false;
   const includePartitions = options.includePartitions !== false;
   const includeRudexTemp = options.includeRudexTemp !== false;
+  const effPlatform = typeof options.platform === "string" && options.platform ? options.platform : process.platform;
   const isLiveElectronPosix = Boolean(
-    process.platform !== "win32" &&
+    effPlatform !== "win32" &&
     (options.appRunning || (process.versions && process.versions.electron))
   );
 
-  const stats = { ok: true, freedBytes: 0, removedFiles: 0, skippedLocked: 0 };
+  const stats = { ok: true, freedBytes: 0, removedFiles: 0, skippedLocked: 0, skippedLiveChromium: false };
   if (!userDataDir || !fs.existsSync(userDataDir)) return stats;
 
   if (includeChromium) {

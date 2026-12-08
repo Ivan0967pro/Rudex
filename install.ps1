@@ -4,12 +4,16 @@ param(
   [switch]$Check,
   [switch]$Uninstall,
   [switch]$RemovePlugin,
+  [switch]$KeepPlugin,
   [switch]$RestartApp,
   [switch]$NoRestart,
   [switch]$PluginOnly
 )
 
 $ErrorActionPreference = "Stop"
+
+$script:IsMac = [bool]((Get-Variable -Name IsMacOS -ErrorAction SilentlyContinue) -and $IsMacOS)
+$script:IsLin = [bool]((Get-Variable -Name IsLinux -ErrorAction SilentlyContinue) -and $IsLinux)
 
 $ScriptPath = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
 $LocalRepoRoot = if ($ScriptPath) { Split-Path -Parent $ScriptPath } else { $null }
@@ -21,11 +25,162 @@ $IsLocalRepo = [bool](
 
 $RepoOwner = "Ivan0967pro"
 $RepoName = "Rudex"
-$Branch = if ($env:RUDEX_BRANCH) { $env:RUDEX_BRANCH } else { "main" }
+$ExplicitBranch = if ($env:RUDEX_BRANCH -and $env:RUDEX_BRANCH.Trim()) { $env:RUDEX_BRANCH.Trim() } else { "" }
+$Branch = if ($ExplicitBranch) { $ExplicitBranch } else { "main" }
+$AllowedGithubHosts = @(
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "codeload.github.com",
+  "raw.githubusercontent.com"
+)
+
+function Assert-TrustedGithubHttpsUrl([string]$Url) {
+  $uri = $null
+  if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) {
+    throw "Invalid download URL: $Url"
+  }
+  if ($uri.Scheme -ne "https") {
+    throw "Blocked non-HTTPS download URL: $Url"
+  }
+  $hostLower = $uri.Host.ToLowerInvariant()
+  if ($AllowedGithubHosts -notcontains $hostLower) {
+    throw "Blocked untrusted download host: $($uri.Host)"
+  }
+}
+
+function Assert-SafeRudexBranch([string]$BranchName) {
+  if (-not $BranchName) { return }
+  if (($BranchName -notmatch '^[A-Za-z0-9._/-]+$') -or ($BranchName -match '\.\.|//|^/|/$|^-|\.lock$')) {
+    throw "Invalid RUDEX_BRANCH value: $BranchName"
+  }
+}
+
+function Invoke-TrustedGithubWebRequest {
+  param(
+    [Parameter(Mandatory = $true)][string]$Url,
+    [string]$OutFile = "",
+    [string]$Accept = "*/*",
+    [int]$MaxRedirects = 6
+  )
+  $curUrl = $Url
+  $curAccept = if ($Accept) { $Accept } else { "*/*" }
+  Assert-TrustedGithubHttpsUrl $curUrl
+  for ($hop = 0; $hop -le $MaxRedirects; $hop++) {
+    $prevUri = [Uri]$curUrl
+    $req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($curUrl)
+    $req.Method = "GET"
+    $req.AllowAutoRedirect = $false
+    $req.Timeout = 60000
+    $req.ReadWriteTimeout = 60000
+    $req.UserAgent = "Rudex-Installer"
+    if ($curAccept) { $req.Accept = $curAccept }
+
+    $resp = $null
+    try {
+      try {
+        $resp = [System.Net.HttpWebResponse]$req.GetResponse()
+      } catch [System.Net.WebException] {
+        if ($_.Exception.Response) {
+          $resp = [System.Net.HttpWebResponse]$_.Exception.Response
+        } else {
+          throw
+        }
+      }
+
+      $code = [int]$resp.StatusCode
+      if ($code -in @(301, 302, 303, 307, 308)) {
+        if ($hop -ge $MaxRedirects) {
+          throw "Too many HTTP redirects while downloading $Url"
+        }
+        $loc = $resp.Headers["Location"]
+        if (-not $loc) {
+          throw "HTTP $code redirect missing Location header from $curUrl"
+        }
+        $nextUri = New-Object System.Uri($prevUri, $loc)
+        $nextUrl = $nextUri.AbsoluteUri
+        Assert-TrustedGithubHttpsUrl $nextUrl
+        if ($nextUri.Host.ToLowerInvariant() -ne $prevUri.Host.ToLowerInvariant()) {
+          $curAccept = "*/*"
+        }
+        $curUrl = $nextUrl
+        continue
+      }
+
+      if ($code -lt 200 -or $code -ge 300) {
+        throw "HTTP $code error downloading $curUrl"
+      }
+
+      $respStream = $resp.GetResponseStream()
+      try {
+        if ($OutFile) {
+          $fs = $null
+          $okWrite = $false
+          try {
+            $fs = [System.IO.File]::Create($OutFile)
+            $respStream.CopyTo($fs)
+            $fs.Flush()
+            $okWrite = $true
+          } finally {
+            if ($fs) { $fs.Dispose() }
+            if ((-not $okWrite) -and (Test-Path -LiteralPath $OutFile)) {
+              Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+            }
+          }
+          return $null
+        }
+        $reader = New-Object System.IO.StreamReader($respStream, [System.Text.Encoding]::UTF8)
+        try {
+          return $reader.ReadToEnd()
+        } finally {
+          $reader.Dispose()
+        }
+      } finally {
+        if ($respStream) { $respStream.Dispose() }
+      }
+    } finally {
+      if ($resp) { $resp.Dispose() }
+    }
+  }
+  throw "Too many HTTP redirects while downloading $Url"
+}
+
+function Get-FileSha256Hex([string]$FilePath) {
+  $getHashCmd = Get-Command Get-FileHash -ErrorAction SilentlyContinue
+  if ($getHashCmd) {
+    return (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+  }
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $fs = [System.IO.File]::OpenRead($FilePath)
+  try {
+    $bytes = $sha.ComputeHash($fs)
+    return ([BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $fs.Dispose()
+    $sha.Dispose()
+  }
+}
+
+function Find-Sha256InSumsText([string]$SumsText, [string]$AssetName) {
+  $targetLower = [System.IO.Path]::GetFileName($AssetName).ToLowerInvariant()
+  foreach ($rawLine in ($SumsText -split "`r?`n")) {
+    $line = $rawLine.Trim()
+    if (-not $line -or $line.StartsWith("#")) { continue }
+    if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+      $hex = $Matches[1].ToLowerInvariant()
+      $entryName = [System.IO.Path]::GetFileName(($Matches[2].Trim() -replace '\\', '/')).ToLowerInvariant()
+      if ($entryName -eq $targetLower) {
+        return $hex
+      }
+    }
+  }
+  return $null
+}
 
 function Find-AntigravityExe {
   $candidates = @()
-  if ($IsMacOS) {
+  if ($script:IsMac) {
     $homeDir = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
     $candidates += "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
     if ($homeDir) {
@@ -33,7 +188,7 @@ function Find-AntigravityExe {
       $candidates += (Join-Path $homeDir "Applications/Google Antigravity.app/Contents/MacOS/Google Antigravity")
     }
     $candidates += "/Applications/Google Antigravity.app/Contents/MacOS/Google Antigravity"
-  } elseif ($IsLinux) {
+  } elseif ($script:IsLin) {
     $homeDir = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
     $candidates += "/usr/bin/antigravity"
     $candidates += "/usr/bin/Antigravity"
@@ -48,13 +203,21 @@ function Find-AntigravityExe {
       $candidates += (Join-Path $homeDir ".local/share/antigravity/antigravity")
     }
   } else {
-    $candidates += @(
-      (Join-Path $env:LOCALAPPDATA "Programs\antigravity\Antigravity.exe"),
-      (Join-Path $env:LOCALAPPDATA "Antigravity\Antigravity.exe"),
-      (Join-Path $env:ProgramFiles "antigravity\Antigravity.exe"),
-      (Join-Path $env:ProgramFiles "Antigravity\Antigravity.exe"),
-      (Join-Path ${env:ProgramFiles(x86)} "Antigravity\Antigravity.exe")
-    )
+    if ($env:LOCALAPPDATA) {
+      $candidates += @(
+        (Join-Path $env:LOCALAPPDATA "Programs\antigravity\Antigravity.exe"),
+        (Join-Path $env:LOCALAPPDATA "Antigravity\Antigravity.exe")
+      )
+    }
+    if ($env:ProgramFiles) {
+      $candidates += @(
+        (Join-Path $env:ProgramFiles "antigravity\Antigravity.exe"),
+        (Join-Path $env:ProgramFiles "Antigravity\Antigravity.exe")
+      )
+    }
+    if (${env:ProgramFiles(x86)}) {
+      $candidates += (Join-Path ${env:ProgramFiles(x86)} "Antigravity\Antigravity.exe")
+    }
   }
   foreach ($c in $candidates) {
     if ($c -and (Test-Path $c)) { return $c }
@@ -62,16 +225,44 @@ function Find-AntigravityExe {
   return $null
 }
 
+function Start-AntigravityApp([string]$ExePath) {
+  if (-not $ExePath -or -not (Test-Path $ExePath)) { return }
+  if ($script:IsMac) {
+    $bundleDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $ExePath))
+    if ($bundleDir -and $bundleDir.EndsWith(".app") -and (Test-Path $bundleDir)) {
+      Start-Process "open" -ArgumentList @("-a", $bundleDir)
+    } else {
+      Start-Process "open" -ArgumentList @("-a", "Antigravity")
+    }
+  } else {
+    Start-Process -FilePath $ExePath
+  }
+}
+
 function Invoke-RudexNode([string]$TargetScript, [string[]]$ScriptArgs) {
   $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
   if ($nodeCmd) {
     $prevEap = $ErrorActionPreference
+    $prevOutEnc = $OutputEncoding
+    $prevConsoleEnc = $null
+    $changedConsoleEnc = $false
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $ErrorActionPreference = "Continue"
     try {
+      try {
+        $prevConsoleEnc = [Console]::OutputEncoding
+        [Console]::OutputEncoding = $utf8NoBom
+        $changedConsoleEnc = $true
+      } catch {}
+      $OutputEncoding = $utf8NoBom
       $captured = @(& $nodeCmd.Source $TargetScript @ScriptArgs 2>&1)
       $exitCode = $LASTEXITCODE
     } finally {
       $ErrorActionPreference = $prevEap
+      $OutputEncoding = $prevOutEnc
+      if ($changedConsoleEnc -and $null -ne $prevConsoleEnc) {
+        try { [Console]::OutputEncoding = $prevConsoleEnc } catch {}
+      }
     }
     $outLines = @()
     foreach ($line in $captured) {
@@ -105,7 +296,11 @@ function Invoke-RudexNode([string]$TargetScript, [string[]]$ScriptArgs) {
   try {
     $env:ELECTRON_RUN_AS_NODE = "1"
     $env:ELECTRON_NO_ASAR = "1"
-    $argList = @("`"$TargetScript`"") + $ScriptArgs
+    $argList = if ($script:IsMac -or $script:IsLin) {
+      @($TargetScript) + $ScriptArgs
+    } else {
+      @("`"$TargetScript`"") + $ScriptArgs
+    }
     $proc = Start-Process -FilePath $agyExe `
       -ArgumentList $argList `
       -Wait -NoNewWindow -PassThru `
@@ -145,12 +340,20 @@ function Invoke-RudexNode([string]$TargetScript, [string[]]$ScriptArgs) {
   }
 }
 
+function ConvertTo-BatchSafeValue([string]$Value) {
+  if ($null -eq $Value) { return "" }
+  if ($Value -match '[\r\n"]') {
+    throw "Unsafe character (quote or newline) in Windows batch path."
+  }
+  return $Value.Replace('%', '%%')
+}
+
 function Get-AntigravityGuiProcesses {
-  if ($IsMacOS -or $IsLinux) {
+  if ($script:IsMac -or $script:IsLin) {
     return @(Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
   }
   try {
-    return @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%')" -ErrorAction SilentlyContinue)
+    return @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--%' AND CommandLine LIKE '%Antigravity.exe%'))" -ErrorAction SilentlyContinue)
   } catch {
     return @(Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
   }
@@ -172,18 +375,13 @@ function Restart-AntigravityDetached([string]$ExePath) {
   $running = Get-AntigravityGuiProcesses
   if ($running -and $running.Count -gt 0) {
     Write-Host "[Rudex] Restarting Antigravity to load updated skill and UI..." -ForegroundColor Green
-    if ($IsMacOS) {
+    if ($script:IsMac) {
       Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
       [void](Wait-AntigravityExit)
-      $bundleDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $ExePath))
-      if ($bundleDir -and $bundleDir.EndsWith(".app") -and (Test-Path $bundleDir)) {
-        Start-Process "open" -ArgumentList @("-a", $bundleDir)
-      } else {
-        Start-Process "open" -ArgumentList @("-a", "Antigravity")
-      }
+      Start-AntigravityApp $ExePath
       return
     }
-    if ($IsLinux) {
+    if ($script:IsLin) {
       Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
       [void](Wait-AntigravityExit)
       Start-Process -FilePath $ExePath
@@ -197,7 +395,7 @@ function Restart-AntigravityDetached([string]$ExePath) {
         "var fso = new ActiveXObject('Scripting.FileSystemObject');",
         "var sh = new ActiveXObject('WScript.Shell');",
         "var agyExe = `"$escapedExe`";",
-        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%')`").Count; } catch (e) { return 0; } }",
+        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--%' AND CommandLine LIKE '%Antigravity.exe%'))`").Count; } catch (e) { return 0; } }",
         "try {",
         "  try { sh.Run('taskkill /IM Antigravity.exe', 0, true); } catch (e) {}",
         "  WScript.Sleep(1800);",
@@ -212,10 +410,11 @@ function Restart-AntigravityDetached([string]$ExePath) {
       return
     }
     $restartScript = Join-Path $env:TEMP ("rudex-restart-" + [Guid]::NewGuid().ToString("N") + ".cmd")
+    $safeBatchExe = ConvertTo-BatchSafeValue $ExePath
     $cmdLines = @(
       "@echo off",
       "chcp 65001 >nul",
-      "set `"AGY_EXE=$ExePath`"",
+      "set `"AGY_EXE=$safeBatchExe`"",
       "setlocal EnableDelayedExpansion",
       "taskkill /IM Antigravity.exe >nul 2>&1",
       "ping -n 3 127.0.0.1 >nul",
@@ -227,30 +426,40 @@ function Restart-AntigravityDetached([string]$ExePath) {
       ")",
       ":launch",
       "start `"`" `"!AGY_EXE!`"",
+      "endlocal",
       "del `"%~f0`" >nul 2>&1",
       ""
     )
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($restartScript, ($cmdLines -join "`r`n"), $utf8NoBom)
-    Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$restartScript`"") -WindowStyle Hidden
+    Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/s", "/c", "`"`"$restartScript`"`"") -WindowStyle Hidden
   } else {
     Write-Host "[Rudex] Starting Antigravity..." -ForegroundColor Green
-    if ($IsMacOS) {
-      $bundleDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $ExePath))
-      if ($bundleDir -and $bundleDir.EndsWith(".app") -and (Test-Path $bundleDir)) {
-        Start-Process "open" -ArgumentList @("-a", $bundleDir)
-      } else {
-        Start-Process "open" -ArgumentList @("-a", "Antigravity")
-      }
-    } else {
-      Start-Process -FilePath $ExePath
-    }
+    Start-AntigravityApp $ExePath
   }
 }
 
 function Test-InsideAntigravityProcess {
   try {
     $curPid = $PID
+    if ($script:IsMac -or $script:IsLin) {
+      for ($depth = 0; $depth -lt 12; $depth++) {
+        if ($curPid -le 1) { break }
+        $psLine = (& ps -o ppid=,comm= -p $curPid 2>$null | Select-Object -First 1)
+        if (-not $psLine) { break }
+        $trimmed = "$psLine".Trim()
+        if ($trimmed -match '^(\d+)\s+(.+)$') {
+          $ppidVal = [int]$Matches[1]
+          $commVal = $Matches[2]
+          if ($commVal -match 'antigravity') { return $true }
+          if ($ppidVal -eq $curPid) { break }
+          $curPid = $ppidVal
+        } else {
+          break
+        }
+      }
+      return $false
+    }
     for ($depth = 0; $depth -lt 12; $depth++) {
       $p = Get-CimInstance Win32_Process -Filter "ProcessId=$curPid" -ErrorAction SilentlyContinue
       if (-not $p -or -not $p.ParentProcessId -or $p.ParentProcessId -eq $curPid) { break }
@@ -262,7 +471,49 @@ function Test-InsideAntigravityProcess {
   return $false
 }
 
-Write-Host "Rudex v6.1.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+function Stop-AntigravityCleanly {
+  if ($script:IsMac -or $script:IsLin) {
+    Stop-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue
+    if (-not (Wait-AntigravityExit -TimeoutMs 2500)) {
+      Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
+      [void](Wait-AntigravityExit)
+    }
+    return
+  }
+  try {
+    & taskkill /IM Antigravity.exe 2>$null | Out-Null
+  } catch {}
+  if (-not (Wait-AntigravityExit -TimeoutMs 2500)) {
+    Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
+    [void](Wait-AntigravityExit)
+  }
+}
+
+function Invoke-RudexUninstallAction([string]$UninstallJsPath, [bool]$ShouldRemovePlugin, [bool]$ShouldRestart, [bool]$SkipAutoClose) {
+  $insideAgy = Test-InsideAntigravityProcess
+  $wasRunning = [bool]((Get-AntigravityGuiProcesses).Count -gt 0)
+  $agyExe = Find-AntigravityExe
+  $closedApp = $false
+  if ($wasRunning -and (-not $SkipAutoClose) -and (-not $insideAgy)) {
+    Write-Host "[Rudex] Closing Antigravity briefly before uninstalling..." -ForegroundColor Yellow
+    Stop-AntigravityCleanly
+    $closedApp = $true
+  }
+  $uArgs = @()
+  if ($ShouldRemovePlugin) { $uArgs += "--remove-plugin" } else { $uArgs += "--keep-plugin" }
+  $null = Invoke-RudexNode $UninstallJsPath $uArgs
+  if ($closedApp -and $ShouldRestart -and $agyExe) {
+    Start-AntigravityApp $agyExe
+  } elseif ($closedApp) {
+    Write-Host "[Rudex] Antigravity was closed to restore stock English UI cleanly. Launch it manually or pass -RestartApp next time." -ForegroundColor Green
+  } elseif ($wasRunning -and $insideAgy) {
+    Write-Host "[Rudex] Uninstalled from inside Antigravity -- restart Antigravity manually to finish." -ForegroundColor Yellow
+  } elseif ($wasRunning -and $SkipAutoClose) {
+    Write-Host "[Rudex] Antigravity was left running (-NoRestart) -- restart Antigravity manually to finish." -ForegroundColor Yellow
+  }
+}
+
+Write-Host "Rudex v6.3.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-Path $LocalRepoRoot "skills\rudex\scripts\install.js"
@@ -284,24 +535,18 @@ if ($IsLocalRepo) {
     exit 0
   }
 
-  $wasRunning = [bool]((Get-AntigravityGuiProcesses).Count -gt 0)
-  $agyExe = Find-AntigravityExe
-
   if ($Uninstall) {
-    if ($wasRunning -and $RestartApp) {
-      Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
-      [void](Wait-AntigravityExit)
-    }
-    $uArgs = @()
-    if ($RemovePlugin) { $uArgs += "--remove-plugin" }
-    $null = Invoke-RudexNode $UninstallJs $uArgs
-    if ($wasRunning -and $RestartApp -and $agyExe) {
-      Start-Process -FilePath $agyExe
-    }
+    $shouldRemoveLocal = [bool](-not ($KeepPlugin -or ($env:RUDEX_KEEP_PLUGIN -eq "1")))
+    if ($RemovePlugin -and (-not $KeepPlugin)) { $shouldRemoveLocal = $true }
+    Invoke-RudexUninstallAction -UninstallJsPath $UninstallJs -ShouldRemovePlugin $shouldRemoveLocal -ShouldRestart ([bool]$RestartApp) -SkipAutoClose ([bool]$NoRestart)
     exit 0
   }
 
-  if ($wasRunning -and $RestartApp) {
+  $insideAgyLocal = Test-InsideAntigravityProcess
+  $wasRunning = [bool]((Get-AntigravityGuiProcesses).Count -gt 0)
+  $agyExe = Find-AntigravityExe
+
+  if ($wasRunning -and $RestartApp -and (-not $NoRestart) -and (-not $insideAgyLocal)) {
     Write-Host "[Rudex] Closing Antigravity briefly..." -ForegroundColor Yellow
     Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
     [void](Wait-AntigravityExit)
@@ -319,16 +564,16 @@ if ($IsLocalRepo) {
   $exeToUse = if ($agyExeOut) { $agyExeOut } else { $agyExe }
 
   if ($installStatus -eq "LOCKED_NEEDS_ACTIVATOR" -and $activatorPath -and (Test-Path $activatorPath)) {
-    if ($RestartApp) {
+    if ($RestartApp -and (-not $NoRestart) -and (-not $insideAgyLocal)) {
       Write-Host "[Rudex] Activating Rudex UI and restarting Antigravity..." -ForegroundColor Green
-      Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$activatorPath`"") -WindowStyle Hidden
+      Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/s", "/c", "`"`"$activatorPath`"`"") -WindowStyle Hidden
     } else {
-      Write-Host "[Rudex] Skill synced and shell staged. Run `"$activatorPath`" (or restart Antigravity via Rudex) to unlock app.asar." -ForegroundColor Yellow
+      Write-Host "[Rudex] Skill synced and shell staged. Run: cmd /d /s /c `"`"$activatorPath`"`" (or restart Antigravity via Rudex) to unlock app.asar." -ForegroundColor Yellow
     }
     exit 0
   }
 
-  if ($RestartApp -and $exeToUse) {
+  if ($RestartApp -and (-not $NoRestart) -and (-not $insideAgyLocal) -and $exeToUse) {
     Restart-AntigravityDetached $exeToUse
   } else {
     Write-Host "[Rudex] Skill installed! Restart Antigravity once to apply all updates in the UI." -ForegroundColor Green
@@ -336,22 +581,94 @@ if ($IsLocalRepo) {
   exit 0
 }
 
-# Remote 1-line PowerShell installer mode (irm ... | iex)
-$DoPluginOnly = $PluginOnly -or ($env:RUDEX_PLUGIN_ONLY -eq "1")
-$SkipRestart = $NoRestart -or ($env:RUDEX_NO_RESTART -eq "1")
+# Remote / standalone PowerShell mode (irm ... | iex or standalone install.ps1)
+$DoStatus = [bool]($Status -or $Check -or ($env:RUDEX_STATUS -eq "1"))
+$DoDryRun = [bool]($DryRun -or ($env:RUDEX_DRY_RUN -eq "1"))
+$DoUninstall = [bool]($Uninstall -or ($env:RUDEX_UNINSTALL -eq "1"))
+$DoKeepPlugin = [bool]($KeepPlugin -or ($env:RUDEX_KEEP_PLUGIN -eq "1"))
+$DoRemovePlugin = [bool]((-not $DoKeepPlugin) -or ($RemovePlugin -and (-not $KeepPlugin)) -or (($env:RUDEX_REMOVE_PLUGIN -eq "1") -and (-not $DoKeepPlugin)))
+$DoPluginOnly = [bool]($PluginOnly -or ($env:RUDEX_PLUGIN_ONLY -eq "1"))
+$DoRestart = [bool]($RestartApp -or ($env:RUDEX_RESTART_APP -eq "1"))
+$SkipRestart = [bool]($NoRestart -or ($env:RUDEX_NO_RESTART -eq "1"))
+
+$homeTarget = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
+$installedPluginDir = if ($homeTarget) { Join-Path $homeTarget ".gemini\config\plugins\rudex" } else { "" }
+$installedInstallJs = if ($installedPluginDir) { Join-Path $installedPluginDir "skills\rudex\scripts\install.js" } else { "" }
+$installedUninstallJs = if ($installedPluginDir) { Join-Path $installedPluginDir "skills\rudex\scripts\uninstall.js" } else { "" }
+
+# Fast-path for standalone -Status / -Check / -Uninstall when Rudex plugin is already installed locally
+if ($DoStatus -and $installedInstallJs -and (Test-Path $installedInstallJs)) {
+  $null = Invoke-RudexNode $installedInstallJs @("--status")
+  return
+}
+if ($DoUninstall -and $installedUninstallJs -and (Test-Path $installedUninstallJs)) {
+  Invoke-RudexUninstallAction -UninstallJsPath $installedUninstallJs -ShouldRemovePlugin $DoRemovePlugin -ShouldRestart ([bool]($DoRestart -and (-not $SkipRestart))) -SkipAutoClose $SkipRestart
+  return
+}
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $tempBaseRemote = if ($env:TEMP) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
 $tempRoot = Join-Path $tempBaseRemote ("rudex-install-" + [Guid]::NewGuid().ToString("N"))
 $zipPath = Join-Path $tempRoot "rudex.zip"
+$sumsPath = Join-Path $tempRoot "SHA256SUMS.txt"
 $extractDir = Join-Path $tempRoot "extracted"
-$zipUrl = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/$Branch.zip"
+$prevProgressPref = $ProgressPreference
 
 try {
+  $ProgressPreference = "SilentlyContinue"
   New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
-  Write-Host "[Rudex] Downloading Rudex skill from $RepoOwner/$RepoName ($Branch)..." -ForegroundColor Cyan
-  Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
+
+  if ($ExplicitBranch) {
+    Assert-SafeRudexBranch $ExplicitBranch
+    $zipUrl = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/$Branch.zip"
+    Assert-TrustedGithubHttpsUrl $zipUrl
+    Write-Host "[WARN] RUDEX_BRANCH override active ($Branch) -- downloading unverified branch archive (no SHA-256 check)." -ForegroundColor Yellow
+    [void](Invoke-TrustedGithubWebRequest -Url $zipUrl -OutFile $zipPath)
+  } else {
+    $releaseApiUrl = "https://api.github.com/repos/$RepoOwner/$RepoName/releases/latest"
+    Assert-TrustedGithubHttpsUrl $releaseApiUrl
+    Write-Host "[Rudex] Querying latest verified GitHub Release for $RepoOwner/$RepoName..." -ForegroundColor Cyan
+    $relContent = Invoke-TrustedGithubWebRequest -Url $releaseApiUrl -Accept "application/vnd.github+json"
+    $relData = $relContent | ConvertFrom-Json
+    if (-not $relData -or $relData.draft -or -not $relData.tag_name) {
+      throw "Failed to resolve latest published GitHub Release for $RepoOwner/$RepoName."
+    }
+    $tagName = "$($relData.tag_name)".Trim()
+    $relVer = ($tagName -replace '^[vV]', '').Trim()
+    $expectedAssetName = "rudex-v$relVer.zip"
+    $assets = @($relData.assets)
+    $zipAsset = $assets | Where-Object { $_.name -and ($_.name.ToLowerInvariant() -eq $expectedAssetName.ToLowerInvariant()) -and $_.browser_download_url } | Select-Object -First 1
+    if (-not $zipAsset) {
+      $zipAsset = $assets | Where-Object { $_.name -and ($_.name -match '\.zip$') -and $_.browser_download_url } | Select-Object -First 1
+    }
+    $sumAsset = $assets | Where-Object { $_.name -and ($_.name -match '^(sha256sums|checksums)(\.txt)?$|\.sha256(\.txt)?$') -and $_.browser_download_url } | Select-Object -First 1
+    if (-not $zipAsset) {
+      throw "Release $tagName does not contain a downloadable .zip asset (set RUDEX_BRANCH=main only to explicitly opt into an unverified branch zip)."
+    }
+    if (-not $sumAsset) {
+      throw "Release $tagName is missing SHA256SUMS.txt -- aborting fail-closed (set RUDEX_BRANCH=main only to explicitly opt into an unverified branch zip)."
+    }
+    $zipUrl = "$($zipAsset.browser_download_url)"
+    $sumsUrl = "$($sumAsset.browser_download_url)"
+    Assert-TrustedGithubHttpsUrl $zipUrl
+    Assert-TrustedGithubHttpsUrl $sumsUrl
+
+    Write-Host "[Rudex] Downloading $($zipAsset.name) ($tagName)..." -ForegroundColor Cyan
+    [void](Invoke-TrustedGithubWebRequest -Url $zipUrl -OutFile $zipPath)
+    [void](Invoke-TrustedGithubWebRequest -Url $sumsUrl -OutFile $sumsPath -Accept "text/plain, */*")
+
+    $sumsText = Get-Content -LiteralPath $sumsPath -Raw -Encoding UTF8
+    $expectedSha = Find-Sha256InSumsText -SumsText $sumsText -AssetName "$($zipAsset.name)"
+    if (-not $expectedSha) {
+      throw "SHA-256 entry for $($zipAsset.name) was not found in $($sumAsset.name) -- aborting."
+    }
+    $actualSha = Get-FileSha256Hex $zipPath
+    if ($actualSha -ne $expectedSha) {
+      throw "SHA-256 verification FAILED for $($zipAsset.name)! Expected $expectedSha, got $actualSha."
+    }
+    Write-Host "[Rudex] SHA-256 verified OK ($($actualSha.Substring(0, 12))...)." -ForegroundColor Green
+  }
 
   Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
 
@@ -361,8 +678,27 @@ try {
   }
   $sourceDir = $manifest.Directory.FullName
   $sourceInstallJs = Join-Path $sourceDir "skills\rudex\scripts\install.js"
+  $sourceUninstallJs = Join-Path $sourceDir "skills\rudex\scripts\uninstall.js"
   if (-not (Test-Path $sourceInstallJs)) {
     throw "Installer script missing from archive: $sourceInstallJs"
+  }
+
+  if ($DoStatus) {
+    $null = Invoke-RudexNode $sourceInstallJs @("--status")
+    return
+  }
+
+  if ($DoDryRun) {
+    $null = Invoke-RudexNode $sourceInstallJs @("--dry-run")
+    return
+  }
+
+  if ($DoUninstall) {
+    if (-not (Test-Path $sourceUninstallJs)) {
+      throw "Uninstaller script missing from archive: $sourceUninstallJs"
+    }
+    Invoke-RudexUninstallAction -UninstallJsPath $sourceUninstallJs -ShouldRemovePlugin $DoRemovePlugin -ShouldRestart ([bool]($DoRestart -and (-not $SkipRestart))) -SkipAutoClose $SkipRestart
+    return
   }
 
   if ($DoPluginOnly) {
@@ -373,8 +709,9 @@ try {
 
   # Close running Antigravity before syncing plugin & app files when invoked from an external PowerShell
   # (prevents Windows 10 NTFS DELETE_PENDING / EPERM directory watcher locks on plugins\rudex & app.asar)
+  $insideAgy = Test-InsideAntigravityProcess
   $wasRunningRemote = [bool]((Get-AntigravityGuiProcesses).Count -gt 0)
-  if ((-not $SkipRestart) -and $wasRunningRemote -and (-not (Test-InsideAntigravityProcess))) {
+  if ((-not $SkipRestart) -and $wasRunningRemote -and (-not $insideAgy)) {
     Write-Host "[Rudex] Closing Antigravity briefly so Windows releases file locks..." -ForegroundColor Yellow
     Stop-Process -Name "Antigravity", "antigravity" -Force -ErrorAction SilentlyContinue
     [void](Wait-AntigravityExit)
@@ -396,20 +733,22 @@ try {
   $exeToUse = if ($agyExeOut) { $agyExeOut } else { Find-AntigravityExe }
 
   if ($installStatus -eq "LOCKED_NEEDS_ACTIVATOR" -and $activatorPath -and (Test-Path $activatorPath)) {
-    if ($SkipRestart) {
-      Write-Host "[Rudex] Skill files installed, but app.asar is locked by running Antigravity. Close Antigravity and run `"$activatorPath`" (or re-run this command)." -ForegroundColor Yellow
+    if ($SkipRestart -or $insideAgy) {
+      Write-Host "[Rudex] Skill files installed, but app.asar is locked by running Antigravity. Close Antigravity and run: cmd /d /s /c `"`"$activatorPath`"`"" -ForegroundColor Yellow
       return
     }
     Write-Host "[Rudex] Activating Rudex UI and restarting Antigravity..." -ForegroundColor Green
-    Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$activatorPath`"") -WindowStyle Hidden
-  } elseif ((-not $SkipRestart) -and $exeToUse -and (Test-Path $exeToUse)) {
+    Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/s", "/c", "`"`"$activatorPath`"`"") -WindowStyle Hidden
+  } elseif ((-not $SkipRestart) -and (-not $insideAgy) -and $exeToUse -and (Test-Path $exeToUse)) {
     Restart-AntigravityDetached $exeToUse
+  } elseif ($insideAgy) {
+    Write-Host "[Rudex] Installed from inside Antigravity -- skipping auto-restart. Restart Antigravity once to apply updates." -ForegroundColor Yellow
   }
 
-  $homeTarget = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
   $pluginTarget = Join-Path $homeTarget ".gemini\config\plugins\rudex"
   Write-Host "[Rudex] Done! Rudex skill is installed in: $pluginTarget" -ForegroundColor Green
 } finally {
+  $ProgressPreference = $prevProgressPref
   Remove-Item Env:RUDEX_ZIP_PATH -ErrorAction SilentlyContinue
   if (Test-Path $tempRoot) {
     Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

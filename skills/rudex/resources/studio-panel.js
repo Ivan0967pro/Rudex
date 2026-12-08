@@ -19,7 +19,22 @@ if (typeof createScreenshotAnnotator === "undefined" && typeof require === "func
 
 const MAX_PERSONA_BODY_BYTES = 23000;
 const DOCK_POSITIONS = ["inline-header", "top-left", "top-center", "top-right", "bottom-right", "bottom-left", "middle-right", "hidden"];
-const MINI_FIELD_KEYS = ["status", "lang", "tps", "respTokens", "chatTokens", "model", "quota", "exportBtn"];
+const MINI_FIELD_KEYS = [
+  "status",
+  "lang",
+  "tps",
+  "respTokens",
+  "chatTokens",
+  "model",
+  "quota",
+  "exportBtn",
+  "sparkline",
+  "persona",
+  "otherWins",
+  "medStats",
+  "medQuota",
+  "medModel",
+];
 const DEFAULT_MINI_FIELDS = {
   status: true,
   lang: true,
@@ -29,6 +44,12 @@ const DEFAULT_MINI_FIELDS = {
   model: false,
   quota: false,
   exportBtn: false,
+  sparkline: true,
+  persona: true,
+  otherWins: true,
+  medStats: true,
+  medQuota: true,
+  medModel: true,
 };
 
 const CURATED_ACCENTS = ["#d97757", "#c15f3c", "#788c5d", "#6a9bcc", "#3b82f6", "#10b981", "#f59e0b", "#e11d48", "#8b5cf6"];
@@ -385,7 +406,7 @@ const TEXT = {
     suppStatusDelivered: "Передано",
     suppStatusExpired: "Истекло",
     suppPhotoCount: "фото",
-    tooltipSupplement: "Отправить дополнение агенту (Ctrl+Alt+E)",
+    tooltipSupplement: "Отправить дополнение агенту",
     hkSupplement: "Открыть панель дополнений",
     personaStrictLabel: "Строгое удержание характера",
     personaStrictDesc: "Фиксирует стиль с первого ответа, удерживает на длинных задачах и не смешивает соседние чаты",
@@ -461,15 +482,21 @@ const TEXT = {
     modeMiniDesc: "Компактная строка статуса и скорости",
     modeMedTitle: "Карточка (M)",
     modeMedDesc: "График TPS, токены, лимиты и характер",
-    fieldsTitle: "Поля мини-капсулы",
-    fieldStatus: "Индикатор состояния",
-    fieldLang: "Кнопка RU / EN",
+    fieldsTitle: "Показатели виджета",
+    fieldStatus: "Статус («Думает / Готов»)",
+    fieldLang: "Быстрый язык (RU / EN)",
     fieldTps: "Скорость (TPS)",
     fieldResp: "Токены ответа",
     fieldChat: "Контекст чата",
     fieldModel: "Название модели",
     fieldQuota: "Лимиты (Нед. / 5ч)",
     fieldExportBtn: "Кнопка «Скачать контекст»",
+    fieldSparkline: "График скорости (TPS)",
+    fieldMedStats: "Токены (Ответ / Контекст)",
+    fieldMedQuota: "Блок квот (Нед. / 5ч / чат)",
+    fieldMedModel: "Название модели",
+    fieldPersona: "Характер агента",
+    fieldOtherWins: "Другие активные окна",
     dockTitle: "Позиция на экране",
     pinLockLabel: "Закрепить виджет",
     pinLockDesc: "Фиксирует позицию; в закреплённом виде долго удерживайте (~0.5 с) и потяните, чтобы изменить масштаб (клик открывает Rudex)",
@@ -799,7 +826,7 @@ const TEXT = {
     suppStatusDelivered: "Delivered",
     suppStatusExpired: "Expired",
     suppPhotoCount: "photos",
-    tooltipSupplement: "Send supplement to agent (Ctrl+Alt+E)",
+    tooltipSupplement: "Send supplement to agent",
     hkSupplement: "Toggle supplements popover",
     personaStrictLabel: "Strict Persona Lock",
     personaStrictDesc: "Anchors turn 1, stays consistent across long tool chains, isolates sibling chats",
@@ -875,15 +902,21 @@ const TEXT = {
     modeMiniDesc: "Slim status & speed pill",
     modeMedTitle: "Telemetry Card (M)",
     modeMedDesc: "TPS sparkline, tokens, limits & persona",
-    fieldsTitle: "Mini capsule fields",
-    fieldStatus: "Status dot",
-    fieldLang: "RU / EN switch",
+    fieldsTitle: "Widget indicators",
+    fieldStatus: "Status (Thinking / Ready)",
+    fieldLang: "Quick language (RU / EN)",
     fieldTps: "Speed (TPS)",
     fieldResp: "Reply tokens",
     fieldChat: "Chat context",
     fieldModel: "Model name",
     fieldQuota: "Quota (Wk / 5h)",
     fieldExportBtn: "Download Context button",
+    fieldSparkline: "Speed sparkline (TPS)",
+    fieldMedStats: "Tokens (Reply / Context)",
+    fieldMedQuota: "Quota card (Wk / 5h / chat)",
+    fieldMedModel: "Model name",
+    fieldPersona: "Agent persona",
+    fieldOtherWins: "Other active windows",
     dockTitle: "Position",
     pinLockLabel: "Lock widget in place",
     pinLockDesc: "Locks position; when pinned, hold and drag the widget to scale it (click opens Rudex)",
@@ -1063,6 +1096,12 @@ function normalizeMiniFields(raw) {
     model: src.model === true,
     quota: src.quota === true,
     exportBtn: src.exportBtn === true,
+    sparkline: src.sparkline !== false,
+    persona: src.persona !== false,
+    otherWins: src.otherWins !== false,
+    medStats: src.medStats !== false,
+    medQuota: src.medQuota !== false,
+    medModel: src.medModel !== false,
   };
 }
 
@@ -1150,6 +1189,64 @@ function spDefaultAppearance() {
     presetId: "native",
     uiPolish: true,
     seasonalSnow: true,
+    composerEffect: "snow",
+    autumnLeaves: {
+      density: 58,
+      wind: 42,
+      fallHeight: 158,
+      pile: true,
+      pileMode: "light",
+      pileAmount: 100,
+      pileCursor: true,
+      cornerGlow: true,
+      typingGust: true,
+      cursorRepel: true,
+      cursorFade: false,
+      cursorStrength: 100,
+      palette: "classic",
+    },
+    snowConfig: {
+      pile: true,
+      pileMode: "heavy",
+      pileAmount: 100,
+      pileCursor: true,
+      cursorRepel: true,
+      cursorFade: false,
+      cursorStrength: 100,
+      density: 58,
+      wind: 35,
+      fallHeight: 158,
+      cornerGlow: true,
+      typingGust: true,
+      palette: "classic",
+      engine: "rudex",
+    },
+    hiddenElements: {
+      attachPlus: false,
+      modelSelector: false,
+      toolsButton: false,
+      turboButton: false,
+      contextIndicator: false,
+      micButton: false,
+      sendButton: false,
+      composerTopBar: false,
+      sidebarSearch: false,
+      sidebarAutomations: false,
+      sidebarPlugins: false,
+    },
+    nativeContextIndicator: null,
+    contextWindow: {
+      barInstructionsColor: "",
+      barChatColor: "",
+      barTrackColor: "",
+      ringColor: "",
+      accentWarnColor: "",
+      bgOpacity: 100,
+      blur: 20,
+      radius: 14,
+      compact: false,
+      showUsageSection: true,
+    },
     hideSnowDismissBtn: false,
     customAccent: false,
     accentColor: "#3b82f6",
@@ -1242,11 +1339,156 @@ function spDefaultAppearance() {
   };
 }
 
-function spNormalizeAppearance(raw) {
-  if (typeof normalizeAppearance === "function") return normalizeAppearance(raw);
-  const def = spDefaultAppearance();
+function spNormalizeAutumnLeaves(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
+  const clamp = (v, min, max, fb) => {
+    if (v === null || v === undefined || v === "") return fb;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fb;
+  };
+  const palRaw = typeof src.palette === "string" ? src.palette.trim().toLowerCase() : "";
+  const pal = palRaw === "amber" || palRaw === "crimson" || palRaw === "nordic" ? palRaw : "classic";
+  const pmRaw = typeof src.pileMode === "string" ? src.pileMode.trim().toLowerCase() : "";
+  const validPm = pmRaw === "none" || pmRaw === "light" || pmRaw === "heavy" ? pmRaw : "";
+  const pileMode = src.pile === false ? "none" : (validPm || "light");
+  return {
+    density: clamp(src.density, 15, 100, 58),
+    wind: clamp(src.wind, 0, 100, 42),
+    fallHeight: clamp(src.fallHeight, 80, 360, 158),
+    pile: pileMode !== "none",
+    pileMode,
+    pileAmount: clamp(src.pileAmount, 25, 250, 100),
+    pileCursor: src.pileCursor !== false,
+    cornerGlow: src.cornerGlow !== false,
+    typingGust: src.typingGust !== false,
+    cursorRepel: src.cursorRepel !== false,
+    cursorFade: src.cursorFade === true,
+    cursorStrength: clamp(src.cursorStrength, 10, 200, 100),
+    palette: pal,
+  };
+}
+
+function spNormalizeSnowConfig(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const clamp = (v, min, max, fb) => {
+    if (v === null || v === undefined || v === "") return fb;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fb;
+  };
+  const palRaw = typeof src.palette === "string" ? src.palette.trim().toLowerCase() : "";
+  const pal = palRaw === "glacier" || palRaw === "aurora" || palRaw === "silver" ? palRaw : "classic";
+  const pmRaw = typeof src.pileMode === "string" ? src.pileMode.trim().toLowerCase() : "";
+  const validPm = pmRaw === "none" || pmRaw === "light" || pmRaw === "heavy" ? pmRaw : "";
+  const pileMode = src.pile === false ? "none" : (validPm || "heavy");
+  return {
+    pile: pileMode !== "none",
+    pileMode,
+    pileAmount: clamp(src.pileAmount, 25, 250, 100),
+    pileCursor: src.pileCursor !== false,
+    cursorRepel: src.cursorRepel !== false,
+    cursorFade: src.cursorFade === true,
+    cursorStrength: clamp(src.cursorStrength, 10, 200, 100),
+    density: clamp(src.density, 15, 100, 58),
+    wind: clamp(src.wind, 0, 100, 35),
+    fallHeight: clamp(src.fallHeight, 80, 360, 158),
+    cornerGlow: src.cornerGlow !== false,
+    typingGust: src.typingGust !== false,
+    palette: pal,
+    engine: src.engine === "native" ? "native" : "rudex",
+  };
+}
+
+const SP_HIDDEN_ELEMENT_KEYS = [
+  "attachPlus",
+  "modelSelector",
+  "toolsButton",
+  "turboButton",
+  "contextIndicator",
+  "micButton",
+  "sendButton",
+  "composerTopBar",
+  "sidebarSearch",
+  "sidebarAutomations",
+  "sidebarPlugins",
+];
+
+function spNormalizeHiddenElements(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const out = {};
+  for (let i = 0; i < SP_HIDDEN_ELEMENT_KEYS.length; i += 1) {
+    const k = SP_HIDDEN_ELEMENT_KEYS[i];
+    out[k] = src[k] === true;
+  }
+  return out;
+}
+
+function spNormalizeContextWindow(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const clamp = (v, min, max, fb) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fb;
+  };
+  const hex = (v) => {
+    if (typeof v !== "string") return "";
+    const s = v.trim().toLowerCase();
+    return /^#[0-9a-f]{6}$/.test(s) ? s : "";
+  };
+  return {
+    barInstructionsColor: hex(src.barInstructionsColor),
+    barChatColor: hex(src.barChatColor),
+    barTrackColor: hex(src.barTrackColor),
+    ringColor: hex(src.ringColor),
+    accentWarnColor: hex(src.accentWarnColor),
+    bgOpacity: clamp(src.bgOpacity, 35, 100, 100),
+    blur: clamp(src.blur, 0, 40, 20),
+    radius: clamp(src.radius, 0, 28, 14),
+    compact: src.compact === true,
+    showUsageSection: src.showUsageSection !== false,
+  };
+}
+
+function spResolveComposerEffect(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  if (src.composerEffect === "none" || src.composerEffect === "snow" || src.composerEffect === "autumn") {
+    return src.composerEffect;
+  }
+  return src.seasonalSnow === false ? "none" : "snow";
+}
+
+function spNormalizeAppearance(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const eff = spResolveComposerEffect(src);
+  const autumnLeaves = spNormalizeAutumnLeaves(src.autumnLeaves);
+  const snowConfig = spNormalizeSnowConfig(src.snowConfig);
+  const hiddenElements = spNormalizeHiddenElements(src.hiddenElements);
+  const contextWindow = spNormalizeContextWindow(src.contextWindow);
+  const nativeContextIndicator = typeof src.nativeContextIndicator === "boolean" ? src.nativeContextIndicator : null;
+  if (typeof normalizeAppearance === "function") {
+    const base = normalizeAppearance(src);
+    if (base && typeof base === "object") {
+      if (base.composerEffect !== "none" && base.composerEffect !== "snow" && base.composerEffect !== "autumn") {
+        base.composerEffect = eff;
+      }
+      base.seasonalSnow = base.composerEffect === "snow";
+      base.autumnLeaves = spNormalizeAutumnLeaves(base.autumnLeaves || autumnLeaves);
+      base.snowConfig = spNormalizeSnowConfig(base.snowConfig || snowConfig);
+      base.hiddenElements = spNormalizeHiddenElements(base.hiddenElements || hiddenElements);
+      base.contextWindow = spNormalizeContextWindow(base.contextWindow || contextWindow);
+      if (typeof base.nativeContextIndicator !== "boolean") {
+        base.nativeContextIndicator = nativeContextIndicator;
+      }
+    }
+    return base;
+  }
+  const def = spDefaultAppearance();
   return Object.assign({}, def, src, {
+    composerEffect: eff,
+    seasonalSnow: eff === "snow",
+    autumnLeaves,
+    snowConfig,
+    hiddenElements,
+    nativeContextIndicator,
+    contextWindow,
     corners: Object.assign({}, def.corners, src.corners || {}),
     wallpaper: Object.assign({}, def.wallpaper, src.wallpaper || {}),
     typography: Object.assign({}, def.typography, src.typography || {}),
@@ -1373,9 +1615,30 @@ function hashDjb2(str) {
   return h.toString(16).padStart(8, "0");
 }
 
+const NON_CHAT_PATH_UUID_RE = /(?:^|\/)(?:projects?|workspaces?)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=[/?#&]|$)/gi;
+const NON_CHAT_PARAM_RE = /([?&#])(?:projectId|project_id|workspaceId|workspace_id|token|bootstrap|bootstrapToken)=[^&#]*/gi;
+const EXPLICIT_CHAT_PATH_UUID_RE = /(?:^|\/)(?:conversations?|cascades?|chats?|sessions?|threads?)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=[/?#&]|$)/i;
+const EXPLICIT_CHAT_PARAM_UUID_RE = /[?&#](?:focusedId|conversationId|cascadeId|sessionId|chatId)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=[&#]|$)/i;
+
 function extractUuid(str) {
   const m = UUID_RE.exec(String(str || ""));
   return m ? m[0].toLowerCase() : "";
+}
+
+function stripNonChatUuidSegments(str) {
+  return String(str || "")
+    .replace(NON_CHAT_PARAM_RE, "$1")
+    .replace(NON_CHAT_PATH_UUID_RE, "");
+}
+
+function extractConversationUuidFromUrl(rawUrl) {
+  const s = String(rawUrl || "");
+  if (!s) return "";
+  const pm = EXPLICIT_CHAT_PARAM_UUID_RE.exec(s);
+  if (pm && pm[1]) return pm[1].toLowerCase();
+  const pathM = EXPLICIT_CHAT_PATH_UUID_RE.exec(s);
+  if (pathM && pathM[1]) return pathM[1].toLowerCase();
+  return extractUuid(stripNonChatUuidSegments(s));
 }
 
 function isHiddenAncestor(el, stopAt) {
@@ -1750,7 +2013,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.1.0", dictEntries: 4074, dynamicRulesCount: 485 };
+    : { version: "6.3.0", dictEntries: 4150, dynamicRulesCount: 512 };
 
   const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
 
@@ -1881,8 +2144,19 @@ function createStudioPanel(options) {
     settingsSubTab: "system",
     widgetSubSection: "limits",
     agentSubTab: "tools",
+    historySubTab: "input",
     themeModeFilter: "all",
     historySearchQuery: "",
+    pendingConfirmKey: "",
+    pendingDirtyNav: null,
+    searchActiveIdx: -1,
+    quickStartDismissed: (() => {
+      try {
+        return Boolean(win && win.localStorage && win.localStorage.getItem("rudex.quickStartDismissed") === "1");
+      } catch (_e) { return false; }
+    })(),
+    lastOverlayDodgeSnap: null,
+    lastClampVpSig: "",
     lastRenderedNavKey: "",
     detectedWorkspacePath: "",
     lastHostMetricsSig: "",
@@ -1899,6 +2173,8 @@ function createStudioPanel(options) {
     appZoomSupported: false,
     hydrationIgnoreUntil: 0,
     pendingNewSendAt: 0,
+    lastNewChatSubmitAt: 0,
+    agentProfileSaveSeq: 0,
     lastCancelClickAt: 0,
     mwAgentRunning: null,
     mwAgentRunningAt: 0,
@@ -1968,6 +2244,8 @@ function createStudioPanel(options) {
     chatAgentProfile: typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false },
     agentPopoverOpen: false,
     contextPopoverOpen: false,
+    hostContextIndicatorEnabled: null,
+    hostContextIndicatorSource: "default",
     inlineUrgent: false,
     hasComposerText: false,
     pickerActive: false,
@@ -2057,6 +2335,14 @@ function createStudioPanel(options) {
     onAuthScreen: false,
     appTheme: "dark",
     updatePreviewActive: false,
+    whatsNewPreviewActive: false,
+    whatsNewDismissedVer: (() => {
+      try {
+        return (win && win.localStorage && String(win.localStorage.getItem("rudex.seenWhatsNewVersion") || "").trim()) || "";
+      } catch (_e) {
+        return "";
+      }
+    })(),
     update: {
       status: "idle",
       available: false,
@@ -2067,6 +2353,7 @@ function createStudioPanel(options) {
       error: "",
       installed: null,
       remote: null,
+      whatsNew: null,
     },
     telemetry: spEmptyTelemetry(),
   };
@@ -2085,7 +2372,9 @@ function createStudioPanel(options) {
   let docOverlayClickHandler = null;
   let modalRenderedOpen = false;
   let updateToastMountEl = null;
+  let floatingToastEl = null;
   let modalMountEl = null;
+  let imgEditSeq = 0;
   let limitsMountEl = null;
   let chatDockMountEl = null;
   let usagePopMountEl = null;
@@ -2096,6 +2385,7 @@ function createStudioPanel(options) {
   let docDropHandler = null;
   let docFileChangeHandler = null;
   let docInputHandler = null;
+  let docCutHandler = null;
   let docCompEndHandler = null;
   let beforeUnloadDraftHandler = null;
   let quotaRpcMsgHandler = null;
@@ -2128,17 +2418,107 @@ function createStudioPanel(options) {
   const draftTextCacheByChat = new Map(); // chatKey -> instant synchronous text cache (pre-warmed from boot-state-sync)
   let draftSaveTimer = null;
   let draftFollowupTimer = null;
+  let draftChipRecheckTimer = null;
   let lastDraftDiskSaveAt = 0;
   let draftRestoreTimer = null;
   let draftEarlyTextTimer = null;
   let draftStickinessObserver = null;
   let draftRestoreSeq = 0;
+  let draftClientRev = 0;
+  const MAX_DRAFT_SUPPRESS_ENTRIES = 64;
+  const MAX_TRACKED_CHAT_UUIDS = 256;
+  const MAX_DISMISSED_LIVE_EDIT_IDS = 256;
+  const addCappedSetEntry = (setObj, val, maxSize) => {
+    if (!setObj || val === undefined || val === null || val === "") return;
+    if (setObj.has(val)) return;
+    setObj.add(val);
+    while (setObj.size > maxSize) {
+      setObj.delete(setObj.values().next().value);
+    }
+  };
+  const draftRestoreSuppressUntilByChat = new Map(); // chatKey -> timestamp ms
   let isRestoringDraft = false;
   let syntheticAttachUntil = 0;
   let lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
-  let draftJustSubmittedUntil = 0;
+  const draftJustSubmittedUntilByChat = new Map(); // chatKey -> timestamp ms
   let lastDraftObsSig = "";
+  let lastChatSwitchDraftGuard = { fromKey: "", toKey: "", atMs: 0, carriedText: "", hadCarriedAtts: false };
+  const lastClearedDraftByChat = new Map(); // chatKey -> { rev, atMs, text }
+  const normalizeDraftChatKey = (rawKey) => {
+    const s = String(rawKey || "").trim();
+    if (!s || s === "__new__") return "__new__";
+    return UUID_RE.test(s) ? s.toLowerCase() : s;
+  };
+  const getDraftSubmittedUntil = (rawKey) => {
+    const k = normalizeDraftChatKey(rawKey || state.activeChatKey || "__new__");
+    const until = draftJustSubmittedUntilByChat.get(k) || 0;
+    if (until > 0 && Date.now() >= until) {
+      draftJustSubmittedUntilByChat.delete(k);
+      return 0;
+    }
+    return until;
+  };
+  const isDraftJustSubmitted = (rawKey, nowTs) => {
+    const t = typeof nowTs === "number" ? nowTs : Date.now();
+    const k = normalizeDraftChatKey(rawKey || state.activeChatKey || "__new__");
+    const until = draftJustSubmittedUntilByChat.get(k) || 0;
+    if (until > t) return true;
+    if (until > 0) draftJustSubmittedUntilByChat.delete(k);
+    return false;
+  };
+  const setDraftSubmittedUntil = (rawKey, untilTs, takeMax) => {
+    const k = normalizeDraftChatKey(rawKey || state.activeChatKey || "__new__");
+    const prev = draftJustSubmittedUntilByChat.get(k) || 0;
+    const next = takeMax ? Math.max(prev, Number(untilTs) || 0) : (Number(untilTs) || 0);
+    if (next <= 0) {
+      draftJustSubmittedUntilByChat.delete(k);
+      return;
+    }
+    draftJustSubmittedUntilByChat.delete(k);
+    draftJustSubmittedUntilByChat.set(k, next);
+    while (draftJustSubmittedUntilByChat.size > MAX_DRAFT_SUPPRESS_ENTRIES) {
+      draftJustSubmittedUntilByChat.delete(draftJustSubmittedUntilByChat.keys().next().value);
+    }
+  };
+  const isDraftRestoreSuppressed = (rawKey, nowTs) => {
+    const t = typeof nowTs === "number" ? nowTs : Date.now();
+    const k = normalizeDraftChatKey(rawKey || state.activeChatKey || "__new__");
+    const until = draftRestoreSuppressUntilByChat.get(k) || 0;
+    if (until > t) return true;
+    if (until > 0) draftRestoreSuppressUntilByChat.delete(k);
+    return false;
+  };
+  const setDraftRestoreSuppressedUntil = (rawKey, untilTs) => {
+    const k = normalizeDraftChatKey(rawKey || state.activeChatKey || "__new__");
+    const prev = draftRestoreSuppressUntilByChat.get(k) || 0;
+    const next = Math.max(prev, Number(untilTs) || 0);
+    draftRestoreSuppressUntilByChat.delete(k);
+    draftRestoreSuppressUntilByChat.set(k, next);
+    while (draftRestoreSuppressUntilByChat.size > MAX_DRAFT_SUPPRESS_ENTRIES) {
+      draftRestoreSuppressUntilByChat.delete(draftRestoreSuppressUntilByChat.keys().next().value);
+    }
+  };
+  const isCarriedOverDraftFromPrevChat = (chatKey, textVal, hasAttsNow) => {
+    if (state.userEditedComposerInChat) return false;
+    const g = lastChatSwitchDraftGuard;
+    if (!g || !g.toKey || g.toKey !== normalizeDraftChatKey(chatKey) || g.fromKey === g.toKey) return false;
+    if (Date.now() - g.atMs > 15000) return false;
+    const trimmed = String(textVal || "").trim();
+    if (trimmed && g.carriedText && trimmed === g.carriedText) return true;
+    if (!trimmed && hasAttsNow && g.hadCarriedAtts) return true;
+    return false;
+  };
+  const isRecentlyClearedGhostText = (chatKey, textVal) => {
+    if (state.userEditedComposerInChat) return false;
+    const trimmed = String(textVal || "").trim();
+    if (!trimmed) return false;
+    const info = lastClearedDraftByChat.get(normalizeDraftChatKey(chatKey));
+    return Boolean(info && info.text && trimmed === info.text && (Date.now() - info.atMs) < 10000);
+  };
   let liveEditSendInFlight = false;
+  let liveEditIdleFlushTimer = null;
+  let orphanLiveEditFlushInFlight = false;
+  const autoFlushedLiveEditIds = new Set();
   let liveEditClearToken = 0;
   let userTypedAfterLiveEdit = false;
   let lastLiveEditSendAt = 0;
@@ -2147,9 +2527,185 @@ function createStudioPanel(options) {
   let lastLiveEditHadAttachmentsAt = 0;
   let lastLiveEditSentSigs = new Set();
   let liveEditSentAtMs = 0;
+  const MAX_COMPOSER_ORIG_BYTES = 48 * 1024 * 1024;
+  const MAX_DRAFT_CACHE_ENTRIES = 80;
+  function estimateEntryBytes(entry) {
+    if (!entry) return 0;
+    const dLen = typeof entry.dataUrl === "string" ? entry.dataUrl.length : 0;
+    const rawSz = Number(entry.size) || 0;
+    return Math.max(dLen, rawSz);
+  }
+  function enforceComposerOrigByteCap() {
+    while (composerOrigImages.length > 16) composerOrigImages.shift();
+    while (composerOrigFiles.length > 16) composerOrigFiles.shift();
+    let total = 0;
+    for (let i = 0; i < composerOrigImages.length; i += 1) total += estimateEntryBytes(composerOrigImages[i]);
+    for (let i = 0; i < composerOrigFiles.length; i += 1) total += estimateEntryBytes(composerOrigFiles[i]);
+    while (total > MAX_COMPOSER_ORIG_BYTES && (composerOrigImages.length > 0 || composerOrigFiles.length > 0)) {
+      const oldestImgTs = composerOrigImages.length > 0 ? (Number(composerOrigImages[0] && composerOrigImages[0].ts) || 0) : Infinity;
+      const oldestFileTs = composerOrigFiles.length > 0 ? (Number(composerOrigFiles[0] && composerOrigFiles[0].ts) || 0) : Infinity;
+      if (oldestImgTs <= oldestFileTs && composerOrigImages.length > 0) {
+        total -= estimateEntryBytes(composerOrigImages.shift());
+      } else if (composerOrigFiles.length > 0) {
+        total -= estimateEntryBytes(composerOrigFiles.shift());
+      } else {
+        break;
+      }
+    }
+  }
+  function setCappedMapEntry(map, key, val, cap) {
+    if (!map) return;
+    if (map.has(key)) map.delete(key);
+    map.set(key, val);
+    const maxN = typeof cap === "number" && cap > 0 ? cap : MAX_DRAFT_CACHE_ENTRIES;
+    while (map.size > maxN) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  let pendingConfirmTimer = null;
+  let previousModalFocusEl = null;
+
+  const PRESET_SNAPSHOT_KEYS = [
+    "appearance", "greeting", "studioUi", "limitsWidget", "liveEditInline",
+    "optimization", "keybindings", "dockPosition", "viewMode", "layoutMode",
+    "pinned", "miniFields", "pcControl", "quotaAutomation", "thinkingInRussian",
+    "workLogInRussian", "thinkingTranslatorUrl", "personaStrictMode",
+    "composerDraftsEnabled", "inputHistoryEnabled", "customLabels",
+  ];
+
+  function normalizeAppearanceSubTab(raw) {
+    const s = String(raw || "theme");
+    if (s === "corners") return "surface";
+    return ["theme", "uistyle", "wallpaper", "surface", "text", "greeting", "elements"].indexOf(s) >= 0 ? s : "theme";
+  }
+
+  function normalizeWidgetSubSection(raw) {
+    const s = String(raw || "limits");
+    if (s === "monitor") return "mini";
+    return ["limits", "mini", "composer"].indexOf(s) >= 0 ? s : "limits";
+  }
+
+  function clearPendingConfirms() {
+    state.confirmResetAll = false;
+    state.pendingConfirmKey = "";
+    if (pendingConfirmTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(pendingConfirmTimer);
+    }
+    pendingConfirmTimer = null;
+  }
+
+  function requireInlineConfirm(actionEl, confirmKey) {
+    if (actionEl && actionEl.getAttribute("data-confirmed") === "1") {
+      clearPendingConfirms();
+      return true;
+    }
+    clearPendingConfirms();
+    state.pendingConfirmKey = String(confirmKey || "");
+    if (win && typeof win.setTimeout === "function") {
+      pendingConfirmTimer = win.setTimeout(() => {
+        pendingConfirmTimer = null;
+        if (!state.destroyed && state.pendingConfirmKey === confirmKey) {
+          state.pendingConfirmKey = "";
+          if (state.isOpen) renderStructure();
+        }
+      }, 6000);
+    }
+    if (state.isOpen) renderStructure();
+    return false;
+  }
+
+  function recomputeAppearanceDirty() {
+    try {
+      const aDraft = JSON.stringify(spNormalizeAppearance(state.appearanceDraft));
+      const aSaved = JSON.stringify(spNormalizeAppearance(state.settings && state.settings.appearance));
+      if (aDraft !== aSaved) return true;
+      const gDraft = JSON.stringify(spNormalizeGreeting(state.greetingDraft));
+      const gSaved = JSON.stringify(spNormalizeGreeting(state.settings && state.settings.greeting));
+      return gDraft !== gSaved;
+    } catch (_e) {
+      return Boolean(state.appearanceDirty);
+    }
+  }
+
+  function getWidgetGearTooltip(tr) {
+    const sui = spNormalizeStudioUi(state.settings && state.settings.studioUi);
+    if (sui.widgetGearBehavior !== "last-tab") {
+      return state.locale !== "en"
+        ? "Настройки виджета TPS (клик по капсуле — все разделы)"
+        : "TPS widget settings (click pill for all tabs)";
+    }
+    return tr.tooltipSettings;
+  }
+
+  function updateLiveContextWindowSpecimenDom() {
+    if (!modalMountEl || typeof modalMountEl.querySelector !== "function") return;
+    const spec = modalMountEl.querySelector(".rx-ctx-mini-specimen");
+    if (!spec) return;
+    const curApp = state.appearanceLivePreview ? state.appearanceDraft : (state.settings && state.settings.appearance);
+    const cfg = spNormalizeAppearance(curApp);
+    const cw = spNormalizeContextWindow(cfg.contextWindow);
+    const specInst = cw.barInstructionsColor || "#f4f4f6";
+    const specChat = cw.barChatColor || "#71717a";
+    const specTrack = cw.barTrackColor || "rgba(255,255,255,0.12)";
+    const specRing = cw.ringColor || "#4ade80";
+    spec.style.borderRadius = `${Math.min(20, cw.radius)}px`;
+    spec.style.opacity = String(Math.max(0.45, cw.bgOpacity / 100));
+    const rings = spec.querySelectorAll("circle");
+    for (let i = 0; i < rings.length; i += 1) {
+      rings[i].setAttribute("stroke", specRing);
+    }
+    const bar = spec.querySelector(".rx-ctx-spec-bar");
+    if (bar) bar.style.background = specTrack;
+    const instBar = spec.querySelector('[data-ctx-spec="instBar"]');
+    if (instBar) instBar.style.background = specInst;
+    const chatBar = spec.querySelector('[data-ctx-spec="chatBar"]');
+    if (chatBar) chatBar.style.background = specChat;
+    const instDot = spec.querySelector('[data-ctx-spec="instDot"]');
+    if (instDot) instDot.style.background = specInst;
+    const chatDot = spec.querySelector('[data-ctx-spec="chatDot"]');
+    if (chatDot) chatDot.style.background = specChat;
+    const freeDot = spec.querySelector('[data-ctx-spec="freeDot"]');
+    if (freeDot) freeDot.style.background = specTrack;
+  }
+
+  function getModalFocusableElements() {
+    if (!modalMountEl || typeof modalMountEl.querySelectorAll !== "function") return [];
+    const shell = modalMountEl.querySelector(".modal-shell");
+    if (!shell || typeof shell.querySelectorAll !== "function") return [];
+    const raw = shell.querySelectorAll('button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])');
+    const out = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const el = raw[i];
+      if (!el || el.disabled) continue;
+      if (typeof el.getAttribute === "function" && el.getAttribute("aria-disabled") === "true") continue;
+      if (typeof el.closest === "function") {
+        if (el.closest('[aria-disabled="true"], [inert]')) continue;
+        const closedDet = el.closest("details:not([open])");
+        if (closedDet && (!el.matches || !el.matches("summary")) && el.parentElement !== closedDet) continue;
+      }
+      if (typeof el.getBoundingClientRect === "function") {
+        const r = el.getBoundingClientRect();
+        if (r && r.width === 0 && r.height === 0) continue;
+      }
+      out.push(el);
+    }
+    return out;
+  }
+
+  function restorePreviousModalFocus() {
+    const prev = previousModalFocusEl;
+    previousModalFocusEl = null;
+    if (!prev || typeof prev.focus !== "function") return;
+    if (prev.isConnected === false) return;
+    try { prev.focus({ preventScroll: true }); } catch (_e) { try { prev.focus(); } catch (_e2) {} }
+  }
   let normalSubmitClearToken = 0;
   let userTypedAfterNormalSubmit = false;
   let normalSubmitAtMs = 0;
+  let lastNormalSubmitText = "";
+  let lastNormalSubmitSig = "";
   let limitsDragState = null;
   let limitsResizeState = null;
   let limitsSaveTimer = null;
@@ -2158,6 +2714,7 @@ function createStudioPanel(options) {
   let studioUiLiveEditUntil = 0;
   let quotaAutoSaveTimer = null;
   let quotaAutoLiveEditUntil = 0;
+  let appearanceLiveEditUntil = 0;
   let pickerMoveHandler = null;
   let pickerClickHandler = null;
   let pickerKeyHandler = null;
@@ -2323,7 +2880,24 @@ function createStudioPanel(options) {
   function computeDrawerTopOffset(hmArg) {
     const hm = hmArg || (state.mounted ? measureHostUiMetrics() : null);
     const hdrBottom = hm && Number(hm.headerBottom) > 20 ? Number(hm.headerBottom) : 68;
-    return Math.max(52, Math.min(116, Math.round(hdrBottom + 8)));
+    const vw = (hm && Number(hm.vw)) || (win && Number(win.innerWidth)) || 1280;
+    const drawerLeftApprox = Math.max(0, vw - ((hm && hm.drawerRightReserve > 0 ? hm.drawerRightReserve : 504) + 12));
+    let topOffset = Math.max(52, Math.round(hdrBottom + 8));
+    // Account for visible top/header widgets overlapping the right drawer column so the drawer top never slices a pill in half
+    const topMounts = [widgetMountEl, limitsMountEl];
+    for (let i = 0; i < topMounts.length; i += 1) {
+      const mEl = topMounts[i];
+      if (!mEl || typeof mEl.getBoundingClientRect !== "function") continue;
+      const cls = String(mEl.className || "");
+      if (cls.includes("is-hidden") || cls.includes("rx-zen-hidden") || cls.includes("is-overlay-hidden")) continue;
+      try {
+        const r = mEl.getBoundingClientRect();
+        if (r && r.width > 20 && r.height > 12 && r.height <= 54 && r.top >= 0 && r.top <= hdrBottom + 6 && r.right > drawerLeftApprox) {
+          topOffset = Math.max(topOffset, Math.round(r.bottom + 8));
+        }
+      } catch (_e) {}
+    }
+    return Math.max(52, Math.min(124, topOffset));
   }
 
   function syncDrawerTopOffsetVar(hmArg) {
@@ -2429,6 +3003,7 @@ function createStudioPanel(options) {
       const activeApp = spNormalizeAppearance(state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance);
       const preset = spFindThemePreset(activeApp && activeApp.presetId);
       const hasThemePalette = activeApp && activeApp.presetId && activeApp.presetId !== "native";
+      rootEl.setAttribute("data-has-theme-palette", hasThemePalette ? "1" : "0");
 
       // Sync full active theme palette into Rudex Studio & widget bridge variables
       const themePropNames = [
@@ -2639,9 +3214,22 @@ function createStudioPanel(options) {
   }
 
   function updateToastNodes() {
+    const hasMsg = Boolean(state.toastMsg);
+    if (floatingToastEl) {
+      if (!state.isOpen && hasMsg) {
+        floatingToastEl.textContent = state.toastMsg;
+        if (floatingToastEl.classList) {
+          floatingToastEl.classList.toggle("is-err", Boolean(state.toastError));
+        } else {
+          floatingToastEl.className = "rx-floating-toast" + (state.toastError ? " is-err" : "");
+        }
+      } else if (floatingToastEl.textContent) {
+        floatingToastEl.textContent = "";
+        if (floatingToastEl.classList) floatingToastEl.classList.remove("is-err");
+      }
+    }
     if (!modalMountEl || typeof modalMountEl.querySelectorAll !== "function") return;
     const nodes = modalMountEl.querySelectorAll('[data-role="toast"]');
-    const hasMsg = Boolean(state.toastMsg);
     const tr = t();
     for (let i = 0; i < nodes.length; i += 1) {
       const el = nodes[i];
@@ -2684,7 +3272,13 @@ function createStudioPanel(options) {
     try {
       const s = remote && remote.settings ? remote.settings : remote;
       const qa = remote && remote.quotaAlerts ? remote.quotaAlerts : null;
-      return JSON.stringify({ l: remote && remote.locale, s, qa });
+      return JSON.stringify({
+        l: remote && remote.locale,
+        nci: remote && remote.nativeContextIndicatorHost,
+        ncs: remote && remote.nativeContextIndicatorSource,
+        s,
+        qa,
+      });
     } catch (_e) {
       return "";
     }
@@ -2701,7 +3295,14 @@ function createStudioPanel(options) {
     const prevLiveEditInline = state.settings.liveEditInline ? Object.assign({}, state.settings.liveEditInline) : {};
     const prevQuotaAutomation = state.settings.quotaAutomation ? Object.assign({}, state.settings.quotaAutomation) : {};
     const prevPcControl = state.settings.pcControl ? Object.assign({}, state.settings.pcControl) : {};
-    Object.assign(state.settings, patch);
+    const shouldClearActivePreset = Boolean(
+      state.settings.activeSettingsPresetId &&
+      patch &&
+      !Object.prototype.hasOwnProperty.call(patch, "activeSettingsPresetId") &&
+      PRESET_SNAPSHOT_KEYS.some((k) => Object.prototype.hasOwnProperty.call(patch, k))
+    );
+    const outPatch = shouldClearActivePreset ? Object.assign({}, patch, { activeSettingsPresetId: "" }) : patch;
+    Object.assign(state.settings, outPatch);
     if (patch.miniFields) {
       state.settings.miniFields = normalizeMiniFields(patch.miniFields);
     }
@@ -2775,7 +3376,7 @@ function createStudioPanel(options) {
       if (state.settings.workLogInRussian) scanThinkingBlocks(true);
       else restoreThinkingNodesByKind("worklog");
     }
-    return invokeIpc("agy-studio:save-settings", patch).then((res) => {
+    return invokeIpc("agy-studio:save-settings", outPatch).then((res) => {
       if (state.destroyed || seq !== state.settingsSaveSeq) return res;
       if (res && res.settings) {
         const sig = computeSettingsStateSig(res);
@@ -2817,8 +3418,30 @@ function createStudioPanel(options) {
     return isControlActivelyFocused("data-quota-auto-field", "");
   }
 
+  function isAppearanceLiveEditingNow() {
+    if (Date.now() < appearanceLiveEditUntil) return true;
+    if (debouncedSaveTimers.appearanceSnow || debouncedSaveTimers.appearanceAutumn || debouncedSaveTimers.appearanceCtxWin) {
+      return true;
+    }
+    return (
+      isControlActivelyFocused("data-autumn-range", "") ||
+      isControlActivelyFocused("data-snow-range", "") ||
+      isControlActivelyFocused("data-ctx-win-range", "") ||
+      isControlActivelyFocused("data-ctx-win-color", "") ||
+      isControlActivelyFocused("data-ctx-win-hex", "")
+    );
+  }
+
   const debouncedSaveTimers = Object.create(null);
   const debouncedSavePending = Object.create(null);
+
+  function cancelDebouncedSettingsSave(kind) {
+    if (debouncedSaveTimers[kind] && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(debouncedSaveTimers[kind]);
+    }
+    delete debouncedSaveTimers[kind];
+    delete debouncedSavePending[kind];
+  }
 
   function flushDebouncedSettingsSave(kind, patch) {
     const now = Date.now();
@@ -2840,6 +3463,8 @@ function createStudioPanel(options) {
       if (quotaAutoSaveTimer && win && typeof win.clearTimeout === "function") win.clearTimeout(quotaAutoSaveTimer);
       quotaAutoSaveTimer = null;
       quotaAutoLiveEditUntil = now + 420;
+    } else if (kind === "appearanceSnow" || kind === "appearanceAutumn" || kind === "appearanceCtxWin") {
+      appearanceLiveEditUntil = now + 420;
     }
     if (!effectivePatch) return Promise.resolve({ ok: true });
     const seq = ++state.settingsSaveSeq;
@@ -2866,6 +3491,9 @@ function createStudioPanel(options) {
     if (kind === "limits") limitsLiveEditUntil = now + Math.max(850, wait + 600);
     else if (kind === "studioUi") studioUiLiveEditUntil = now + Math.max(850, wait + 600);
     else if (kind === "quotaAuto") quotaAutoLiveEditUntil = now + Math.max(850, wait + 600);
+    else if (kind === "appearanceSnow" || kind === "appearanceAutumn" || kind === "appearanceCtxWin") {
+      appearanceLiveEditUntil = now + Math.max(850, wait + 600);
+    }
 
     debouncedSavePending[kind] = patch;
     if (debouncedSaveTimers[kind] && win && typeof win.clearTimeout === "function") {
@@ -2921,6 +3549,7 @@ function createStudioPanel(options) {
     const editingLimits = !forceRender && isLimitsLiveEditingNow();
     const editingStudioUi = !forceRender && isStudioUiLiveEditingNow();
     const editingQuotaAuto = !forceRender && isQuotaAutoLiveEditingNow();
+    const editingAppearanceLive = !forceRender && isAppearanceLiveEditingNow();
     const editingInspector = isInspectorControlActive();
     const prevThinkRu = Boolean(state.settings.thinkingInRussian);
     const prevWorkLogRu = Boolean(state.settings.workLogInRussian);
@@ -2964,7 +3593,7 @@ function createStudioPanel(options) {
           syncTranslatorGreeting(state.settings.greeting);
         }
       }
-      if (rawSettings.appearance && typeof rawSettings.appearance === "object" && !editingInspector) {
+      if (rawSettings.appearance && typeof rawSettings.appearance === "object" && !editingInspector && !editingAppearanceLive) {
         state.settings.appearance = spCloneAppearance(rawSettings.appearance);
         if (!state.appearanceDirty) {
           state.appearanceDraft = spCloneAppearance(state.settings.appearance);
@@ -2972,6 +3601,13 @@ function createStudioPanel(options) {
         if (!state.appearanceLivePreview) {
           applyThemeToHost(state.settings.appearance);
         }
+      }
+      if (typeof remote.nativeContextIndicatorHost === "boolean") {
+        reconcileHostContextIndicator(
+          remote.nativeContextIndicatorHost,
+          typeof remote.nativeContextIndicatorSource === "string" ? remote.nativeContextIndicatorSource : "default",
+          { skipRender: true }
+        );
       }
       if (Array.isArray(rawSettings.appearanceProfiles)) {
         state.settings.appearanceProfiles = rawSettings.appearanceProfiles.slice(0, 12);
@@ -3094,7 +3730,7 @@ function createStudioPanel(options) {
       state.quotaSummary = remote.quotaSummary;
     }
     if (typeof remote.personaFilePath === "string" && remote.personaFilePath) state.personaFilePath = remote.personaFilePath;
-    if (editingLimits || editingStudioUi || editingQuotaAuto || editingInspector) {
+    if (editingLimits || editingStudioUi || editingQuotaAuto || editingInspector || editingAppearanceLive) {
       syncTheme();
       if (!editingLimits) renderLimitsWidgetMount();
     } else {
@@ -3179,12 +3815,22 @@ function createStudioPanel(options) {
     const attrs = ["data-conversation-id", "data-cascade-id", "data-session-id", "data-chat-id", "href", "id", "data-testid"];
     let stable = "";
     for (let a = 0; a < attrs.length; a += 1) {
-      const v = el.getAttribute(attrs[a]) || "";
+      const attrName = attrs[a];
+      const v = el.getAttribute(attrName) || "";
       if (!v) continue;
-      const u = extractUuid(v);
+      let u = "";
+      if (attrName === "href") {
+        u = extractConversationUuidFromUrl(v);
+      } else if (attrName === "id" || attrName === "data-testid") {
+        if (!/^(?:project|workspace)[-_:/]|(?:project|workspace)[-_]?id/i.test(v)) {
+          u = extractUuid(stripNonChatUuidSegments(v));
+        }
+      } else {
+        u = extractUuid(v);
+      }
       if (u) return { uuid: u, stable: u };
-      if (!stable && (attrs[a] === "href" || attrs[a] === "id" || attrs[a].startsWith("data-"))) {
-        stable = attrs[a] + "=" + v;
+      if (!stable && (attrName === "href" || attrName === "id" || attrName.startsWith("data-"))) {
+        stable = attrName + "=" + v;
       }
     }
     return { uuid: "", stable };
@@ -3451,7 +4097,7 @@ function createStudioPanel(options) {
         const rawUrl = String(win.location.pathname || "") + String(win.location.search || "") + String(win.location.hash || "");
         const focMatch = /[?&#](?:focusedId|conversationId|cascadeId)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(rawUrl);
         if (focMatch && focMatch[1]) return focMatch[1].toLowerCase();
-        const urlU = extractUuid(rawUrl.replace(/([?&#](?:token|bootstrap|bootstrapToken)=[^&#]*)/gi, ""));
+        const urlU = extractConversationUuidFromUrl(rawUrl);
         if (urlU) return urlU;
       }
     } catch (_e) {}
@@ -3480,8 +4126,11 @@ function createStudioPanel(options) {
       (state.knownNonEmptyChatUuids.has(state.activeChatKey) || state.telemetry.prevUserCount > 0 || state.telemetry.prevRespCount > 0)
     );
 
-    const activeUuidLower = prevChatHadMsgs ? String(state.activeChatKey || "").toLowerCase() : "";
-    const keepCancelledUuid = Boolean(!hasMsgs && activeUuidLower && state.cancelledEmptyChatUuid === activeUuidLower);
+    const curActiveUuidLower = state.hasActivatedChat && state.activeChatKey && UUID_RE.test(state.activeChatKey)
+      ? String(state.activeChatKey).toLowerCase()
+      : "";
+    const activeUuidLower = prevChatHadMsgs ? curActiveUuidLower : "";
+    const keepCancelledUuid = Boolean(!hasMsgs && curActiveUuidLower && state.cancelledEmptyChatUuid === curActiveUuidLower);
     const stalePrevUuid = keepCancelledUuid
       ? ""
       : (activeUuidLower || (!hasMsgs && state.activeChatKey === "__new__" ? String(state.suppressedStaleChatUuid || "").toLowerCase() : ""));
@@ -3489,7 +4138,7 @@ function createStudioPanel(options) {
     const focParamMatch = /[?&#](?:focusedId|conversationId|cascadeId)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(cleanUrl);
     if (focParamMatch && focParamMatch[1]) {
       const focUuid = focParamMatch[1].toLowerCase();
-      if (hasMsgs) state.knownNonEmptyChatUuids.add(focUuid);
+      if (hasMsgs) addCappedSetEntry(state.knownNonEmptyChatUuids, focUuid, MAX_TRACKED_CHAT_UUIDS);
       if (hasMsgs || explicitHeaderTitle || focUuid !== stalePrevUuid) {
         if (hasMsgs || explicitHeaderTitle || (state.suppressedStaleChatUuid && focUuid !== state.suppressedStaleChatUuid)) {
           state.suppressedStaleChatUuid = "";
@@ -3498,9 +4147,9 @@ function createStudioPanel(options) {
       }
     }
 
-    const urlUuid = extractUuid(cleanUrl);
+    const urlUuid = extractConversationUuidFromUrl(cleanUrl);
     if (urlUuid) {
-      if (hasMsgs) state.knownNonEmptyChatUuids.add(urlUuid);
+      if (hasMsgs) addCappedSetEntry(state.knownNonEmptyChatUuids, urlUuid, MAX_TRACKED_CHAT_UUIDS);
       if (hasMsgs || explicitHeaderTitle || urlUuid !== stalePrevUuid) {
         if (hasMsgs || explicitHeaderTitle || (state.suppressedStaleChatUuid && urlUuid !== state.suppressedStaleChatUuid)) {
           state.suppressedStaleChatUuid = "";
@@ -3545,13 +4194,13 @@ function createStudioPanel(options) {
 
     // Non-empty feed: prefer explicit focused/active composer pane conversation UUID (handles multi-pane Split View accurately!)
     if (paneUuid) {
-      state.knownNonEmptyChatUuids.add(paneUuid);
+      addCappedSetEntry(state.knownNonEmptyChatUuids, paneUuid, MAX_TRACKED_CHAT_UUIDS);
       return { key: paneUuid, isNew: false, title };
     }
 
     const domParts = findActiveSidebarKeyParts(title);
     if (domParts.uuid) {
-      state.knownNonEmptyChatUuids.add(domParts.uuid);
+      addCappedSetEntry(state.knownNonEmptyChatUuids, domParts.uuid, MAX_TRACKED_CHAT_UUIDS);
       return { key: domParts.uuid, isNew: false, title };
     }
 
@@ -3651,8 +4300,9 @@ function createStudioPanel(options) {
         }
       }
       let isThinking = false;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|\bworking\b|\bgenerating\b|\bthinking\b|\bstreaming\b|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|waiting\s+for\s+(?:subagent|response|command|timer|browser|tool)|using\s+browser|работает|думает|генерац|выполняет|выполнение\s+команды|пишет|ожидан\S*\s+(?:субагент|ответ|завершени|таймер|браузер)/i;
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|ожидан\S*\s+(?:ввода|вашего|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
+      const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запущено\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
+      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
       if (lastResp) {
         const statusEls = typeof lastResp.querySelectorAll === "function"
           ? lastResp.querySelectorAll('h6, [role="status"], [data-testid*="status"]')
@@ -3661,7 +4311,12 @@ function createStudioPanel(options) {
           const el = statusEls[i];
           if (!el || hasMarkdownRootAncestor(el, lastResp) || isHiddenAncestor(el, doc.body)) continue;
           const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-          if (!txt || txt.length > 96 || IDLE_OR_USER_WAIT_RE.test(txt)) continue;
+          if (!txt || txt.length > 120) continue;
+          if (HAS_ACTIVE_COUNT_RE.test(txt)) {
+            isGenerating = true;
+            break;
+          }
+          if (IDLE_OR_USER_WAIT_RE.test(txt)) continue;
           if (ACTIVE_STATUS_RE.test(txt)) {
             isGenerating = true;
             if (/thinking|думает/i.test(txt)) isThinking = true;
@@ -3697,7 +4352,7 @@ function createStudioPanel(options) {
             tid === "queue-message-button" ||
             tid === "send-button-queue" ||
             tid === "input-queue-button" ||
-            /^(?:stop(?:\s+(?:generat|respond|stream|agent|exec|task)|$)|cancel(?:\s*\(|$|\s+(?:invoc|generat|request|task))|queue(?:\s+message)?(?:\s*\(|$|\s+until)|остановить(?:\s+(?:генерац|ответ|агент|работ)|$)|прервать(?:\s+(?:генерац|ответ|работ)|$)|отмен(?:а|ить)(?:\s*\(|$|\s+(?:генерац|запрос))|отправить\s+в\s+очередь|поставить(?:\s+сообщение)?\s+в\s+очередь|в\s+очередь(?:\s+до\s+завершения|$))/i.test(lbl)
+            /^(?:stop(?:\s*\(|$|\s+(?:all|generat|respond|stream|agent|exec|task|swarm|subagent))|cancel(?:\s*\(|$|\s+(?:all|invoc|generat|request|task|swarm|subagent))|queue(?:\s+message)?(?:\s*\(|$|\s+until)|остановить(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|агент|работ|рой|субагент))|прервать(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|работ))|отмен(?:а|ить)(?:\s*\(|$|\s+(?:генерац|запрос|работ))|отправить\s+в\s+очередь|(?:добавить|поставить(?:\s+сообщение)?)\s+в\s+очередь|в\s+очередь(?:\s*\(|\s+до\s+завершения|$))/i.test(lbl)
           ) {
             isGenerating = true;
             break;
@@ -3713,7 +4368,7 @@ function createStudioPanel(options) {
               if (nativeComp.editable && (qe === nativeComp.editable || (typeof nativeComp.editable.contains === "function" && nativeComp.editable.contains(qe)))) continue;
               if (isHiddenAncestor(qe, doc.body)) continue;
               const qt = String(qe.textContent || "").replace(/\s+/g, " ").trim();
-              if (qt.length >= 6 && qt.length <= 120 && !IDLE_OR_USER_WAIT_RE.test(qt) && /(?:сообщения\s+в\s+очереди|отправится\s+после\s+завершения|queued\s+messages|will\s+send\s+after\s+agent|waiting\s+for\s+subagent|ожидание\s+субагента|\b\d+\s+tasks?\s+running\b|\b\d+\s+задач\S*\s+выполняет)/i.test(qt)) {
+              if (qt.length >= 6 && qt.length <= 120 && (HAS_ACTIVE_COUNT_RE.test(qt) || (!IDLE_OR_USER_WAIT_RE.test(qt) && /(?:сообщения\s+в\s+очереди|отправится\s+после\s+завершения|queued\s+messages|will\s+send\s+after\s+agent|waiting\s+for\s+(?:subagents?|agents?|workers?|swarm|messages?)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени)|жд[её]т\s+(?:сообщени|агент)|[1-9]\d*\s+tasks?\s+running|[1-9]\d*\s+задач\S*\s+выполняет)/i.test(qt)))) {
                 isGenerating = true;
                 break;
               }
@@ -3830,12 +4485,19 @@ function createStudioPanel(options) {
     const tel = state.telemetry;
 
     const pastColdBoot = Date.now() - (state.initAtMs || 0) > 4000;
+    const recentNewChatSubmit = state.lastNewChatSubmitAt > 0 && (Date.now() - state.lastNewChatSubmitAt < 25000);
     const isPromotion = wasActivated && prevKey === "__new__" && detected.key !== "__new__" && snap.userMsgCount <= 1 && (
       state.pendingNewSendAt > 0 ||
-      Date.now() < draftJustSubmittedUntil ||
+      recentNewChatSubmit ||
+      isDraftJustSubmitted("__new__") ||
       (pastColdBoot && (snap.isGenerating || tel.isGenerating))
     );
+    if (isPromotion) {
+      const newSubUntil = getDraftSubmittedUntil("__new__");
+      if (newSubUntil > Date.now()) setDraftSubmittedUntil(detected.key, newSubUntil, true);
+    }
     state.pendingNewSendAt = 0;
+    if (detected.key !== "__new__") state.lastNewChatSubmitAt = 0;
 
     if (wasActivated && prevKey.startsWith("chat-")) {
       state.lastTempKey = prevKey;
@@ -3844,7 +4506,7 @@ function createStudioPanel(options) {
     }
 
     let migrateFromKey = "";
-    if (!isPromotion && !detected.isNew && UUID_RE.test(detected.key) && state.lastTempKey && (Date.now() - state.lastTempKeyAt < 15000)) {
+    if (!isPromotion && !detected.isNew && UUID_RE.test(detected.key) && state.lastTempKey && (Date.now() - state.lastTempKeyAt < 45000)) {
       if (!state.lastTempFirstUserNorm || !snap.firstUserNorm || state.lastTempFirstUserNorm === snap.firstUserNorm) {
         migrateFromKey = state.lastTempKey;
         state.lastTempKey = "";
@@ -3905,7 +4567,7 @@ function createStudioPanel(options) {
         };
       } else if (
         state.lastPromotedPersona &&
-        Date.now() - state.lastPromotedPersona.at < 20000 &&
+        Date.now() - state.lastPromotedPersona.at < 60000 &&
         (!state.lastPromotedPersona.fromKey || state.lastPromotedPersona.fromKey === migrateFromKey)
       ) {
         fallbackPersona = {
@@ -3973,9 +4635,32 @@ function createStudioPanel(options) {
       win.clearTimeout(draftFollowupTimer);
       draftFollowupTimer = null;
     }
+    if (draftChipRecheckTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(draftChipRecheckTimer);
+      draftChipRecheckTimer = null;
+    }
     draftSaveSeq += 1;
 
-    if (wasActivated && !isPromotion && !migrateFromKey && Date.now() > draftJustSubmittedUntil) {
+    const normPrevKey = normalizeDraftChatKey(prevKey);
+    const normNextKey = normalizeDraftChatKey(detected.key);
+    if (wasActivated && !migrateFromKey && normPrevKey !== normNextKey) {
+      const prevSnapCached = lastKnownComposerSnapByChat.get(normPrevKey);
+      const prevTextCached = prevSnapCached && !prevSnapCached.cleared
+        ? String(prevSnapCached.text || "").trim()
+        : String(draftTextCacheByChat.get(normPrevKey) || "").trim();
+      const prevAttsCached = Boolean(prevSnapCached && !prevSnapCached.cleared && Array.isArray(prevSnapCached.items) && prevSnapCached.items.length > 0);
+      lastChatSwitchDraftGuard = {
+        fromKey: normPrevKey,
+        toKey: normNextKey,
+        atMs: Date.now(),
+        carriedText: prevTextCached,
+        hadCarriedAtts: prevAttsCached,
+      };
+    } else if (migrateFromKey) {
+      lastChatSwitchDraftGuard = { fromKey: "", toKey: "", atMs: 0, carriedText: "", hadCarriedAtts: false };
+    }
+
+    if (wasActivated && !isPromotion && !migrateFromKey && !isDraftJustSubmitted(prevKey)) {
       flushComposerDraftSync(prevKey, prevTitle, true);
     }
 
@@ -3985,6 +4670,8 @@ function createStudioPanel(options) {
     if (!migrateFromKey) state.userEditedComposerInChat = false;
     lastDraftObsSig = "";
     const seq = ++state.activeChatSwitchSeq;
+    const personaSeqAtActivate = state.personaSaveSeq;
+    const agentProfileSeqAtActivate = state.agentProfileSaveSeq;
     renderStructure();
     updateLiveDom();
 
@@ -4004,22 +4691,49 @@ function createStudioPanel(options) {
       const rec = res.chat;
       if (typeof res.personaFilePath === "string" && res.personaFilePath) state.personaFilePath = res.personaFilePath;
       if (rec.title && !state.activeChatTitle) state.activeChatTitle = rec.title;
-      state.chatPersona = {
-        enabled: Boolean(rec.personaEnabled),
-        activePreset: rec.personaActivePreset || "custom",
-        text: typeof rec.personaText === "string" ? rec.personaText : "",
-        strict: typeof rec.personaStrict === "boolean" ? rec.personaStrict : state.settings.personaStrictMode !== false,
-      };
-      if (rec.agentProfile && typeof rec.agentProfile === "object") {
-        state.chatAgentProfile = typeof rv5NormalizeAgentProfile === "function"
-          ? rv5NormalizeAgentProfile(rec.agentProfile)
-          : Object.assign({}, rec.agentProfile);
-      } else if (detected.isNew && state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats && state.settings.agentProfileDefault.enabled) {
-        state.chatAgentProfile = Object.assign({}, state.settings.agentProfileDefault);
-      } else if (!isPromotion) {
-        state.chatAgentProfile = typeof rv5NormalizeAgentProfile === "function" ? rv5NormalizeAgentProfile(null) : { enabled: false };
+      // Never let a stale activate-chat response overwrite a persona toggle saved while activate-chat was in flight!
+      const personaEditedInFlight = state.personaSaveSeq !== personaSeqAtActivate;
+      const promotedPersonaLost = Boolean(
+        !personaEditedInFlight &&
+        isPromotion &&
+        promoPayload &&
+        promoPayload.personaEnabled &&
+        typeof promoPayload.personaText === "string" &&
+        promoPayload.personaText.trim() &&
+        !rec.personaEnabled &&
+        rec.personaExplicitOff !== true &&
+        !detected.isNew
+      );
+      if (promotedPersonaLost) {
+        // Defensive recovery when store.chats[uuid] pre-existed (e.g. from agentProfile or telemetry) so activate-chat skipped promoteFromNew.personaEnabled
+        state.chatPersona = {
+          enabled: true,
+          activePreset: promoPayload.personaActivePreset || "custom",
+          text: promoPayload.personaText,
+          strict: promoPayload.personaStrict !== false,
+        };
+        if (!state.draftDirty) state.draftPersonaText = promoPayload.personaText;
+        persistPersona(true, { chatKey: detected.key });
+      } else if (!personaEditedInFlight) {
+        state.chatPersona = {
+          enabled: Boolean(rec.personaEnabled),
+          activePreset: rec.personaActivePreset || "custom",
+          text: typeof rec.personaText === "string" ? rec.personaText : "",
+          strict: typeof rec.personaStrict === "boolean" ? rec.personaStrict : state.settings.personaStrictMode !== false,
+        };
       }
-      if (!state.draftDirty) {
+      if (state.agentProfileSaveSeq === agentProfileSeqAtActivate) {
+        if (rec.agentProfile && typeof rec.agentProfile === "object") {
+          state.chatAgentProfile = typeof rv5NormalizeAgentProfile === "function"
+            ? rv5NormalizeAgentProfile(rec.agentProfile)
+            : Object.assign({}, rec.agentProfile);
+        } else if (detected.isNew && state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats && state.settings.agentProfileDefault.enabled) {
+          state.chatAgentProfile = Object.assign({}, state.settings.agentProfileDefault);
+        } else if (!isPromotion) {
+          state.chatAgentProfile = typeof rv5NormalizeAgentProfile === "function" ? rv5NormalizeAgentProfile(null) : { enabled: false };
+        }
+      }
+      if (!state.draftDirty && !personaEditedInFlight) {
         state.draftPersonaText = state.chatPersona.text;
       }
       const rt = typeof sanitizeTelemetryRecord === "function" ? sanitizeTelemetryRecord(rec.telemetry) : rec.telemetry;
@@ -4072,18 +4786,25 @@ function createStudioPanel(options) {
     });
 
     if (isPromotion) {
+      const prevNewTxt = String(draftTextCacheByChat.get("__new__") || "").trim();
+      const promoClearRev = ++draftClientRev;
       lastSavedDraftByChat.delete("__new__");
-      lastKnownComposerSnapByChat.delete("__new__");
+      lastKnownComposerSnapByChat.set("__new__", { text: "", items: [], cleared: true });
       draftTextCacheByChat.delete("__new__");
+      setCappedMapEntry(lastClearedDraftByChat, "__new__", { rev: promoClearRev, atMs: Date.now(), text: prevNewTxt }, MAX_DRAFT_CACHE_ENTRIES);
       lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
-      invokeIpc("agy-studio:clear-composer-draft", { chatKey: "__new__" });
+      invokeIpc("agy-studio:clear-composer-draft", { chatKey: "__new__", rev: promoClearRev, clientTs: Date.now() });
     } else if (!migrateFromKey) {
       lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
-      restoreComposerDraftForChat(detected.key);
+      if (!(detected.isNew && isDraftRestoreSuppressed(detected.key))) {
+        restoreComposerDraftForChat(detected.key);
+      }
     } else {
-      if (draftTextCacheByChat.has(migrateFromKey) && !draftTextCacheByChat.has(detected.key)) {
-        draftTextCacheByChat.set(detected.key, draftTextCacheByChat.get(migrateFromKey));
-        draftTextCacheByChat.delete(migrateFromKey);
+      const normMigFrom = normalizeDraftChatKey(migrateFromKey);
+      const normMigTo = normalizeDraftChatKey(detected.key);
+      if (draftTextCacheByChat.has(normMigFrom) && !draftTextCacheByChat.has(normMigTo)) {
+        setCappedMapEntry(draftTextCacheByChat, normMigTo, draftTextCacheByChat.get(normMigFrom), MAX_DRAFT_CACHE_ENTRIES);
+        draftTextCacheByChat.delete(normMigFrom);
       }
       // Cold restart often briefly detects temp chat-<hash> before URL/sidebar UUID hydrates.
       // If composer is still empty, ALWAYS restore the saved UUID draft instead of skipping!
@@ -4091,7 +4812,7 @@ function createStudioPanel(options) {
       const curMigTxt = foundMig && foundMig.editable && typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(foundMig.editable) : "";
       const curMigAtt = foundMig && foundMig.editable ? hasComposerAttachments(foundMig.container, foundMig.editable) : false;
       if (!curMigTxt && !curMigAtt) {
-        restoreComposerDraftForChat(detected.key, migrateFromKey);
+        restoreComposerDraftForChat(normMigTo, normMigFrom);
       }
     }
 
@@ -4219,6 +4940,9 @@ function createStudioPanel(options) {
       if (!state.destroyed && state.mounted) {
         updateLiveDom();
         positionChatDock();
+        if (countPendingLiveEdits() > 0 && !liveEditIdleFlushTimer && !isAgentRunningNow()) {
+          scheduleOrphanLiveEditFlush(1850);
+        }
       }
     }, 95);
   }
@@ -4266,6 +4990,13 @@ function createStudioPanel(options) {
     if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
       try {
         doc.documentElement.setAttribute("data-rudex-hide-snow-btn", cfg && cfg.hideSnowDismissBtn === true ? "1" : "0");
+        const eff = spResolveComposerEffect(cfg);
+        doc.documentElement.setAttribute("data-rudex-composer-effect", eff);
+        if (cfg && typeof cfg.nativeContextIndicator === "boolean") {
+          doc.documentElement.setAttribute("data-rudex-ctx-indicator", cfg.nativeContextIndicator ? "on" : "off");
+        } else if (typeof doc.documentElement.removeAttribute === "function") {
+          doc.documentElement.removeAttribute("data-rudex-ctx-indicator");
+        }
       } catch (_e) {}
     }
     if (themeEngine) {
@@ -4346,6 +5077,9 @@ function createStudioPanel(options) {
     });
     state.liveEdits = mapped.concat(inflightOptimistic).slice(-20);
     syncLiveChatBubbles(false);
+    if (countPendingLiveEdits() > 0) {
+      scheduleOrphanLiveEditFlush(1900);
+    }
   }
 
   function countPendingLiveEdits() {
@@ -4415,7 +5149,8 @@ function createStudioPanel(options) {
     state.liveEditError = "";
     renderPopoverStructure();
     if (state.isOpen && state.activeTab === "live-edits") renderStructure();
-    const draftChatKey = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
+    const rawDraftChatKey = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
+    const draftChatKey = UUID_RE.test(String(rawDraftChatKey)) ? String(rawDraftChatKey).toLowerCase() : rawDraftChatKey;
     const msgSnap = countHostUserMessages();
     const rememberedDraftAnchor = lastSubmittedUserTextByChat.get(draftChatKey) || lastSubmittedUserTextByChat.get(state.activeChatKey || "") || "";
     const respCount = doc && typeof doc.querySelectorAll === "function" ? doc.querySelectorAll('[data-testid="agent-response"]').length : 0;
@@ -4589,7 +5324,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.1.0";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.3.0";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -4626,9 +5361,61 @@ function createStudioPanel(options) {
     }
   }
 
+  const WHATS_NEW_CURATED = {
+    "6.3.0": {
+      ru: [
+        { icon: "sparkles", title: "Снег и осенние листья", desc: "Живые частицы с 4 палитрами, сугробами, ветром и реакцией на курсор." },
+        { icon: "sliders", title: "Конструктор виджетов", desc: "Скрывай любые плашки («Думает», RU/EN, TPS, квоты) + пресет «Минимум»." },
+        { icon: "layout", title: "Новый Rudex Studio", desc: "6 чистых вкладок, 19 тем, 4 стиля UI и защита от потери правок." },
+        { icon: "monitor", title: "Мульти-окна и живой контекст", desc: "Активные окна Antigravity (+N) и 10 настроек индикатора контекста." },
+        { icon: "bolt", title: "Скрытие UI и автоязык", desc: "Скрытие 11 кнопок интерфейса, автоязык по ОС и Full-HD скриншоты." },
+      ],
+      en: [
+        { icon: "sparkles", title: "Snow & Autumn Leaves", desc: "Live particles with 4 palettes, corner drifts, wind & cursor reaction." },
+        { icon: "sliders", title: "Custom Widget Indicators", desc: "Toggle any badge (Thinking, RU/EN, TPS, quota) + Minimal preset." },
+        { icon: "layout", title: "Streamlined Rudex Studio", desc: "6 clean tabs, 19 themes, 4 UI styles & save-changes guard." },
+        { icon: "monitor", title: "Multi-Window & Live Context", desc: "Active Antigravity windows (+N) & 10 context-meter style controls." },
+        { icon: "bolt", title: "Hide UI & Auto-Locale", desc: "Hide 11 interface buttons, OS RU/EN auto-detect & Full-HD screenshots." },
+      ],
+    },
+  };
+
+  function resolveWhatsNewItems(ver, isRu, payloadItems) {
+    const cleanVer = String(ver || pluginMeta.version || "6.3.0").trim().replace(/^v/i, "");
+    const curated = WHATS_NEW_CURATED[cleanVer];
+    if (curated) {
+      const list = isRu ? curated.ru : curated.en;
+      if (Array.isArray(list) && list.length > 0) return list;
+    }
+    const normalizeList = (arr) => {
+      if (!Array.isArray(arr)) return [];
+      const out = [];
+      for (let i = 0; i < arr.length && out.length < 6; i += 1) {
+        const it = arr[i];
+        if (typeof it === "string" && it.trim()) {
+          out.push({ title: it.trim().slice(0, 96), desc: "" });
+        } else if (it && typeof it === "object" && typeof it.title === "string" && it.title.trim()) {
+          out.push({ title: it.title.trim().slice(0, 96), desc: typeof it.desc === "string" ? it.desc.trim().slice(0, 180) : "" });
+        }
+      }
+      return out;
+    };
+    const fromPayload = normalizeList(payloadItems);
+    if (fromPayload.length > 0) return fromPayload;
+    const fromMeta = normalizeList(pluginMeta && pluginMeta.releaseHighlights);
+    if (fromMeta.length > 0) return fromMeta;
+    return [
+      {
+        title: isRu ? `Установлена версия v${cleanVer}` : `Updated to v${cleanVer}`,
+        desc: isRu ? "Откройте страницу релиза на GitHub, чтобы посмотреть полный список изменений." : "Open the GitHub release page to view the full changelog.",
+      },
+    ];
+  }
+
   function renderUpdateToast() {
     if (!updateToastMountEl || state.destroyed) return;
     const tr = t();
+    const isRu = state.locale !== "en";
     const realU = state.update || {};
     const isPreview = Boolean(state.updatePreviewActive && !realU.available);
     const u = isPreview
@@ -4636,9 +5423,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.1.0" },
+          installed: realU.installed || { version: pluginMeta.version || "6.3.0" },
           remote: {
-            version: pluginMeta.version || "6.1.0",
+            version: pluginMeta.version || "6.3.0",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -4647,50 +5434,239 @@ function createStudioPanel(options) {
     const st = u.status || "idle";
     const isBusyStage = st === "downloading" || st === "verifying" || st === "extracting" || st === "installing" || st === "restarting";
     const hasErrOnToast = st === "error" && Boolean(u.available) && !u.dismissed;
-    const shouldShow = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
+    const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
+
+    const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.3.0").trim().replace(/^v/i, "");
+    const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
+    const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
+    const showAutoWhatsNew = Boolean(
+      !showUpdateCard &&
+      wnData &&
+      wnData.show &&
+      wnVerStr &&
+      state.whatsNewDismissedVer !== wnVerStr
+    );
+    const showWhatsNewCard = !showUpdateCard && (isWhatsNewPreview || showAutoWhatsNew);
+    const shouldShow = showUpdateCard || showWhatsNewCard;
+    const isAnyPreview = isPreview || isWhatsNewPreview;
 
     // Never cover Rudex Studio Settings modal, native modals, or auth screen with an unsolicited floating update popup
-    if (!shouldShow || state.onAuthScreen || (!isPreview && !isBusyStage && (state.isOpen || hasVisibleNativeModal()))) {
+    if (!shouldShow || state.onAuthScreen || (!isAnyPreview && !isBusyStage && (state.isOpen || hasVisibleNativeModal()))) {
       updateToastMountEl.innerHTML = "";
       updateToastMountEl.style.left = "";
+      updateToastMountEl.style.right = "";
+      updateToastMountEl.style.top = "";
+      updateToastMountEl.style.bottom = "";
       return;
     }
 
     const vw = win && win.innerWidth ? Number(win.innerWidth) : 1280;
+    const vh = win && win.innerHeight ? Number(win.innerHeight) : 800;
     const hm = measureHostUiMetrics();
     const isRightDrawerOpen = isRightDrawerOpenNow();
     const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : (state.settings.limitsWidget || {});
-    const limitsAtTopRight = Boolean(lw && lw.enabled && lw.position === "top-right");
+    const margin = 18;
+    const cardW = Math.min(352, Math.max(240, vw - 28));
+    const cardH = showWhatsNewCard ? 320 : 156;
+    const safeHeaderBottom = Math.max(66, Math.round((hm.headerBottom || 52) + 14));
+
+    const readLiveRect = (el, pad) => {
+      if (!el || typeof el.getBoundingClientRect !== "function") return null;
+      try {
+        if (el.style && el.style.display === "none") return null;
+        const r = el.getBoundingClientRect();
+        if (!r || !(r.width > 8 && r.height > 8)) return null;
+        const p = pad || 0;
+        return { left: r.left - p, top: r.top - p, right: r.right + p, bottom: r.bottom + p };
+      } catch (_e) {
+        return null;
+      }
+    };
+
+    const dockPos = normalizeDockPosition(state.settings.dockPosition);
+    const isDocked = state.settings.layoutMode !== "floating";
+    const widgetVisible = dockPos !== "hidden" && !state.settings.zenMode && !(lw && lw.enabled && lw.onlyLimitsMode);
+    const limitsAtTopRight = Boolean(lw && lw.enabled && (lw.position === "top-right" || lw.position === "inline-header"));
     const limitsAtBottomRight = Boolean(lw && lw.enabled && lw.position === "bottom-right");
-    const isTopRightDocked = state.settings.layoutMode === "docked" && state.settings.dockPosition === "top-right";
-    const isBottomRightDocked = state.settings.layoutMode === "docked" && state.settings.dockPosition === "bottom-right";
+    const limitsAtBottomLeft = Boolean(lw && lw.enabled && lw.position === "bottom-left");
+    const isTopRightDocked = widgetVisible && isDocked && (dockPos === "top-right" || dockPos === "inline-header");
+    const isBottomRightDocked = widgetVisible && isDocked && dockPos === "bottom-right";
+    const isBottomLeftDocked = widgetVisible && isDocked && dockPos === "bottom-left";
     const isTopRightFloating =
-      state.settings.layoutMode === "floating" &&
+      widgetVisible &&
+      !isDocked &&
       typeof state.settings.floatY === "number" &&
       typeof state.settings.floatX === "number" &&
       state.settings.floatY < 160 &&
       state.settings.floatX > Math.max(0, vw - 460);
+    const isBottomRightFloating =
+      widgetVisible &&
+      !isDocked &&
+      typeof state.settings.floatY === "number" &&
+      typeof state.settings.floatX === "number" &&
+      state.settings.floatY > Math.max(160, vh - 260) &&
+      state.settings.floatX > Math.max(0, vw - 460);
 
-    let posCls = "";
-    if (isRightDrawerOpen || (state.isOpen && isPreview)) {
-      // Park cleanly at bottom-left so Settings modal / Appearance drawer is 100% unobstructed
-      posCls = " is-left-bottom";
-    } else if (isTopRightDocked || isTopRightFloating || limitsAtTopRight) {
-      posCls = (isBottomRightDocked || limitsAtBottomRight) ? " is-left-bottom" : " is-bottom";
+    const obstacles = [
+      { left: 0, top: 0, right: vw, bottom: safeHeaderBottom, weight: 8 },
+    ];
+    const wRect = widgetVisible ? readLiveRect(widgetMountEl, 10) : null;
+    if (wRect) obstacles.push(Object.assign({}, wRect, { weight: 6 }));
+    const lRect = lw && lw.enabled ? readLiveRect(limitsMountEl, 10) : null;
+    if (lRect) obstacles.push(Object.assign({}, lRect, { weight: 6 }));
+    const wInTR = Boolean(wRect && wRect.right > vw - 400 && wRect.top < 200);
+    const wInBR = Boolean(wRect && wRect.right > vw - 400 && wRect.bottom > vh - 200);
+    const wInBL = Boolean(wRect && wRect.left < 400 && wRect.bottom > vh - 200);
+    const lInTR = Boolean(lRect && lRect.right > vw - 420 && lRect.top < 200);
+    const lInBR = Boolean(lRect && lRect.right > vw - 420 && lRect.bottom > vh - 200);
+    const lInBL = Boolean(lRect && lRect.left < 420 && lRect.bottom > vh - 200);
+    if (isTopRightDocked && !wInTR) obstacles.push({ left: vw - 340, top: 0, right: vw, bottom: safeHeaderBottom + 36, weight: 5 });
+    if ((isBottomRightDocked || isBottomRightFloating) && !wInBR) obstacles.push({ left: vw - 340, top: vh - 96, right: vw, bottom: vh, weight: 5 });
+    if (isBottomLeftDocked && !wInBL) obstacles.push({ left: 0, top: vh - 96, right: 340, bottom: vh, weight: 5 });
+    if (limitsAtTopRight && !lInTR) obstacles.push({ left: vw - 360, top: 0, right: vw, bottom: safeHeaderBottom + 44, weight: 5 });
+    if (limitsAtBottomRight && !lInBR) obstacles.push({ left: vw - 360, top: vh - 104, right: vw, bottom: vh, weight: 5 });
+    if (limitsAtBottomLeft && !lInBL) obstacles.push({ left: 0, top: vh - 104, right: 360, bottom: vh, weight: 5 });
+    if (hm.composerRight > hm.composerLeft && hm.composerBottom > hm.composerTop) {
+      obstacles.push({
+        left: hm.composerLeft - 14,
+        top: hm.composerTop - 16,
+        right: hm.composerRight + 14,
+        bottom: hm.composerBottom + 14,
+        weight: 10,
+      });
     }
-    updateToastMountEl.className = "update-toast-mount" + posCls + (isPreview ? " is-preview" : "");
-    updateToastMountEl.style.left = posCls === " is-left-bottom" && hm.sidebarRight > 0 && !state.isOpen
-      ? `${hm.sidebarRight + 14}px`
-      : "";
-    updateToastMountEl.style.bottom = "";
-    // Lift bottom-anchored update toast cleanly above bottom-right composer/widgets on narrow windows
-    if ((posCls === " is-bottom" || posCls === " is-left-bottom") && hm.composerBottom > 0 && hm.composerTop > 0) {
-      const toastApproxRight = posCls === " is-bottom" ? vw - 14 : (hm.sidebarRight > 0 ? hm.sidebarRight + 350 : 350);
-      const toastApproxLeft = posCls === " is-bottom" ? Math.max(12, vw - 356) : (hm.sidebarRight > 0 ? hm.sidebarRight + 14 : 14);
-      const overlapsCompX = !(toastApproxRight <= hm.composerLeft || toastApproxLeft >= hm.composerRight);
-      if (overlapsCompX && hm.vh - hm.composerTop < 260) {
-        updateToastMountEl.style.bottom = `${Math.min(hm.vh - 140, Math.round(hm.vh - hm.composerTop + 18))}px`;
+    if (isRightDrawerOpen || hm.drawerRightReserve > 24) {
+      const drW = Math.max(Number(hm.drawerRightReserve) || 0, isRightDrawerOpen ? 360 : 0);
+      if (drW > 0) obstacles.push({ left: Math.max(0, vw - drW - 12), top: 0, right: vw, bottom: vh, weight: 12 });
+    }
+    if (!state.isOpen && hm.sidebarRight > 0) {
+      obstacles.push({ left: 0, top: 0, right: hm.sidebarRight + 10, bottom: vh, weight: 9 });
+    }
+    if (state.isOpen && modalMountEl && typeof modalMountEl.querySelector === "function") {
+      const mRect = readLiveRect(modalMountEl.querySelector(".modal-shell"), 10);
+      if (mRect) obstacles.push(Object.assign({}, mRect, { weight: 12 }));
+    }
+
+    const overlapScore = (cand) => {
+      let score = 0;
+      const cl = cand.left;
+      const ct = cand.top;
+      const cr = cl + cardW;
+      const cb = ct + cardH;
+      if (cl < 8) score += (8 - cl) * cardH * 12;
+      if (cr > vw - 8) score += (cr - (vw - 8)) * cardH * 12;
+      if (ct < 8) score += (8 - ct) * cardW * 12;
+      if (cb > vh - 8) score += (cb - (vh - 8)) * cardW * 12;
+      for (let i = 0; i < obstacles.length; i += 1) {
+        const o = obstacles[i];
+        const ox = Math.max(0, Math.min(cr, o.right) - Math.max(cl, o.left));
+        const oy = Math.max(0, Math.min(cb, o.bottom) - Math.max(ct, o.top));
+        if (ox > 0 && oy > 0) score += ox * oy * (o.weight || 1);
       }
+      return score;
+    };
+
+    const topRightSafeTop = Math.max(
+      safeHeaderBottom + 6,
+      wRect && wRect.right > vw - cardW - 40 && wRect.top < 200 ? Math.round(wRect.bottom + 8) : 0,
+      lRect && lRect.right > vw - cardW - 40 && lRect.top < 200 ? Math.round(lRect.bottom + 8) : 0
+    );
+    const brWidgetTop = Math.min(
+      wRect && wRect.right > vw - cardW - 40 && wRect.bottom > vh - 220 ? wRect.top : vh,
+      lRect && lRect.right > vw - cardW - 40 && lRect.bottom > vh - 220 ? lRect.top : vh
+    );
+    const sideSafeLeft = !state.isOpen && hm.sidebarRight > 0 ? Math.round(hm.sidebarRight + 16) : margin;
+    const rightLeft = Math.max(margin, vw - cardW - margin);
+    const compLiftBottom = hm.composerTop > 0 ? Math.min(Math.max(margin, vh - cardH - safeHeaderBottom), Math.round(vh - hm.composerTop + 18)) : margin;
+
+    const slotBottomRight = { cls: " is-bottom", left: rightLeft, top: vh - cardH - margin, style: { left: "", right: `${margin}px`, top: "", bottom: `${margin}px` } };
+    const slotTopRight = { cls: "", left: rightLeft, top: topRightSafeTop, style: { left: "", right: `${margin}px`, top: `${topRightSafeTop}px`, bottom: "" } };
+    const slotBottomLeft = { cls: " is-left-bottom", left: sideSafeLeft, top: vh - cardH - margin, style: { left: `${sideSafeLeft}px`, right: "", top: "", bottom: `${margin}px` } };
+    const slotTopLeft = { cls: " is-left-top", left: sideSafeLeft, top: safeHeaderBottom + 6, style: { left: `${sideSafeLeft}px`, right: "auto", top: `${safeHeaderBottom + 6}px`, bottom: "auto" } };
+    const candidates = [];
+    if (state.isOpen && isAnyPreview) {
+      candidates.push(
+        { cls: " is-left-bottom", left: margin, top: vh - cardH - margin, style: { left: `${margin}px`, right: "", top: "", bottom: `${margin}px` } },
+        slotBottomRight,
+        slotTopRight
+      );
+    } else if (isRightDrawerOpen) {
+      candidates.push(slotBottomLeft, slotTopLeft);
+    } else if (showWhatsNewCard || isTopRightDocked || isTopRightFloating || limitsAtTopRight) {
+      // Bottom-right stays completely clear of the header bar, inline-header widget, centered chat & composer
+      candidates.push(slotBottomRight, slotTopRight, slotBottomLeft);
+    } else {
+      candidates.push(slotTopRight, slotBottomRight, slotBottomLeft);
+    }
+    if (brWidgetTop < vh && !isRightDrawerOpen) {
+      const liftedB = Math.round(vh - brWidgetTop + 10);
+      if (vh - liftedB - cardH > safeHeaderBottom) {
+        candidates.push({ cls: " is-bottom", left: rightLeft, top: vh - cardH - liftedB, style: { left: "", right: `${margin}px`, top: "", bottom: `${liftedB}px` } });
+      }
+    }
+    if (compLiftBottom > margin + 8 && !isRightDrawerOpen) {
+      candidates.push({ cls: " is-bottom", left: rightLeft, top: vh - cardH - compLiftBottom, style: { left: "", right: `${margin}px`, top: "", bottom: `${compLiftBottom}px` } });
+    }
+
+    let chosen = candidates[0];
+    let bestScore = overlapScore(chosen);
+    for (let i = 1; i < candidates.length && bestScore > 0; i += 1) {
+      const sc = overlapScore(candidates[i]);
+      if (sc < bestScore) {
+        bestScore = sc;
+        chosen = candidates[i];
+      }
+    }
+    updateToastMountEl.className = "update-toast-mount" + chosen.cls + (isAnyPreview ? " is-preview" : "");
+    updateToastMountEl.style.left = chosen.style.left;
+    updateToastMountEl.style.right = chosen.style.right;
+    updateToastMountEl.style.top = chosen.style.top;
+    updateToastMountEl.style.bottom = chosen.style.bottom;
+
+    if (showWhatsNewCard) {
+      const fromVer = wnData && typeof wnData.fromVersion === "string" ? wnData.fromVersion.trim().replace(/^v/i, "") : "";
+      const verBadge = fromVer && fromVer !== wnVerStr ? `v${fromVer} → v${wnVerStr}` : `v${wnVerStr}`;
+      const items = resolveWhatsNewItems(wnVerStr, isRu, wnData && wnData.items);
+      const rawUrl = wnData && typeof wnData.htmlUrl === "string" ? wnData.htmlUrl.trim() : "";
+      const releaseUrl = /^https:\/\/github\.com\/Ivan0967pro\/Rudex\/releases\//i.test(rawUrl)
+        ? rawUrl
+        : `https://github.com/Ivan0967pro/Rudex/releases/tag/v${encodeURIComponent(wnVerStr)}`;
+      const heading = isWhatsNewPreview && !showAutoWhatsNew
+        ? (isRu ? "Что нового" : "What’s New")
+        : (isRu ? "Rudex обновлён" : "Rudex Updated");
+      updateToastMountEl.innerHTML = `
+        <div class="update-toast is-whats-new" role="status" aria-live="polite" data-role="whatsNewToast">
+          <div class="rx-wn-header">
+            <div class="rx-wn-brand">
+              <span class="rx-wn-badge" aria-hidden="true">${iconSvg("rudexMark", 14)}</span>
+              <div class="rx-wn-head-copy">
+                <span class="rx-wn-heading">${escHtml(heading)}</span>
+                <span class="rx-wn-ver-pill num">${escHtml(verBadge)}</span>
+              </div>
+            </div>
+            <button type="button" class="rx-wn-close" data-action="dismiss-whats-new" title="${escAttr(tr.tooltipClose)}" aria-label="${escAttr(tr.tooltipClose)}">${iconSvg("close", 13)}</button>
+          </div>
+          <ul class="rx-wn-list">
+            ${items.map((it) => {
+              const ic = it.icon && ICON_PATHS[it.icon] ? it.icon : "spark";
+              return `
+              <li class="rx-wn-item">
+                <span class="rx-wn-icon" aria-hidden="true">${iconSvg(ic, 12.5)}</span>
+                <div class="rx-wn-copy">
+                  <span class="rx-wn-title">${escHtml(it.title)}</span>
+                  ${it.desc ? `<span class="rx-wn-desc">${escHtml(it.desc)}</span>` : ""}
+                </div>
+              </li>`;
+            }).join("")}
+          </ul>
+          <div class="rx-wn-footer">
+            <a class="rx-wn-link" href="${escAttr(releaseUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(isRu ? "Все изменения" : "Full notes")} ${iconSvg("external", 10.5)}</a>
+            <button type="button" class="rx-wn-cta" data-action="dismiss-whats-new">${iconSvg("check", 12)}<span>${escHtml(isRu ? "Понятно" : "Got it")}</span></button>
+          </div>
+        </div>
+      `;
+      return;
     }
 
     const verLabel = formatUpdateVersionBadge(u);
@@ -4700,10 +5676,15 @@ function createStudioPanel(options) {
       .replace(/^(?:docs|fix|feat|chore|refactor|style|test|perf|ci|build)(?:\([^)]*\))?:\s*/i, "")
       .trim();
     const isRedundantVer = !cleanCommitMsg || /^rudex\s+v?\d+\.\d+(?:\.\d+)?$/i.test(cleanCommitMsg);
+    const remHighlights = u.remote && Array.isArray(u.remote.highlights)
+      ? u.remote.highlights.filter((h) => h && typeof h.title === "string" && h.title.trim()).slice(0, 3)
+      : [];
     const title = isBusyStage ? tr.updateToastBusyTitle : tr.updateToastTitle;
     let bodyHtml = "";
     if (isBusyStage || st === "error") {
       bodyHtml = `<div class="update-toast-msg">${escHtml(stageText)}</div>`;
+    } else if (remHighlights.length > 0) {
+      bodyHtml = `<div class="update-toast-msg"><ul class="rx-wn-preview-list">${remHighlights.map((h) => `<li><span>${escHtml(h.title.trim())}</span></li>`).join("")}</ul><div>${escHtml(tr.updateToastDesc)}</div></div>`;
     } else if (!isRedundantVer) {
       bodyHtml = `<div class="update-toast-msg"><div style="color:var(--rx-fg-strong);font-weight:500;margin-bottom:4px">${escHtml(cleanCommitMsg)}</div><div>${escHtml(tr.updateToastDesc)}</div></div>`;
     } else {
@@ -4753,11 +5734,17 @@ function createStudioPanel(options) {
     if (state.isOpen && (state.activeTab === "widgets" || (state.activeTab === "settings" && (state.settingsSubTab === "export" || (state.settingsSubTab === "widget" && state.widgetSubSection === "limits"))))) {
       const ae = shadowRoot && shadowRoot.activeElement ? shadowRoot.activeElement : null;
       const isEditingControl = Boolean(ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" || ae.tagName === "TEXTAREA"));
-      if (isEditingControl && state.settingsSubTab === "widget" && modalMountEl && typeof rv5BuildLimitsWidgetHtml === "function") {
-        const stage = modalMountEl.querySelector(".preview-stage");
-        if (stage) {
+      if (isEditingControl && state.activeTab === "widgets" && modalMountEl) {
+        const stage = modalMountEl.querySelector('[data-role="limitsPreviewStage"]') || modalMountEl.querySelector(".preview-stage");
+        if (stage && state.widgetSubSection === "limits") {
           const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : state.settings.limitsWidget;
-          stage.innerHTML = rv5BuildLimitsWidgetHtml(lw, state.quotaSummary, (state.telemetry && state.telemetry.modelName) || "", state.locale !== "en", true);
+          const mName = (state.telemetry && state.telemetry.modelName) || "";
+          const patched = typeof rv5PatchLimitsWidgetDom === "function" && rv5PatchLimitsWidgetDom(stage, lw, state.quotaSummary, mName, state.locale !== "en", true);
+          if (!patched && typeof rv5BuildLimitsWidgetHtml === "function") {
+            const html = rv5BuildLimitsWidgetHtml(lw, state.quotaSummary, mName, state.locale !== "en", true);
+            stage.innerHTML = html;
+            stage.__rudexLastHtml = html;
+          }
         }
       } else {
         renderStructure();
@@ -4868,6 +5855,7 @@ function createStudioPanel(options) {
       error: typeof payload.error === "string" ? payload.error : "",
       installed: payload.installed && typeof payload.installed === "object" ? payload.installed : state.update.installed,
       remote: payload.remote && typeof payload.remote === "object" ? payload.remote : state.update.remote,
+      whatsNew: payload.whatsNew && typeof payload.whatsNew === "object" ? payload.whatsNew : (payload.whatsNew === null ? null : state.update.whatsNew),
     };
     renderUpdateToast();
     const normSub = ["system", "optimization", "studio", "hotkeys"].indexOf(state.settingsSubTab) >= 0 ? state.settingsSubTab : "system";
@@ -5730,19 +6718,24 @@ function createStudioPanel(options) {
     if (themeEngine && typeof themeEngine.syncEmptyAgentResponsesNow === "function") {
       try { themeEngine.syncEmptyAgentResponsesNow(); } catch (_e) {}
     }
-    syncChatDockLiveState();
-    if (!dictatingNow && now - (state.lastOverlayCheckAt || 0) > 350) {
-      state.lastOverlayCheckAt = now;
-      syncNativeOverlayDodgeIfChanged();
+    if (!dictatingNow && themeEngine && typeof themeEngine.syncSeasonalNow === "function" && (urlChanged || toolsDetached || now - (state.lastSeasonalSyncAt || 0) >= 500)) {
+      state.lastSeasonalSyncAt = now;
+      try { themeEngine.syncSeasonalNow(); } catch (_e) {}
     }
-    if (!dictatingNow && now - (state.lastHostMetricsAt || 0) > 900) {
+    syncChatDockLiveState();
+    if (!dictatingNow && countPendingLiveEdits() > 0 && !liveEditIdleFlushTimer && !isAgentRunningNow()) {
+      scheduleOrphanLiveEditFlush(1850);
+    }
+    // [CRIT-3] Avoid unconditional collectNativeOverlayRects() inside pollStream; rely on MutationObserver, ResizeObserver & debounced click check.
+    // Only check lightweight viewport/layout metrics periodically when at least one widget is visible (with >= 2px hysteresis).
+    if (!dictatingNow && isAnyWidgetVisibleForDodge() && now - (state.lastHostMetricsAt || 0) > 1200) {
       state.lastHostMetricsAt = now;
       const hm = measureHostUiMetrics();
-      const mSig = `${hm.vw}|${hm.vh}|${hm.drawerRightReserve}|${hm.sidebarRight}|${hm.headerTop}|${hm.headerBottom}|${hm.headerRightClear}|${hm.composerLeft}|${hm.composerRight}|${hm.composerTop}|${hm.composerBottom}`;
+      const q2 = (n) => Math.round((Number(n) || 0) / 2);
+      const mSig = `${q2(hm.vw)}|${q2(hm.vh)}|${q2(hm.drawerRightReserve)}|${q2(hm.sidebarRight)}|${q2(hm.headerTop)}|${q2(hm.headerBottom)}|${q2(hm.headerRightClear)}|${q2(hm.composerLeft)}|${q2(hm.composerRight)}|${q2(hm.composerTop)}|${q2(hm.composerBottom)}`;
       if (mSig !== state.lastHostMetricsSig) {
         state.lastHostMetricsSig = mSig;
-        applyWidgetPosition();
-        if (!limitsResizeState && !limitsDragState) renderLimitsWidgetMount();
+        syncNativeOverlayDodgeIfChanged(hm);
       }
     }
     const allowImgEditBtn = !(state.settings.liveEditInline && state.settings.liveEditInline.showImageEditBtn === false);
@@ -5792,7 +6785,7 @@ function createStudioPanel(options) {
 
   function renderMiniCapsuleMarkup(isPreview) {
     const tr = t();
-    const mf = state.settings.miniFields;
+    const mf = normalizeMiniFields(state.settings.miniFields);
     const tel = state.telemetry;
     const chips = [];
 
@@ -5852,16 +6845,147 @@ function createStudioPanel(options) {
     const isPinned = Boolean(state.settings.pinned);
     const joined = chips.join('<span class="pill-sep"></span>');
     const grip = `<span class="drag-grip">${iconSvg("grip", 12)}</span>`;
+    const gearTip = getWidgetGearTooltip(tr);
     const btns = isPreview
       ? `<span class="pill-actions"><span class="icon-btn">${iconSvg("expand", 12)}</span><span class="icon-btn${isPinned ? " is-pinned" : ""}">${iconSvg("pin", 12)}</span><span class="icon-btn is-primary">${iconSvg("gear", 12)}</span></span>`
-      : `<span class="pill-actions"><button type="button" class="icon-btn" data-action="to-medium" data-no-drag="1" title="${escAttr(tr.tooltipExpand)}">${iconSvg("expand", 12)}</button><button type="button" class="icon-btn${isPinned ? " is-pinned" : ""}" data-action="toggle-pin" data-no-drag="1" title="${escAttr(isPinned ? tr.tooltipPinUnlock : tr.tooltipPinLock)}">${iconSvg("pin", 12)}</button><button type="button" class="icon-btn is-primary" data-action="open-settings" data-no-drag="1" title="${escAttr(tr.tooltipSettings)}">${iconSvg("gear", 12)}</button></span>`;
+      : `<span class="pill-actions"><button type="button" class="icon-btn" data-action="to-medium" data-no-drag="1" title="${escAttr(tr.tooltipExpand)}">${iconSvg("expand", 12)}</button><button type="button" class="icon-btn${isPinned ? " is-pinned" : ""}" data-action="toggle-pin" data-no-drag="1" title="${escAttr(isPinned ? tr.tooltipPinUnlock : tr.tooltipPinLock)}">${iconSvg("pin", 12)}</button><button type="button" class="icon-btn is-primary" data-action="open-settings" data-no-drag="1" title="${escAttr(gearTip)}">${iconSvg("gear", 12)}</button></span>`;
 
     const bodyAttrs = isPreview ? "" : ` data-widget-body="1"${isPinned ? "" : ' data-drag-handle="1"'}`;
-    return `<div class="mini-pill"${bodyAttrs}>${grip}${joined}${btns}</div>`;
+    const otherBadgeHtml = (isPreview || mf.otherWins === false) ? "" : renderOtherWinMiniBadgeHtml();
+    return `<div class="mini-pill"${bodyAttrs}>${grip}${joined}${otherBadgeHtml}${btns}</div>`;
+  }
+
+  function getOtherWindowsTelemetry() {
+    const list = Array.isArray(state.otherWindowTelemetry) ? state.otherWindowTelemetry : [];
+    const selfId = state.selfWinId;
+    const now = Date.now();
+    return list.filter((w) => {
+      if (!w || typeof w !== "object") return false;
+      if (selfId !== null && selfId !== undefined && w.winId === selfId) return false;
+      if (w.updatedAt && now - Number(w.updatedAt) > 30000) return false;
+      return true;
+    });
+  }
+
+  function renderOtherWinMiniBadgeHtml() {
+    const others = getOtherWindowsTelemetry();
+    const activeCount = others.filter((w) => w.status === "thinking" || w.status === "streaming" || w.status === "generating").length;
+    const isRu = state.locale !== "en";
+    const tip = activeCount > 0
+      ? (isRu ? `Ещё ${activeCount} активн. окон(а) Antigravity генерируют ответ` : `${activeCount} other active Antigravity window(s) generating`)
+      : "";
+    return `<span class="rx-other-win-badge${activeCount > 0 ? "" : " is-empty"}" data-live="otherWinBadge" title="${escAttr(tip)}"><span class="rx-other-win-dot"></span><span>+${activeCount}</span></span>`;
+  }
+
+  function renderOtherWinMedSectionHtml(isPreview) {
+    if (isPreview) return "";
+    const others = getOtherWindowsTelemetry();
+    const isRu = state.locale !== "en";
+    if (others.length === 0) {
+      return `<div class="med-other-wins is-empty" data-live="otherWinsMed"></div>`;
+    }
+    const rowsHtml = others.slice(0, 5).map((w) => {
+      const live = w.status === "thinking" || w.status === "streaming" || w.status === "generating";
+      const stLabel = w.status === "thinking"
+        ? (isRu ? "думает" : "thinking")
+        : (live ? (isRu ? "пишет" : "writing") : (isRu ? "готов" : "ready"));
+      const tpsVal = Number.isFinite(Number(w.tps)) ? (Math.round(Number(w.tps) * 10) / 10).toFixed(1) : "0.0";
+      const title = String(w.chatTitle || "").trim() || (isRu ? `Окно #${w.winId || "?"}` : `Window #${w.winId || "?"}`);
+      return `
+        <button type="button" class="med-other-win-row" data-action="focus-chat-window" data-win-id="${escAttr(String(w.winId))}" data-no-drag="1" title="${escAttr(isRu ? `Переключиться на «${title}»` : `Focus "${title}"`)}">
+          <span class="med-other-win-left">
+            <span class="med-other-win-dot${live ? " is-live" : ""}"></span>
+            <span class="med-other-win-title">${escHtml(title)}</span>
+          </span>
+          <span class="med-other-win-meta">${escHtml(`${tpsVal} TPS · ${stLabel}`)}</span>
+        </button>
+      `;
+    }).join("");
+    return `
+      <div class="med-other-wins" data-live="otherWinsMed">
+        <span class="med-other-wins-title">${escHtml(isRu ? "Другие окна" : "Other windows")} (${others.length})</span>
+        ${rowsHtml}
+      </div>
+    `;
+  }
+
+  function syncMultiWindowTelemetryDom() {
+    if (!widgetMountEl || typeof widgetMountEl.querySelector !== "function") return;
+    const badge = widgetMountEl.querySelector('[data-live="otherWinBadge"]');
+    if (badge) {
+      const others = getOtherWindowsTelemetry();
+      const activeCount = others.filter((w) => w.status === "thinking" || w.status === "streaming" || w.status === "generating").length;
+      const isRu = state.locale !== "en";
+      badge.className = "rx-other-win-badge" + (activeCount > 0 ? "" : " is-empty");
+      badge.title = activeCount > 0
+        ? (isRu ? `Ещё ${activeCount} активн. окон(а) Antigravity генерируют ответ` : `${activeCount} other active Antigravity window(s) generating`)
+        : "";
+      const nextInner = `<span class="rx-other-win-dot"></span><span>+${activeCount}</span>`;
+      if (badge.__rudexLastHtml !== nextInner) {
+        badge.innerHTML = nextInner;
+        badge.__rudexLastHtml = nextInner;
+      }
+    }
+    const medSec = widgetMountEl.querySelector('[data-live="otherWinsMed"]');
+    if (medSec) {
+      const others = getOtherWindowsTelemetry();
+      const isRu = state.locale !== "en";
+      if (others.length === 0) {
+        if (!medSec.className.includes("is-empty")) medSec.className = "med-other-wins is-empty";
+        if (medSec.__rudexLastHtml !== "") {
+          medSec.innerHTML = "";
+          medSec.__rudexLastHtml = "";
+        }
+      } else {
+        medSec.className = "med-other-wins";
+        const inner = `<span class="med-other-wins-title">${escHtml(isRu ? "Другие окна" : "Other windows")} (${others.length})</span>` + others.slice(0, 5).map((w) => {
+          const live = w.status === "thinking" || w.status === "streaming" || w.status === "generating";
+          const stLabel = w.status === "thinking" ? (isRu ? "думает" : "thinking") : (live ? (isRu ? "пишет" : "writing") : (isRu ? "готов" : "ready"));
+          const tpsVal = Number.isFinite(Number(w.tps)) ? (Math.round(Number(w.tps) * 10) / 10).toFixed(1) : "0.0";
+          const title = String(w.chatTitle || "").trim() || (isRu ? `Окно #${w.winId || "?"}` : `Window #${w.winId || "?"}`);
+          return `<button type="button" class="med-other-win-row" data-action="focus-chat-window" data-win-id="${escAttr(String(w.winId))}" data-no-drag="1"><span class="med-other-win-left"><span class="med-other-win-dot${live ? " is-live" : ""}"></span><span class="med-other-win-title">${escHtml(title)}</span></span><span class="med-other-win-meta">${escHtml(`${tpsVal} TPS · ${stLabel}`)}</span></button>`;
+        }).join("");
+        if (medSec.__rudexLastHtml !== inner) {
+          medSec.innerHTML = inner;
+          medSec.__rudexLastHtml = inner;
+        }
+      }
+    }
+  }
+
+  let lastWinTelReportAt = 0;
+  let lastWinTelReportSig = "";
+  function reportSelfWindowTelemetryThrottled() {
+    if (!ipc || typeof ipc.invoke !== "function" || state.destroyed || !state.mounted) return;
+    const tel = state.telemetry || {};
+    const status = tel.phase === "thinking" ? "thinking" : (tel.isGenerating ? "streaming" : "idle");
+    const tps = Number(tel.liveTps || tel.tps || 0) || 0;
+    const outTok = Number(tel.exactRespTokens || tel.respTokens || 0) || 0;
+    const chatTitle = String(state.activeChatTitle || formatChatBadgeLabel() || "").slice(0, 80);
+    const sig = `${state.activeChatKey || ""}|${status}|${tps.toFixed(1)}|${outTok}|${chatTitle}`;
+    const now = Date.now();
+    const minInterval = status === "idle" ? 3000 : 800;
+    if (sig === lastWinTelReportSig && now - lastWinTelReportAt < 8000) return;
+    if (now - lastWinTelReportAt < minInterval && status === (state._lastReportedWinStatus || "idle")) return;
+    lastWinTelReportAt = now;
+    lastWinTelReportSig = sig;
+    state._lastReportedWinStatus = status;
+    invokeIpc("agy-studio:report-window-telemetry", {
+      chatKey: state.activeChatKey || "__new__",
+      chatTitle,
+      status,
+      tps: Math.round(tps * 10) / 10,
+      outputTokens: Math.round(outTok),
+      thinkingSec: Number(tel.thinkingSec || 0) || 0,
+      model: String(tel.modelName || "").slice(0, 64),
+    }).then((res) => {
+      if (res && typeof res.selfWinId === "number") state.selfWinId = res.selfWinId;
+    });
   }
 
   function renderMediumCardMarkup(isPreview) {
     const tr = t();
+    const mf = normalizeMiniFields(state.settings.miniFields);
     const tel = state.telemetry;
     const isPinned = Boolean(state.settings.pinned);
     const phase = tel.phase === "thinking" ? tr.phaseThinking : (tel.isGenerating ? tr.phaseLive : tr.phaseIdle);
@@ -5873,19 +6997,30 @@ function createStudioPanel(options) {
     const shownTps = getDisplayedTps(tel);
     const shownUnit = getDisplayedTpsUnit(tel, tr);
     const bodyAttrs = isPreview ? "" : ` data-widget-body="1"${isPinned ? "" : ' data-drag-handle="1"'}`;
+    const langBtnHtml = mf.lang
+      ? (isPreview
+          ? `<span class="lang-pill-btn">${langText}</span>`
+          : `<button type="button" class="lang-pill-btn" data-action="toggle-locale" data-no-drag="1" title="${escAttr(tr.tooltipLang)}">${langText}</button>`)
+      : "";
     const headActionsHtml = isPreview
-      ? `<span class="lang-pill-btn">${langText}</span>
+      ? `${langBtnHtml}
          <span class="pill-actions">
            <span class="icon-btn${isPinned ? " is-pinned" : ""}">${iconSvg("pin", 12)}</span>
            <span class="icon-btn">${iconSvg("minimize", 12)}</span>
            <span class="icon-btn is-primary">${iconSvg("gear", 12)}</span>
          </span>`
-      : `<button type="button" class="lang-pill-btn" data-action="toggle-locale" data-no-drag="1" title="${escAttr(tr.tooltipLang)}">${langText}</button>
+      : `${langBtnHtml}
          <span class="pill-actions">
            <button type="button" class="icon-btn${isPinned ? " is-pinned" : ""}" data-action="toggle-pin" data-no-drag="1" title="${escAttr(isPinned ? tr.tooltipPinUnlock : tr.tooltipPinLock)}">${iconSvg("pin", 12)}</button>
            <button type="button" class="icon-btn" data-action="to-mini" data-no-drag="1" title="${escAttr(tr.tooltipMini)}">${iconSvg("minimize", 12)}</button>
-           <button type="button" class="icon-btn is-primary" data-action="open-settings" data-no-drag="1" title="${escAttr(tr.tooltipSettings)}">${iconSvg("gear", 12)}</button>
+           <button type="button" class="icon-btn is-primary" data-action="open-settings" data-no-drag="1" title="${escAttr(getWidgetGearTooltip(tr))}">${iconSvg("gear", 12)}</button>
          </span>`;
+    const statusBadgeHtml = mf.status
+      ? `<span class="med-status-badge">
+           <span class="status-dot${tel.isGenerating ? " is-live" : ""}" data-live="dot"></span>
+           <span class="med-phase" data-live="phase">${escHtml(phase)}</span>
+         </span>`
+      : `<span class="med-phase" style="opacity:0.72">Rudex</span>`;
     const personaElHtml = isPreview
       ? `<span class="med-persona-pill">
            <span class="status-dot" style="background:${state.chatPersona.enabled ? "var(--rx-success)" : "var(--rx-muted)"};box-shadow:none"></span>
@@ -5897,31 +7032,25 @@ function createStudioPanel(options) {
          </button>`;
 
     const isRuLoc = state.locale !== "en";
-    return `
-      <div class="med-card${tel.isGenerating ? " is-live" : ""}"${bodyAttrs}>
-        <div class="med-header">
-          <div class="med-head-left">
-            <span class="drag-grip">${iconSvg("grip", 12)}</span>
-            <span class="med-status-badge">
-              <span class="status-dot${tel.isGenerating ? " is-live" : ""}" data-live="dot"></span>
-              <span class="med-phase" data-live="phase">${escHtml(phase)}</span>
-            </span>
-          </div>
-          <div class="med-head-actions">
-            ${headActionsHtml}
-          </div>
-        </div>
-        <div class="med-body">
+    const showTelemetryStage = mf.tps || mf.sparkline;
+    const showFooter = mf.medModel || mf.persona;
+    const bodySections = [];
+    if (showTelemetryStage) {
+      bodySections.push(`
           <div class="med-telemetry-stage">
+            ${mf.tps ? `
             <div class="med-tps-col">
               <div class="med-tps-hero">
                 <span class="med-tps-num num" data-live="tps">${shownTps}</span>
                 <span class="med-tps-unit" data-live="tpsUnit">${escHtml(shownUnit)}</span>
               </div>
               <span class="med-peak-pill num">${escHtml(tr.peakLabel)} <b data-live="peak">${getDisplayedPeakTps(tel)}</b></span>
-            </div>
-            <div class="med-spark-box" data-live="sparkMed">${buildSparklineMarkup(tel.samples, 112, 28, isPreview ? "medPrev" : "med", tel.isGenerating)}</div>
-          </div>
+            </div>` : ""}
+            ${mf.sparkline ? `<div class="med-spark-box" data-live="sparkMed">${buildSparklineMarkup(tel.samples, 112, 28, isPreview ? "medPrev" : "med", tel.isGenerating)}</div>` : ""}
+          </div>`);
+    }
+    if (mf.medStats) {
+      bodySections.push(`
           <div class="med-stats-grid">
             <div class="med-stat-tile">
               <span class="med-stat-label">${escHtml(isRuLoc ? "Ответ" : "Reply")}</span>
@@ -5931,42 +7060,62 @@ function createStudioPanel(options) {
               <span class="med-stat-label">${escHtml(isRuLoc ? "Контекст" : "Context")}</span>
               <span class="med-stat-val num" data-live="chat">${escHtml(chatVal)}</span>
             </div>
-          </div>
-          ${(() => {
-            const qDisp = getActiveChatQuotaDisplay();
-            return `
-              <div class="med-quota-card">
-                <div class="med-quota-line">
-                  <span>${escHtml(isRuLoc ? "Квота (Нед / 5ч)" : "Quota (Wk / 5h)")}</span>
-                  <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
-                </div>
-                <div class="med-quota-line">
-                  <span>${escHtml(isRuLoc ? "За этот чат" : "Chat spend")}</span>
-                  <span class="med-quota-chat-right">
-                    <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="chatQuotaMed">${escHtml(qDisp.chatSpendText)}</span>
-                    ${isPreview ? "" : `<button type="button" class="med-quota-reset-btn" data-action="reset-chat-quota" data-no-drag="1" title="${escAttr(isRuLoc ? "Сбросить расход лимитов этого чата" : "Reset this chat's quota counter")}">${iconSvg("reset", 11)}</button>`}
-                  </span>
-                </div>
-              </div>
-            `;
-          })()}
-          ${state.settings.miniFields && state.settings.miniFields.exportBtn ? `
-            <div class="med-export-row">
-              ${isPreview
-                ? `<span class="med-export-btn">${iconSvg("download", 12)}${escHtml(isRuLoc ? "Скачать контекст чата" : "Download chat context")}</span>
-                   <span class="icon-btn">${iconSvg("sliders", 12)}</span>`
-                : `<button type="button" class="med-export-btn${state.exportJustDone ? " is-done" : ""}" ${state.exportBusy ? "disabled" : ""} data-action="export-chat-zip" data-choose="0" data-no-drag="1" title="${escAttr(isRuLoc ? "Скачать весь контекст текущего чата в ZIP (Загрузки)" : "Download current chat context as ZIP (Downloads)")}">
-                     ${iconSvg(state.exportJustDone ? "check" : "download", 12)}
-                     <span>${escHtml(state.exportBusy ? tr.exportBusy : (state.exportJustDone ? (isRuLoc ? "Контекст сохранён ✓" : "Context saved ✓") : (isRuLoc ? "Скачать контекст чата" : "Download chat context")))}</span>
-                   </button>
-                   <button type="button" class="icon-btn" data-action="open-export-limits" data-no-drag="1" title="${escAttr(isRuLoc ? "Параметры экспорта и таблица квот" : "Export options & quota table")}">${iconSvg("sliders", 12)}</button>`}
+          </div>`);
+    }
+    if (mf.medQuota) {
+      const qDisp = getActiveChatQuotaDisplay();
+      bodySections.push(`
+          <div class="med-quota-card">
+            <div class="med-quota-line">
+              <span>${escHtml(isRuLoc ? "Квота (Нед / 5ч)" : "Quota (Wk / 5h)")}</span>
+              <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
             </div>
-          ` : ""}
+            <div class="med-quota-line">
+              <span>${escHtml(isRuLoc ? "За этот чат" : "Chat spend")}</span>
+              <span class="med-quota-chat-right">
+                <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="chatQuotaMed">${escHtml(qDisp.chatSpendText)}</span>
+                ${isPreview ? "" : `<button type="button" class="med-quota-reset-btn" data-action="reset-chat-quota" data-no-drag="1" title="${escAttr(isRuLoc ? "Сбросить расход лимитов этого чата" : "Reset this chat's quota counter")}">${iconSvg("reset", 11)}</button>`}
+              </span>
+            </div>
+          </div>`);
+    }
+    if (mf.exportBtn) {
+      bodySections.push(`
+          <div class="med-export-row">
+            ${isPreview
+              ? `<span class="med-export-btn">${iconSvg("download", 12)}${escHtml(isRuLoc ? "Скачать контекст чата" : "Download chat context")}</span>
+                 <span class="icon-btn">${iconSvg("sliders", 12)}</span>`
+              : `<button type="button" class="med-export-btn${state.exportJustDone ? " is-done" : ""}" ${state.exportBusy ? "disabled" : ""} data-action="export-chat-zip" data-choose="0" data-no-drag="1" title="${escAttr(isRuLoc ? "Скачать весь контекст текущего чата в ZIP (Загрузки)" : "Download current chat context as ZIP (Downloads)")}">
+                   ${iconSvg(state.exportJustDone ? "check" : "download", 12)}
+                   <span>${escHtml(state.exportBusy ? tr.exportBusy : (state.exportJustDone ? (isRuLoc ? "Контекст сохранён ✓" : "Context saved ✓") : (isRuLoc ? "Скачать контекст чата" : "Download chat context")))}</span>
+                 </button>
+                 <button type="button" class="icon-btn" data-action="open-export-limits" data-no-drag="1" title="${escAttr(isRuLoc ? "Параметры экспорта и таблица квот" : "Export options & quota table")}">${iconSvg("sliders", 12)}</button>`}
+          </div>`);
+    }
+    if (mf.otherWins) {
+      const owHtml = renderOtherWinMedSectionHtml(isPreview);
+      if (owHtml) bodySections.push(owHtml);
+    }
+    if (showFooter) {
+      bodySections.push(`
           <div class="med-footer">
-            <span class="med-model-tag" data-live="model" title="${escAttr(tel.modelName || tr.modelUnknown)}">${escHtml(tel.modelName || "—")}</span>
-            ${personaElHtml}
+            ${mf.medModel ? `<span class="med-model-tag" data-live="model" title="${escAttr(tel.modelName || tr.modelUnknown)}">${escHtml(tel.modelName || "—")}</span>` : ""}
+            ${mf.persona ? personaElHtml : ""}
+          </div>`);
+    }
+    const hasBody = bodySections.length > 0;
+    return `
+      <div class="med-card${tel.isGenerating ? " is-live" : ""}"${bodyAttrs}>
+        <div class="med-header">
+          <div class="med-head-left">
+            <span class="drag-grip">${iconSvg("grip", 12)}</span>
+            ${statusBadgeHtml}
+          </div>
+          <div class="med-head-actions">
+            ${headActionsHtml}
           </div>
         </div>
+        ${hasBody ? `<div class="med-body">${bodySections.join("")}</div>` : ""}
       </div>
     `;
   }
@@ -6204,7 +7353,7 @@ function createStudioPanel(options) {
   function renderAppearanceDrawerBody() {
     const tr = t();
     const isRu = state.locale !== "en";
-    const sub = state.appearanceSubTab || "theme";
+    const sub = normalizeAppearanceSubTab(state.appearanceSubTab);
     const draft = spNormalizeAppearance(state.appearanceDraft);
     const presetObj = spFindThemePreset(draft.presetId);
     const wp = draft.wallpaper;
@@ -6240,11 +7389,14 @@ function createStudioPanel(options) {
         canRedo: state.appearanceRedoStack.length > 0,
         newLabelMatch: state.newLabelMatch,
         newLabelText: state.newLabelText,
+        hiddenElementsHtml: renderHiddenElementsCardHtml(draft, isRu),
+        pendingConfirmKey: state.pendingConfirmKey || "",
       });
     }
     else if (sub === "wallpaper") inner = renderAppearanceWallpaperSub(tr, isRu);
-    else if (sub === "corners") inner = renderAppearanceCornersSub(tr, isRu);
-    else if (sub === "surface") inner = renderAppearanceSurfaceSub(tr, isRu);
+    else if (sub === "surface" || sub === "corners") {
+      inner = renderAppearanceSurfaceSub(tr, isRu) + `<div style="border-top:1px solid var(--rx-border);margin-top:14px;padding-top:14px">${renderAppearanceCornersSub(tr, isRu)}</div>`;
+    }
     else if (sub === "greeting") inner = renderAppearanceGreetingSub(tr, isRu);
     else inner = renderAppearanceTextSub(tr, isRu);
 
@@ -6407,65 +7559,12 @@ function createStudioPanel(options) {
     const optBtn = (field, val, curVal, lbl) =>
       `<button type="button" class="uistyle-opt-btn${curVal === val ? " is-active" : ""}" data-action="set-uistyle-opt" data-field="${field}" data-val="${val}">${escHtml(lbl)}</button>`;
 
-    const placeholderTxt = us.composer === "claude-code"
-      ? (isRu ? "Ответить…" : "Reply…")
-      : (us.composer === "opencode"
-          ? (isRu ? "введите задачу или /команду…" : "ask anything or /command…")
-          : (isRu ? "Спросите что угодно, @ — упомянуть…" : "Ask anything, @ to mention…"));
-    const modelSample = us.modelSelector === "claude-code"
-      ? "Opus 5.5 Extra"
-      : (us.modelSelector === "codex"
-          ? "GPT-5 Codex · High"
-          : (us.modelSelector === "opencode" ? "opencode/sonnet-4.5" : "Gemini 4 Neon"));
-
-    const isCC = us.composer === "claude-code";
-    const toolbarInnerHtml = isCC
-      ? `
-        <span class="uistyle-live-tools-l"><span>+</span>${iconSvg("mic", 11)}</span>
-        <span class="uistyle-live-tools-r">
-          <span class="uistyle-live-model" data-live="uiStyleModel" style="${escAttr(st.modelStyle)}">${escHtml(modelSample)}</span>
-          <span class="uistyle-live-mode">${isRu ? "Турбо" : "Turbo"}</span>
-        </span>`
-      : `
-        <span class="uistyle-live-tools-l">
-          <span>+</span>
-          <span class="uistyle-live-model" data-live="uiStyleModel" style="${escAttr(st.modelStyle)}">${escHtml(modelSample)} ▾</span>
-        </span>
-        <span class="uistyle-live-tools-r">
-          <span class="uistyle-live-send" data-live="uiStyleSend" style="${escAttr(st.sendStyle)}">↑</span>
-        </span>`;
-
     return `
       <div class="section-group">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span class="section-label">${isRu ? "Живое превью стиля" : "Live Style Specimen"}</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="section-label">${isRu ? "Выбор формы по зонам (не меняет цветовую тему окна)" : "Per-Zone Layout (Keeps Your Window Theme)"}</span>
           ${hasCustom ? `<button type="button" class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11px" data-action="reset-uistyle">${isRu ? "Сбросить к Antigravity" : "Reset to Antigravity"}</button>` : ""}
         </div>
-        <div class="uistyle-live-stage" data-live="uiStyleStage">
-          <div class="uistyle-live-chat" data-live="uiStyleChat" style="gap:${st.gapPx}px">
-            <div class="uistyle-live-user" data-live="uiStyleUser" style="${escAttr(st.bubStyle)}">${escHtml(isRu ? "Сделай стиль чата как в любимой IDE" : "Match my favorite coding IDE style")}</div>
-            <div class="uistyle-live-agent" data-live="uiStyleAgent" style="${escAttr(st.agentStyle)}">
-              <div class="uistyle-live-agent-meta">${escHtml(us.chat === "claude-code" ? (isRu ? "Размышление · 3с" : "Working out · 3s") : (us.chat === "opencode" ? "▶ step: apply_ui_style" : (isRu ? "Выполнено · 2 шага" : "Completed · 2 steps")))}</div>
-              <div>${escHtml(isRu ? "Готово — поле ввода, сообщения и меню моделей подстроены под выбранную платформу." : "Done — composer, chat messages, and model menu now match your chosen platform.")}</div>
-            </div>
-          </div>
-          <div class="uistyle-live-composer-wrap is-${escAttr(us.composer)}" data-live="uiStyleComposer" style="${escAttr(st.compWrapStyle)}">
-            <div class="uistyle-live-input-row" data-live="uiStyleInputRow" style="${escAttr(st.inputRowStyle)}">
-              <div style="display:flex;align-items:center;gap:6px;min-width:0">
-                <span class="uistyle-live-chevron">❯</span>
-                <span class="uistyle-live-placeholder">${escHtml(placeholderTxt)}</span>
-              </div>
-              <span class="uistyle-live-cc-enter">↵</span>
-            </div>
-            <div class="uistyle-live-toolbar" data-live="uiStyleToolbar" style="${escAttr(st.toolbarStyle)}">
-              ${toolbarInnerHtml}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="section-group">
-        <span class="section-label">${isRu ? "Выбор формы по зонам (не меняет цветовую тему окна)" : "Per-Zone Layout (Keeps Your Window Theme)"}</span>
         <div style="display:flex;flex-direction:column;gap:7px">
           ${zoneDefs.map((z) => `
             <div class="uistyle-zone-row">
@@ -6540,7 +7639,7 @@ function createStudioPanel(options) {
             </div>
             <div class="slider-box">
               <div class="slider-head">
-                <span>${isRu ? "Ширина бабла юзера" : "User Bubble Width"}</span>
+                <span>${isRu ? "Ширина сообщения пользователя" : "User Message Width"}</span>
                 <b class="num" data-live-app-val="uiStyle.userBubbleMaxWidth">${us.userBubbleMaxWidth >= 45 ? `${us.userBubbleMaxWidth}%` : autoLbl}</b>
               </div>
               <input type="range" class="range-input" min="44" max="100" step="2" data-app-field="uiStyle.userBubbleMaxWidth" value="${us.userBubbleMaxWidth >= 45 ? us.userBubbleMaxWidth : 44}"/>
@@ -6635,7 +7734,35 @@ function createStudioPanel(options) {
       return pr.mode !== "light";
     });
 
+    const qsDark = presets.find((p) => p.mode === "dark") || presets[0];
+    const qsLight = presets.find((p) => p.mode === "light");
+    const qsNative = presets.find((p) => p.mode === "native" || p.id === "native");
+    const qsLimitsOn = Boolean(state.settings.limitsWidget && state.settings.limitsWidget.enabled);
+
     return `
+      ${!state.quickStartDismissed ? `
+        <div class="rx-quickstart-card" data-role="quickStartCard">
+          <div class="rx-quickstart-head">
+            <span class="section-label" style="margin:0">${escHtml(isRu ? "Быстрый старт" : "Quick Start")}</span>
+            <button type="button" class="btn btn-sm btn-ghost" style="padding:2px 7px;font-size:11px" data-action="dismiss-quickstart" aria-label="${escAttr(isRu ? "Скрыть быстрый старт" : "Dismiss quick start")}">${escHtml(isRu ? "Скрыть ×" : "Dismiss ×")}</button>
+          </div>
+          <div class="rx-quickstart-grid">
+            <div style="display:flex;align-items:center;gap:4px">
+              <button type="button" class="btn btn-sm${isRu ? " btn-primary" : ""}" data-action="set-locale" data-val="ru">RU</button>
+              <button type="button" class="btn btn-sm${!isRu ? " btn-primary" : ""}" data-action="set-locale" data-val="en">EN</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+              ${qsNative ? `<button type="button" class="btn btn-sm${draft.presetId === qsNative.id ? " btn-primary" : ""}" data-action="select-theme-preset" data-id="${escAttr(qsNative.id)}">${escHtml(isRu ? "Базовая" : "Native")}</button>` : ""}
+              ${qsDark ? `<button type="button" class="btn btn-sm${draft.presetId === qsDark.id ? " btn-primary" : ""}" data-action="select-theme-preset" data-id="${escAttr(qsDark.id)}">${escHtml(isRu ? "Тёмная" : "Dark")}</button>` : ""}
+              ${qsLight ? `<button type="button" class="btn btn-sm${draft.presetId === qsLight.id ? " btn-primary" : ""}" data-action="select-theme-preset" data-id="${escAttr(qsLight.id)}">${escHtml(isRu ? "Светлая" : "Light")}</button>` : ""}
+            </div>
+            <div style="display:flex;align-items:center;gap:7px;margin-left:auto">
+              <span style="font-size:11.5px;color:var(--rx-fg)">${escHtml(isRu ? "Виджет лимитов" : "Limits widget")}</span>
+              <button type="button" class="switch${qsLimitsOn ? " is-on" : ""}" role="switch" aria-checked="${qsLimitsOn ? "true" : "false"}" data-action="toggle-limits-bool" data-field="enabled" aria-label="${escAttr(isRu ? "Виджет лимитов" : "Limits widget")}"><span class="switch-thumb"></span></button>
+            </div>
+          </div>
+        </div>
+      ` : ""}
       <div class="section-group">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span class="section-label">${escHtml(tr.appThemesTitle)}</span>
@@ -6652,11 +7779,20 @@ function createStudioPanel(options) {
             const tagText = pr.badge || (pr.mode === "light" ? tr.themeTagLight : (pr.mode === "native" ? tr.themeTagNative : tr.themeTagDark));
             return `
               <button type="button" class="theme-card${sel ? " is-selected" : ""}" data-action="select-theme-preset" data-id="${escAttr(pr.id)}">
-                <span class="theme-swatch-mini" style="background:${escAttr(sw.canvasBg)}">
-                  <span class="theme-swatch-side" style="background:${escAttr(sw.sidebarBg || sw.canvasBg)}"></span>
+                <span class="theme-swatch-mini" style="background:${escAttr(sw.canvasBg)};border-color:${escAttr(sw.borderColor || "rgba(128,128,128,0.24)")}">
+                  <span class="theme-swatch-side" style="background:${escAttr(sw.sidebarBg || sw.canvasBg)}">
+                    <span class="theme-swatch-sline" style="background:${escAttr(sw.fgColor || "#e4e4e7")};width:100%"></span>
+                    <span class="theme-swatch-sline" style="background:${escAttr(sw.accentColor)};width:78%;opacity:0.9"></span>
+                    <span class="theme-swatch-sline" style="background:${escAttr(sw.fgColor || "#e4e4e7")};width:64%"></span>
+                  </span>
                   <span class="theme-swatch-body">
-                    <span class="theme-swatch-card" style="background:${escAttr(sw.cardBg)}"></span>
-                    <span class="theme-swatch-accent" style="background:${escAttr(sw.accentColor)}"></span>
+                    <span class="theme-swatch-chat">
+                      <span class="theme-swatch-msg" style="background:${escAttr(sw.cardBg)}"></span>
+                      <span class="theme-swatch-reply" style="background:${escAttr(sw.fgColor || "#e4e4e7")}"></span>
+                    </span>
+                    <span class="theme-swatch-card" style="background:${escAttr(sw.cardBg)};border-color:${escAttr(sw.borderColor || "rgba(128,128,128,0.22)")}">
+                      <span class="theme-swatch-accent" style="background:${escAttr(sw.accentColor)}"></span>
+                    </span>
                   </span>
                 </span>
                 <span class="theme-card-meta">
@@ -6727,39 +7863,11 @@ function createStudioPanel(options) {
           <div class="card">
             <div class="row-item">
               <span class="row-title">${escHtml(tr.appPolishLabel)}</span>
-              <button type="button" class="switch${draft.uiPolish ? " is-on" : ""}" role="switch" aria-checked="${draft.uiPolish ? "true" : "false"}" data-action="toggle-appearance-polish"><span class="switch-thumb"></span></button>
+              <button type="button" class="switch${draft.uiPolish ? " is-on" : ""}" role="switch" aria-checked="${draft.uiPolish ? "true" : "false"}" data-action="toggle-appearance-polish" aria-label="${escAttr(tr.appPolishLabel)}"><span class="switch-thumb"></span></button>
             </div>
           </div>
         </div>
       </details>
-
-      <div class="section-group">
-        <span class="section-label">${escHtml(isRu ? "Сезонные эффекты Antigravity" : "Antigravity Seasonal Effects")}</span>
-        <div class="card">
-          ${(() => {
-            const snowAvail = isHostSnowAvailable();
-            const effSnowOn = snowAvail && draft.seasonalSnow !== false;
-            const snowDesc = snowAvail
-              ? (isRu ? "Снег и морозные узоры на окне ввода — синхронизируется с кнопкой «Скрыть снег» и подстраивается под выбранную тему." : "Snowfall and frost corners on the composer — synced 2-way with Antigravity's Hide snow control and adapted to every theme.")
-              : (isRu ? "Недоступно в вашей версии Antigravity — отключено автоматически, ничего не перехватывается." : "Not available in your Antigravity version — automatically off with zero interference.");
-            return `
-          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
-            <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Зимнее оформление и снег" : "Holiday Snow & Corner Frost")}</span>
-              <span class="row-desc">${escHtml(snowDesc)}</span>
-            </div>
-            <button type="button" class="switch${effSnowOn ? " is-on" : ""}" role="switch" aria-checked="${effSnowOn ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-seasonal-snow" aria-label="${escAttr(isRu ? "Зимнее оформление и снег" : "Holiday Snow & Corner Frost")}"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
-            <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Прячет всплывающую плашку «Скрыть снег ×» над окном ввода и защищает снег от случайного отключения кликом." : "Hides the floating «Hide snow ×» pill above the composer and prevents accidental clicks from disabling snow.")}</span>
-            </div>
-            <button type="button" class="switch${snowAvail && draft.hideSnowDismissBtn === true ? " is-on" : ""}" role="switch" aria-checked="${snowAvail && draft.hideSnowDismissBtn === true ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-hide-snow-btn" aria-label="${escAttr(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}"><span class="switch-thumb"></span></button>
-          </div>`;
-          })()}
-        </div>
-      </div>
 
       <div class="section-group">
         <span class="section-label">${escHtml(tr.appProfilesTitle)}</span>
@@ -6776,6 +7884,437 @@ function createStudioPanel(options) {
         <div class="preset-add-row">
           <input type="text" class="text-input" data-role="newProfileInput" maxlength="44" value="${escAttr(state.newProfileName)}" placeholder="${escAttr(tr.appProfilePlaceholder)}"/>
           <button type="button" class="btn btn-sm" data-action="save-appearance-profile">${iconSvg("plus", 12)}${escHtml(tr.appSaveProfile)}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSeasonalEffectCardHtml(appCfg, isRu) {
+    const cfg = spNormalizeAppearance(appCfg);
+    const snowAvail = isHostSnowAvailable();
+    const sc = spNormalizeSnowConfig(cfg.snowConfig);
+    const rawEff = spResolveComposerEffect(cfg);
+    const eff = rawEff === "snow" && !snowAvail && sc.engine === "native" ? "none" : rawEff;
+    const al = spNormalizeAutumnLeaves(cfg.autumnLeaves);
+    const hideSnowBtn = snowAvail && cfg.hideSnowDismissBtn === true;
+    const palettes = [
+      { id: "classic", ru: "Классика", en: "Classic", dots: ["#c8462c", "#d97a26", "#dfa834"] },
+      { id: "amber", ru: "Янтарь", en: "Amber", dots: ["#e2b23c", "#d68624", "#a86624"] },
+      { id: "crimson", ru: "Багрянец", en: "Crimson", dots: ["#bd302c", "#9e2432", "#c89b44"] },
+      { id: "nordic", ru: "Пастель", en: "Nordic", dots: ["#c49f68", "#b2795e", "#9a946b"] },
+    ];
+    const snowPalettes = [
+      { id: "classic", ru: "Классика", en: "Classic", dots: ["#ffffff", "#dbeafe", "#93c5fd"] },
+      { id: "glacier", ru: "Ледник", en: "Glacier", dots: ["#e0f2fe", "#7dd3fc", "#38bdf8"] },
+      { id: "aurora", ru: "Сияние", en: "Aurora", dots: ["#ccfbf1", "#a5b4fc", "#c4b5fd"] },
+      { id: "silver", ru: "Серебро", en: "Silver", dots: ["#f8fafc", "#cbd5e1", "#94a3b8"] },
+    ];
+    return `
+      <div class="section-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="section-label">${escHtml(isRu ? "Сезонный эффект поля ввода" : "Seasonal Composer Effect")}</span>
+          <span class="rx-instant-save-badge">${escHtml(isRu ? "Сохраняется сразу" : "Saves instantly")}</span>
+        </div>
+        <div class="card">
+          <div class="row-item opt-row-stack">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Атмосфера над окном ввода" : "Composer Atmosphere")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Зимний снег (круглый год с движком Rudex) или осенние листья с физикой скапливания на кромке и реакцией на курсор." : "Winter snow (year-round via Rudex engine) or falling autumn leaves with top-rim accumulation and fluid cursor repulsion.")}</span>
+            </div>
+            <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Сезонный эффект поля ввода" : "Seasonal Composer Effect")}">
+              <button type="button" class="subtab-btn${eff === "none" ? " is-active" : ""}" data-action="set-composer-effect" data-val="none">${escHtml(isRu ? "Выкл" : "Off")}</button>
+              <button type="button" class="subtab-btn${eff === "snow" ? " is-active" : ""}" data-action="set-composer-effect" data-val="snow">${escHtml(isRu ? "Зима (снег)" : "Winter (Snow)")}</button>
+              <button type="button" class="subtab-btn${eff === "autumn" ? " is-active" : ""}" data-action="set-composer-effect" data-val="autumn">${escHtml(isRu ? "Осень (листья)" : "Autumn (Leaves)")}</button>
+            </div>
+          </div>
+          ${eff === "snow" && !snowAvail ? `
+            <div class="row-item is-disabled" aria-disabled="true" inert>
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Нативный зимний снег Antigravity" : "Native Antigravity Holiday Snow")}</span>
+                <span class="row-desc">${escHtml(isRu ? "Недоступно в вашей версии Antigravity — отключено автоматически, ничего не перехватывается. Снег и осенние листья Rudex работают круглый год." : "Not available in your Antigravity version — automatically off with zero interference. Rudex Snow & Autumn Leaves work year-round.")}</span>
+              </div>
+              <button type="button" class="switch" role="switch" aria-checked="false" disabled data-action="toggle-seasonal-snow" aria-label="${escAttr(isRu ? "Зимнее оформление и снег" : "Holiday Snow & Corner Frost")}"><span class="switch-thumb"></span></button>
+            </div>
+          ` : ""}
+          ${eff === "snow" ? `
+            <div class="row-item opt-row-stack">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Движок снега" : "Snow Engine")}</span>
+                <span class="row-desc">${escHtml(sc.engine === "native"
+                  ? (isRu ? "Сейчас активен нативный снег Antigravity. Изменение любой настройки ниже автоматически переключит на движок Rudex." : "Native Antigravity snow is active. Changing any setting below automatically switches to the Rudex engine.")
+                  : (isRu ? "Rudex поддерживает палитры, скапливание сугроба, реакцию на курсор, ветер, плотность и работает круглый год." : "Rudex engine supports palettes, toggleable snowdrift accumulation, cursor repulsion, wind, density, and runs year-round."))}</span>
+              </div>
+              <div class="subtab-bar is-segmented">
+                <button type="button" class="subtab-btn${sc.engine === "rudex" ? " is-active" : ""}" data-action="set-snow-engine" data-val="rudex">${escHtml(isRu ? "Rudex (физика + круглый год)" : "Rudex (physics + year-round)")}</button>
+                <button type="button" class="subtab-btn${sc.engine === "native" ? " is-active" : ""}"${snowAvail ? "" : " disabled"} data-action="set-snow-engine" data-val="native">${escHtml(isRu ? "Нативный Antigravity" : "Native Antigravity")}</button>
+              </div>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Палитра снега" : "Snow Palette")}</span>
+              </div>
+              <div class="rx-palette-strip">
+                ${snowPalettes.map((p) => `
+                  <button type="button" class="rx-palette-chip${sc.palette === p.id ? " is-active" : ""}" data-action="set-snow-palette" data-val="${p.id}">
+                    <span class="rx-palette-dots">${p.dots.map((d) => `<span class="rx-palette-dot" style="background:${d}"></span>`).join("")}</span>
+                    <span>${escHtml(isRu ? p.ru : p.en)}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%">
+                <div class="row-info">
+                  <span class="row-title">${escHtml(isRu ? "Физика скапливания на кромке" : "Top-rim accumulation physics")}</span>
+                  <span class="row-desc">${escHtml(sc.pileMode === "none"
+                    ? (isRu ? "Снег не скапливается — снежинки мягко тают у верхней кромки поля ввода." : "No accumulation — snowflakes dissolve gently at the top edge.")
+                    : (sc.pileMode === "light"
+                      ? (isRu ? "Тонкий аккуратный слой снега на кромке, лишнее постепенно подтаивает." : "A light, crisp dusting of snow along the rim that gently melts excess.")
+                      : (isRu ? "Снежинки образуют мягкий объёмный сугроб вдоль верхней кромки поля ввода." : "Snowflakes build a soft sculpted snowdrift along the rounded top edge of the composer.")))}</span>
+                </div>
+                <button type="button" class="switch${sc.pile ? " is-on" : ""}" role="switch" aria-checked="${sc.pile ? "true" : "false"}" data-action="toggle-snow-flag" data-key="pile" aria-label="${escAttr(isRu ? "Физика скапливания на кромке" : "Top-rim accumulation physics")}"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Режим скапливания снега" : "Snow accumulation mode")}">
+                <button type="button" class="subtab-btn${sc.pileMode === "none" ? " is-active" : ""}" data-action="set-snow-pile-mode" data-val="none">${escHtml(isRu ? "Не скапливать" : "None")}</button>
+                <button type="button" class="subtab-btn${sc.pileMode === "light" ? " is-active" : ""}" data-action="set-snow-pile-mode" data-val="light">${escHtml(isRu ? "Мало (тонкий)" : "Light layer")}</button>
+                <button type="button" class="subtab-btn${sc.pileMode === "heavy" ? " is-active" : ""}" data-action="set-snow-pile-mode" data-val="heavy">${escHtml(isRu ? "Много (сугроб)" : "Deep drift")}</button>
+              </div>
+            </div>
+            ${sc.pile ? `
+              <div class="row-item opt-row-stack">
+                <div class="slider-head"><span>${escHtml(isRu ? "Высота сугроба" : "Snowdrift Height")}</span><b class="num" data-live-app-val="snowConfig.pileAmount">${sc.pileAmount}%</b></div>
+                <input type="range" class="range-input" min="25" max="250" step="5" data-snow-range="pileAmount" value="${sc.pileAmount}" aria-label="${escAttr(isRu ? "Высота сугроба" : "Snowdrift Height")}"/>
+              </div>
+            ` : ""}
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Физика курсора (снег расступается)" : "Cursor physics (snow parts gently)")}</span>
+                <span class="row-desc">${escHtml(isRu ? "Снежинки мягко расступаются и закручиваются при движении курсора мыши." : "Falling snowflakes gently glide aside and swirl in the pointer wake.")}</span>
+              </div>
+              <button type="button" class="switch${sc.cursorRepel ? " is-on" : ""}" role="switch" aria-checked="${sc.cursorRepel ? "true" : "false"}" data-action="toggle-snow-flag" data-key="cursorRepel" aria-label="${escAttr(isRu ? "Физика курсора (снег расступается)" : "Cursor physics (snow parts gently)")}"><span class="switch-thumb"></span></button>
+            </div>
+            ${sc.cursorRepel ? `
+              <div class="row-item">
+                <div class="row-info">
+                  <span class="row-title">${escHtml(isRu ? "Исчезать от движения курсора" : "Fade out when moved by cursor")}</span>
+                  <span class="row-desc">${escHtml(isRu ? "Выкл: сдвинутые снежинки не пропадают сразу, а плавно исчезают только уходя за края. Вкл: постепенно тают после сдвига." : "Off: displaced snowflakes stay visible and fade only past the edges. On: gently dissolve over time after cursor movement.")}</span>
+                </div>
+                <button type="button" class="switch${sc.cursorFade ? " is-on" : ""}" role="switch" aria-checked="${sc.cursorFade ? "true" : "false"}" data-action="toggle-snow-flag" data-key="cursorFade" aria-label="${escAttr(isRu ? "Исчезать от движения курсора" : "Fade out when moved by cursor")}"><span class="switch-thumb"></span></button>
+              </div>
+              ${sc.pile ? `
+                <div class="row-item">
+                  <div class="row-info">
+                    <span class="row-title">${escHtml(isRu ? "Расчищать сугроб курсором" : "Plow snowdrift with cursor")}</span>
+                    <span class="row-desc">${escHtml(isRu ? "Проведите мышью по верхней кромке, чтобы разгрести сугроб в стороны и поднять снежную пыль." : "Sweep the pointer along the top edge to plow snow laterally into berms and kick up powder puffs.")}</span>
+                  </div>
+                  <button type="button" class="switch${sc.pileCursor ? " is-on" : ""}" role="switch" aria-checked="${sc.pileCursor ? "true" : "false"}" data-action="toggle-snow-flag" data-key="pileCursor" aria-label="${escAttr(isRu ? "Расчищать сугроб курсором" : "Plow snowdrift with cursor")}"><span class="switch-thumb"></span></button>
+                </div>
+              ` : ""}
+              <div class="row-item opt-row-stack">
+                <div class="slider-head"><span>${escHtml(isRu ? "Интенсивность влияния курсора" : "Cursor Repulsion Strength")}</span><b class="num" data-live-app-val="snowConfig.cursorStrength">${sc.cursorStrength}%</b></div>
+                <input type="range" class="range-input" min="10" max="200" step="1" data-snow-range="cursorStrength" value="${sc.cursorStrength}" aria-label="${escAttr(isRu ? "Интенсивность влияния курсора" : "Cursor Repulsion Strength")}"/>
+              </div>
+            ` : ""}
+            <div class="row-item opt-row-stack">
+              <div class="slider-head"><span>${escHtml(isRu ? "Плотность снега" : "Snow Density")}</span><b class="num" data-live-app-val="snowConfig.density">${sc.density}%</b></div>
+              <input type="range" class="range-input" min="15" max="100" step="1" data-snow-range="density" value="${sc.density}" aria-label="${escAttr(isRu ? "Плотность снега" : "Snow Density")}"/>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div class="slider-head"><span>${escHtml(isRu ? "Ветер и дрейф" : "Wind & Drift")}</span><b class="num" data-live-app-val="snowConfig.wind">${sc.wind}%</b></div>
+              <input type="range" class="range-input" min="0" max="100" step="1" data-snow-range="wind" value="${sc.wind}" aria-label="${escAttr(isRu ? "Ветер и дрейф" : "Wind & Drift")}"/>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div class="slider-head"><span>${escHtml(isRu ? "Высота появления снега" : "Snow Spawn Height")}</span><b class="num" data-live-app-val="snowConfig.fallHeight">${sc.fallHeight}px</b></div>
+              <input type="range" class="range-input" min="80" max="360" step="4" data-snow-range="fallHeight" value="${sc.fallHeight}" aria-label="${escAttr(isRu ? "Высота появления снега" : "Snow Spawn Height")}"/>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Морозный узор в углах" : "Corner frost shimmer")}</span>
+                <span class="row-desc">${escHtml(isRu ? "Деликатный иней в углах карточки, затухающий во время набора текста." : "Subtle crystalline frost in composer corners that fades while typing.")}</span>
+              </div>
+              <button type="button" class="switch${sc.cornerGlow ? " is-on" : ""}" role="switch" aria-checked="${sc.cornerGlow ? "true" : "false"}" data-action="toggle-snow-flag" data-key="cornerGlow" aria-label="${escAttr(isRu ? "Морозный узор в углах" : "Corner frost shimmer")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Порыв при печати" : "Typing wind gust")}</span>
+                <span class="row-desc">${escHtml(isRu ? "При наборе текста лёгкий порыв поднимает снежную пыль с кромки." : "A gentle gust scatters a tiny puff from the snowdrift as you type.")}</span>
+              </div>
+              <button type="button" class="switch${sc.typingGust ? " is-on" : ""}" role="switch" aria-checked="${sc.typingGust ? "true" : "false"}" data-action="toggle-snow-flag" data-key="typingGust" aria-label="${escAttr(isRu ? "Порыв при печати" : "Typing wind gust")}"><span class="switch-thumb"></span></button>
+            </div>
+          ` : ""}
+          ${eff === "snow" ? `
+            <div class="row-item${snowAvail ? "" : " is-disabled"}"${snowAvail ? "" : ' aria-disabled="true" inert'}>
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}</span>
+                <span class="row-desc">${escHtml(isRu ? "Прячет всплывающую плашку «Скрыть снег ×» над окном ввода и защищает снег от случайного отключения кликом." : "Hides the floating «Hide snow ×» pill above the composer and prevents accidental clicks from disabling snow.")}</span>
+              </div>
+              <button type="button" class="switch${hideSnowBtn ? " is-on" : ""}" role="switch" aria-checked="${hideSnowBtn ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-hide-snow-btn" aria-label="${escAttr(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}"><span class="switch-thumb"></span></button>
+            </div>
+          ` : ""}
+          ${eff === "autumn" ? `
+            <div class="row-item opt-row-stack">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Палитра листьев" : "Leaf Palette")}</span>
+              </div>
+              <div class="rx-palette-strip">
+                ${palettes.map((p) => `
+                  <button type="button" class="rx-palette-chip${al.palette === p.id ? " is-active" : ""}" data-action="set-autumn-palette" data-val="${p.id}">
+                    <span class="rx-palette-dots">${p.dots.map((d) => `<span class="rx-palette-dot" style="background:${d}"></span>`).join("")}</span>
+                    <span>${escHtml(isRu ? p.ru : p.en)}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%">
+                <div class="row-info">
+                  <span class="row-title">${escHtml(isRu ? "Физика скапливания на кромке" : "Top-rim accumulation physics")}</span>
+                  <span class="row-desc">${escHtml(al.pileMode === "none"
+                    ? (isRu ? "Листья не скапливаются — плавно растворяются у верхней кромки поля ввода." : "No accumulation — leaves dissolve gently at the top edge.")
+                    : (al.pileMode === "light"
+                      ? (isRu ? "Листья слегка скапливаются примерно в один слой, а старые постепенно исчезают со временем." : "Leaves settle in roughly one tidy layer, with older leaves gently fading out over time.")
+                      : (isRu ? "Опавшие листья накапливаются густыми многослойными кучками вдоль верхней кромки, как сугробы." : "Fallen leaves accumulate in lush multi-layered drifts along the top edge, like snowdrifts.")))}</span>
+                </div>
+                <button type="button" class="switch${al.pile ? " is-on" : ""}" role="switch" aria-checked="${al.pile ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="pile" aria-label="${escAttr(isRu ? "Физика скапливания на кромке" : "Top-rim accumulation physics")}"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Режим скапливания листьев" : "Leaf accumulation mode")}">
+                <button type="button" class="subtab-btn${al.pileMode === "none" ? " is-active" : ""}" data-action="set-autumn-pile-mode" data-val="none">${escHtml(isRu ? "Не скапливать" : "None")}</button>
+                <button type="button" class="subtab-btn${al.pileMode === "light" ? " is-active" : ""}" data-action="set-autumn-pile-mode" data-val="light">${escHtml(isRu ? "1 слой (тают)" : "1 layer")}</button>
+                <button type="button" class="subtab-btn${al.pileMode === "heavy" ? " is-active" : ""}" data-action="set-autumn-pile-mode" data-val="heavy">${escHtml(isRu ? "Побольше" : "Deep pile")}</button>
+              </div>
+            </div>
+            ${al.pile ? `
+              <div class="row-item opt-row-stack">
+                <div class="slider-head"><span>${escHtml(isRu ? "Объём скопления листьев" : "Leaf Pile Depth")}</span><b class="num" data-live-app-val="autumnLeaves.pileAmount">${al.pileAmount}%</b></div>
+                <input type="range" class="range-input" min="25" max="250" step="5" data-autumn-range="pileAmount" value="${al.pileAmount}" aria-label="${escAttr(isRu ? "Объём скопления листьев" : "Leaf Pile Depth")}"/>
+              </div>
+            ` : ""}
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Физика курсора (листья расступаются)" : "Cursor physics (leaves part gently)")}</span>
+                <span class="row-desc">${escHtml(isRu ? "Листья мягко расступаются, сдвигаются и кружатся в вихре при движении курсора мыши." : "Falling leaves gently part, glide, and swirl in the mouse pointer wake.")}</span>
+              </div>
+              <button type="button" class="switch${al.cursorRepel ? " is-on" : ""}" role="switch" aria-checked="${al.cursorRepel ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="cursorRepel" aria-label="${escAttr(isRu ? "Физика курсора (листья расступаются)" : "Cursor physics (leaves part gently)")}"><span class="switch-thumb"></span></button>
+            </div>
+            ${al.cursorRepel ? `
+              <div class="row-item">
+                <div class="row-info">
+                  <span class="row-title">${escHtml(isRu ? "Исчезать от движения курсора" : "Fade out when moved by cursor")}</span>
+                  <span class="row-desc">${escHtml(isRu ? "Выкл: сдвинутые листья не пропадают сразу, оседают обратно или плавно исчезают только уходя за края. Вкл: как раньше, тают со временем после сдвига." : "Off: displaced leaves stay visible, re-settle, or fade only past the edges. On: classic mode where disturbed leaves dissolve over time.")}</span>
+                </div>
+                <button type="button" class="switch${al.cursorFade ? " is-on" : ""}" role="switch" aria-checked="${al.cursorFade ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="cursorFade" aria-label="${escAttr(isRu ? "Исчезать от движения курсора" : "Fade out when moved by cursor")}"><span class="switch-thumb"></span></button>
+              </div>
+              ${al.pile ? `
+                <div class="row-item">
+                  <div class="row-info">
+                    <span class="row-title">${escHtml(isRu ? "Разгребать скопление курсором" : "Rake leaf pile with cursor")}</span>
+                    <span class="row-desc">${escHtml(isRu ? "Проведите мышью по кромке, чтобы сдвигать листья в кучки по бокам и поднимать их в воздух." : "Sweep the pointer along the top edge to rake leaves into side mounds and lift them airborne.")}</span>
+                  </div>
+                  <button type="button" class="switch${al.pileCursor ? " is-on" : ""}" role="switch" aria-checked="${al.pileCursor ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="pileCursor" aria-label="${escAttr(isRu ? "Разгребать скопление курсором" : "Rake leaf pile with cursor")}"><span class="switch-thumb"></span></button>
+                </div>
+              ` : ""}
+              <div class="row-item opt-row-stack">
+                <div class="slider-head"><span>${escHtml(isRu ? "Интенсивность влияния курсора" : "Cursor Repulsion Strength")}</span><b class="num" data-live-app-val="autumnLeaves.cursorStrength">${al.cursorStrength}%</b></div>
+                <input type="range" class="range-input" min="10" max="200" step="1" data-autumn-range="cursorStrength" value="${al.cursorStrength}" aria-label="${escAttr(isRu ? "Интенсивность влияния курсора" : "Cursor Repulsion Strength")}"/>
+              </div>
+            ` : ""}
+            <div class="row-item opt-row-stack">
+              <div class="slider-head"><span>${escHtml(isRu ? "Плотность листьев" : "Leaf Density")}</span><b class="num" data-live-app-val="autumnLeaves.density">${al.density}%</b></div>
+              <input type="range" class="range-input" min="15" max="100" step="1" data-autumn-range="density" value="${al.density}" aria-label="${escAttr(isRu ? "Плотность листьев" : "Leaf Density")}"/>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div class="slider-head"><span>${escHtml(isRu ? "Ветер и дрейф" : "Wind & Drift")}</span><b class="num" data-live-app-val="autumnLeaves.wind">${al.wind}%</b></div>
+              <input type="range" class="range-input" min="0" max="100" step="1" data-autumn-range="wind" value="${al.wind}" aria-label="${escAttr(isRu ? "Ветер и дрейф" : "Wind & Drift")}"/>
+            </div>
+            <div class="row-item opt-row-stack">
+              <div class="slider-head"><span>${escHtml(isRu ? "Высота появления листьев" : "Leaf Spawn Height")}</span><b class="num" data-live-app-val="autumnLeaves.fallHeight">${al.fallHeight}px</b></div>
+              <input type="range" class="range-input" min="80" max="360" step="4" data-autumn-range="fallHeight" value="${al.fallHeight}" aria-label="${escAttr(isRu ? "Высота появления листьев" : "Leaf Spawn Height")}"/>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Тёплое свечение углов" : "Warm corner glow & filigree")}</span>
+                <span class="row-desc">${escHtml(isRu ? "Деликатный осенний акцент в углах карточки, затухающий во время набора текста." : "Subtle warm botanical shimmer in composer corners that fades while typing.")}</span>
+              </div>
+              <button type="button" class="switch${al.cornerGlow ? " is-on" : ""}" role="switch" aria-checked="${al.cornerGlow ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="cornerGlow" aria-label="${escAttr(isRu ? "Тёплое свечение углов" : "Warm corner glow & filigree")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${escHtml(isRu ? "Порыв при печати" : "Typing wind gust")}</span>
+                <span class="row-desc">${escHtml(isRu ? "При наборе текста лёгкий порыв ветра приподнимает листья на кромке." : "A gentle gust lifts resting rim leaves as you type.")}</span>
+              </div>
+              <button type="button" class="switch${al.typingGust ? " is-on" : ""}" role="switch" aria-checked="${al.typingGust ? "true" : "false"}" data-action="toggle-autumn-flag" data-key="typingGust" aria-label="${escAttr(isRu ? "Порыв при печати" : "Typing wind gust")}"><span class="switch-thumb"></span></button>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderHiddenElementsCardHtml(appCfg, isRu) {
+    const cfg = spNormalizeAppearance(appCfg);
+    const he = spNormalizeHiddenElements(cfg.hiddenElements);
+    const hiddenOvs = (Array.isArray(cfg.elementOverrides) ? cfg.elementOverrides : []).filter((o) => o && o.enabled !== false && o.styles && o.styles.hidden === true);
+    const anyHiddenFlag = SP_HIDDEN_ELEMENT_KEYS.some((k) => he[k] === true);
+    const hasAnyHidden = anyHiddenFlag || hiddenOvs.length > 0;
+    const defs = [
+      { k: "attachPlus", ru: "Кнопка «+» (вложения)", en: "«+» Attach button" },
+      { k: "modelSelector", ru: "Выбор модели", en: "Model selector" },
+      { k: "turboButton", ru: "Кнопка «Турбо» / режим доступа", en: "«Turbo» / permissions button" },
+      { k: "micButton", ru: "Микрофон", en: "Microphone button" },
+      { k: "sendButton", ru: "Кнопка отправки", en: "Send button" },
+      { k: "composerTopBar", ru: "Верхняя полоска проекта / ветки", en: "Composer top repo / branch bar" },
+      { k: "sidebarSearch", ru: "Поиск в сайдбаре", en: "Sidebar Search" },
+      { k: "sidebarAutomations", ru: "Автоматизации в сайдбаре", en: "Sidebar Automations" },
+      { k: "sidebarPlugins", ru: "Плагины в сайдбаре", en: "Sidebar Plugins" },
+    ];
+    return `
+      <div class="section-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="section-label">${escHtml(isRu ? "Скрытие элементов интерфейса" : "Hide UI Elements")}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="rx-instant-save-badge">${escHtml(isRu ? "Сохраняется сразу" : "Saves instantly")}</span>
+            ${hasAnyHidden ? `<button type="button" class="btn btn-sm btn-ghost" style="padding:2px 9px;font-size:11px" data-action="unhide-all-elements">↺ ${escHtml(isRu ? "Показать все скрытые" : "Show all hidden")}</button>` : ""}
+          </span>
+        </div>
+        <div class="card">
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-desc">${escHtml(isRu ? "Скрытые элементы нельзя случайно нажать мышью или выбрать с клавиатуры." : "Hidden elements cannot be accidentally clicked or focused with the keyboard.")}</span>
+            </div>
+          </div>
+          ${defs.map((d) => `
+            <div class="row-item">
+              <span class="row-title">${escHtml(isRu ? d.ru : d.en)}</span>
+              <button type="button" class="switch${he[d.k] ? " is-on" : ""}" role="switch" aria-checked="${he[d.k] ? "true" : "false"}" data-action="toggle-hidden-element" data-key="${d.k}" aria-label="${escAttr(isRu ? `Скрыть: ${d.ru}` : `Hide: ${d.en}`)}"><span class="switch-thumb"></span></button>
+            </div>
+          `).join("")}
+          ${hiddenOvs.length > 0 ? `
+            <div class="row-item opt-row-stack">
+              <span class="row-title" style="font-size:12px;color:var(--rx-muted)">${escHtml(isRu ? "Скрыто через «Прицел»" : "Hidden via Element Picker")} (${hiddenOvs.length})</span>
+              <div class="rx-hidden-ov-list">
+                ${hiddenOvs.map((ov) => `
+                  <span class="rx-hidden-ov-chip" title="${escAttr(ov.selector || "")}">
+                    <span>${escHtml(ov.name || ov.selector || ov.id)}</span>
+                    <button type="button" class="rx-hidden-ov-show" data-action="unhide-element-override" data-id="${escAttr(ov.id)}">${escHtml(isRu ? "Показать" : "Show")}</button>
+                  </span>
+                `).join("")}
+              </div>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderNativeContextWindowCardHtml(appCfg, isRu) {
+    const cfg = spNormalizeAppearance(appCfg);
+    const cw = spNormalizeContextWindow(cfg.contextWindow);
+    const effEnabled = typeof cfg.nativeContextIndicator === "boolean"
+      ? cfg.nativeContextIndicator
+      : (typeof state.hostContextIndicatorEnabled === "boolean" ? state.hostContextIndicatorEnabled : true);
+    const hasCustomColors = Boolean(cw.barInstructionsColor || cw.barChatColor || cw.barTrackColor || cw.ringColor || cw.accentWarnColor);
+    const hasCustomAny = hasCustomColors || cw.bgOpacity !== 100 || cw.blur !== 20 || cw.radius !== 14 || cw.compact || !cw.showUsageSection;
+    const specInst = cw.barInstructionsColor || "#f4f4f6";
+    const specChat = cw.barChatColor || "#71717a";
+    const specTrack = cw.barTrackColor || "rgba(255,255,255,0.12)";
+    const specRing = cw.ringColor || "#4ade80";
+    const cwColorRow = (key, label, fallbackHex) => {
+      const val = cw[key] || fallbackHex;
+      return `
+        <div class="color-box">
+          <span>${escHtml(label)}</span>
+          <span class="rx-color-row">
+            <input type="color" class="color-input" data-ctx-win-color="${key}" value="${escAttr(val)}"/>
+            <input type="text" class="app-hex-input" data-ctx-win-hex="${key}" value="${escAttr(cw[key] || "")}" placeholder="${escAttr(fallbackHex)}" maxlength="7" spellcheck="false" autocomplete="off"/>
+            ${cw[key] ? `<button type="button" class="btn btn-sm btn-ghost rx-insp-reset-btn" data-action="reset-ctx-win-color" data-key="${key}" title="${escAttr(isRu ? "Сбросить цвет" : "Reset color")}">↺</button>` : ""}
+          </span>
+        </div>
+      `;
+    };
+    return `
+      <div class="section-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="section-label">${escHtml(isRu ? "Контекстное окно и квота (Antigravity)" : "Context Window & Quota (Antigravity)")}</span>
+          ${hasCustomAny ? `<button type="button" class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11px" data-action="reset-ctx-win-all">↺ ${escHtml(isRu ? "Сбросить стиль" : "Reset style")}</button>` : ""}
+        </div>
+        <div class="card">
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Нативный индикатор контекста и квоты" : "Native context & quota indicator")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Круглое кольцо Antigravity в нижней панели поля ввода с разбивкой токенов и квот. Синхронизируется с настройками Antigravity напрямую." : "Antigravity's native circular ring inside the composer footer with token breakdown & usage quotas. Syncs 2-way with Antigravity settings.")}</span>
+            </div>
+            <button type="button" class="switch${effEnabled ? " is-on" : ""}" role="switch" aria-checked="${effEnabled ? "true" : "false"}" data-action="toggle-native-context-indicator" aria-label="${escAttr(isRu ? "Нативный индикатор контекста и квоты" : "Native context & quota indicator")}"><span class="switch-thumb"></span></button>
+          </div>
+          <div class="row-item opt-row-stack">
+            <div class="rx-ctx-mini-specimen" style="border-radius:${Math.min(20, cw.radius)}px;opacity:${Math.max(0.45, cw.bgOpacity / 100)}">
+              <div class="rx-ctx-spec-head">
+                <span style="color:var(--rx-fg-strong);font-weight:600">${escHtml(isRu ? "34% занято" : "34% used")}</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;color:var(--rx-muted)">
+                  <span>${escHtml(isRu ? "175K из 512K токенов" : "175K of 512K tokens")}</span>
+                  <svg width="15" height="15" viewBox="0 0 16 16" style="transform:rotate(-90deg);flex-shrink:0" aria-hidden="true">
+                    <circle cx="8" cy="8" r="6" fill="none" stroke="${escAttr(specRing)}" stroke-opacity="0.22" stroke-width="2"/>
+                    <circle cx="8" cy="8" r="6" fill="none" stroke="${escAttr(specRing)}" stroke-width="2" stroke-linecap="round" stroke-dasharray="37.7" stroke-dashoffset="20"/>
+                  </svg>
+                </span>
+              </div>
+              <div class="rx-ctx-spec-bar" style="background:${escAttr(specTrack)}">
+                <span data-ctx-spec="instBar" style="width:12%;background:${escAttr(specInst)};border-radius:999px 0 0 999px"></span>
+                <span data-ctx-spec="chatBar" style="width:22%;background:${escAttr(specChat)}"></span>
+              </div>
+              <div class="rx-ctx-spec-legend">
+                <span><i class="rx-ctx-spec-dot" data-ctx-spec="instDot" style="background:${escAttr(specInst)}"></i>${escHtml(isRu ? "Инструкции 22.2K" : "Instructions 22.2K")}</span>
+                <span><i class="rx-ctx-spec-dot" data-ctx-spec="chatDot" style="background:${escAttr(specChat)}"></i>${escHtml(isRu ? "Чат 152.8K" : "Chat 152.8K")}</span>
+                <span><i class="rx-ctx-spec-dot" data-ctx-spec="freeDot" style="background:${escAttr(specTrack)}"></i>${escHtml(isRu ? "Свободно 337K" : "Free 337K")}</span>
+              </div>
+            </div>
+            <div class="rx-quick-picker-row">
+              <button type="button" class="btn btn-sm" data-action="open-ctx-zone-inspector" data-zone-id="context-popover">${iconSvg("crosshair", 12)}<span>${escHtml(isRu ? "Прицел · Настроить окно" : "Picker · Style Popover")}</span></button>
+              <button type="button" class="btn btn-sm" data-action="open-ctx-zone-inspector" data-zone-id="context-trigger">${iconSvg("crosshair", 12)}<span>${escHtml(isRu ? "Прицел · Настроить кольцо" : "Picker · Style Ring")}</span></button>
+            </div>
+          </div>
+          <details class="rx-details" data-disc="ctxWinStyle" style="margin:6px 10px 10px"${state.openDisclosures.ctxWinStyle ? " open" : ""}>
+            <summary>${escHtml(isRu ? "Стиль окна контекста и свои цвета" : "Popover style & custom colors")}${hasCustomAny ? ` · ${escHtml(isRu ? "изменено" : "custom")}` : ""}</summary>
+            <div class="rx-details-body" style="padding:0">
+              <div class="row-item opt-row-stack">
+                <div class="slider-head"><span>${escHtml(isRu ? "Непрозрачность фона" : "Background Opacity")}</span><b class="num" data-live-app-val="contextWindow.bgOpacity">${cw.bgOpacity}%</b></div>
+                <input type="range" class="range-input" min="35" max="100" step="1" data-ctx-win-range="bgOpacity" value="${cw.bgOpacity}"/>
+              </div>
+              <div class="row-item opt-row-stack">
+                <div class="slider-head"><span>${escHtml(isRu ? "Размытие стекла (Blur)" : "Backdrop Blur")}</span><b class="num" data-live-app-val="contextWindow.blur">${cw.blur}px</b></div>
+                <input type="range" class="range-input" min="0" max="40" step="1" data-ctx-win-range="blur" value="${cw.blur}"/>
+              </div>
+              <div class="row-item opt-row-stack">
+                <div class="slider-head"><span>${escHtml(isRu ? "Скругление углов" : "Corner Radius")}</span><b class="num" data-live-app-val="contextWindow.radius">${cw.radius}px</b></div>
+                <input type="range" class="range-input" min="0" max="28" step="1" data-ctx-win-range="radius" value="${cw.radius}"/>
+              </div>
+              <div class="row-item">
+                <div class="row-info">
+                  <span class="row-title">${escHtml(isRu ? "Компактная плотность окна" : "Compact popover density")}</span>
+                  <span class="row-desc">${escHtml(isRu ? "Уменьшает внутренние отступы и интервалы внутри всплывающего окна контекста." : "Tightens padding and vertical rhythm inside the Context Window popover.")}</span>
+                </div>
+                <button type="button" class="switch${cw.compact ? " is-on" : ""}" role="switch" aria-checked="${cw.compact ? "true" : "false"}" data-action="toggle-ctx-win-flag" data-key="compact" aria-label="${escAttr(isRu ? "Компактная плотность окна" : "Compact popover density")}"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="row-item">
+                <div class="row-info">
+                  <span class="row-title">${escHtml(isRu ? "Показывать секцию квот моделей" : "Show model usage section")}</span>
+                  <span class="row-desc">${escHtml(isRu ? "Отображает нижний блок «Использование» с недельными и 5-часовыми лимитами." : "Shows the lower Usage section with weekly and 5-hour quota rings.")}</span>
+                </div>
+                <button type="button" class="switch${cw.showUsageSection ? " is-on" : ""}" role="switch" aria-checked="${cw.showUsageSection ? "true" : "false"}" data-action="toggle-ctx-win-flag" data-key="showUsageSection" aria-label="${escAttr(isRu ? "Показывать секцию квот моделей" : "Show model usage section")}"><span class="switch-thumb"></span></button>
+              </div>
+              <div class="row-item opt-row-stack">
+                <span class="row-title" style="font-size:12px;color:var(--rx-muted)">${escHtml(isRu ? "Свои цвета шкалы и колец (пусто = из темы)" : "Custom bar & ring colors (blank = theme default)")}</span>
+                <div class="control-grid-2" style="width:100%">
+                  ${cwColorRow("barInstructionsColor", isRu ? "Инструкции" : "Instructions", "#f4f4f6")}
+                  ${cwColorRow("barChatColor", isRu ? "Чат" : "Chat", "#71717a")}
+                  ${cwColorRow("barTrackColor", isRu ? "Свободный трек" : "Free track", "#27272a")}
+                  ${cwColorRow("ringColor", isRu ? "Кольцо квоты" : "Quota ring", "#4ade80")}
+                </div>
+                <div style="width:100%">
+                  ${cwColorRow("accentWarnColor", isRu ? "Предупреждение (≥80%)" : "Warning accent (≥80%)", "#f59e0b")}
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     `;
@@ -6821,7 +8360,7 @@ function createStudioPanel(options) {
         <div class="card">
           <div class="row-item">
             <span class="row-title">${escHtml(tr.appWpAnimated)}</span>
-            <button type="button" class="switch${wp.gradAnimated ? " is-on" : ""}" role="switch" aria-checked="${wp.gradAnimated ? "true" : "false"}" data-action="toggle-wallpaper-animated"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${wp.gradAnimated ? " is-on" : ""}" role="switch" aria-checked="${wp.gradAnimated ? "true" : "false"}" data-action="toggle-wallpaper-animated" aria-label="${escAttr(tr.appWpAnimated)}"><span class="switch-thumb"></span></button>
           </div>
         </div>
         <div class="control-grid-2">
@@ -7070,7 +8609,7 @@ function createStudioPanel(options) {
             </div>
             <div class="row-item">
               <span class="row-title">${escHtml(tr.appWpAutoPause)}</span>
-              <button type="button" class="switch${wp.pauseWhenHidden ? " is-on" : ""}" role="switch" aria-checked="${wp.pauseWhenHidden ? "true" : "false"}" data-action="toggle-wallpaper-autopause"><span class="switch-thumb"></span></button>
+              <button type="button" class="switch${wp.pauseWhenHidden ? " is-on" : ""}" role="switch" aria-checked="${wp.pauseWhenHidden ? "true" : "false"}" data-action="toggle-wallpaper-autopause" aria-label="${escAttr(tr.appWpAutoPause)}"><span class="switch-thumb"></span></button>
             </div>
           </div>
         ` : ""}
@@ -7081,7 +8620,7 @@ function createStudioPanel(options) {
               <span class="row-title">${escHtml(tr.appWpTintTitle)}</span>
               <span class="row-desc">${escHtml(tr.appWpTintDesc)}</span>
             </div>
-            <button type="button" class="switch${wp.tintEnabled ? " is-on" : ""}" role="switch" aria-checked="${wp.tintEnabled ? "true" : "false"}" data-action="toggle-wallpaper-tint"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${wp.tintEnabled ? " is-on" : ""}" role="switch" aria-checked="${wp.tintEnabled ? "true" : "false"}" data-action="toggle-wallpaper-tint" aria-label="${escAttr(tr.appWpTintTitle)}"><span class="switch-thumb"></span></button>
           </div>
           ${wp.tintEnabled ? `
             <div style="padding:10px 13px;border-top:1px solid var(--rx-border);display:flex;flex-direction:column;gap:9px">
@@ -7120,6 +8659,7 @@ function createStudioPanel(options) {
         `).join("")}
       </div>
       ${modeBody}
+      ${renderSeasonalEffectCardHtml(draft, isRu)}
     `;
   }
 
@@ -7251,20 +8791,20 @@ function createStudioPanel(options) {
           <span class="section-label">${escHtml(isRu ? "Стекло и прозрачность (для обоев и Glass-тем)" : "Glass & Opacity (For Wallpapers & Glass Themes)")}</span>
           ${!glassActive ? `<span class="nav-badge">${escHtml(isRu ? "Активно с обоями или Glass-темой" : "Active with Wallpaper or Glass theme")}</span>` : ""}
         </div>
-        <div class="control-grid-2" style="${glassActive ? "" : "opacity:0.55"}">
-          <div class="slider-box">
+        <div class="control-grid-2">
+          <div class="slider-box" style="${glassActive ? "" : "opacity:0.55"}">
             <div class="slider-head"><span>${escHtml(tr.appGlassOpacity)}</span><b class="num" data-live-app-val="glassOpacity">${draft.glassOpacity}%</b></div>
             <input type="range" class="range-input" min="15" max="100" step="1" data-app-field="glassOpacity" value="${draft.glassOpacity}"/>
           </div>
-          <div class="slider-box">
+          <div class="slider-box" style="${glassActive ? "" : "opacity:0.55"}">
             <div class="slider-head"><span>${escHtml(tr.appSidebarOpacity)}</span><b class="num" data-live-app-val="sidebarOpacity">${draft.sidebarOpacity}%</b></div>
             <input type="range" class="range-input" min="15" max="100" step="1" data-app-field="sidebarOpacity" value="${draft.sidebarOpacity}"/>
           </div>
-          <div class="slider-box">
+          <div class="slider-box" style="${glassActive ? "" : "opacity:0.55"}">
             <div class="slider-head"><span>${escHtml(tr.appGlassBlur)}</span><b class="num" data-live-app-val="glassBlur">${draft.glassBlur}px</b></div>
             <input type="range" class="range-input" min="0" max="36" step="1" data-app-field="glassBlur" value="${draft.glassBlur}"/>
           </div>
-          <div class="slider-box" style="${glassActive || solidMsgMode ? "opacity:1" : ""}">
+          <div class="slider-box" style="${glassActive || solidMsgMode ? "" : "opacity:0.55"}">
             <div class="slider-head"><span>${escHtml(tr.appMessageCardOpacity)}</span><b class="num" data-live-app-val="messageCardOpacity">${draft.messageCardOpacity}%</b></div>
             <input type="range" class="range-input" min="0" max="96" step="2" data-app-field="messageCardOpacity" value="${draft.messageCardOpacity}"/>
           </div>
@@ -7272,7 +8812,7 @@ function createStudioPanel(options) {
         <div class="card" style="${glassActive ? "" : "opacity:0.55"}">
           <div class="row-item">
             <span class="row-title">${escHtml(tr.appHighContrastText)}</span>
-            <button type="button" class="switch${draft.highContrastText !== false ? " is-on" : ""}" role="switch" aria-checked="${draft.highContrastText !== false ? "true" : "false"}" data-action="toggle-appearance-contrast"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${draft.highContrastText !== false ? " is-on" : ""}" role="switch" aria-checked="${draft.highContrastText !== false ? "true" : "false"}" data-action="toggle-appearance-contrast" aria-label="${escAttr(tr.appHighContrastText)}"><span class="switch-thumb"></span></button>
           </div>
         </div>
       </div>
@@ -7281,7 +8821,7 @@ function createStudioPanel(options) {
 
   function resolvePreviewGreeting(gd) {
     const captured = translator && typeof translator.getCapturedUserName === "function" ? translator.getCapturedUserName() : "";
-    const nameVal = (gd.displayName || "").trim() || captured || (state.locale === "en" ? "Ivan" : "Иван");
+    const nameVal = (gd.displayName || "").trim() || captured || (state.locale === "en" ? "User" : "Пользователь");
     let rawTitle = (gd.title || "").trim();
     if (!rawTitle) {
       rawTitle = gd.mode === "minimal"
@@ -7305,7 +8845,7 @@ function createStudioPanel(options) {
       { id: "custom", label: tr.greetModeCustom },
       { id: "minimal", label: tr.greetModeMinimal },
     ];
-    const autoName = (translator && typeof translator.getCapturedUserName === "function" ? translator.getCapturedUserName() : "") || (isRu ? "Иван" : "Ivan");
+    const autoName = (translator && typeof translator.getCapturedUserName === "function" ? translator.getCapturedUserName() : "") || (isRu ? "Пользователь" : "User");
     const preview = resolvePreviewGreeting(gd);
 
     return `
@@ -7315,7 +8855,7 @@ function createStudioPanel(options) {
             <span class="row-title">${escHtml(tr.greetMasterTitle)}</span>
             <span class="row-desc">${escHtml(tr.greetMasterDesc)}</span>
           </div>
-          <button type="button" class="switch${gd.enabled ? " is-on" : ""}" role="switch" aria-checked="${gd.enabled ? "true" : "false"}" data-action="toggle-greeting-enabled"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${gd.enabled ? " is-on" : ""}" role="switch" aria-checked="${gd.enabled ? "true" : "false"}" data-action="toggle-greeting-enabled" aria-label="${escAttr(tr.greetMasterTitle)}"><span class="switch-thumb"></span></button>
         </div>
       </div>
 
@@ -7469,7 +9009,7 @@ function createStudioPanel(options) {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
               ${hasUnsaved ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${escHtml(tr.personaUnsavedTag)}</span>` : ""}
               <span class="${cp.enabled ? "badge-active" : "nav-badge"}">${escHtml(cp.enabled ? tr.personaActiveTag : tr.personaOffTag)}</span>
-              <button type="button" class="switch${cp.enabled ? " is-on" : ""}" role="switch" aria-checked="${cp.enabled ? "true" : "false"}" data-action="toggle-persona-enabled"><span class="switch-thumb"></span></button>
+              <button type="button" class="switch${cp.enabled ? " is-on" : ""}" role="switch" aria-checked="${cp.enabled ? "true" : "false"}" data-action="toggle-persona-enabled" aria-label="${escAttr(tr.personaMasterTitle)}"><span class="switch-thumb"></span></button>
             </div>
           </div>
           <div class="row-item">
@@ -7477,7 +9017,7 @@ function createStudioPanel(options) {
               <span class="row-title">${escHtml(tr.personaStrictLabel)}</span>
               <span class="row-desc">${escHtml(tr.personaStrictDesc)}</span>
             </div>
-            <button type="button" class="switch${strictOn ? " is-on" : ""}" role="switch" aria-checked="${strictOn ? "true" : "false"}" data-action="toggle-persona-strict"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${strictOn ? " is-on" : ""}" role="switch" aria-checked="${strictOn ? "true" : "false"}" data-action="toggle-persona-strict" aria-label="${escAttr(tr.personaStrictLabel)}"><span class="switch-thumb"></span></button>
           </div>
         </div>
 
@@ -7492,7 +9032,9 @@ function createStudioPanel(options) {
         <div class="action-bar">
           <div class="action-btns">
             <button type="button" class="btn btn-primary" data-action="save-persona">${iconSvg("check", 13)}${escHtml(tr.personaApplyBtn)}</button>
-            <button type="button" class="btn" data-action="clear-persona">${escHtml(tr.personaClearBtn)}</button>
+            ${state.pendingConfirmKey === "clear-persona"
+              ? `<span class="rx-inline-confirm-row"><button type="button" class="btn btn-sm btn-danger" data-action="clear-persona" data-confirmed="1">${escHtml(state.locale !== "en" ? "Точно очистить" : "Confirm clear")}</button><button type="button" class="btn btn-sm btn-ghost" data-action="cancel-inline-confirm">${escHtml(state.locale !== "en" ? "Отмена" : "Cancel")}</button></span>`
+              : `<button type="button" class="btn" data-action="clear-persona">${escHtml(tr.personaClearBtn)}</button>`}
           </div>
           <span class="toast-text${state.toastError ? " is-err" : ""}" data-role="toast">${escHtml(state.toastMsg)}</span>
         </div>
@@ -7531,7 +9073,7 @@ function createStudioPanel(options) {
       : Object.assign({}, state.settings.optimization);
     const kbDict = (state.settings.keybindings && state.settings.keybindings.toggleDictation) || "Ctrl+Alt+V";
 
-    const optToggle = (key, title, desc) => {
+    const optToggle = (key, title, desc, isDisabled) => {
       const on = Boolean(opt[key]);
       return `
         <div class="row-item">
@@ -7539,7 +9081,7 @@ function createStudioPanel(options) {
             <span class="row-title">${escHtml(title)}</span>
             <span class="row-desc">${escHtml(desc)}</span>
           </div>
-          <button type="button" class="switch${on ? " is-on" : ""}" role="switch" aria-checked="${on ? "true" : "false"}" data-action="toggle-opt" data-key="${escAttr(key)}" aria-label="${escAttr(title)}"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${on ? " is-on" : ""}" role="switch" aria-checked="${on ? "true" : "false"}"${isDisabled ? " disabled" : ""} data-action="toggle-opt" data-key="${escAttr(key)}" aria-label="${escAttr(title)}"><span class="switch-thumb"></span></button>
         </div>
       `;
     };
@@ -7552,12 +9094,6 @@ function createStudioPanel(options) {
       { id: "en", label: "EN" },
       { id: "uk-ru-en", label: "UK+RU+EN" },
       { id: "custom", label: isRu ? "Свои" : "Custom" },
-    ];
-    const animModes = [
-      { id: "native", label: isRu ? "Стандарт (рек.)" : "Native (rec.)" },
-      { id: "smooth", label: isRu ? "Плавные" : "Smooth" },
-      { id: "snappy", label: isRu ? "Быстрые" : "Snappy" },
-      { id: "reduced", label: isRu ? "Минимум" : "Reduced" },
     ];
 
     const rawVoiceMode = opt.voiceInputMode === "voice_message" ? "dictation_stt" : (opt.voiceInputMode || "dictation_stt");
@@ -7580,9 +9116,13 @@ function createStudioPanel(options) {
             : isClipVoiceMode
               ? "Local audio file recording with zero cloud STT dependency (attaches clip in chat & Live Edits)."
               : "Pure stock Antigravity voice input — all Rudex voice patches (DSP, WASAPI, language override, timer, Mendel lock) are completely bypassed.");
-    const voiceEnhDisabledStyle = !isSttVoiceMode ? "opacity:0.45;pointer-events:none" : "";
-    const voiceSubDisabledStyle = (!opt.voiceEnabled || !isSttVoiceMode) ? "opacity:0.45;pointer-events:none" : "";
-    const voiceBadgeInactiveStyle = (!opt.voiceEnabled || !isSttVoiceMode) ? "opacity:0.48;pointer-events:none" : "";
+    const voiceEnhDisabled = !isSttVoiceMode;
+    const voiceSubDisabled = !opt.voiceEnabled || !isSttVoiceMode;
+    const voiceDisabledHint = !isSttVoiceMode
+      ? (isRu ? "Параметры диктовки ниже доступны в режиме «Диктовка текстом (рек.)»." : "Dictation options below apply in «Text Dictation (rec.)» mode.")
+      : (!opt.voiceEnabled
+          ? (isRu ? "Включите «Улучшенный голосовой ввод Gemini», чтобы настроить параметры диктовки ниже." : "Enable «Enhanced Gemini Voice Capture» to configure dictation options below.")
+          : "");
     return `
       <div class="section-group" data-opt-sec="opt-sec-voice">
         <div class="opt-section-head">
@@ -7602,50 +9142,27 @@ function createStudioPanel(options) {
               ${isClipVoiceMode ? `<button type="button" class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>` : ""}
             </div>
           </div>
-          <div style="${voiceEnhDisabledStyle}"${!isSttVoiceMode ? ' aria-disabled="true"' : ""}>
-            ${optToggle("voiceEnabled", isRu ? "Улучшенный голосовой ввод Gemini" : "Enhanced Gemini Voice Capture", isRu ? `Быстрый запуск микрофона без задержки Windows и чистый звук (${kbDict})` : `Fast mic startup and clean audio capture (${kbDict})`)}
+          ${!isSttVoiceMode && voiceDisabledHint ? `<div class="rx-disabled-hint">${escHtml(voiceDisabledHint)}</div>` : ""}
+          <div class="rx-disabled-group${voiceEnhDisabled ? " is-disabled" : ""}"${voiceEnhDisabled ? ' aria-disabled="true" inert' : ""}>
+            ${optToggle("voiceEnabled", isRu ? "Улучшенный голосовой ввод Gemini" : "Enhanced Gemini Voice Capture", isRu ? `Быстрый запуск микрофона без задержки Windows и чистый звук (${kbDict})` : `Fast mic startup and clean audio capture (${kbDict})`, voiceEnhDisabled)}
           </div>
-          <div style="${voiceSubDisabledStyle}"${!opt.voiceEnabled || !isSttVoiceMode ? ' aria-disabled="true"' : ""}>
-            ${optToggle("voiceVerbatimMode", isRu ? "Дословный ввод (без авторедактуры)" : "Verbatim Mode (No Auto-Rewrite)", isRu ? "Оставляет необработанные слова без пунктуации и автоправки Gemini (выкл. по умолчанию)." : "Keeps raw interim words without Gemini punctuation/rewrite (off by default).")}
-            ${optToggle("voiceFastFinalize", isRu ? "Быстрая фиксация после «Стоп»" : "Fast Finalize After Stop", isRu ? "Закрывает голосовой поток быстрее после «Стоп» (выкл. по умолчанию, чтобы не обрезать конец фразы)." : "Closes voice stream earlier after Stop (off by default so trailing words are never cut off).")}
+          ${isSttVoiceMode && !opt.voiceEnabled && voiceDisabledHint ? `<div class="rx-disabled-hint">${escHtml(voiceDisabledHint)}</div>` : ""}
+          <div class="rx-disabled-group${voiceSubDisabled ? " is-disabled" : ""}"${voiceSubDisabled ? ' aria-disabled="true" inert' : ""}>
+            ${optToggle("voiceVerbatimMode", isRu ? "Дословный ввод (без авторедактуры)" : "Verbatim Mode (No Auto-Rewrite)", isRu ? "Оставляет необработанные слова без пунктуации и автоправки Gemini (выкл. по умолчанию)." : "Keeps raw interim words without Gemini punctuation/rewrite (off by default).", voiceSubDisabled)}
+            ${optToggle("voiceFastFinalize", isRu ? "Быстрая фиксация после «Стоп»" : "Fast Finalize After Stop", isRu ? "Закрывает голосовой поток быстрее после «Стоп» (выкл. по умолчанию, чтобы не обрезать конец фразы)." : "Closes voice stream earlier after Stop (off by default so trailing words are never cut off).", voiceSubDisabled)}
             <div class="row-item opt-row-stack">
               <div class="row-info">
                 <span class="row-title">${isRu ? "Приоритет языков распознавания" : "Speech Recognition Language"}</span>
                 <span class="row-desc">${isRu ? "Задаёт язык с первой миллисекунды в режиме диктовки речью в текст." : "Sets preferred language immediately in speech-to-text dictation mode."}</span>
               </div>
               <div class="token-chips">
-                ${langPresets.map((lp) => `<button type="button" class="btn btn-sm${opt.voiceLangPreset === lp.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="voiceLangPreset" data-val="${lp.id}">${escHtml(lp.label)}</button>`).join("")}
+                ${langPresets.map((lp) => `<button type="button" class="btn btn-sm${opt.voiceLangPreset === lp.id ? " btn-primary" : ""}"${voiceSubDisabled ? " disabled" : ""} data-action="set-opt-val" data-key="voiceLangPreset" data-val="${lp.id}">${escHtml(lp.label)}</button>`).join("")}
               </div>
-              ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}" placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
+              ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}"${voiceSubDisabled ? " disabled" : ""} placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
             </div>
-            <div style="${voiceBadgeInactiveStyle}"${!opt.voiceEnabled || !isSttVoiceMode ? ' aria-disabled="true"' : ""}>
-              ${optToggle("voiceShowBadge", isRu ? "Зелёный таймер записи и статус микрофона" : "Green Recording Timer & Mic Status Pill", isRu ? "Работает в режиме «Диктовка текстом»; мигает красным, если микрофон отключён или заглушён." : "Active in «Text Dictation» mode; flashes red if mic is missing, muted, or denied.")}
-            </div>
-            ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов (выкл. по умолчанию)" : "IT-Term Auto-Cleanup (off by default)", isRu ? "Исправляет двойные пробелы и слова вроде «гитхаб → GitHub»." : "Fixes double spaces and common developer terms (off by default).")}
+            ${optToggle("voiceShowBadge", isRu ? "Зелёный таймер записи и статус микрофона" : "Green Recording Timer & Mic Status Pill", isRu ? "Работает в режиме «Диктовка текстом»; мигает красным, если микрофон отключён или заглушён." : "Active in «Text Dictation» mode; flashes red if mic is missing, muted, or denied.", voiceSubDisabled)}
+            ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов (выкл. по умолчанию)" : "IT-Term Auto-Cleanup (off by default)", isRu ? "Исправляет двойные пробелы и слова вроде «гитхаб → GitHub»." : "Fixes double spaces and common developer terms (off by default).", voiceSubDisabled)}
           </div>
-        </div>
-      </div>
-
-      <div class="section-group" data-opt-sec="opt-sec-search">
-        <span class="section-label">${isRu ? "Поиск в интернете" : "Web Search"}</span>
-        <div class="card">
-          ${optToggle("webSearchFreshness", isRu ? "Актуальный год в веб-поиске" : "Keep Web Search Year Up to Date", isRu ? "Подставляет текущий год в запросы о свежих версиях и новостях. Исторические запросы, операторы (site:, \"...\") и URL не трогает; при выкл. — 0 мс." : "Appends current year to recency-sensitive release/news queries while preserving explicit years, operators, quotes & URLs (0ms overhead when off).")}
-        </div>
-      </div>
-
-      <div class="section-group" data-opt-sec="opt-sec-anim">
-        <span class="section-label">${isRu ? "Анимации интерфейса" : "Interface Animations"}</span>
-        <div class="card">
-          <div class="row-item opt-row-stack">
-            <div class="row-info">
-              <span class="row-title">${isRu ? "Стиль анимаций" : "Animation Style"}</span>
-              <span class="row-desc">${isRu ? "По умолчанию «Стандарт» — оставляет нативные анимации Antigravity без изменений." : "Default 'Native' leaves built-in Antigravity animations untouched."}</span>
-            </div>
-            <div class="token-chips">
-              ${animModes.map((am) => `<button type="button" class="btn btn-sm${opt.animMode === am.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="animMode" data-val="${am.id}">${escHtml(am.label)}</button>`).join("")}
-            </div>
-          </div>
-          ${optToggle("animFreezeHidden", isRu ? "Приостанавливать анимации при свёрнутом окне" : "Pause Animations When Window Is Minimized", isRu ? "Экономит заряд и GPU, когда Antigravity свёрнут." : "Saves battery & GPU while Antigravity is minimized.")}
         </div>
       </div>
     `;
@@ -7715,6 +9232,8 @@ function createStudioPanel(options) {
     const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
     const found = list.find((p) => p && p.id === presetId);
     if (!found || !found.snapshot || typeof found.snapshot !== "object") return false;
+    cleanupTempUploadedMedia();
+    state.pendingDirtyNav = null;
     const snap = found.snapshot;
     const nextApp = spCloneAppearance(snap.appearance);
     const nextGr = spCloneGreeting(snap.greeting);
@@ -7756,7 +9275,7 @@ function createStudioPanel(options) {
     state.inlineUrgent = false;
     saveSettingsPatch(patch);
     applyThemeToHost(nextApp);
-    syncHostSeasonalSnowStorage(nextApp.seasonalSnow !== false);
+    syncHostSeasonalSnowStorage(wantsNativeHostSnow(nextApp));
     syncTranslatorGreeting(nextGr);
     const presetOptCtrl = ensureRudexOptimizer();
     if (presetOptCtrl) presetOptCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), (snap.locale === "ru" || snap.locale === "en") ? snap.locale : state.locale);
@@ -7845,10 +9364,14 @@ function createStudioPanel(options) {
                   </div>
                   <div class="rx-sp-foot">
                     <span style="font-size:10.5px;color:var(--rx-muted)">${escHtml(isAct ? (isRu ? "Применён сейчас" : "Currently active") : (isRu ? "Нажмите для переключения" : "Click to switch"))}</span>
-                    <div class="rx-sp-acts">
-                      <button type="button" class="icon-btn" data-action="start-rename-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Переименовать" : "Rename")}">${iconSvg("edit", 12)}</button>
-                      <button type="button" class="icon-btn" data-action="update-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Обновить текущими настройками" : "Overwrite with current settings")}">${iconSvg("refresh", 12)}</button>
-                      <button type="button" class="icon-btn" data-action="delete-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Удалить пресет" : "Delete preset")}">${iconSvg("trash", 12)}</button>
+                    <div class="rx-sp-acts" data-no-apply="1">
+                      ${state.pendingConfirmKey === `delete-settings-preset:${pr.id}`
+                        ? `<span class="rx-inline-confirm-row"><button type="button" class="btn btn-sm btn-danger" data-action="delete-settings-preset" data-id="${escAttr(pr.id)}" data-confirmed="1">${escHtml(isRu ? "Удалить?" : "Delete?")}</button><button type="button" class="btn btn-sm btn-ghost" data-action="cancel-inline-confirm">${escHtml(isRu ? "Нет" : "No")}</button></span>`
+                        : state.pendingConfirmKey === `update-settings-preset:${pr.id}`
+                          ? `<span class="rx-inline-confirm-row"><button type="button" class="btn btn-sm btn-primary" data-action="update-settings-preset" data-id="${escAttr(pr.id)}" data-confirmed="1">${escHtml(isRu ? "Перезаписать?" : "Overwrite?")}</button><button type="button" class="btn btn-sm btn-ghost" data-action="cancel-inline-confirm">${escHtml(isRu ? "Нет" : "No")}</button></span>`
+                          : `<button type="button" class="icon-btn" data-action="start-rename-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Переименовать" : "Rename")}">${iconSvg("edit", 12)}</button>
+                             <button type="button" class="icon-btn" data-action="update-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Обновить текущими настройками" : "Overwrite with current settings")}">${iconSvg("refresh", 12)}</button>
+                             <button type="button" class="icon-btn" data-action="delete-settings-preset" data-id="${escAttr(pr.id)}" title="${escAttr(isRu ? "Удалить пресет" : "Delete preset")}">${iconSvg("trash", 12)}</button>`}
                     </div>
                   </div>
                 </div>
@@ -7883,7 +9406,9 @@ function createStudioPanel(options) {
     if (sub === "presets") return renderSettingsPresetsSub(isRu);
     if (sub === "optimization") return renderOptimizationSub(isRu);
     if (sub === "hotkeys" && typeof rv5RenderKeybindingsHtml === "function") {
-      return rv5RenderKeybindingsHtml(state.settings.keybindings, state.recordingKeybindingId, isRu);
+      return rv5RenderKeybindingsHtml(state.settings.keybindings, state.recordingKeybindingId, isRu, {
+        globalSummonEnabled: Boolean(state.settings.pcControl && state.settings.pcControl.globalSummonEnabled),
+      });
     }
     if (sub === "studio") return renderStudioDesignSub(tr, isRu);
     return renderSystemSub(tr);
@@ -7891,90 +9416,35 @@ function createStudioPanel(options) {
 
   function renderWidgetsComposerSub(tr, isRu) {
     const s = state.settings;
+    const sui = spNormalizeStudioUi(s.studioUi);
     const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(s.limitsWidget) : (s.limitsWidget || {});
     const le = Object.assign({}, typeof RUDEX_LIVE_EDIT_DEFAULTS !== "undefined" ? RUDEX_LIVE_EDIT_DEFAULTS : {}, s.liveEditInline || {});
-    const opt = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(s.optimization) : (s.optimization || {});
     const curApp = state.appearanceLivePreview ? state.appearanceDraft : s.appearance;
+    const heTools = Boolean(curApp && curApp.hiddenElements && curApp.hiddenElements.toolsButton);
+    const toolsShown = le.showChatDock !== false && !heTools;
     const snowAvail = isHostSnowAvailable();
-    const snowOn = snowAvail && !(curApp && curApp.seasonalSnow === false);
-    const hideSnowBtn = snowAvail && Boolean(curApp && curApp.hideSnowDismissBtn === true);
+    const curEff = spResolveComposerEffect(curApp);
+    const curSc = spNormalizeSnowConfig(curApp && curApp.snowConfig);
+    const snowOn = curEff === "snow" && (snowAvail || curSc.engine === "rudex");
+    const autumnOn = curEff === "autumn";
+    const dockOffYVal = Number.isFinite(Number(le.dockOffsetY)) ? Math.max(0, Math.min(32, Math.round(Number(le.dockOffsetY)))) : 6;
     const tpsHidden = s.dockPosition === "hidden" || Boolean(lw.enabled && lw.onlyLimitsMode);
     const tpsSlot = tpsHidden ? "hidden" : (s.layoutMode === "floating" ? "floating" : normalizeDockPosition(s.dockPosition));
     const limSlot = !lw.enabled ? "hidden" : (lw.position === "floating" ? "floating" : (lw.position === "inline-header" || lw.layout === "inline-header" ? "inline-header" : (lw.position || "top-right")));
     const dockPlacement = le.dockPlacement || "inline";
 
-    const slotBadge = (slotId) => {
-      const tags = [];
-      if (tpsSlot === slotId) tags.push(`<span class="rx-sm-pill is-tps">TPS</span>`);
-      if (limSlot === slotId) tags.push(`<span class="rx-sm-pill is-lim">${isRu ? "Лимиты" : "Limits"}</span>`);
-      return tags.join("");
-    };
-    const slotLabel = (slotId) => {
-      const map = isRu
-        ? { "inline-header": "Шапка", "top-left": "Верх слева", "top-center": "Верх по центру", "top-right": "Верх справа", "middle-right": "Центр справа", "bottom-left": "Низ слева", "bottom-right": "Низ справа" }
-        : { "inline-header": "Header", "top-left": "Top left", "top-center": "Top center", "top-right": "Top right", "middle-right": "Mid right", "bottom-left": "Bottom left", "bottom-right": "Bottom right" };
-      return map[slotId] || slotId;
-    };
-    const sameCornerConflict = !tpsHidden && lw.enabled && tpsSlot === limSlot && tpsSlot !== "floating" && tpsSlot !== "hidden";
-
     return `
       <div class="section-group">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span class="section-label">${escHtml(isRu ? "Карта экрана и защита от наложений" : "Screen Layout Map & Anti-Overlap")}</span>
-          <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <button type="button" class="btn btn-sm btn-primary" data-action="apply-native-integrated-hud">${iconSvg("spark", 12)} ${escHtml(isRu ? "Встроить всё в интерфейс" : "Integrate all into UI")}</button>
-            <span class="badge-active">${escHtml(sameCornerConflict ? (isRu ? "Авто-разведение в одном углу" : "Auto-stacked cleanly") : (isRu ? "Без пересечений" : "Zero overlap"))}</span>
+        <div class="card">
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Быстрая расстановка виджетов" : "Quick Widget Integration")}</span>
+              <span class="row-desc">${escHtml(isRu
+                ? "В один клик аккуратно встраивает TPS в верхнюю шапку, кнопку «Инструменты» — в поле ввода, а лимиты — без наложения на чат."
+                : "One-click layout: docks TPS in the top header, Tools inline in the composer, and keeps limits clear of the chat.")}</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-action="apply-native-integrated-hud">${iconSvg("spark", 12)} ${escHtml(isRu ? "Встроить всё в интерфейс" : "Integrate all into UI")}</button>
           </div>
-        </div>
-        <div class="card card-pad">
-          <div class="rx-screen-map" data-role="screenLayoutMap">
-            <div class="rx-sm-header">
-              <span class="rx-sm-muted">${escHtml(isRu ? "Верхняя шапка" : "Top Header")}</span>
-              <div class="rx-sm-badges">${slotBadge("inline-header") || `<span class="rx-sm-empty">${escHtml(isRu ? "свободно" : "free")}</span>`}</div>
-            </div>
-            <div class="rx-sm-top-row">
-              <div class="rx-sm-cell">
-                <span class="rx-sm-lbl">${escHtml(slotLabel("top-left"))}</span>
-                <div class="rx-sm-badges">${slotBadge("top-left")}</div>
-              </div>
-              <div class="rx-sm-cell is-center">
-                <span class="rx-sm-lbl">${escHtml(slotLabel("top-center"))}</span>
-                <div class="rx-sm-badges">${slotBadge("top-center")}</div>
-              </div>
-              <div class="rx-sm-cell is-right">
-                <span class="rx-sm-lbl">${escHtml(slotLabel("top-right"))}</span>
-                <div class="rx-sm-badges">${slotBadge("top-right")}</div>
-              </div>
-            </div>
-            <div class="rx-sm-grid">
-              <div class="rx-sm-cell">
-                <span class="rx-sm-lbl">${escHtml(isRu ? "Лента чата" : "Chat Feed")}</span>
-                <div class="rx-sm-badges">${tpsSlot === "floating" ? `<span class="rx-sm-pill is-tps">TPS (${isRu ? "плав." : "float"})</span>` : ""}${limSlot === "floating" ? `<span class="rx-sm-pill is-lim">${isRu ? "Лимиты (плав.)" : "Limits (float)"}</span>` : ""}</div>
-              </div>
-              <div class="rx-sm-cell is-right">
-                <span class="rx-sm-lbl">${escHtml(slotLabel("middle-right"))}</span>
-                <div class="rx-sm-badges">${slotBadge("middle-right")}</div>
-              </div>
-              <div class="rx-sm-cell">
-                <span class="rx-sm-lbl">${escHtml(slotLabel("bottom-left"))}</span>
-                <div class="rx-sm-badges">${slotBadge("bottom-left")}</div>
-              </div>
-              <div class="rx-sm-cell is-right">
-                <span class="rx-sm-lbl">${escHtml(slotLabel("bottom-right"))}</span>
-                <div class="rx-sm-badges">${slotBadge("bottom-right")}</div>
-              </div>
-            </div>
-            <div class="rx-sm-composer">
-              <span class="rx-sm-muted">${escHtml(isRu ? "Окно ввода текста (защищено)" : "Chat Composer (protected)")}</span>
-              <div class="rx-sm-badges">
-                ${le.showChatDock !== false ? `<span class="rx-sm-pill is-tools">${escHtml(dockPlacement === "inline" || dockPlacement === "compact-icon" ? (isRu ? "Инструменты · внутри" : "Tools · inline") : (isRu ? "Инструменты · сверху" : "Tools · above"))}</span>` : ""}
-                ${snowOn ? `<span class="rx-sm-pill is-snow">❄ ${escHtml(isRu ? "Снег" : "Snow")}</span>` : ""}
-              </div>
-            </div>
-          </div>
-          <span class="row-desc" style="margin-top:8px;display:block">${escHtml(isRu
-            ? "Все элементы Rudex автоматически обходят окно ввода, кнопку отправки, карточки вопросов агента, снег и друг друга."
-            : "All Rudex overlays automatically dodge the composer, Send button, agent question cards, Holiday Snow, and each other.")}</span>
         </div>
       </div>
 
@@ -7986,9 +9456,9 @@ function createStudioPanel(options) {
               <span class="row-title">${escHtml(isRu ? "Показывать кнопку «Инструменты»" : "Show «Tools» button")}</span>
               <span class="row-desc">${escHtml(isRu ? "Быстрые тумблеры субагентов, веб-поиска, браузера и режима «Только чтение» прямо у ввода." : "Quick toggles for subagents, web search, browser & read-only right by the composer.")}</span>
             </div>
-            <button type="button" class="switch${le.showChatDock !== false ? " is-on" : ""}" role="switch" aria-checked="${le.showChatDock !== false ? "true" : "false"}" data-action="toggle-live-inline" data-field="showChatDock"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${toolsShown ? " is-on" : ""}" role="switch" aria-checked="${toolsShown ? "true" : "false"}" data-action="toggle-live-inline" data-field="showChatDock" aria-label="${escAttr(isRu ? "Показывать кнопку «Инструменты»" : "Show «Tools» button")}"><span class="switch-thumb"></span></button>
           </div>
-          ${le.showChatDock !== false ? `
+          ${toolsShown ? `
             <div class="row-item opt-row-stack">
               <div class="row-info">
                 <span class="row-title">${escHtml(isRu ? "Где разместить кнопку «Инструменты»" : "Where to place «Tools»")}</span>
@@ -8007,70 +9477,60 @@ function createStudioPanel(options) {
             </div>
             ${(dockPlacement === "above-left" || dockPlacement === "above-right") ? `
               <div class="row-item opt-row-stack">
-                <div class="slider-head"><span>${escHtml(isRu ? "Зазор над окном ввода" : "Vertical gap above composer")}</span><b class="num" data-live-app-val="liveEditInline.dockOffsetY">${Number(le.dockOffsetY) || 6}px</b></div>
-                <input type="range" class="range-input" min="0" max="32" step="1" data-live-inline-range="dockOffsetY" value="${Number.isFinite(Number(le.dockOffsetY)) ? Number(le.dockOffsetY) : 6}"/>
+                <div class="slider-head"><span>${escHtml(isRu ? "Зазор над окном ввода" : "Vertical gap above composer")}</span><b class="num" data-live-app-val="liveEditInline.dockOffsetY">${dockOffYVal}px</b></div>
+                <input type="range" class="range-input" min="0" max="32" step="1" data-live-inline-range="dockOffsetY" value="${dockOffYVal}"/>
               </div>
             ` : ""}
           ` : ""}
         </div>
       </div>
 
+      ${renderNativeContextWindowCardHtml(curApp, isRu)}
+
       <div class="section-group">
-        <span class="section-label">${escHtml(isRu ? "Элементы вокруг окна ввода и снег" : "Composer Extras & Holiday Snow")}</span>
+        <span class="section-label">${escHtml(isRu ? "Поведение кнопки настроек (⚙) на виджетах" : "Widget Settings Button (⚙) Behavior")}</span>
         <div class="card">
-          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
+          <div class="row-item opt-row-stack">
             <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Зимнее оформление и снег Antigravity" : "Antigravity Holiday Snow & Frost")}</span>
-              <span class="row-desc">${escHtml(snowAvail ? (isRu ? "Синхронизирован с родной кнопкой «Скрыть снег». Автоматически сочетается со всеми темами и стилями ввода." : "Synced 2-way with native Hide snow button. Harmonized with every theme and composer style.") : (isRu ? "Недоступно в вашей версии Antigravity — отключено автоматически." : "Not available in your Antigravity version — automatically off."))}</span>
+              <span class="row-title">${escHtml(isRu ? "Куда ведёт кнопка ⚙ на виджетах TPS и Лимитов" : "Where clicking ⚙ on TPS & Limits widgets opens")}</span>
+              <span class="row-desc">${escHtml(isRu ? "По умолчанию открывает настройки именно того виджета, на который вы нажали. Можно переключить на возврат в последний открытый раздел." : "By default opens that specific widget's settings. Switch to return to the last visited section instead.")}</span>
             </div>
-            <button type="button" class="switch${snowOn ? " is-on" : ""}" role="switch" aria-checked="${snowOn ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-seasonal-snow"><span class="switch-thumb"></span></button>
-          </div>
-          <div class="row-item"${snowAvail ? "" : ' style="opacity:0.55" aria-disabled="true"'}>
-            <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Скрывать кнопку «Скрыть снег ×»" : "Hide «Hide snow ×» button")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Убирает всплывающую надпись «Скрыть снег ×» над окном ввода и не даёт случайно выключить снег кликом." : "Hides the floating «Hide snow ×» pill above the composer so snow is never accidentally dismissed.")}</span>
+            <div class="subtab-bar is-segmented">
+              <button type="button" class="subtab-btn${sui.widgetGearBehavior !== "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="widget-settings">${escHtml(isRu ? "Настройки этого виджета (по умолч.)" : "This widget's settings (default)")}</button>
+              <button type="button" class="subtab-btn${sui.widgetGearBehavior === "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="last-tab">${escHtml(isRu ? "Последний открытый раздел" : "Last visited section")}</button>
             </div>
-            <button type="button" class="switch${hideSnowBtn ? " is-on" : ""}" role="switch" aria-checked="${hideSnowBtn ? "true" : "false"}"${snowAvail ? "" : " disabled"} data-action="toggle-hide-snow-btn"><span class="switch-thumb"></span></button>
           </div>
+        </div>
+      </div>
+
+      <div class="section-group">
+        <span class="section-label">${escHtml(isRu ? "Дополнительные элементы панели ввода" : "Extra Composer Controls")}</span>
+        <div class="card">
           <div class="row-item">
             <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Индикатор контекстного окна модели" : "Model context window meter")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Компактная шкала заполненности контекста текущего чата над полем ввода." : "Compact meter above composer showing how much of the model context is used.")}</span>
+              <span class="row-title">${escHtml(isRu ? "Дополнительная шкала контекста Rudex" : "Extra Rudex compact context meter")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Отдельная компактная полоска Rudex над полем ввода (независимо от нативного круглого индикатора Antigravity выше)." : "Optional Rudex bar floating above the composer (independent from Antigravity's native circular indicator above).")}</span>
             </div>
-            <button type="button" class="switch${le.showContextMeter === true ? " is-on" : ""}" role="switch" aria-checked="${le.showContextMeter === true ? "true" : "false"}" data-action="toggle-live-inline" data-field="showContextMeter"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${le.showContextMeter === true ? " is-on" : ""}" role="switch" aria-checked="${le.showContextMeter === true ? "true" : "false"}" data-action="toggle-live-inline" data-field="showContextMeter" aria-label="${escAttr(isRu ? "Дополнительная шкала контекста Rudex" : "Extra Rudex compact context meter")}"><span class="switch-thumb"></span></button>
           </div>
           <div class="row-item">
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Кнопка карандаша (✎) на вложенных скриншотах" : "Pencil edit badge (✎) on attached screenshots")}</span>
               <span class="row-desc">${escHtml(isRu ? "Позволяет быстро дорисовать стрелки и пометки прямо на прикреплённом изображении." : "Quickly draw arrows and callouts right on attached screenshots.")}</span>
             </div>
-            <button type="button" class="switch${le.showImageEditBtn !== false ? " is-on" : ""}" role="switch" aria-checked="${le.showImageEditBtn !== false ? "true" : "false"}" data-action="toggle-live-inline" data-field="showImageEditBtn"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${le.showImageEditBtn !== false ? " is-on" : ""}" role="switch" aria-checked="${le.showImageEditBtn !== false ? "true" : "false"}" data-action="toggle-live-inline" data-field="showImageEditBtn" aria-label="${escAttr(isRu ? "Кнопка карандаша (✎) на вложенных скриншотах" : "Pencil edit badge (✎) on attached screenshots")}"><span class="switch-thumb"></span></button>
           </div>
-          ${(() => {
-            const rawCompVoice = opt.voiceInputMode === "voice_message" ? "dictation_stt" : (opt.voiceInputMode || "dictation_stt");
-            const compVoiceMode = rawCompVoice === "native" || rawCompVoice === "voice_memo" || rawCompVoice === "audio_clip" ? rawCompVoice : "dictation_stt";
-            const compSttActive = compVoiceMode === "dictation_stt" && opt.voiceEnabled !== false;
-            return `
           <div class="row-item opt-row-stack">
             <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Режим микрофона в поле ввода" : "Composer Microphone Mode")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Диктовка в текст (по умолч.), нативная голосовая волна Antigravity (▶ 0:00) или чистый стандарт Antigravity без патчей Rudex." : "Text dictation (default), native Antigravity waveform voice memo (▶ 0:00), or pure stock Antigravity standard.")}</span>
+              <span class="row-title">${escHtml(isRu ? "Связанные разделы" : "Related Settings")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Сезонные эффекты (снег и листья), скрытие нативных кнопок и настройки голосового ввода находятся в своих профильных разделах." : "Seasonal effects (snow & leaves), hiding native buttons, and voice input settings live in their dedicated tabs.")}</span>
             </div>
-            <div class="subtab-bar is-segmented">
-              <button type="button" class="subtab-btn${compVoiceMode === "dictation_stt" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt">${escHtml(isRu ? "Диктовка текстом (рек.)" : "Text Dictation (rec.)")}</button>
-              <button type="button" class="subtab-btn${compVoiceMode === "voice_memo" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="voice_memo">${escHtml(isRu ? "Голосовая волна ▶" : "Voice Memo ▶")}</button>
-              <button type="button" class="subtab-btn${compVoiceMode === "native" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="native">${escHtml(isRu ? "Стандарт Antigravity" : "Antigravity Standard")}</button>
-              ${compVoiceMode === "audio_clip" ? `<button type="button" class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>` : ""}
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" data-action="jump-search-hit" data-tab="appearance" data-app-sub="wallpaper">${escHtml(isRu ? "Обои и эффекты →" : "Wallpaper & Effects →")}</button>
+              <button type="button" class="btn btn-sm" data-action="jump-search-hit" data-tab="appearance" data-app-sub="elements">${escHtml(isRu ? "Скрытие элементов →" : "Hide Elements →")}</button>
+              <button type="button" class="btn btn-sm" data-action="jump-search-hit" data-tab="settings" data-set-sub="optimization">${escHtml(isRu ? "Голос и микрофон →" : "Voice & Mic →")}</button>
             </div>
           </div>
-          <div class="row-item" style="${compSttActive ? "" : "opacity:0.48;pointer-events:none"}"${compSttActive ? "" : ' aria-disabled="true"'}>
-            <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Зелёный таймер записи (режим «Диктовка текстом»)" : "Green recording timer («Text Dictation» mode)")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Показывает зелёный таймер при диктовке в текст и предупреждает, если микрофон заглушён." : "Shows green timer during speech-to-text dictation and warns if mic is muted.")}</span>
-            </div>
-            <button type="button" class="switch${opt.voiceShowBadge !== false ? " is-on" : ""}" role="switch" aria-checked="${opt.voiceShowBadge !== false ? "true" : "false"}" data-action="toggle-opt" data-key="voiceShowBadge"><span class="switch-thumb"></span></button>
-          </div>`;
-          })()}
         </div>
       </div>
     `;
@@ -8079,12 +9539,9 @@ function createStudioPanel(options) {
   function renderWidgetsTab() {
     const tr = t();
     const isRu = state.locale !== "en";
-    const wSec = state.widgetSubSection || "limits";
+    const wSec = normalizeWidgetSubSection(state.widgetSubSection);
     if (wSec === "composer") {
       return renderWidgetsComposerSub(tr, isRu);
-    }
-    if (wSec === "monitor") {
-      return renderMonitorTab() + `<div style="border-top:1px solid var(--rx-border);margin-top:14px;padding-top:14px">${renderExportSub(tr)}</div>`;
     }
     if (wSec === "limits" && typeof rv5RenderLimitsTabHtml === "function") {
       return rv5RenderLimitsTabHtml({
@@ -8098,17 +9555,22 @@ function createStudioPanel(options) {
         systemFonts: state.systemFonts,
         monitorHtml: "",
         exportHtml: "",
+        quotaUsageHtml: renderQuotaUsageSub(tr),
         isRu,
         isLight: state.appTheme === "light",
         openDisclosures: state.openDisclosures,
         studioUi: spNormalizeStudioUi(state.settings.studioUi),
       });
     }
-    return renderWidgetSub(tr, isRu);
+    return renderMonitorTab() + `<div style="border-top:1px solid var(--rx-border);margin-top:14px;padding-top:14px">${renderWidgetSub(tr, isRu)}</div>`;
   }
 
   function renderHistoryTab() {
+    const tr = t();
     const isRu = state.locale !== "en";
+    if (state.historySubTab === "export") {
+      return renderExportSub(tr);
+    }
     if (typeof rv5RenderInputHistoryHtml !== "function") return "";
     return rv5RenderInputHistoryHtml({
       isRu,
@@ -8118,13 +9580,14 @@ function createStudioPanel(options) {
       items: state.inputHistory ? state.inputHistory.items : [],
       loading: Boolean(state.inputHistory && state.inputHistory.loading),
       searchQuery: state.historySearchQuery || "",
+      pendingConfirmKey: state.pendingConfirmKey || "",
     });
   }
 
   function renderWorkshopTab() {
     const isRu = state.locale !== "en";
     if (typeof rv5RenderWorkshopHtml !== "function") return "";
-    return rv5RenderWorkshopHtml(state.workshop, isRu, state.chatAgentProfile && state.chatAgentProfile.pinnedSkills, { hideSubTabs: true, openDisclosures: state.openDisclosures });
+    return rv5RenderWorkshopHtml(state.workshop, isRu, state.chatAgentProfile && state.chatAgentProfile.pinnedSkills, { hideSubTabs: true, openDisclosures: state.openDisclosures, pendingConfirmKey: state.pendingConfirmKey || "" });
   }
 
   function renderStudioDesignSub(tr, isRu) {
@@ -8203,22 +9666,6 @@ function createStudioPanel(options) {
         </div>
       </div>
 
-      <div class="section-group">
-        <span class="section-label">${escHtml(isRu ? "Поведение кнопки настроек (⚙) на виджетах" : "Widget Settings Button (⚙) Behavior")}</span>
-        <div class="card">
-          <div class="row-item opt-row-stack">
-            <div class="row-info">
-              <span class="row-title">${escHtml(isRu ? "Куда ведёт кнопка ⚙ на виджетах TPS и Лимитов" : "Where clicking ⚙ on TPS & Limits widgets opens")}</span>
-              <span class="row-desc">${escHtml(isRu ? "По умолчанию открывает настройки именно того виджета, на который вы нажали. Можно переключить на возврат в последний открытый раздел." : "By default opens that specific widget's settings. Switch to return to the last visited section instead.")}</span>
-            </div>
-            <div class="subtab-bar is-segmented">
-              <button type="button" class="subtab-btn${sui.widgetGearBehavior !== "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="widget-settings">${escHtml(isRu ? "Настройки этого виджета (по умолч.)" : "This widget's settings (default)")}</button>
-              <button type="button" class="subtab-btn${sui.widgetGearBehavior === "last-tab" ? " is-active" : ""}" data-action="set-widget-gear-behavior" data-val="last-tab">${escHtml(isRu ? "Последний открытый раздел" : "Last visited section")}</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <div style="display:flex;justify-content:flex-end">
         <button type="button" class="btn btn-sm" data-action="reset-studio-ui">${iconSvg("reset", 12)}${escHtml(tr.studioResetBtn)}</button>
       </div>
@@ -8228,17 +9675,33 @@ function createStudioPanel(options) {
   function renderWidgetSub(tr, isRu) {
     const s = state.settings;
     const sui = spNormalizeStudioUi(s.studioUi);
-    const mf = s.miniFields;
-    const fieldSpecs = [
-      { key: "status", title: tr.fieldStatus },
-      { key: "lang", title: tr.fieldLang },
-      { key: "tps", title: tr.fieldTps },
-      { key: "respTokens", title: tr.fieldResp },
-      { key: "chatTokens", title: tr.fieldChat },
-      { key: "model", title: tr.fieldModel },
-      { key: "quota", title: tr.fieldQuota },
-      { key: "exportBtn", title: tr.fieldExportBtn },
-    ];
+    const mf = normalizeMiniFields(s.miniFields);
+    const isMedPrev = s.viewMode === "medium";
+    const fieldSpecs = isMedPrev
+      ? [
+          { key: "status", title: tr.fieldStatus },
+          { key: "lang", title: tr.fieldLang },
+          { key: "tps", title: tr.fieldTps },
+          { key: "sparkline", title: tr.fieldSparkline },
+          { key: "medStats", title: tr.fieldMedStats },
+          { key: "medQuota", title: tr.fieldMedQuota },
+          { key: "medModel", title: tr.fieldMedModel },
+          { key: "persona", title: tr.fieldPersona },
+          { key: "exportBtn", title: tr.fieldExportBtn },
+          { key: "otherWins", title: tr.fieldOtherWins },
+        ]
+      : [
+          { key: "status", title: tr.fieldStatus },
+          { key: "lang", title: tr.fieldLang },
+          { key: "tps", title: tr.fieldTps },
+          { key: "respTokens", title: tr.fieldResp },
+          { key: "chatTokens", title: tr.fieldChat },
+          { key: "model", title: tr.fieldModel },
+          { key: "quota", title: tr.fieldQuota },
+          { key: "exportBtn", title: tr.fieldExportBtn },
+          { key: "otherWins", title: tr.fieldOtherWins },
+        ];
+    const activeFieldsCount = fieldSpecs.reduce((acc, f) => acc + (mf[f.key] ? 1 : 0), 0);
     const docks = [
       { id: "inline-header", label: tr.dockInlineHeader },
       { id: "top-left", label: tr.dockTopLeft },
@@ -8259,7 +9722,6 @@ function createStudioPanel(options) {
       { id: "md", label: tr.widgetScaleMd },
       { id: "lg", label: tr.widgetScaleLg },
     ];
-    const isMedPrev = s.viewMode === "medium";
     state.widgetPreviewMode = isMedPrev ? "medium" : "mini";
     const previewMarkup = isMedPrev ? renderMediumCardMarkup(true) : renderMiniCapsuleMarkup(true);
     state.lastPreviewCapsuleHtml = previewMarkup;
@@ -8288,6 +9750,28 @@ function createStudioPanel(options) {
           </div>
         </div>
         <div class="preview-stage" data-widget-theme="${escAttr(sui.widgetTheme)}" data-widget-scale="${escAttr(sui.widgetScale)}" data-live="previewCapsule">${previewMarkup}</div>
+      </div>
+
+      <div class="section-group" data-role="widgetFieldsSection">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="section-label">${escHtml(tr.fieldsTitle)}</span>
+            <span class="nav-badge num">${activeFieldsCount}/${fieldSpecs.length}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm" data-action="preset-mini-fields-min">${escHtml(isRu ? "Минимум" : "Minimal")}</button>
+            <button type="button" class="btn btn-sm" data-action="reset-mini-fields">${iconSvg("reset", 12)}${escHtml(isRu ? "По умолчанию" : "Defaults")}</button>
+          </div>
+        </div>
+        <span class="row-desc" style="margin-top:-2px">${escHtml(isRu ? `Включайте и убирайте любые плашки для режима «${isMedPrev ? "Карточка (M)" : "Мини-капсула (S)"}».` : `Add or remove any indicator shown in "${isMedPrev ? "Card (M)" : "Mini Capsule (S)"}".`)}</span>
+        <div class="control-grid-2">
+          ${fieldSpecs.map((f) => `
+            <div class="card" style="padding:8px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span class="row-title" style="font-size:12px">${escHtml(f.title)}</span>
+              <button type="button" class="switch${mf[f.key] ? " is-on" : ""}" role="switch" aria-checked="${mf[f.key] ? "true" : "false"}" data-action="toggle-mini-field" data-key="${f.key}" aria-label="${escAttr(f.title)}"><span class="switch-thumb"></span></button>
+            </div>
+          `).join("")}
+        </div>
       </div>
 
       <div class="section-group">
@@ -8352,7 +9836,7 @@ function createStudioPanel(options) {
               <span class="row-title">${escHtml(isRu ? "Изменение размера удержанием мыши" : "Hold-to-Resize When Pinned")}</span>
               <span class="row-desc">${escHtml(tr.widgetScaleHint)}</span>
             </div>
-            <button type="button" class="switch${sui.pinnedResizeEnabled !== false ? " is-on" : ""}" role="switch" aria-checked="${sui.pinnedResizeEnabled !== false ? "true" : "false"}" data-action="toggle-studio-ui-bool" data-field="pinnedResizeEnabled"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${sui.pinnedResizeEnabled !== false ? " is-on" : ""}" role="switch" aria-checked="${sui.pinnedResizeEnabled !== false ? "true" : "false"}" data-action="toggle-studio-ui-bool" data-field="pinnedResizeEnabled" aria-label="${escAttr(isRu ? "Изменение размера удержанием мыши" : "Hold-to-Resize When Pinned")}"><span class="switch-thumb"></span></button>
           </div>
         </div>
       </div>
@@ -8423,20 +9907,6 @@ function createStudioPanel(options) {
         </div>
       </details>
 
-      <details class="rx-details" data-disc="widgetFields"${state.openDisclosures.widgetFields ? " open" : ""}>
-        <summary>${escHtml(tr.fieldsTitle)}</summary>
-        <div class="rx-details-body">
-          <div class="control-grid-2">
-            ${fieldSpecs.map((f) => `
-              <div class="card" style="padding:8px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px">
-                <span class="row-title" style="font-size:12px">${escHtml(f.title)}</span>
-                <button type="button" class="switch${mf[f.key] ? " is-on" : ""}" role="switch" aria-checked="${mf[f.key] ? "true" : "false"}" data-action="toggle-mini-field" data-key="${f.key}"><span class="switch-thumb"></span></button>
-              </div>
-            `).join("")}
-          </div>
-        </div>
-      </details>
-
       <div class="section-group">
         <span class="section-label">${escHtml(isRu ? "Элементы над полем ввода" : "In-Chat Composer Bar")}</span>
         <div class="card">
@@ -8455,13 +9925,12 @@ function createStudioPanel(options) {
     `;
   }
 
-  function renderExportSub(tr) {
+  function renderQuotaUsageSub(tr) {
     const qs = state.quotaSummary || {};
     const fams = qs.families || {};
     const gem = fams.gemini || {};
     const cla = fams.claudeGpt || {};
     const rows = Array.isArray(qs.chats) ? qs.chats : [];
-    const eo = state.exportOpts;
 
     const renderFamCard = (title, famData) => {
       const rem5 = typeof famData.fiveHourRem === "number" && Number.isFinite(famData.fiveHourRem)
@@ -8498,6 +9967,23 @@ function createStudioPanel(options) {
       `;
     };
 
+    return `
+      <div class="section-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="section-label">${escHtml(tr.quotaTableTitle)}</span>
+          <button type="button" class="btn btn-sm" data-action="reset-quota-stats">${iconSvg("reset", 12)}${escHtml(tr.quotaResetBtn)}</button>
+        </div>
+        <div class="quota-fam-grid">
+          ${renderFamCard(tr.quotaGeminiLabel, gem)}
+          ${renderFamCard(tr.quotaClaudeLabel, cla)}
+        </div>
+        <span class="row-desc">${escHtml(tr.quotaCalibrateTip)}</span>
+      </div>
+    `;
+  }
+
+  function renderExportSub(tr) {
+    const eo = state.exportOpts;
     const optSpecs = [
       { key: "includeAttachments", label: tr.exportOptAttachments },
       { key: "includeArtifacts", label: tr.exportOptArtifacts },
@@ -8539,44 +10025,21 @@ function createStudioPanel(options) {
           </div>
         ` : ""}
       </div>
-
-      <div class="section-group">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span class="section-label">${escHtml(tr.quotaTableTitle)}</span>
-          <button type="button" class="btn btn-sm" data-action="reset-quota-stats">${iconSvg("reset", 12)}${escHtml(tr.quotaResetBtn)}</button>
-        </div>
-        <div class="quota-fam-grid">
-          ${renderFamCard(tr.quotaGeminiLabel, gem)}
-          ${renderFamCard(tr.quotaClaudeLabel, cla)}
-        </div>
-        <span class="row-desc">${escHtml(tr.quotaCalibrateTip)}</span>
-        <div class="quota-table-wrap">
-          ${rows.length === 0 ? `<div class="card-pad" style="font-size:12px;color:var(--rx-muted)">${escHtml(tr.quotaTableEmpty)}</div>` : `
-            <div class="quota-table-row is-head">
-              <span>${escHtml(tr.quotaColChat)}</span>
-              <span>${escHtml(tr.quotaColModel)}</span>
-              <span>${escHtml(tr.quotaColWeek)}</span>
-              <span>${escHtml(tr.quotaCol5h)}</span>
-              <span>${escHtml(tr.quotaColTurns)}</span>
-            </div>
-            ${rows.map((r) => `
-              <div class="quota-table-row${r.chatKey === state.activeChatKey ? " is-active" : ""}">
-                <span class="quota-chat-name" title="${escAttr(r.title)}">${escHtml(r.title)}</span>
-                <span class="quota-chat-name" style="font-weight:400;color:var(--rx-muted)" title="${escAttr(r.modelName)}">${escHtml(r.modelName || r.primaryFamily)}</span>
-                <span class="num">${escHtml(formatQuotaPct(r.weeklyPct))}</span>
-                <span class="num">${escHtml(formatQuotaPct(r.fiveHourWindowPct))} / ${escHtml(formatQuotaPct(r.fiveHourPct))}</span>
-                <span class="num">${r.turns || 0}</span>
-              </div>
-            `).join("")}
-          `}
-        </div>
-      </div>
     `;
   }
 
   function renderSystemSub(tr) {
     const isRu = state.locale !== "en";
     const sui = spNormalizeStudioUi(state.settings.studioUi);
+    const opt = typeof sanitizeOptimizationSettings === "function"
+      ? sanitizeOptimizationSettings(state.settings.optimization)
+      : Object.assign({}, state.settings.optimization);
+    const animModes = [
+      { id: "native", label: isRu ? "Стандарт (рек.)" : "Native (rec.)" },
+      { id: "smooth", label: isRu ? "Плавные" : "Smooth" },
+      { id: "snappy", label: isRu ? "Быстрые" : "Snappy" },
+      { id: "reduced", label: isRu ? "Минимум" : "Reduced" },
+    ];
     const thinkingRu = Boolean(state.settings.thinkingInRussian);
     const workLogRu = Boolean(state.settings.workLogInRussian);
     const autoUpdates = state.settings.autoCheckUpdates !== false;
@@ -8584,10 +10047,10 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.1.0";
+    const ver = inst.version || pluginMeta.version || "6.3.0";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
-    const dictCount = pluginMeta.dictEntries || 4068;
-    const dynCount = pluginMeta.dynamicRulesCount || 485;
+    const dictCount = pluginMeta.dictEntries || 4150;
+    const dynCount = pluginMeta.dynamicRulesCount || 512;
 
     const checkedTime = formatLastCheckTime(u.lastCheckedAt);
     const instShaTag = inst.commitShort ? ` · #${inst.commitShort}` : "";
@@ -8658,6 +10121,28 @@ function createStudioPanel(options) {
         </div>
       </div>
 
+      <div class="section-group" data-opt-sec="opt-sec-anim">
+        <span class="section-label">${isRu ? "Анимации интерфейса" : "Interface Animations"}</span>
+        <div class="card">
+          <div class="row-item opt-row-stack">
+            <div class="row-info">
+              <span class="row-title">${isRu ? "Стиль анимаций" : "Animation Style"}</span>
+              <span class="row-desc">${isRu ? "По умолчанию «Стандарт» — оставляет нативные анимации Antigravity без изменений." : "Default 'Native' leaves built-in Antigravity animations untouched."}</span>
+            </div>
+            <div class="token-chips">
+              ${animModes.map((am) => `<button type="button" class="btn btn-sm${opt.animMode === am.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="animMode" data-val="${am.id}">${escHtml(am.label)}</button>`).join("")}
+            </div>
+          </div>
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Приостанавливать анимации при свёрнутом окне" : "Pause Animations When Window Is Minimized")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Экономит заряд и GPU, когда Antigravity свёрнут." : "Saves battery & GPU while Antigravity is minimized.")}</span>
+            </div>
+            <button type="button" class="switch${opt.animFreezeHidden ? " is-on" : ""}" role="switch" aria-checked="${opt.animFreezeHidden ? "true" : "false"}" data-action="toggle-opt" data-key="animFreezeHidden" aria-label="${escAttr(isRu ? "Приостанавливать анимации при свёрнутом окне" : "Pause Animations When Window Is Minimized")}"><span class="switch-thumb"></span></button>
+          </div>
+        </div>
+      </div>
+
       <div class="section-group">
         <span class="section-label">${escHtml(tr.updateSectionTitle)}</span>
         <div class="card">
@@ -8693,10 +10178,40 @@ function createStudioPanel(options) {
             </div>
             <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="jump-search-hit" data-tab="settings" data-set-sub="presets">${state.locale !== "en" ? "Пресеты ↗" : "Presets ↗"}</button>
           </div>
-          <div class="row-item"><span class="row-title">${escHtml(tr.pluginVersion)}</span><span class="kbd num">${escHtml(verDisplay)}</span></div>
+          <div class="row-item">
+            <span class="row-title">${escHtml(tr.pluginVersion)}</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+              <button type="button" class="btn btn-sm btn-ghost" data-action="show-whats-new">${iconSvg("spark", 12)}${escHtml(state.locale !== "en" ? "Что нового" : "What’s new")}</button>
+              <span class="kbd num">${escHtml(verDisplay)}</span>
+            </div>
+          </div>
           <div class="row-item">
             <span class="row-title">${escHtml(tr.pluginRepo)}</span>
             <a class="repo-link" href="https://github.com/Ivan0967pro/Rudex" target="_blank" rel="noopener noreferrer">Rudex (GitHub) ${iconSvg("external", 12)}</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-group">
+        <span class="section-label" style="color:var(--rx-danger, #f87171)">${escHtml(isRu ? "Опасная зона" : "Danger Zone")}</span>
+        <div class="card rx-danger-zone">
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Сбросить все настройки Rudex" : "Reset all Rudex settings")}</span>
+              <span class="row-desc">${escHtml(isRu
+                ? "Сбросит тему, обои, углы, шрифты, окно Rudex, виджеты TPS/лимитов, голос, клавиши и PC Control к значениям по умолчанию. Сохранятся: пресеты настроек, профили оформления, шаблоны, характер чатов, язык, черновики и история ввода."
+                : "Resets theme, wallpaper, corners, fonts, Rudex window, TPS/limits widgets, voice, hotkeys, and PC Control to defaults. Preserved: saved settings presets, appearance profiles, templates, chat personas, language, drafts, and input history.")}</span>
+            </div>
+            <div style="flex-shrink:0">
+              ${state.confirmResetAll ? `
+                <span class="rx-inline-confirm-row">
+                  <button type="button" class="btn btn-sm btn-danger" data-action="confirm-reset-all-settings">${escHtml(isRu ? "Точно сбросить" : "Confirm reset")}</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-action="cancel-reset-all-settings">${escHtml(isRu ? "Отмена" : "Cancel")}</button>
+                </span>
+              ` : `
+                <button type="button" class="btn btn-sm btn-danger" data-action="reset-all-settings">${iconSvg("reset", 12)}${escHtml(isRu ? "Сбросить все настройки" : "Reset all settings")}</button>
+              `}
+            </div>
           </div>
         </div>
       </div>
@@ -8707,35 +10222,47 @@ function createStudioPanel(options) {
     const searchQ = String(queryStr || "").trim().toLowerCase();
     if (!searchQ) return [];
     const tokens = searchQ.split(/\s+/).filter(Boolean);
-    return [
+    const baseEntries = [
       { k: "тема палитра цвет акцент темная светлая claude codex opencode сайдбар боковая панель проекты черный фон карточк линии границ профил вида theme palette accent dark light sidebar projects border profile", label: isRu ? "Темы, цвета, профили и границы" : "Themes, Colors, Profiles & Borders", path: isRu ? "Оформление → Тема" : "Appearance → Theme", tab: "appearance", appSub: "theme" },
-      { k: "стиль ui композер ввод чат модел claude code codex opencode antigravity style composer bubble model", label: isRu ? "Стиль UI (Claude Code / Codex / OpenCode)" : "UI Style (Claude Code / Codex / OpenCode)", path: isRu ? "Оформление → Стиль UI" : "Appearance → UI Style", tab: "appearance", appSub: "uistyle" },
-      { k: "обои градиент видео картинк фон wallpaper gradient image video", label: isRu ? "Обои, фото, видео и градиенты" : "Wallpaper, Video & Gradients", path: isRu ? "Оформление → Обои" : "Appearance → Wallpaper", tab: "appearance", appSub: "wallpaper" },
-      { k: "границ обводк линии разделител стекло прозрачн размыт рамк фон поверхн border divider surface glass blur", label: isRu ? "Рамки, прозрачность, размытие и карточки" : "Borders, Opacity, Blur & Message Cards", path: isRu ? "Оформление → Рамки и фон" : "Appearance → Surfaces", tab: "appearance", appSub: "surface" },
-      { k: "шрифт font типографика размер текст код ввод агент жирност межстрочн слот", label: isRu ? "Шрифты (6 слотов) и типографика" : "Fonts (6 slots) & Typography", path: isRu ? "Оформление → Шрифты" : "Appearance → Fonts", tab: "appearance", appSub: "text" },
-      { k: "угл радиус скруглен corner radius", label: isRu ? "Скругление углов" : "Corner Radii", path: isRu ? "Оформление → Углы" : "Appearance → Corners", tab: "appearance", appSub: "corners" },
+      { k: "стиль ui композер ввод чат модел claude code codex opencode antigravity светофор скроллбар style composer bubble model traffic lights scrollbar", label: isRu ? "Стиль UI (Claude Code / Codex / OpenCode)" : "UI Style (Claude Code / Codex / OpenCode)", path: isRu ? "Оформление → Стиль UI" : "Appearance → UI Style", tab: "appearance", appSub: "uistyle" },
+      { k: "обои градиент видео картинк фон виньетка поворот отразить вуаль тинт wallpaper gradient image video vignette rotate flip tint", label: isRu ? "Обои, фото, видео и градиенты" : "Wallpaper, Video & Gradients", path: isRu ? "Оформление → Обои и эффекты" : "Appearance → Wallpaper & Effects", tab: "appearance", appSub: "wallpaper" },
+      { k: "снег снегопад иней зима мороз зимнее оформление скрыть снег надпись кнопка убрать включить листья осень осенний листопад эффект поля ввода палитра ветер скапливание сугроб физика курсор расступаются pile cursor repel seasonal snow frost autumn leaves composer effect holiday dismiss", label: isRu ? "Сезонный эффект: зима (снег), осень (листья) и физика" : "Seasonal Effect: Winter Snow, Autumn Leaves & Physics", path: isRu ? "Оформление → Обои и эффекты" : "Appearance → Wallpaper & Effects", tab: "appearance", appSub: "wallpaper" },
+      { k: "границ обводк линии разделител стекло прозрачн размыт рамк фон поверхн угл радиус скруглен border divider surface glass blur corner radius", label: isRu ? "Формы, стекло, рамки и скругление углов" : "Surfaces, Glass, Borders & Corner Radii", path: isRu ? "Оформление → Формы и стекло" : "Appearance → Surfaces & Glass", tab: "appearance", appSub: "surface" },
+      { k: "шрифт font типографика размер текст код ввод агент жирност межстрочн плотность отступы ширина слот density spacing padding layout width", label: isRu ? "Текст, шрифты (6 слотов), плотность и макет" : "Text, Fonts (6 slots), Density & Layout", path: isRu ? "Оформление → Текст и макет" : "Appearance → Text & Layout", tab: "appearance", appSub: "text" },
       { k: "приветств экран шаблон greeting welcome placeholder", label: isRu ? "Приветствие на новом чате" : "New Chat Greeting", path: isRu ? "Оформление → Приветствие" : "Appearance → Greeting", tab: "appearance", appSub: "greeting" },
-      { k: "прицел элемент цвет размер переимен скрыть проекты сайдбар зоны расположение сдвиг двигать область рамка группа picker inspector rename override zones position offset marquee region", label: isRu ? "Прицел, область и расположение элементов" : "Element Picker, Region & Positioning", path: isRu ? "Оформление → Элементы" : "Appearance → Elements", tab: "appearance", appSub: "elements" },
-      { k: "снег зима мороз зимнее оформление скрыть снег надпись кнопка убрать включить seasonal snow frost holiday touches hide dismiss", label: isRu ? "Зимнее оформление, снег и кнопка «Скрыть снег ×»" : "Holiday Snow, Frost & «Hide snow ×» Button", path: isRu ? "Оформление → Тема" : "Appearance → Theme", tab: "appearance", appSub: "theme" },
-      { k: "карта экрана панель ввода расположение инструменты налезание пересечение зазор карандаш скриншот микрофон screen map composer tools placement inline overlap offset pencil badge voice", label: isRu ? "Панель ввода, карта экрана, «Инструменты» и снег" : "Composer Bar, Screen Map, «Tools» & Snow", path: isRu ? "Виджеты → Панель ввода и экран" : "Widgets → Composer & Screen", tab: "widgets", widgetSub: "composer" },
-      { k: "лимит квот экран 5ч недел таймер дн час стил дизайн размер удержан модел уведомлен восстановлен закрыт автопродолжен продолж quota limit bar timer days hours style resize lock notify alert reset auto continue resume", label: isRu ? "Лимиты, стиль, таймер сброса и автопродолжение" : "Limits, Style, Reset Timer & Auto-Continue", path: isRu ? "Виджеты → Лимиты Antigravity" : "Widgets → Antigravity Limits", tab: "widgets", widgetSub: "limits" },
-      { k: "мини окно виджет капсул tps плавающ закреп размер удержан mini widget capsule dock resize lock", label: isRu ? "Мини-окно (TPS), размер и расположение" : "Mini Widget (TPS), Resize & Placement", path: isRu ? "Виджеты → Мини-окно (TPS)" : "Widgets → Mini Widget (TPS)", tab: "widgets", widgetSub: "mini" },
-      { k: "монитор tps график экспорт скачать контекст чата zip архив чат квот monitor export download chat context archive", label: isRu ? "Скачать контекст чата (ZIP) и монитор TPS" : "Download Chat Context (ZIP) & TPS Monitor", path: isRu ? "Виджеты → Монитор и Экспорт" : "Widgets → Monitor & Export", tab: "widgets", widgetSub: "monitor" },
-      { k: "инструмент субагент тумблер браузер поиск на лету правк контекст модел только чтение readonly слепых зон самопроверк chrome localhost цензур арт рисован творч tool subagent browser live edit context window experimental blind-spot self-check censorship art creative paint", label: isRu ? "Инструменты агента, правки на лету и экспериментальные режимы" : "Agent Tools, Live Edits & Experimental Features", path: isRu ? "Агент → Инструменты и правки" : "Agent → Tools & Live Edits", tab: "persona", agentSub: "tools" },
-      { k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват gui тест capcut after effects биты звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (фон, GUI-тесты, Paint, CapCut / AE)" : "PC Control (Background, GUI Tests, Paint, CapCut / AE)", path: isRu ? "Управление ПК" : "PC Control", tab: "pc-control" },
+      { k: "прицел элемент цвет размер переимен скрыть убрать отключить некликабельный турбо плюс модель микрофон отправка проекты сайдбар зоны расположение сдвиг двигать область рамка группа picker inspector rename override hide unhide turbo plus model mic send composer sidebar marquee region", label: isRu ? "Прицел, переименование и скрытие элементов" : "Element Picker, Rename & Hide UI Elements", path: isRu ? "Оформление → Элементы" : "Appearance → Elements", tab: "appearance", appSub: "elements" },
+      { k: "лимит квот экран 5ч недел таблиц расход таймер дн час стил дизайн размер удержан модел уведомлен восстановлен закрыт автопродолжен продолж quota limit usage table bar timer days hours style resize lock notify alert reset auto continue resume", label: isRu ? "Лимиты, квоты по чатам, таймер сброса и автопродолжение" : "Limits, Per-Chat Quotas, Reset Timer & Auto-Continue", path: isRu ? "Виджеты → Лимиты и квоты" : "Widgets → Limits & Quotas", tab: "widgets", widgetSub: "limits" },
+      { k: "мини окно виджет капсул монитор tps график плавающ закреп размер удержан mini widget capsule monitor chart sparkline dock resize lock", label: isRu ? "Монитор TPS, график и мини-окно (капсула)" : "TPS Monitor, Chart & Mini Widget (Capsule)", path: isRu ? "Виджеты → TPS и монитор" : "Widgets → TPS & Monitor", tab: "widgets", widgetSub: "mini" },
+      { k: "карта экрана панель ввода расположение инструменты налезание пересечение зазор карандаш скриншот аннотатор контекст индикатор кольцо шкала токены шестеренк screen map composer tools placement inline overlap offset pencil badge annotator context window ring bar popover gear", label: isRu ? "Экран, панель ввода, индикатор контекста и кнопка ⚙" : "Screen Map, Composer Bar, Context Ring & ⚙ Button", path: isRu ? "Виджеты → Экран и ввод" : "Widgets → Screen & Composer", tab: "widgets", widgetSub: "composer" },
+      { k: "инструмент субагент тумблер браузер поиск веб актуальн год на лету правк контекст модел только чтение readonly слепых зон самопроверк chrome localhost стилизац арт рисован творч tool subagent browser web search freshness year live edit experimental blind-spot self-check art creative paint", label: isRu ? "Инструменты агента, веб-поиск и правки на лету" : "Agent Tools, Web Search & Live Edits", path: isRu ? "Агент → Инструменты" : "Agent → Tools", tab: "persona", agentSub: "tools" },
       { k: "характер персона промпт инструкц agents.md persona system prompt", label: isRu ? "Характер агента (для текущего чата)" : "Chat Agent Persona", path: isRu ? "Агент → Характер чата" : "Agent → Chat Persona", tab: "persona", agentSub: "persona" },
-      { k: "пресет профиль режим агент preset profile mode", label: isRu ? "Профили поведения агента" : "Agent Behavior Profiles", path: isRu ? "Агент → Профили агента" : "Agent → Agent Profiles", tab: "persona", agentSub: "presets" },
-      { k: "история черновик сообщен буфер навсегда бессрочно draft history last 20 permanent", label: isRu ? "Черновики и история последних 20 сообщений" : "Drafts & Last 20 Messages History", path: isRu ? "История" : "History", tab: "history" },
+      { k: "пресет профиль режим агент preset profile mode", label: isRu ? "Профили поведения агента" : "Agent Behavior Profiles", path: isRu ? "Агент → Профили" : "Agent → Profiles", tab: "persona", agentSub: "presets" },
+      { k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват gui тест capcut after effects биты звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (фон, GUI-тесты, Paint, CapCut / AE)" : "PC Control (Background, GUI Tests, Paint, CapCut / AE)", path: isRu ? "Агент → Управление ПК" : "Agent → PC Control", tab: "persona", agentSub: "pc-control" },
+      { k: "история черновик сообщен буфер навсегда бессрочно draft history last 20 permanent", label: isRu ? "Черновики и история последних 20 сообщений" : "Drafts & Last 20 Messages History", path: isRu ? "История → Черновики и история" : "History → Drafts & History", tab: "history", historySub: "input" },
+      { k: "экспорт скачать контекст чата zip архив export download chat context archive", label: isRu ? "Экспорт контекста чата в ZIP" : "Export Chat Context to ZIP", path: isRu ? "История → Экспорт ZIP" : "History → Export ZIP", tab: "history", historySub: "export" },
       { k: "мастерская правил rule rules", label: isRu ? "Мастерская: Правила (Rules)" : "Workshop: Rules", path: isRu ? "Мастерская → Правила" : "Workshop → Rules", tab: "workshop", wsSub: "rules" },
       { k: "мастерская скилл skill skills", label: isRu ? "Мастерская: Скиллы (Skills)" : "Workshop: Skills", path: isRu ? "Мастерская → Скиллы" : "Workshop → Skills", tab: "workshop", wsSub: "skills" },
       { k: "мастерская mcp сервер server", label: isRu ? "Мастерская: MCP-серверы" : "Workshop: MCP Servers", path: isRu ? "Мастерская → MCP" : "Workshop → MCP", tab: "workshop", wsSub: "mcp" },
       { k: "мастерская хук hook плагин plugin", label: isRu ? "Мастерская: Плагины и Хуки" : "Workshop: Plugins & Hooks", path: isRu ? "Мастерская → Плагины и Хуки" : "Workshop → Plugins & Hooks", tab: "workshop", wsSub: "hooks" },
-      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик масштаб scale zoom обновл бекап json сброс настроек system language update backup translator worklog reset", label: isRu ? "Язык, перевод мыслей и шагов, масштаб, сброс и обновления" : "Language, Translators, Scale, Reset & Updates", path: isRu ? "Настройки → Система и язык" : "Settings → System & Language", tab: "settings", setSub: "system" },
-      { k: "пресет сохранен профиль настроек переключ один клик шаблон экспорт импорт json бекап backup preset profile settings save switch export import", label: isRu ? "Пресеты настроек Rudex и бекап JSON (в 1 клик)" : "Saved Rudex Settings Presets & JSON Backup", path: isRu ? "Настройки → Пресеты" : "Settings → Presets", tab: "settings", setSub: "presets" },
-      { k: "окно rudex studio макет сайдбар тема дизайн масштаб шестеренк виджет window layout sidebar rail topbar scale gear", label: isRu ? "Дизайн, макет, масштаб окна Rudex и кнопка ⚙" : "Rudex Window Design, Scale & ⚙ Button", path: isRu ? "Настройки → Окно Rudex" : "Settings → Rudex Window", tab: "settings", setSub: "studio" },
-      { k: "клавиш хоткей shortcut hotkey keybind дзен zen скриншот карандаш annotator", label: isRu ? "Горячие клавиши, Дзен и скриншот с карандашом" : "Hotkeys, Zen Mode & Screenshot Annotator", path: isRu ? "Настройки → Клавиши" : "Settings → Hotkeys", tab: "settings", setSub: "hotkeys" },
-      { k: "голос диктовк волна микрофон аудио gemini дословн редактур задержк поиск веб актуальн год анимац плавност voice dictation memo waveform mic audio verbatim latency search freshness year animation motion", label: isRu ? "Голосовой ввод Gemini, веб-поиск и анимации" : "Gemini Voice, Web Search & Animations", path: isRu ? "Настройки → Голос и плавность" : "Settings → Voice & Motion", tab: "settings", setSub: "optimization" },
-    ].filter((it) => {
+      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик libretranslate google translate офлайн offline масштаб scale zoom анимац плавност обновл версия github sha-256 сброс опасная зона system language update version translator worklog animation motion reset danger", label: isRu ? "Язык, переводчик, масштаб, анимации, обновления и сброс" : "Language, Translator, Scale, Animations, Updates & Reset", path: isRu ? "Настройки → Система и язык" : "Settings → System & Language", tab: "settings", setSub: "system" },
+      { k: "голос диктовк волна микрофон аудио gemini stt wasapi дословн редактур задержк voice dictation memo waveform mic audio verbatim latency", label: isRu ? "Голосовой ввод Gemini (STT / WASAPI / волна)" : "Gemini Voice Input (STT / WASAPI / Memo)", path: isRu ? "Настройки → Голос" : "Settings → Voice", tab: "settings", setSub: "optimization" },
+      { k: "пресет сохранен профиль настроек переключ один клик шаблон экспорт импорт json бекап backup preset profile settings save switch export import", label: isRu ? "Пресеты настроек Rudex и бекап JSON (в 1 клик)" : "Saved Rudex Settings Presets & JSON Backup", path: isRu ? "Настройки → Пресеты и JSON" : "Settings → Presets & JSON", tab: "settings", setSub: "presets" },
+      { k: "окно rudex studio макет сайдбар тема дизайн масштаб window layout sidebar rail topbar scale", label: isRu ? "Дизайн, макет и масштаб окна Rudex" : "Rudex Window Design, Layout & Scale", path: isRu ? "Настройки → Окно Rudex" : "Settings → Rudex Window", tab: "settings", setSub: "studio" },
+      { k: "клавиш хоткей shortcut hotkey keybind дзен zen скриншот карандаш аннотатор annotator", label: isRu ? "Горячие клавиши, Дзен и аннотатор скриншотов" : "Hotkeys, Zen Mode & Screenshot Annotator", path: isRu ? "Настройки → Клавиши" : "Settings → Hotkeys", tab: "settings", setSub: "hotkeys" },
+    ];
+    const themePresets = spGetThemePresets();
+    for (let i = 0; i < themePresets.length; i += 1) {
+      const tp = themePresets[i];
+      if (!tp || !tp.id) continue;
+      baseEntries.push({
+        k: `тема theme preset палитра ${tp.id} ${tp.nameRu || ""} ${tp.nameEn || ""} ${tp.mode || ""} ${tp.badge || ""}`,
+        label: isRu ? `Тема: ${tp.nameRu || tp.nameEn || tp.id}` : `Theme: ${tp.nameEn || tp.nameRu || tp.id}`,
+        path: isRu ? "Оформление → Тема" : "Appearance → Theme",
+        tab: "appearance",
+        appSub: "theme",
+      });
+    }
+    return baseEntries.filter((it) => {
       const hay = `${it.k} ${it.label} ${it.path || ""}`.toLowerCase();
       return tokens.every((tok) => hay.includes(tok));
     });
@@ -8748,9 +10275,16 @@ function createStudioPanel(options) {
     if (hits.length === 0) {
       return `<div class="rx-search-empty">${escHtml(isRu ? "Ничего не найдено" : "No matches")}</div>`;
     }
-    return `<div class="rx-search-hits">${hits.slice(0, 6).map((q) =>
-      `<button type="button" class="btn btn-sm rx-search-hit-btn" data-action="jump-search-hit" data-tab="${escAttr(q.tab)}" data-app-sub="${escAttr(q.appSub || "")}" data-set-sub="${escAttr(q.setSub || "")}" data-widget-sub="${escAttr(q.widgetSub || "")}" data-agent-sub="${escAttr(q.agentSub || "")}" data-ws-sub="${escAttr(q.wsSub || "")}"><span class="rx-search-hit-label">${escHtml(q.label)}</span>${q.path ? `<span class="rx-search-hit-path">${escHtml(q.path)}</span>` : ""}</button>`
-    ).join("")}</div>`;
+    const shown = hits.slice(0, 12);
+    const activeIdx = typeof state.searchActiveIdx === "number" && state.searchActiveIdx >= 0 && state.searchActiveIdx < shown.length
+      ? state.searchActiveIdx
+      : -1;
+    const moreHtml = hits.length > 12
+      ? `<div class="rx-search-more">${escHtml(isRu ? `Ещё +${hits.length - 12}… уточните запрос` : `+${hits.length - 12} more… refine query`)}</div>`
+      : "";
+    return `<div class="rx-search-hits">${shown.map((q, idx) =>
+      `<button type="button" class="btn btn-sm rx-search-hit-btn rx-search-hit${idx === activeIdx ? " is-kb-active" : ""}" data-action="jump-search-hit" data-tab="${escAttr(q.tab)}" data-app-sub="${escAttr(q.appSub || "")}" data-set-sub="${escAttr(q.setSub || "")}" data-widget-sub="${escAttr(q.widgetSub || "")}" data-agent-sub="${escAttr(q.agentSub || "")}" data-history-sub="${escAttr(q.historySub || "")}" data-ws-sub="${escAttr(q.wsSub || "")}"><span class="rx-search-hit-label">${escHtml(q.label)}</span>${q.path ? `<span class="rx-search-hit-path">${escHtml(q.path)}</span>` : ""}</button>`
+    ).join("")}${moreHtml}</div>`;
   }
 
   function renderModalShell(skipAnim) {
@@ -8759,53 +10293,46 @@ function createStudioPanel(options) {
     const sui = spNormalizeStudioUi(state.settings.studioUi);
     const isRu = state.locale !== "en";
     const lwOn = Boolean(state.settings.limitsWidget && state.settings.limitsWidget.enabled);
+    const pcOn = Boolean(state.settings.pcControl && state.settings.pcControl.enabled === true);
     const navGroups = [
       {
-        label: isRu ? "Внешний вид" : "Look & Widgets",
+        label: isRu ? "Внешний вид" : "Appearance",
         items: [
           {
             id: "appearance",
             label: isRu ? "Оформление" : "Appearance",
             ic: "palette",
             title: tr.modalTitleAppearance,
-            sub: isRu ? "Темы, цвета сайдбара и границ, стили UI, обои, шрифты и прицел" : "Themes, sidebar & border colors, UI styles, wallpaper, fonts & picker",
+            sub: isRu ? "Темы, стили UI, обои и эффекты, формы, текст и элементы" : "Themes, UI styles, wallpaper & effects, surfaces, text & elements",
             dot: Boolean(state.appearanceDirty),
           },
           {
             id: "widgets",
             label: isRu ? "Виджеты" : "Widgets",
             ic: "gauge",
-            title: isRu ? "Виджеты, лимиты и монитор" : "Widgets, Limits & Monitor",
-            sub: isRu ? "Живые лимиты Antigravity, мини-окно TPS и экспорт чата в ZIP" : "Live Antigravity limits, mini TPS capsule & chat ZIP export",
+            title: isRu ? "Виджеты, лимиты и экран" : "Widgets, Limits & Screen",
+            sub: isRu ? "Лимиты и квоты чатов, TPS-монитор и панель ввода" : "Limits & per-chat quotas, TPS monitor & composer bar",
             dot: lwOn,
           },
         ],
       },
       {
-        label: isRu ? "Работа с агентом" : "Agent & Workspace",
+        label: isRu ? "Агент и чаты" : "Agent & Chats",
         items: [
           {
             id: "persona",
             label: isRu ? "Агент" : "Agent",
             ic: "persona",
-            title: isRu ? "Пульт агента и характер" : "Agent Hub & Persona",
-            sub: isRu ? "Инструменты, правки на лету без остановки, характер чата и пресеты" : "Tool toggles, inline live edits, chat persona & presets",
-            dot: Boolean(state.chatPersona.enabled || (state.chatAgentProfile && state.chatAgentProfile.enabled)),
-          },
-          {
-            id: "pc-control",
-            label: isRu ? "Управление ПК" : "PC Control",
-            ic: "monitor",
-            title: isRu ? "Продвинутое управление ПК (Rudex PC)" : "Advanced PC Control (Rudex PC)",
-            sub: isRu ? "Фоновое управление приложениями и окнами, GUI-тесты, Paint и мост CapCut/AE без перехвата мыши" : "Zero-hijack background apps & windows, live GUI testing, MS Paint & optional CapCut/AE bridge",
-            dot: Boolean(state.settings.pcControl && state.settings.pcControl.enabled === true),
+            title: isRu ? "Агент, характер и управление ПК" : "Agent, Persona & PC Control",
+            sub: isRu ? "Инструменты, характер чата, профили и фоновое управление ПК" : "Tools, chat persona, profiles & background PC control",
+            dot: Boolean(state.chatPersona.enabled || (state.chatAgentProfile && state.chatAgentProfile.enabled) || pcOn),
           },
           {
             id: "history",
             label: isRu ? "История" : "History",
             ic: "clock",
-            title: isRu ? "Черновики и история ввода" : "Drafts & Input History",
-            sub: isRu ? "Автосохранение текста и вложений в каждом чате + последние 20 отправок" : "Per-chat auto-saved drafts & your last 20 messages and attachments",
+            title: isRu ? "История, черновики и экспорт" : "History, Drafts & Export",
+            sub: isRu ? "Черновики чатов, последние 20 отправок и экспорт в ZIP" : "Per-chat drafts, last 20 messages & chat ZIP export",
             badge: state.inputHistory && state.inputHistory.draftCount > 0 ? String(state.inputHistory.draftCount) : "",
           },
           {
@@ -8825,16 +10352,16 @@ function createStudioPanel(options) {
             label: isRu ? "Настройки" : "Settings",
             ic: "gear",
             title: isRu ? "Настройки и система" : "Settings & System",
-            sub: isRu ? "Язык, пресеты настроек, голос Gemini, окно Rudex и горячие клавиши" : "Language, saved presets, Gemini Voice, Rudex window & hotkeys",
+            sub: isRu ? "Язык, голос Gemini, пресеты JSON, окно Rudex и клавиши" : "Language, Gemini Voice, JSON presets, Rudex window & hotkeys",
             dot: Boolean(state.update && state.update.available),
           },
         ],
       },
     ];
     const allTabs = navGroups.reduce((acc, g) => acc.concat(g.items), []);
-    const effTabId = state.activeTab === "monitor" || state.activeTab === "live-edits"
-      ? (state.activeTab === "live-edits" ? "persona" : "widgets")
-      : state.activeTab;
+    const effTabId = state.activeTab === "monitor"
+      ? "widgets"
+      : (state.activeTab === "live-edits" || state.activeTab === "pc-control" ? "persona" : state.activeTab);
     const current = allTabs.find((x) => x.id === effTabId) || allTabs[0];
     const isAppearanceTab = current.id === "appearance";
     const isDockableRightTab = isDockableTab(current.id);
@@ -8844,14 +10371,13 @@ function createStudioPanel(options) {
     let stickySubTabsHtml = "";
     let bodyHtml = "";
     if (current.id === "appearance") {
-      const appSub = state.appearanceSubTab || "theme";
+      const appSub = normalizeAppearanceSubTab(state.appearanceSubTab);
       const appSubTabs = [
         { id: "theme", label: tr.appSubTheme },
         { id: "uistyle", label: isRu ? "Стиль UI" : "UI Style" },
-        { id: "wallpaper", label: tr.appSubWallpaper },
-        { id: "surface", label: isRu ? "Рамки и фон" : "Surfaces" },
-        { id: "text", label: isRu ? "Шрифты" : "Fonts" },
-        { id: "corners", label: tr.appSubCorners },
+        { id: "wallpaper", label: isRu ? "Обои и эффекты" : "Wallpaper & Effects" },
+        { id: "surface", label: isRu ? "Формы и стекло" : "Surfaces & Glass" },
+        { id: "text", label: isRu ? "Текст и макет" : "Text & Layout" },
         { id: "greeting", label: tr.appSubGreeting },
         { id: "elements", label: isRu ? "Элементы" : "Elements" },
       ];
@@ -8864,12 +10390,11 @@ function createStudioPanel(options) {
       `;
       bodyHtml = renderAppearanceDrawerBody();
     } else if (current.id === "widgets") {
-      const wSec = state.widgetSubSection || "limits";
+      const wSec = normalizeWidgetSubSection(state.widgetSubSection);
       const wTabs = [
-        { id: "limits", label: isRu ? "Лимиты Antigravity" : "Antigravity Limits", dot: lwOn },
-        { id: "mini", label: isRu ? "Мини-окно (TPS)" : "Mini Widget (TPS)" },
-        { id: "composer", label: isRu ? "Панель ввода и экран" : "Composer & Screen" },
-        { id: "monitor", label: isRu ? "Монитор и Экспорт" : "Monitor & Export" },
+        { id: "limits", label: isRu ? "Лимиты и квоты" : "Limits & Quotas", dot: lwOn },
+        { id: "mini", label: isRu ? "TPS и монитор" : "TPS & Monitor" },
+        { id: "composer", label: isRu ? "Экран и ввод" : "Screen & Composer" },
       ];
       stickySubTabsHtml = `
         <div class="modal-sticky-subtabs">
@@ -8880,11 +10405,14 @@ function createStudioPanel(options) {
       `;
       bodyHtml = renderWidgetsTab();
     } else if (current.id === "persona") {
-      const aSub = state.agentSubTab || "tools";
+      const aSub = state.activeTab === "pc-control"
+        ? "pc-control"
+        : (["tools", "persona", "presets", "pc-control"].indexOf(state.agentSubTab) >= 0 ? state.agentSubTab : "tools");
       const aTabs = [
-        { id: "tools", label: isRu ? "Инструменты и правки" : "Tools & Live Edits" },
+        { id: "tools", label: isRu ? "Инструменты" : "Tools" },
         { id: "persona", label: isRu ? "Характер чата" : "Chat Persona", dot: Boolean(state.chatPersona.enabled) },
-        { id: "presets", label: isRu ? "Профили агента" : "Agent Profiles" },
+        { id: "presets", label: isRu ? "Профили" : "Profiles" },
+        { id: "pc-control", label: isRu ? "Управление ПК" : "PC Control", dot: pcOn },
       ];
       stickySubTabsHtml = `
         <div class="modal-sticky-subtabs">
@@ -8893,6 +10421,19 @@ function createStudioPanel(options) {
           </div>
         </div>
       `;
+      let pcControlHtml = "";
+      if (aSub === "pc-control" && typeof rv5RenderPcControlTabHtml === "function") {
+        const navPlat = typeof navigator !== "undefined" ? String(navigator.platform || navigator.userAgent || "") : "";
+        const detectedPlat = /mac/i.test(navPlat) ? "darwin" : (/linux/i.test(navPlat) ? "linux" : "win32");
+        pcControlHtml = rv5RenderPcControlTabHtml({
+          pcControl: state.settings.pcControl,
+          pcStatus: state.pcStatus,
+          keybindings: state.settings.keybindings,
+          isRu,
+          platform: detectedPlat,
+          isWindows: detectedPlat === "win32",
+        });
+      }
       bodyHtml = typeof rv5RenderAgentHubTabHtml === "function"
         ? rv5RenderAgentHubTabHtml({
             agentProfile: state.chatAgentProfile,
@@ -8901,6 +10442,7 @@ function createStudioPanel(options) {
             liveEditInline: state.settings.liveEditInline,
             optimization: state.settings.optimization,
             personaHtml: renderPersonaTab(),
+            pcControlHtml,
             isRu,
             newAgentPresetName: state.newAgentPresetName,
             agentSubTab: aSub,
@@ -8911,20 +10453,19 @@ function createStudioPanel(options) {
               : undefined,
           })
         : renderPersonaTab();
-    } else if (current.id === "pc-control") {
-      const navPlat = typeof navigator !== "undefined" ? String(navigator.platform || navigator.userAgent || "") : "";
-      const detectedPlat = /mac/i.test(navPlat) ? "darwin" : (/linux/i.test(navPlat) ? "linux" : "win32");
-      bodyHtml = typeof rv5RenderPcControlTabHtml === "function"
-        ? rv5RenderPcControlTabHtml({
-            pcControl: state.settings.pcControl,
-            pcStatus: state.pcStatus,
-            keybindings: state.settings.keybindings,
-            isRu,
-            platform: detectedPlat,
-            isWindows: detectedPlat === "win32",
-          })
-        : "";
     } else if (current.id === "history") {
+      const hSub = state.historySubTab === "export" ? "export" : "input";
+      const hTabs = [
+        { id: "input", label: isRu ? "Черновики и история" : "Drafts & History" },
+        { id: "export", label: isRu ? "Экспорт ZIP" : "Export ZIP" },
+      ];
+      stickySubTabsHtml = `
+        <div class="modal-sticky-subtabs">
+          <div class="subtab-bar">
+            ${hTabs.map((st) => `<button type="button" class="subtab-btn${st.id === hSub ? " is-active" : ""}" data-action="set-history-subtab" data-val="${st.id}">${escHtml(st.label)}</button>`).join("")}
+          </div>
+        </div>
+      `;
       bodyHtml = renderHistoryTab();
     } else if (current.id === "workshop") {
       const wsScope = (state.workshop && state.workshop.scope) || "global";
@@ -8935,7 +10476,7 @@ function createStudioPanel(options) {
         { id: "rules", label: `${isRu ? "Правила" : "Rules"} (${wsCount(wsData && wsData.rules)})` },
         { id: "skills", label: `${isRu ? "Скиллы" : "Skills"} (${wsCount(wsData && wsData.skills)})` },
         { id: "mcp", label: `MCP (${wsCount(wsData && wsData.mcpServers)})` },
-        { id: "hooks", label: isRu ? "Плагины и Хуки" : "Plugins & Hooks" },
+        { id: "hooks", label: isRu ? "Плагины и хуки" : "Plugins & Hooks" },
       ];
       stickySubTabsHtml = `
         <div class="modal-sticky-subtabs">
@@ -8949,8 +10490,8 @@ function createStudioPanel(options) {
       const sSub = ["system", "presets", "optimization", "studio", "hotkeys"].indexOf(state.settingsSubTab) >= 0 ? state.settingsSubTab : "system";
       const sTabs = [
         { id: "system", label: isRu ? "Система и язык" : "System & Language" },
-        { id: "presets", label: isRu ? "Пресеты" : "Presets", dot: Array.isArray(state.settings.settingsPresets) && state.settings.settingsPresets.length > 0 },
-        { id: "optimization", label: isRu ? "Голос и плавность" : "Voice & Motion" },
+        { id: "optimization", label: isRu ? "Голос" : "Voice" },
+        { id: "presets", label: isRu ? "Пресеты и JSON" : "Presets & JSON", dot: Array.isArray(state.settings.settingsPresets) && state.settings.settingsPresets.length > 0 },
         { id: "studio", label: isRu ? "Окно Rudex" : "Rudex Window" },
         { id: "hotkeys", label: isRu ? "Клавиши" : "Hotkeys" },
       ];
@@ -8970,6 +10511,23 @@ function createStudioPanel(options) {
     const showHeaderSearch = !isAppearanceDrawer && (sui.windowLayout === "rail" || sui.windowLayout === "topbar");
     const canUndo = state.appearanceUndoStack.length > 0;
     const canRedo = state.appearanceRedoStack.length > 0;
+    const effAppSubForReset = normalizeAppearanceSubTab(state.appearanceSubTab);
+    const dirtyConfirmHtml = state.pendingDirtyNav && state.appearanceDirty ? `
+      <div class="rx-dirty-modal-overlay" data-action="dirty-nav-stay-backdrop">
+        <div class="rx-dirty-modal rx-dirty-confirm-bar" role="alertdialog" aria-modal="true" aria-label="${escAttr(isRu ? "Сохранить изменения" : "Save changes")}">
+          <div class="rx-dirty-modal-head">
+            <span class="rx-dirty-modal-dot" aria-hidden="true"></span>
+            <span class="rx-dirty-modal-title">${escHtml(isRu ? "Сохранить изменения" : "Save changes")}</span>
+          </div>
+          <p class="rx-dirty-confirm-text">${escHtml(isRu ? "Вы изменили оформление, но ещё не нажали «Применить». Сохранить изменения перед выходом?" : "You modified appearance settings without applying them. Save changes before leaving?")}</p>
+          <div class="rx-dirty-confirm-actions">
+            <button type="button" class="btn btn-sm btn-ghost" data-action="dirty-nav-stay">${escHtml(isRu ? "Остаться" : "Stay")}</button>
+            <button type="button" class="btn btn-sm btn-danger" data-action="dirty-nav-discard">${escHtml(isRu ? "Не сохранять" : "Discard")}</button>
+            <button type="button" class="btn btn-sm btn-primary" data-action="dirty-nav-save">${escHtml(isRu ? "Сохранить" : "Save")}</button>
+          </div>
+        </div>
+      </div>
+    ` : "";
 
     return `
       <div class="modal-backdrop${isAppearanceDrawer ? " is-appearance-live" : ""}" data-action="backdrop-close">
@@ -8981,7 +10539,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.1.0")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.3.0")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -9024,28 +10582,16 @@ function createStudioPanel(options) {
                 <div class="sidebar-foot-row">
                   <div class="sidebar-quick-actions">
                     <button type="button" class="lang-pill-btn" data-action="toggle-locale" title="${escAttr(tr.tooltipLang)}">${state.locale === "en" ? "EN" : "RU"}</button>
-                    <button type="button" class="icon-btn" data-action="open-export-limits" title="${escAttr(isRu ? "Скачать контекст чата (ZIP)" : "Download Chat Context (ZIP)")}">${iconSvg("download", 13)}</button>
+                    <button type="button" class="icon-btn" data-action="open-export-limits" title="${escAttr(isRu ? "Экспорт чата в ZIP (История → Экспорт ZIP)" : "Export chat to ZIP (History → Export ZIP)")}" aria-label="${escAttr(isRu ? "Экспорт чата в ZIP" : "Export chat to ZIP")}">${iconSvg("download", 13)}</button>
                   </div>
                   <span class="kbd" title="${escAttr(tr.hkToggleModal)}">${escHtml(toggleStudioKb)}</span>
                 </div>
-                ${state.confirmResetAll ? `
-                  <div class="sidebar-reset-confirm">
-                    <button type="button" class="btn btn-sm btn-danger" style="flex:1;justify-content:center" data-action="confirm-reset-all-settings">${escHtml(isRu ? "Точно сбросить" : "Confirm")}</button>
-                    <button type="button" class="btn btn-sm" data-action="cancel-reset-all-settings">${escHtml(isRu ? "Отмена" : "Cancel")}</button>
-                  </div>
-                ` : `
-                  <button type="button" class="sidebar-reset-btn" data-action="reset-all-settings" title="${escAttr(isRu ? "Сбросить все настройки Rudex к значениям по умолчанию" : "Reset all Rudex settings to defaults")}">
-                    ${iconSvg("reset", 12)}
-                    <span class="sidebar-reset-label">${escHtml(isRu ? "Сбросить все настройки" : "Reset all settings")}</span>
-                  </button>
-                `}
               </div>
             </aside>
           `}
           <section class="modal-main">
             <header class="modal-header">
               <div style="display:flex;align-items:center;gap:8px;min-width:0">
-                ${isAppearanceDrawer ? `<button type="button" class="icon-btn" data-action="toggle-appearance-dock" title="${escAttr(tr.appDockCenterBtn)}">${iconSvg("back", 15)}</button>` : ""}
                 <div style="min-width:0">
                   <h2 class="modal-title">${escHtml(current.title)}</h2>
                   <p class="modal-sub">${escHtml(current.sub)}</p>
@@ -9067,9 +10613,18 @@ function createStudioPanel(options) {
                     <span>${escHtml(isAppearanceDrawer ? tr.appDockCenterBtn : tr.appDockRightBtn)}</span>
                   </button>
                 ` : ""}
-                <button type="button" class="icon-btn" data-action="close-modal" title="${escAttr(tr.tooltipClose)}">${iconSvg("close", 15)}</button>
+                <button type="button" class="icon-btn" data-action="close-modal" title="${escAttr(tr.tooltipClose)}" aria-label="${escAttr(tr.tooltipClose)}">${iconSvg("close", 15)}</button>
               </div>
             </header>
+            ${isAppearanceDrawer ? `
+              <div class="rx-drawer-search-wrap">
+                <div class="rx-search-box">
+                  <input type="text" class="rx-search-input" data-role="settingsSearch" value="${escAttr(state.settingsSearchQuery || "")}" placeholder="${isRu ? "Поиск настроек… (Ctrl+F)" : "Search settings… (Ctrl+F)"}"/>
+                  <button type="button" class="rx-search-clear${hasSearchVal ? " is-shown" : ""}" data-action="clear-search" data-role="searchClear" aria-label="${isRu ? "Очистить" : "Clear"}">×</button>
+                </div>
+                <div data-role="searchHits">${searchHitsHtml}</div>
+              </div>
+            ` : ""}
             ${stickySubTabsHtml}
             <div class="modal-body">${bodyHtml}</div>
             ${isAppearanceTab ? `
@@ -9077,17 +10632,18 @@ function createStudioPanel(options) {
                 <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1">
                   <button type="button" class="icon-btn" data-action="undo-appearance" data-role="appUndoBtn" ${canUndo ? "" : "disabled"} title="${escAttr(isRu ? "Отменить изменение" : "Undo")}">${iconSvg("undo", 13)}</button>
                   <button type="button" class="icon-btn" data-action="redo-appearance" data-role="appRedoBtn" ${canRedo ? "" : "disabled"} title="${escAttr(isRu ? "Повторить изменение" : "Redo")}">${iconSvg("redo", 13)}</button>
-                  <button type="button" class="btn btn-sm btn-ghost" data-action="reset-appearance" title="${escAttr(isRu ? "Сбросить настройки только этой вкладки" : "Reset only this tab's settings")}">${escHtml(
-                    state.appearanceSubTab === "corners" ? (isRu ? "Сбросить углы" : "Reset corners")
-                    : state.appearanceSubTab === "theme" ? (isRu ? "Сбросить тему" : "Reset theme")
-                    : state.appearanceSubTab === "uistyle" ? (isRu ? "Сбросить стиль UI" : "Reset UI style")
-                    : state.appearanceSubTab === "wallpaper" ? (isRu ? "Сбросить обои" : "Reset wallpaper")
-                    : state.appearanceSubTab === "surface" ? (isRu ? "Сбросить рамки и фон" : "Reset surfaces")
-                    : state.appearanceSubTab === "text" ? (isRu ? "Сбросить шрифты" : "Reset fonts")
-                    : state.appearanceSubTab === "greeting" ? (isRu ? "Сбросить приветствие" : "Reset greeting")
-                    : state.appearanceSubTab === "elements" ? (isRu ? "Сбросить элементы" : "Reset elements")
-                    : tr.appResetBtn
-                  )}</button>
+                  ${state.pendingConfirmKey === `reset-appearance:${effAppSubForReset}`
+                    ? `<span class="rx-inline-confirm-row"><button type="button" class="btn btn-sm btn-danger" data-action="reset-appearance" data-confirmed="1">${escHtml(isRu ? "Точно сбросить" : "Confirm reset")}</button><button type="button" class="btn btn-sm btn-ghost" data-action="cancel-inline-confirm">${escHtml(isRu ? "Нет" : "No")}</button></span>`
+                    : `<button type="button" class="btn btn-sm btn-ghost" data-action="reset-appearance" title="${escAttr(isRu ? "Сбросить настройки только этой вкладки" : "Reset only this tab's settings")}">${escHtml(
+                        effAppSubForReset === "theme" ? (isRu ? "Сбросить тему" : "Reset theme")
+                        : effAppSubForReset === "uistyle" ? (isRu ? "Сбросить стиль UI" : "Reset UI style")
+                        : effAppSubForReset === "wallpaper" ? (isRu ? "Сбросить обои и эффекты" : "Reset wallpaper & effects")
+                        : effAppSubForReset === "surface" ? (isRu ? "Сбросить формы и стекло" : "Reset surfaces & corners")
+                        : effAppSubForReset === "text" ? (isRu ? "Сбросить текст и макет" : "Reset text & layout")
+                        : effAppSubForReset === "greeting" ? (isRu ? "Сбросить приветствие" : "Reset greeting")
+                        : effAppSubForReset === "elements" ? (isRu ? "Сбросить элементы" : "Reset elements")
+                        : tr.appResetBtn
+                      )}</button>`}
                   <span class="${state.toastMsg ? "studio-toast-pill" : (state.appearanceDirty ? "studio-dirty-pill" : "studio-toast-pill")}${state.toastError ? " is-err" : ""}" data-role="toast">${escHtml(state.toastMsg || (state.appearanceDirty ? tr.appDirtyBadge : ""))}</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
@@ -9095,10 +10651,11 @@ function createStudioPanel(options) {
                   <button type="button" class="btn btn-sm${state.appearanceDirty ? " btn-primary" : ""}" data-action="apply-appearance">${iconSvg("check", 12)}${escHtml(tr.appApplyBtn)}</button>
                 </div>
               </footer>
-            ` : `<div class="modal-global-toast${state.toastMsg ? " is-visible" : ""}${state.toastError ? " is-err" : ""}" data-role="toast">${escHtml(state.toastMsg)}</div>`}
+            ` : (current.id === "persona" && (state.agentSubTab || "tools") === "persona" ? "" : `<div class="modal-global-toast${state.toastMsg ? " is-visible" : ""}${state.toastError ? " is-err" : ""}" data-role="toast">${escHtml(state.toastMsg)}</div>`)}
           </section>
           <span class="resize-hud-badge" data-role="studioResizeHud"></span>
           <div class="modal-resize-grip" data-studio-resize="1" title="${escAttr(tr.studioResizeGripTip)}"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M11 5L5 11M11 9L9 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
+          ${dirtyConfirmHtml}
         </div>
       </div>
     `;
@@ -9392,9 +10949,60 @@ function createStudioPanel(options) {
     return !(a.right + p <= b.left || a.left - p >= b.right || a.bottom + p <= b.top || a.top - p >= b.bottom);
   }
 
+  const OV_KEYWORD_RES = [
+    /(?:^|[^\p{L}\p{N}_])(?:обзор|overview)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:проверка\s+изменений|просмотр\s+изменений|review\s+changes)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:файлы|files)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:терминал|terminal)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:плагины|plugins)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:субагенты|subagents)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:фоновые\s+задачи|background\s+tasks)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:артефакты|artifacts)(?=$|[^\p{L}\p{N}_])/iu,
+  ];
+
+  function isAnyWidgetVisibleForDodge() {
+    if (state.destroyed || !state.mounted || !state.settings) return false;
+    if (state.settings.zenMode || state.viewportTinyHide) return false;
+    const lw = state.settings.limitsWidget;
+    const limOn = Boolean(lw && lw.enabled);
+    const onlyLim = Boolean(limOn && lw.onlyLimitsMode);
+    const tpsOn = !onlyLim && normalizeDockPosition(state.settings.dockPosition) !== "hidden";
+    return tpsOn || limOn;
+  }
+
+  function prefersReducedMotionNow() {
+    const animMode = state.settings && state.settings.optimization && state.settings.optimization.animMode;
+    if (animMode === "reduced") return true;
+    try {
+      if (win && typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        return true;
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  function isOverlayDodgeDeltaSignificant(prev, next) {
+    if (!prev || !next) return true;
+    if (prev.modalFlag !== next.modalFlag) return true;
+    if (prev.ov.length !== next.ov.length) return true;
+    const keys = ["sidebarRight", "headerTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerTop", "composerBottom", "composerRight"];
+    for (let i = 0; i < keys.length; i += 1) {
+      if (Math.abs((prev.hm[keys[i]] || 0) - (next.hm[keys[i]] || 0)) >= 2) return true;
+    }
+    for (let i = 0; i < next.ov.length; i += 1) {
+      const a = prev.ov[i];
+      const b = next.ov[i];
+      if (!a || !b) return true;
+      if (Math.abs(a.left - b.left) >= 2 || Math.abs(a.top - b.top) >= 2 || Math.abs(a.right - b.right) >= 2 || Math.abs(a.bottom - b.bottom) >= 2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function collectNativeOverlayRects(vw, vh) {
     const out = [];
-    if (!doc || !win) return out;
+    if (!doc || !win || !isAnyWidgetVisibleForDodge()) return out;
     const seen = new Set();
     const isSelfOrBg = (el) => {
       if (!el || el.nodeType !== 1) return true;
@@ -9454,7 +11062,7 @@ function createStudioPanel(options) {
     try {
       // 1. Explicit Radix / ARIA floating popovers, dropdown menus, and native Overview panel class
       if (typeof doc.querySelectorAll === "function") {
-        const sel = '[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"], [data-slot*="popover"], [data-slot*="dropdown"], .animate-overview-panel, [data-testid*="overview"]';
+        const sel = '[data-popover-popup], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"], [data-slot*="popover"], [data-slot*="dropdown"], .animate-overview-panel, [data-testid*="overview"]';
         const nodes = doc.querySelectorAll(sel);
         for (let i = 0; nodes && i < nodes.length && i < 32; i += 1) {
           const n = nodes[i];
@@ -9486,16 +11094,6 @@ function createStudioPanel(options) {
 
       // 2. Targeted detector for Antigravity's top-right Overview ("Обзор / Проверка изменений / Файлы / Терминал / Плагины / Фоновые задачи")
       // Uses Unicode-safe boundaries (JS \b fails on Cyrillic!) and works even when Overview is rendered inside <main>!
-      const ovKeywordRes = [
-        /(?:^|[^\p{L}\p{N}_])(?:обзор|overview)(?=$|[^\p{L}\p{N}_])/iu,
-        /(?:^|[^\p{L}\p{N}_])(?:проверка\s+изменений|просмотр\s+изменений|review\s+changes)(?=$|[^\p{L}\p{N}_])/iu,
-        /(?:^|[^\p{L}\p{N}_])(?:файлы|files)(?=$|[^\p{L}\p{N}_])/iu,
-        /(?:^|[^\p{L}\p{N}_])(?:терминал|terminal)(?=$|[^\p{L}\p{N}_])/iu,
-        /(?:^|[^\p{L}\p{N}_])(?:плагины|plugins)(?=$|[^\p{L}\p{N}_])/iu,
-        /(?:^|[^\p{L}\p{N}_])(?:субагенты|subagents)(?=$|[^\p{L}\p{N}_])/iu,
-        /(?:^|[^\p{L}\p{N}_])(?:фоновые\s+задачи|background\s+tasks)(?=$|[^\p{L}\p{N}_])/iu,
-        /(?:^|[^\p{L}\p{N}_])(?:артефакты|artifacts)(?=$|[^\p{L}\p{N}_])/iu,
-      ];
       const matchesOverviewCard = (el) => {
         if (!el || isSelfOrBg(el) || containsChatOrComposer(el)) return false;
         if (typeof el.getBoundingClientRect !== "function") return false;
@@ -9504,13 +11102,12 @@ function createStudioPanel(options) {
         const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
         if (txt.length < 12 || txt.length > 900) return false;
         let kwHits = 0;
-        for (let ki = 0; ki < ovKeywordRes.length; ki += 1) {
-          if (ovKeywordRes[ki].test(txt)) kwHits += 1;
+        for (let ki = 0; ki < OV_KEYWORD_RES.length; ki += 1) {
+          if (OV_KEYWORD_RES[ki].test(txt)) kwHits += 1;
         }
         return kwHits >= 2;
       };
 
-      let foundOverview = false;
       if (typeof doc.elementsFromPoint === "function") {
         const probes = [
           [Math.max(40, vw - 70), 96],
@@ -9531,26 +11128,11 @@ function createStudioPanel(options) {
               checkedAnc.add(cur);
               if (matchesOverviewCard(cur)) {
                 pushBoundedPopover(cur, 540, 740);
-                foundOverview = true;
                 break;
               }
               cur = cur.parentElement;
               up += 1;
             }
-          }
-        }
-      }
-
-      // 2b. Fallback DOM scan for top-right positioned Overview cards (runs whenever Overview wasn't matched yet)
-      if (!foundOverview && typeof doc.querySelectorAll === "function") {
-        const candidates = doc.querySelectorAll('div[class*="rounded-"], div[class*="shadow-"], section[class*="rounded-"]');
-        for (let i = 0; candidates && i < candidates.length && i < 240; i += 1) {
-          const el = candidates[i];
-          if (!el || seen.has(el)) continue;
-          if (matchesOverviewCard(el)) {
-            pushBoundedPopover(el, 540, 740);
-            foundOverview = true;
-            break;
           }
         }
       }
@@ -9611,11 +11193,11 @@ function createStudioPanel(options) {
     if (mountEl.classList && typeof mountEl.classList.remove === "function") {
       mountEl.classList.remove("is-overlay-hidden");
     }
-    if (mountEl.style) mountEl.style.transform = "";
+    const mode = opts.mode || "top-right";
+    if (mountEl.style) mountEl.style.transform = mode === "middle-right" ? "none" : "";
     const overlays = Array.isArray(opts.overlays) ? opts.overlays : [];
     const avoidExtra = Array.isArray(opts.avoidExtra) ? opts.avoidExtra.filter(Boolean) : [];
     const hm = opts.hm;
-    const mode = opts.mode || "top-right";
     const compBox = hm.composerRight > hm.composerLeft && hm.composerBottom > hm.composerTop
       ? { left: hm.composerLeft, top: hm.composerTop, right: hm.composerRight, bottom: hm.composerBottom }
       : null;
@@ -9637,9 +11219,13 @@ function createStudioPanel(options) {
       top = hm.vh - opts.bottom - h;
     }
     const baseRect = { left, top, right: left + w, bottom: top + h };
-    const hits = overlays.filter((ov) => rectsOverlapWithPad(baseRect, ov, 8));
-    const hitsSibling = avoidExtra.some((ex) => rectsOverlapWithPad(baseRect, ex, 6));
-    const hitsComposerDirectly = Boolean(isBottomSlot && compBox && rectsOverlapWithPad(baseRect, compBox, 4));
+    // Strict real geometric collision (2px margin). Always honor right drawer collision (__isDrawer) even for inline-header widgets!
+    const effectiveOverlays = mode === "inline-header"
+      ? overlays.filter((ov) => ov && (ov.__isDrawer || (ov.top < hm.headerBottom - 2 && ov.top < baseRect.bottom - 1)))
+      : overlays;
+    const hits = effectiveOverlays.filter((ov) => rectsOverlapWithPad(baseRect, ov, 2));
+    const hitsSibling = avoidExtra.some((ex) => rectsOverlapWithPad(baseRect, ex, 4));
+    const hitsComposerDirectly = Boolean(isBottomSlot && compBox && rectsOverlapWithPad(baseRect, compBox, 2));
     if (hits.length === 0 && !hitsComposerDirectly && !hitsSibling) return;
 
     const safeLeft = Math.max(12, hm.sidebarRight > 0 ? hm.sidebarRight + 12 : 12);
@@ -9825,13 +11411,38 @@ function createStudioPanel(options) {
     }
   }
 
+  function getWidgetRestTransform(el) {
+    if (!el) return "";
+    const cls = String(el.className || "");
+    return cls.includes("dock-middle-right") || cls.includes("has-explicit-top") ? "none" : "";
+  }
+
   function cancelWidgetGlide(el) {
     if (!el) return;
+    el.__rudexGlideSeq = (el.__rudexGlideSeq || 0) + 1;
+    if (el.__rudexGlideRafId && win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(el.__rudexGlideRafId); } catch (_e) {}
+    }
+    el.__rudexGlideRafId = 0;
     try {
       const anim = el.__rudexGlideAnim;
+      el.__rudexGlideAnim = null;
       if (anim && typeof anim.cancel === "function") anim.cancel();
-    } catch (_e) {}
-    el.__rudexGlideAnim = null;
+    } catch (_e) {
+      el.__rudexGlideAnim = null;
+    }
+    if (el.__rudexGlideTimer && win && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(el.__rudexGlideTimer); } catch (_e) {}
+      el.__rudexGlideTimer = null;
+    }
+    if (el.style) {
+      el.style.transition = "";
+      el.style.willChange = "";
+      el.style.transformOrigin = "";
+      if (!String(el.className || "").includes("is-dragging")) {
+        el.style.transform = getWidgetRestTransform(el);
+      }
+    }
   }
 
   function captureWidgetVisualRect(el) {
@@ -9840,8 +11451,7 @@ function createStudioPanel(options) {
     if (cls.includes("is-hidden") || cls.includes("rx-zen-hidden") || cls.includes("is-overlay-hidden") || cls.includes("is-dragging") || cls.includes("is-resizing")) {
       return null;
     }
-    const animMode = state.settings && state.settings.optimization && state.settings.optimization.animMode;
-    if (animMode === "reduced") return null;
+    if (prefersReducedMotionNow()) return null;
     try {
       const r = el.getBoundingClientRect();
       if (!r || r.width < 12 || r.height < 12) return null;
@@ -9852,18 +11462,20 @@ function createStudioPanel(options) {
   }
 
   function animateWidgetGlide(el, prevRect) {
-    if (!el || !prevRect || typeof el.getBoundingClientRect !== "function" || typeof el.animate !== "function") return;
+    if (!el || !prevRect || typeof el.getBoundingClientRect !== "function") return;
     const cls = String(el.className || "");
     if (cls.includes("is-hidden") || cls.includes("rx-zen-hidden") || cls.includes("is-overlay-hidden") || cls.includes("is-dragging") || cls.includes("is-resizing")) {
       cancelWidgetGlide(el);
       return;
     }
-    const animMode = state.settings && state.settings.optimization && state.settings.optimization.animMode;
-    if (animMode === "reduced") {
+    if (prefersReducedMotionNow()) {
       cancelWidgetGlide(el);
       return;
     }
+    const animMode = state.settings && state.settings.optimization && state.settings.optimization.animMode;
     cancelWidgetGlide(el);
+    const mySeq = (el.__rudexGlideSeq || 0) + 1;
+    el.__rudexGlideSeq = mySeq;
     let nextRect = null;
     try {
       nextRect = el.getBoundingClientRect();
@@ -9871,32 +11483,236 @@ function createStudioPanel(options) {
       nextRect = null;
     }
     if (!nextRect || nextRect.width < 12 || nextRect.height < 12) return;
-    const dx = Math.round((prevRect.left - nextRect.left) * 10) / 10;
-    const dy = Math.round((prevRect.top - nextRect.top) * 10) / 10;
+    const dw = Math.abs(prevRect.width - nextRect.width);
+    const dh = Math.abs(prevRect.height - nextRect.height);
+    const isSizeMorph = dw >= 18 || dh >= 18;
+    const originX = cls.includes("right") || cls.includes("inline-header") ? "right" : (cls.includes("center") ? "center" : "left");
+    const originY = cls.includes("bottom") ? "bottom" : "top";
+    const rawDx = isSizeMorph
+      ? (originX === "right"
+          ? (prevRect.left + prevRect.width) - (nextRect.left + nextRect.width)
+          : (originX === "center"
+              ? (prevRect.left + prevRect.width / 2) - (nextRect.left + nextRect.width / 2)
+              : prevRect.left - nextRect.left))
+      : (prevRect.left - nextRect.left);
+    const rawDy = isSizeMorph
+      ? (originY === "bottom"
+          ? (prevRect.top + prevRect.height) - (nextRect.top + nextRect.height)
+          : prevRect.top - nextRect.top)
+      : (prevRect.top - nextRect.top);
+    const dx = Math.round(rawDx * 10) / 10;
+    const dy = Math.round(rawDy * 10) / 10;
     const dist = Math.hypot(dx, dy);
-    if (!Number.isFinite(dist) || dist < 1.5 || dist > 1800) return;
-    const baseMs = animMode === "snappy" ? 160 : Math.min(310, Math.max(210, Math.round(185 + dist * 0.18)));
-    try {
-      const anim = el.animate(
-        [
-          { transform: `translate3d(${dx}px, ${dy}px, 0)` },
-          { transform: "translate3d(0, 0, 0)" },
-        ],
-        {
-          duration: baseMs,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-          fill: "none",
+    // 4px movement deadzone prevents jittery micro-repositioning noise (unless S <-> M size morph occurred)
+    if (!isSizeMorph && (!Number.isFinite(dist) || dist < 4 || dist > 1800)) return;
+    if (isSizeMorph && dist > 1800) return;
+    const durMs = isSizeMorph
+      ? (animMode === "snappy" ? 170 : 250)
+      : (animMode === "snappy" ? 200 : 320);
+    const fromSx = isSizeMorph ? Math.max(0.88, Math.min(1.12, prevRect.width / Math.max(1, nextRect.width))) : 1;
+    const fromSy = isSizeMorph ? Math.max(0.84, Math.min(1.14, prevRect.height / Math.max(1, nextRect.height))) : 1;
+    const fromTransform = isSizeMorph
+      ? `translate3d(${dx}px, ${dy}px, 0) scale(${fromSx.toFixed(3)}, ${fromSy.toFixed(3)})`
+      : `translate3d(${dx}px, ${dy}px, 0)`;
+    const clearGlideStyle = () => {
+      // Strictly ignore async cancel/finish callbacks from superseded animations!
+      if (el.__rudexGlideSeq !== mySeq) return;
+      if (el.__rudexGlideRafId && win && typeof win.cancelAnimationFrame === "function") {
+        try { win.cancelAnimationFrame(el.__rudexGlideRafId); } catch (_e) {}
+        el.__rudexGlideRafId = 0;
+      }
+      if (el.__rudexGlideTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(el.__rudexGlideTimer);
+        el.__rudexGlideTimer = null;
+      }
+      if (el.style && !String(el.className || "").includes("is-dragging")) {
+        el.style.transition = "";
+        el.style.willChange = "";
+        el.style.transformOrigin = "";
+        el.style.transform = getWidgetRestTransform(el);
+      }
+    };
+    // Prefer GPU compositor WAAPI FLIP (continuous mid-flight retargeting via live getBoundingClientRect before cancel)
+    if (typeof el.animate === "function") {
+      try {
+        if (el.style) {
+          el.style.willChange = isSizeMorph ? "transform, opacity" : "transform";
+          if (isSizeMorph) el.style.transformOrigin = `${originX} ${originY}`;
         }
-      );
-      el.__rudexGlideAnim = anim;
-      if (anim && typeof anim.addEventListener === "function") {
-        const clearRef = () => {
+        const keyframes = isSizeMorph
+          ? [
+              { transform: fromTransform, opacity: 0.9 },
+              { transform: "translate3d(0, 0, 0) scale(1, 1)", opacity: 1 },
+            ]
+          : [
+              { transform: fromTransform },
+              { transform: "translate3d(0, 0, 0)" },
+            ];
+        const anim = el.animate(
+          keyframes,
+          { duration: durMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "none" }
+        );
+        el.__rudexGlideAnim = anim;
+        const onAnimDone = () => {
+          if (el.__rudexGlideSeq !== mySeq) return;
           if (el.__rudexGlideAnim === anim) el.__rudexGlideAnim = null;
+          clearGlideStyle();
         };
-        anim.addEventListener("finish", clearRef, { once: true });
-        anim.addEventListener("cancel", clearRef, { once: true });
+        if (anim && typeof anim.addEventListener === "function") {
+          anim.addEventListener("finish", onAnimDone);
+          anim.addEventListener("cancel", onAnimDone);
+        }
+        if (win && typeof win.setTimeout === "function") {
+          el.__rudexGlideTimer = win.setTimeout(onAnimDone, durMs + 60);
+        }
+        return;
+      } catch (_e) {
+        clearGlideStyle();
+      }
+    }
+    // Single-pass rAF-batched CSS transition FLIP fallback (zero forced offsetWidth double-reflow!)
+    if (el.style) {
+      try {
+        el.style.willChange = "transform";
+        if (isSizeMorph) el.style.transformOrigin = `${originX} ${originY}`;
+        el.style.transition = "none";
+        el.style.transform = fromTransform;
+        const startTransition = () => {
+          el.__rudexGlideRafId = 0;
+          if (el.__rudexGlideSeq !== mySeq || !el.style || String(el.className || "").includes("is-dragging")) return;
+          el.style.transition = `transform ${durMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+          el.style.transform = "translate3d(0, 0, 0)";
+        };
+        if (win && typeof win.requestAnimationFrame === "function") {
+          el.__rudexGlideRafId = win.requestAnimationFrame(startTransition);
+        } else {
+          startTransition();
+        }
+        if (typeof el.addEventListener === "function") {
+          el.addEventListener("transitionend", function onEnd(ev) {
+            if (ev && ev.propertyName && ev.propertyName !== "transform") return;
+            if (typeof el.removeEventListener === "function") el.removeEventListener("transitionend", onEnd);
+            clearGlideStyle();
+          });
+        }
+        if (win && typeof win.setTimeout === "function") {
+          el.__rudexGlideTimer = win.setTimeout(clearGlideStyle, durMs + 90);
+        }
+      } catch (_e) {
+        clearGlideStyle();
+      }
+    }
+  }
+
+  function rectOverlapArea(a, b, pad) {
+    const p = pad || 0;
+    const x = Math.max(0, Math.min(a.right + p, b.right + p) - Math.max(a.left - p, b.left - p));
+    const y = Math.max(0, Math.min(a.bottom + p, b.bottom + p) - Math.max(a.top - p, b.top - p));
+    return x * y;
+  }
+
+  function collectReadableObstacleRects(hm) {
+    const textRects = [];
+    if (!doc || typeof doc.querySelectorAll !== "function") return textRects;
+    try {
+      const nodes = doc.querySelectorAll('main p, main pre, main li, main h1, main h2, main h3, [data-testid*="message"], .prose');
+      for (let i = 0; nodes && i < nodes.length && i < 160; i += 1) {
+        const n = nodes[i];
+        if (!n || (n.closest && n.closest("#rudex-studio-host")) || typeof n.getBoundingClientRect !== "function") continue;
+        const r = n.getBoundingClientRect();
+        if (!r || r.width < 20 || r.height < 8 || r.bottom < hm.headerBottom || r.top > hm.vh) continue;
+        textRects.push({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) });
       }
     } catch (_e) {}
+    return textRects;
+  }
+
+  function pickSmartAutoFallbackSlot(hm, wW, wH, resolvedOverlays, avoidExtra) {
+    const vw = Math.max(320, hm.vw || 960);
+    const vh = Math.max(240, hm.vh || 640);
+    const safeLeft = hm.sidebarRight > 0 ? hm.sidebarRight + 12 : 12;
+    const safeTop = Math.max(12, hm.headerBottom + 8);
+    const compBox = hm.composerRight > hm.composerLeft && hm.composerBottom > hm.composerTop
+      ? { left: hm.composerLeft, top: hm.composerTop, right: hm.composerRight, bottom: hm.composerBottom }
+      : null;
+    const overlays = Array.isArray(resolvedOverlays) ? resolvedOverlays : [];
+    const siblings = Array.isArray(avoidExtra) ? avoidExtra : [];
+    const textRects = collectReadableObstacleRects(hm);
+
+    // Determine right edge of chat column (respecting open right artifact/preview panel)
+    let chatColRight = vw - 14;
+    for (let i = 0; i < overlays.length; i += 1) {
+      const ov = overlays[i];
+      if (ov && ov.right >= vw - 36 && ov.height >= Math.round(vh * 0.35) && ov.left > safeLeft + 80) {
+        chatColRight = Math.min(chatColRight, Math.round(ov.left - 10));
+      }
+    }
+
+    const candidates = [];
+    // 1. Sidebar footer above Settings/Account row (zero chat occlusion!)
+    if (hm.sidebarRight >= wW + 18 && vh >= 300) {
+      let sideFootTop = vh - wH - 54;
+      if (doc && typeof doc.querySelector === "function") {
+        try {
+          const sideEl = doc.querySelector('aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]');
+          if (sideEl && typeof sideEl.querySelectorAll === "function") {
+            const btns = sideEl.querySelectorAll("button, a");
+            for (let bi = btns.length - 1; bi >= 0; bi -= 1) {
+              const br = btns[bi] && typeof btns[bi].getBoundingClientRect === "function" ? btns[bi].getBoundingClientRect() : null;
+              if (br && br.width > 40 && br.top > vh - 110 && br.bottom <= vh) {
+                sideFootTop = Math.min(sideFootTop, Math.round(br.top - wH - 8));
+              }
+            }
+          }
+        } catch (_e) {}
+      }
+      if (sideFootTop >= safeTop + 20) {
+        candidates.push({ id: "sidebar-footer-above-account", left: 10, top: sideFootTop, bias: 2 });
+      }
+    }
+    // 2. Above composer right/left gutters
+    if (compBox && compBox.top - wH - 12 >= safeTop) {
+      const yAbove = Math.round(compBox.top - wH - 12);
+      candidates.push({ id: "above-composer-right-gutter", left: Math.max(safeLeft, Math.min(chatColRight - wW, compBox.right - wW)), top: yAbove, bias: 4 });
+      candidates.push({ id: "above-composer-left-gutter", left: Math.max(safeLeft, compBox.left), top: yAbove, bias: 6 });
+    }
+    // 3. Top-right gutter inside chat column
+    candidates.push({ id: "top-right-gutter", left: Math.max(safeLeft, chatColRight - wW), top: safeTop, bias: 8 });
+    // 4. Bottom-right margin
+    candidates.push({ id: "bottom-right-margin", left: Math.max(safeLeft, chatColRight - wW), top: Math.max(safeTop, vh - wH - 12), bias: 10 });
+    // 5. Header center compact
+    const hdrH = Math.max(28, hm.headerBottom - hm.headerTop);
+    const hdrCenterLeft = Math.max(hm.headerLeftOccupied + 8, Math.round((hm.headerLeftOccupied + (vw - hm.headerRightClear) - wW) / 2));
+    if (hdrCenterLeft >= hm.headerLeftOccupied + 4 && hdrCenterLeft + wW <= vw - hm.headerRightClear - 4) {
+      candidates.push({ id: "header-center-compact", left: hdrCenterLeft, top: Math.max(4, Math.round(hm.headerTop + (hdrH - wH) / 2)), bias: 0 });
+    }
+
+    let best = null;
+    let bestCost = Infinity;
+    for (let ci = 0; ci < candidates.length; ci += 1) {
+      const c = candidates[ci];
+      const left = Math.max(8, Math.min(Math.max(8, vw - wW - 8), Math.round(c.left)));
+      const top = Math.max(4, Math.min(Math.max(4, vh - wH - 8), Math.round(c.top)));
+      const r = { left, top, right: left + wW, bottom: top + wH };
+      let cost = c.bias;
+      for (let ti = 0; ti < textRects.length; ti += 1) {
+        cost += rectOverlapArea(r, textRects[ti], 2) * 10;
+      }
+      for (let oi = 0; oi < overlays.length; oi += 1) {
+        if (overlays[oi]) cost += rectOverlapArea(r, overlays[oi], 4) * 25;
+      }
+      for (let si = 0; si < siblings.length; si += 1) {
+        if (siblings[si]) cost += rectOverlapArea(r, siblings[si], 4) * 25;
+      }
+      if (compBox) {
+        cost += rectOverlapArea(r, compBox, 4) * 30;
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = { id: c.id, left, top, cost };
+      }
+    }
+    return best || { id: "top-right-gutter", left: Math.max(safeLeft, chatColRight - wW), top: safeTop, cost: 0 };
   }
 
   function buildOverlayDodgeSig(hm, overlays) {
@@ -9905,19 +11721,40 @@ function createStudioPanel(options) {
     return `${ovStr}|s:${hm.sidebarRight}|h:${hm.headerTop},${hm.headerBottom},${hm.headerRightClear},${hm.headerLeftOccupied}|d:${hm.drawerRightReserve}|v:${hm.vw},${hm.vh}|c:${hm.composerLeft},${hm.composerTop},${hm.composerBottom},${hm.composerRight}|m:${modalFlag}`;
   }
 
-  function syncNativeOverlayDodgeIfChanged() {
+  function layoutWidgetsPaired(hmArg, overlaysArg, includeLimits, preCaptured) {
+    const canGlideW = Boolean(widgetMountEl && !dragState && !widgetResizeState);
+    const canGlideL = Boolean(includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState);
+    const prevW = preCaptured && preCaptured.prevW !== undefined ? preCaptured.prevW : (canGlideW ? captureWidgetVisualRect(widgetMountEl) : null);
+    const prevL = preCaptured && preCaptured.prevL !== undefined ? preCaptured.prevL : (canGlideL ? captureWidgetVisualRect(limitsMountEl) : null);
+    if (canGlideW) cancelWidgetGlide(widgetMountEl);
+    if (canGlideL) cancelWidgetGlide(limitsMountEl);
+    const hm = hmArg || measureHostUiMetrics();
+    const overlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
+    applyWidgetPosition(hm, overlays, { deferGlide: true });
+    if (includeLimits !== false) {
+      renderLimitsWidgetMount(hm, overlays, { deferGlide: true });
+    }
+    if (prevW) animateWidgetGlide(widgetMountEl, prevW);
+    if (prevL) animateWidgetGlide(limitsMountEl, prevL);
+  }
+
+  function syncNativeOverlayDodgeIfChanged(hmPre) {
     if (state.destroyed || !state.mounted || limitsDragState || limitsResizeState || dragState || widgetResizeState) return;
-    const hm = measureHostUiMetrics();
+    if (!isAnyWidgetVisibleForDodge()) return;
+    const hm = hmPre || measureHostUiMetrics();
     const overlays = collectNativeOverlayRects(hm.vw, hm.vh);
+    const modalFlag = hasVisibleNativeModal() ? 1 : 0;
+    const nextSnap = { hm, ov: overlays, modalFlag };
     const sig = buildOverlayDodgeSig(hm, overlays);
     if (sig === state.lastOverlayDodgeSig) return;
+    if (!isOverlayDodgeDeltaSignificant(state.lastOverlayDodgeSnap, nextSnap)) return;
     state.lastOverlayDodgeSig = sig;
-    applyWidgetPosition(hm, overlays);
-    renderLimitsWidgetMount(hm, overlays);
+    state.lastOverlayDodgeSnap = nextSnap;
+    layoutWidgetsPaired(hm, overlays, true);
   }
 
   function scheduleOverlayDodgeSync(delayMs) {
-    if (state.destroyed || !state.mounted) return;
+    if (state.destroyed || !state.mounted || !isAnyWidgetVisibleForDodge()) return;
     if (overlayDodgeTimer && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(overlayDodgeTimer);
       overlayDodgeTimer = null;
@@ -9935,16 +11772,19 @@ function createStudioPanel(options) {
       syncNativeOverlayDodgeIfChanged();
       return;
     }
+    // 80ms dwell hysteresis prevents brief mouse hover sweeps from triggering ping-pong jumping
     overlayDodgeTimer = win.setTimeout(() => {
       overlayDodgeTimer = null;
       syncNativeOverlayDodgeIfChanged();
-    }, typeof delayMs === "number" ? delayMs : 24);
+    }, typeof delayMs === "number" ? Math.max(delayMs, 80) : 80);
   }
 
-  function applyWidgetPosition(hmArg, overlaysArg) {
+  function applyWidgetPosition(hmArg, overlaysArg, layoutOpts) {
     if (!widgetMountEl) return;
+    const deferGlide = Boolean(layoutOpts && layoutOpts.deferGlide);
     const canGlide = !dragState && !widgetResizeState;
-    const prevVisualRect = canGlide ? captureWidgetVisualRect(widgetMountEl) : null;
+    const prevVisualRect = canGlide && !deferGlide ? captureWidgetVisualRect(widgetMountEl) : null;
+    if (canGlide && !deferGlide) cancelWidgetGlide(widgetMountEl);
     const s = state.settings;
     const sui = spNormalizeStudioUi(s.studioUi);
     const dock = normalizeDockPosition(s.dockPosition);
@@ -9967,9 +11807,12 @@ function createStudioPanel(options) {
 
     const hm = hmArg || measureHostUiMetrics();
     const drawerTop = hm.drawerRightReserve > 0 ? syncDrawerTopOffsetVar(hm) : 0;
+    const preRect = measureWidgetBoxRect();
+    const estW = preRect && preRect.width > 30 ? Math.round(preRect.width) : (s.viewMode === "medium" ? 276 : 220);
+    const estH = preRect && preRect.height > 18 ? Math.round(preRect.height) : (s.viewMode === "medium" ? 248 : 30);
     const isRightSideDockBelowHeader = dock === "top-right" || dock === "bottom-right" || dock === "middle-right" || (dock === "inline-header" && s.viewMode === "medium");
     const keepVisibleForWidgetsDrawer = Boolean(hm.drawerRightReserve > 0 && state.activeTab === "widgets");
-    if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer && (isRightSideDockBelowHeader || (isFloatingPos && Number(s.floatX) > hm.vw - hm.drawerRightReserve - 240 && Number(s.floatY) >= drawerTop - 20))) {
+    const hideWidgetForDrawer = () => {
       cancelWidgetGlide(widgetMountEl);
       widgetMountEl.className = "widget-wrap is-hidden";
       widgetMountEl.style.left = "";
@@ -9977,9 +11820,13 @@ function createStudioPanel(options) {
       widgetMountEl.style.right = "";
       widgetMountEl.style.bottom = "";
       widgetMountEl.style.transform = "";
+    };
+    if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer && (isRightSideDockBelowHeader || (isFloatingPos && Number(s.floatX) + estW > hm.vw - hm.drawerRightReserve - 12 && Number(s.floatY) + estH > drawerTop))) {
+      hideWidgetForDrawer();
       return;
     }
 
+    const wasCompact = String(widgetMountEl.className || "").includes("is-compact-auto");
     widgetMountEl.className = "widget-wrap" + lockedCls + uiModeCls;
     widgetMountEl.style.left = "";
     widgetMountEl.style.top = "";
@@ -9987,14 +11834,16 @@ function createStudioPanel(options) {
     widgetMountEl.style.bottom = "";
     widgetMountEl.style.transform = "";
 
-    const wRect = measureWidgetBoxRect();
-    const wW = wRect && wRect.width > 30 ? Math.round(wRect.width) : (s.viewMode === "medium" ? 276 : 220);
-    const wH = wRect && wRect.height > 18 ? Math.round(wRect.height) : (s.viewMode === "medium" ? 248 : 28);
+    const wRect = wasCompact ? measureWidgetBoxRect() : preRect;
+    const wW = wRect && wRect.width > 30 ? Math.round(wRect.width) : estW;
+    const wH = wRect && wRect.height > 18 ? Math.round(wRect.height) : estH;
     const baseOverlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
-    const resolvedOverlays = keepVisibleForWidgetsDrawer
-      ? baseOverlays.concat([{ left: Math.max(0, hm.vw - hm.drawerRightReserve), top: drawerTop, right: hm.vw, bottom: hm.vh, width: hm.drawerRightReserve, height: Math.max(120, hm.vh - drawerTop) }])
-      : baseOverlays;
+    const drawerOverlayRect = hm.drawerRightReserve > 0
+      ? { left: Math.max(0, hm.vw - hm.drawerRightReserve), top: drawerTop, right: hm.vw, bottom: hm.vh, width: hm.drawerRightReserve, height: Math.max(120, hm.vh - drawerTop), __isDrawer: true }
+      : null;
+    const resolvedOverlays = drawerOverlayRect ? baseOverlays.concat([drawerOverlayRect]) : baseOverlays;
     state.lastOverlayDodgeSig = buildOverlayDodgeSig(hm, baseOverlays);
+    state.lastOverlayDodgeSnap = { hm, ov: baseOverlays, modalFlag: hasVisibleNativeModal() ? 1 : 0 };
     // Bidirectional HUD collision avoidance: collect live Limits widget rect so TPS never overlaps Limits!
     const avoidExtra = [];
     if (limitsMountEl && limitsMountEl.className && !limitsMountEl.className.includes("rx-zen-hidden") && !limitsMountEl.className.includes("is-overlay-hidden")) {
@@ -10020,11 +11869,19 @@ function createStudioPanel(options) {
       const effHeaderRightClear = keepVisibleForWidgetsDrawer && s.viewMode === "medium" ? Math.max(hm.headerRightClear, hm.drawerRightReserve + 10) : hm.headerRightClear;
       const effHeaderFreeW = hm.headerFreeWidth;
       if (dock === "inline-header") {
-        // Native header integration: flush 26px bar in header for mini, sleek dropdown popover right under header for medium!
-        const headerCanFit = s.viewMode !== "medium" && (effHeaderFreeW <= 0 || wW <= effHeaderFreeW);
-        if (headerCanFit) {
+        // Native header integration:
+        // - Full flush pill when wW fits inside headerFreeWidth
+        // - Tier 1: Ultra-compact pill (.is-compact-auto: dot + XX TPS, ~68px) when 74px <= headerFreeWidth < wW
+        // - Tier 2: Obstacle-scoring zero-overlap fallback slot when even compact pill cannot fit in header
+        const headerCanFitFull = s.viewMode !== "medium" && (hm.vw <= 0 || wW <= effHeaderFreeW);
+        const headerCanFitCompact = s.viewMode !== "medium" && !headerCanFitFull && effHeaderFreeW >= 74;
+        if (headerCanFitFull || headerCanFitCompact) {
           const hdrH = Math.max(28, hm.headerBottom - hm.headerTop);
           const topVal = Math.max(4, Math.round(hm.headerTop + (hdrH - 26) / 2));
+          if (headerCanFitCompact) {
+            widgetMountEl.className = `widget-wrap dock-${dock} is-compact-auto${lockedCls}${uiModeCls}`;
+            dodgeOpts.width = Math.min(wW, 74);
+          }
           widgetMountEl.style.top = `${topVal}px`;
           widgetMountEl.style.right = `${effHeaderRightClear}px`;
           dodgeOpts.top = topVal;
@@ -10038,12 +11895,24 @@ function createStudioPanel(options) {
           dodgeOpts.mode = "top-right";
           dodgeOpts.top = popTop;
           dodgeOpts.right = popRight;
+        } else if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer) {
+          hideWidgetForDrawer();
+          return;
         } else {
-          widgetMountEl.style.top = `${safeTop}px`;
-          widgetMountEl.style.right = "18px";
-          dodgeOpts.mode = "top-right";
-          dodgeOpts.top = safeTop;
-          dodgeOpts.right = 18;
+          // Tier 2: candidate-slot obstacle-scoring placer (never covers readable chat message text!)
+          const useCompactSlot = hm.vw > 0 && hm.vw < 1080;
+          const slotW = useCompactSlot ? Math.min(wW, 92) : wW;
+          if (useCompactSlot) {
+            widgetMountEl.className = `widget-wrap dock-${dock} is-compact-auto${lockedCls}${uiModeCls}`;
+          }
+          const pickedSlot = pickSmartAutoFallbackSlot(hm, slotW, wH, resolvedOverlays, avoidExtra);
+          widgetMountEl.style.top = `${pickedSlot.top}px`;
+          widgetMountEl.style.left = `${pickedSlot.left}px`;
+          widgetMountEl.style.right = "";
+          dodgeOpts.mode = pickedSlot.id === "header-center-compact" ? "inline-header" : "top-left";
+          dodgeOpts.width = slotW;
+          dodgeOpts.top = pickedSlot.top;
+          dodgeOpts.left = pickedSlot.left;
         }
       } else if (dock === "top-right") {
         widgetMountEl.style.top = `${safeTop}px`;
@@ -10083,6 +11952,7 @@ function createStudioPanel(options) {
         if (hm.composerTop > safeTop + wH + 14 && hm.composerRight > hm.vw - wW - 36) {
           midTop = Math.min(midTop, Math.max(safeTop, Math.round(hm.composerTop - wH - 14)));
         }
+        widgetMountEl.className = `widget-wrap dock-${dock} has-explicit-top${lockedCls}${uiModeCls}`;
         widgetMountEl.style.top = `${midTop}px`;
         widgetMountEl.style.right = "18px";
         widgetMountEl.style.transform = "none";
@@ -10092,7 +11962,7 @@ function createStudioPanel(options) {
     }
     if (canGlide) {
       applyOverlayDodgeToElement(widgetMountEl, dodgeOpts);
-      if (prevVisualRect) animateWidgetGlide(widgetMountEl, prevVisualRect);
+      if (!deferGlide && prevVisualRect) animateWidgetGlide(widgetMountEl, prevVisualRect);
     }
   }
 
@@ -10138,7 +12008,10 @@ function createStudioPanel(options) {
     const els = container.querySelectorAll(selector);
     for (let i = 0; i < els.length; i += 1) {
       if (isHtml) {
-        if (els[i].innerHTML !== val) els[i].innerHTML = val;
+        if (els[i].__rudexLastHtml !== val) {
+          els[i].innerHTML = val;
+          els[i].__rudexLastHtml = val;
+        }
       } else if (els[i].textContent !== val) {
         els[i].textContent = val;
       }
@@ -10189,6 +12062,8 @@ function createStudioPanel(options) {
       setLiveSlot(box, '[data-live="peak"]', String(getDisplayedPeakTps(tel)), false);
       setLiveSlot(box, '[data-live="chatBadge"]', chatBadgeText, false);
     }
+    syncMultiWindowTelemetryDom();
+    reportSelfWindowTelemetryThrottled();
 
     if (widgetMountEl) {
       setLiveSlot(widgetMountEl, '[data-live="resp"]', state.settings.viewMode === "mini" ? miniRespText : respText, false);
@@ -10206,8 +12081,12 @@ function createStudioPanel(options) {
       setLiveSlot(widgetMountEl, '[data-live="quotaMini"]', qMiniText, false);
       setLiveSlot(widgetMountEl, '[data-live="quotaMed"]', qMiniText, false);
       setLiveSlot(widgetMountEl, '[data-live="chatQuotaMed"]', qChatSpendText, false);
-      if (state.settings.layoutMode === "floating" && !dragState) {
-        clampWidgetToViewport();
+      if (state.settings.layoutMode === "floating" && !dragState && win) {
+        const vpSig = `${Number(win.innerWidth) || 0}x${Number(win.innerHeight) || 0}`;
+        if (vpSig !== state.lastClampVpSig) {
+          state.lastClampVpSig = vpSig;
+          clampWidgetToViewport();
+        }
       }
     }
 
@@ -10251,15 +12130,26 @@ function createStudioPanel(options) {
       if (state.activeTab === "widgets") {
         if (state.widgetSubSection === "limits") {
           const prevStage = typeof modalMountEl.querySelector === "function" ? modalMountEl.querySelector('[data-role="limitsPreviewStage"]') : null;
-          if (prevStage && typeof rv5BuildLimitsWidgetHtml === "function") {
+          if (prevStage) {
             const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : state.settings.limitsWidget;
-            prevStage.innerHTML = rv5BuildLimitsWidgetHtml(lw, state.quotaSummary, tel.modelName || "", state.locale !== "en", true);
+            const patched = typeof rv5PatchLimitsWidgetDom === "function" && rv5PatchLimitsWidgetDom(prevStage, lw, state.quotaSummary, tel.modelName || "", state.locale !== "en", true);
+            if (!patched && typeof rv5BuildLimitsWidgetHtml === "function") {
+              const nextLimPrev = rv5BuildLimitsWidgetHtml(lw, state.quotaSummary, tel.modelName || "", state.locale !== "en", true);
+              if (prevStage.__rudexLastHtml !== nextLimPrev || !prevStage.innerHTML) {
+                prevStage.innerHTML = nextLimPrev;
+                prevStage.__rudexLastHtml = nextLimPrev;
+              }
+            }
           }
         } else if (state.widgetSubSection === "mini") {
-          const nextPreview = state.settings.viewMode === "medium" ? renderMediumCardMarkup(true) : renderMiniCapsuleMarkup(true);
-          if (nextPreview !== state.lastPreviewCapsuleHtml) {
+          const prevKey = `${state.settings.viewMode}|${state.locale}|${state.settings.pinned ? 1 : 0}|${JSON.stringify(state.settings.miniFields || {})}|${(state.settings.studioUi && state.settings.studioUi.widgetTheme) || ""}|${state.chatPersona && state.chatPersona.enabled ? 1 : 0}`;
+          const prevSlot = typeof modalMountEl.querySelector === "function" ? modalMountEl.querySelector('[data-live="previewCapsule"]') : null;
+          if (prevSlot && (prevSlot.__rudexPrevKey !== prevKey || !prevSlot.innerHTML)) {
+            const nextPreview = state.settings.viewMode === "medium" ? renderMediumCardMarkup(true) : renderMiniCapsuleMarkup(true);
+            prevSlot.innerHTML = nextPreview;
+            prevSlot.__rudexLastHtml = nextPreview;
+            prevSlot.__rudexPrevKey = prevKey;
             state.lastPreviewCapsuleHtml = nextPreview;
-            setLiveSlot(modalMountEl, '[data-live="previewCapsule"]', nextPreview, true);
           }
         }
       }
@@ -10306,10 +12196,25 @@ function createStudioPanel(options) {
             selStart = activeEl.selectionStart;
             selEnd = activeEl.selectionEnd;
           }
+        } else if (
+          tag === "BUTTON" ||
+          (typeof activeEl.getAttribute === "function" && (activeEl.getAttribute("role") === "switch" || activeEl.getAttribute("role") === "button"))
+        ) {
+          const escSel = (v) => String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+          const actAttr = typeof activeEl.getAttribute === "function" ? activeEl.getAttribute("data-action") : "";
+          if (actAttr) {
+            const selParts = [`[data-action="${escSel(actAttr)}"]`];
+            const idAttrs = ["data-key", "data-field", "data-val", "data-tab", "data-id", "data-sub"];
+            for (let ai = 0; ai < idAttrs.length; ai += 1) {
+              const av = activeEl.getAttribute(idAttrs[ai]);
+              if (av !== null && av !== "") selParts.push(`[${idAttrs[ai]}="${escSel(av)}"]`);
+            }
+            focusedSel = selParts.join("");
+          }
         }
       }
 
-      const navKey = `${state.activeTab}|${state.appearanceSubTab}|${state.widgetSubSection}|${state.agentSubTab}|${state.settingsSubTab}`;
+      const navKey = `${state.activeTab}|${state.appearanceSubTab}|${state.widgetSubSection}|${state.agentSubTab}|${state.historySubTab || ""}|${(state.workshop && state.workshop.sub) || ""}|${state.settingsSubTab}`;
       const navChanged = navKey !== state.lastRenderedNavKey;
       state.lastRenderedNavKey = navKey;
 
@@ -10333,9 +12238,18 @@ function createStudioPanel(options) {
           }
           if (!restored && matches.length > 0) restored = matches[0];
         } else {
-          restored = modalMountEl.querySelector(focusedSel);
+          try {
+            restored = modalMountEl.querySelector(focusedSel);
+          } catch (_e) {
+            restored = null;
+          }
         }
-        if (restored && typeof restored.focus === "function") {
+        if (
+          restored &&
+          !restored.disabled &&
+          !(typeof restored.closest === "function" && restored.closest('[aria-disabled="true"], [inert]')) &&
+          typeof restored.focus === "function"
+        ) {
           try {
             restored.focus({ preventScroll: true });
             if (selStart !== null && typeof restored.setSelectionRange === "function") {
@@ -10345,21 +12259,38 @@ function createStudioPanel(options) {
         }
       }
     }
+    // Capture widget visual rects BEFORE any S<->M innerHTML rebuild so FLIP smoothly animates both slot changes and S<->M morph!
+    const preCapW = widgetMountEl && !dragState && !widgetResizeState ? captureWidgetVisualRect(widgetMountEl) : null;
+    const preCapL = limitsMountEl && !limitsDragState && !limitsResizeState ? captureWidgetVisualRect(limitsMountEl) : null;
+    let patchedWidgetInPlace = false;
     if (widgetMountEl) {
-      const bodyMarkup = state.settings.viewMode === "medium"
-        ? renderMediumCardMarkup()
-        : renderMiniCapsuleMarkup(false);
-      widgetMountEl.innerHTML = bodyMarkup + `<span class="resize-hud-badge" data-role="widgetResizeHud"></span>`;
-      state.lastSparkMedSig = `${state.telemetry.isGenerating ? 1 : 0}|${(state.telemetry.samples || []).join(",")}`;
-      applyWidgetPosition();
+      const suiForKey = spNormalizeStudioUi(state.settings.studioUi);
+      const gearBehKey = suiForKey.widgetGearBehavior || "widget-settings";
+      const mfForKey = state.settings.miniFields || {};
+      const widgetStructKey = `${state.settings.viewMode}|${state.locale}|${state.settings.pinned ? 1 : 0}|${state.settings.layoutMode}|${gearBehKey}|${suiForKey.widgetTheme}|${suiForKey.pinnedResizeEnabled !== false ? 1 : 0}|${Boolean(state.chatPersona && state.chatPersona.enabled)}|${Boolean(state.exportBusy)}|${Boolean(state.exportDoneHint)}|${JSON.stringify(mfForKey)}|${state.otherWindows ? state.otherWindows.length : 0}`;
+      const hasLiveWidgetChild = typeof widgetMountEl.querySelector === "function" && Boolean(widgetMountEl.querySelector('[data-widget-body="1"]'));
+      if (widgetMountEl.__rudexLastStructKey === widgetStructKey && widgetMountEl.innerHTML && hasLiveWidgetChild) {
+        patchedWidgetInPlace = true;
+      } else {
+        const bodyMarkup = state.settings.viewMode === "medium"
+          ? renderMediumCardMarkup()
+          : renderMiniCapsuleMarkup(false);
+        widgetMountEl.innerHTML = bodyMarkup + `<span class="resize-hud-badge" data-role="widgetResizeHud"></span>`;
+        widgetMountEl.__rudexLastStructKey = widgetStructKey;
+        state.lastSparkMedSig = `${state.telemetry.isGenerating ? 1 : 0}|${(state.telemetry.samples || []).join(",")}`;
+      }
     }
     if (popoverMountEl) {
       renderPopoverStructure();
     }
+    layoutWidgetsPaired(null, null, true, { prevW: preCapW, prevL: preCapL });
     if (updateToastMountEl) {
       renderUpdateToast();
     }
-    renderLimitsWidgetMount();
+    if (patchedWidgetInPlace) {
+      updateLiveDom();
+    }
+    updateToastNodes();
     renderChatDockMount();
     renderModelUsagePopover();
     if (!isInspectorControlActive()) renderPickerMount();
@@ -10393,7 +12324,7 @@ function createStudioPanel(options) {
       if (state.destroyed) return;
       if (res && typeof res === "object") {
         state.pcStatus = res;
-        if (state.isOpen && state.activeTab === "pc-control") renderStructure();
+        if (state.isOpen && (state.activeTab === "pc-control" || (state.activeTab === "persona" && state.agentSubTab === "pc-control"))) renderStructure();
       }
     });
   }
@@ -10413,20 +12344,72 @@ function createStudioPanel(options) {
     });
   }
 
+  function serializeAppearanceUndoSnapshot() {
+    return JSON.stringify({
+      appearance: spCloneAppearance(state.appearanceDraft),
+      greeting: spCloneGreeting(state.greetingDraft),
+    });
+  }
+
+  function applyAppearanceUndoSnapshot(rawJson) {
+    const parsed = JSON.parse(rawJson);
+    if (parsed && typeof parsed === "object" && parsed.appearance) {
+      state.appearanceDraft = spCloneAppearance(parsed.appearance);
+      if (parsed.greeting && typeof parsed.greeting === "object") {
+        state.greetingDraft = spCloneGreeting(parsed.greeting);
+      }
+    } else {
+      state.appearanceDraft = spCloneAppearance(parsed);
+    }
+    state.appearanceLivePreview = true;
+    state.appearanceDirty = recomputeAppearanceDirty();
+    if (!state.appearanceDirty) state.pendingDirtyNav = null;
+    applyThemeFastToHost(state.appearanceDraft);
+    syncTranslatorGreeting(state.greetingDraft);
+  }
+
   function pushAppearanceUndo() {
     try {
-      state.appearanceUndoStack.push(JSON.stringify(state.appearanceDraft));
+      state.appearanceUndoStack.push(serializeAppearanceUndoSnapshot());
       if (state.appearanceUndoStack.length > 25) state.appearanceUndoStack.shift();
       state.appearanceRedoStack = [];
     } catch (_e) {}
   }
 
+  function resolveEffectiveActiveChatKey(containerArg, editableArg) {
+    const rawCur = String(state.activeChatKey || "__new__");
+    const curKey = UUID_RE.test(rawCur) ? rawCur.toLowerCase() : rawCur;
+    try {
+      const snap = collectDomTelemetry();
+      const det = detectChatIdentity(snap);
+      if (det && det.isNew) {
+        return "__new__";
+      }
+      const hasMsgs = Boolean(snap && (snap.userMsgCount > 0 || snap.respCount > 0));
+      const paneUuidRaw = resolveComposerConversationId(containerArg || null, editableArg || null);
+      const paneUuid = paneUuidRaw && UUID_RE.test(paneUuidRaw) ? paneUuidRaw.toLowerCase() : "";
+      if (paneUuid) {
+        const suppressed = String(state.suppressedStaleChatUuid || "").toLowerCase();
+        if (hasMsgs || (paneUuid !== suppressed && !state.knownNonEmptyChatUuids.has(paneUuid))) {
+          return paneUuid;
+        }
+      }
+      if (det && det.key && det.key !== "__new__") {
+        return UUID_RE.test(det.key) ? det.key.toLowerCase() : det.key;
+      }
+    } catch (_e) {}
+    return curKey || "__new__";
+  }
+
   function saveChatAgentProfile(nextProf, extraOpts) {
     const norm = typeof rv5NormalizeAgentProfile === "function" ? rv5NormalizeAgentProfile(nextProf) : Object.assign({}, nextProf);
     state.chatAgentProfile = norm;
+    state.agentProfileSaveSeq += 1;
     const triggerComp = inlineToolsTriggerEl ? resolveComposerFromNode(inlineToolsTriggerEl) : { container: null, editable: null };
-    const effChatKey = resolveComposerConversationId(triggerComp.container, triggerComp.editable) || state.activeChatKey || "__new__";
-    if (UUID_RE.test(String(effChatKey)) && state.activeChatKey && !UUID_RE.test(String(state.activeChatKey))) {
+    const effChatKey = resolveEffectiveActiveChatKey(triggerComp.container, triggerComp.editable);
+    if (effChatKey === "__new__" && state.activeChatKey !== "__new__") {
+      state.activeChatKey = "__new__";
+    } else if (UUID_RE.test(String(effChatKey)) && state.activeChatKey !== effChatKey && (!state.activeChatKey || !UUID_RE.test(String(state.activeChatKey)))) {
       state.activeChatKey = effChatKey;
     }
     if (effChatKey === "__new__") {
@@ -10450,17 +12433,22 @@ function createStudioPanel(options) {
     });
   }
 
-  function renderLimitsWidgetMount(hmArg, overlaysArg) {
+  function renderLimitsWidgetMount(hmArg, overlaysArg, layoutOpts) {
     if (!limitsMountEl) return;
+    const deferGlide = Boolean(layoutOpts && layoutOpts.deferGlide);
     const canGlide = !limitsDragState && !limitsResizeState;
-    const prevVisualRect = canGlide ? captureWidgetVisualRect(limitsMountEl) : null;
+    const prevVisualRect = canGlide && !deferGlide ? captureWidgetVisualRect(limitsMountEl) : null;
+    if (canGlide && !deferGlide) cancelWidgetGlide(limitsMountEl);
     const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : state.settings.limitsWidget;
     const hidden = !lw || !lw.enabled || Boolean(state.settings.zenMode) || Boolean(state.viewportTinyHide) || hasVisibleNativeModal();
-    if (hidden) {
+    const hideLimitsNow = () => {
       cancelWidgetGlide(limitsMountEl);
       limitsMountEl.className = "rx-limits-mount rx-zen-hidden";
       limitsMountEl.innerHTML = "";
       limitsMountEl.__rudexLastHtml = "";
+    };
+    if (hidden) {
+      hideLimitsNow();
       return;
     }
     const effPos = lw.position === "floating"
@@ -10469,13 +12457,18 @@ function createStudioPanel(options) {
     const posCls = effPos === "floating" ? "" : `pos-${effPos}`;
     const hm = hmArg || measureHostUiMetrics();
     const drawerTop = hm.drawerRightReserve > 0 ? syncDrawerTopOffsetVar(hm) : 0;
+    const prevLimBox = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector(".rx-limits-box") : null;
+    const prevLimRect = prevLimBox && typeof prevLimBox.getBoundingClientRect === "function" ? prevLimBox.getBoundingClientRect() : null;
+    const estLimW = prevLimRect && prevLimRect.width > 30
+      ? Math.round(prevLimRect.width)
+      : (lw.width > 0 ? Math.round(lw.width * ((Number(lw.scale) || 100) / 100)) : (lw.layout === "card" ? 268 : 220));
+    const estLimH = prevLimRect && prevLimRect.height > 18
+      ? Math.round(prevLimRect.height)
+      : (lw.layout === "card" ? 172 : 42);
     const isLimRightSlotBelowHeader = effPos === "top-right" || effPos === "bottom-right" || effPos === "middle-right" || (effPos === "inline-header" && lw.layout === "card");
     const keepVisibleForWidgetsDrawer = Boolean(hm.drawerRightReserve > 0 && state.activeTab === "widgets");
-    if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer && (isLimRightSlotBelowHeader || (effPos === "floating" && typeof lw.floatX === "number" && lw.floatX > hm.vw - hm.drawerRightReserve - 240 && typeof lw.floatY === "number" && lw.floatY >= drawerTop - 20))) {
-      cancelWidgetGlide(limitsMountEl);
-      limitsMountEl.className = "rx-limits-mount rx-zen-hidden";
-      limitsMountEl.innerHTML = "";
-      limitsMountEl.__rudexLastHtml = "";
+    if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer && (isLimRightSlotBelowHeader || (effPos === "floating" && typeof lw.floatX === "number" && lw.floatX + estLimW > hm.vw - hm.drawerRightReserve - 12 && typeof lw.floatY === "number" && lw.floatY + estLimH > drawerTop))) {
+      hideLimitsNow();
       return;
     }
     limitsMountEl.className = `rx-limits-mount ${posCls}`.trim();
@@ -10497,7 +12490,9 @@ function createStudioPanel(options) {
     const effLw = effScale !== Number(lw.scale)
       ? Object.assign({}, lw, { scale: effScale })
       : lw;
-    if (typeof rv5BuildLimitsWidgetHtml === "function") {
+    const patchedLim = typeof rv5PatchLimitsWidgetDom === "function"
+      && rv5PatchLimitsWidgetDom(limitsMountEl, effLw, state.quotaSummary, state.telemetry.modelName, state.locale !== "en", false);
+    if (!patchedLim && typeof rv5BuildLimitsWidgetHtml === "function") {
       const nextLimHtml = rv5BuildLimitsWidgetHtml(effLw, state.quotaSummary, state.telemetry.modelName, state.locale !== "en");
       if (limitsMountEl.__rudexLastHtml !== nextLimHtml || !limitsMountEl.innerHTML) {
         limitsMountEl.innerHTML = nextLimHtml;
@@ -10509,10 +12504,12 @@ function createStudioPanel(options) {
     const bw = br && br.width > 30 ? Math.round(br.width) : (lw.width > 0 ? lw.width : (lw.layout === "card" ? 268 : 220));
     const bh = br && br.height > 20 ? Math.round(br.height) : (lw.layout === "card" ? 172 : 42);
     const baseLimOverlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
-    const resolvedLimOverlays = keepVisibleForWidgetsDrawer
-      ? baseLimOverlays.concat([{ left: Math.max(0, hm.vw - hm.drawerRightReserve), top: drawerTop, right: hm.vw, bottom: hm.vh, width: hm.drawerRightReserve, height: Math.max(120, hm.vh - drawerTop) }])
-      : baseLimOverlays;
+    const limDrawerOverlayRect = hm.drawerRightReserve > 0
+      ? { left: Math.max(0, hm.vw - hm.drawerRightReserve), top: drawerTop, right: hm.vw, bottom: hm.vh, width: hm.drawerRightReserve, height: Math.max(120, hm.vh - drawerTop), __isDrawer: true }
+      : null;
+    const resolvedLimOverlays = limDrawerOverlayRect ? baseLimOverlays.concat([limDrawerOverlayRect]) : baseLimOverlays;
     state.lastOverlayDodgeSig = buildOverlayDodgeSig(hm, baseLimOverlays);
+    state.lastOverlayDodgeSnap = { hm, ov: baseLimOverlays, modalFlag: hasVisibleNativeModal() ? 1 : 0 };
     const avoidExtra = [];
     const miniVisNow = Boolean(
       widgetMountEl &&
@@ -10553,7 +12550,7 @@ function createStudioPanel(options) {
       if (effPos === "inline-header") {
         const rightVal = effHeaderRightClear + (sameSlot ? miniW + 10 : 0);
         const availHeaderW = Math.max(0, hm.vw - rightVal - (hm.headerLeftOccupied || 64) - 12);
-        const fitsInHeader = lw.layout !== "card" && (availHeaderW <= 0 || bw <= availHeaderW);
+        const fitsInHeader = lw.layout !== "card" && (hm.vw <= 0 || bw <= availHeaderW);
         if (fitsInHeader) {
           const hdrH = Math.max(28, hm.headerBottom - hm.headerTop);
           const topVal = Math.max(4, Math.round(hm.headerTop + (hdrH - 28) / 2));
@@ -10561,6 +12558,9 @@ function createStudioPanel(options) {
           limitsMountEl.style.right = `${rightVal}px`;
           dodgeOpts.top = topVal;
           dodgeOpts.right = rightVal;
+        } else if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer) {
+          hideLimitsNow();
+          return;
         } else {
           const topVal = safeTop + (sameSlot ? miniH + 10 : 0);
           limitsMountEl.style.top = `${topVal}px`;
@@ -10621,8 +12621,46 @@ function createStudioPanel(options) {
     }
     if (canGlide) {
       applyOverlayDodgeToElement(limitsMountEl, dodgeOpts);
-      if (prevVisualRect) animateWidgetGlide(limitsMountEl, prevVisualRect);
+      if (!deferGlide && prevVisualRect) animateWidgetGlide(limitsMountEl, prevVisualRect);
     }
+  }
+
+  function isNonModalPopoverDialog(d, rect) {
+    if (!d) return false;
+    try {
+      const role = typeof d.getAttribute === "function" ? String(d.getAttribute("role") || "").toLowerCase() : "";
+      if (role === "alertdialog") return false;
+      const hasAttr = (name) => (typeof d.hasAttribute === "function"
+        ? d.hasAttribute(name)
+        : (typeof d.getAttribute === "function" && d.getAttribute(name) !== null));
+      const slot = typeof d.getAttribute === "function" ? String(d.getAttribute("data-slot") || "").toLowerCase() : "";
+      // Anchored Base UI / Radix popovers (Context Window, Usage Limits, Background Tasks) are NEVER fullscreen blocking modals
+      if (
+        hasAttr("data-popover-popup") ||
+        (slot && /(?:popover|hover-?card|tooltip|dropdown|select|menu)/i.test(slot)) ||
+        (typeof d.closest === "function" && Boolean(d.closest('[data-popover-popup], [data-radix-popper-content-wrapper], [data-base-ui-positioner], [data-slot*="popover"]'))) ||
+        (typeof d.querySelector === "function" && Boolean(d.querySelector('[data-testid="context-usage-panel"], [data-testid="model-quota-panel"], [data-testid*="background-task"]')))
+      ) {
+        return true;
+      }
+      const ariaModal = typeof d.getAttribute === "function" ? String(d.getAttribute("aria-modal") || "").toLowerCase() : "";
+      if (ariaModal === "true") return false;
+      if (ariaModal === "false") return true;
+      if (
+        hasAttr("data-side") ||
+        hasAttr("data-popper-placement") ||
+        (typeof d.closest === "function" && Boolean(d.closest('[data-side], [data-popper-placement], [data-testid="agent-response"], [data-testid="conversation-view"]')))
+      ) {
+        return true;
+      }
+      if (rect && rect.width <= 460 && rect.height <= 520) {
+        const headTxt = String(d.textContent || "").replace(/\s+/g, " ").trim().slice(0, 64);
+        if (/^(?:фоновые\s+задачи|background\s+tasks|контекстное\s+окно|context\s+window|использование|usage)(?=$|[^\p{L}\p{N}_])/iu.test(headTxt)) {
+          return true;
+        }
+      }
+    } catch (_e) {}
+    return false;
   }
 
   function hasVisibleNativeModal() {
@@ -10634,12 +12672,13 @@ function createStudioPanel(options) {
         if (!d) continue;
         if (hostEl && (d === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(d)))) continue;
         if (isHiddenAncestor(d, doc.body)) continue;
+        let r = null;
         if (typeof d.getBoundingClientRect === "function") {
-          const r = d.getBoundingClientRect();
-          if (r && r.width > 40 && r.height > 40) return true;
-        } else {
-          return true;
+          r = d.getBoundingClientRect();
+          if (!r || r.width <= 40 || r.height <= 40) continue;
         }
+        if (isNonModalPopoverDialog(d, r)) continue;
+        return true;
       }
     } catch (_e) {}
     return false;
@@ -10660,22 +12699,24 @@ function createStudioPanel(options) {
         if (!b || isUiOverlayNode(b) || isHiddenAncestor(b, doc.body)) continue;
         return true;
       }
-      // 2. Active Swarm header/tab/roster counters ("Active 4" / "Активно 4" with N >= 1, or roster "working"/"работает")
+      // 2. Active Swarm header/tab/roster counters (Unicode-safe boundaries — JS \b fails on Cyrillic!)
+      const SW_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+      const SW_CTX_WORD_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:done|finished|waiting|готово|завершено|жд[её]т|ожидает|swarm|рой|роя|agents?|агент\S*|workers?|воркер\S*|subagents?|субагент\S*|manage|управление|overview|обзор|board|доска)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
       const directSwActive = typeof doc.getElementById === "function" ? doc.getElementById("sw-active") : null;
       if (directSwActive && !isHiddenAncestor(directSwActive, doc.body)) {
         const swTxt = String(directSwActive.textContent || "").trim();
-        if (/\b(?:Active|Активно|Активных|В\s+работе)\s*[:·]?\s*[1-9]\d*\b/i.test(swTxt)) return true;
+        if (SW_ACTIVE_COUNT_RE.test(swTxt)) return true;
       }
       const swarmCandidates = doc.querySelectorAll(
-        '.swarm-tabbar, #swarm-pane header, #swarm-roster, [data-testid*="swarm"], [id*="swarm"], [class*="swarm"]'
+        '.swarm-tabbar, #swarm-pane header, #swarm-roster, [data-testid*="swarm"], [data-testid*="subagent"], [id*="swarm"], [class*="swarm"]'
       );
-      for (let i = 0; swarmCandidates && i < swarmCandidates.length && i < 40; i += 1) {
+      for (let i = 0; swarmCandidates && i < swarmCandidates.length && i < 48; i += 1) {
         const el = swarmCandidates[i];
         if (!el || isUiOverlayNode(el) || isHiddenAncestor(el, doc.body)) continue;
-        if (typeof el.closest === "function" && el.closest('[data-markdown-root], [data-testid="user-message-content"], .monaco-editor, code, pre')) continue;
+        if (typeof el.closest === "function" && el.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-markdown-root], [data-testid="user-message-content"], .monaco-editor, code, pre')) continue;
         const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
         if (!txt) continue;
-        if (txt.length <= 240 && /\b(?:Active|Активно|Активных|В\s+работе)\s*[:·]?\s*[1-9]\d*\b/i.test(txt) && /\b(?:Done|Готово|Завершено|Swarm|Рой|Agents|Агент|Manage|Управление|Overview|Обзор|Board|Доска)\b/i.test(txt)) {
+        if (txt.length <= 260 && SW_ACTIVE_COUNT_RE.test(txt) && SW_CTX_WORD_RE.test(txt)) {
           return true;
         }
         if (typeof el.querySelectorAll === "function") {
@@ -10684,8 +12725,8 @@ function createStudioPanel(options) {
             const b = badges[bi];
             if (!b || b.childElementCount > 0) continue;
             const bt = String(b.textContent || "").trim();
-            if (/^(?:working|работает|в\s+работе)$/i.test(bt) && !isHiddenAncestor(b, doc.body)) return true;
-            if (/^(?:Active|Активно|Активных)\s*[:·]?\s*[1-9]\d*$/i.test(bt) && !isHiddenAncestor(b, doc.body)) return true;
+            if (/^(?:working|running|thinking|streaming|работает|работают|в\s+работе|думает|выполняет)$/i.test(bt) && !isHiddenAncestor(b, doc.body)) return true;
+            if (SW_ACTIVE_COUNT_RE.test(bt) && bt.length <= 42 && !isHiddenAncestor(b, doc.body)) return true;
           }
         }
       }
@@ -10714,11 +12755,19 @@ function createStudioPanel(options) {
     return `(() => {
       try {
         const roots = [];
-        const sendBtn = document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]');
-        if (sendBtn) roots.push(sendBtn);
-        const box = document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer');
-        if (box) roots.push(box);
-        const boolKeys = ["isRunning", "isGenerating", "isStreaming", "isAgentRunning", "isInvocationRunning", "canCancel", "isExecuting"];
+        const pushUnique = (el) => { if (el && roots.indexOf(el) === -1) roots.push(el); };
+        const ae = document.activeElement;
+        if (ae && typeof ae.closest === "function") {
+          const aeBox = ae.closest('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer, form');
+          if (aeBox) {
+            pushUnique(aeBox.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+            pushUnique(aeBox);
+          }
+        }
+        pushUnique(document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+        pushUnique(document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer'));
+        const boolKeys = ["isRunning", "isGenerating", "isStreaming", "isAgentRunning", "isInvocationRunning", "canCancel", "isExecuting", "hasActiveSubagents", "isSwarmActive"];
+        let sawFalse = false;
         for (let r = 0; r < roots.length; r += 1) {
           let curEl = roots[r];
           for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
@@ -10737,7 +12786,8 @@ function createStudioPanel(options) {
                 for (let bi = 0; bi < boolKeys.length; bi += 1) {
                   const bk = boolKeys[bi];
                   if (typeof p[bk] === "boolean") {
-                    return p[bk];
+                    if (p[bk] === true) return true;
+                    sawFalse = true;
                   }
                 }
               }
@@ -10746,6 +12796,7 @@ function createStudioPanel(options) {
             curEl = curEl.parentElement;
           }
         }
+        if (sawFalse) return false;
       } catch (_e) {}
       return null;
     })()`;
@@ -10832,7 +12883,17 @@ function createStudioPanel(options) {
           }
           if (rawUri) {
             if (rawUri.startsWith("data:" + wantKind + "/")) return { ok: true, dataUrl: rawUri, mimeType: mime };
-            if (rawUri.startsWith("blob:") || rawUri.startsWith("/static/") || rawUri.startsWith("http://127.0.0.1") || rawUri.startsWith("http://localhost")) {
+            let isSafeLocalUri = rawUri.startsWith("blob:") || rawUri.startsWith("/static/");
+            if (!isSafeLocalUri && rawUri.slice(0, 7).toLowerCase() === "http://") {
+              try {
+                const parsedUri = new URL(rawUri);
+                const hLow = String(parsedUri.hostname || "").toLowerCase();
+                isSafeLocalUri = parsedUri.protocol === "http:" && (hLow === "127.0.0.1" || hLow === "localhost" || hLow === "::1" || hLow === "[::1]");
+              } catch (_ue) {
+                isSafeLocalUri = false;
+              }
+            }
+            if (isSafeLocalUri) {
               try {
                 const resp = await fetch(rawUri);
                 if (resp && resp.ok) {
@@ -10942,16 +13003,38 @@ function createStudioPanel(options) {
     return null;
   }
 
-  function isAgentRunningNow() {
-    if (state.telemetry && state.telemetry.isGenerating) return true;
-    if (state.mwAgentRunning === true && state.mwAgentRunningAt > 0 && (Date.now() - state.mwAgentRunningAt) < 2500) return true;
+  function hasIdleNativeSendButtonNow() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const busyBtns = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
+      const sendBtns = doc.querySelectorAll('[data-testid="send-button"], [data-testid="input-send-button"], button.agy-send-button');
+      for (let i = 0; sendBtns && i < sendBtns.length; i += 1) {
+        const b = sendBtns[i];
+        if (!b) continue;
+        if (hostEl && (b === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(b)))) continue;
+        if (isHiddenAncestor(b, doc.body)) continue;
+        const getA = typeof b.getAttribute === "function" ? (k) => String(b.getAttribute(k) || "") : () => "";
+        if (getA("aria-busy") === "true") continue;
+        const probe = `${getA("data-testid")} ${getA("aria-label")} ${getA("title")} ${String(b.textContent || "")}`.replace(/\s+/g, " ").trim();
+        if (/queue|enqueue|cancel|stop|abort|loading|pending|очеред|останов|отмен|прерв/i.test(probe)) continue;
+        return true;
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  function hasLiveDomAgentRunningSignal() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return false;
+    try {
+      const busyBtns = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]');
       for (let i = 0; busyBtns && i < busyBtns.length; i += 1) {
         const b = busyBtns[i];
         if (!b) continue;
         if (hostEl && (b === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(b)))) continue;
+        const bTid = typeof b.getAttribute === "function" ? String(b.getAttribute("data-testid") || "") : "";
+        if (bTid === "cancel-button" && typeof b.closest === "function") {
+          if (b.closest('aside, nav, [role="dialog"], [role="alertdialog"], [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]')) continue;
+          if (!b.closest('[data-rudex-theme-composer="1"], [data-testid="composer"], .composer-container, .surface-composer, [data-testid="agent-input-box"], [data-testid="chat-container"], [data-testid="conversation-view"], main')) continue;
+        }
         if (!isHiddenAncestor(b, doc.body)) return true;
       }
       if (hasActiveSwarmOrSubagentsInDom()) return true;
@@ -10974,13 +13057,14 @@ function createStudioPanel(options) {
           tid === "queue-message-button" ||
           tid === "send-button-queue" ||
           tid === "input-queue-button" ||
-          (lbl && /^(?:stop(?:\s+(?:generat|respond|stream|agent|exec|task)|$)|cancel(?:\s*\(|$|\s+(?:invoc|generat|request|task))|queue(?:\s+message)?(?:\s*\(|$|\s+until)|остановить(?:\s+(?:генерац|ответ|агент|работ)|$)|прервать(?:\s+(?:генерац|ответ|работ)|$)|отмен(?:а|ить)(?:\s*\(|$|\s+(?:генерац|запрос))|отправить\s+в\s+очередь|поставить(?:\s+сообщение)?\s+в\s+очередь|в\s+очередь(?:\s+до\s+завершения|$))/i.test(lbl))
+          (lbl && /^(?:stop(?:\s*\(|$|\s+(?:all|generat|respond|stream|agent|exec|task|swarm|subagent))|cancel(?:\s*\(|$|\s+(?:all|invoc|generat|request|task|swarm|subagent))|queue(?:\s+message)?(?:\s*\(|$|\s+until)|остановить(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|агент|работ|рой|субагент))|прервать(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|работ))|отмен(?:а|ить)(?:\s*\(|$|\s+(?:генерац|запрос|работ))|отправить\s+в\s+очередь|(?:добавить|поставить(?:\s+сообщение)?)\s+в\s+очередь|в\s+очередь(?:\s*\(|\s+до\s+завершения|$))/i.test(lbl))
         ) {
           return true;
         }
       }
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|ожидан\S*\s+(?:ввода|вашего|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|\bworking\b|\bgenerating\b|\bthinking\b|\bstreaming\b|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|waiting\s+for\s+(?:subagent|response|command|timer|browser|tool)|using\s+browser|работает|думает|генерац|выполняет|выполнение\s+команды|пишет|ожидан\S*\s+(?:субагент|ответ|завершени|таймер|браузер)/i;
+      const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
+      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запущено\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
       // Check visible streaming / waiting-for-subagent status inside the latest agent response if pollStream hasn't ticked yet
       const resps = doc.querySelectorAll('[data-testid="agent-response"]');
       if (resps && resps.length > 0) {
@@ -10990,7 +13074,7 @@ function createStudioPanel(options) {
           for (let i = 0; statusEls && i < statusEls.length; i += 1) {
             if (!statusEls[i] || hasMarkdownRootAncestor(statusEls[i], lastR) || isHiddenAncestor(statusEls[i], doc.body)) continue;
             const t = (statusEls[i].textContent || "").replace(/\s+/g, " ").trim();
-            if (t && t.length <= 96 && !IDLE_OR_USER_WAIT_RE.test(t) && ACTIVE_STATUS_RE.test(t)) {
+            if (t && t.length <= 120 && (HAS_ACTIVE_COUNT_RE.test(t) || (!IDLE_OR_USER_WAIT_RE.test(t) && ACTIVE_STATUS_RE.test(t)))) {
               return true;
             }
           }
@@ -11012,7 +13096,7 @@ function createStudioPanel(options) {
             if (nc.editable && (qe === nc.editable || (typeof nc.editable.contains === "function" && nc.editable.contains(qe)))) continue;
             if (isHiddenAncestor(qe, doc.body)) continue;
             const qt = String(qe.textContent || "").replace(/\s+/g, " ").trim();
-            if (qt.length >= 6 && qt.length <= 120 && !IDLE_OR_USER_WAIT_RE.test(qt) && /(?:сообщения\s+в\s+очереди|отправится\s+после\s+завершения|queued\s+messages|will\s+send\s+after\s+agent|waiting\s+for\s+subagent|ожидание\s+субагента|\b\d+\s+tasks?\s+running\b|\b\d+\s+задач\S*\s+выполняет)/i.test(qt)) {
+            if (qt.length >= 6 && qt.length <= 120 && (HAS_ACTIVE_COUNT_RE.test(qt) || (!IDLE_OR_USER_WAIT_RE.test(qt) && /(?:сообщения\s+в\s+очереди|отправится\s+после\s+завершения|queued\s+messages|will\s+send\s+after\s+agent|waiting\s+for\s+(?:subagents?|agents?|workers?|swarm|messages?)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени)|жд[её]т\s+(?:сообщени|агент)|[1-9]\d*\s+tasks?\s+running|[1-9]\d*\s+задач\S*\s+выполняет)/i.test(qt)))) {
               return true;
             }
           }
@@ -11020,6 +13104,207 @@ function createStudioPanel(options) {
       }
     } catch (_e) {}
     return false;
+  }
+
+  function isAgentRunningNow() {
+    if (hasLiveDomAgentRunningSignal()) return true;
+    const mwFresh = state.mwAgentRunning === true && state.mwAgentRunningAt > 0;
+    const mwAge = mwFresh ? (Date.now() - state.mwAgentRunningAt) : Infinity;
+    // When Stop is gone and the normal native Send button is visible with zero DOM busy signals,
+    // ignore post-token telemetry.isGenerating grace lag and stale >450ms mwAgentRunning so messages
+    // sent right after the agent finishes go straight to chat instead of sticking as Live Edits.
+    if (hasIdleNativeSendButtonNow()) {
+      return mwFresh && mwAge < 450;
+    }
+    return Boolean(state.telemetry && state.telemetry.isGenerating) || (mwFresh && mwAge < 900);
+  }
+
+  function scheduleOrphanLiveEditFlush(delayMs) {
+    if (state.destroyed || !state.mounted || !win || typeof win.setTimeout !== "function") return;
+    if (liveEditIdleFlushTimer && typeof win.clearTimeout === "function") {
+      win.clearTimeout(liveEditIdleFlushTimer);
+      liveEditIdleFlushTimer = null;
+    }
+    const wait = Math.max(250, Math.min(8000, Number(delayMs) || 1850));
+    liveEditIdleFlushTimer = win.setTimeout(() => {
+      liveEditIdleFlushTimer = null;
+      if (state.destroyed || !state.mounted) return;
+      tryFlushOrphanedTailLiveEdits();
+    }, wait);
+  }
+
+  async function tryFlushOrphanedTailLiveEdits() {
+    if (state.destroyed || !state.mounted || orphanLiveEditFlushInFlight || liveEditSendInFlight || state.autoContinueInflight) {
+      return false;
+    }
+    if (countPendingLiveEdits() === 0) return false;
+    if (isVoiceDictationActive() || Boolean(voiceMemoRecState && voiceMemoRecState.active)) {
+      scheduleOrphanLiveEditFlush(2200);
+      return false;
+    }
+    if (state.lastCancelClickAt > 0 && (nowHiRes() - state.lastCancelClickAt) < 2600) {
+      scheduleOrphanLiveEditFlush(1200);
+      return false;
+    }
+    if (hasLiveDomAgentRunningSignal() || isAgentRunningNow() || isSendPendingNow()) {
+      scheduleOrphanLiveEditFlush(2000);
+      return false;
+    }
+    const rawCurKey = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
+    const curKey = UUID_RE.test(String(rawCurKey)) ? String(rawCurKey).toLowerCase() : String(rawCurKey);
+    const activeFallback = UUID_RE.test(String(state.activeChatKey || "")) ? String(state.activeChatKey).toLowerCase() : String(state.activeChatKey || "__new__");
+    const candidates = (state.liveEdits || [])
+      .filter((x) => {
+        if (!x || x.status !== "pending" || !x.id) return false;
+        const idStr = String(x.id);
+        if (idStr.startsWith("pending-") || autoFlushedLiveEditIds.has(idStr)) return false;
+        const rk = String(x.chatKey || x.conversationId || "");
+        const xKey = UUID_RE.test(rk) ? rk.toLowerCase() : rk;
+        if (curKey === "__new__") return xKey === "__new__" || Boolean(x.fallbackAny);
+        return xKey === curKey || xKey === activeFallback || Boolean(x.fallbackAny);
+      })
+      .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+    if (candidates.length === 0) return false;
+
+    const item = candidates[0];
+    const nowMs = Date.now();
+    const ageMs = nowMs - (Number(item.createdAt) || nowMs);
+    if (ageMs < 1800) {
+      scheduleOrphanLiveEditFlush(Math.max(300, 1850 - ageMs));
+      return false;
+    }
+    if (ageMs > 600000) return false;
+
+    // Fresh Main-World fiber probe when available so we never flush while React still reports running
+    if (webFrame && typeof webFrame.executeJavaScript === "function") {
+      try {
+        const mwRes = await Promise.resolve(webFrame.executeJavaScript(buildMainWorldIsRunningProbeScript(), true));
+        if (state.destroyed) return false;
+        if (mwRes === true) {
+          state.mwAgentRunning = true;
+          state.mwAgentRunningAt = Date.now();
+          scheduleOrphanLiveEditFlush(2000);
+          return false;
+        }
+        if (mwRes === false) {
+          state.mwAgentRunning = false;
+          state.mwAgentRunningAt = Date.now();
+        }
+      } catch (_e) {}
+    }
+    if (state.destroyed || !state.mounted || liveEditSendInFlight || hasLiveDomAgentRunningSignal() || isAgentRunningNow() || isSendPendingNow()) {
+      return false;
+    }
+    if (!doc || typeof rv5FindNativeComposer !== "function") return false;
+    const { container, editable } = rv5FindNativeComposer(doc);
+    if (!editable) return false;
+    const curText = typeof rv5ReadEditableText === "function" ? String(rv5ReadEditableText(editable) || "").trim() : String(editable.textContent || "").trim();
+    if (curText) {
+      scheduleOrphanLiveEditFlush(2500);
+      return false;
+    }
+    if (container && typeof container.querySelectorAll === "function") {
+      try {
+        const existingImgs = container.querySelectorAll("img[src]");
+        for (let i = 0; existingImgs && i < existingImgs.length; i += 1) {
+          const imEl = existingImgs[i];
+          if (!imEl || isHiddenAncestor(imEl, doc.body)) continue;
+          const src = String((imEl.getAttribute && imEl.getAttribute("src")) || imEl.src || "");
+          if (src.startsWith("data:") || src.startsWith("blob:")) {
+            scheduleOrphanLiveEditFlush(2500);
+            return false;
+          }
+        }
+        if (typeof findComposerAudioClips === "function" && findComposerAudioClips(container).length > 0) {
+          scheduleOrphanLiveEditFlush(2500);
+          return false;
+        }
+      } catch (_e) {}
+    }
+
+    // Recover attachments strictly as data: URLs; never flush if any attachment would be lost
+    const cachedMeta = liveEditLocalPreviews.get(item.id) || null;
+    const recoveredAtts = [];
+    const itemImgs = Array.isArray(item.images) ? item.images : [];
+    for (let i = 0; i < itemImgs.length; i += 1) {
+      const im = itemImgs[i] || {};
+      const cim = cachedMeta && Array.isArray(cachedMeta.images) ? cachedMeta.images[i] : null;
+      const dUrl = String(im.dataUrl || im.previewDataUrl || (cim && (cim.dataUrl || cim.previewDataUrl)) || "");
+      if (!dUrl.startsWith("data:")) return false;
+      recoveredAtts.push({
+        name: im.name || (cim && cim.name) || `screenshot-${i + 1}.png`,
+        mime: im.mime || "image/png",
+        isImage: true,
+        dataUrl: dUrl,
+      });
+    }
+    const itemFiles = Array.isArray(item.files) ? item.files : [];
+    for (let i = 0; i < itemFiles.length; i += 1) {
+      const fl = itemFiles[i] || {};
+      const cfl = cachedMeta && Array.isArray(cachedMeta.files) ? cachedMeta.files[i] : null;
+      const dUrl = String(fl.dataUrl || fl.previewDataUrl || (cfl && (cfl.dataUrl || cfl.previewDataUrl)) || "");
+      if (!dUrl.startsWith("data:")) return false;
+      recoveredAtts.push({
+        name: fl.name || (cfl && cfl.name) || `file-${i + 1}.bin`,
+        mime: fl.mime || (cfl && cfl.mime) || "application/octet-stream",
+        isImage: false,
+        dataUrl: dUrl,
+      });
+    }
+    const sendText = String(item.text || "").trim();
+    if (!sendText && recoveredAtts.length === 0) return false;
+
+    orphanLiveEditFlushInFlight = true;
+    try {
+      const cancelRes = await invokeIpc("agy-studio:cancel-live-edit", { id: item.id, chatKey: item.chatKey || curKey });
+      if (state.destroyed) return false;
+      if (!cancelRes || !cancelRes.ok || cancelRes.removed !== true) {
+        if (cancelRes && cancelRes.ok) {
+          applyLiveEditsPayload(cancelRes);
+          renderChatDockMount();
+        }
+        return false;
+      }
+      autoFlushedLiveEditIds.add(String(item.id));
+      while (autoFlushedLiveEditIds.size > 64) {
+        const firstId = autoFlushedLiveEditIds.values().next().value;
+        autoFlushedLiveEditIds.delete(firstId);
+      }
+      liveEditLocalPreviews.delete(item.id);
+      applyLiveEditsPayload(cancelRes);
+      renderChatDockMount();
+      state.mwAgentRunning = false;
+      state.mwAgentRunningAt = Date.now();
+      if (state.telemetry) state.telemetry.isGenerating = false;
+
+      if (recoveredAtts.length > 0 && typeof insertAttachmentsIntoNativeComposer === "function") {
+        await insertAttachmentsIntoNativeComposer(recoveredAtts, container, editable);
+        if (state.destroyed) return false;
+      }
+      const sent = await submitTextToNativeComposer(sendText);
+      if (state.destroyed) return false;
+      if (sent) {
+        setToast(
+          state.locale !== "en"
+            ? "Агент уже завершил ответ — сообщение отправлено в чат"
+            : "Agent already finished — message sent to chat",
+          false
+        );
+        if (countPendingLiveEdits() > 0) scheduleOrphanLiveEditFlush(2200);
+        return true;
+      }
+      setToast(
+        state.locale !== "en"
+          ? "Агент уже завершил ответ — текст возвращён в поле ввода"
+          : "Agent already finished — message restored to composer",
+        false
+      );
+      return false;
+    } catch (_e) {
+      return false;
+    } finally {
+      orphanLiveEditFlushInFlight = false;
+    }
   }
 
   function imageElToDataUrl(imgEl) {
@@ -11036,11 +13321,16 @@ function createStudioPanel(options) {
           const c = doc.createElement("canvas");
           c.width = Math.max(1, Math.round(w * scale));
           c.height = Math.max(1, Math.round(h * scale));
-          const ctx = typeof c.getContext === "function" ? c.getContext("2d") : null;
-          if (ctx && typeof ctx.drawImage === "function") {
-            ctx.drawImage(imgEl, 0, 0, c.width, c.height);
-            const png = typeof c.toDataURL === "function" ? c.toDataURL("image/png") : "";
-            if (png && png.startsWith("data:image/")) return png;
+          try {
+            const ctx = typeof c.getContext === "function" ? c.getContext("2d") : null;
+            if (ctx && typeof ctx.drawImage === "function") {
+              ctx.drawImage(imgEl, 0, 0, c.width, c.height);
+              const png = typeof c.toDataURL === "function" ? c.toDataURL("image/png") : "";
+              if (png && png.startsWith("data:image/")) return png;
+            }
+          } finally {
+            c.width = 0;
+            c.height = 0;
           }
         }
       }
@@ -11110,7 +13400,7 @@ function createStudioPanel(options) {
       ts: Date.now(),
     };
     composerOrigImages.push(entry);
-    if (composerOrigImages.length > 16) composerOrigImages.shift();
+    enforceComposerOrigByteCap();
     const ImgCtor = (win && win.Image) || (typeof Image !== "undefined" ? Image : null);
     if (!ImgCtor) return null;
     const p = new Promise((resolve) => {
@@ -11172,7 +13462,7 @@ function createStudioPanel(options) {
                 chatKey: curChatKey,
                 ts: Date.now(),
               });
-              if (composerOrigFiles.length > 10) composerOrigFiles.shift();
+              enforceComposerOrigByteCap();
             }
             resolve();
           } else {
@@ -11641,6 +13931,7 @@ function createStudioPanel(options) {
 
   async function handleEditImageFromDom(info) {
     if (!info || !info.imgEl) return;
+    const seq = ++imgEditSeq;
     if (pendingComposerReads.size > 0) {
       try {
         await Promise.race([
@@ -11648,14 +13939,18 @@ function createStudioPanel(options) {
           new Promise((r) => (win && typeof win.setTimeout === "function" ? win.setTimeout(r, 900) : setTimeout(r, 900))),
         ]);
       } catch (_e) {}
-      if (state.destroyed) return;
+      if (state.destroyed || seq !== imgEditSeq) return;
     }
     const im = info.imgEl;
     const rawSrc = String((im.getAttribute && im.getAttribute("src")) || im.src || "");
     const natW = Number(im.naturalWidth) || Number(im.width) || 0;
     const natH = Number(im.naturalHeight) || Number(im.height) || 0;
     const openWith = (url) => {
-      if (!url || state.destroyed) return;
+      if (state.destroyed || seq !== imgEditSeq) return;
+      if (!url) {
+        setToast(state.locale !== "en" ? "Не удалось открыть изображение для правок" : "Failed to load image for editing", true);
+        return;
+      }
       openAnnotator({
         dataUrl: url,
         sourceImgEl: im,
@@ -11680,7 +13975,7 @@ function createStudioPanel(options) {
       const probeTargets = [im, info.thumbWrapper, info.dialogEl].filter(Boolean);
       for (let pi = 0; pi < probeTargets.length; pi += 1) {
         const mwMedia = await extractMainWorldReactMedia(probeTargets[pi], "image");
-        if (state.destroyed) return;
+        if (state.destroyed || seq !== imgEditSeq) return;
         if (mwMedia && mwMedia.dataUrl && mwMedia.dataUrl.startsWith("data:image/")) {
           const probeDims = await new Promise((resolve) => {
             const ImgCtor = (win && win.Image) || (typeof Image !== "undefined" ? Image : null);
@@ -11690,7 +13985,7 @@ function createStudioPanel(options) {
             pr.onerror = () => resolve({ w: 0, h: 0 });
             pr.src = mwMedia.dataUrl;
           });
-          if (state.destroyed) return;
+          if (state.destroyed || seq !== imgEditSeq) return;
           if (probeDims.w > natW * 1.1 || probeDims.h > natH * 1.1 || Math.max(natW, natH) <= 360) {
             cacheOriginalImageDataUrl(mwMedia.dataUrl, `fiber-${Date.now()}.png`, mwMedia.mimeType || "image/png");
             openWith(mwMedia.dataUrl);
@@ -11713,12 +14008,13 @@ function createStudioPanel(options) {
     const thumbFp = computeImageVisualFingerprint(im);
     const clipMaeLimit = (natW > 0 && natW <= 360 && natH > 0 && natH <= 360) ? 42 : 28;
     invokeIpc("agy-studio:read-clipboard-image").then((res) => {
-      if (state.destroyed) return;
+      if (state.destroyed || seq !== imgEditSeq) return;
       if (res && res.ok && res.dataUrl) {
         const ImgCtor = (win && win.Image) || (typeof Image !== "undefined" ? Image : null);
         if (ImgCtor && natW > 0 && natH > 0) {
           const probe = new ImgCtor();
           probe.onload = () => {
+            if (state.destroyed || seq !== imgEditSeq) return;
             const cw = probe.naturalWidth || probe.width || 0;
             const ch = probe.naturalHeight || probe.height || 0;
             const clipFp = thumbFp ? computeImageVisualFingerprint(probe) : null;
@@ -11770,7 +14066,7 @@ function createStudioPanel(options) {
         });
       },
       onDismiss: (eid) => {
-        state.dismissedLiveEditIds.add(eid);
+        addCappedSetEntry(state.dismissedLiveEditIds, eid, MAX_DISMISSED_LIVE_EDIT_IDS);
         renderChatDockMount();
       },
     });
@@ -11856,7 +14152,12 @@ function createStudioPanel(options) {
 
   let inlineToolsTriggerEl = null;
   let inlineToolsStyleEl = null;
+  let lastLocalCtxIndicatorWrite = { val: null, at: 0 };
+  let hostCtxRefreshTimers = [];
+  let lastHostCtxAutoRefreshAt = 0;
   let storageChangedHandler = null;
+  let winTelChangedHandler = null;
+  let quotaUpdatedPushHandler = null;
   let inspectorCardDragState = null;
 
   function isHostSnowAvailable() {
@@ -11872,6 +14173,11 @@ function createStudioPanel(options) {
     } catch (_e) {}
     if (state.hostStorageSnowAbsent === true) return false;
     return true;
+  }
+
+  function wantsNativeHostSnow(appCfg) {
+    if (spResolveComposerEffect(appCfg) !== "snow") return false;
+    return spNormalizeSnowConfig(appCfg && appCfg.snowConfig).engine === "native";
   }
 
   function syncHostSeasonalSnowStorage(enabled) {
@@ -11970,21 +14276,321 @@ function createStudioPanel(options) {
     return false;
   }
 
-  function setSeasonalSnowEnabled(nextVal, fromHostStorage) {
-    const enabled = nextVal !== false;
+  function setComposerEffect(nextEff, fromHostStorage) {
+    const curSc = spNormalizeSnowConfig(state.settings && state.settings.appearance && state.settings.appearance.snowConfig);
+    const hostSnowAvail = isHostSnowAvailable();
+    let sc = curSc;
+    if (nextEff === "snow" && !hostSnowAvail && curSc.engine === "native" && !fromHostStorage) {
+      sc = Object.assign({}, curSc, { engine: "rudex" });
+      if (state.settings && state.settings.appearance) {
+        state.settings.appearance.snowConfig = Object.assign({}, sc);
+      }
+      if (state.appearanceDraft) {
+        state.appearanceDraft.snowConfig = Object.assign({}, sc);
+      }
+    }
+    const allowSnow = hostSnowAvail || sc.engine === "rudex";
+    const eff = nextEff === "autumn" ? "autumn" : (nextEff === "snow" && allowSnow ? "snow" : "none");
+    const snowEnabled = eff === "snow";
+    if (!fromHostStorage) {
+      cancelDebouncedSettingsSave("appearanceSnow");
+      cancelDebouncedSettingsSave("appearanceAutumn");
+    }
     if (state.settings && state.settings.appearance) {
-      state.settings.appearance.seasonalSnow = enabled;
+      state.settings.appearance.composerEffect = eff;
+      state.settings.appearance.seasonalSnow = snowEnabled;
     }
     if (state.appearanceDraft) {
-      state.appearanceDraft.seasonalSnow = enabled;
+      state.appearanceDraft.composerEffect = eff;
+      state.appearanceDraft.seasonalSnow = snowEnabled;
+    }
+    if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
+      try { doc.documentElement.setAttribute("data-rudex-composer-effect", eff); } catch (_e) {}
     }
     const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
     applyThemeToHost(activeApp);
     if (!fromHostStorage) {
       saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
-      syncHostSeasonalSnowStorage(enabled);
+      syncHostSeasonalSnowStorage(wantsNativeHostSnow(state.settings.appearance));
+    } else if (state.isOpen) {
+      renderStructure();
     }
-    if (state.isOpen) renderStructure();
+  }
+
+  function updateSnowConfigField(key, val, liveMode) {
+    const prevSc = spNormalizeSnowConfig(state.settings.appearance && state.settings.appearance.snowConfig);
+    const patchObj = { [key]: val };
+    if (key === "pileMode") {
+      const pm = val === "none" || val === "light" || val === "heavy" ? val : "heavy";
+      patchObj.pileMode = pm;
+      patchObj.pile = pm !== "none";
+    } else if (key === "pile") {
+      patchObj.pile = Boolean(val);
+      patchObj.pileMode = val ? (prevSc.pileMode !== "none" ? prevSc.pileMode : "heavy") : "none";
+    }
+    const switchedToRudex = key !== "engine" && prevSc.engine === "native";
+    if (switchedToRudex) patchObj.engine = "rudex";
+    const nextSc = spNormalizeSnowConfig(Object.assign({}, prevSc, patchObj));
+    if (state.settings && state.settings.appearance) {
+      state.settings.appearance.snowConfig = Object.assign({}, nextSc);
+    }
+    if (state.appearanceDraft) {
+      state.appearanceDraft.snowConfig = Object.assign({}, nextSc);
+    }
+    const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+    const effNow = spResolveComposerEffect(state.settings.appearance);
+    if (liveMode === true || liveMode === "commit") {
+      if (switchedToRudex && modalMountEl && typeof modalMountEl.querySelectorAll === "function") {
+        const engBtns = modalMountEl.querySelectorAll('[data-action="set-snow-engine"]');
+        for (let i = 0; i < engBtns.length; i += 1) {
+          engBtns[i].classList.toggle("is-active", engBtns[i].getAttribute("data-val") === "rudex");
+        }
+      }
+      if (liveMode === true) {
+        if (!switchedToRudex && themeEngine && typeof themeEngine.applySeasonalFast === "function") {
+          try { themeEngine.applySeasonalFast(activeApp); } catch (_e) { applyThemeFastToHost(activeApp); }
+        } else {
+          applyThemeFastToHost(activeApp);
+        }
+        scheduleDebouncedSettingsSave("appearanceSnow", { appearance: spCloneAppearance(state.settings.appearance) }, 160);
+      } else {
+        applyThemeToHost(activeApp);
+        flushDebouncedSettingsSave("appearanceSnow", { appearance: spCloneAppearance(state.settings.appearance) });
+      }
+      if (switchedToRudex && effNow === "snow") {
+        syncHostSeasonalSnowStorage(false);
+      }
+    } else {
+      cancelDebouncedSettingsSave("appearanceSnow");
+      applyThemeToHost(activeApp);
+      saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
+      if ((key === "engine" || switchedToRudex) && effNow === "snow") {
+        syncHostSeasonalSnowStorage(nextSc.engine === "native");
+      }
+    }
+  }
+
+  function setHiddenElementFlag(key, hiddenBool) {
+    if (!SP_HIDDEN_ELEMENT_KEYS.includes(key)) return;
+    const nextHe = spNormalizeHiddenElements(Object.assign({}, (state.settings.appearance && state.settings.appearance.hiddenElements) || {}, { [key]: Boolean(hiddenBool) }));
+    if (state.settings && state.settings.appearance) {
+      state.settings.appearance.hiddenElements = Object.assign({}, nextHe);
+    }
+    if (state.appearanceDraft) {
+      state.appearanceDraft.hiddenElements = Object.assign({}, nextHe);
+    }
+    const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+    applyThemeToHost(activeApp);
+    if (key === "toolsButton") {
+      syncInlineComposerToolsTrigger();
+      renderChatDockMount();
+    }
+    saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
+  }
+
+  function unhideAllElements() {
+    const cleanHe = spNormalizeHiddenElements({});
+    const clearOvs = (list) => (Array.isArray(list) ? list : []).map((ov) => {
+      if (ov && ov.styles && ov.styles.hidden === true) {
+        return Object.assign({}, ov, { styles: Object.assign({}, ov.styles, { hidden: false }) });
+      }
+      return ov;
+    });
+    if (state.settings && state.settings.appearance) {
+      state.settings.appearance.hiddenElements = Object.assign({}, cleanHe);
+      state.settings.appearance.elementOverrides = clearOvs(state.settings.appearance.elementOverrides);
+    }
+    if (state.appearanceDraft) {
+      state.appearanceDraft.hiddenElements = Object.assign({}, cleanHe);
+      state.appearanceDraft.elementOverrides = clearOvs(state.appearanceDraft.elementOverrides);
+    }
+    const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+    applyThemeToHost(activeApp);
+    syncInlineComposerToolsTrigger();
+    renderChatDockMount();
+    saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
+  }
+
+  function setSeasonalSnowEnabled(nextVal, fromHostStorage) {
+    const enabled = nextVal !== false;
+    const curEff = spResolveComposerEffect(state.settings && state.settings.appearance);
+    if (fromHostStorage && !enabled) {
+      if (curEff === "autumn") {
+        // Host disabled winter snow (expected when Autumn Leaves is active); preserve Autumn mode
+        if (state.settings && state.settings.appearance) state.settings.appearance.seasonalSnow = false;
+        if (state.appearanceDraft) state.appearanceDraft.seasonalSnow = false;
+        return;
+      }
+      const curSc = spNormalizeSnowConfig(state.settings && state.settings.appearance && state.settings.appearance.snowConfig);
+      if (curEff === "snow" && curSc.engine !== "native") {
+        // Native Antigravity snow stays off while Rudex's own snow engine is active; do not disable Rudex snow
+        return;
+      }
+    }
+    setComposerEffect(enabled ? "snow" : "none", fromHostStorage);
+  }
+
+  function updateAutumnLeavesField(key, val, liveMode) {
+    const prevAl = spNormalizeAutumnLeaves(state.settings.appearance && state.settings.appearance.autumnLeaves);
+    const patchObj = { [key]: val };
+    if (key === "pileMode") {
+      const pm = val === "none" || val === "light" || val === "heavy" ? val : "light";
+      patchObj.pileMode = pm;
+      patchObj.pile = pm !== "none";
+    } else if (key === "pile") {
+      patchObj.pile = Boolean(val);
+      patchObj.pileMode = val ? (prevAl.pileMode !== "none" ? prevAl.pileMode : "light") : "none";
+    }
+    const nextAl = spNormalizeAutumnLeaves(Object.assign({}, prevAl, patchObj));
+    if (state.settings && state.settings.appearance) {
+      state.settings.appearance.autumnLeaves = Object.assign({}, nextAl);
+    }
+    if (state.appearanceDraft) {
+      state.appearanceDraft.autumnLeaves = Object.assign({}, nextAl);
+    }
+    const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+    if (liveMode === true) {
+      if (themeEngine && typeof themeEngine.applySeasonalFast === "function") {
+        try { themeEngine.applySeasonalFast(activeApp); } catch (_e) { applyThemeFastToHost(activeApp); }
+      } else {
+        applyThemeFastToHost(activeApp);
+      }
+      scheduleDebouncedSettingsSave("appearanceAutumn", { appearance: spCloneAppearance(state.settings.appearance) }, 160);
+    } else if (liveMode === "commit") {
+      applyThemeToHost(activeApp);
+      flushDebouncedSettingsSave("appearanceAutumn", { appearance: spCloneAppearance(state.settings.appearance) });
+    } else {
+      cancelDebouncedSettingsSave("appearanceAutumn");
+      applyThemeToHost(activeApp);
+      saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
+    }
+  }
+
+  function updateContextWindowField(key, val, liveMode) {
+    const baseCw = (state.settings.appearance && state.settings.appearance.contextWindow) || {};
+    const nextCw = key === "__reset__"
+      ? spNormalizeContextWindow({})
+      : spNormalizeContextWindow(Object.assign({}, baseCw, { [key]: val }));
+    if (state.settings && state.settings.appearance) {
+      state.settings.appearance.contextWindow = Object.assign({}, nextCw);
+    }
+    if (state.appearanceDraft) {
+      state.appearanceDraft.contextWindow = Object.assign({}, nextCw);
+    }
+    const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+    if (liveMode === true) {
+      applyThemeFastToHost(activeApp);
+      scheduleDebouncedSettingsSave("appearanceCtxWin", { appearance: spCloneAppearance(state.settings.appearance) }, 160);
+    } else if (liveMode === "commit") {
+      applyThemeToHost(activeApp);
+      flushDebouncedSettingsSave("appearanceCtxWin", { appearance: spCloneAppearance(state.settings.appearance) });
+    } else {
+      cancelDebouncedSettingsSave("appearanceCtxWin");
+      applyThemeToHost(activeApp);
+      saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
+    }
+  }
+
+  function clearHostContextIndicatorRefreshTimers() {
+    if (win && typeof win.clearTimeout === "function") {
+      for (let i = 0; i < hostCtxRefreshTimers.length; i += 1) {
+        try { win.clearTimeout(hostCtxRefreshTimers[i]); } catch (_e) {}
+      }
+    }
+    hostCtxRefreshTimers = [];
+  }
+
+  function reconcileHostContextIndicator(hostEnabled, source, rOpts) {
+    if (state.destroyed || typeof hostEnabled !== "boolean") return false;
+    const o = rOpts && typeof rOpts === "object" ? rOpts : {};
+    const src = typeof source === "string" && source ? source : (state.hostContextIndicatorSource || "default");
+    if (!o.force && lastLocalCtxIndicatorWrite.at > 0 && Date.now() - lastLocalCtxIndicatorWrite.at < 1500 && hostEnabled !== lastLocalCtxIndicatorWrite.val) {
+      return false;
+    }
+    const prevHost = state.hostContextIndicatorEnabled;
+    const prevSource = state.hostContextIndicatorSource;
+    state.hostContextIndicatorEnabled = hostEnabled;
+    state.hostContextIndicatorSource = src;
+
+    const curApp = state.settings && state.settings.appearance;
+    const isExplicitHost = src === "config" || src === "storage";
+    let reconciledApp = false;
+    if (isExplicitHost && curApp && typeof curApp.nativeContextIndicator === "boolean" && curApp.nativeContextIndicator !== hostEnabled) {
+      curApp.nativeContextIndicator = hostEnabled;
+      if (state.appearanceDraft) {
+        state.appearanceDraft.nativeContextIndicator = hostEnabled;
+      }
+      reconciledApp = true;
+      if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
+        try { doc.documentElement.setAttribute("data-rudex-ctx-indicator", hostEnabled ? "on" : "off"); } catch (_e) {}
+      }
+      if (!o.skipThemeApply) {
+        const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+        applyThemeToHost(activeApp);
+      }
+      if (!o.skipSave) {
+        saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
+      }
+    }
+
+    const changed = prevHost !== hostEnabled || prevSource !== src || reconciledApp;
+    if (!o.skipRender && state.isOpen && state.activeTab === "widgets" && changed) {
+      renderStructure();
+    }
+    return changed;
+  }
+
+  function refreshHostContextIndicator() {
+    if (!ipc || typeof ipc.invoke !== "function") return;
+    invokeIpc("agy-studio:get-context-indicator").then((res) => {
+      if (state.destroyed || !res || typeof res !== "object" || typeof res.enabled !== "boolean") return;
+      reconcileHostContextIndicator(res.enabled, typeof res.source === "string" ? res.source : "default");
+    });
+  }
+
+  function scheduleHostContextIndicatorRefresh(throttleMs) {
+    if (state.destroyed || !ipc || typeof ipc.invoke !== "function") return;
+    const now = Date.now();
+    if (throttleMs > 0 && now - lastHostCtxAutoRefreshAt < throttleMs) return;
+    lastHostCtxAutoRefreshAt = now;
+    clearHostContextIndicatorRefreshTimers();
+    if (!win || typeof win.setTimeout !== "function") {
+      refreshHostContextIndicator();
+      return;
+    }
+    hostCtxRefreshTimers = [
+      win.setTimeout(() => { if (!state.destroyed) refreshHostContextIndicator(); }, 160),
+      win.setTimeout(() => { if (!state.destroyed) refreshHostContextIndicator(); }, 600),
+    ];
+  }
+
+  function setNativeContextIndicatorEnabled(nextVal) {
+    const enabled = Boolean(nextVal);
+    lastLocalCtxIndicatorWrite = { val: enabled, at: Date.now() };
+    state.hostContextIndicatorEnabled = enabled;
+    state.hostContextIndicatorSource = "config";
+    if (state.settings && state.settings.appearance) {
+      state.settings.appearance.nativeContextIndicator = enabled;
+      if (enabled && state.settings.appearance.hiddenElements && state.settings.appearance.hiddenElements.contextIndicator) {
+        state.settings.appearance.hiddenElements = Object.assign({}, state.settings.appearance.hiddenElements, { contextIndicator: false });
+      }
+    }
+    if (state.appearanceDraft) {
+      state.appearanceDraft.nativeContextIndicator = enabled;
+      if (enabled && state.appearanceDraft.hiddenElements && state.appearanceDraft.hiddenElements.contextIndicator) {
+        state.appearanceDraft.hiddenElements = Object.assign({}, state.appearanceDraft.hiddenElements, { contextIndicator: false });
+      }
+    }
+    if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
+      try { doc.documentElement.setAttribute("data-rudex-ctx-indicator", enabled ? "on" : "off"); } catch (_e) {}
+    }
+    invokeIpc("agy-studio:set-context-indicator", { enabled });
+    invokeIpc("storage:update-items", {
+      contextUsageIndicatorEnabled: enabled ? "true" : "false",
+    });
+    const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+    applyThemeToHost(activeApp);
+    saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
   }
 
   function setHideSnowDismissBtn(nextVal) {
@@ -12046,9 +14652,24 @@ function createStudioPanel(options) {
   color: var(--foreground, #ffffff) !important;
 }
 [data-rudex-inline-tools="1"][data-active="1"] {
+  position: relative !important;
   color: var(--foreground, #ffffff) !important;
-  background-color: color-mix(in srgb, var(--primary, #2f71e3) 14%, transparent) !important;
-  border-color: color-mix(in srgb, var(--primary, #2f71e3) 34%, transparent) !important;
+  background-color: color-mix(in srgb, var(--primary, #2f71e3) 12%, transparent) !important;
+  border-color: color-mix(in srgb, var(--primary, #2f71e3) 26%, transparent) !important;
+}
+[data-rudex-inline-tools="1"][data-active="1"]::after {
+  content: "" !important;
+  width: 5px !important;
+  height: 5px !important;
+  border-radius: 50% !important;
+  background: var(--primary, #2f71e3) !important;
+  flex-shrink: 0 !important;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--primary, #2f71e3) 26%, transparent) !important;
+}
+[data-rudex-inline-tools="1"][data-compact="1"][data-active="1"]::after {
+  position: absolute !important;
+  top: 4px !important;
+  right: 4px !important;
 }
 [data-rudex-inline-tools="1"][data-slot="top-bar"] {
   margin-left: auto !important;
@@ -12442,9 +15063,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (!md || typeof md.getUserMedia !== "function" || typeof MRCtor !== "function") {
       return false;
     }
+    const recSeq = (voiceMemoRecState.seq || 0) + 1;
+    voiceMemoRecState.seq = recSeq;
     voiceMemoRecState.starting = true;
     voiceMemoRecState.cancelled = false;
     voiceMemoRecState.chunks = [];
+    voiceMemoRecState.chatKey = state.activeChatKey || "__new__";
     let stream = null;
     try {
       try {
@@ -12457,9 +15081,9 @@ button[data-rudex-local-rec-mic="1"] svg {
           throw err;
         }
       }
-      if (state.destroyed || voiceMemoRecState.cancelled) {
+      if (state.destroyed || voiceMemoRecState.cancelled || voiceMemoRecState.seq !== recSeq) {
         if (stream && typeof stream.getTracks === "function") stream.getTracks().forEach((t) => t && t.stop && t.stop());
-        voiceMemoRecState.starting = false;
+        if (voiceMemoRecState.seq === recSeq) voiceMemoRecState.starting = false;
         return false;
       }
       try { stream.__rudexVoiceMemoStream = true; } catch (_e) {}
@@ -12480,12 +15104,37 @@ button[data-rudex-local-rec-mic="1"] svg {
       voiceMemoRecState.starting = false;
 
       const onData = (ev) => {
+        if (voiceMemoRecState.seq !== recSeq) return;
         if (ev && ev.data && Number(ev.data.size) > 0) {
           voiceMemoRecState.chunks.push(ev.data);
         }
       };
-      if (typeof recorder.addEventListener === "function") recorder.addEventListener("dataavailable", onData);
-      else recorder.ondataavailable = onData;
+      const onRecError = () => {
+        if (voiceMemoRecState.seq === recSeq && voiceMemoRecState.active) {
+          stopLocalVoiceMemoRecording({ cancel: true });
+        }
+      };
+      if (typeof recorder.addEventListener === "function") {
+        recorder.addEventListener("dataavailable", onData);
+        recorder.addEventListener("error", onRecError);
+      } else {
+        recorder.ondataavailable = onData;
+        recorder.onerror = onRecError;
+      }
+      try {
+        const audioTracks = typeof stream.getAudioTracks === "function" ? stream.getAudioTracks() : (typeof stream.getTracks === "function" ? stream.getTracks() : []);
+        for (let ti = 0; ti < audioTracks.length; ti += 1) {
+          const trk = audioTracks[ti];
+          if (!trk) continue;
+          const onEnded = () => {
+            if (voiceMemoRecState.seq === recSeq && voiceMemoRecState.active) {
+              stopLocalVoiceMemoRecording({ cancel: false });
+            }
+          };
+          if (typeof trk.addEventListener === "function") trk.addEventListener("ended", onEnded, { once: true });
+          else trk.onended = onEnded;
+        }
+      } catch (_te) {}
 
       ensureInlineToolsHostStyle();
       const { container } = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : {};
@@ -12529,10 +15178,13 @@ button[data-rudex-local-rec-mic="1"] svg {
 
       if (win && typeof win.setInterval === "function") {
         voiceMemoRecState.timerId = win.setInterval(() => {
-          if (!voiceMemoRecState.active || !voiceMemoRecState.barEl) {
+          if (!voiceMemoRecState.active || !voiceMemoRecState.barEl || voiceMemoRecState.barEl.isConnected === false) {
             if (voiceMemoRecState.timerId && typeof win.clearInterval === "function") {
               win.clearInterval(voiceMemoRecState.timerId);
               voiceMemoRecState.timerId = null;
+            }
+            if (voiceMemoRecState.active && voiceMemoRecState.barEl && voiceMemoRecState.barEl.isConnected === false) {
+              stopLocalVoiceMemoRecording({ cancel: true });
             }
             return;
           }
@@ -12570,6 +15222,14 @@ button[data-rudex-local-rec-mic="1"] svg {
       return Promise.resolve({ ok: false, reason: "inactive" });
     }
     voiceMemoRecState.cancelled = cancel;
+    const stopChatKey = voiceMemoRecState.chatKey || state.activeChatKey || "__new__";
+    const wasStartingOnly = Boolean(voiceMemoRecState.starting && !voiceMemoRecState.active);
+    if (wasStartingOnly) {
+      voiceMemoRecState.seq = (voiceMemoRecState.seq || 0) + 1;
+      voiceMemoRecState.starting = false;
+      cleanupLocalVoiceMemoUi();
+      return Promise.resolve({ ok: false, cancelled: true });
+    }
     const rec = voiceMemoRecState.recorder;
     const cleanMime = voiceMemoRecState.mimeType || "audio/webm";
     voiceMemoRecState.active = false;
@@ -12613,12 +15273,12 @@ button[data-rudex-local-rec-mic="1"] svg {
           dataUrl,
           sig: draftSigForDataUrl(dataUrl),
           ts: Date.now(),
-          chatKey: state.activeChatKey || "__new__",
+          chatKey: stopChatKey,
         };
         composerOrigFiles.push(entry);
-        if (composerOrigFiles.length > 16) composerOrigFiles.shift();
+        enforceComposerOrigByteCap();
         let attachedToDom = false;
-        if (!skipDomAttach) {
+        if (!skipDomAttach && (state.activeChatKey || "__new__") === stopChatKey) {
           attachedToDom = await attachAudioFileToComposer(dataUrl, fileName, cleanMime);
         }
         return { ok: true, name: fileName, mime: cleanMime, dataUrl, entry, attachedToDom };
@@ -12706,8 +15366,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       return false;
     }
     const le = Object.assign({}, typeof RUDEX_LIVE_EDIT_DEFAULTS !== "undefined" ? RUDEX_LIVE_EDIT_DEFAULTS : {}, state.settings.liveEditInline || {});
+    const heTools = state.settings && state.settings.appearance && state.settings.appearance.hiddenElements && state.settings.appearance.hiddenElements.toolsButton === true;
     const placement = le.dockPlacement || "inline";
-    const wantInline = le.showChatDock !== false && !state.settings.zenMode && !hasVisibleNativeModal() && (placement === "inline" || placement === "compact-icon");
+    const wantInline = !heTools && le.showChatDock !== false && !state.settings.zenMode && !hasVisibleNativeModal() && (placement === "inline" || placement === "compact-icon");
     if (!wantInline) {
       removeInlineComposerToolsTrigger();
       return false;
@@ -12805,7 +15466,19 @@ button[data-rudex-local-rec-mic="1"] svg {
     const widthRefEl = footer || container;
     const footRect = widthRefEl && typeof widthRefEl.getBoundingClientRect === "function" ? widthRefEl.getBoundingClientRect() : barRect;
     const availBarW = footRect && footRect.width > 0 ? footRect.width : (barRect ? barRect.width : 640);
-    const isCompact = placement === "compact-icon" || (slotKind === "footer" && availBarW < 440) || (slotKind === "top-bar" && availBarW < 360);
+    // Switch to sleek compact icon-only pill early whenever Turbo or right cluster gets tight so Turbo never overflows or vanishes!
+    const hasTurboInRow = Boolean(footer && typeof footer.querySelector === "function" && footer.querySelector('[data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"]'));
+    let rowCrowded = false;
+    if (footer && footer.children && footer.children.length >= 2 && footRect && footRect.width > 0) {
+      try {
+        const lChild = footer.children[0];
+        const rChild = footer.children[footer.children.length - 1];
+        const lr = lChild && typeof lChild.getBoundingClientRect === "function" ? lChild.getBoundingClientRect() : null;
+        const rr = rChild && typeof rChild.getBoundingClientRect === "function" ? rChild.getBoundingClientRect() : null;
+        if (lr && rr && (lr.width + rr.width > footRect.width - 28)) rowCrowded = true;
+      } catch (_e) {}
+    }
+    const isCompact = placement === "compact-icon" || rowCrowded || (slotKind === "footer" && availBarW < (hasTurboInRow ? 540 : 480)) || (slotKind === "top-bar" && availBarW < 380);
 
     const ap = typeof rv5NormalizeAgentProfile === "function" ? rv5NormalizeAgentProfile(state.chatAgentProfile) : (state.chatAgentProfile || {});
     const isRu = state.locale !== "en";
@@ -12856,8 +15529,9 @@ button[data-rudex-local-rec-mic="1"] svg {
     const wantHtml = isCompact
       ? slidersSvg
       : `${slidersSvg}<span class="rx-it-label">${escHtml(label)}</span>${chevSvg}`;
-    if (inlineToolsTriggerEl.innerHTML !== wantHtml) {
+    if (inlineToolsTriggerEl.__rudexLastHtml !== wantHtml) {
       inlineToolsTriggerEl.innerHTML = wantHtml;
+      inlineToolsTriggerEl.__rudexLastHtml = wantHtml;
     }
 
     let nextSib = inlineToolsTriggerEl.nextSibling;
@@ -13094,17 +15768,23 @@ button[data-rudex-local-rec-mic="1"] svg {
     const hasExactCtx = Number(tel.exactContextTokens) > 0;
     const usedCtxTok = hasExactCtx ? Number(tel.exactContextTokens) : Number(tel.chatTokens) || 0;
     const hasActivePersona = Boolean(state.chatPersona && state.chatPersona.enabled && state.chatPersona.text && state.chatPersona.text.trim());
+    const hasSavedPersonaPreset = Boolean(
+      (Array.isArray(state.settings.customPresets) && state.settings.customPresets.some((p) => p && String(p.body || "").trim())) ||
+      (Array.isArray(state.settings.customAgentPresets) && state.settings.customAgentPresets.some((p) => p && String(p.personaText || "").trim()))
+    );
     const canQuickEnablePersona = Boolean(
       !hasActivePersona && (
         (state.draftPersonaText && state.draftPersonaText.trim()) ||
         (state.chatPersona && state.chatPersona.text && state.chatPersona.text.trim()) ||
-        (state.settings.customPresets && state.settings.customPresets.length > 0)
+        hasSavedPersonaPreset
       )
     );
     const curOpt = state.settings.optimization || {};
     const effDockVoiceMode = curOpt.voiceEnabled !== false
       ? (curOpt.voiceInputMode === "native" || curOpt.voiceInputMode === "voice_memo" || curOpt.voiceInputMode === "audio_clip" ? curOpt.voiceInputMode : "dictation_stt")
       : "native";
+    const curAppForDock = state.appearanceLivePreview ? state.appearanceDraft : (state.settings && state.settings.appearance);
+    const heToolsHidden = Boolean(curAppForDock && curAppForDock.hiddenElements && curAppForDock.hiddenElements.toolsButton);
     const nextHtml = rv5BuildChatDockHtml({
       agentProfile: state.chatAgentProfile,
       defaultProfile: state.settings.agentProfileDefault,
@@ -13121,6 +15801,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       popoverOpen: Boolean(state.agentPopoverOpen),
       contextPopoverOpen: Boolean(state.contextPopoverOpen),
       inlineTriggerMounted: inlineMounted,
+      toolsButtonVisible: !heToolsHidden,
       contextInfo: {
         modelName: tel.modelName || "",
         usedTokens: usedCtxTok,
@@ -13159,7 +15840,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const dash = (c * pct) / 100;
     const strokeCol = !hasVal
       ? "var(--rx-theme-muted, var(--rx-muted))"
-      : (pct <= 18 ? "var(--rx-danger, #ef4444)" : (pct <= 45 ? "var(--rx-warning, #f59e0b)" : "var(--rx-success, #22c55e)"));
+      : (pct < 10 ? "var(--rx-danger, #ef4444)" : (pct < 25 ? "var(--rx-warning, #f59e0b)" : "var(--rx-success, #22c55e)"));
     return `<svg class="rx-usage-ring" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="${r}" fill="none" stroke="var(--rx-theme-border-strong, rgba(128,128,128,0.28))" stroke-width="2"/><circle cx="7" cy="7" r="${r}" fill="none" stroke="${strokeCol}" stroke-width="2" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}" stroke-linecap="round"/></svg>`;
   }
 
@@ -13455,7 +16136,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (state.liveEdits && state.liveEdits.length > 0) syncLiveChatBubbles(false);
     }
     // Observe composer content/attachment changes to persist chat draft reliably (defer during active voice dictation so speech stays silky smooth)
-    if (state.hasActivatedChat && state.settings.composerDraftsEnabled !== false && !isRestoringDraft && Date.now() > draftJustSubmittedUntil && editable && !isVoiceDictationActive()) {
+    if (state.hasActivatedChat && state.settings.composerDraftsEnabled !== false && !isRestoringDraft && !isDraftJustSubmitted(state.activeChatKey) && editable && !isVoiceDictationActive()) {
       const scope = getComposerAttachmentScope(container);
       let imgCnt = 0;
       if (scope && typeof scope.querySelectorAll === "function") {
@@ -13467,13 +16148,20 @@ button[data-rudex-local-rec-mic="1"] svg {
       const chipCnt = composerOrigFiles.length > 0
         ? collectComposerChipFileMatches(scope, editable, null, { includeImages: imgCnt === 0, domImgCount: imgCnt }).length
         : 0;
-      const curKey = state.activeChatKey || "__new__";
+      const curKey = normalizeDraftChatKey(state.activeChatKey);
+      const effObsKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(container, editable));
+      if (effObsKey !== curKey) return;
       const obsSig = `${curKey}|${curTxt.length}|${curTxt.slice(0, 40)}|${curTxt.slice(-24)}|${imgCnt}|${chipCnt}`;
       if (obsSig !== lastDraftObsSig) {
         const hadPrev = lastDraftObsSig.startsWith(curKey + "|");
         lastDraftObsSig = obsSig;
         if (hasTxt || imgCnt > 0 || chipCnt > 0) {
-          if (hasTxt) draftTextCacheByChat.set(curKey, curTxt);
+          // Never adopt/clone leftover composer text from the previous chat or a recently cleared/cancelled/sent ghost text!
+          if (isCarriedOverDraftFromPrevChat(curKey, curTxt, imgCnt > 0 || chipCnt > 0)) return;
+          if (isRecentlyClearedGhostText(curKey, curTxt)) return;
+          if (hasTxt && lastLiveEditSendText && Date.now() - liveEditSentAtMs < 6500 && !userTypedAfterLiveEdit && isResidualOfSentText(curTxt, lastLiveEditSendText, false)) return;
+          if (hasTxt && lastNormalSubmitText && Date.now() - normalSubmitAtMs < 6000 && !userTypedAfterNormalSubmit && isResidualOfSentText(curTxt, lastNormalSubmitText, false)) return;
+          if (hasTxt) setCappedMapEntry(draftTextCacheByChat, curKey, curTxt, MAX_DRAFT_CACHE_ENTRIES);
           else draftTextCacheByChat.delete(curKey);
           const snap = imgCnt === 0 && chipCnt === 0
             ? { text: curTxt, items: [], cleared: false }
@@ -13976,22 +16664,65 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     // 1. Collect all attached screenshots/images in full resolution (cache -> data: -> blob fetch -> canvas), strictly deduplicated by signature!
     if (scope && typeof scope.querySelectorAll === "function") {
+      // Wait briefly for in-flight paste/drop FileReader & native clipboard PNG reads so full-res originals win over 320px thumbnails
+      if (pendingComposerReads.size > 0) {
+        try {
+          await Promise.race([
+            Promise.all(Array.from(pendingComposerReads)),
+            new Promise((r) => (win && typeof win.setTimeout === "function" ? win.setTimeout(r, 900) : setTimeout(r, 900))),
+          ]);
+        } catch (_pre) {}
+      }
       const imgs = scope.querySelectorAll("img");
       const seenImgEls = new Set();
       for (let i = 0; i < imgs.length && images.length < 4; i += 1) {
         const im = imgs[i];
         if (!im || seenImgEls.has(im) || !isComposerAttachmentImg(im)) continue;
         seenImgEls.add(im);
+        const nw = Number(im.naturalWidth) || Number(im.width) || 0;
+        const nh = Number(im.naturalHeight) || Number(im.height) || 0;
         let dataUrl = findFullResForThumbnail(im, usedOrigImages, { allowSameRes: true });
         if (!dataUrl || !dataUrl.startsWith("data:image/")) {
-          const nw = Number(im.naturalWidth) || Number(im.width) || 0;
-          const nh = Number(im.naturalHeight) || Number(im.height) || 0;
-          if (Math.max(nw, nh) <= 420) {
-            const mwImg = await extractMainWorldReactMedia(im, "image");
-            if (mwImg && mwImg.dataUrl && mwImg.dataUrl.startsWith("data:image/")) {
-              dataUrl = mwImg.dataUrl;
+          if (Math.max(nw, nh) < 1200) {
+            const attWrap = typeof im.closest === "function" ? im.closest('[data-testid="input-attachment"]') : null;
+            const probeTargets = [im, im.parentElement, attWrap].filter((x, idx, arr) => Boolean(x) && arr.indexOf(x) === idx);
+            for (let pi = 0; pi < probeTargets.length; pi += 1) {
+              const mwImg = await extractMainWorldReactMedia(probeTargets[pi], "image");
+              if (mwImg && mwImg.dataUrl && mwImg.dataUrl.startsWith("data:image/")) {
+                dataUrl = mwImg.dataUrl;
+                cacheOriginalImageDataUrl(dataUrl, `fiber-${Date.now()}.png`, mwImg.mimeType || "image/png");
+                break;
+              }
             }
           }
+        }
+        // Clipboard full-res PNG fallback if DOM only has a <=420px JPEG/PNG thumbnail
+        if ((!dataUrl || !dataUrl.startsWith("data:image/")) && Math.max(nw, nh) > 0 && Math.max(nw, nh) <= 420 && ipc) {
+          try {
+            const clipRes = await invokeIpc("agy-studio:read-clipboard-image");
+            if (clipRes && clipRes.ok && typeof clipRes.dataUrl === "string" && clipRes.dataUrl.startsWith("data:image/")) {
+              const ImgCtor = (win && win.Image) || (typeof Image !== "undefined" ? Image : null);
+              if (ImgCtor) {
+                const thumbFp = computeImageVisualFingerprint(im);
+                const clipMatched = await new Promise((resolve) => {
+                  const pr = new ImgCtor();
+                  pr.onload = () => {
+                    const cw = pr.naturalWidth || pr.width || 0;
+                    const ch = pr.naturalHeight || pr.height || 0;
+                    const clipFp = thumbFp ? computeImageVisualFingerprint(pr) : null;
+                    const visOk = !(thumbFp && clipFp) || visualFingerprintMae(thumbFp, clipFp) <= 42;
+                    resolve(visOk && (cw > nw * 1.25 || ch > nh * 1.25) && isAspectRatioMatch(cw, ch, nw, nh));
+                  };
+                  pr.onerror = () => resolve(false);
+                  pr.src = clipRes.dataUrl;
+                });
+                if (clipMatched) {
+                  dataUrl = clipRes.dataUrl;
+                  cacheOriginalImageDataUrl(dataUrl, `clipboard-${Date.now()}.png`, "image/png");
+                }
+              }
+            }
+          } catch (_ce) {}
         }
         if (!dataUrl || !dataUrl.startsWith("data:image/")) {
           dataUrl = imageElToDataUrl(im);
@@ -14066,11 +16797,13 @@ button[data-rudex-local-rec-mic="1"] svg {
   async function sendInlineLiveEditFromComposer(composerOverride) {
     if (!doc || typeof rv5FindNativeComposer !== "function" || liveEditSendInFlight) return false;
     liveEditSendInFlight = true;
-    const prevDraftGuardUntil = draftJustSubmittedUntil;
+    const initialGuardKey = normalizeDraftChatKey(state.activeChatKey || "__new__");
+    const prevDraftGuardUntil = getDraftSubmittedUntil(initialGuardKey);
     let submittedOk = false;
     try {
-      // Immediately freeze draft auto-save BEFORE awaiting FileReader so in-flight timers can never re-save or duplicate attachments!
-      draftJustSubmittedUntil = Math.max(draftJustSubmittedUntil, Date.now() + 4200);
+      // Immediately cancel any in-flight draft restore & freeze draft auto-save BEFORE awaiting FileReader so timers never duplicate text/attachments!
+      cancelDraftRestoreForUserEdit();
+      setDraftSubmittedUntil(initialGuardKey, Date.now() + 4800, true);
       if (draftSaveTimer && win && typeof win.clearTimeout === "function") {
         win.clearTimeout(draftSaveTimer);
         draftSaveTimer = null;
@@ -14133,37 +16866,57 @@ button[data-rudex-local-rec-mic="1"] svg {
         return false;
       }
       submittedOk = true;
-      const wasVoiceActive = isVoiceDictationActive();
+      const wasVoiceActive = isVoiceDictationActive() || stoppedRecAlready;
       if (!stoppedRecAlready && wasVoiceActive) {
         // Live Edit already captured the text: abort trailing cloud STT frames immediately so late transcription never re-populates & flickers in the cleared composer!
         stopActiveVoiceDictationIfAny({ abortStream: true });
+      } else if (stoppedRecAlready) {
+        // Mic button was already clicked above to flush text; still abort late trailing cloud STT frames on that stream so isFinal never duplicates into the cleared composer!
+        voiceAbortedOnSendUntil = Math.max(voiceAbortedOnSendUntil, sendNowMs + 2200);
+        if (rudexOptimizer && typeof rudexOptimizer.abortVoiceOnSend === "function") {
+          try { rudexOptimizer.abortVoiceOnSend(); } catch (_e) {}
+        }
+        if (rudexOptimizer && typeof rudexOptimizer.setDictating === "function") {
+          state._domDictatingSync = false;
+          try { rudexOptimizer.setDictating(false); } catch (_e) {}
+        }
       }
       recordLiveEditDedupeState(text, images, files, sendNowMs);
       liveEditSentAtMs = sendNowMs;
-      draftJustSubmittedUntil = sendNowMs + (wasVoiceActive ? 4200 : 3400);
       if (draftSaveTimer && win && typeof win.clearTimeout === "function") {
         win.clearTimeout(draftSaveTimer);
         draftSaveTimer = null;
       }
-      const exactPaneUuid = resolveComposerConversationId(container, editable);
+      const exactPaneUuidRaw = resolveComposerConversationId(container, editable);
+      const exactPaneUuid = exactPaneUuidRaw && UUID_RE.test(exactPaneUuidRaw) ? exactPaneUuidRaw.toLowerCase() : "";
       if (exactPaneUuid && state.activeChatKey !== exactPaneUuid) {
         state.activeChatKey = exactPaneUuid;
       }
-      const submitKey = exactPaneUuid || state.activeChatKey || "__new__";
+      const rawSubmitKey = exactPaneUuid || state.activeChatKey || "__new__";
+      const submitKey = UUID_RE.test(String(rawSubmitKey)) ? String(rawSubmitKey).toLowerCase() : rawSubmitKey;
+      const normLeSubmitKey = normalizeDraftChatKey(submitKey);
+      if (normLeSubmitKey !== initialGuardKey) {
+        setDraftSubmittedUntil(initialGuardKey, prevDraftGuardUntil, false);
+      }
+      setDraftSubmittedUntil(normLeSubmitKey, sendNowMs + (wasVoiceActive ? 4200 : 3400), false);
       const submitTitle = state.activeChatTitle || "";
       if (draftFollowupTimer && win && typeof win.clearTimeout === "function") {
         win.clearTimeout(draftFollowupTimer);
         draftFollowupTimer = null;
       }
+      const leClearRev = ++draftClientRev;
       lastSavedDraftByChat.delete(submitKey);
-      lastSavedDraftByChat.delete("__new__");
       draftTextCacheByChat.delete(submitKey);
-      draftTextCacheByChat.delete("__new__");
+      if (submitKey === "__new__" || String(submitKey).startsWith("chat-")) {
+        lastSavedDraftByChat.delete("__new__");
+        draftTextCacheByChat.delete("__new__");
+      }
       lastKnownComposerSnapByChat.set(submitKey, { text: "", items: [], cleared: true });
+      setCappedMapEntry(lastClearedDraftByChat, submitKey, { rev: leClearRev, atMs: sendNowMs, text: String(text || "").trim() }, MAX_DRAFT_CACHE_ENTRIES);
       lastDraftObsSig = "";
       draftDataUrlToFileName.clear();
       draftSaveSeq += 1;
-      invokeIpc("agy-studio:clear-composer-draft", { chatKey: submitKey });
+      invokeIpc("agy-studio:clear-composer-draft", { chatKey: submitKey, rev: leClearRev, clientTs: sendNowMs });
       if (state.settings.inputHistoryEnabled !== false) {
         const histAtts = [
           ...images.map((im) => ({ name: im.name, mime: "image/png", isImage: true, dataUrl: im.dataUrl })),
@@ -14200,6 +16953,8 @@ button[data-rudex-local-rec-mic="1"] svg {
         scheduleFollowupClear(420, { allowRaw: false });
         if (wasVoiceActive) {
           scheduleFollowupClear(950, { allowRaw: false });
+          scheduleFollowupClear(1650, { allowRaw: false });
+          scheduleFollowupClear(2500, { allowRaw: false });
         }
       }
       const attClearP = clearComposerAttachmentsComplete(scope, container, editable, consumedNodes, removeBtns);
@@ -14336,6 +17091,15 @@ button[data-rudex-local-rec-mic="1"] svg {
           state.liveEdits = (state.liveEdits || []).filter((x) => x && x.id !== tempId);
           applyLiveEditsPayload(res);
           renderChatDockMount();
+        } else if (!state.destroyed) {
+          state.liveEdits = (state.liveEdits || []).filter((x) => x && x.id !== tempId);
+          liveEditLocalPreviews.delete(tempId);
+          renderChatDockMount();
+          syncLiveChatBubbles(true);
+          const errDetail = res && res.error ? ` (${res.error})` : "";
+          setToast(state.locale !== "en"
+            ? `Не удалось отправить дополнение${errDetail}`
+            : `Failed to queue live edit${errDetail}`, true);
         }
       });
       await Promise.all([
@@ -14348,7 +17112,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       ]);
       return true;
     } finally {
-      if (!submittedOk) draftJustSubmittedUntil = prevDraftGuardUntil;
+      if (!submittedOk) setDraftSubmittedUntil(initialGuardKey, prevDraftGuardUntil, false);
       liveEditSendInFlight = false;
     }
   }
@@ -14686,9 +17450,11 @@ button[data-rudex-local-rec-mic="1"] svg {
     })()`;
   }
 
-  async function insertTextIntoNativeComposerRich(editable, rawText) {
+  async function insertTextIntoNativeComposerRich(editable, rawText, shouldAbort) {
     const text = String(rawText || "");
     if (!editable || !text) return false;
+    const isAborted = () => Boolean((typeof shouldAbort === "function" && shouldAbort()) || !editable || editable.isConnected === false);
+    if (isAborted()) return false;
     const readCur = () => (typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(editable) : "");
     const waitCommit = (ms) => new Promise((resolve) => {
       if (win && typeof win.setTimeout === "function") win.setTimeout(resolve, ms);
@@ -14700,11 +17466,14 @@ button[data-rudex-local-rec-mic="1"] svg {
     let ranMainWorld = false;
     if (webFrame && typeof webFrame.executeJavaScript === "function") {
       try {
+        if (isAborted()) return false;
         ranMainWorld = true;
         const mwRes = await webFrame.executeJavaScript(buildMainWorldComposerTextInjectScript(text), true);
+        if (isAborted()) return false;
         if (mwRes && mwRes.ok && readCur().trim().length > 0) return true;
       } catch (_e) {}
     }
+    if (isAborted()) return false;
     try { if (typeof editable.focus === "function") editable.focus(); } catch (_e) {}
     // Ensure a collapsed caret selection exists inside Lexical's inner paragraph before dispatching paste/beforeinput
     try {
@@ -14721,6 +17490,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const tag = String(editable.tagName || "").toUpperCase();
     if (tag === "TEXTAREA" || tag === "INPUT") {
       try {
+        if (isAborted()) return false;
         const proto = tag === "INPUT"
           ? (win && win.HTMLInputElement && win.HTMLInputElement.prototype)
           : (win && win.HTMLTextAreaElement && win.HTMLTextAreaElement.prototype);
@@ -14735,6 +17505,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     // 1-2. Isolated-World paste / beforeinput fallback ONLY when Main-World webFrame was unavailable (avoids 130ms duplicate sleep in Electron!)
     if (!ranMainWorld) {
       try {
+        if (isAborted()) return false;
         const DtCtor = (win && win.DataTransfer) || (typeof DataTransfer !== "undefined" ? DataTransfer : null);
         const PasteEvt = (win && win.ClipboardEvent) || (typeof ClipboardEvent !== "undefined" ? ClipboardEvent : null);
         if (DtCtor && PasteEvt) {
@@ -14743,44 +17514,53 @@ button[data-rudex-local-rec-mic="1"] svg {
           editable.dispatchEvent(new PasteEvt("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
           if (readCur().trim().length > 0) return true;
           await waitCommit(65);
+          if (isAborted()) return false;
           if (readCur().trim().length > 0) return true;
         }
       } catch (_e) {}
       try {
+        if (isAborted()) return false;
         if (readCur().trim().length > 0) return true;
         const InpEvt = (win && win.InputEvent) || (typeof InputEvent !== "undefined" ? InputEvent : null);
         if (InpEvt) {
           editable.dispatchEvent(new InpEvt("beforeinput", { inputType: "insertText", data: text, bubbles: true, cancelable: true }));
           if (readCur().trim().length > 0) return true;
           await waitCommit(65);
+          if (isAborted()) return false;
           if (readCur().trim().length > 0) return true;
         }
       } catch (_e) {}
     }
     // 3. Native Chromium webContents.insertText via Electron main process (~2ms, works even without synthetic event support!)
     try {
+      if (isAborted()) return false;
       if (readCur().trim().length > 0) return true;
       if (typeof editable.focus === "function") editable.focus();
       const res = await invokeIpc("agy-studio:insert-text-into-focused", { text });
+      if (isAborted()) return false;
       if (res && res.ok) {
         if (readCur().trim().length > 0) return true;
         const endWait = Date.now() + 36;
         while (Date.now() < endWait) {
           await waitCommit(10);
+          if (isAborted()) return false;
           if (readCur().trim().length > 0) return true;
         }
       }
     } catch (_e) {}
     // 4. Fallback execCommand / textContent
     try {
+      if (isAborted()) return false;
       if (readCur().trim().length > 0) return true;
       if (doc && typeof doc.execCommand === "function" && doc.execCommand("insertText", false, text)) {
         if (readCur().trim().length > 0) return true;
         await waitCommit(45);
+        if (isAborted()) return false;
         if (readCur().trim().length > 0) return true;
       }
     } catch (_e) {}
     try {
+      if (isAborted()) return false;
       if (readCur().trim().length > 0) return true;
       editable.textContent = text;
       const Evt = (win && typeof win.Event === "function" ? win.Event : (typeof Event === "function" ? Event : null));
@@ -15018,9 +17798,10 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   async function saveComposerDraftNow(explicitKey, explicitTitle) {
     if (state.destroyed || isRestoringDraft || state.settings.composerDraftsEnabled === false) return;
-    if (Date.now() < draftJustSubmittedUntil) return;
     if (!doc || typeof rv5FindNativeComposer !== "function") return;
-    const key = explicitKey || state.activeChatKey || "__new__";
+    const { container: initCont, editable: initEd } = rv5FindNativeComposer(doc);
+    const key = normalizeDraftChatKey(explicitKey || resolveEffectiveActiveChatKey(initCont, initEd));
+    if (isDraftJustSubmitted(key)) return;
     const saveSeq = ++draftSaveSeq;
     if (pendingComposerReads.size > 0) {
       await Promise.race([
@@ -15028,18 +17809,29 @@ button[data-rudex-local-rec-mic="1"] svg {
         new Promise((r) => (win && typeof win.setTimeout === "function" ? win.setTimeout(r, 1200) : setTimeout(r, 1200))),
       ]);
     }
-    if (state.destroyed || isRestoringDraft || saveSeq !== draftSaveSeq || Date.now() < draftJustSubmittedUntil) return;
-    if (!explicitKey && (state.activeChatKey || "__new__") !== key) return;
+    if (state.destroyed || isRestoringDraft || saveSeq !== draftSaveSeq || isDraftJustSubmitted(key)) return;
     const { container, editable } = rv5FindNativeComposer(doc);
     if (!editable) return;
+    if (!explicitKey) {
+      const liveKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(container, editable));
+      if (liveKey !== key) return;
+    }
     const title = typeof explicitTitle === "string" ? explicitTitle : (state.activeChatTitle || "");
     const snap = collectComposerSnapshotSync(container, editable);
-    if (snap.text && lastLiveEditSendText && Date.now() - liveEditSentAtMs < 6500 && isResidualOfSentText(snap.text, lastLiveEditSendText, false)) {
+    if (isCarriedOverDraftFromPrevChat(key, snap.text, snap.items.length > 0)) return;
+    if (isRecentlyClearedGhostText(key, snap.text)) return;
+    if (snap.text && lastLiveEditSendText && Date.now() - liveEditSentAtMs < 6500 && !userTypedAfterLiveEdit && isResidualOfSentText(snap.text, lastLiveEditSendText, false)) {
+      return;
+    }
+    if (snap.text && lastNormalSubmitText && Date.now() - normalSubmitAtMs < 6000 && !userTypedAfterNormalSubmit && isResidualOfSentText(snap.text, lastNormalSubmitText, false)) {
       return;
     }
     const resolvedAtts = await resolveSnapshotAttachments(snap.items, true);
-    if (state.destroyed || isRestoringDraft || saveSeq !== draftSaveSeq || Date.now() < draftJustSubmittedUntil) return;
-    if (!explicitKey && (state.activeChatKey || "__new__") !== key) return;
+    if (state.destroyed || isRestoringDraft || saveSeq !== draftSaveSeq || isDraftJustSubmitted(key)) return;
+    if (!explicitKey) {
+      const liveKeyAfter = normalizeDraftChatKey(resolveEffectiveActiveChatKey(container, editable));
+      if (liveKeyAfter !== key) return;
+    }
     const payloadAtts = resolvedAtts.map((a) => ({
       name: a.name,
       mime: a.mime,
@@ -15047,15 +17839,49 @@ button[data-rudex-local-rec-mic="1"] svg {
       fileName: a.fileName || undefined,
       dataUrl: a.fileName ? undefined : a.dataUrl,
     }));
+    const isEmptyPayload = !String(snap.text || "").trim() && payloadAtts.length === 0;
+    if (isEmptyPayload) {
+      const prevSnap = lastKnownComposerSnapByChat.get(key);
+      if (!state.userEditedComposerInChat && !(prevSnap && prevSnap.cleared)) {
+        // Never overwrite an untouched disk draft on blur/visibilitychange before the user actually edited this chat!
+        return;
+      }
+      const prevTxt = String(draftTextCacheByChat.get(key) || (prevSnap && prevSnap.text) || "").trim();
+      const emptyRev = ++draftClientRev;
+      lastSavedDraftByChat.delete(key);
+      draftTextCacheByChat.delete(key);
+      lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+      setCappedMapEntry(lastClearedDraftByChat, key, { rev: emptyRev, atMs: Date.now(), text: prevTxt }, MAX_DRAFT_CACHE_ENTRIES);
+      await invokeIpc("agy-studio:save-composer-draft", {
+        chatKey: key,
+        title,
+        text: "",
+        attachments: [],
+        rev: emptyRev,
+        clientTs: Date.now(),
+      });
+      return;
+    }
+    const reqRev = ++draftClientRev;
     const res = await invokeIpc("agy-studio:save-composer-draft", {
       chatKey: key,
       title,
       text: snap.text,
       attachments: payloadAtts,
+      rev: reqRev,
+      clientTs: Date.now(),
     });
+    const clearedAfter = lastClearedDraftByChat.get(key);
+    if (clearedAfter && clearedAfter.rev > reqRev) return;
     if (!state.destroyed && saveSeq === draftSaveSeq && res && res.ok) {
       lastDraftDiskSaveAt = Date.now();
-      if (res.draft && Array.isArray(res.draft.attachments)) {
+      const hasSavedBody = Boolean(
+        res.draft && (
+          String(res.draft.text || "").trim() ||
+          (Array.isArray(res.draft.attachments) && res.draft.attachments.length > 0)
+        )
+      );
+      if (hasSavedBody && Array.isArray(res.draft.attachments)) {
         for (let i = 0; i < res.draft.attachments.length && i < resolvedAtts.length; i += 1) {
           const saved = res.draft.attachments[i];
           const src = resolvedAtts[i];
@@ -15063,8 +17889,8 @@ button[data-rudex-local-rec-mic="1"] svg {
             draftDataUrlToFileName.set(src._sig, saved.fileName);
           }
         }
-        lastSavedDraftByChat.set(key, res.draft);
-        if (String(snap.text || "").trim()) draftTextCacheByChat.set(key, snap.text);
+        setCappedMapEntry(lastSavedDraftByChat, key, res.draft, MAX_DRAFT_CACHE_ENTRIES);
+        if (String(snap.text || "").trim()) setCappedMapEntry(draftTextCacheByChat, key, snap.text, MAX_DRAFT_CACHE_ENTRIES);
         else draftTextCacheByChat.delete(key);
         lastKnownComposerSnapByChat.set(key, {
           text: snap.text,
@@ -15078,17 +17904,20 @@ button[data-rudex-local-rec-mic="1"] svg {
           cleared: false,
         });
       } else {
+        // Tombstone lastKnownComposerSnapByChat too so switching away or beforeunload can NEVER resurrect deleted text!
         lastSavedDraftByChat.delete(key);
         draftTextCacheByChat.delete(key);
+        lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
       }
     }
   }
 
   function flushComposerDraftSync(explicitKey, explicitTitle, isChatSwitch) {
     if (state.destroyed || isRestoringDraft || state.settings.composerDraftsEnabled === false) return;
-    if (Date.now() < draftJustSubmittedUntil) return;
+    if (!isChatSwitch && isVoiceDictationActive()) return;
     if (!doc || typeof rv5FindNativeComposer !== "function" || !ipc || typeof ipc.send !== "function") return;
-    const key = explicitKey || state.activeChatKey || "__new__";
+    const key = normalizeDraftChatKey(explicitKey || state.activeChatKey || "__new__");
+    if (isDraftJustSubmitted(key)) return;
     const title = typeof explicitTitle === "string" ? explicitTitle : (state.activeChatTitle || "");
     let snap = null;
     if (isChatSwitch) {
@@ -15101,23 +17930,32 @@ button[data-rudex-local-rec-mic="1"] svg {
         lastKnownComposerSnapByChat.delete(key);
         draftTextCacheByChat.delete(key);
         try {
-          ipc.send("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: "", attachments: [] });
+          ipc.send("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: "", attachments: [], rev: ++draftClientRev, clientTs: Date.now() });
         } catch (_e) {}
         return;
       }
       snap = cached;
     } else {
       const { container, editable } = rv5FindNativeComposer(doc);
-      snap = editable ? collectComposerSnapshotSync(container, editable) : { text: "", items: [] };
+      if (!editable) {
+        // Composer unmounted during Electron shutdown -> NEVER overwrite an existing disk draft with ""!
+        return;
+      }
+      snap = collectComposerSnapshotSync(container, editable);
       const isSnapEmpty = !String(snap.text || "").trim() && (!snap.items || snap.items.length === 0);
       if (isSnapEmpty) {
         const cached = lastKnownComposerSnapByChat.get(key);
-        if (cached && !cached.cleared && (String(cached.text || "").trim() || (cached.items && cached.items.length > 0))) {
-          snap = cached;
-        } else if (!cached || !cached.cleared) {
-          // NEVER overwrite an existing disk draft with "" during Electron shutdown/unmount/blur when user did not clear it!
+        if ((cached && cached.cleared) || state.userEditedComposerInChat) {
+          lastSavedDraftByChat.delete(key);
+          draftTextCacheByChat.delete(key);
+          lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+          snap = { text: "", items: [] };
+        } else {
+          // NEVER resurrect stale cached text over a visibly empty composer and NEVER wipe untouched disk draft on unload!
           return;
         }
+      } else if (isCarriedOverDraftFromPrevChat(key, snap.text, snap.items.length > 0) || isRecentlyClearedGhostText(key, snap.text)) {
+        return;
       }
     }
     const atts = [];
@@ -15129,18 +17967,21 @@ button[data-rudex-local-rec-mic="1"] svg {
         atts.push({ name: it.name, mime: it.mime, isImage: it.isImage, dataUrl: it.dataUrl });
       }
     }
+    const syncRev = ++draftClientRev;
+    const syncTs = Date.now();
     try {
       if (typeof ipc.sendSync === "function" && !isChatSwitch) {
-        ipc.sendSync("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: snap.text, attachments: atts });
+        ipc.sendSync("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: snap.text, attachments: atts, rev: syncRev, clientTs: syncTs });
       } else {
-        ipc.send("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: snap.text, attachments: atts });
+        ipc.send("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: snap.text, attachments: atts, rev: syncRev, clientTs: syncTs });
       }
     } catch (_e) {}
   }
 
   function scheduleComposerDraftSave(delayMs, withAttachmentFollowup) {
     if (state.destroyed || isRestoringDraft || state.settings.composerDraftsEnabled === false) return;
-    if (Date.now() < draftJustSubmittedUntil) return;
+    const schedKey = normalizeDraftChatKey(state.activeChatKey || "__new__");
+    if (isDraftJustSubmitted(schedKey)) return;
     if (!win || typeof win.setTimeout !== "function") {
       saveComposerDraftNow();
       return;
@@ -15168,7 +18009,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (draftFollowupTimer && typeof win.clearTimeout === "function") win.clearTimeout(draftFollowupTimer);
       draftFollowupTimer = win.setTimeout(() => {
         draftFollowupTimer = null;
-        if (!state.destroyed && !isRestoringDraft && Date.now() > draftJustSubmittedUntil) {
+        if (!state.destroyed && !isRestoringDraft && !isDraftJustSubmitted(state.activeChatKey)) {
           saveComposerDraftNow();
         }
       }, 780);
@@ -15193,8 +18034,9 @@ button[data-rudex-local-rec-mic="1"] svg {
   }
 
   function clearActiveDraftImmediately(chatKey) {
-    const key = chatKey || state.activeChatKey || "__new__";
+    const key = normalizeDraftChatKey(chatKey || resolveEffectiveActiveChatKey(null, null));
     draftSaveSeq += 1;
+    const clearRev = ++draftClientRev;
     if (draftSaveTimer && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(draftSaveTimer);
       draftSaveTimer = null;
@@ -15203,11 +18045,18 @@ button[data-rudex-local-rec-mic="1"] svg {
       win.clearTimeout(draftFollowupTimer);
       draftFollowupTimer = null;
     }
+    if (draftChipRecheckTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(draftChipRecheckTimer);
+      draftChipRecheckTimer = null;
+    }
+    const prevSnap = lastKnownComposerSnapByChat.get(key);
+    const prevTxt = String(draftTextCacheByChat.get(key) || (prevSnap && prevSnap.text) || "").trim();
     lastSavedDraftByChat.delete(key);
     draftTextCacheByChat.delete(key);
     lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+    setCappedMapEntry(lastClearedDraftByChat, key, { rev: clearRev, atMs: Date.now(), text: prevTxt }, MAX_DRAFT_CACHE_ENTRIES);
     lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
-    invokeIpc("agy-studio:clear-composer-draft", { chatKey: key });
+    invokeIpc("agy-studio:clear-composer-draft", { chatKey: key, rev: clearRev, clientTs: Date.now() });
   }
 
   function cancelDraftRestoreForUserEdit() {
@@ -15223,9 +18072,20 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
   }
 
-  function restoreComposerDraftForChat(chatKey, migratedFromKey) {
-    if (state.destroyed || state.settings.composerDraftsEnabled === false || !chatKey) return;
+  function restoreComposerDraftForChat(rawChatKey, migratedFromKey) {
+    if (state.destroyed || state.settings.composerDraftsEnabled === false || !rawChatKey) return;
+    const chatKey = normalizeDraftChatKey(rawChatKey);
+    if (isDraftJustSubmitted(chatKey) || isDraftRestoreSuppressed(chatKey) || isVoiceDictationActive()) return;
+    const migFromNorm = migratedFromKey ? normalizeDraftChatKey(migratedFromKey) : "";
+    const restoreClearedRevAtStart = (lastClearedDraftByChat.get(chatKey) && lastClearedDraftByChat.get(chatKey).rev) || 0;
     const seq = ++draftRestoreSeq;
+    const isRestoreStale = () => {
+      if (state.destroyed || seq !== draftRestoreSeq || normalizeDraftChatKey(state.activeChatKey) !== chatKey) return true;
+      if (state.userEditedComposerInChat || isDraftJustSubmitted(chatKey) || isDraftRestoreSuppressed(chatKey) || isVoiceDictationActive()) return true;
+      const curClr = lastClearedDraftByChat.get(chatKey);
+      if (curClr && curClr.rev !== restoreClearedRevAtStart) return true;
+      return false;
+    };
     if (draftRestoreTimer && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(draftRestoreTimer);
       draftRestoreTimer = null;
@@ -15248,7 +18108,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (cachedText && String(cachedText).trim()) {
       let earlyAttempts = 0;
       const tryEarlyText = () => {
-        if (state.destroyed || seq !== draftRestoreSeq || state.activeChatKey !== chatKey || state.userEditedComposerInChat) return;
+        if (isRestoreStale()) return;
         const foundEarly = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : { container: null, editable: null };
         if (!foundEarly || !foundEarly.editable) {
           earlyAttempts += 1;
@@ -15260,14 +18120,31 @@ button[data-rudex-local-rec-mic="1"] svg {
         const curEarly = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(foundEarly.editable) : "";
         if (curEarly.length === 0) {
           earlyInjectedText = true;
-          earlyInsertPromise = insertTextIntoNativeComposerRich(foundEarly.editable, cachedText).catch(() => {});
+          const injectedStr = cachedText;
+          earlyInsertPromise = insertTextIntoNativeComposerRich(foundEarly.editable, injectedStr, isRestoreStale)
+            .then(() => {
+              // If user switched to ANOTHER chat while an async Main-World script was injecting Chat A's draft,
+              // sweep the mis-injected text ONLY if user has not edited Chat B and Chat B does not share that exact draft!
+              if (state.destroyed || seq === draftRestoreSeq || state.userEditedComposerInChat) return;
+              const nowKey = normalizeDraftChatKey(state.activeChatKey);
+              if (nowKey === chatKey) return;
+              const nowExpected = String(draftTextCacheByChat.get(nowKey) || "").trim();
+              if (nowExpected && nowExpected === String(injectedStr).trim()) return;
+              const nowFound = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+              const nowEd = nowFound && nowFound.editable;
+              const nowTxt = nowEd && typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(nowEd) : "";
+              if (nowEd && nowTxt && nowTxt.trim() === String(injectedStr).trim()) {
+                clearEditableRobust(nowEd, injectedStr, { allowRaw: true, forceKeystroke: false, resetComposition: false });
+              }
+            })
+            .catch(() => {});
         }
       };
       tryEarlyText();
     }
 
-    invokeIpc("agy-studio:get-composer-draft", { chatKey }).then((res) => {
-      if (state.destroyed || seq !== draftRestoreSeq || state.activeChatKey !== chatKey) {
+    invokeIpc("agy-studio:get-composer-draft", { chatKey }).then(async (res) => {
+      if (isRestoreStale()) {
         releaseIfCurrent();
         return;
       }
@@ -15277,9 +18154,16 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       if (!res || !res.ok || !res.draft) {
         draftTextCacheByChat.delete(chatKey);
-        if (earlyInjectedText && !state.userEditedComposerInChat) {
+        if (earlyInsertPromise) {
+          try { await earlyInsertPromise; } catch (_e) {}
+          earlyInsertPromise = null;
+        }
+        if (earlyInjectedText && !state.destroyed && !state.userEditedComposerInChat && normalizeDraftChatKey(state.activeChatKey) === chatKey) {
           const staleFound = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
-          if (staleFound && staleFound.editable && cachedText) {
+          const staleTxt = staleFound && staleFound.editable && typeof rv5ReadEditableText === "function"
+            ? rv5ReadEditableText(staleFound.editable)
+            : "";
+          if (staleFound && staleFound.editable && cachedText && staleTxt.trim() === String(cachedText).trim()) {
             clearEditableRobust(staleFound.editable, cachedText, { allowRaw: true, forceKeystroke: false, resetComposition: false });
           }
         }
@@ -15289,7 +18173,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const draft = res.draft;
       const hasText = Boolean(draft.text && String(draft.text).trim());
       const hasAtts = Array.isArray(draft.attachments) && draft.attachments.length > 0;
-      if (hasText) draftTextCacheByChat.set(chatKey, draft.text);
+      if (hasText) setCappedMapEntry(draftTextCacheByChat, chatKey, draft.text, MAX_DRAFT_CACHE_ENTRIES);
       else draftTextCacheByChat.delete(chatKey);
       if (!hasText && !hasAtts) {
         releaseIfCurrent();
@@ -15305,8 +18189,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       let attachmentsObservedInDom = false;
       let attachmentRetryCount = 0;
       const runStickinessRecovery = async () => {
-        if (stickinessInFlight || earlyInsertPromise || state.destroyed || seq !== draftRestoreSeq || state.activeChatKey !== chatKey) return;
-        if (state.userEditedComposerInChat || Date.now() < draftJustSubmittedUntil) return;
+        if (stickinessInFlight || earlyInsertPromise || isRestoreStale()) return;
         if (rehydrateRetries >= 4) return;
         const foundNow = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : { container: null, editable: null };
         if (!foundNow || !foundNow.editable) return;
@@ -15335,9 +18218,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         isRestoringDraft = true;
         try {
           if (needText) {
-            await insertTextIntoNativeComposerRich(foundNow.editable, draft.text);
+            await insertTextIntoNativeComposerRich(foundNow.editable, draft.text, isRestoreStale);
           }
-          if (needAtts) {
+          if (needAtts && !isRestoreStale()) {
             attachmentRetryCount += 1;
             const addedRetry = await insertAttachmentsIntoNativeComposer(draft.attachments, foundNow.container, foundNow.editable);
             if (addedRetry > 0) {
@@ -15365,7 +18248,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           try {
             if (draftStickinessObserver) draftStickinessObserver.disconnect();
             draftStickinessObserver = new win.MutationObserver(() => {
-              if (state.destroyed || seq !== draftRestoreSeq || state.activeChatKey !== chatKey || state.userEditedComposerInChat) {
+              if (isRestoreStale()) {
                 if (draftStickinessObserver) {
                   try { draftStickinessObserver.disconnect(); } catch (_e) {}
                   draftStickinessObserver = null;
@@ -15395,7 +18278,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       };
 
       const tryApply = async () => {
-        if (state.destroyed || seq !== draftRestoreSeq || state.activeChatKey !== chatKey || state.userEditedComposerInChat) {
+        if (isRestoreStale()) {
           releaseIfCurrent();
           return;
         }
@@ -15404,7 +18287,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           const pendingEarly = earlyInsertPromise;
           await pendingEarly;
           if (earlyInsertPromise === pendingEarly) earlyInsertPromise = null;
-          if (state.destroyed || seq !== draftRestoreSeq || state.activeChatKey !== chatKey || state.userEditedComposerInChat) {
+          if (isRestoreStale()) {
             releaseIfCurrent();
             return;
           }
@@ -15423,7 +18306,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         const existingTxt = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(found.editable) : "";
         const existingAtt = hasComposerAttachments(found.container, found.editable);
         if ((existingTxt.length > 0 && !earlyInjectedText) || (!hasText && existingAtt)) {
-          lastKnownComposerSnapByChat.set(chatKey, collectComposerSnapshotSync(found.container, found.editable));
+          if (!isCarriedOverDraftFromPrevChat(chatKey, existingTxt, existingAtt) && !isRecentlyClearedGhostText(chatKey, existingTxt)) {
+            lastKnownComposerSnapByChat.set(chatKey, collectComposerSnapshotSync(found.container, found.editable));
+          }
           releaseIfCurrent();
           return;
         }
@@ -15431,12 +18316,13 @@ button[data-rudex-local-rec-mic="1"] svg {
         try {
           // Inject TEXT FIRST (instant!) — skip if Step 0 already injected it!
           if (hasText && existingTxt.length === 0 && !earlyInjectedText) {
-            await insertTextIntoNativeComposerRich(found.editable, draft.text);
+            await insertTextIntoNativeComposerRich(found.editable, draft.text, isRestoreStale);
           }
+          if (isRestoreStale()) return;
           const recentlyInjectedSameEditable = Boolean(
             lastAttInjectedInfo.editable === found.editable &&
             Date.now() - lastAttInjectedInfo.atMs < 2500 &&
-            (lastAttInjectedInfo.chatKey === chatKey || (migratedFromKey && lastAttInjectedInfo.chatKey === migratedFromKey))
+            (lastAttInjectedInfo.chatKey === chatKey || (migFromNorm && lastAttInjectedInfo.chatKey === migFromNorm))
           );
           if (hasAtts && !existingAtt && !recentlyInjectedSameEditable) {
             const addedCount = await insertAttachmentsIntoNativeComposer(draft.attachments, found.container, found.editable);
@@ -15455,7 +18341,8 @@ button[data-rudex-local-rec-mic="1"] svg {
             attachmentsDispatchedEditable = found.editable;
             if (existingAtt) attachmentsObservedInDom = true;
           }
-          lastSavedDraftByChat.set(chatKey, draft);
+          if (isRestoreStale()) return;
+          setCappedMapEntry(lastSavedDraftByChat, chatKey, draft, MAX_DRAFT_CACHE_ENTRIES);
           lastKnownComposerSnapByChat.set(chatKey, {
             text: draft.text || "",
             items: Array.isArray(draft.attachments)
@@ -15498,19 +18385,52 @@ button[data-rudex-local-rec-mic="1"] svg {
     } catch (_e) {}
     const sOpts = submitOpts && typeof submitOpts === "object" ? submitOpts : {};
     const viaStopAndSendButton = Boolean(sOpts.viaStopAndSendButton);
-    const chatKey = state.activeChatKey || "__new__";
+    const rawChatKey = resolveEffectiveActiveChatKey(container, editable);
+    if (UUID_RE.test(String(rawChatKey)) && state.activeChatKey && !UUID_RE.test(String(state.activeChatKey))) {
+      state.activeChatKey = rawChatKey;
+    }
+    const chatKey = rawChatKey || state.activeChatKey || "__new__";
     const title = state.activeChatTitle || "";
     const snap = collectComposerSnapshotSync(container, editable);
-    if (!snap.text.trim() && snap.items.length === 0) return;
+    if (chatKey === "__new__") {
+      state.lastNewChatSubmitAt = Date.now();
+    }
+    if (!snap.text.trim() && snap.items.length === 0) {
+      // Even if React cleared the editable right before click capture fired, still arm pending submitted persona handoff!
+      if (
+        (chatKey === "__new__" || String(chatKey).startsWith("chat-")) &&
+        state.chatPersona &&
+        state.chatPersona.enabled &&
+        String(state.draftPersonaText || state.chatPersona.text || "").trim()
+      ) {
+        persistPersona(true, { markSubmitted: true, promptText: "" });
+      }
+      return;
+    }
 
     const wasVoiceActive = isVoiceDictationActive() || viaStopAndSendButton;
     const sentText = snap.text;
+    const nowSubmitMs = Date.now();
+    const normSig = `${chatKey}|${normalizeSpeechText(sentText)}|${snap.items.length}`;
+    // Deduplicate double submit triggers (e.g. Enter + synthetic Send click during active voice dictation)
+    if (normSig && normSig === lastNormalSubmitSig && nowSubmitMs - normalSubmitAtMs < 450) {
+      return;
+    }
+    lastNormalSubmitSig = normSig;
+    lastNormalSubmitText = sentText;
     const prevMsgSnap = countHostUserMessages();
     const submitToken = ++normalSubmitClearToken;
     userTypedAfterNormalSubmit = false;
-    normalSubmitAtMs = Date.now();
+    normalSubmitAtMs = nowSubmitMs;
 
-    draftJustSubmittedUntil = normalSubmitAtMs + (wasVoiceActive ? 3200 : 2200);
+    // Cancel any in-flight draft restore / stickiness observer so clearing the composer on send never re-inserts a stale draft!
+    cancelDraftRestoreForUserEdit();
+    const normSubKey = normalizeDraftChatKey(chatKey);
+    const subGuardUntil = normalSubmitAtMs + (wasVoiceActive ? 5200 : 2400);
+    setDraftSubmittedUntil(normSubKey, subGuardUntil, false);
+    if (normSubKey === "__new__" || String(normSubKey).startsWith("chat-")) {
+      setDraftSubmittedUntil("__new__", subGuardUntil, false);
+    }
     draftSaveSeq += 1;
     if (draftSaveTimer && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(draftSaveTimer);
@@ -15520,12 +18440,37 @@ button[data-rudex-local-rec-mic="1"] svg {
       win.clearTimeout(draftFollowupTimer);
       draftFollowupTimer = null;
     }
-    lastSavedDraftByChat.delete(chatKey);
-    lastKnownComposerSnapByChat.set(chatKey, { text: "", items: [], cleared: true });
-    draftTextCacheByChat.delete(chatKey);
+    const submitClearRev = ++draftClientRev;
+    lastSavedDraftByChat.delete(normSubKey);
+    draftTextCacheByChat.delete(normSubKey);
+    if (normSubKey === "__new__" || String(normSubKey).startsWith("chat-")) {
+      lastSavedDraftByChat.delete("__new__");
+      draftTextCacheByChat.delete("__new__");
+    }
+    lastKnownComposerSnapByChat.set(normSubKey, { text: "", items: [], cleared: true });
+    setCappedMapEntry(lastClearedDraftByChat, normSubKey, { rev: submitClearRev, atMs: normalSubmitAtMs, text: String(sentText || "").trim() }, MAX_DRAFT_CACHE_ENTRIES);
     lastDraftObsSig = "";
     lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
     draftDataUrlToFileName.clear();
+    // If user sends while voice dictation is still running and live transcript text is already in the composer,
+    // immediately signal the main-world voice patch to drop duplicate late isFinal cloud transcription frames on the
+    // active stream (without clicking the native mic button so stock Antigravity's Stop-and-Send finishes cleanly!).
+    let voiceStreamAborted = false;
+    const abortLateVoiceFrames = () => {
+      if (voiceStreamAborted) return;
+      voiceStreamAborted = true;
+      voiceAbortedOnSendUntil = Math.max(voiceAbortedOnSendUntil, Date.now() + 2400);
+      if (rudexOptimizer && typeof rudexOptimizer.abortVoiceOnSend === "function") {
+        try { rudexOptimizer.abortVoiceOnSend(); } catch (_e) {}
+      }
+      if (rudexOptimizer && typeof rudexOptimizer.setDictating === "function") {
+        state._domDictatingSync = false;
+        try { rudexOptimizer.setDictating(false); } catch (_e) {}
+      }
+    };
+    if (wasVoiceActive && sentText.trim()) {
+      abortLateVoiceFrames();
+    }
     // Clear cached composer originals belonging to this submitted chat so subsequent messages never pick up stale files
     for (let ci = composerOrigImages.length - 1; ci >= 0; ci -= 1) {
       if (composerOrigImages[ci] && composerOrigImages[ci].chatKey === chatKey) composerOrigImages.splice(ci, 1);
@@ -15533,7 +18478,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     for (let cf = composerOrigFiles.length - 1; cf >= 0; cf -= 1) {
       if (composerOrigFiles[cf] && composerOrigFiles[cf].chatKey === chatKey) composerOrigFiles.splice(cf, 1);
     }
-    invokeIpc("agy-studio:clear-composer-draft", { chatKey });
+    invokeIpc("agy-studio:clear-composer-draft", { chatKey: normSubKey, rev: submitClearRev, clientTs: normalSubmitAtMs });
 
     // Auto-flush dirty Persona edits (or arm an in-flight submitted handoff for New/temp chats so switching chats mid-turn never drops Persona)
     const isUnpromotedPersonaChat = chatKey === "__new__" || String(chatKey).startsWith("chat-");
@@ -15565,13 +18510,13 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.liveEdits = (state.liveEdits || []).filter((it) => {
         if (!it) return false;
         if (it.status === "pending") {
-          state.dismissedLiveEditIds.add(it.id);
+          addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
           return false;
         }
         if (recentlyCancelled && normSentAnchor) {
           const itAnc = String(it.anchorUserText || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
           if (itAnc && (itAnc === normSentAnchor || (Math.min(itAnc.length, normSentAnchor.length) >= 16 && (itAnc.startsWith(normSentAnchor) || normSentAnchor.startsWith(itAnc))))) {
-            state.dismissedLiveEditIds.add(it.id);
+            addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
             return false;
           }
         }
@@ -15607,20 +18552,22 @@ button[data-rudex-local-rec-mic="1"] svg {
       const isNormalCancelled = () => submitToken !== normalSubmitClearToken || userTypedAfterNormalSubmit || (!wasVoiceActive && isVoiceDictationActive());
       const runConfirmedSweep = (passIdx) => {
         if (state.destroyed || isNormalCancelled()) return;
-        if (findActiveVoiceDictationButton()) return;
         const confirmed = isSubmitConfirmed();
         if (!confirmed) return;
+        if (wasVoiceActive) abortLateVoiceFrames();
+        // On early passes let stock Antigravity finish stopping its mic naturally; on later confirmed passes sweep leftover duplicate text cleanly.
+        if (passIdx < 2 && findActiveVoiceDictationButton()) return;
         const curText = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(editable) : "";
         if (!curText) return;
         if (!isResidualOfSentText(curText, sentText, false)) return;
         clearEditableRobust(editable, sentText, {
-          allowRaw: passIdx >= 2,
+          allowRaw: passIdx >= 3,
           forceKeystroke: passIdx >= 1,
           resetComposition: false,
           isCancelled: isNormalCancelled,
         });
       };
-      const delays = wasVoiceActive ? [900, 1600] : [350, 850];
+      const delays = wasVoiceActive ? [260, 580, 950, 1550, 2350, 3400] : [350, 850];
       for (let di = 0; di < delays.length; di += 1) {
         win.setTimeout(() => runConfirmedSweep(di), delays[di]);
       }
@@ -16576,13 +19523,17 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   let inspSaveTimer = null;
   function commitInspectorAppearanceQuietly() {
-    const nextApp = spCloneAppearance(state.appearanceDraft);
-    state.settings.appearance = spCloneAppearance(nextApp);
-    state.appearanceDirty = false;
+    const savedCopy = spCloneAppearance(state.settings.appearance);
+    const draftCopy = spCloneAppearance(state.appearanceDraft);
+    savedCopy.elementOverrides = Array.isArray(draftCopy.elementOverrides) ? draftCopy.elementOverrides : [];
+    savedCopy.overridesPaused = Boolean(draftCopy.overridesPaused);
+    state.settings.appearance = spCloneAppearance(savedCopy);
+    state.appearanceDirty = recomputeAppearanceDirty();
+    if (!state.appearanceDirty) state.pendingDirtyNav = null;
     const seq = ++state.settingsSaveSeq;
     inspectorPendingSaveSeq = seq;
     inspectorLiveEditUntil = Date.now() + 800;
-    const p = invokeIpc("agy-studio:save-settings", { appearance: nextApp });
+    const p = invokeIpc("agy-studio:save-settings", { appearance: savedCopy });
     if (p && typeof p.then === "function") {
       p.then((res) => {
         if (seq === inspectorPendingSaveSeq) inspectorPendingSaveSeq = 0;
@@ -17095,7 +20046,9 @@ button[data-rudex-local-rec-mic="1"] svg {
   function requestDirectQuotaRpcRefresh() {
     if (!win || typeof win.postMessage !== "function") return false;
     try {
-      win.postMessage({ __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } }, "*");
+      const loc = win.location;
+      const pmOrigin = loc && (loc.protocol === "http:" || loc.protocol === "https:") && loc.origin ? loc.origin : "*";
+      win.postMessage({ __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } }, pmOrigin);
       return true;
     } catch (_e) {
       return false;
@@ -17204,6 +20157,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "summonOsContext" || action === "summonOsVoice") {
+      const pcCfg = typeof rv5NormalizePcControl === "function"
+        ? rv5NormalizePcControl(state.settings && state.settings.pcControl)
+        : ((state.settings && state.settings.pcControl) || {});
+      if (!pcCfg.globalSummonEnabled) return;
       invokeIpc("agy-studio:trigger-os-summon", { withVoice: action === "summonOsVoice" }).then((res) => {
         if (state.destroyed || !res || res.ok !== false) return;
         const isRuS = state.locale !== "en";
@@ -17324,13 +20281,13 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       return;
     }
-    if (action === "openTabAgent") { setOpen(true, { tab: "persona" }); return; }
+    if (action === "openTabAgent") { requestLeaveAppearance({ type: "open", opts: { tab: "persona" } }); return; }
     if (action === "openTabDesign") { setOpen(true, { tab: "appearance" }); return; }
     if (action === "openTabLimits") {
-      setOpen(true, { tab: "widgets", widgetSub: "limits" });
+      requestLeaveAppearance({ type: "open", opts: { tab: "widgets", widgetSub: "limits" } });
       return;
     }
-    if (action === "openTabWorkshop") { setOpen(true, { tab: "workshop" }); return; }
+    if (action === "openTabWorkshop") { requestLeaveAppearance({ type: "open", opts: { tab: "workshop" } }); return; }
     if (action === "emergencyResetOverrides") {
       const app = spCloneAppearance(state.settings.appearance);
       app.overridesPaused = !app.overridesPaused;
@@ -17360,6 +20317,31 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
   }
 
+  function resolveQuickEnablePersonaCandidate() {
+    let body = String(state.draftPersonaText || (state.chatPersona && state.chatPersona.text) || "").trim();
+    let activePreset = (state.chatPersona && state.chatPersona.activePreset) || "custom";
+    if (!body) {
+      const customs = Array.isArray(state.settings.customPresets) ? state.settings.customPresets : [];
+      const picked = customs.find((p) => p && p.id === activePreset && String(p.body || "").trim())
+        || customs.slice().reverse().find((p) => p && String(p.body || "").trim());
+      if (picked && String(picked.body || "").trim()) {
+        body = String(picked.body).trim();
+        activePreset = picked.id || "custom";
+      }
+    }
+    if (!body) {
+      const customAgents = Array.isArray(state.settings.customAgentPresets) ? state.settings.customAgentPresets : [];
+      const curApId = state.chatAgentProfile && state.chatAgentProfile.presetId;
+      const pickedAp = customAgents.find((p) => p && p.id === curApId && String(p.personaText || "").trim())
+        || customAgents.slice().reverse().find((p) => p && String(p.personaText || "").trim());
+      if (pickedAp && String(pickedAp.personaText || "").trim()) {
+        body = String(pickedAp.personaText).trim();
+        activePreset = "custom";
+      }
+    }
+    return { body, activePreset };
+  }
+
   function persistPersona(enabledOverride, opts) {
     const nextEnabled = typeof enabledOverride === "boolean" ? enabledOverride : state.chatPersona.enabled;
     const pOpts = opts && typeof opts === "object" ? opts : {};
@@ -17367,7 +20349,26 @@ button[data-rudex-local-rec-mic="1"] svg {
     const textVal = state.draftDirty
       ? state.draftPersonaText
       : (state.draftPersonaText || (state.chatPersona && state.chatPersona.text) || "");
-    const targetChatKey = state.activeChatKey || "__new__";
+    const triggerComp = inlineToolsTriggerEl ? resolveComposerFromNode(inlineToolsTriggerEl) : { container: null, editable: null };
+    const resolvedKey = typeof pOpts.chatKey === "string" && pOpts.chatKey
+      ? pOpts.chatKey
+      : resolveEffectiveActiveChatKey(triggerComp.container, triggerComp.editable);
+    const targetChatKey = UUID_RE.test(String(resolvedKey || ""))
+      ? String(resolvedKey).toLowerCase()
+      : (resolvedKey || "__new__");
+    if (targetChatKey === "__new__" && state.activeChatKey !== "__new__") {
+      if (state.hasActivatedChat && state.activeChatKey && !isDraftJustSubmitted(state.activeChatKey)) {
+        flushComposerDraftSync(state.activeChatKey, state.activeChatTitle || "", true);
+      }
+      lastDraftObsSig = "";
+      state.activeChatKey = "__new__";
+    } else if (UUID_RE.test(targetChatKey) && state.activeChatKey !== targetChatKey) {
+      if (state.hasActivatedChat && state.activeChatKey && !isDraftJustSubmitted(state.activeChatKey)) {
+        flushComposerDraftSync(state.activeChatKey, state.activeChatTitle || "", true);
+      }
+      lastDraftObsSig = "";
+      state.activeChatKey = targetChatKey;
+    }
     const targetChatTitle = state.activeChatTitle || "";
     const tr = t();
     const saveSeq = ++state.personaSaveSeq;
@@ -17393,11 +20394,14 @@ button[data-rudex-local-rec-mic="1"] svg {
       promptText: typeof pOpts.promptText === "string" ? pOpts.promptText : "",
     }).then((res) => {
       if (state.destroyed) return res;
-      if (saveSeq === state.personaSaveSeq) {
+      const hasIpcInvoke = Boolean(ipc && typeof ipc.invoke === "function");
+      const failed = Boolean((res && res.ok === false) || (hasIpcInvoke && !res));
+      const isLatest = saveSeq === state.personaSaveSeq;
+      if (!failed && isLatest) {
         state.draftDirty = false;
       }
       if (res && res.state) applyRemoteState(res.state, false);
-      if (res && res.chat && targetChatKey === state.activeChatKey && saveSeq === state.personaSaveSeq) {
+      if (res && res.chat && targetChatKey === state.activeChatKey && isLatest) {
         state.chatPersona = {
           enabled: Boolean(res.chat.personaEnabled),
           activePreset: res.chat.personaActivePreset || presetId,
@@ -17407,9 +20411,13 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (typeof res.rulePath === "string" && res.rulePath) state.personaFilePath = res.rulePath;
         renderChatDockMount();
         renderStructure();
+      } else if (failed && targetChatKey === state.activeChatKey && isLatest && typeof pOpts.prevEnabled === "boolean") {
+        state.chatPersona.enabled = pOpts.prevEnabled;
+        renderChatDockMount();
+        renderStructure();
       }
-      if (res && res.ok === false) {
-        setToast(res.error === "EXCEEDS_BYTE_LIMIT" ? tr.personaTooLargeErr : (res.error || tr.personaWriteErr), true);
+      if (failed) {
+        setToast(res && res.error === "EXCEEDS_BYTE_LIMIT" ? tr.personaTooLargeErr : ((res && res.error) || tr.personaWriteErr), true);
       } else if (nextEnabled) {
         setToast(res && res.exists ? tr.personaSavedMsg : tr.personaWriteErr, !(res && res.exists));
       } else {
@@ -17443,7 +20451,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const tr = t();
     const isRu = state.locale !== "en";
     const gd = spNormalizeGreeting(state.greetingDraft);
-    const autoName = (translator && typeof translator.getCapturedUserName === "function" ? translator.getCapturedUserName() : "") || (isRu ? "Иван" : "Ivan");
+    const autoName = (translator && typeof translator.getCapturedUserName === "function" ? translator.getCapturedUserName() : "") || (isRu ? "Пользователь" : "User");
     const preview = resolvePreviewGreeting(gd);
     setLiveSlot(modalMountEl, '[data-live="greetPreviewTitle"]', gd.enabled ? preview.title : (isRu ? `Привет, ${autoName}! Что создадим сегодня?` : `Hey ${autoName}, what should we build today?`), false);
     const subEl = modalMountEl.querySelector('[data-live="greetPreviewSub"]');
@@ -17454,6 +20462,47 @@ button[data-rudex-local-rec-mic="1"] svg {
     setLiveSlot(modalMountEl, '[data-live="greetPreviewComposer"]', gd.enabled && gd.placeholder.trim() ? gd.placeholder.trim() : tr.greetPreviewInputFallback, false);
   }
 
+  function executePendingDirtyNav(nav) {
+    if (!nav || typeof nav !== "object") return;
+    if (nav.type === "close") {
+      setOpen(false);
+      return;
+    }
+    if (nav.type === "open" && nav.opts) {
+      if (nav.wsSub && state.workshop) state.workshop.sub = nav.wsSub;
+      setOpen(true, nav.opts);
+      return;
+    }
+    if (nav.type === "preset" && nav.presetId) {
+      applySettingsPresetById(nav.presetId);
+      return;
+    }
+    if (nav.type === "tab" && nav.tab) {
+      const targetTab = nav.tab === "pc-control" ? "persona" : nav.tab;
+      if (nav.tab === "pc-control") state.agentSubTab = "pc-control";
+      setOpen(true, { tab: targetTab });
+    }
+  }
+
+  function requestLeaveAppearance(nav) {
+    if (state.isOpen && state.activeTab === "appearance" && state.appearanceDirty) {
+      if (nav && nav.type === "tab" && nav.tab === "appearance") {
+        executePendingDirtyNav(nav);
+        return false;
+      }
+      if (nav && nav.type === "open" && nav.opts && nav.opts.tab === "appearance") {
+        executePendingDirtyNav(nav);
+        return false;
+      }
+      state.pendingDirtyNav = nav;
+      renderStructure();
+      return true;
+    }
+    state.pendingDirtyNav = null;
+    executePendingDirtyNav(nav);
+    return false;
+  }
+
   function handleActionClick(targetEl) {
     if (!targetEl || typeof targetEl.closest !== "function") return;
     const actionEl = targetEl.closest("[data-action]");
@@ -17462,13 +20511,78 @@ button[data-rudex-local-rec-mic="1"] svg {
     const tr = t();
 
     if (action === "backdrop-close") {
-      if (targetEl === actionEl) setOpen(false);
+      if (targetEl === actionEl) requestLeaveAppearance({ type: "close" });
       return;
     }
-    if (action === "close-modal") { setOpen(false); return; }
+    if (action === "close-modal") { requestLeaveAppearance({ type: "close" }); return; }
+    if (action === "dirty-nav-stay-backdrop") {
+      if (targetEl === actionEl) {
+        state.pendingDirtyNav = null;
+        renderStructure();
+      }
+      return;
+    }
+    if (action === "dirty-nav-stay") {
+      state.pendingDirtyNav = null;
+      renderStructure();
+      return;
+    }
+    if (action === "dirty-nav-save") {
+      const nav = state.pendingDirtyNav;
+      state.pendingDirtyNav = null;
+      const newSavedFile = state.appearanceDraft.wallpaper && state.appearanceDraft.wallpaper.mediaFile;
+      state.tempUploadedMediaFiles = (state.tempUploadedMediaFiles || []).filter((f) => f && f !== newSavedFile);
+      state.appearanceDirty = false;
+      saveSettingsPatch({
+        appearance: spCloneAppearance(state.appearanceDraft),
+        greeting: spCloneGreeting(state.greetingDraft),
+      });
+      cleanupTempUploadedMedia();
+      state.tempUploadedMediaFiles = [];
+      setToast(tr.appAppliedMsg, false);
+      if (nav) executePendingDirtyNav(nav);
+      return;
+    }
+    if (action === "dirty-nav-discard") {
+      const nav = state.pendingDirtyNav;
+      state.pendingDirtyNav = null;
+      cleanupTempUploadedMedia();
+      state.appearanceDraft = spCloneAppearance(state.settings.appearance);
+      state.greetingDraft = spCloneGreeting(state.settings.greeting);
+      state.appearanceDirty = false;
+      state.appearanceUndoStack = [];
+      state.appearanceRedoStack = [];
+      applyThemeToHost(state.settings.appearance);
+      syncTranslatorGreeting(state.settings.greeting);
+      if (nav) executePendingDirtyNav(nav);
+      else renderStructure();
+      return;
+    }
+    if (action === "cancel-inline-confirm") {
+      clearPendingConfirms();
+      renderStructure();
+      return;
+    }
+    if (action === "dismiss-quickstart") {
+      state.quickStartDismissed = true;
+      try {
+        if (win && win.localStorage) win.localStorage.setItem("rudex.quickStartDismissed", "1");
+      } catch (_e) {}
+      renderStructure();
+      return;
+    }
+    if (action === "set-history-subtab") {
+      clearPendingConfirms();
+      const v = actionEl.getAttribute("data-val") || "input";
+      state.historySubTab = v === "export" ? "export" : "input";
+      if (state.historySubTab === "input") refreshInputHistory();
+      renderStructure();
+      return;
+    }
     // === RUDEX 5.0 ACTIONS ===
     if (action === "clear-search") {
       state.settingsSearchQuery = "";
+      state.searchActiveIdx = -1;
       if (modalMountEl) {
         const inputs = modalMountEl.querySelectorAll('[data-role="settingsSearch"]');
         for (let i = 0; i < inputs.length; i += 1) inputs[i].value = "";
@@ -17488,27 +20602,33 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "set-agent-subtab") {
+      clearPendingConfirms();
       const s = actionEl.getAttribute("data-val") || "tools";
-      state.agentSubTab = s === "persona" || s === "presets" ? s : "tools";
+      state.agentSubTab = s === "persona" || s === "presets" || s === "pc-control" ? s : "tools";
+      if (state.agentSubTab === "pc-control") refreshPcEngineStatus();
       renderStructure();
       return;
     }
     if (action === "jump-search-hit") {
-      const tab = actionEl.getAttribute("data-tab") || "appearance";
+      const rawTab = actionEl.getAttribute("data-tab") || "appearance";
       const appSub = actionEl.getAttribute("data-app-sub") || "";
       const setSub = actionEl.getAttribute("data-set-sub") || "";
       const widgetSub = actionEl.getAttribute("data-widget-sub") || "";
       const agentSub = actionEl.getAttribute("data-agent-sub") || "";
+      const historySub = actionEl.getAttribute("data-history-sub") || "";
       const wsSub = actionEl.getAttribute("data-ws-sub") || "";
-      if (wsSub && state.workshop) state.workshop.sub = wsSub;
       state.settingsSearchQuery = "";
-      setOpen(true, {
-        tab,
+      state.searchActiveIdx = -1;
+      clearPendingConfirms();
+      const navOpts = {
+        tab: rawTab,
         appSubTab: appSub || undefined,
         subTab: setSub || undefined,
         widgetSub: widgetSub || undefined,
         agentSub: agentSub || undefined,
-      });
+        historySub: historySub || undefined,
+      };
+      requestLeaveAppearance({ type: "open", opts: navOpts, wsSub });
       return;
     }
     if (action === "set-border-preset") {
@@ -17521,11 +20641,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "undo-appearance") {
       if (state.appearanceUndoStack.length > 0) {
-        state.appearanceRedoStack.push(JSON.stringify(state.appearanceDraft));
+        state.appearanceRedoStack.push(serializeAppearanceUndoSnapshot());
         const prevJson = state.appearanceUndoStack.pop();
         try {
-          state.appearanceDraft = spCloneAppearance(JSON.parse(prevJson));
-          markAppearanceDirty();
+          applyAppearanceUndoSnapshot(prevJson);
           renderStructure();
         } catch (_e) {}
       }
@@ -17533,11 +20652,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "redo-appearance") {
       if (state.appearanceRedoStack.length > 0) {
-        state.appearanceUndoStack.push(JSON.stringify(state.appearanceDraft));
+        state.appearanceUndoStack.push(serializeAppearanceUndoSnapshot());
         const nextJson = state.appearanceRedoStack.pop();
         try {
-          state.appearanceDraft = spCloneAppearance(JSON.parse(nextJson));
-          markAppearanceDirty();
+          applyAppearanceUndoSnapshot(nextJson);
           renderStructure();
         } catch (_e) {}
       }
@@ -17579,7 +20697,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       saveSettingsPatch({ appearance: savedCopy }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
       return;
     }
-    if (action === "edit-ui-zone" && typeof RUDEX_UI_ZONES !== "undefined") {
+    if ((action === "edit-ui-zone" || action === "open-ctx-zone-inspector") && typeof RUDEX_UI_ZONES !== "undefined") {
       loadSystemFontsOnce();
       const zid = actionEl.getAttribute("data-zone-id");
       const zone = RUDEX_UI_ZONES.find((z) => z.id === zid);
@@ -17616,7 +20734,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           matchCount: matchedEls.length || 1,
           computed: readElementComputedMetrics(liveEl || zone.selector),
         };
-        if (state.isOpen && state.activeTab === "appearance" && !state.appearanceDockedRight) {
+        if (state.isOpen && (state.activeTab === "appearance" || action === "open-ctx-zone-inspector") && !state.appearanceDockedRight) {
           state.appearanceDockedRight = true;
           renderStructure();
         }
@@ -17706,6 +20824,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "clear-all-overrides") {
+      if (!requireInlineConfirm(actionEl, "clear-all-overrides")) return;
       pushAppearanceUndo();
       stopInspectorDragMove(true);
       state.appearanceDraft.elementOverrides = [];
@@ -17730,7 +20849,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         list[idx] = Object.assign({}, list[idx], { scope: sc, selector: nextSel });
         state.appearanceDraft.elementOverrides = list;
         applyThemeFastToHost(state.appearanceDraft);
-        saveSettingsPatch({ appearance: spCloneAppearance(state.appearanceDraft) });
+        const savedCopy = spCloneAppearance(state.settings.appearance);
+        savedCopy.elementOverrides = list.map((o) => Object.assign({}, o));
+        saveSettingsPatch({ appearance: savedCopy }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
       } else {
         const match = list.find((o) => o.selector === nextSel);
         state.pickerSelected.overrideId = match ? match.id : "";
@@ -17772,7 +20893,9 @@ button[data-rudex-local-rec-mic="1"] svg {
           list[ovIdx] = Object.assign({}, list[ovIdx], { selector: nextSel, scope: nextScope, name: nextName });
           state.appearanceDraft.elementOverrides = list;
           applyThemeFastToHost(state.appearanceDraft);
-          saveSettingsPatch({ appearance: spCloneAppearance(state.appearanceDraft) });
+          const savedCopy = spCloneAppearance(state.settings.appearance);
+          savedCopy.elementOverrides = list.map((o) => Object.assign({}, o));
+          saveSettingsPatch({ appearance: savedCopy }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
         }
         state.pickerSelectedEl = nextFirstEl;
         sel.selector = nextSel;
@@ -17862,11 +20985,125 @@ button[data-rudex-local-rec-mic="1"] svg {
             upsertSelectedElementStyle("padding", -1, { preserveDom: true, liveOnly: true, skipUndo: true });
           }
         }
-        const negOneProps = new Set(["borderWidth", "borderRadius", "padding", "paddingY", "paddingX", "opacity"]);
-        const zeroProps = new Set(["fontSize", "fontWeight", "lineHeight", "width", "minHeight", "offsetX", "offsetY"]);
+        const negOneProps = new Set(["borderWidth", "borderRadius", "backdropBlur", "padding", "paddingY", "paddingX", "opacity"]);
+        const zeroProps = new Set(["fontSize", "fontWeight", "lineHeight", "scale", "width", "minHeight", "offsetX", "offsetY"]);
         const resetVal = negOneProps.has(prop) ? -1 : (zeroProps.has(prop) ? 0 : (prop === "bgOpacity" ? 100 : ""));
         upsertSelectedElementStyle(prop, resetVal);
       }
+      return;
+    }
+    if (action === "inspector-set-shadow" && state.pickerSelected) {
+      const shVal = String(actionEl.getAttribute("data-val") || "");
+      const validSh = shVal === "none" || shVal === "soft" || shVal === "medium" || shVal === "deep" ? shVal : "";
+      upsertSelectedElementStyle("shadow", validSh);
+      return;
+    }
+    if (action === "set-composer-effect") {
+      const effVal = String(actionEl.getAttribute("data-val") || "none");
+      setComposerEffect(effVal, false);
+      return;
+    }
+    if (action === "set-autumn-palette") {
+      const pal = String(actionEl.getAttribute("data-val") || "classic");
+      updateAutumnLeavesField("palette", pal, false);
+      return;
+    }
+    if (action === "set-autumn-pile-mode") {
+      const pm = String(actionEl.getAttribute("data-val") || "light");
+      if (pm === "none" || pm === "light" || pm === "heavy") {
+        updateAutumnLeavesField("pileMode", pm, false);
+      }
+      return;
+    }
+    if (action === "toggle-autumn-flag") {
+      const aKey = String(actionEl.getAttribute("data-key") || "");
+      if (aKey === "pile" || aKey === "pileCursor" || aKey === "cornerGlow" || aKey === "typingGust" || aKey === "cursorRepel" || aKey === "cursorFade") {
+        const curAl = spNormalizeAutumnLeaves(state.settings.appearance && state.settings.appearance.autumnLeaves);
+        updateAutumnLeavesField(aKey, !curAl[aKey], false);
+      }
+      return;
+    }
+    if (action === "set-snow-engine") {
+      const eng = String(actionEl.getAttribute("data-val") || "rudex");
+      updateSnowConfigField("engine", eng === "native" ? "native" : "rudex", false);
+      return;
+    }
+    if (action === "set-snow-palette") {
+      const sPal = String(actionEl.getAttribute("data-val") || "classic");
+      updateSnowConfigField("palette", sPal, false);
+      return;
+    }
+    if (action === "set-snow-pile-mode") {
+      const spm = String(actionEl.getAttribute("data-val") || "heavy");
+      if (spm === "none" || spm === "light" || spm === "heavy") {
+        updateSnowConfigField("pileMode", spm, false);
+      }
+      return;
+    }
+    if (action === "toggle-snow-flag") {
+      const sKey = String(actionEl.getAttribute("data-key") || "");
+      if (sKey === "pile" || sKey === "pileCursor" || sKey === "cursorRepel" || sKey === "cursorFade" || sKey === "cornerGlow" || sKey === "typingGust") {
+        const curSc = spNormalizeSnowConfig(state.settings.appearance && state.settings.appearance.snowConfig);
+        updateSnowConfigField(sKey, !curSc[sKey], false);
+      }
+      return;
+    }
+    if (action === "toggle-hidden-element") {
+      const hKey = String(actionEl.getAttribute("data-key") || "");
+      const curHe = spNormalizeHiddenElements(state.settings.appearance && state.settings.appearance.hiddenElements);
+      setHiddenElementFlag(hKey, !curHe[hKey]);
+      return;
+    }
+    if (action === "unhide-element-override") {
+      const ovId = String(actionEl.getAttribute("data-id") || "");
+      const unhideIn = (list) => (Array.isArray(list) ? list : []).map((ov) => (
+        ov && ov.id === ovId && ov.styles ? Object.assign({}, ov, { styles: Object.assign({}, ov.styles, { hidden: false }) }) : ov
+      ));
+      if (state.settings && state.settings.appearance) {
+        state.settings.appearance.elementOverrides = unhideIn(state.settings.appearance.elementOverrides);
+      }
+      if (state.appearanceDraft) {
+        state.appearanceDraft.elementOverrides = unhideIn(state.appearanceDraft.elementOverrides);
+      }
+      applyThemeToHost(state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance);
+      saveSettingsPatch({ appearance: spCloneAppearance(state.settings.appearance) }, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
+      if (state.isOpen) renderStructure();
+      return;
+    }
+    if (action === "unhide-all-elements") {
+      unhideAllElements();
+      return;
+    }
+    if (action === "focus-chat-window") {
+      const wid = Number(actionEl.getAttribute("data-win-id"));
+      if (Number.isFinite(wid) && wid > 0) {
+        invokeIpc("agy-studio:focus-chat-window", { winId: wid });
+      }
+      return;
+    }
+    if (action === "toggle-native-context-indicator") {
+      const curApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
+      const curOn = typeof (curApp && curApp.nativeContextIndicator) === "boolean"
+        ? curApp.nativeContextIndicator
+        : (typeof state.hostContextIndicatorEnabled === "boolean" ? state.hostContextIndicatorEnabled : true);
+      setNativeContextIndicatorEnabled(!curOn);
+      return;
+    }
+    if (action === "toggle-ctx-win-flag") {
+      const cKey = String(actionEl.getAttribute("data-key") || "");
+      if (cKey === "compact" || cKey === "showUsageSection") {
+        const curCw = spNormalizeContextWindow(state.settings.appearance && state.settings.appearance.contextWindow);
+        updateContextWindowField(cKey, !curCw[cKey], false);
+      }
+      return;
+    }
+    if (action === "reset-ctx-win-color") {
+      const cKey = String(actionEl.getAttribute("data-key") || "");
+      if (cKey) updateContextWindowField(cKey, "", false);
+      return;
+    }
+    if (action === "reset-ctx-win-all") {
+      updateContextWindowField("__reset__", "", false);
       return;
     }
     if (action === "inspector-flip-side" && state.pickerSelected) {
@@ -17896,9 +21133,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "inspector-reset-element" && state.pickerSelected) {
       pushAppearanceUndo();
       const sel = state.pickerSelected;
-      state.appearanceDraft.elementOverrides = (state.appearanceDraft.elementOverrides || []).filter((o) => o.id !== sel.overrideId && o.selector !== sel.selector);
+      const nextOvs = (state.appearanceDraft.elementOverrides || []).filter((o) => o.id !== sel.overrideId && o.selector !== sel.selector);
+      state.appearanceDraft.elementOverrides = nextOvs;
       applyThemeToHost(state.appearanceDraft);
-      const patch = { appearance: spCloneAppearance(state.appearanceDraft) };
+      const savedCopy = spCloneAppearance(state.settings.appearance);
+      savedCopy.elementOverrides = nextOvs.map((o) => Object.assign({}, o));
+      const patch = { appearance: savedCopy };
       if (sel.renameable && sel.origText) {
         const low = sel.origText.trim().toLowerCase();
         const nextLabels = (state.settings.customLabels || []).filter((l) => l.match.toLowerCase() !== low);
@@ -17906,7 +21146,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           patch.customLabels = nextLabels;
         }
       }
-      saveSettingsPatch(patch);
+      saveSettingsPatch(patch, { preserveAppearanceDraft: Boolean(state.appearanceDirty) });
       sel.computed = readElementComputedMetrics(sel.selector);
       renderPickerMount();
       return;
@@ -17960,6 +21200,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "toggle-agent-popover") {
+      if (!state.agentPopoverOpen) {
+        sampleStreamTick();
+      }
       state.agentPopoverOpen = !state.agentPopoverOpen;
       if (state.agentPopoverOpen) state.contextPopoverOpen = false;
       renderChatDockMount();
@@ -17973,7 +21216,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "open-agent-full") {
       state.agentPopoverOpen = false;
-      setOpen(true, { tab: "persona" });
+      requestLeaveAppearance({ type: "open", opts: { tab: "persona" } });
       return;
     }
     if (action === "toggle-agent-enabled") {
@@ -18021,10 +21264,14 @@ button[data-rudex-local-rec-mic="1"] svg {
         const keepDef = Boolean(state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats);
         saveChatAgentProfile(Object.assign({}, found.profile, { presetId: found.id, presetLabel: found.name, enabled: true, applyToNewChats: keepDef }), { setAsDefault: keepDef });
         if (typeof found.personaText === "string" && found.personaText.trim()) {
-          state.draftPersonaText = found.personaText.trim();
+          const prevEnabled = Boolean(state.chatPersona && state.chatPersona.enabled);
+          const trimmedPersona = found.personaText.trim();
+          state.draftPersonaText = trimmedPersona;
+          state.draftDirty = false;
           state.chatPersona.enabled = true;
+          state.chatPersona.text = trimmedPersona;
           state.chatPersona.activePreset = "custom";
-          persistPersona(true);
+          persistPersona(true, { prevEnabled });
         }
       }
       return;
@@ -18032,7 +21279,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "delete-custom-agent-preset") {
       const pid = actionEl.getAttribute("data-id");
       const next = (state.settings.customAgentPresets || []).filter((p) => p.id !== pid);
+      if (state.chatAgentProfile && state.chatAgentProfile.presetId === pid) {
+        const keepDef = Boolean(state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats);
+        saveChatAgentProfile(Object.assign({}, state.chatAgentProfile, { presetId: "custom", presetLabel: "" }), { setAsDefault: keepDef });
+      }
       saveSettingsPatch({ customAgentPresets: next });
+      setToast(tr.personaDeletedPreset, false);
       return;
     }
     if (action === "save-custom-agent-preset") {
@@ -18089,37 +21341,34 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "quick-disable-persona") {
+      const prevEnabled = Boolean(state.chatPersona && state.chatPersona.enabled);
       state.chatPersona.enabled = false;
       state.lastPromotedPersona = null;
-      if (!state.activeChatKey || state.activeChatKey === "__new__") {
+      const effOffKey = resolveEffectiveActiveChatKey(null, null);
+      if (!effOffKey || effOffKey === "__new__") {
         state.newChatDraftPersona = null;
       }
-      persistPersona(false);
+      persistPersona(false, { prevEnabled, chatKey: effOffKey });
       renderChatDockMount();
       if (state.isOpen) renderStructure();
       return;
     }
     if (action === "quick-enable-persona") {
-      let body = String(state.draftPersonaText || (state.chatPersona && state.chatPersona.text) || "").trim();
-      if (!body) {
-        const customs = state.settings.customPresets || [];
-        const picked = customs.find((p) => p && p.id === state.chatPersona.activePreset && String(p.body || "").trim())
-          || customs[customs.length - 1];
-        if (picked && String(picked.body || "").trim()) {
-          body = String(picked.body).trim();
-          state.chatPersona.activePreset = picked.id;
-        }
-      }
+      const cand = resolveQuickEnablePersonaCandidate();
+      const body = cand.body;
       if (!body) {
         state.agentPopoverOpen = false;
         setOpen(true, { tab: "persona", agentSub: "persona" });
         return;
       }
+      const prevEnabled = Boolean(state.chatPersona && state.chatPersona.enabled);
+      const effOnKey = resolveEffectiveActiveChatKey(null, null);
+      state.chatPersona.activePreset = cand.activePreset;
       state.draftPersonaText = body;
       state.draftDirty = false;
       state.chatPersona.enabled = true;
       state.chatPersona.text = body;
-      persistPersona(true);
+      persistPersona(true, { prevEnabled, chatKey: effOnKey });
       renderChatDockMount();
       if (state.isOpen) renderStructure();
       return;
@@ -18177,7 +21426,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-live-edit-toast") {
       const eid = actionEl.getAttribute("data-id");
       if (eid) {
-        state.dismissedLiveEditIds.add(eid);
+        addCappedSetEntry(state.dismissedLiveEditIds, eid, MAX_DISMISSED_LIVE_EDIT_IDS);
         renderChatDockMount();
       }
       return;
@@ -18297,12 +21546,24 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (f) {
         const cur = Object.assign({}, state.settings.liveEditInline || {});
         const defaultTrue = f === "showChatDock" || f === "showInChat" || f === "showDeliveredBadge" || f === "enabled" || f === "showImageEditBtn";
-        const prevVal = defaultTrue ? cur[f] !== false : Boolean(cur[f]);
+        const curAppChk = state.appearanceLivePreview ? state.appearanceDraft : (state.settings && state.settings.appearance);
+        const heToolsWasHidden = f === "showChatDock" && Boolean(curAppChk && curAppChk.hiddenElements && curAppChk.hiddenElements.toolsButton);
+        const prevVal = f === "showChatDock" ? (cur[f] !== false && !heToolsWasHidden) : (defaultTrue ? cur[f] !== false : Boolean(cur[f]));
         cur[f] = !prevVal;
         if (f === "showChatDock" && !cur[f]) state.agentPopoverOpen = false;
         if (f === "showContextMeter" && !cur[f]) state.contextPopoverOpen = false;
         if (f === "urgentIntercept") state.inlineUrgent = Boolean(cur[f]);
-        saveSettingsPatch({ liveEditInline: cur });
+        const patch = { liveEditInline: cur };
+        if (f === "showChatDock" && cur[f] && heToolsWasHidden) {
+          if (state.settings && state.settings.appearance && state.settings.appearance.hiddenElements) {
+            state.settings.appearance.hiddenElements = Object.assign({}, state.settings.appearance.hiddenElements, { toolsButton: false });
+          }
+          if (state.appearanceDraft && state.appearanceDraft.hiddenElements) {
+            state.appearanceDraft.hiddenElements = Object.assign({}, state.appearanceDraft.hiddenElements, { toolsButton: false });
+          }
+          patch.appearance = spCloneAppearance(state.settings.appearance);
+        }
+        saveSettingsPatch(patch, patch.appearance ? { preserveAppearanceDraft: Boolean(state.appearanceDirty) } : undefined);
       }
       return;
     }
@@ -18454,13 +21715,13 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "sync-limits-now") { triggerQuotaSyncClick(); return; }
     if (action === "open-limits-settings") {
-      setOpen(true, { tab: "widgets", widgetSub: "limits" });
+      requestLeaveAppearance({ type: "open", opts: { tab: "widgets", widgetSub: "limits" } });
       return;
     }
     if (action === "open-limits-widget-settings") {
       const gearMode = spNormalizeStudioUi(state.settings.studioUi).widgetGearBehavior;
       if (gearMode === "last-tab") setOpen(true);
-      else setOpen(true, { tab: "widgets", widgetSub: "limits" });
+      else requestLeaveAppearance({ type: "open", opts: { tab: "widgets", widgetSub: "limits" } });
       return;
     }
     if (action === "set-widget-gear-behavior") {
@@ -18478,10 +21739,11 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "set-widget-subsection") {
+      clearPendingConfirms();
       const v = actionEl.getAttribute("data-val") || "limits";
-      state.widgetSubSection = v === "mini" || v === "monitor" || v === "composer" ? v : "limits";
+      state.widgetSubSection = normalizeWidgetSubSection(v);
       loadSystemFontsOnce();
-      if (state.widgetSubSection === "limits" || state.widgetSubSection === "monitor") {
+      if (state.widgetSubSection === "limits") {
         invokeIpc("agy-studio:get-quota-summary", { chatKey: state.activeChatKey || "__new__", forceFresh: true }).then((qs) => {
           if (!state.destroyed && qs) applyQuotaSummary(qs);
         });
@@ -18525,7 +21787,6 @@ button[data-rudex-local-rec-mic="1"] svg {
         curPc[field] = !curPc[field];
         state.settings.pcControl = curPc;
         saveSettingsPatch({ pcControl: curPc });
-        renderStructure();
       }
       return;
     }
@@ -18537,7 +21798,6 @@ button[data-rudex-local-rec-mic="1"] svg {
       curPc.cursorMode = val === "snappy" || val === "human" || val === "turbo" ? val : "smart";
       state.settings.pcControl = curPc;
       saveSettingsPatch({ pcControl: curPc });
-      renderStructure();
       return;
     }
     if (action === "pc-test-hud") {
@@ -18562,6 +21822,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "ws-set-sub") {
+      clearPendingConfirms();
       state.workshop.sub = actionEl.getAttribute("data-val") || "rules";
       renderStructure();
       return;
@@ -18616,10 +21877,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "ws-delete-rule") {
       const fp = actionEl.getAttribute("data-path");
       if (fp) {
+        if (!requireInlineConfirm(actionEl, `ws-delete-rule:${fp}`)) return;
         resolveWorkshopWorkspacePath().then((wsPath) => {
           invokeIpc("agy-studio:workshop-delete-rule", { path: fp, workspacePath: wsPath || "" }).then((res) => {
             if (state.destroyed) return;
             if (res && res.ok === false) setToast(res.error || (state.locale !== "en" ? "Ошибка удаления правила" : "Failed to delete rule"), true);
+            else setToast(state.locale !== "en" ? "Правило удалено" : "Rule deleted", false);
             refreshWorkshopData();
           });
         });
@@ -18663,14 +21926,14 @@ button[data-rudex-local-rec-mic="1"] svg {
         const idx = cur.indexOf(sname);
         if (idx >= 0) {
           cur.splice(idx, 1);
-          const next = Object.assign({}, base, { pinnedSkills: cur });
+          const next = Object.assign({}, base, { pinnedSkills: cur, applyToNewChats: keepDef });
           const cnt = typeof rv5CountActiveAgentFeatures === "function" ? rv5CountActiveAgentFeatures(next) : cur.length;
           next.enabled = cnt > 0;
-          saveChatAgentProfile(next);
+          saveChatAgentProfile(next, { setAsDefault: keepDef });
           setToast(state.locale !== "en" ? `Скилл «${sname}» откреплён` : `Unpinned "${sname}"`, false);
         } else {
           cur.push(sname);
-          saveChatAgentProfile(Object.assign({}, base, { pinnedSkills: cur, enabled: true }));
+          saveChatAgentProfile(Object.assign({}, base, { pinnedSkills: cur, enabled: true, applyToNewChats: keepDef }), { setAsDefault: keepDef });
           setToast(state.locale !== "en" ? `Скилл «${sname}» закреплён у агента` : `Pinned "${sname}" to Agent`, false);
         }
       }
@@ -18724,8 +21987,14 @@ button[data-rudex-local-rec-mic="1"] svg {
       const mname = actionEl.getAttribute("data-name");
       const mscope = actionEl.getAttribute("data-scope") || "global";
       if (mname) {
+        if (!requireInlineConfirm(actionEl, `ws-delete-mcp:${mscope}:${mname}`)) return;
         resolveWorkshopWorkspacePath().then((wsPath) => {
-          invokeIpc("agy-studio:workshop-delete-mcp", { scope: mscope, workspacePath: wsPath || "", name: mname }).then(() => refreshWorkshopData());
+          invokeIpc("agy-studio:workshop-delete-mcp", { scope: mscope, workspacePath: wsPath || "", name: mname }).then((res) => {
+            if (state.destroyed) return;
+            if (res && res.ok === false) setToast(res.error || (state.locale !== "en" ? "Ошибка удаления MCP-сервера" : "Failed to delete MCP server"), true);
+            else setToast(state.locale !== "en" ? `MCP-сервер «${mname}» удалён` : `MCP server "${mname}" deleted`, false);
+            refreshWorkshopData();
+          });
         });
       }
       return;
@@ -18746,9 +22015,17 @@ button[data-rudex-local-rec-mic="1"] svg {
           applyRemoteState(res.state, true);
           if (state.settings && state.settings.appearance) {
             state.appearanceDraft = spCloneAppearance(state.settings.appearance);
-            syncHostSeasonalSnowStorage(state.settings.appearance.seasonalSnow !== false);
+            syncHostSeasonalSnowStorage(wantsNativeHostSnow(state.settings.appearance));
           }
-          setToast(state.locale !== "en" ? "Профиль Rudex импортирован" : "Rudex profile imported", false);
+          const stripped = Array.isArray(res.strippedSecurityFields) ? res.strippedSecurityFields.filter(Boolean) : [];
+          if (stripped.length > 0) {
+            const listTxt = stripped.join(", ");
+            setToast(state.locale !== "en"
+              ? `Профиль импортирован (пропущены небезопасные поля: ${listTxt})`
+              : `Profile imported (stripped security fields: ${listTxt})`, false);
+          } else {
+            setToast(state.locale !== "en" ? "Профиль Rudex импортирован" : "Rudex profile imported", false);
+          }
         } else if (res && !res.canceled) {
           setToast((res.error) || (state.locale !== "en" ? "Не удалось импортировать конфиг (проверьте JSON)" : "Failed to import config (invalid JSON)"), true);
         }
@@ -18758,28 +22035,36 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "open-settings") {
       const gearMode = spNormalizeStudioUi(state.settings.studioUi).widgetGearBehavior;
       if (gearMode === "last-tab") setOpen(true);
-      else setOpen(true, { tab: "widgets", widgetSub: "mini" });
+      else requestLeaveAppearance({ type: "open", opts: { tab: "widgets", widgetSub: "mini" } });
       return;
     }
     if (action === "open-persona-tab") {
       state.agentPopoverOpen = false;
       renderChatDockMount();
-      setOpen(true, { tab: "persona", agentSub: "persona" });
+      requestLeaveAppearance({ type: "open", opts: { tab: "persona", agentSub: "persona" } });
       return;
     }
     if (action === "open-export-limits") {
-      setOpen(true, { tab: "widgets", widgetSub: "monitor" });
+      requestLeaveAppearance({ type: "open", opts: { tab: "history", historySub: "export" } });
       return;
     }
     if (action === "switch-tab") {
       flushInspectorPersist();
       const prevTab = state.activeTab;
-      const tab = actionEl.getAttribute("data-tab") || "appearance";
+      const rawTab = actionEl.getAttribute("data-tab") || "appearance";
+      const tab = rawTab === "pc-control" ? "persona" : rawTab;
+      if (prevTab === "appearance" && tab !== "appearance" && state.appearanceDirty) {
+        requestLeaveAppearance({ type: "tab", tab: rawTab });
+        return;
+      }
+      clearPendingConfirms();
+      state.pendingDirtyNav = null;
       if (state.recordingKeybindingId) {
         state.recordingKeybindingId = "";
         invokeIpc("agy-studio:set-recording-keybinding", { active: false });
       }
       state.activeTab = tab;
+      if (rawTab === "pc-control") state.agentSubTab = "pc-control";
       if (prevTab === "appearance" && tab !== "appearance") {
         cleanupTempUploadedMedia();
         state.appearanceLivePreview = false;
@@ -18801,37 +22086,31 @@ button[data-rudex-local-rec-mic="1"] svg {
           state.greetingDraft = spCloneGreeting(state.settings.greeting);
         }
         applyThemeFastToHost(state.appearanceDraft);
-        if (state.appearanceSubTab === "wallpaper") refreshMediaLibrary();
+        if (normalizeAppearanceSubTab(state.appearanceSubTab) === "wallpaper") refreshMediaLibrary();
       } else if (tab === "widgets") {
         loadSystemFontsOnce();
-        invokeIpc("agy-studio:get-quota-summary", { chatKey: state.activeChatKey || "__new__", forceFresh: true }).then((qs) => {
+        invokeIpc("agy-studio:get-quota-summary", {
+          chatKey: state.activeChatKey || "__new__",
+          forceFresh: true,
+          lightweight: normalizeWidgetSubSection(state.widgetSubSection) !== "limits",
+        }).then((qs) => {
           if (!state.destroyed && qs) applyQuotaSummary(qs);
         });
-      } else if (tab === "pc-control") {
-        refreshPcEngineStatus();
       } else if (tab === "history") {
         refreshInputHistory();
       } else if (tab === "workshop") {
         refreshWorkshopData();
-      } else if (tab === "live-edits") {
+      } else if (tab === "persona" || tab === "live-edits") {
         refreshLiveEdits();
+        if (state.agentSubTab === "pc-control" || (state.settings.pcControl && state.settings.pcControl.enabled && state.pcStatus === null)) {
+          refreshPcEngineStatus();
+        }
       }
       renderStructure();
       return;
     }
     if (action === "open-studio-design") {
-      if (state.activeTab === "appearance") {
-        cleanupTempUploadedMedia();
-        state.appearanceLivePreview = false;
-        state.appearanceDockedRight = false;
-        state.appearanceDraft = spCloneAppearance(state.settings.appearance);
-        state.greetingDraft = spCloneGreeting(state.settings.greeting);
-        state.appearanceDirty = false;
-        applyThemeToHost(state.settings.appearance);
-      }
-      state.activeTab = "settings";
-      state.settingsSubTab = "studio";
-      setOpen(true);
+      requestLeaveAppearance({ type: "open", opts: { tab: "settings", subTab: "studio" } });
       return;
     }
     if (action === "cycle-studio-theme") {
@@ -18895,7 +22174,16 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "reset-studio-ui") {
-      saveSettingsPatch({ studioUi: Object.assign({}, DEFAULT_STUDIO_UI) });
+      saveSettingsPatch({
+        studioUi: {
+          windowTheme: DEFAULT_STUDIO_UI.windowTheme,
+          windowLayout: DEFAULT_STUDIO_UI.windowLayout,
+          studioRadius: DEFAULT_STUDIO_UI.studioRadius,
+          studioBlur: DEFAULT_STUDIO_UI.studioBlur,
+          studioScale: DEFAULT_STUDIO_UI.studioScale,
+        },
+      });
+      setToast(state.locale !== "en" ? "Дизайн окна Rudex сброшен (масштаб и виджеты сохранены)" : "Rudex window design reset (app scale & widgets kept)", false);
       return;
     }
     if (action === "reset-all-settings") {
@@ -18927,14 +22215,17 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.appearanceUndoStack = [];
       state.appearanceRedoStack = [];
       state.recordingKeybindingId = "";
+      state.renamingSettingsPresetId = "";
+      state.renameSettingsPresetDraft = "";
       state.widgetPreviewMode = "mini";
       state.inlineUrgent = false;
       state.chatAgentProfile = Object.assign({}, defAp);
+      saveChatAgentProfile(defAp);
       invokeIpc("agy-studio:set-recording-keybinding", { active: false });
       const optCtrl = ensureRudexOptimizer();
       if (optCtrl) optCtrl.apply(defOpt, state.locale);
       syncHostVoiceInputModeFlag(defOpt.voiceInputMode);
-      syncHostSeasonalSnowStorage(defApp.seasonalSnow !== false);
+      syncHostSeasonalSnowStorage(wantsNativeHostSnow(defApp));
       saveSettingsPatch({
         panelEnabled: true,
         pinned: true,
@@ -18944,7 +22235,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         floatX: null,
         floatY: null,
         activeSettingsPresetId: "",
-        miniFields: { status: true, lang: true, tps: true, respTokens: false, chatTokens: false, model: false, quota: false, exportBtn: false },
+        miniFields: Object.assign({}, DEFAULT_MINI_FIELDS),
         thinkingInRussian: false,
         workLogInRussian: false,
         thinkingTranslatorUrl: "",
@@ -18975,8 +22266,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         applyThemeFastToHost(state.appearanceDraft);
       }
       renderStructure();
-      applyWidgetPosition();
-      renderLimitsWidgetMount();
+      layoutWidgetsPaired(null, null, true);
       if (state.pickerSelected) renderPickerMount();
       return;
     }
@@ -18991,7 +22281,8 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "set-app-subtab") {
-      const sub = actionEl.getAttribute("data-val") || "theme";
+      clearPendingConfirms();
+      const sub = normalizeAppearanceSubTab(actionEl.getAttribute("data-val") || "theme");
       state.appearanceSubTab = sub;
       if (sub === "wallpaper") refreshMediaLibrary();
       if (sub === "text" || sub === "elements") loadSystemFontsOnce();
@@ -18999,7 +22290,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "open-settings-presets") {
-      setOpen(true, { tab: "settings", subTab: "presets" });
+      requestLeaveAppearance({ type: "open", opts: { tab: "settings", subTab: "presets" } });
       return;
     }
     if (action === "save-settings-preset") {
@@ -19024,12 +22315,12 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.newSettingsPresetName = "";
       saveSettingsPatch({ settingsPresets: list.slice(0, 24), activeSettingsPresetId: entry.id });
       setToast(state.locale !== "en" ? `Пресет «${entry.name}» сохранён` : `Preset "${entry.name}" saved`, false);
-      renderStructure();
       return;
     }
     if (action === "apply-settings-preset") {
+      if (targetEl && typeof targetEl.closest === "function" && targetEl.closest('[data-no-apply="1"]')) return;
       const pid = actionEl.getAttribute("data-id") || "";
-      if (pid) applySettingsPresetById(pid);
+      if (pid) requestLeaveAppearance({ type: "preset", presetId: pid });
       return;
     }
     if (action === "start-rename-settings-preset") {
@@ -19065,12 +22356,12 @@ button[data-rudex-local-rec-mic="1"] svg {
         state.renameSettingsPresetDraft = "";
         saveSettingsPatch({ settingsPresets: list });
         setToast(state.locale !== "en" ? `Пресет переименован в «${nextName}»` : `Renamed preset to "${nextName}"`, false);
-        renderStructure();
       }
       return;
     }
     if (action === "update-settings-preset") {
       const pid = actionEl.getAttribute("data-id") || "";
+      if (!pid || !requireInlineConfirm(actionEl, `update-settings-preset:${pid}`)) return;
       const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets.slice() : [];
       const idx = list.findIndex((x) => x && x.id === pid);
       if (idx >= 0) {
@@ -19080,13 +22371,13 @@ button[data-rudex-local-rec-mic="1"] svg {
           list[idx] = updated;
           saveSettingsPatch({ settingsPresets: list, activeSettingsPresetId: updated.id });
           setToast(state.locale !== "en" ? `Пресет «${updated.name}» обновлён текущими настройками` : `Updated preset "${updated.name}" with current settings`, false);
-          renderStructure();
         }
       }
       return;
     }
     if (action === "delete-settings-preset") {
       const pid = actionEl.getAttribute("data-id") || "";
+      if (!pid || !requireInlineConfirm(actionEl, `delete-settings-preset:${pid}`)) return;
       const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
       const removed = list.find((x) => x && x.id === pid);
       const nextList = list.filter((x) => x && x.id !== pid);
@@ -19099,10 +22390,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (removed) {
         setToast(state.locale !== "en" ? `Пресет «${removed.name}» удалён` : `Deleted preset "${removed.name}"`, false);
       }
-      renderStructure();
       return;
     }
     if (action === "set-settings-subtab") {
+      clearPendingConfirms();
       const rawSub = actionEl.getAttribute("data-val") || "system";
       const sub = ["system", "presets", "optimization", "studio", "hotkeys"].indexOf(rawSub) >= 0 ? rawSub : "system";
       state.settingsSubTab = sub;
@@ -19134,6 +22425,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "clear-all-drafts") {
+      if (!requireInlineConfirm(actionEl, "clear-all-drafts")) return;
       invokeIpc("agy-studio:clear-composer-draft", { all: true }).then(() => {
         if (state.destroyed) return;
         lastSavedDraftByChat.clear();
@@ -19147,6 +22439,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "clear-input-history") {
+      if (!requireInlineConfirm(actionEl, "clear-input-history")) return;
       invokeIpc("agy-studio:clear-input-history").then((res) => {
         if (state.destroyed) return;
         state.inputHistory = {
@@ -19305,8 +22598,35 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "preview-update-toast") {
+      state.whatsNewPreviewActive = false;
       state.updatePreviewActive = !state.updatePreviewActive;
       renderUpdateToast();
+      return;
+    }
+    if (action === "show-whats-new") {
+      state.updatePreviewActive = false;
+      state.whatsNewPreviewActive = !state.whatsNewPreviewActive;
+      renderUpdateToast();
+      return;
+    }
+    if (action === "dismiss-whats-new") {
+      const wn = state.update && state.update.whatsNew;
+      const wasAuto = Boolean(wn && wn.show);
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.3.0").trim().replace(/^v/i, "");
+      state.whatsNewPreviewActive = false;
+      if (wasAuto && wnVer) {
+        state.whatsNewDismissedVer = wnVer;
+        if (state.update && state.update.whatsNew) state.update.whatsNew.show = false;
+        try {
+          if (win && win.localStorage) win.localStorage.setItem("rudex.seenWhatsNewVersion", wnVer);
+        } catch (_e) {}
+        renderUpdateToast();
+        invokeIpc("agy-studio:dismiss-update", { kind: "whats-new", version: wnVer }).then((res) => {
+          if (!state.destroyed && res) applyUpdateStatus(res);
+        });
+      } else {
+        renderUpdateToast();
+      }
       return;
     }
     if (action === "dismiss-update") {
@@ -19325,7 +22645,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "install-update") {
       const curSt = state.update && state.update.status;
-      if (curSt === "downloading" || curSt === "extracting" || curSt === "installing" || curSt === "restarting") return;
+      if (curSt === "downloading" || curSt === "verifying" || curSt === "extracting" || curSt === "installing" || curSt === "restarting") return;
       state.update.status = "downloading";
       state.update.error = "";
       state.update.dismissed = false;
@@ -19345,10 +22665,22 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "toggle-mini-field") {
       const key = actionEl.getAttribute("data-key");
       if (MINI_FIELD_KEYS.indexOf(key) >= 0) {
-        const nextFields = Object.assign({}, state.settings.miniFields);
+        const nextFields = normalizeMiniFields(state.settings.miniFields);
         nextFields[key] = !nextFields[key];
         saveSettingsPatch({ miniFields: nextFields });
       }
+      return;
+    }
+    if (action === "preset-mini-fields-min") {
+      const minFields = {};
+      for (let i = 0; i < MINI_FIELD_KEYS.length; i += 1) {
+        minFields[MINI_FIELD_KEYS[i]] = MINI_FIELD_KEYS[i] === "tps";
+      }
+      saveSettingsPatch({ miniFields: minFields });
+      return;
+    }
+    if (action === "reset-mini-fields") {
+      saveSettingsPatch({ miniFields: Object.assign({}, DEFAULT_MINI_FIELDS) });
       return;
     }
     if (action === "set-dock") {
@@ -19415,25 +22747,20 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "toggle-persona-enabled") {
       const next = !state.chatPersona.enabled;
       if (next && !state.draftPersonaText.trim()) {
-        const fallbackBody = String((state.chatPersona && state.chatPersona.text) || "").trim();
-        const customs = state.settings.customPresets || [];
-        const pickedPreset = !fallbackBody && customs.length > 0
-          ? (customs.find((p) => p && p.id === state.chatPersona.activePreset && String(p.body || "").trim()) || customs[customs.length - 1])
-          : null;
-        if (fallbackBody) {
-          state.draftPersonaText = fallbackBody;
-        } else if (pickedPreset && String(pickedPreset.body || "").trim()) {
-          state.draftPersonaText = String(pickedPreset.body).trim();
-          state.chatPersona.activePreset = pickedPreset.id;
+        const cand = resolveQuickEnablePersonaCandidate();
+        if (cand.body) {
+          state.draftPersonaText = cand.body;
+          state.chatPersona.activePreset = cand.activePreset;
         } else {
           setToast(tr.personaEmptyWarn, true);
           return;
         }
       }
+      const prevEnabled = Boolean(state.chatPersona.enabled);
       state.chatPersona.enabled = next;
       state.chatPersona.text = state.draftPersonaText;
       renderStructure();
-      persistPersona(next);
+      persistPersona(next, { prevEnabled });
       return;
     }
     if (action === "toggle-persona-strict") {
@@ -19477,18 +22804,22 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "save-persona") {
+      const prevEnabled = Boolean(state.chatPersona.enabled);
       const hasText = Boolean(state.draftPersonaText.trim());
       state.chatPersona.enabled = hasText;
-      persistPersona(hasText);
+      persistPersona(hasText, { prevEnabled });
       return;
     }
     if (action === "clear-persona") {
+      if (!requireInlineConfirm(actionEl, "clear-persona")) return;
+      const prevEnabled = Boolean(state.chatPersona.enabled);
       state.draftPersonaText = "";
       state.draftDirty = true;
       state.chatPersona.enabled = false;
+      state.chatPersona.text = "";
       state.chatPersona.activePreset = "custom";
       renderStructure();
-      persistPersona(false);
+      persistPersona(false, { prevEnabled });
       return;
     }
     if (action === "toggle-live-edit") {
@@ -19503,7 +22834,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "open-live-edits-tab") {
       state.liveEditOpen = false;
       renderPopoverStructure();
-      setOpen(true, { tab: "persona", agentSub: "tools" });
+      requestLeaveAppearance({ type: "open", opts: { tab: "persona", agentSub: "tools" } });
       return;
     }
     if (action === "pick-live-edit-images") {
@@ -19866,8 +23197,11 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "set-wp-anchor") {
-      const ax = Math.max(0, Math.min(100, Math.round(Number(actionEl.getAttribute("data-x")) || 50)));
-      const ay = Math.max(0, Math.min(100, Math.round(Number(actionEl.getAttribute("data-y")) || 50)));
+      const rawX = Number(actionEl.getAttribute("data-x"));
+      const rawY = Number(actionEl.getAttribute("data-y"));
+      const ax = Math.max(0, Math.min(100, Math.round(Number.isFinite(rawX) ? rawX : 50)));
+      const ay = Math.max(0, Math.min(100, Math.round(Number.isFinite(rawY) ? rawY : 50)));
+      pushAppearanceUndo();
       state.appearanceDraft.wallpaper.posX = ax;
       state.appearanceDraft.wallpaper.posY = ay;
       markAppearanceDirty();
@@ -20010,6 +23344,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "sync-all-corners") {
+      pushAppearanceUndo();
       const c = state.appearanceDraft.corners;
       const v = c.all;
       c.messages = v;
@@ -20021,6 +23356,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       c.overlays = v;
       c.inputs = Math.min(24, v);
       state.appearanceDraft.radius = v;
+      if (state.appearanceDraft.uiStyle && Number(state.appearanceDraft.uiStyle.composerRadius) > 0) {
+        state.appearanceDraft.uiStyle.composerRadius = 0;
+      }
       markAppearanceDirty();
       renderStructure();
       return;
@@ -20030,6 +23368,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const grads = spGetGradientPresets();
       const found = grads.find((g) => g.id === gid) || grads[0];
       if (found) {
+        pushAppearanceUndo();
         if (state.appearanceDraft.wallpaper.type === "image" || state.appearanceDraft.wallpaper.type === "video") {
           state.appearanceDraft.wallpaper.tintEnabled = true;
         } else {
@@ -20044,18 +23383,21 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "toggle-wallpaper-tint") {
+      pushAppearanceUndo();
       state.appearanceDraft.wallpaper.tintEnabled = !state.appearanceDraft.wallpaper.tintEnabled;
       markAppearanceDirty();
       renderStructure();
       return;
     }
     if (action === "toggle-wallpaper-animated") {
+      pushAppearanceUndo();
       state.appearanceDraft.wallpaper.gradAnimated = !state.appearanceDraft.wallpaper.gradAnimated;
       markAppearanceDirty();
       renderStructure();
       return;
     }
     if (action === "toggle-wallpaper-autopause") {
+      pushAppearanceUndo();
       state.appearanceDraft.wallpaper.pauseWhenHidden = !state.appearanceDraft.wallpaper.pauseWhenHidden;
       markAppearanceDirty();
       renderStructure();
@@ -20066,6 +23408,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       invokeIpc("agy-studio:pick-media", { kind }).then((res) => {
         if (state.destroyed) return;
         if (res && res.ok && res.mediaUrl) {
+          pushAppearanceUndo();
           if (res.fileName && state.tempUploadedMediaFiles.indexOf(res.fileName) === -1) {
             state.tempUploadedMediaFiles.push(res.fileName);
           }
@@ -20084,6 +23427,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "clear-wallpaper-media") {
+      pushAppearanceUndo();
       state.appearanceDraft.wallpaper.mediaFile = "";
       state.appearanceDraft.wallpaper.mediaUrl = "";
       state.appearanceDraft.wallpaper.mediaMime = "";
@@ -20093,17 +23437,19 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "toggle-greeting-enabled") {
+      pushAppearanceUndo();
       state.greetingDraft.enabled = !state.greetingDraft.enabled;
-      state.appearanceDirty = true;
+      state.appearanceDirty = recomputeAppearanceDirty();
       syncTranslatorGreeting(state.greetingDraft);
       renderStructure();
       return;
     }
     if (action === "set-greeting-mode") {
+      pushAppearanceUndo();
       const mode = actionEl.getAttribute("data-val");
       state.greetingDraft.mode = mode === "custom" || mode === "minimal" ? mode : "time-of-day";
       state.greetingDraft.enabled = true;
-      state.appearanceDirty = true;
+      state.appearanceDirty = recomputeAppearanceDirty();
       syncTranslatorGreeting(state.greetingDraft);
       renderStructure();
       return;
@@ -20113,20 +23459,23 @@ button[data-rudex-local-rec-mic="1"] svg {
       const list = state.locale === "en" ? GREETING_QUICK_PRESETS.en : GREETING_QUICK_PRESETS.ru;
       const found = list.find((p) => p.id === pid);
       if (found) {
+        pushAppearanceUndo();
         state.greetingDraft.enabled = true;
         state.greetingDraft.mode = found.mode;
         state.greetingDraft.title = found.title;
         state.greetingDraft.subtitle = found.subtitle;
-        state.appearanceDirty = true;
+        state.appearanceDirty = recomputeAppearanceDirty();
         syncTranslatorGreeting(state.greetingDraft);
         renderStructure();
       }
       return;
     }
     if (action === "insert-greeting-token") {
+      pushAppearanceUndo();
       const tok = actionEl.getAttribute("data-val") || "{name}";
       const inp = modalMountEl ? modalMountEl.querySelector('[data-greet-field="title"]') : null;
       const cur = state.greetingDraft.title || "";
+      let nextCaret = cur.length;
       if (inp && typeof inp.selectionStart === "number" && typeof inp.selectionEnd === "number") {
         const sPos = inp.selectionStart;
         const ePos = inp.selectionEnd;
@@ -20134,16 +23483,28 @@ button[data-rudex-local-rec-mic="1"] svg {
         const suffix = cur.slice(ePos);
         const spacer = prefix && !/\s$/.test(prefix) ? " " : "";
         state.greetingDraft.title = (prefix + spacer + tok + suffix).slice(0, 160);
+        nextCaret = Math.min(160, (prefix + spacer + tok).length);
       } else {
         state.greetingDraft.title = ((cur ? cur + " " : "") + tok).slice(0, 160);
+        nextCaret = state.greetingDraft.title.length;
       }
       state.greetingDraft.enabled = true;
-      state.appearanceDirty = true;
+      markAppearanceDirty();
       syncTranslatorGreeting(state.greetingDraft);
       renderStructure();
+      const restoredInp = modalMountEl ? modalMountEl.querySelector('[data-greet-field="title"]') : null;
+      if (restoredInp && typeof restoredInp.focus === "function") {
+        try {
+          restoredInp.focus({ preventScroll: true });
+          if (typeof restoredInp.setSelectionRange === "function") {
+            restoredInp.setSelectionRange(nextCaret, nextCaret);
+          }
+        } catch (_e) {}
+      }
       return;
     }
     if (action === "set-density") {
+      pushAppearanceUndo();
       const d = actionEl.getAttribute("data-val");
       state.appearanceDraft.typography.density = d === "compact" || d === "spacious" ? d : "comfortable";
       markAppearanceDirty();
@@ -20193,6 +23554,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "apply-appearance") {
+      state.pendingDirtyNav = null;
       const newSavedFile = state.appearanceDraft.wallpaper && state.appearanceDraft.wallpaper.mediaFile;
       state.tempUploadedMediaFiles = (state.tempUploadedMediaFiles || []).filter((f) => f && f !== newSavedFile);
       state.appearanceDirty = false;
@@ -20207,10 +23569,13 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "discard-appearance") {
+      state.pendingDirtyNav = null;
       cleanupTempUploadedMedia();
       state.appearanceDraft = spCloneAppearance(state.settings.appearance);
       state.greetingDraft = spCloneGreeting(state.settings.greeting);
       state.appearanceDirty = false;
+      state.appearanceUndoStack = [];
+      state.appearanceRedoStack = [];
       state.appearanceLivePreview = state.isOpen && state.activeTab === "appearance";
       applyThemeFastToHost(state.settings.appearance);
       syncTranslatorGreeting(state.settings.greeting);
@@ -20218,81 +23583,102 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "reset-appearance") {
-      const sub = state.appearanceSubTab || "theme";
+      const sub = normalizeAppearanceSubTab(state.appearanceSubTab);
+      if (!requireInlineConfirm(actionEl, `reset-appearance:${sub}`)) return;
       const isRuReset = state.locale !== "en";
       const defApp = spCloneAppearance(spDefaultAppearance());
       const defGreet = spCloneGreeting(null);
       if (sub === "greeting") {
+        pushAppearanceUndo();
         state.greetingDraft = spCloneGreeting(defGreet);
-        state.appearanceDirty = false;
-        saveSettingsPatch({ greeting: defGreet });
+        saveSettingsPatch({ greeting: defGreet }, { preserveAppearanceDraft: true });
+        state.appearanceDirty = recomputeAppearanceDirty();
+        if (!state.appearanceDirty) state.pendingDirtyNav = null;
         syncTranslatorGreeting(defGreet);
         setToast(isRuReset ? "Приветствие сброшено по умолчанию" : "Greeting reset to defaults", false);
-        renderStructure();
         return;
       }
       pushAppearanceUndo();
+      const savedCopy = spCloneAppearance(state.settings.appearance);
       const nextDraft = spCloneAppearance(state.appearanceDraft);
       let toastText = tr.appResetMsg;
-      if (sub === "corners") {
-        nextDraft.corners = spCloneAppearance(defApp).corners;
-        nextDraft.radius = defApp.radius;
-        if (nextDraft.uiStyle) nextDraft.uiStyle.composerRadius = 0;
-        toastText = isRuReset ? "Углы сброшены по умолчанию" : "Corners reset to defaults";
+      const applySlice = (targetObj) => {
+        if (sub === "theme") {
+          targetObj.presetId = defApp.presetId;
+          targetObj.customAccent = defApp.customAccent;
+          targetObj.accentColor = defApp.accentColor;
+          targetObj.canvasBg = defApp.canvasBg;
+          targetObj.cardBg = defApp.cardBg;
+          targetObj.customSidebarBg = defApp.customSidebarBg;
+          targetObj.sidebarBg = defApp.sidebarBg;
+          targetObj.customBorderColor = defApp.customBorderColor;
+          targetObj.borderColor = defApp.borderColor;
+          targetObj.uiPolish = defApp.uiPolish;
+        } else if (sub === "uistyle") {
+          targetObj.uiStyle = spDefaultUiStyle();
+        } else if (sub === "wallpaper") {
+          targetObj.wallpaper = spCloneAppearance(defApp).wallpaper;
+          targetObj.seasonalSnow = defApp.seasonalSnow;
+          targetObj.composerEffect = spResolveComposerEffect(defApp);
+          targetObj.autumnLeaves = spNormalizeAutumnLeaves(defApp.autumnLeaves);
+          targetObj.snowConfig = spNormalizeSnowConfig(defApp.snowConfig);
+          targetObj.hideSnowDismissBtn = defApp.hideSnowDismissBtn;
+        } else if (sub === "surface") {
+          targetObj.glassOpacity = defApp.glassOpacity;
+          targetObj.sidebarOpacity = defApp.sidebarOpacity;
+          targetObj.glassBlur = defApp.glassBlur;
+          targetObj.messageCardOpacity = defApp.messageCardOpacity;
+          targetObj.highContrastText = defApp.highContrastText;
+          targetObj.borderStrength = defApp.borderStrength;
+          targetObj.borderPreset = defApp.borderPreset;
+          targetObj.messageStyle = defApp.messageStyle;
+          targetObj.corners = spCloneAppearance(defApp).corners;
+          targetObj.radius = defApp.radius;
+          if (targetObj.uiStyle) targetObj.uiStyle.composerRadius = 0;
+        } else if (sub === "text") {
+          targetObj.typography = spCloneAppearance(defApp).typography;
+        } else if (sub === "elements") {
+          targetObj.elementOverrides = [];
+          targetObj.overridesPaused = false;
+          targetObj.hiddenElements = spNormalizeHiddenElements({});
+        } else {
+          Object.assign(targetObj, spCloneAppearance(defApp));
+        }
+      };
+      if (sub === "wallpaper") {
+        cleanupTempUploadedMedia();
+        toastText = isRuReset ? "Обои и эффекты сброшены по умолчанию" : "Wallpaper & effects reset to defaults";
       } else if (sub === "theme") {
-        nextDraft.presetId = defApp.presetId;
-        nextDraft.customAccent = defApp.customAccent;
-        nextDraft.accentColor = defApp.accentColor;
-        nextDraft.canvasBg = defApp.canvasBg;
-        nextDraft.cardBg = defApp.cardBg;
-        nextDraft.customSidebarBg = defApp.customSidebarBg;
-        nextDraft.sidebarBg = defApp.sidebarBg;
-        nextDraft.customBorderColor = defApp.customBorderColor;
-        nextDraft.borderColor = defApp.borderColor;
-        nextDraft.uiPolish = defApp.uiPolish;
-        nextDraft.seasonalSnow = defApp.seasonalSnow;
-        nextDraft.hideSnowDismissBtn = defApp.hideSnowDismissBtn;
-        syncHostSeasonalSnowStorage(defApp.seasonalSnow !== false);
         toastText = isRuReset ? "Тема и цвета сброшены по умолчанию" : "Theme & colors reset to defaults";
       } else if (sub === "uistyle") {
-        nextDraft.uiStyle = spDefaultUiStyle();
         toastText = isRuReset ? "Стиль UI сброшен по умолчанию" : "UI style reset to defaults";
-      } else if (sub === "wallpaper") {
-        cleanupTempUploadedMedia();
-        nextDraft.wallpaper = spCloneAppearance(defApp).wallpaper;
-        toastText = isRuReset ? "Обои сброшены по умолчанию" : "Wallpaper reset to defaults";
       } else if (sub === "surface") {
-        nextDraft.glassOpacity = defApp.glassOpacity;
-        nextDraft.sidebarOpacity = defApp.sidebarOpacity;
-        nextDraft.glassBlur = defApp.glassBlur;
-        nextDraft.messageCardOpacity = defApp.messageCardOpacity;
-        nextDraft.highContrastText = defApp.highContrastText;
-        nextDraft.borderStrength = defApp.borderStrength;
-        nextDraft.borderPreset = defApp.borderPreset;
-        nextDraft.messageStyle = defApp.messageStyle;
-        toastText = isRuReset ? "Стекло и рамки сброшены по умолчанию" : "Glass & borders reset to defaults";
+        toastText = isRuReset ? "Формы, стекло и углы сброшены" : "Surfaces, glass & corners reset";
       } else if (sub === "text") {
-        nextDraft.typography = spCloneAppearance(defApp).typography;
-        toastText = isRuReset ? "Шрифты сброшены по умолчанию" : "Fonts reset to defaults";
+        toastText = isRuReset ? "Текст и макет сброшены по умолчанию" : "Text & layout reset to defaults";
       } else if (sub === "elements") {
         stopInspectorDragMove(true);
-        nextDraft.elementOverrides = [];
-        nextDraft.overridesPaused = false;
         state.pickerSelected = null;
         if (typeof renderPickerMount === "function") renderPickerMount();
-        toastText = isRuReset ? "Правки элементов сброшены" : "Element overrides reset";
+        toastText = isRuReset ? "Правки и скрытие элементов сброшены" : "Element overrides & hidden flags reset";
       } else {
         cleanupTempUploadedMedia();
-        Object.assign(nextDraft, defApp);
+      }
+      applySlice(savedCopy);
+      applySlice(nextDraft);
+      if (sub === "wallpaper") {
+        syncHostSeasonalSnowStorage(wantsNativeHostSnow(savedCopy));
       }
       state.appearanceDraft = spCloneAppearance(nextDraft);
-      state.appearanceDirty = false;
+      state.settings.appearance = spCloneAppearance(savedCopy);
+      const stillDirty = recomputeAppearanceDirty();
+      state.appearanceDirty = stillDirty;
+      if (!stillDirty) state.pendingDirtyNav = null;
       state.appearanceLivePreview = state.isOpen && state.activeTab === "appearance";
-      const resetPatch = { appearance: spCloneAppearance(nextDraft) };
+      const resetPatch = { appearance: spCloneAppearance(savedCopy) };
       if (sub === "elements") resetPatch.customLabels = [];
-      saveSettingsPatch(resetPatch);
+      saveSettingsPatch(resetPatch, { preserveAppearanceDraft: stillDirty });
       setToast(toastText, false);
-      renderStructure();
       return;
     }
     if (action === "toggle-export-opt") {
@@ -20767,6 +24153,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         st.armed = true;
         st.startX = st.lastX;
         st.startY = st.lastY;
+        cancelWidgetGlide(widgetMountEl);
         if (widgetMountEl.classList) {
           if (typeof widgetMountEl.classList.remove === "function") widgetMountEl.classList.remove("is-resize-holding");
           if (typeof widgetMountEl.classList.add === "function") widgetMountEl.classList.add("is-resizing");
@@ -20915,6 +24302,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (!rs.moved && Math.hypot(dx, dy) < 4) return;
       rs.moved = true;
       limitsLiveEditUntil = Date.now() + 900;
+      cancelWidgetGlide(limitsMountEl);
       if (limitsMountEl.classList && typeof limitsMountEl.classList.add === "function") {
         limitsMountEl.classList.add("is-resizing");
       }
@@ -20964,6 +24352,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (!limitsDragState.moved && Math.hypot(dx, dy) < 5) return;
       if (!limitsDragState.moved) {
         limitsDragState.moved = true;
+        cancelWidgetGlide(limitsMountEl);
         limitsMountEl.className = "rx-limits-mount is-dragging";
         limitsMountEl.style.left = `${Math.round(limitsDragState.origLeft)}px`;
         limitsMountEl.style.top = `${Math.round(limitsDragState.origTop)}px`;
@@ -21000,6 +24389,7 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     if (!dragState.moved) {
       dragState.moved = true;
+      cancelWidgetGlide(widgetMountEl);
       widgetMountEl.className = "widget-wrap is-dragging";
       widgetMountEl.style.left = `${Math.round(dragState.origLeft)}px`;
       widgetMountEl.style.top = `${Math.round(dragState.origTop)}px`;
@@ -21203,7 +24593,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         const wasOff = !state.greetingDraft.enabled;
         state.greetingDraft[gf] = target.value || "";
         state.greetingDraft.enabled = true;
-        state.appearanceDirty = true;
+        markAppearanceDirty();
         syncTranslatorGreeting(state.greetingDraft);
         updateGreetingLivePreview();
         if (wasOff && modalMountEl) {
@@ -21219,6 +24609,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (role === "personaEditor") {
         state.draftPersonaText = target.value || "";
         state.draftDirty = true;
+        state.personaSaveSeq += 1;
         const counter = modalMountEl ? modalMountEl.querySelector('[data-role="byteCounter"]') : null;
         if (counter) {
           const bytes = utf8ByteLength(state.draftPersonaText);
@@ -21238,6 +24629,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         state.renameSettingsPresetDraft = target.value || "";
       } else if (role === "settingsSearch") {
         state.settingsSearchQuery = target.value || "";
+        state.searchActiveIdx = -1;
         const hitsHtml = buildSearchHitsHtml(state.settingsSearchQuery, state.locale !== "en");
         const hasVal = Boolean(state.settingsSearchQuery.trim());
         if (modalMountEl) {
@@ -21355,9 +24747,70 @@ button[data-rudex-local-rec-mic="1"] svg {
         positionChatDock();
         return;
       }
+      const snowRangeKey = target.getAttribute("data-snow-range");
+      if (snowRangeKey === "density" || snowRangeKey === "wind" || snowRangeKey === "cursorStrength" || snowRangeKey === "fallHeight" || snowRangeKey === "pileAmount") {
+        const val = Math.round(Number(target.value));
+        if (Number.isFinite(val)) {
+          if (modalMountEl) {
+            const lbl = modalMountEl.querySelector(`[data-live-app-val="snowConfig.${snowRangeKey}"]`);
+            if (lbl) lbl.textContent = snowRangeKey === "fallHeight" ? `${val}px` : `${val}%`;
+          }
+          updateSnowConfigField(snowRangeKey, val, true);
+        }
+        return;
+      }
+      const autumnRangeKey = target.getAttribute("data-autumn-range");
+      if (autumnRangeKey === "density" || autumnRangeKey === "wind" || autumnRangeKey === "cursorStrength" || autumnRangeKey === "fallHeight" || autumnRangeKey === "pileAmount") {
+        const val = Math.round(Number(target.value));
+        if (Number.isFinite(val)) {
+          if (modalMountEl) {
+            const lbl = modalMountEl.querySelector(`[data-live-app-val="autumnLeaves.${autumnRangeKey}"]`);
+            if (lbl) lbl.textContent = autumnRangeKey === "fallHeight" ? `${val}px` : `${val}%`;
+          }
+          updateAutumnLeavesField(autumnRangeKey, val, true);
+        }
+        return;
+      }
+      const ctxWinRangeKey = target.getAttribute("data-ctx-win-range");
+      if (ctxWinRangeKey === "bgOpacity" || ctxWinRangeKey === "blur" || ctxWinRangeKey === "radius") {
+        const val = Math.round(Number(target.value));
+        if (Number.isFinite(val)) {
+          if (modalMountEl) {
+            const lbl = modalMountEl.querySelector(`[data-live-app-val="contextWindow.${ctxWinRangeKey}"]`);
+            if (lbl) lbl.textContent = ctxWinRangeKey === "bgOpacity" ? `${val}%` : `${val}px`;
+          }
+          updateContextWindowField(ctxWinRangeKey, val, true);
+          updateLiveContextWindowSpecimenDom();
+        }
+        return;
+      }
+      const ctxWinColorKey = target.getAttribute("data-ctx-win-color");
+      if (ctxWinColorKey) {
+        const hex = String(target.value || "").toLowerCase();
+        if (modalMountEl) {
+          const hexInp = modalMountEl.querySelector(`[data-ctx-win-hex="${ctxWinColorKey}"]`);
+          if (hexInp) hexInp.value = hex;
+        }
+        updateContextWindowField(ctxWinColorKey, hex, true);
+        updateLiveContextWindowSpecimenDom();
+        return;
+      }
+      const ctxWinHexKey = target.getAttribute("data-ctx-win-hex");
+      if (ctxWinHexKey) {
+        const parsedHex = parseUserHexInput(target.value);
+        if (parsedHex) {
+          if (modalMountEl) {
+            const colInp = modalMountEl.querySelector(`[data-ctx-win-color="${ctxWinHexKey}"]`);
+            if (colInp) colInp.value = parsedHex.hex;
+          }
+          updateContextWindowField(ctxWinHexKey, parsedHex.hex, true);
+          updateLiveContextWindowSpecimenDom();
+        }
+        return;
+      }
       const inspRangeProp = target.getAttribute("data-insp-range");
       if (inspRangeProp) {
-        const isFloat = inspRangeProp === "lineHeight";
+        const isFloat = inspRangeProp === "lineHeight" || inspRangeProp === "scale";
         const val = isFloat ? Math.round(Number(target.value) * 100) / 100 : Math.round(Number(target.value));
         if (Number.isFinite(val)) {
           if (pickerMountEl) {
@@ -21376,7 +24829,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (inspNumProp) {
         const rawStr = String(target.value || "").trim();
         if (rawStr === "") return; // Wait until user finishes typing or clears on blur/change
-        const isFloat = inspNumProp === "lineHeight";
+        const isFloat = inspNumProp === "lineHeight" || inspNumProp === "scale";
         const val = isFloat ? Math.round(Number(rawStr) * 100) / 100 : Math.round(Number(rawStr));
         if (Number.isFinite(val)) {
           const rawMin = target.getAttribute("min");
@@ -21521,13 +24974,49 @@ button[data-rudex-local-rec-mic="1"] svg {
           return;
         }
       }
-      if (target.getAttribute("data-role") === "settingsSearch" && e.key === "Enter" && !e.isComposing) {
-        const firstHit = modalMountEl ? modalMountEl.querySelector('[data-role="searchHits"] [data-action="jump-search-hit"]') : null;
-        if (firstHit) {
-          if (typeof e.preventDefault === "function") e.preventDefault();
-          handleActionClick(firstHit);
+      if (target.getAttribute("data-role") === "settingsSearch" && !e.isComposing) {
+        const hitList = modalMountEl ? modalMountEl.querySelectorAll('[data-role="searchHits"] [data-action="jump-search-hit"]') : [];
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (hitList && hitList.length > 0) {
+            if (typeof e.preventDefault === "function") e.preventDefault();
+            const len = hitList.length;
+            const curIdx = typeof state.searchActiveIdx === "number" ? state.searchActiveIdx : -1;
+            const nextIdx = e.key === "ArrowDown"
+              ? (curIdx + 1) % len
+              : (curIdx <= 0 ? len - 1 : curIdx - 1);
+            state.searchActiveIdx = nextIdx;
+            for (let hi = 0; hi < len; hi += 1) {
+              if (hitList[hi].classList) hitList[hi].classList.toggle("is-kb-active", hi === nextIdx);
+            }
+            if (typeof hitList[nextIdx].scrollIntoView === "function") {
+              try { hitList[nextIdx].scrollIntoView({ block: "nearest" }); } catch (_e) {}
+            }
+          }
+          return;
         }
-        return;
+        if (e.key === "Escape" && String(state.settingsSearchQuery || "").trim()) {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof e.stopPropagation === "function") e.stopPropagation();
+          const clrBtn = modalMountEl ? modalMountEl.querySelector('[data-action="clear-search"]') : null;
+          if (clrBtn) handleActionClick(clrBtn);
+          else {
+            state.settingsSearchQuery = "";
+            state.searchActiveIdx = -1;
+            target.value = "";
+          }
+          return;
+        }
+        if (e.key === "Enter") {
+          const idx = typeof state.searchActiveIdx === "number" && state.searchActiveIdx >= 0 && state.searchActiveIdx < hitList.length
+            ? state.searchActiveIdx
+            : 0;
+          const chosenHit = hitList && hitList.length > 0 ? hitList[idx] : null;
+          if (chosenHit) {
+            if (typeof e.preventDefault === "function") e.preventDefault();
+            handleActionClick(chosenHit);
+          }
+          return;
+        }
       }
       if (target.getAttribute("data-agent-list") && e.key === "Enter" && !e.isComposing) {
         if (typeof e.preventDefault === "function") e.preventDefault();
@@ -21565,6 +25054,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     rootEl.addEventListener("pointerdown", (e) => {
       const target = e ? e.target : null;
       if (!target || typeof target.closest !== "function" || (typeof e.button === "number" && e.button !== 0)) return;
+      if (target.closest("[data-autumn-range], [data-snow-range], [data-ctx-win-range]")) {
+        appearanceLiveEditUntil = Math.max(appearanceLiveEditUntil, Date.now() + 900);
+        return;
+      }
       const grip = target.closest('[data-studio-resize="1"]');
       if (grip) {
         const sh = modalMountEl ? modalMountEl.querySelector(".modal-shell") : null;
@@ -21713,12 +25206,53 @@ button[data-rudex-local-rec-mic="1"] svg {
         qa[qf] = String(target.value || "").slice(0, 500);
         state.settings.quotaAutomation = qa;
         flushDebouncedSettingsSave("quotaAuto", { quotaAutomation: qa });
+      } else if (target.getAttribute("data-snow-range")) {
+        const sk = target.getAttribute("data-snow-range");
+        const val = Math.round(Number(target.value));
+        if (Number.isFinite(val)) {
+          if (modalMountEl) {
+            const lbl = modalMountEl.querySelector(`[data-live-app-val="snowConfig.${sk}"]`);
+            if (lbl) lbl.textContent = sk === "fallHeight" ? `${val}px` : `${val}%`;
+          }
+          updateSnowConfigField(sk, val, "commit");
+        }
+      } else if (target.getAttribute("data-autumn-range")) {
+        const ak = target.getAttribute("data-autumn-range");
+        const val = Math.round(Number(target.value));
+        if (Number.isFinite(val)) {
+          if (modalMountEl) {
+            const lbl = modalMountEl.querySelector(`[data-live-app-val="autumnLeaves.${ak}"]`);
+            if (lbl) lbl.textContent = ak === "fallHeight" ? `${val}px` : `${val}%`;
+          }
+          updateAutumnLeavesField(ak, val, "commit");
+        }
+      } else if (target.getAttribute("data-ctx-win-range")) {
+        const ck = target.getAttribute("data-ctx-win-range");
+        const val = Math.round(Number(target.value));
+        if (Number.isFinite(val)) {
+          if (modalMountEl) {
+            const lbl = modalMountEl.querySelector(`[data-live-app-val="contextWindow.${ck}"]`);
+            if (lbl) lbl.textContent = ck === "bgOpacity" ? `${val}%` : `${val}px`;
+          }
+          updateContextWindowField(ck, val, "commit");
+        }
+      } else if (target.getAttribute("data-ctx-win-color")) {
+        updateContextWindowField(target.getAttribute("data-ctx-win-color"), String(target.value || "").toLowerCase(), false);
+      } else if (target.getAttribute("data-ctx-win-hex")) {
+        const ck = target.getAttribute("data-ctx-win-hex");
+        const parsedHex = parseUserHexInput(target.value);
+        if (parsedHex) {
+          target.value = parsedHex.hex;
+          updateContextWindowField(ck, parsedHex.hex, false);
+        } else if (String(target.value || "").trim() === "") {
+          updateContextWindowField(ck, "", false);
+        }
       } else if (target.tagName === "SELECT" && target.getAttribute("data-insp-style")) {
         upsertSelectedElementStyle(target.getAttribute("data-insp-style"), target.value || "");
       } else if (target.getAttribute("data-insp-range") || target.getAttribute("data-insp-num")) {
         const prop = target.getAttribute("data-insp-range") || target.getAttribute("data-insp-num");
         const rawStr = String(target.value || "").trim();
-        const negOneProps = new Set(["borderWidth", "borderRadius", "padding", "paddingY", "paddingX", "opacity"]);
+        const negOneProps = new Set(["borderWidth", "borderRadius", "backdropBlur", "padding", "paddingY", "paddingX", "opacity"]);
         if (rawStr === "") {
           upsertSelectedElementStyle(prop, negOneProps.has(prop) ? -1 : 0);
         } else {
@@ -21726,7 +25260,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           const rawMax = target.getAttribute("max");
           const minAttr = rawMin !== null && rawMin !== "" ? Number(rawMin) : NaN;
           const maxAttr = rawMax !== null && rawMax !== "" ? Number(rawMax) : NaN;
-          let val = prop === "lineHeight" ? Math.round(Number(rawStr) * 100) / 100 : Math.round(Number(rawStr));
+          let val = (prop === "lineHeight" || prop === "scale") ? Math.round(Number(rawStr) * 100) / 100 : Math.round(Number(rawStr));
           if (Number.isFinite(val)) {
             if (Number.isFinite(minAttr)) val = Math.max(minAttr, val);
             if (Number.isFinite(maxAttr)) val = Math.min(maxAttr, val);
@@ -21829,9 +25363,8 @@ button[data-rudex-local-rec-mic="1"] svg {
 
       resizeHandler = () => {
         syncTheme();
-        applyWidgetPosition();
         clampWidgetToViewport();
-        renderLimitsWidgetMount();
+        layoutWidgetsPaired(null, null, true);
         positionPopover();
         positionChatDock();
         renderUpdateToast();
@@ -21847,11 +25380,17 @@ button[data-rudex-local-rec-mic="1"] svg {
         const now = Date.now();
         if (now - state.lastFocusSyncAt < 500) return;
         state.lastFocusSyncAt = now;
+        const focusKey = state.activeChatKey || "__new__";
+        const effDraftPersona = focusKey === "__new__"
+          ? (state.newChatDraftPersona || (state.chatPersona && state.chatPersona.enabled && String(state.chatPersona.text || "").trim()
+              ? { personaEnabled: true, personaActivePreset: state.chatPersona.activePreset || "custom", personaText: state.chatPersona.text, personaStrict: state.chatPersona.strict !== false }
+              : null))
+          : null;
         invokeIpc("agy-studio:activate-chat", {
-          chatKey: state.activeChatKey || "__new__",
+          chatKey: focusKey,
           title: state.activeChatTitle || "",
-          draftPersona: state.activeChatKey === "__new__" ? state.newChatDraftPersona : null,
-          clearDraftPersona: Boolean((state.activeChatKey || "__new__") === "__new__" && !state.newChatDraftPersona),
+          draftPersona: effDraftPersona,
+          clearDraftPersona: Boolean(focusKey === "__new__" && !effDraftPersona),
         });
       };
       win.addEventListener("focus", focusSyncHandler);
@@ -21861,7 +25400,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       };
       const blurAsyncDraftHandler = () => {
         if (!state.destroyed && state.mounted) {
-          saveComposerDraftNow(state.activeChatKey || "__new__", state.activeChatTitle || "");
+          saveComposerDraftNow();
         }
       };
       win.addEventListener("beforeunload", beforeUnloadDraftHandler);
@@ -21958,13 +25497,14 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (isImg && p.dataUrl.startsWith("data:image/")) {
             cacheOriginalImageDataUrl(p.dataUrl, fname, mime || "image/png");
           } else {
-            const exists = composerOrigFiles.some((x) => x && x.name === fname && x.dataUrl === p.dataUrl);
+            const pSig = draftSigForDataUrl(p.dataUrl);
+            const exists = composerOrigFiles.some((x) => x && x.name === fname && (x.sig ? x.sig === pSig : x.dataUrl.length === p.dataUrl.length));
             if (!exists) {
-              composerOrigFiles.push({ name: fname, mime: mime || "application/octet-stream", size: Number(p.size) || 0, dataUrl: p.dataUrl, ts: Date.now(), chatKey: state.activeChatKey || "__new__" });
-              if (composerOrigFiles.length > 10) composerOrigFiles.shift();
+              composerOrigFiles.push({ name: fname, mime: mime || "application/octet-stream", size: Number(p.size) || 0, dataUrl: p.dataUrl, sig: pSig, ts: Date.now(), chatKey: state.activeChatKey || "__new__" });
+              enforceComposerOrigByteCap();
             }
           }
-          if (!isRestoringDraft && Date.now() > draftJustSubmittedUntil) {
+          if (!isRestoringDraft && !isDraftJustSubmitted(state.activeChatKey)) {
             state.userEditedComposerInChat = true;
             scheduleComposerDraftSave(220, true);
           }
@@ -21983,13 +25523,14 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (!rawT || typeof rawT.closest !== "function") return;
         if (hostEl && (rawT === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(rawT)))) return;
         if (rawT.closest('aside, nav, header button, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-testid*="new-chat" i], [data-testid*="new-conversation" i], button[aria-label*="new chat" i], button[aria-label*="новый чат" i], button[title*="new chat" i], button[title*="новый чат" i]')) {
+          state.lastNewChatSubmitAt = 0;
           if (typeof navChangeHandler === "function") navChangeHandler();
         }
       };
       doc.addEventListener("click", sidebarNavClickHandler, true);
       visChangeHandler = () => {
         if (doc.hidden) {
-          saveComposerDraftNow(state.activeChatKey || "__new__", state.activeChatTitle || "");
+          saveComposerDraftNow();
         } else if (!state.destroyed && state.mounted) {
           state.lastPollAt = 0;
           pollStream();
@@ -22047,8 +25588,10 @@ button[data-rudex-local-rec-mic="1"] svg {
             return;
           }
         }
-        // 1b. Ctrl+F / Cmd+F inside open Rudex Studio focuses the visible settings search input
-        if (state.isOpen && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || "").toLowerCase() === "f") {
+        // 1b. Ctrl+F / Cmd+F inside open Rudex Studio focuses the visible settings search input (skip if Annotator is open; support non-Latin layouts via e.code)
+        const annIsOpen = Boolean(annotatorCtrl && typeof annotatorCtrl.isOpen === "function" && annotatorCtrl.isOpen());
+        const isFindKey = e.code === "KeyF" || String(e.key || "").toLowerCase() === "f";
+        if (!annIsOpen && state.isOpen && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && isFindKey) {
           let sInp = null;
           if (modalMountEl && typeof modalMountEl.querySelectorAll === "function") {
             const cands = modalMountEl.querySelectorAll('[data-role="settingsSearch"]');
@@ -22065,6 +25608,27 @@ button[data-rudex-local-rec-mic="1"] svg {
             sInp.focus();
             if (typeof sInp.select === "function") sInp.select();
             return;
+          }
+        }
+        // 1c. Lightweight Tab focus trap inside centered modal dialog (aria-modal="true")
+        if (!annIsOpen && state.isOpen && e.key === "Tab" && !(isDockableTab(state.activeTab) && state.appearanceDockedRight)) {
+          const focusables = getModalFocusableElements();
+          if (focusables.length > 0) {
+            const activeEl = (shadowRoot && shadowRoot.activeElement) || (doc && doc.activeElement) || null;
+            const firstEl = focusables[0];
+            const lastEl = focusables[focusables.length - 1];
+            const idxInModal = focusables.indexOf(activeEl);
+            if (e.shiftKey) {
+              if (idxInModal <= 0) {
+                if (typeof e.preventDefault === "function") e.preventDefault();
+                try { lastEl.focus(); } catch (_e) {}
+                return;
+              }
+            } else if (idxInModal === -1 || idxInModal >= focusables.length - 1) {
+              if (typeof e.preventDefault === "function") e.preventDefault();
+              try { firstEl.focus(); } catch (_e) {}
+              return;
+            }
           }
         }
         // 2. Escape closes Picker / Inspector / Popovers / Studio
@@ -22115,9 +25679,49 @@ button[data-rudex-local-rec-mic="1"] svg {
             consumeEsc();
             state.liveEditOpen = false;
             renderPopoverStructure();
+          } else if (state.isOpen && state.renamingSettingsPresetId) {
+            consumeEsc();
+            state.renamingSettingsPresetId = "";
+            state.renameSettingsPresetDraft = "";
+            renderStructure();
+          } else if (state.isOpen && String(state.settingsSearchQuery || "").trim()) {
+            consumeEsc();
+            state.settingsSearchQuery = "";
+            state.searchActiveIdx = -1;
+            const clrBtn = modalMountEl ? modalMountEl.querySelector('[data-action="clear-search"]') : null;
+            if (clrBtn) handleActionClick(clrBtn);
+            else renderStructure();
+          } else if (state.whatsNewPreviewActive) {
+            consumeEsc();
+            state.whatsNewPreviewActive = false;
+            renderUpdateToast();
+          } else if (state.isOpen && state.pendingDirtyNav) {
+            consumeEsc();
+            state.pendingDirtyNav = null;
+            renderStructure();
+          } else if (state.isOpen && (state.pendingConfirmKey || state.confirmResetAll)) {
+            consumeEsc();
+            clearPendingConfirms();
+            renderStructure();
           } else if (state.isOpen) {
             consumeEsc();
-            setOpen(false);
+            requestLeaveAppearance({ type: "close" });
+          } else if (isAgentRunningNow()) {
+            // Native Escape-to-stop during active generation: suppress draft resurrection & keep cancelled UUID without consuming Escape!
+            cancelDraftRestoreForUserEdit();
+            setDraftRestoreSuppressedUntil(state.activeChatKey, Date.now() + 2600);
+            state.lastCancelClickAt = nowHiRes();
+            if (state.activeChatKey && UUID_RE.test(state.activeChatKey)) {
+              state.cancelledEmptyChatUuid = String(state.activeChatKey).toLowerCase();
+            }
+            if (typeof rv5FindNativeComposer === "function") {
+              const cf = rv5FindNativeComposer(doc);
+              const cTxt = cf && cf.editable && typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(cf.editable) : "";
+              const cAtt = cf && cf.editable ? hasComposerAttachments(cf.container, cf.editable) : false;
+              if (!cTxt && !cAtt) {
+                clearActiveDraftImmediately(resolveEffectiveActiveChatKey(cf && cf.container, cf && cf.editable));
+              }
+            }
           }
           return;
         }
@@ -22128,7 +25732,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           const isEditKey =
             kLow === "backspace" ||
             kLow === "delete" ||
-            ((e.ctrlKey || e.metaKey) && !e.altKey && (kLow === "x" || kLow === "v" || kLow === "z")) ||
+            ((e.ctrlKey || e.metaKey) && !e.altKey && (kLow === "x" || kLow === "v" || kLow === "z" || e.code === "KeyX" || e.code === "KeyV" || e.code === "KeyZ")) ||
             (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey);
           if (isEditKey) {
             state.lastUserTypingAt = Date.now();
@@ -22379,8 +25983,21 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (typeof e.stopPropagation === "function") e.stopPropagation();
           if (!isPointerPhase) stopLocalVoiceMemoRecording({ cancel: false });
         } else if (isPointerPhase && !runningNow) {
-          // Guard against composer blur saving a stale draft right between pointerdown and click on native Send
-          draftJustSubmittedUntil = Math.max(draftJustSubmittedUntil, Date.now() + 1200);
+          // Guard against composer blur saving/restoring a stale draft right between pointerdown and click on native Send
+          cancelDraftRestoreForUserEdit();
+          const effSendKey = resolveEffectiveActiveChatKey(container, editable);
+          if (effSendKey === "__new__") {
+            state.lastNewChatSubmitAt = Date.now();
+          }
+          if (
+            (effSendKey === "__new__" || String(effSendKey).startsWith("chat-")) &&
+            state.chatPersona &&
+            state.chatPersona.enabled &&
+            String(state.draftPersonaText || state.chatPersona.text || "").trim()
+          ) {
+            persistPersona(true, { markSubmitted: true, promptText: txt || "", chatKey: effSendKey });
+          }
+          setDraftSubmittedUntil(effSendKey, Date.now() + (isVoiceDictationActive() ? 2200 : 1200), true);
           if (draftSaveTimer && win && typeof win.clearTimeout === "function") {
             win.clearTimeout(draftSaveTimer);
             draftSaveTimer = null;
@@ -22399,6 +26016,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (rawT.closest('aside, nav, [data-testid="sidebar"]') && !(hostEl && typeof hostEl.contains === "function" && hostEl.contains(rawT))) {
           state.suppressedStaleChatUuid = "";
           state.cancelledEmptyChatUuid = "";
+          state.lastNewChatSubmitAt = 0;
         }
         const btn = rawT.closest('button, [role="button"]');
         if (!btn) return;
@@ -22426,13 +26044,54 @@ button[data-rudex-local-rec-mic="1"] svg {
             }
           }
         }
+        if (!isHardCancel && !isComposerCancel && typeof rv5FindNativeComposer === "function") {
+          const { container: rmCont, editable: rmEd } = rv5FindNativeComposer(doc);
+          const rmScope = rmCont ? getComposerAttachmentScope(rmCont) : null;
+          if (rmScope && typeof rmScope.contains === "function" && rmScope.contains(btn)) {
+            const isAttachRemove = /^(?:remove|delete|clear|dismiss|удал|убрат|очист)/i.test(lbl) || /remove[-_ ]?(?:image|file|attachment|audio)|delete[-_ ]?(?:image|file|attachment)/i.test(tid + " " + lbl);
+            if (isAttachRemove) {
+              cancelDraftRestoreForUserEdit();
+              const rmKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(rmCont, rmEd));
+              if (win && typeof win.setTimeout === "function") {
+                if (draftChipRecheckTimer) win.clearTimeout(draftChipRecheckTimer);
+                draftChipRecheckTimer = win.setTimeout(() => {
+                  draftChipRecheckTimer = null;
+                  if (state.destroyed || isRestoringDraft || state.settings.composerDraftsEnabled === false) return;
+                  const fNow = rv5FindNativeComposer(doc);
+                  if (!fNow || !fNow.editable) return;
+                  const nowK = normalizeDraftChatKey(resolveEffectiveActiveChatKey(fNow.container, fNow.editable));
+                  if (nowK !== rmKey) return;
+                  const sNow = collectComposerSnapshotSync(fNow.container, fNow.editable);
+                  if (!String(sNow.text || "").trim() && (!sNow.items || sNow.items.length === 0)) {
+                    clearActiveDraftImmediately(rmKey);
+                  } else {
+                    saveComposerDraftNow(rmKey);
+                  }
+                }, 140);
+              }
+            }
+          }
+        }
         if (isHardCancel || isComposerCancel) {
+          cancelDraftRestoreForUserEdit();
+          const effCancelKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null));
+          setDraftRestoreSuppressedUntil(effCancelKey, Date.now() + 2600);
           state.lastCancelClickAt = nowHiRes();
           state.mwAgentRunning = false;
           state.mwAgentRunningAt = Date.now();
           if (state.telemetry) state.telemetry.isGenerating = false;
-          if (state.activeChatKey && UUID_RE.test(state.activeChatKey)) {
+          if (UUID_RE.test(effCancelKey)) {
+            state.cancelledEmptyChatUuid = effCancelKey;
+          } else if (state.activeChatKey && UUID_RE.test(state.activeChatKey)) {
             state.cancelledEmptyChatUuid = String(state.activeChatKey).toLowerCase();
+          }
+          if (typeof rv5FindNativeComposer === "function") {
+            const cf = rv5FindNativeComposer(doc);
+            const cTxt = cf && cf.editable && typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(cf.editable) : "";
+            const cAtt = cf && cf.editable ? hasComposerAttachments(cf.container, cf.editable) : false;
+            if (!cTxt && !cAtt) {
+              clearActiveDraftImmediately(effCancelKey);
+            }
           }
           const curMsgs = countHostUserMessages();
           const latestUserText = curMsgs && curMsgs.lastText ? String(curMsgs.lastText).trim() : "";
@@ -22442,14 +26101,14 @@ button[data-rudex-local-rec-mic="1"] svg {
             if (!it) return false;
             if (it.status === "pending") {
               hadMatchingLiveEdits = true;
-              state.dismissedLiveEditIds.add(it.id);
+              addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
               return false;
             }
             if (normLatest) {
               const itAnc = String(it.anchorUserText || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
               if (itAnc && (itAnc === normLatest || (Math.min(itAnc.length, normLatest.length) >= 16 && (itAnc.startsWith(normLatest) || normLatest.startsWith(itAnc))))) {
                 hadMatchingLiveEdits = true;
-                state.dismissedLiveEditIds.add(it.id);
+                addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
                 return false;
               }
             }
@@ -22515,21 +26174,29 @@ button[data-rudex-local-rec-mic="1"] svg {
         // Electron native clipboard fallback: if browser clipboardData didn't expose the image file, grab full-res PNG via main process IPC
         if (!sawImage && ipc && typeof rv5FindNativeComposer === "function") {
           const rawT = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+          const actEl = doc && doc.activeElement ? doc.activeElement : null;
           const { container, editable } = rv5FindNativeComposer(doc);
-          const inComp = Boolean(
-            (editable && (rawT === editable || (typeof editable.contains === "function" && editable.contains(rawT)))) ||
-            (container && (rawT === container || (typeof container.contains === "function" && container.contains(rawT))))
+          const isInside = (el) => Boolean(
+            el && (
+              (editable && (el === editable || (typeof editable.contains === "function" && editable.contains(el)))) ||
+              (container && (el === container || (typeof container.contains === "function" && container.contains(el))))
+            )
           );
+          const inComp = isInside(rawT) || isInside(actEl) || (!state.isOpen && (rawT === doc.body || rawT === doc.documentElement));
           if (inComp) {
-            invokeIpc("agy-studio:read-clipboard-image").then((res) => {
+            const clipReadP = invokeIpc("agy-studio:read-clipboard-image").then((res) => {
               if (!state.destroyed && !isRestoringDraft && Date.now() >= syntheticAttachUntil && res && res.ok && res.dataUrl && res.dataUrl.startsWith("data:image/")) {
-                cacheOriginalImageDataUrl(res.dataUrl, `clipboard-${Date.now()}.png`, "image/png");
-                if (!isRestoringDraft && Date.now() > draftJustSubmittedUntil) {
+                const probeP = cacheOriginalImageDataUrl(res.dataUrl, `clipboard-${Date.now()}.png`, "image/png");
+                if (!isRestoringDraft && !isDraftJustSubmitted(state.activeChatKey)) {
                   state.userEditedComposerInChat = true;
                   scheduleComposerDraftSave(240, true);
                 }
+                return probeP || undefined;
               }
-            });
+              return undefined;
+            }).catch(() => {});
+            pendingComposerReads.add(clipReadP);
+            clipReadP.then(() => pendingComposerReads.delete(clipReadP), () => pendingComposerReads.delete(clipReadP));
           }
         }
       };
@@ -22571,12 +26238,26 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (state.destroyed || state.settings.composerDraftsEnabled === false) return;
         const isTrustedUserInput = !e || e.isTrusted !== false;
         if (isRestoringDraft && !isTrustedUserInput) return;
-        if (Date.now() < draftJustSubmittedUntil) return;
         const tEl = e && e.target;
         if (!tEl || (hostEl && (tEl === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(tEl))))) return;
         if (typeof rv5FindNativeComposer === "function") {
           const { container, editable } = rv5FindNativeComposer(doc);
           if (editable && (tEl === editable || (typeof editable.contains === "function" && editable.contains(tEl)))) {
+            const curKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(container, editable));
+            const snap = collectComposerSnapshotSync(container, editable);
+            const hasContent = Boolean(String(snap.text || "").trim() || (snap.items && snap.items.length > 0));
+            if (!hasContent && isTrustedUserInput) {
+              // User erased everything -> clear disk & memory draft IMMEDIATELY (0ms!), even inside post-submit guard window!
+              cancelDraftRestoreForUserEdit();
+              clearActiveDraftImmediately(curKey);
+              return;
+            }
+            if (isDraftJustSubmitted(curKey)) {
+              const residualNormal = Boolean(snap.text && lastNormalSubmitText && Date.now() - normalSubmitAtMs < 6000 && isResidualOfSentText(snap.text, lastNormalSubmitText, false));
+              const residualLive = Boolean(snap.text && lastLiveEditSendText && Date.now() - liveEditSentAtMs < 6500 && isResidualOfSentText(snap.text, lastLiveEditSendText, false));
+              if (!userTypedAfterNormalSubmit || residualNormal || residualLive) return;
+              draftJustSubmittedUntilByChat.delete(curKey);
+            }
             if (isTrustedUserInput) {
               state.lastUserTypingAt = Date.now();
               if (quotaSilentSyncInflight) setSilentQuotaSyncCloak(false);
@@ -22584,23 +26265,56 @@ button[data-rudex-local-rec-mic="1"] svg {
             } else {
               state.userEditedComposerInChat = true;
             }
-            // Cache snapshot immediately on every keystroke so rapid chat switching or sudden force-close NEVER loses text!
-            const curKey = state.activeChatKey || "__new__";
-            const snap = collectComposerSnapshotSync(container, editable);
-            const hasContent = Boolean(String(snap.text || "").trim() || (snap.items && snap.items.length > 0));
             if (!hasContent) {
-              // User erased everything -> clear disk & memory draft IMMEDIATELY (0ms!) so switching away never resurrects old text!
               clearActiveDraftImmediately(curKey);
               return;
             }
-            if (String(snap.text || "").trim()) draftTextCacheByChat.set(curKey, snap.text);
-            else draftTextCacheByChat.delete(curKey);
+            if (snap.text && lastLiveEditSendText && Date.now() - liveEditSentAtMs < 6500 && !userTypedAfterLiveEdit && isResidualOfSentText(snap.text, lastLiveEditSendText, false)) {
+              return;
+            }
+            if (snap.text && lastNormalSubmitText && Date.now() - normalSubmitAtMs < 6000 && !userTypedAfterNormalSubmit && isResidualOfSentText(snap.text, lastNormalSubmitText, false)) {
+              return;
+            }
+            if (String(snap.text || "").trim()) {
+              setCappedMapEntry(draftTextCacheByChat, curKey, snap.text, MAX_DRAFT_CACHE_ENTRIES);
+              const clrPrev = lastClearedDraftByChat.get(curKey);
+              if (clrPrev && clrPrev.text !== String(snap.text).trim()) lastClearedDraftByChat.delete(curKey);
+            } else {
+              draftTextCacheByChat.delete(curKey);
+            }
             lastKnownComposerSnapByChat.set(curKey, Object.assign(snap, { cleared: false }));
             scheduleComposerDraftSave(isVoiceDictationActive() ? 1200 : 180);
           }
         }
       };
       doc.addEventListener("input", docInputHandler, true);
+      docCutHandler = (e) => {
+        if (state.destroyed || state.settings.composerDraftsEnabled === false) return;
+        const tEl = e && e.target;
+        if (!tEl || (hostEl && (tEl === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(tEl))))) return;
+        if (typeof rv5FindNativeComposer !== "function") return;
+        const { container, editable } = rv5FindNativeComposer(doc);
+        if (!editable || (tEl !== editable && !(typeof editable.contains === "function" && editable.contains(tEl)))) return;
+        cancelDraftRestoreForUserEdit();
+        const cutKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(container, editable));
+        if (win && typeof win.setTimeout === "function") {
+          if (draftChipRecheckTimer) win.clearTimeout(draftChipRecheckTimer);
+          draftChipRecheckTimer = win.setTimeout(() => {
+            draftChipRecheckTimer = null;
+            if (state.destroyed || isRestoringDraft) return;
+            const fNow = rv5FindNativeComposer(doc);
+            if (!fNow || !fNow.editable) return;
+            if (normalizeDraftChatKey(resolveEffectiveActiveChatKey(fNow.container, fNow.editable)) !== cutKey) return;
+            const sNow = collectComposerSnapshotSync(fNow.container, fNow.editable);
+            if (!String(sNow.text || "").trim() && (!sNow.items || sNow.items.length === 0)) {
+              clearActiveDraftImmediately(cutKey);
+            } else {
+              scheduleComposerDraftSave(160);
+            }
+          }, 24);
+        }
+      };
+      doc.addEventListener("cut", docCutHandler, true);
       docCompEndHandler = (e) => docInputHandler(e);
       doc.addEventListener("compositionend", docCompEndHandler, true);
 
@@ -22744,6 +26458,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     popoverMountEl.className = "le-popover-mount";
     updateToastMountEl = doc.createElement("div");
     updateToastMountEl.className = "update-toast-mount";
+    floatingToastEl = doc.createElement("div");
+    floatingToastEl.className = "rx-floating-toast";
+    floatingToastEl.setAttribute("role", "status");
+    floatingToastEl.setAttribute("aria-live", "polite");
     modalMountEl = doc.createElement("div");
     modalMountEl.className = "modal-mount";
 
@@ -22754,6 +26472,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     rootEl.appendChild(popoverMountEl);
     rootEl.appendChild(updateToastMountEl);
     rootEl.appendChild(modalMountEl);
+    rootEl.appendChild(floatingToastEl);
     rootEl.appendChild(pickerMountEl);
     rootEl.appendChild(annotatorMountEl);
     shadowRoot.appendChild(styleEl);
@@ -22803,15 +26522,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (lw.pinnedResizeEnabled === false) return;
           const bodyEl = tEl.closest('[data-limits-resize="1"]') || tEl.closest(".rx-limits-box");
           if (!bodyEl) return;
-          if (win && typeof win.cancelAnimationFrame === "function") {
-      for (const rafId of [widgetDragRafId, limitsDragRafId, inspCardDragRafId, pickerMoveRafId]) {
-        if (rafId) {
-          try { win.cancelAnimationFrame(rafId); } catch (_e) {}
-        }
-      }
-      widgetDragRafId = limitsDragRafId = inspCardDragRafId = pickerMoveRafId = 0;
-    }
-    if (limitsResizeState) {
+          if (limitsResizeState) {
             cancelPendingResizeHold(limitsResizeState, limitsMountEl);
             limitsResizeState = null;
           }
@@ -22984,6 +26695,13 @@ button[data-rudex-local-rec-mic="1"] svg {
           state._inspCardMove = null;
           state._inspCardUp = null;
         };
+        if (win && typeof win.removeEventListener === "function") {
+          if (state._inspCardMove) win.removeEventListener("pointermove", state._inspCardMove);
+          if (state._inspCardUp) {
+            win.removeEventListener("pointerup", state._inspCardUp);
+            win.removeEventListener("pointercancel", state._inspCardUp);
+          }
+        }
         state._inspCardMove = onMove;
         state._inspCardUp = onUp;
         if (win && typeof win.addEventListener === "function") {
@@ -23003,13 +26721,24 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (Object.prototype.hasOwnProperty.call(items, "jetski.seasonalTouches.enabled")) {
           state.hostStorageSnowAbsent = false;
           const hostSnowOn = String(items["jetski.seasonalTouches.enabled"]) !== "false";
-          if (state.settings && state.settings.appearance && state.settings.appearance.seasonalSnow !== hostSnowOn) {
+          const curApp = state.settings && state.settings.appearance;
+          const curEff = spResolveComposerEffect(curApp);
+          if (curApp && curApp.seasonalSnow !== hostSnowOn && !(curEff === "autumn" && hostSnowOn)) {
             setSeasonalSnowEnabled(hostSnowOn, true);
           }
         } else if (Object.keys(items).length > 0) {
           state.hostStorageSnowAbsent = true;
           if (state.isOpen) renderStructure();
           positionChatDock();
+        }
+        if (Object.prototype.hasOwnProperty.call(items, "contextUsageIndicatorEnabled")) {
+          const rawCtx = items.contextUsageIndicatorEnabled;
+          if (typeof rawCtx === "boolean" || rawCtx === "true" || rawCtx === "false") {
+            const stCtxOn = rawCtx === true || rawCtx === "true";
+            if (state.hostContextIndicatorSource !== "config") {
+              reconcileHostContextIndicator(stCtxOn, "storage");
+            }
+          }
         }
       });
     }
@@ -23023,8 +26752,39 @@ button[data-rudex-local-rec-mic="1"] svg {
             setSeasonalSnowEnabled(hostSnowOn, true);
           }
         }
+        if (Object.prototype.hasOwnProperty.call(changes, "contextUsageIndicatorEnabled")) {
+          const rawCtx = changes.contextUsageIndicatorEnabled;
+          if (typeof rawCtx === "boolean" || rawCtx === "true" || rawCtx === "false") {
+            reconcileHostContextIndicator(rawCtx === true || rawCtx === "true", "storage");
+            scheduleHostContextIndicatorRefresh(0);
+          }
+        }
       };
       try { ipc.on("storage:changed", storageChangedHandler); } catch (_e) {}
+      winTelChangedHandler = (_ev, payload) => {
+        if (state.destroyed) return;
+        const arr = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.windows) ? payload.windows : null);
+        if (arr) {
+          state.otherWindowTelemetry = arr;
+          syncMultiWindowTelemetryDom();
+        }
+      };
+      try { ipc.on("agy-studio:windows-telemetry-changed", winTelChangedHandler); } catch (_e) {}
+      quotaUpdatedPushHandler = (_ev, summary) => {
+        if (state.destroyed || !summary || typeof summary !== "object") return;
+        applyQuotaSummary(summary);
+      };
+      try { ipc.on("agy-studio:quota-updated", quotaUpdatedPushHandler); } catch (_e) {}
+    }
+    if (ipc && typeof ipc.invoke === "function") {
+      invokeIpc("agy-studio:get-all-window-telemetry").then((res) => {
+        if (state.destroyed || !res || typeof res !== "object") return;
+        if (typeof res.selfWinId === "number") state.selfWinId = res.selfWinId;
+        if (Array.isArray(res.windows)) {
+          state.otherWindowTelemetry = res.windows;
+          syncMultiWindowTelemetryDom();
+        }
+      });
     }
     state.mounted = true;
     state.hydrationIgnoreUntil = nowHiRes() + 2500;
@@ -23092,6 +26852,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (Array.isArray(muts)) {
             let sawOverlayChange = false;
             let sawSettingsDialog = false;
+            let sawDialogClosed = false;
             let hitOverlay = false;
             const isChatOnlyMutTarget = (node) => {
               const el = node && node.nodeType === 1 ? node : (node && node.parentElement);
@@ -23105,7 +26866,18 @@ button[data-rudex-local-rec-mic="1"] svg {
               const mChatOnly = isChatOnlyMutTarget(m && m.target);
               const added = m && m.addedNodes;
               const removed = m && m.removedNodes;
-              if (!mChatOnly && removed && removed.length) sawOverlayChange = true;
+              if (!mChatOnly && removed && removed.length) {
+                sawOverlayChange = true;
+                for (let ri = 0; ri < removed.length; ri += 1) {
+                  const rn = removed[ri];
+                  if (!rn || rn.nodeType !== 1) continue;
+                  const rRole = typeof rn.getAttribute === "function" ? (rn.getAttribute("role") || "") : "";
+                  if (rRole === "dialog" || (typeof rn.querySelector === "function" && rn.querySelector('[role="dialog"]'))) {
+                    sawDialogClosed = true;
+                  }
+                }
+              }
+              if (mChatOnly) continue;
               if (!added || !added.length) continue;
               for (let ai = 0; ai < added.length; ai += 1) {
                 const an = added[ai];
@@ -23122,6 +26894,7 @@ button[data-rudex-local-rec-mic="1"] svg {
                 }
               }
             }
+            if (sawDialogClosed) scheduleHostContextIndicatorRefresh(250);
             if (sawSettingsDialog) injectNativeSettingsEntriesNow();
             if (hitOverlay) scheduleQuotaDomScrapeBurst();
             if (sawOverlayChange) scheduleOverlayDodgeSync(0);
@@ -23146,16 +26919,14 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (state.destroyed) return;
         const tgt = ev && ev.target;
         if (hostEl && tgt && (tgt === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(tgt)))) return;
-        scheduleOverlayDodgeSync(0);
-        if (win && typeof win.setTimeout === "function") {
-          for (let ti = 0; ti < overlaySettleTimers.length; ti += 1) {
-            win.clearTimeout(overlaySettleTimers[ti]);
+        try {
+          const tEl = tgt && tgt.nodeType === 1 ? tgt : (tgt && tgt.parentElement);
+          if (tEl && typeof tEl.closest === "function" && tEl.closest('[role="switch"], [role="checkbox"], input[type="checkbox"]')) {
+            scheduleHostContextIndicatorRefresh(120);
           }
-          overlaySettleTimers = [
-            win.setTimeout(() => { if (!state.destroyed) syncNativeOverlayDodgeIfChanged(); }, 90),
-            win.setTimeout(() => { if (!state.destroyed) syncNativeOverlayDodgeIfChanged(); }, 220),
-            win.setTimeout(() => { if (!state.destroyed) syncNativeOverlayDodgeIfChanged(); }, 380),
-          ];
+        } catch (_e) {}
+        if (isAnyWidgetVisibleForDodge()) {
+          scheduleOverlayDodgeSync(120);
         }
       };
       doc.addEventListener("click", docOverlayClickHandler, true);
@@ -23171,6 +26942,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     invokeIpc("agy-studio:get-state", { chatKey: state.activeChatKey || "__new__" }).then((remote) => {
       if (remote) applyRemoteState(remote, true);
     });
+    refreshHostContextIndicator();
     invokeIpc("agy-studio:get-update-state").then((upd) => {
       if (!state.destroyed && upd) applyUpdateStatus(upd);
     });
@@ -23215,10 +26987,17 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (typeof ib.composerDraftsEnabled === "boolean") {
       state.settings.composerDraftsEnabled = ib.composerDraftsEnabled;
     }
+    if (typeof ib.nativeContextIndicatorHost === "boolean") {
+      reconcileHostContextIndicator(
+        ib.nativeContextIndicatorHost,
+        typeof ib.nativeContextIndicatorSource === "string" ? ib.nativeContextIndicatorSource : "default",
+        { skipThemeApply: true, skipSave: true, skipRender: true, force: true }
+      );
+    }
     if (ib.draftTexts && typeof ib.draftTexts === "object") {
       for (const [dk, dv] of Object.entries(ib.draftTexts)) {
         if (dk && typeof dv === "string" && dv.trim()) {
-          draftTextCacheByChat.set(dk, dv);
+          setCappedMapEntry(draftTextCacheByChat, normalizeDraftChatKey(dk), dv, MAX_DRAFT_CACHE_ENTRIES);
         }
       }
     }
@@ -23345,24 +27124,47 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function setOpen(nextOpen, opts) {
     const next = Boolean(nextOpen);
+    const forceDiscard = Boolean(opts && opts.forceDiscard);
+    if (!next && !forceDiscard && opts && opts.promptIfDirty && state.isOpen && state.activeTab === "appearance" && state.appearanceDirty) {
+      state.pendingDirtyNav = { type: "close" };
+      renderStructure();
+      return;
+    }
+    if (next && !forceDiscard && opts && typeof opts === "object" && state.isOpen && state.activeTab === "appearance" && state.appearanceDirty) {
+      const reqTabPeek = opts.tab ? String(opts.tab) : "";
+      const reqSubPeek = opts.subTab ? String(opts.subTab) : "";
+      const leavesAppearance = Boolean(
+        (reqTabPeek && reqTabPeek !== "appearance") ||
+        (!reqTabPeek && reqSubPeek)
+      );
+      if (leavesAppearance) {
+        state.pendingDirtyNav = { type: "open", opts: Object.assign({}, opts) };
+        renderStructure();
+        return;
+      }
+    }
     const prevTab = state.activeTab;
     if (next && opts && typeof opts === "object") {
       const reqTab = opts.tab ? String(opts.tab) : "";
       const reqSub = opts.subTab ? String(opts.subTab) : "";
       if (reqTab === "monitor") {
         state.activeTab = "widgets";
-        state.widgetSubSection = "monitor";
+        state.widgetSubSection = "mini";
       } else if (reqTab === "live-edits") {
         state.activeTab = "persona";
         state.agentSubTab = "tools";
+      } else if (reqTab === "pc-control") {
+        state.activeTab = "persona";
+        state.agentSubTab = "pc-control";
       } else if (reqTab === "settings" && reqSub === "widget") {
         state.activeTab = "widgets";
-        state.widgetSubSection = opts.widgetSub ? String(opts.widgetSub) : "mini";
+        state.widgetSubSection = normalizeWidgetSubSection(opts.widgetSub || "mini");
       } else if (reqTab === "settings" && reqSub === "export") {
-        state.activeTab = "widgets";
-        state.widgetSubSection = "monitor";
+        state.activeTab = "history";
+        state.historySubTab = "export";
       } else if (reqTab === "settings" && reqSub === "history") {
         state.activeTab = "history";
+        state.historySubTab = "input";
       } else if (reqTab === "settings" && reqSub === "workshop") {
         state.activeTab = "workshop";
       } else if (reqTab) {
@@ -23373,10 +27175,11 @@ button[data-rudex-local-rec-mic="1"] svg {
           state.activeTab = "widgets";
           state.widgetSubSection = "mini";
         } else if (reqSub === "export") {
-          state.activeTab = "widgets";
-          state.widgetSubSection = "monitor";
+          state.activeTab = "history";
+          state.historySubTab = "export";
         } else if (reqSub === "history") {
           state.activeTab = "history";
+          state.historySubTab = "input";
         } else if (reqSub === "workshop") {
           state.activeTab = "workshop";
         } else {
@@ -23384,9 +27187,10 @@ button[data-rudex-local-rec-mic="1"] svg {
           state.settingsSubTab = reqSub;
         }
       }
-      if (opts.widgetSub) state.widgetSubSection = String(opts.widgetSub);
-      if (opts.agentSub) state.agentSubTab = String(opts.agentSub);
-      if (opts.appSubTab) state.appearanceSubTab = String(opts.appSubTab);
+      if (opts.widgetSub) state.widgetSubSection = normalizeWidgetSubSection(opts.widgetSub);
+      if (opts.agentSub) state.agentSubTab = ["tools", "persona", "presets", "pc-control"].indexOf(String(opts.agentSub)) >= 0 ? String(opts.agentSub) : "tools";
+      if (opts.appSubTab) state.appearanceSubTab = normalizeAppearanceSubTab(opts.appSubTab);
+      if (opts.historySub) state.historySubTab = String(opts.historySub) === "export" ? "export" : "input";
       if (typeof opts.dockedRight === "boolean") state.appearanceDockedRight = opts.dockedRight;
     }
     if (next && prevTab === "appearance" && state.activeTab !== "appearance" && state.appearanceLivePreview) {
@@ -23398,6 +27202,8 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.appearanceDraft = spCloneAppearance(state.settings.appearance);
       state.greetingDraft = spCloneGreeting(state.settings.greeting);
       state.appearanceDirty = false;
+      state.appearanceUndoStack = [];
+      state.appearanceRedoStack = [];
       applyThemeToHost(state.settings.appearance);
       syncTranslatorGreeting(state.settings.greeting);
     } else if (next && !isDockableTab(state.activeTab)) {
@@ -23408,6 +27214,11 @@ button[data-rudex-local-rec-mic="1"] svg {
       invokeIpc("agy-studio:set-recording-keybinding", { active: false });
     }
     if (!next) {
+      clearPendingConfirms();
+      state.pendingDirtyNav = null;
+      state.searchActiveIdx = -1;
+      state.renamingSettingsPresetId = "";
+      state.renameSettingsPresetDraft = "";
       if (studioResizeState) {
         const sh = modalMountEl ? modalMountEl.querySelector(".modal-shell") : null;
         cancelPendingResizeHold(studioResizeState, sh);
@@ -23426,6 +27237,8 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.appearanceDraft = spCloneAppearance(state.settings.appearance);
       state.greetingDraft = spCloneGreeting(state.settings.greeting);
       state.appearanceDirty = false;
+      state.appearanceUndoStack = [];
+      state.appearanceRedoStack = [];
       applyThemeToHost(state.settings.appearance);
       syncTranslatorGreeting(state.settings.greeting);
       if (state.pickerSelected) renderPickerMount();
@@ -23433,6 +27246,14 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.appearanceDockedRight = false;
     }
     const wasOpen = state.isOpen;
+    if (next && !wasOpen) {
+      try {
+        const ae = (doc && doc.activeElement) || null;
+        previousModalFocusEl = ae && ae !== doc.body ? ae : null;
+      } catch (_e) {
+        previousModalFocusEl = null;
+      }
+    }
     state.isOpen = next;
     if (next && !wasOpen) {
       sampleStreamTick();
@@ -23445,14 +27266,15 @@ button[data-rudex-local-rec-mic="1"] svg {
         state.greetingDraft = spCloneGreeting(state.settings.greeting);
       }
       applyThemeFastToHost(state.appearanceDraft);
-      if (state.appearanceSubTab === "wallpaper") refreshMediaLibrary();
+      if (normalizeAppearanceSubTab(state.appearanceSubTab) === "wallpaper") refreshMediaLibrary();
     }
     if (next && state.activeTab === "widgets") {
       loadSystemFontsOnce();
+      refreshHostContextIndicator();
       invokeIpc("agy-studio:get-quota-summary", {
         chatKey: state.activeChatKey || "__new__",
         forceFresh: true,
-        lightweight: state.widgetSubSection !== "monitor",
+        lightweight: normalizeWidgetSubSection(state.widgetSubSection) !== "limits",
       }).then((qs) => {
         if (!state.destroyed && qs) applyQuotaSummary(qs);
       });
@@ -23465,12 +27287,18 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (next && state.activeTab === "persona") {
       refreshLiveEdits();
+      if (state.agentSubTab === "pc-control" || (state.settings.pcControl && state.settings.pcControl.enabled && state.pcStatus === null)) {
+        refreshPcEngineStatus();
+      }
     }
     renderStructure();
+    if (!next && wasOpen) {
+      restorePreviousModalFocus();
+    }
   }
 
   function toggleOpen() {
-    setOpen(!state.isOpen);
+    setOpen(!state.isOpen, { promptIfDirty: true });
   }
 
   function toggleLiveEditPopover() {
@@ -23532,7 +27360,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const extraDebouncedTimers = Object.keys(debouncedSaveTimers).map((k) => debouncedSaveTimers[k]);
     for (const k of Object.keys(debouncedSaveTimers)) delete debouncedSaveTimers[k];
     for (const k of Object.keys(debouncedSavePending)) delete debouncedSavePending[k];
-    for (const timer of [settleTimer, repaintTimer, streamSampleTimer, turnSyncTimer, toastTimer, thinkingScanTimer, draftSaveTimer, draftFollowupTimer, draftRestoreTimer, draftEarlyTextTimer, titleBarBootTimer, inspSaveTimer, limitsSaveTimer, studioUiSaveTimer, quotaAutoSaveTimer, silentQuotaSyncTimer, silentQuotaFollowupTimer, silentQuotaCloakTimer, exportDoneTimer, overlayDodgeTimer].concat(extraDebouncedTimers)) {
+    for (const timer of [settleTimer, repaintTimer, streamSampleTimer, turnSyncTimer, toastTimer, thinkingScanTimer, draftSaveTimer, draftFollowupTimer, draftChipRecheckTimer, draftRestoreTimer, draftEarlyTextTimer, titleBarBootTimer, inspSaveTimer, limitsSaveTimer, studioUiSaveTimer, quotaAutoSaveTimer, silentQuotaSyncTimer, silentQuotaFollowupTimer, silentQuotaCloakTimer, exportDoneTimer, overlayDodgeTimer, pendingConfirmTimer, liveEditIdleFlushTimer].concat(extraDebouncedTimers)) {
       if (timer && win && typeof win.clearTimeout === "function") win.clearTimeout(timer);
     }
     for (const qt of quotaScrapeTimers.concat(navBurstTimers, overlaySettleTimers)) {
@@ -23541,7 +27369,21 @@ button[data-rudex-local-rec-mic="1"] svg {
     quotaScrapeTimers = [];
     navBurstTimers = [];
     overlaySettleTimers = [];
-    settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = null;
+    settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftChipRecheckTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = pendingConfirmTimer = liveEditIdleFlushTimer = null;
+    orphanLiveEditFlushInFlight = false;
+    autoFlushedLiveEditIds.clear();
+    composerOrigImages.length = 0;
+    composerOrigFiles.length = 0;
+    draftTextCacheByChat.clear();
+    lastSavedDraftByChat.clear();
+    lastKnownComposerSnapByChat.clear();
+    lastClearedDraftByChat.clear();
+    draftDataUrlToFileName.clear();
+    liveEditLocalPreviews.clear();
+    lastSubmittedUserTextByChat.clear();
+    thumbSrcToOrigSig.clear();
+    draftJustSubmittedUntilByChat.clear();
+    draftRestoreSuppressUntilByChat.clear();
     if (win && typeof win.cancelAnimationFrame === "function") {
       for (const rafId of [widgetDragRafId, limitsDragRafId, inspCardDragRafId, pickerMoveRafId, overlayDodgeRafId]) {
         if (rafId) {
@@ -23639,6 +27481,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (docDropHandler) doc.removeEventListener("drop", docDropHandler, true);
       if (docFileChangeHandler) doc.removeEventListener("change", docFileChangeHandler, true);
       if (docInputHandler) doc.removeEventListener("input", docInputHandler, true);
+      if (docCutHandler) doc.removeEventListener("cut", docCutHandler, true);
       if (docCompEndHandler) doc.removeEventListener("compositionend", docCompEndHandler, true);
       if (outsidePopoverHandler) doc.removeEventListener("pointerdown", outsidePopoverHandler, true);
       if (modelTriggerClickHandler) doc.removeEventListener("pointerdown", modelTriggerClickHandler, true);
@@ -23657,12 +27500,19 @@ button[data-rudex-local-rec-mic="1"] svg {
     setSilentQuotaSyncCloak(false);
     if (annotatorCtrl && typeof annotatorCtrl.close === "function") annotatorCtrl.close();
     annotatorCtrl = null;
+    clearHostContextIndicatorRefreshTimers();
     removeAllLiveChatBubbleSlots();
     removeInlineComposerToolsTrigger();
     if (ipc && storageChangedHandler && typeof ipc.removeListener === "function") {
       try { ipc.removeListener("storage:changed", storageChangedHandler); } catch (_e) {}
     }
-    storageChangedHandler = null;
+    if (ipc && winTelChangedHandler && typeof ipc.removeListener === "function") {
+      try { ipc.removeListener("agy-studio:windows-telemetry-changed", winTelChangedHandler); } catch (_e) {}
+    }
+    if (ipc && quotaUpdatedPushHandler && typeof ipc.removeListener === "function") {
+      try { ipc.removeListener("agy-studio:quota-updated", quotaUpdatedPushHandler); } catch (_e) {}
+    }
+    storageChangedHandler = winTelChangedHandler = quotaUpdatedPushHandler = null;
     if (doc && typeof doc.getElementById === "function") {
       const itStyle = doc.getElementById("rudex-inline-tools-style");
       if (itStyle && itStyle.parentNode) itStyle.parentNode.removeChild(itStyle);
@@ -23677,7 +27527,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (themeEngine && typeof themeEngine.destroy === "function") {
       try { themeEngine.destroy(); } catch (_e) {}
     }
-    hostEl = shadowRoot = rootEl = widgetMountEl = limitsMountEl = chatDockMountEl = usagePopMountEl = pickerMountEl = annotatorMountEl = popoverMountEl = updateToastMountEl = modalMountEl = null;
+    hostEl = shadowRoot = rootEl = widgetMountEl = limitsMountEl = chatDockMountEl = usagePopMountEl = pickerMountEl = annotatorMountEl = popoverMountEl = updateToastMountEl = floatingToastEl = modalMountEl = null;
   }
 
   function classifyModelFamilyLocal(modelName) {
@@ -23760,12 +27610,13 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
 
     let resetText = "";
-    if (resetMs > 30000) {
-      const totalMin = Math.max(1, Math.ceil(resetMs / 60000));
+    if (resetMs > 0) {
+      const totalMin = Math.floor(resetMs / 60000);
       const days = Math.floor(totalMin / 1440);
       const hours = Math.floor((totalMin % 1440) / 60);
       const mins = totalMin % 60;
-      if (days > 0) resetText = isRu ? (hours > 0 ? `${days} д ${hours} ч` : `${days} д`) : (hours > 0 ? `${days}d ${hours}h` : `${days}d`);
+      if (totalMin === 0) resetText = isRu ? "<1 мин" : "<1m";
+      else if (days > 0) resetText = isRu ? (hours > 0 ? `${days} д ${hours} ч` : `${days} д`) : (hours > 0 ? `${days}d ${hours}h` : `${days}d`);
       else if (hours > 0) resetText = isRu ? (mins > 0 ? `${hours} ч ${mins} мин` : `${hours} ч`) : (mins > 0 ? `${hours}h ${mins}m` : `${hours}h`);
       else resetText = isRu ? `${mins} мин` : `${mins}m`;
     }
@@ -24173,6 +28024,8 @@ button[data-rudex-local-rec-mic="1"] svg {
     isLocalVoiceMemoActive: () => Boolean(voiceMemoRecState.active),
     syncHostVoiceInputModeFlag,
     sendInlineLiveEditFromComposer,
+    tryFlushOrphanedTailLiveEdits,
+    isAgentRunningNow,
     resolveMediaUrl: resolveStudioMediaUrl,
     parseCssColorToHex,
     parseUserHexInput,

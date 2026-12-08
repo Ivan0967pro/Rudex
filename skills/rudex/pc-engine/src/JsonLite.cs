@@ -8,11 +8,15 @@ namespace WinPilot
 {
     public static class JsonLite
     {
+        private const int MaxDepth = 64;
+
         public static object Parse(string json)
         {
             if (string.IsNullOrEmpty(json)) return null;
             int idx = 0;
-            return ParseValue(json, ref idx);
+            bool overflow = false;
+            object val = ParseValue(json, ref idx, 0, ref overflow);
+            return overflow ? null : val;
         }
 
         public static Dictionary<string, object> ParseObject(string json)
@@ -31,13 +35,14 @@ namespace WinPilot
             }
         }
 
-        private static object ParseValue(string s, ref int i)
+        private static object ParseValue(string s, ref int i, int depth, ref bool overflow)
         {
+            if (overflow || depth > MaxDepth) { overflow = true; return null; }
             SkipWs(s, ref i);
             if (i >= s.Length) return null;
             char c = s[i];
-            if (c == '{') return ParseObj(s, ref i);
-            if (c == '[') return ParseArr(s, ref i);
+            if (c == '{') return ParseObj(s, ref i, depth + 1, ref overflow);
+            if (c == '[') return ParseArr(s, ref i, depth + 1, ref overflow);
             if (c == '"') return ParseStr(s, ref i);
             if (c == 't') { i = (i + 4 <= s.Length) ? (i + 4) : s.Length; return true; }
             if (c == 'f') { i = (i + 5 <= s.Length) ? (i + 5) : s.Length; return false; }
@@ -45,8 +50,9 @@ namespace WinPilot
             return ParseNum(s, ref i);
         }
 
-        private static Dictionary<string, object> ParseObj(string s, ref int i)
+        private static Dictionary<string, object> ParseObj(string s, ref int i, int depth, ref bool overflow)
         {
+            if (overflow || depth > MaxDepth) { overflow = true; return null; }
             Dictionary<string, object> map = new Dictionary<string, object>(StringComparer.Ordinal);
             i++; // '{'
             while (i < s.Length)
@@ -58,7 +64,8 @@ namespace WinPilot
                 SkipWs(s, ref i);
                 if (i >= s.Length || s[i] != ':') return null;
                 i++;
-                object val = ParseValue(s, ref i);
+                object val = ParseValue(s, ref i, depth, ref overflow);
+                if (overflow) return null;
                 map[key] = val;
                 SkipWs(s, ref i);
                 if (i < s.Length && s[i] == ',') { i++; continue; }
@@ -68,15 +75,17 @@ namespace WinPilot
             return null;
         }
 
-        private static List<object> ParseArr(string s, ref int i)
+        private static List<object> ParseArr(string s, ref int i, int depth, ref bool overflow)
         {
+            if (overflow || depth > MaxDepth) { overflow = true; return null; }
             List<object> list = new List<object>();
             i++; // '['
             while (i < s.Length)
             {
                 SkipWs(s, ref i);
                 if (i < s.Length && s[i] == ']') { i++; return list; }
-                object val = ParseValue(s, ref i);
+                object val = ParseValue(s, ref i, depth, ref overflow);
+                if (overflow) return null;
                 list.Add(val);
                 SkipWs(s, ref i);
                 if (i < s.Length && s[i] == ',') { i++; continue; }
@@ -155,13 +164,13 @@ namespace WinPilot
         public static string Serialize(object obj)
         {
             StringBuilder sb = new StringBuilder(256);
-            WriteValue(sb, obj);
+            WriteValue(sb, obj, 0);
             return sb.ToString();
         }
 
-        private static void WriteValue(StringBuilder sb, object val)
+        private static void WriteValue(StringBuilder sb, object val, int depth)
         {
-            if (val == null)
+            if (val == null || depth > MaxDepth)
             {
                 sb.Append("null");
                 return;
@@ -199,7 +208,7 @@ namespace WinPilot
                     first = false;
                     WriteString(sb, Convert.ToString(de.Key, CultureInfo.InvariantCulture));
                     sb.Append(':');
-                    WriteValue(sb, de.Value);
+                    WriteValue(sb, de.Value, depth + 1);
                 }
                 sb.Append('}');
                 return;
@@ -213,7 +222,7 @@ namespace WinPilot
                 {
                     if (!first) sb.Append(',');
                     first = false;
-                    WriteValue(sb, item);
+                    WriteValue(sb, item, depth + 1);
                 }
                 sb.Append(']');
                 return;

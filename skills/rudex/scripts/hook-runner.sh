@@ -1,6 +1,6 @@
 #!/bin/sh
 # =============================================================================
-# Rudex v6.0 -- POSIX Hook Runner for macOS & Linux
+# Rudex v6.3.0 -- POSIX Hook Runner for macOS & Linux
 # Finds Node.js (including GUI-hidden Homebrew/nvm/volta/mise/asdf/fnm) or falls
 # back to Antigravity's bundled Electron runtime with ELECTRON_RUN_AS_NODE=1.
 # =============================================================================
@@ -8,11 +8,27 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 HOOK_JS="$SCRIPT_DIR/rudex-hook.js"
 
 FALLBACK_JSON='{}'
+_expect_event=0
 for _arg in "$@"; do
-  if [ "$_arg" = "--event=PreToolUse" ]; then
-    FALLBACK_JSON='{"decision":"allow"}'
-    break
+  if [ "$_expect_event" -eq 1 ]; then
+    _expect_event=0
+    case "$_arg" in
+      [Pp][Rr][Ee][Tt][Oo][Oo][Ll][Uu][Ss][Ee])
+        FALLBACK_JSON='{"decision":"allow"}'
+        break
+        ;;
+    esac
+    continue
   fi
+  case "$_arg" in
+    --[Ee][Vv][Ee][Nn][Tt]=[Pp][Rr][Ee][Tt][Oo][Oo][Ll][Uu][Ss][Ee])
+      FALLBACK_JSON='{"decision":"allow"}'
+      break
+      ;;
+    --[Ee][Vv][Ee][Nn][Tt])
+      _expect_event=1
+      ;;
+  esac
 done
 
 if [ ! -f "$HOOK_JS" ]; then
@@ -41,11 +57,42 @@ find_node_bin() {
     fi
   done
   latest_nvm=""
+  fallback_nvm=""
+  best_maj=-1
+  best_min=-1
+  best_pat=-1
   for cand in "$HOME"/.nvm/versions/node/*/bin/node; do
     if [ -x "$cand" ]; then
-      latest_nvm="$cand"
+      fallback_nvm="$cand"
+      ver="${cand#"$HOME"/.nvm/versions/node/}"
+      ver="${ver%%/bin/node}"
+      ver="${ver#v}"
+      old_ifs="$IFS"
+      set -f
+      IFS=.
+      set -- $ver
+      set +f
+      IFS="$old_ifs"
+      maj="${1:-}"
+      min="${2:-0}"
+      pat="${3:-0}"
+      pat="${pat%%-*}"
+      case "$maj:$min:$pat" in
+        ""|:*|*:*:|*[!0-9:]*) continue ;;
+      esac
+      if [ "$maj" -gt "$best_maj" ] || \
+         { [ "$maj" -eq "$best_maj" ] && [ "$min" -gt "$best_min" ]; } || \
+         { [ "$maj" -eq "$best_maj" ] && [ "$min" -eq "$best_min" ] && [ "$pat" -ge "$best_pat" ]; }; then
+        best_maj="$maj"
+        best_min="$min"
+        best_pat="$pat"
+        latest_nvm="$cand"
+      fi
     fi
   done
+  if [ -z "$latest_nvm" ]; then
+    latest_nvm="$fallback_nvm"
+  fi
   if [ -n "$latest_nvm" ]; then
     printf '%s\n' "$latest_nvm"
     return 0

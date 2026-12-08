@@ -6,6 +6,25 @@
  * inlined into Electron's sandboxed preload.js as well as tested in Node.
  */
 
+const MAX_DYNAMIC_RULE_INPUT_LEN = 600;
+
+function formatTokensRu(rawTok, genitive) {
+  const s = String(rawTok || "").trim();
+  if (!s) return "токенов";
+  if (/[kKmMbB]$/.test(s)) return `${s} токенов`;
+  if (/^\d+(?:[\s,]\d{3})*$/.test(s)) {
+    const num = Number(s.replace(/[\s,]/g, ""));
+    const word = genitive
+      ? ruPlural(num, "токена", "токенов", "токенов")
+      : ruPlural(num, "токен", "токена", "токенов");
+    return `${s} ${word}`;
+  }
+  if (/^\d+[.,]\d+$/.test(s)) {
+    return `${s} ${genitive ? "токенов" : "токена"}`;
+  }
+  return `${s} токенов`;
+}
+
 function ruPlural(n, one, few, many) {
   const num = Number(n);
   if (!Number.isFinite(num)) return many;
@@ -169,6 +188,90 @@ function translateEntityType(word, caseForm) {
   return (map[w] && map[w][caseForm]) || word;
 }
 
+function translateEntityCountAcc(n, word) {
+  const raw = String(word || "").trim();
+  const w = raw.toLowerCase();
+  const table = {
+    conversation: ["чат", "чата", "чатов"],
+    conversations: ["чат", "чата", "чатов"],
+    project: ["проект", "проекта", "проектов"],
+    projects: ["проект", "проекта", "проектов"],
+    workspace: ["рабочую область", "рабочие области", "рабочих областей"],
+    workspaces: ["рабочую область", "рабочие области", "рабочих областей"],
+    plugin: ["плагин", "плагина", "плагинов"],
+    plugins: ["плагин", "плагина", "плагинов"],
+    skill: ["навык", "навыка", "навыков"],
+    skills: ["навык", "навыка", "навыков"],
+    rule: ["правило", "правила", "правил"],
+    rules: ["правило", "правила", "правил"],
+    agent: ["агента", "агентов", "агентов"],
+    agents: ["агента", "агентов", "агентов"],
+    subagent: ["субагента", "субагентов", "субагентов"],
+    subagents: ["субагента", "субагентов", "субагентов"],
+    worker: ["воркера", "воркеров", "воркеров"],
+    workers: ["воркера", "воркеров", "воркеров"],
+    hook: ["хук", "хука", "хуков"],
+    hooks: ["хук", "хука", "хуков"],
+    server: ["сервер", "сервера", "серверов"],
+    servers: ["сервер", "сервера", "серверов"],
+    recording: ["запись", "записи", "записей"],
+    recordings: ["запись", "записи", "записей"],
+    device: ["устройство", "устройства", "устройств"],
+    devices: ["устройство", "устройства", "устройств"],
+    automation: ["автоматизацию", "автоматизации", "автоматизаций"],
+    automations: ["автоматизацию", "автоматизации", "автоматизаций"],
+    folder: ["папку", "папки", "папок"],
+    folders: ["папку", "папки", "папок"],
+    resource: ["ресурс", "ресурса", "ресурсов"],
+    resources: ["ресурс", "ресурса", "ресурсов"],
+    file: ["файл", "файла", "файлов"],
+    files: ["файл", "файла", "файлов"],
+    task: ["задачу", "задачи", "задач"],
+    tasks: ["задачу", "задачи", "задач"],
+    command: ["команду", "команды", "команд"],
+    commands: ["команду", "команды", "команд"],
+    process: ["процесс", "процесса", "процессов"],
+    processes: ["процесс", "процесса", "процессов"],
+    message: ["сообщение", "сообщения", "сообщений"],
+    messages: ["сообщение", "сообщения", "сообщений"],
+    comment: ["комментарий", "комментария", "комментариев"],
+    comments: ["комментарий", "комментария", "комментариев"],
+    result: ["результат", "результата", "результатов"],
+    results: ["результат", "результата", "результатов"],
+    item: ["элемент", "элемента", "элементов"],
+    items: ["элемент", "элемента", "элементов"],
+    model: ["модель", "модели", "моделей"],
+    models: ["модель", "модели", "моделей"],
+    step: ["шаг", "шага", "шагов"],
+    steps: ["шаг", "шага", "шагов"],
+    line: ["строку", "строки", "строк"],
+    lines: ["строку", "строки", "строк"],
+  };
+  const forms = table[w];
+  if (forms) return ruPlural(n, forms[0], forms[1], forms[2]);
+  return raw || word;
+}
+
+function translateEntireEntityAcc(word) {
+  const raw = String(word || "").trim();
+  const w = raw.toLowerCase();
+  const fem = new Set(["workspace", "recording", "automation", "folder", "side panel", "new tab"]);
+  const neut = new Set(["rule", "device"]);
+  const pl = new Set([
+    "conversations", "projects", "workspaces", "plugins", "skills", "rules",
+    "agents", "subagents", "hooks", "servers", "recordings", "automations",
+    "folders", "resources", "general", "global",
+  ]);
+  const acc = translateEntityType(raw, "acc");
+  if (acc === raw && !fem.has(w) && !neut.has(w) && !pl.has(w)) {
+    return `целиком: ${raw}`;
+  }
+  if (fem.has(w)) return `всю ${acc}`;
+  if (neut.has(w)) return `всё ${acc}`;
+  if (pl.has(w)) return `все ${acc}`;
+  return `весь ${acc}`;
+}
+
 function capitalize(str) {
   return str ? str.charAt(0).toUpperCase() + str.slice(1) : str;
 }
@@ -215,62 +318,62 @@ function translateWorkActivityClauseRu(rawClause) {
   if (!s) return null;
   let m;
   if ((m = /^(?:explored|examined|inspected)\s+(\d+)\s+files?$/i.exec(s))) {
-    return `изучено ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "изучен", "изучено", "изучено")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^(?:explored|examined|inspected)\s+files$/i.test(s)) return "изучены файлы";
   if (/^(?:explored|examined|inspected)\s+(?:a\s+)?file$/i.test(s)) return "изучен файл";
   if (/^(?:explored|examined|inspected)\s+(?:the\s+)?(?:codebase|project|workspace)$/i.test(s)) return "изучен проект";
 
   if ((m = /^ran\s+(\d+)\s+commands?$/i.exec(s))) {
-    return `выполнено ${m[1]} ${ruPlural(m[1], "команда", "команды", "команд")}`;
+    return `${ruPlural(m[1], "выполнена", "выполнено", "выполнено")} ${m[1]} ${ruPlural(m[1], "команда", "команды", "команд")}`;
   }
   if (/^ran\s+commands$/i.test(s)) return "выполнены команды";
   if (/^ran\s+(?:a\s+)?command$/i.test(s)) return "выполнена команда";
 
   if ((m = /^edited\s+(\d+)\s+files?$/i.exec(s))) {
-    return `изменено ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "изменён", "изменено", "изменено")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^edited\s+files$/i.test(s)) return "изменены файлы";
   if (/^edited\s+(?:a\s+)?file$/i.test(s)) return "изменён файл";
 
   if ((m = /^read\s+(\d+)\s+files?$/i.exec(s))) {
-    return `прочитано ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "прочитан", "прочитано", "прочитано")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^read\s+files$/i.test(s)) return "прочитаны файлы";
   if (/^read\s+(?:a\s+)?file$/i.test(s)) return "прочитан файл";
 
   if ((m = /^(?:viewed|checked)\s+(\d+)\s+files?$/i.exec(s))) {
-    return `просмотрено ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "просмотрен", "просмотрено", "просмотрено")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^(?:viewed|checked)\s+files$/i.test(s)) return "просмотрены файлы";
   if (/^(?:viewed|checked)\s+(?:a\s+)?file$/i.test(s)) return "просмотрен файл";
 
   if ((m = /^(?:created|added)\s+(\d+)\s+files?$/i.exec(s))) {
-    return `создано ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "создан", "создано", "создано")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^(?:created|added)\s+files$/i.test(s)) return "созданы файлы";
   if (/^(?:created|added)\s+(?:a\s+)?file$/i.test(s)) return "создан файл";
 
   if ((m = /^(?:wrote|written)\s+(\d+)\s+files?$/i.exec(s))) {
-    return `записано ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "записан", "записано", "записано")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^wrote\s+files$/i.test(s)) return "записаны файлы";
   if (/^wrote\s+(?:a\s+)?file$/i.test(s)) return "записан файл";
 
   if ((m = /^updated\s+(\d+)\s+files?$/i.exec(s))) {
-    return `обновлено ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "обновлён", "обновлено", "обновлено")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^updated\s+files$/i.test(s)) return "обновлены файлы";
   if (/^updated\s+(?:a\s+)?file$/i.test(s)) return "обновлён файл";
 
   if ((m = /^(?:deleted|removed)\s+(\d+)\s+files?$/i.exec(s))) {
-    return `удалено ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "удалён", "удалено", "удалено")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^(?:deleted|removed)\s+files$/i.test(s)) return "удалены файлы";
   if (/^(?:deleted|removed)\s+(?:a\s+)?file$/i.test(s)) return "удалён файл";
 
   if ((m = /^analyzed\s+(\d+)\s+files?$/i.exec(s))) {
-    return `проанализировано ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
+    return `${ruPlural(m[1], "проанализирован", "проанализировано", "проанализировано")} ${m[1]} ${ruPlural(m[1], "файл", "файла", "файлов")}`;
   }
   if (/^analyzed\s+files$/i.test(s)) return "проанализированы файлы";
   if (/^analyzed\s+(?:a\s+)?file$/i.test(s)) return "проанализирован файл";
@@ -280,27 +383,29 @@ function translateWorkActivityClauseRu(rawClause) {
   if ((m = /^searched\s+(\d+)\s+(?:files|queries|times)$/i.exec(s))) return `поиск (${m[1]})`;
 
   if ((m = /^(?:ran|used|called)\s+(\d+)\s+tools?$/i.exec(s))) {
-    return `выполнено ${m[1]} ${ruPlural(m[1], "инструмент", "инструмента", "инструментов")}`;
+    return `${ruPlural(m[1], "выполнен", "выполнено", "выполнено")} ${m[1]} ${ruPlural(m[1], "инструмент", "инструмента", "инструментов")}`;
   }
   if (/^(?:ran|used|called)\s+tools$/i.test(s)) return "выполнены инструменты";
   if (/^(?:ran|used|called)\s+(?:a\s+)?tool$/i.test(s)) return "выполнен инструмент";
 
   if ((m = /^ran\s+(\d+)\s+tests?$/i.exec(s))) {
-    return `выполнено ${m[1]} ${ruPlural(m[1], "тест", "теста", "тестов")}`;
+    return `${ruPlural(m[1], "выполнен", "выполнено", "выполнено")} ${m[1]} ${ruPlural(m[1], "тест", "теста", "тестов")}`;
   }
   if (/^ran\s+tests$/i.test(s)) return "выполнены тесты";
   if (/^ran\s+(?:a\s+)?test$/i.test(s)) return "выполнен тест";
 
   if (/^(?:browsed\s+(?:the\s+)?web|used\s+(?:the\s+)?browser)$/i.test(s)) return "работа в браузере";
   if (/^listed\s+files$/i.test(s)) return "просмотрен список файлов";
-  if (/^(?:ran|executed)\s+workflows?$/i.test(s)) return /workflows$/i.test(s) ? "выполнены воркфлоу" : "выполнен воркфлоу";
+  if (/^(?:ran|executed)\s+workflows?$/i.test(s)) return /workflows$/i.test(s) ? "выполнены сценарии" : "выполнен сценарий";
   if (/^(?:ran|invoked|used)\s+subagents?$/i.test(s)) return /subagents$/i.test(s) ? "запущены субагенты" : "запущен субагент";
   return null;
 }
 
 function translateWorkActivitySummaryRu(rawText) {
-  const parts = String(rawText || "")
-    .split(/\s*(?:,\s*(?:and\s+)?|\band\s+)\s*/i)
+  const raw = String(rawText || "").trim();
+  if (!raw || raw.length > 260) return null;
+  const parts = raw
+    .split(/(?:\s*,\s*(?:and\s+)?|\s+and\s+)/i)
     .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length === 0 || parts.length > 6) return null;
@@ -331,7 +436,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Thinking \((\d+)s\)(?:…|\.\.\.)$/,
-    fn: (_, n) => `Думаю (${n} с)…`,
+    fn: (_, n) => `Думает (${n} с)…`,
   },
   {
     re: /^Thinking for (\d+)s$/,
@@ -339,11 +444,33 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Still thinking, (\d+) seconds?$/,
-    fn: (_, n) => `Всё ещё думаю (${n} с)`,
+    fn: (_, n) => `Всё ещё думает (${n} с)`,
   },
   {
-    re: /^Working · (\d+)s$/,
-    fn: (_, n) => `Работает · ${n} с`,
+    re: /^Working\s*·\s*([0-9d hms<>]+)$/,
+    fn: (_, dur) => `Работает · ${translateCompactDuration(dur.trim())}`,
+  },
+  {
+    re: /^Compacting\s*·\s*([0-9d hms<>]+)$/i,
+    fn: (_, dur) => `Сжатие · ${translateCompactDuration(dur.trim())}`,
+  },
+  {
+    re: /^Compacting\s*\(([0-9d hms<>]+)\)(…|\.\.\.)?$/i,
+    fn: (_, dur, ell) => `Сжатие (${translateCompactDuration(dur.trim())})${ell || ""}`,
+  },
+  {
+    re: /^Compacting\s+for\s+([0-9d hms<>]+)$/i,
+    fn: (_, dur) => `Сжатие · ${translateCompactDuration(dur.trim())}`,
+  },
+  {
+    re: /^Compacting(?:\s+(?:the\s+)?(conversation|chat|context|history))?(…|\.\.\.)?$/i,
+    fn: (_, scope, ell) => {
+      const s = scope ? String(scope).toLowerCase() : "";
+      const tail = s === "context" ? " контекста"
+        : (s === "history" ? " истории"
+          : (s === "conversation" || s === "chat" ? " чата" : ""));
+      return `Сжатие${tail}${ell || ""}`;
+    },
   },
   {
     re: /^Worked for ([0-9d hms<>]+?) · (.+)$/,
@@ -472,11 +599,11 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Every (\d+) minutes?(.*)$/,
-    fn: (_, n, rest) => (Number(n) === 1 ? `Каждую минуту${rest}` : `Каждые ${n} ${ruPlural(n, "минуту", "минуты", "минут")}${rest}`),
+    fn: (_, n, rest) => (Number(n) === 1 ? `Каждую минуту${rest}` : `${ruPlural(n, "Каждую", "Каждые", "Каждые")} ${n} ${ruPlural(n, "минуту", "минуты", "минут")}${rest}`),
   },
   {
     re: /^Every (\d+) hours?(.*)$/,
-    fn: (_, n, rest) => (Number(n) === 1 ? `Каждый час${rest}` : `Каждые ${n} ${ruPlural(n, "час", "часа", "часов")}${rest}`),
+    fn: (_, n, rest) => (Number(n) === 1 ? `Каждый час${rest}` : `${ruPlural(n, "Каждый", "Каждые", "Каждые")} ${n} ${ruPlural(n, "час", "часа", "часов")}${rest}`),
   },
 
   // 3. Counts, plurals, pagination & counters
@@ -610,7 +737,7 @@ const DYNAMIC_RULES = [
     fn: (_, a, b) => `Вопрос ${a} из ${b}`,
   },
   {
-    re: /^Plan, (\d+) of (\d+) steps done$/,
+    re: /^Plan,\s*(\d+)\s+of\s+(\d+)\s+steps?\s+done$/i,
     fn: (_, a, b) => `План: выполнено ${a} из ${b} ${ruPlural(b, "шага", "шагов", "шагов")}`,
   },
   {
@@ -635,7 +762,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^See (\d+) more (.+)$/,
-    fn: (_, n, what) => `Показать ещё ${n} ${translateEntityType(what, "plGen")}`,
+    fn: (_, n, what) => `Показать ещё ${n} ${translateEntityCountAcc(n, what)}`,
   },
   {
     re: /^See (\d+) more$/,
@@ -659,11 +786,11 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Showing first (\d+) references$/,
-    fn: (_, n) => `Показаны первые ${n} ${ruPlural(n, "упоминание", "упоминания", "упоминаний")}`,
+    fn: (_, n) => ruPlural(n, `Показано ${n} первое упоминание`, `Показаны первые ${n} упоминания`, `Показаны первые ${n} упоминаний`),
   },
   {
     re: /^Showing latest (\d+) browser steps$/,
-    fn: (_, n) => `Показаны последние ${n} ${ruPlural(n, "шаг браузера", "шага браузера", "шагов браузера")}`,
+    fn: (_, n) => ruPlural(n, `Показан ${n} последний шаг браузера`, `Показаны последние ${n} шага браузера`, `Показаны последние ${n} шагов браузера`),
   },
   {
     re: /^See all \((\d+)\)$/,
@@ -683,11 +810,11 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^No messages in last (\d+) steps [·—,-]\s*[Ll]oad (?:more|older)$/,
-    fn: (_, n) => `Нет сообщений за последние ${n} ${ruPlural(n, "шаг", "шага", "шагов")} · Загрузить ранние`,
+    fn: (_, n) => `Нет сообщений за ${ruPlural(n, `${n} последний шаг`, `последние ${n} шага`, `последние ${n} шагов`)} · Загрузить ранние`,
   },
   {
     re: /^No visible messages in last (\d+) steps\. Activate Load older messages to continue\.$/,
-    fn: (_, n) => `Нет видимых сообщений за последние ${n} ${ruPlural(n, "шаг", "шага", "шагов")}. Нажмите «Загрузить ранние сообщения», чтобы продолжить.`,
+    fn: (_, n) => `Нет видимых сообщений за ${ruPlural(n, `${n} последний шаг`, `последние ${n} шага`, `последние ${n} шагов`)}. Нажмите «Загрузить ранние сообщения», чтобы продолжить.`,
   },
   {
     re: /^Waiting for (\d+) timers?$/,
@@ -724,7 +851,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Pushed (\d+) commits? to (.+)\.$/,
-    fn: (_, n, target) => `Отправлено ${n} ${ruPlural(n, "коммит", "коммита", "коммитов")} в ${target}.`,
+    fn: (_, n, target) => `${ruPlural(n, "Отправлен", "Отправлено", "Отправлено")} ${n} ${ruPlural(n, "коммит", "коммита", "коммитов")} в ${target}.`,
   },
   {
     re: /^Pushed to (.+)\.$/,
@@ -772,17 +899,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Stop (\d+) ([^?]+)\?$/,
-    fn: (_, n, what) => {
-      const low = String(what || "").trim().toLowerCase();
-      if (/^process(?:es)?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "процесс", "процесса", "процессов")}?`;
-      if (/^subagents?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "субагента", "субагентов", "субагентов")}?`;
-      if (/^agents?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "агента", "агентов", "агентов")}?`;
-      if (/^tasks?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "задачу", "задачи", "задач")}?`;
-      if (/^commands?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "команду", "команды", "команд")}?`;
-      if (/^workers?$/.test(low)) return `Остановить ${n} ${ruPlural(n, "воркера", "воркеров", "воркеров")}?`;
-      const singular = /(?:ss|us|is)$/i.test(what) ? what : (/(?:ch|sh|x|s)es$/i.test(what) ? what.slice(0, -2) : what.replace(/s$/, ""));
-      return `Остановить ${n} ${translateEntityType(singular, "acc")}?`;
-    },
+    fn: (_, n, what) => `Остановить ${n} ${translateEntityCountAcc(n, what)}?`,
   },
 
   // 5. Selectors / current value / accessibility labels
@@ -1057,20 +1174,20 @@ const DYNAMIC_RULES = [
     fn: (_, n) => `${n} ${ruPlural(n, "правило превысило", "правила превысили", "правил превысили")} бюджет правил, поэтому вместо полного текста в контекст передана ссылка на файл.`,
   },
   {
-    re: /^(\d+) tools? in this MCP server \((.+?) tokens\) exceeded the customization budget and were excluded from context\.$/,
-    fn: (_, n, tok) => `${n} ${ruPlural(n, "инструмент", "инструмента", "инструментов")} этого MCP-сервера (${tok} токенов) превысили бюджет кастомизации и были исключены из контекста.`,
+    re: /^(\d+) tools? in this MCP server \((.+?) tokens?\) exceeded the customization budget and (?:was|were) excluded from context\.$/,
+    fn: (_, n, tok) => `${n} ${ruPlural(n, "инструмент", "инструмента", "инструментов")} этого MCP-сервера (${formatTokensRu(tok)}) ${ruPlural(n, "превысил", "превысили", "превысили")} бюджет кастомизации и ${ruPlural(n, "был исключён", "были исключены", "были исключены")} из контекста.`,
   },
   {
-    re: /^All tools in this MCP server \((.+?) tokens\) exceeded the customization budget and were excluded from context\.$/,
-    fn: (_, tok) => `Все инструменты этого MCP-сервера (${tok} токенов) превысили бюджет кастомизации и были исключены из контекста.`,
+    re: /^All tools in this MCP server \((.+?) tokens?\) exceeded the customization budget and were excluded from context\.$/,
+    fn: (_, tok) => `Все инструменты этого MCP-сервера (${formatTokensRu(tok)}) превысили бюджет кастомизации и были исключены из контекста.`,
   },
   {
-    re: /^Exceeded the customization token budget \((.+?) tokens\) and was excluded from context\.$/,
-    fn: (_, tok) => `Превышен бюджет токенов кастомизации (${tok} токенов), элемент исключён из контекста.`,
+    re: /^Exceeded the customization token budget \((.+?) tokens?\) and was excluded from context\.$/,
+    fn: (_, tok) => `Превышен бюджет токенов кастомизации (${formatTokensRu(tok)}), элемент исключён из контекста.`,
   },
   {
-    re: /^Exceeded the rules token budget\. Full rule content \((.+?) tokens\) was replaced with a lightweight file-path pointer in context\.$/,
-    fn: (_, tok) => `Превышен бюджет токенов правил. Полный текст правила (${tok} токенов) заменён в контексте лёгкой ссылкой на файл.`,
+    re: /^Exceeded the rules token budget\. Full rule content \((.+?) tokens?\) was replaced with a lightweight file-path pointer in context\.$/,
+    fn: (_, tok) => `Превышен бюджет токенов правил. Полный текст правила (${formatTokensRu(tok)}) заменён в контексте лёгкой ссылкой на файл.`,
   },
   {
     re: /^Available AI Credits: (.+)$/,
@@ -1094,7 +1211,10 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^You have (\d+) conversations? in progress\. Updating will cancel (?:it|them) and you'll need to manually restart (?:it|them)\.$/,
-    fn: (_, n) => `У вас сейчас ${n} ${ruPlural(n, "активный чат", "активных чата", "активных чатов")}. Обновление прервёт ${ruPlural(n, "его", "их", "их")}, и вам придётся перезапустить ${ruPlural(n, "его", "их", "их")} вручную.`,
+    fn: (_, n) => {
+      const pron = Number(n) === 1 ? "его" : "их";
+      return `У вас сейчас ${n} ${ruPlural(n, "активный чат", "активных чата", "активных чатов")}. Обновление прервёт ${pron}, и вам придётся перезапустить ${pron} вручную.`;
+    },
   },
   {
     re: /^Welcome back, (.+)\. Where should we pick up\?$/,
@@ -1168,11 +1288,11 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Listed directory (.+)$/,
-    fn: (_, d) => `Просмотр папки ${d}`,
+    fn: (_, d) => `Просмотр каталога ${d}`,
   },
   {
     re: /^Viewed (.+)$/,
-    fn: (_, f) => `Просмотрено: ${f}`,
+    fn: (full, f) => translateWorkActivitySummaryRu(full) || `Просмотрено: ${f}`,
   },
   {
     re: /^Used MCP tool: (.+)$/,
@@ -1192,7 +1312,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Forked from (.+)$/,
-    fn: (_, p) => `Ответвлено от ${p}`,
+    fn: (_, p) => `Форк от ${p}`,
   },
   {
     re: /^Generated image: "(.+)"$/,
@@ -1241,10 +1361,6 @@ const DYNAMIC_RULES = [
     fn: (_, m1, m2) => `Модель ${m1} больше недоступна. Вместо неё используется ${m2}.`,
   },
   {
-    re: /^(.+) wants to connect to (.+)$/,
-    fn: (_, a, b) => `${a} запрашивает подключение к ${b}`,
-  },
-  {
     re: /^An embedded page at (.+) wants to connect to (.+)$/,
     fn: (_, a, b) => `Встроенная страница (${a}) запрашивает подключение к ${b}`,
   },
@@ -1255,6 +1371,10 @@ const DYNAMIC_RULES = [
   {
     re: /^This page wants to connect to (.+)$/,
     fn: (_, b) => `Эта страница запрашивает подключение к ${b}`,
+  },
+  {
+    re: /^(.+) wants to connect to (.+)$/,
+    fn: (_, a, b) => `${a} запрашивает подключение к ${b}`,
   },
   {
     re: /^An embedded page at (.+) says$/,
@@ -1462,7 +1582,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Pin Entire (.+)$/,
-    fn: (_, t) => `Закрепить весь ${translateEntityType(t, "acc")}`,
+    fn: (_, t) => `Закрепить ${translateEntireEntityAcc(t)}`,
   },
   {
     re: /^Copy (.+) Name$/,
@@ -1913,7 +2033,10 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^(.+?)\. (Hide|Show) plan$/,
-    fn: (_, a, act) => `${a}. ${act === "Hide" ? "Скрыть" : "Показать"} план`,
+    fn: (_, a, act) => {
+      const trA = !/\.\s*(?:Hide|Show)\s+plan$/i.test(a) ? (applyDynamicRules(a) || a) : a;
+      return `${trA}. ${act === "Hide" ? "Скрыть" : "Показать"} план`;
+    },
   },
   {
     re: /^(.+?)\. Switch (?:mic|microphone)\.?$/,
@@ -2005,7 +2128,7 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^Compare responses from (\d+) models side-by-side to find the best result\.$/,
-    fn: (_, n) => `Сравните ответы от ${n} моделей рядом, чтобы выбрать лучший результат.`,
+    fn: (_, n) => `Сравните ответы от ${n} ${ruPlural(n, "модели", "моделей", "моделей")} рядом, чтобы выбрать лучший результат.`,
   },
   {
     re: /^You have (\d+) conversations in progress\. Updating will interrupt them, and they will automatically resume once the update completes\.$/,
@@ -2172,8 +2295,8 @@ const DYNAMIC_RULES = [
           : "Ошибка выполнения ячеек блокнота",
   },
   {
-    re: /^(.+?): ([\d,.\s]+) tokens$/,
-    fn: (_, l, tok) => `${l}: ${tok} токенов`,
+    re: /^(.+?): ([\d,.\s]+) tokens?$/,
+    fn: (_, l, tok) => `${l}: ${formatTokensRu(tok)}`,
   },
   {
     re: /^Page (\d+) failed to load$/,
@@ -2367,7 +2490,7 @@ const DYNAMIC_RULES = [
         project: "проект",
         settings: "настройки",
         "reasoning effort": "глубину рассуждений",
-        "thinking effort": "глубину мышления",
+        "thinking effort": "глубину размышлений",
       };
       return `Нельзя изменить ${map[low] || `«${what}»`}, пока агент работает`;
     },
@@ -2412,12 +2535,13 @@ const DYNAMIC_RULES = [
     fn: (_, model) => `Используйте ${model} — выше качество при меньшем расходе квоты.`,
   },
   {
-    re: /^Use (.+?) for better (quality|performance|results|speed)(?: with lower quota usage)?\.?(?:\s*Leaving on ([A-Za-z]+\.?\s+\d{1,2}(?:,\s*\d{4})?)\.?)?$/i,
-    fn: (_, model, what, dateStr) => {
+    re: /^Use (.+?) for better (quality|performance|results|speed)(\s+with lower quota usage)?\.?(?:\s*Leaving on ([A-Za-z]+\.?\s+\d{1,2}(?:,\s*\d{4})?)\.?)?$/i,
+    fn: (_, model, what, lowerQuota, dateStr) => {
       const wMap = { quality: "выше качество", performance: "выше производительность", results: "лучше результаты", speed: "выше скорость" };
+      const quotaPart = lowerQuota ? " с меньшим расходом квоты" : "";
       const d = dateStr ? translateEnglishMonthDateRu(dateStr) : "";
       const tail = d ? ` Будет убрана ${d.endsWith(".") ? d : d + "."}` : "";
-      return `Используйте ${model} — ${wMap[String(what || "").toLowerCase()] || "лучше результаты"}.${tail}`;
+      return `Используйте ${model} — ${wMap[String(what || "").toLowerCase()] || "лучше результаты"}${quotaPart}.${tail}`;
     },
   },
   {
@@ -2435,8 +2559,33 @@ const DYNAMIC_RULES = [
     },
   },
   {
-    re: /^(?:(?:Explored|Examined|Inspected|Ran|Edited|Read|Viewed|Checked|Created|Added|Wrote|Updated|Deleted|Removed|Analyzed|Searched|Used|Called|Browsed|Listed|Executed|Invoked)\s+[a-z0-9 ]+)(?:\s*(?:,\s*(?:and\s+)?|\band\s+)\s*(?:explored|examined|inspected|ran|edited|read|viewed|checked|created|added|wrote|updated|deleted|removed|analyzed|searched|used|called|browsed|listed|executed|invoked)\s+[a-z0-9 ]+)*$/i,
+    re: /^(?:Explored|Examined|Inspected|Ran|Edited|Read|Viewed|Checked|Created|Added|Wrote|Updated|Deleted|Removed|Analyzed|Searched|Used|Called|Browsed|Listed|Executed|Invoked)\s+[a-z0-9 ,]{1,220}$/i,
     fn: (full) => translateWorkActivitySummaryRu(full),
+  },
+  // Antigravity 44.9+ Context Window indicator / popover & Settings search
+  {
+    re: /^(<?\d+(?:[.,]\d+)?)%\s+used$/i,
+    fn: (_, n) => `${n}% занято`,
+  },
+  {
+    re: /^(\d+(?:[.,]\d+)?[KM]?)\s+of\s+(\d+(?:[.,]\d+)?[KM]?)\s+tokens?$/i,
+    fn: (_, used, max) => `${used} из ${formatTokensRu(max, true)}`,
+  },
+  {
+    re: /^Context window (\d+(?:[.,]\d+)?)% full$/i,
+    fn: (_, n) => `Контекстное окно заполнено на ${n}%`,
+  },
+  {
+    re: /^Context window about (\d+(?:[.,]\d+)?)% full, compacted since the last response$/i,
+    fn: (_, n) => `Контекстное окно заполнено примерно на ${n}%, сжато после последнего ответа`,
+  },
+  {
+    re: /^(\d+(?:[.,]\d+)?)% of the context window used$/i,
+    fn: (_, n) => `Использовано ${n}% контекстного окна`,
+  },
+  {
+    re: /^No settings match [“"]([^”"]{1,160})[”"]$/i,
+    fn: (_, q) => `Нет настроек по запросу «${q}»`,
   },
 ];
 
@@ -2482,7 +2631,7 @@ const SWARM_DYNAMIC_RULES = [
   },
   {
     re: /^Show\s+(\d+)\s+earlier\s+posts?\s*\((\d+)\s+older\)$/i,
-    fn: (_, k, older) => `Показать ещё ${k} (${older} старых)`,
+    fn: (_, k, older) => `Показать ещё ${k} (${older} ${ruPlural(older, "старая", "старых", "старых")})`,
   },
   {
     re: /^Loading\s+earlier\s+posts[….]*\s*\((\d+)\s+older\)$/i,
@@ -2508,9 +2657,21 @@ const SWARM_DYNAMIC_RULES = [
     re: /^Started (\d+) subagents?$/i,
     fn: (_, n) => `${ruPlural(n, "Запущен", "Запущено", "Запущено")} ${n} ${ruPlural(n, "субагент", "субагента", "субагентов")}`,
   },
+  {
+    re: /^(\d+)\s*\/\s*(\d+)\s+steps?(?:\s*[·•]\s*(\d+)\s+failed)?(?:\s*[·•]\s*(\d+)\s+skipped)?$/i,
+    fn: (_, doneN, totalN, failedN, skippedN) => {
+      const parts = [`${doneN}/${totalN} ${ruPlural(totalN, "шаг", "шага", "шагов")}`];
+      if (failedN) parts.push(`${failedN} с ошибкой`);
+      if (skippedN) parts.push(`${skippedN} пропущено`);
+      return parts.join(" · ");
+    },
+  },
 ];
 
 function applyDynamicRules(text) {
+  if (typeof text !== "string" || !text || text.length > MAX_DYNAMIC_RULE_INPUT_LEN) {
+    return null;
+  }
   for (let i = 0; i < DYNAMIC_RULES.length; i++) {
     const rule = DYNAMIC_RULES[i];
     const m = rule.re.exec(text);
@@ -2531,5 +2692,5 @@ function applyDynamicRules(text) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ruPlural, DYNAMIC_RULES, applyDynamicRules, translateCompactDuration };
+  module.exports = { ruPlural, DYNAMIC_RULES, SWARM_DYNAMIC_RULES, applyDynamicRules, translateCompactDuration };
 }

@@ -181,80 +181,175 @@ namespace WinPilot
             return NavigateExplorer(rawPath, reuseExisting, true, out usedHwnd);
         }
 
+        private static bool IsExplorerWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !NativeWin32.IsWindow(hwnd)) return false;
+            try
+            {
+                int pid;
+                NativeWin32.GetWindowThreadProcessId(hwnd, out pid);
+                string proc = (NativeWin32.FastGetProcessName(pid) ?? "").Trim().ToLowerInvariant();
+                return proc == "explorer";
+            }
+            catch { return false; }
+        }
+
+        private static void TuckNewExplorerBehindUser(IntPtr prevFg, HashSet<long> beforeHwnds)
+        {
+            if (prevFg == IntPtr.Zero || !NativeWin32.IsWindow(prevFg)) return;
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                Thread.Sleep(55);
+                if (!NativeWin32.IsWindow(prevFg)) return;
+                IntPtr curFg = NativeWin32.GetForegroundWindow();
+                if (curFg != IntPtr.Zero && curFg != prevFg && IsExplorerWindow(curFg))
+                {
+                    NativeWin32.TuckWindowBehindUser(curFg, prevFg, false);
+                    return;
+                }
+            }
+        }
+
+        private static string GetExplorerExePath()
+        {
+            try
+            {
+                string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                if (!string.IsNullOrEmpty(winDir))
+                {
+                    string candidate = Path.Combine(winDir, "explorer.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            catch { }
+            return "explorer.exe";
+        }
+
         public static bool NavigateExplorer(string rawPath, bool reuseExisting, bool background, out long usedHwnd)
         {
             usedHwnd = 0;
             string folder = ExpandSpecialPath(rawPath);
             if (string.IsNullOrEmpty(folder)) throw new ArgumentException("Missing folder path");
+            if (folder.IndexOf('"') >= 0 || folder.IndexOf('\0') >= 0 || folder.IndexOf('\r') >= 0 || folder.IndexOf('\n') >= 0)
+                throw new ArgumentException("Invalid characters in folder path");
+            if (NativeWin32.IsUncOrDevicePath(folder))
+                throw new ArgumentException("Blocked UNC/device path in explorer navigation: " + folder);
+            if (NativeWin32.IsDisallowedLaunchUri(folder) || NativeWin32.IsAllowedSteamLaunchUri(folder) || NativeWin32.HasNtfsAlternateDataStream(folder))
+                throw new ArgumentException("Blocked URI scheme or NTFS alternate data stream in explorer navigation: " + folder);
+            if (!PcConfig.Current.AllowHostShell && (NativeWin32.IsDirectScriptFile(folder) || NativeWin32.IsShortcutFile(folder) || NativeWin32.IsShellInterpreterExe(folder)))
+                throw new InvalidOperationException("Blocked executable/script/shortcut target in explorer navigation when allowHostShell is false: " + folder);
 
             if (reuseExisting)
             {
-                object shellObj = null;
-                object winsObj = null;
-                try
+                bool reused = false;
+                long staHwnd = 0;
+                Thread sta = new Thread(delegate()
                 {
-                    Type shellType = Type.GetTypeFromProgID("Shell.Application");
-                    if (shellType != null)
+                    object shellObj = null;
+                    object winsObj = null;
+                    try
                     {
-                        shellObj = Activator.CreateInstance(shellType);
-                        winsObj = shellType.InvokeMember("Windows", BindingFlags.InvokeMethod, null, shellObj, null);
-                        if (winsObj != null)
+                        Type shellType = Type.GetTypeFromProgID("Shell.Application");
+                        if (shellType != null)
                         {
-                            int count = Convert.ToInt32(winsObj.GetType().InvokeMember("Count", BindingFlags.GetProperty, null, winsObj, null), CultureInfo.InvariantCulture);
-                            if (count > 0)
+                            shellObj = Activator.CreateInstance(shellType);
+                            winsObj = shellType.InvokeMember("Windows", BindingFlags.InvokeMethod, null, shellObj, null);
+                            if (winsObj != null)
                             {
-                                object first = null;
-                                try
+                                int count = Convert.ToInt32(winsObj.GetType().InvokeMember("Count", BindingFlags.GetProperty, null, winsObj, null), CultureInfo.InvariantCulture);
+                                if (count > 0)
                                 {
-                                    first = winsObj.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, winsObj, new object[] { 0 });
-                                    if (first != null)
+                                    object first = null;
+                                    try
                                     {
-                                        usedHwnd = Convert.ToInt64(first.GetType().InvokeMember("HWND", BindingFlags.GetProperty, null, first, null), CultureInfo.InvariantCulture);
-                                        first.GetType().InvokeMember("Navigate", BindingFlags.InvokeMethod, null, first, new object[] { folder });
-                                        if (!background && usedHwnd != 0) NativeWin32.FocusWindow(new IntPtr(usedHwnd));
-                                        return true;
+                                        first = winsObj.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, winsObj, new object[] { 0 });
+                                        if (first != null)
+                                        {
+                                            staHwnd = Convert.ToInt64(first.GetType().InvokeMember("HWND", BindingFlags.GetProperty, null, first, null), CultureInfo.InvariantCulture);
+                                            first.GetType().InvokeMember("Navigate", BindingFlags.InvokeMethod, null, first, new object[] { folder });
+                                            reused = true;
+                                        }
                                     }
-                                }
-                                finally
-                                {
-                                    if (first != null && Marshal.IsComObject(first)) { try { Marshal.FinalReleaseComObject(first); } catch { } }
+                                    finally
+                                    {
+                                        if (first != null && Marshal.IsComObject(first)) { try { Marshal.FinalReleaseComObject(first); } catch { } }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                catch { }
-                finally
+                    catch { }
+                    finally
+                    {
+                        if (winsObj != null && Marshal.IsComObject(winsObj)) { try { Marshal.FinalReleaseComObject(winsObj); } catch { } }
+                        if (shellObj != null && Marshal.IsComObject(shellObj)) { try { Marshal.FinalReleaseComObject(shellObj); } catch { } }
+                    }
+                });
+                sta.SetApartmentState(ApartmentState.STA);
+                sta.IsBackground = true;
+                sta.Start();
+                if (sta.Join(1500) && reused)
                 {
-                    if (winsObj != null && Marshal.IsComObject(winsObj)) { try { Marshal.FinalReleaseComObject(winsObj); } catch { } }
-                    if (shellObj != null && Marshal.IsComObject(shellObj)) { try { Marshal.FinalReleaseComObject(shellObj); } catch { } }
+                    usedHwnd = staHwnd;
+                    if (!background && usedHwnd != 0) NativeWin32.FocusWindow(new IntPtr(usedHwnd));
+                    return true;
                 }
             }
 
             IntPtr prevFg = background ? NativeWin32.GetForegroundWindow() : IntPtr.Zero;
-            ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + folder + "\"");
-            psi.UseShellExecute = true;
+            HashSet<long> beforeHwnds = null;
+            if (background)
+            {
+                beforeHwnds = new HashSet<long>();
+                try
+                {
+                    List<WindowInfo> existing = NativeWin32.ListWindows();
+                    for (int i = 0; i < existing.Count; i++) beforeHwnds.Add(existing[i].Hwnd);
+                }
+                catch { }
+            }
+            ProcessStartInfo psi = new ProcessStartInfo(GetExplorerExePath(), "\"" + folder + "\"");
+            psi.UseShellExecute = false;
             Process p = Process.Start(psi);
             if (p != null) { try { p.Dispose(); } catch { } }
-            if (background && prevFg != IntPtr.Zero && NativeWin32.IsWindow(prevFg))
+            if (background)
             {
-                Thread.Sleep(120);
-                IntPtr curFg = NativeWin32.GetForegroundWindow();
-                if (curFg != IntPtr.Zero && curFg != prevFg)
-                {
-                    NativeWin32.TuckWindowBehindUser(curFg, prevFg, false);
-                }
+                TuckNewExplorerBehindUser(prevFg, beforeHwnds);
             }
             return true;
         }
 
         public static bool RevealAndSelectFile(string filePath)
         {
+            return RevealAndSelectFile(filePath, false);
+        }
+
+        public static bool RevealAndSelectFile(string filePath, bool background)
+        {
             string full = ExpandSpecialPath(filePath);
             if (string.IsNullOrEmpty(full)) return false;
+            if (full.IndexOf('"') >= 0 || full.IndexOf('\0') >= 0 || full.IndexOf('\r') >= 0 || full.IndexOf('\n') >= 0)
+                throw new ArgumentException("Invalid characters in file path");
+            if (NativeWin32.IsUncOrDevicePath(full))
+                throw new ArgumentException("Blocked UNC/device path in select_file: " + full);
+            if (NativeWin32.IsDisallowedLaunchUri(full) || NativeWin32.IsAllowedSteamLaunchUri(full) || NativeWin32.HasNtfsAlternateDataStream(full))
+                throw new ArgumentException("Blocked URI scheme or NTFS alternate data stream in select_file: " + full);
             full = Path.GetFullPath(full);
             string parent = Path.GetDirectoryName(full);
             if (string.IsNullOrEmpty(parent)) return false;
+
+            IntPtr prevFg = background ? NativeWin32.GetForegroundWindow() : IntPtr.Zero;
+            HashSet<long> beforeHwnds = null;
+            if (background)
+            {
+                beforeHwnds = new HashSet<long>();
+                try
+                {
+                    List<WindowInfo> existing = NativeWin32.ListWindows();
+                    for (int i = 0; i < existing.Count; i++) beforeHwnds.Add(existing[i].Hwnd);
+                }
+                catch { }
+            }
 
             bool ok = false;
             Exception staErr = null;
@@ -289,11 +384,15 @@ namespace WinPilot
 
             if (!ok && staErr == null)
             {
-                ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "/select,\"" + full + "\"");
-                psi.UseShellExecute = true;
+                ProcessStartInfo psi = new ProcessStartInfo(GetExplorerExePath(), "/select,\"" + full + "\"");
+                psi.UseShellExecute = false;
                 Process started = Process.Start(psi);
                 if (started != null) { try { started.Dispose(); } catch { } }
-                return true;
+                ok = true;
+            }
+            if (ok && background)
+            {
+                TuckNewExplorerBehindUser(prevFg, beforeHwnds);
             }
             return ok;
         }
@@ -316,34 +415,76 @@ namespace WinPilot
             return Environment.ExpandEnvironmentVariables(s);
         }
 
+        private static readonly TimeSpan SafetyRegexTimeout = TimeSpan.FromMilliseconds(250);
+
+        // Soft defense-in-depth guardrail against catastrophic host-shell commands (desktop_shell itself is strictly opt-in via allowHostShell=true).
         private static readonly System.Text.RegularExpressions.Regex[] BlockedShellRegexes = new System.Text.RegularExpressions.Regex[]
         {
-            new System.Text.RegularExpressions.Regex(@"\bformat-volume\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\bclear-disk\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\bdiskpart\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\bcipher\s+/w\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\bbcdedit\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\bvssadmin\s+delete\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\bwbadmin\s+delete\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\breg(?:\.exe)?\s+delete\s+hklm\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(?:\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\b(?:rd|rmdir)\s+(?:/[sq]\s+)+[""']?c:\\windows\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-            new System.Text.RegularExpressions.Regex(@"\bremove-item\b.*\bc:\\windows\b.*-rec", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            new System.Text.RegularExpressions.Regex(@"\bformat-volume\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\bclear-disk\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\bdiskpart\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\bcipher\s+/w\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\bbcdedit\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\bvssadmin(?:\.exe)?\s+delete\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\bwbadmin(?:\.exe)?\s+delete\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\breg(?:\.exe)?\s+delete\s+[""']?(?:hklm|hkey_local_machine)(?:\\|:|\b)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\b(?:remove-item|ri|del|erase|rm|rd|rmdir)\b[^;\r\n|&]*(?:hklm:|hkey_local_machine[:\\])", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(?:\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\b(?:rd|rmdir)(?:\.exe)?\b(?=[^;\r\n|&]*/s\b)[^;\r\n|&]*[""']?c:[\\/]windows(?:\b|[\\/""'])", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\b(?:remove-item|ri|del|erase|rm|rd|rmdir)\b(?=[^;\r\n|&]*-r(?:ec(?:urse)?)?\b)[^;\r\n|&]*[""']?c:[\\/]windows(?:\b|[\\/""'])", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\b(?:remove-item|ri|del|erase|rm|rd|rmdir)\b[^;\r\n|&]*[""']?c:[\\/]windows(?:\b|[\\/""'])[^;\r\n|&]*-r(?:ec(?:urse)?)?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
         };
+
+        private static string StripShellEscapeObfuscation(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            StringBuilder sb = new StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                // Strip PowerShell backtick escapes (`d`iskpart -> diskpart) and CMD caret escapes (d^iskpart -> diskpart)
+                if (c == '`' || c == '^')
+                {
+                    if (i + 1 < raw.Length && (raw[i + 1] == '`' || raw[i + 1] == '^'))
+                    {
+                        i++;
+                    }
+                    continue;
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
 
         public static void ValidateShellCommandSafety(string command)
         {
             if (string.IsNullOrEmpty(command)) return;
             string normCmd = System.Text.RegularExpressions.Regex.Replace(command, @"\s+", " ").Trim();
-            string lowCmd = normCmd.ToLowerInvariant();
-            for (int i = 0; i < BlockedShellRegexes.Length; i++)
+            string deobfCmd = System.Text.RegularExpressions.Regex.Replace(StripShellEscapeObfuscation(normCmd), @"\s+", " ").Trim();
+            string[] variants = string.Equals(normCmd, deobfCmd, StringComparison.Ordinal)
+                ? new string[] { normCmd }
+                : new string[] { normCmd, deobfCmd };
+
+            for (int v = 0; v < variants.Length; v++)
             {
-                if (BlockedShellRegexes[i].IsMatch(normCmd))
-                    throw new InvalidOperationException("Command blocked by Rudex PC safety guardrail.");
-            }
-            if (lowCmd.Contains("antigravity") && (lowCmd.Contains("stop-process") || lowCmd.Contains("taskkill") || lowCmd.Contains("kill ")))
-            {
-                throw new InvalidOperationException("Never terminate Antigravity from an active turn.");
+                string cur = variants[v];
+                for (int i = 0; i < BlockedShellRegexes.Length; i++)
+                {
+                    try
+                    {
+                        if (BlockedShellRegexes[i].IsMatch(cur))
+                            throw new InvalidOperationException("Command blocked by Rudex PC safety guardrail.");
+                    }
+                    catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+                    {
+                        throw new InvalidOperationException("Command blocked by Rudex PC safety guardrail (pattern timeout).");
+                    }
+                }
+                string lowCmd = cur.ToLowerInvariant();
+                if (lowCmd.Contains("antigravity") && (lowCmd.Contains("stop-process") || lowCmd.Contains("spps") || lowCmd.Contains("taskkill") || lowCmd.Contains("kill ")))
+                {
+                    throw new InvalidOperationException("Never terminate Antigravity from an active turn.");
+                }
             }
         }
 
@@ -359,17 +500,19 @@ namespace WinPilot
 
             string sh = (shell ?? "powershell").ToLowerInvariant();
             ProcessStartInfo psi = new ProcessStartInfo();
+            Encoding procEnc = Encoding.UTF8;
             if (sh == "cmd")
             {
-                psi.FileName = "cmd.exe";
+                psi.FileName = ShellSessionManager.ResolveSystemExe("cmd.exe", "cmd.exe");
                 psi.Arguments = "/d /s /c \"" + command + "\"";
+                procEnc = ShellSessionManager.GetCmdOemEncoding();
             }
             else
             {
-                string wrapped = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; " + command;
+                string wrapped = "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; " + command;
                 byte[] utf16 = Encoding.Unicode.GetBytes(wrapped);
                 string b64 = Convert.ToBase64String(utf16);
-                psi.FileName = "powershell.exe";
+                psi.FileName = ShellSessionManager.ResolveSystemExe("WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe");
                 psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + b64;
             }
 
@@ -383,12 +526,14 @@ namespace WinPilot
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
+            psi.StandardOutputEncoding = procEnc;
+            psi.StandardErrorEncoding = procEnc;
 
             Stopwatch sw = Stopwatch.StartNew();
             StringBuilder stdoutSb = new StringBuilder();
             StringBuilder stderrSb = new StringBuilder();
+            bool outTruncated = false;
+            bool errTruncated = false;
 
             using (Process proc = new Process())
             {
@@ -401,7 +546,13 @@ namespace WinPilot
                         if (stdoutSb.Length < 16384)
                         {
                             if (stdoutSb.Length > 0) stdoutSb.Append('\n');
-                            stdoutSb.Append(e.Data);
+                            int rem = 16384 - stdoutSb.Length;
+                            if (e.Data.Length <= rem) stdoutSb.Append(e.Data);
+                            else { stdoutSb.Append(e.Data, 0, rem); outTruncated = true; }
+                        }
+                        else
+                        {
+                            outTruncated = true;
                         }
                     }
                 };
@@ -413,7 +564,13 @@ namespace WinPilot
                         if (stderrSb.Length < 8192)
                         {
                             if (stderrSb.Length > 0) stderrSb.Append('\n');
-                            stderrSb.Append(e.Data);
+                            int rem = 8192 - stderrSb.Length;
+                            if (e.Data.Length <= rem) stderrSb.Append(e.Data);
+                            else { stderrSb.Append(e.Data, 0, rem); errTruncated = true; }
+                        }
+                        else
+                        {
+                            errTruncated = true;
                         }
                     }
                 };
@@ -425,18 +582,19 @@ namespace WinPilot
                 bool exited = proc.WaitForExit(timeoutMs);
                 if (!exited)
                 {
-                    try { proc.Kill(); } catch { }
+                    try { ShellSessionManager.KillProcessTree(proc); } catch { }
                 }
                 else
                 {
-                    proc.WaitForExit(200);
+                    // Parameterless WaitForExit() flushes async stdout/stderr EOF in .NET Framework 4.x
+                    proc.WaitForExit();
                 }
                 sw.Stop();
 
                 string outStr;
                 string errStr;
-                lock (stdoutSb) { outStr = stdoutSb.ToString(); }
-                lock (stderrSb) { errStr = stderrSb.ToString(); }
+                lock (stdoutSb) { outStr = outTruncated ? (stdoutSb.ToString() + "\n...[truncated]") : stdoutSb.ToString(); }
+                lock (stderrSb) { errStr = errTruncated ? (stderrSb.ToString() + "\n...[truncated]") : stderrSb.ToString(); }
 
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["exit_code"] = exited ? proc.ExitCode : -1;
@@ -451,7 +609,9 @@ namespace WinPilot
         public static void SyncLiveTelemetry(List<WindowInfo> wins, WindowInfo fgWin, long lastExternalHwnd, Uia3Engine uia, ObserveResult extObs)
         {
             DateTime now = DateTime.UtcNow;
-            bool checkExplorer = (now - _explorerCachedUtc).TotalMilliseconds > 1400.0 ||
+            DateTime cachedExpUtc;
+            lock (_telemetryLock) { cachedExpUtc = _explorerCachedUtc; }
+            bool checkExplorer = (now - cachedExpUtc).TotalMilliseconds > 1400.0 ||
                                  (fgWin != null && string.Equals(fgWin.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase));
             List<ExplorerWindowState> exp = GetExplorerWindows(checkExplorer ? 0 : 2500);
 
@@ -588,7 +748,8 @@ namespace WinPilot
                 bool isBrowser = extProc.Contains("chrome") || extProc.Contains("msedge") ||
                                  extProc.Contains("brave") || extProc.Contains("opera") ||
                                  extProc.Contains("vivaldi") || extProc.Contains("firefox");
-                int chromeHeaderBottom = extObs.WinTop + 114;
+                double dpiScale = (extObs.Hwnd != 0) ? (NativeWin32.GetWindowDpiSafe(new IntPtr(extObs.Hwnd)) / 96.0) : 1.0;
+                int chromeHeaderBottom = extObs.WinTop + (int)Math.Round(114.0 * dpiScale);
 
                 StringBuilder ctrlSb = new StringBuilder();
                 int added = 0;

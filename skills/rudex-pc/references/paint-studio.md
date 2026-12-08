@@ -17,7 +17,9 @@
 
 ## 1. Перенос изображения в MS Paint / редактор (`action: "paint"` / `"open"`)
 
-Если у тебя уже есть готовый файл (от пользователя или от `image-generator`) и его нужно перенести штрихами на холст MS Paint:
+> **macOS / Linux:** CIELAB-перенос штрихами (`action: "paint"` с `image_path` и `style`/`detail`/`palette_size`) — **только Windows** (на macOS/Linux вызов `paint` с `image_path` без векторных команд вернёт явную ошибку). Для открытия готового файла на macOS/Linux используй `action: "open"`, для сведения слоёв — `action: "composite"`, для рисования поверх — `action: "draw"` с `clear: false`.
+
+Если у тебя уже есть готовый файл (от пользователя или от `image-generator`) и его нужно перенести штрихами на холст MS Paint *(Windows-only)*:
 - **Карандашный набросок / тонкий лайнарт:** `style: "pure_color"`, `detail: "ultra"`, `palette_size: 32` (сохраняет мягкие полутона без грубой чёрной обводки).
 - **Цветная иллюстрация / живопись:** `style: "masterpiece"`, `detail: "high"`, `palette_size: 56` (есть также `"sketch"` для контрастной ч/б туши).
 
@@ -37,7 +39,8 @@
   ```json
   { "action": "open", "image_path": "<result_path>", "target_app": "mspaint" }
   ```
-- Поддерживаемые значения `target_app`: `"mspaint"`, `"krita"`, `"photoshop"`, `"gimp"`, `"paintdotnet"`, `"clipstudio"`, `"Preview"` (macOS; на Linux — бинарник или `xdg-open`) или путь к `.exe`. Не закрывай итоговое окно редактора.
+- Поддерживаемые значения `target_app`: на **Windows** — алиасы `"mspaint"`, `"krita"`, `"photoshop"`, `"gimp"`, `"paintdotnet"`, `"clipstudio"` или путь к `.exe`; на **macOS** — точное имя `.app` (по умолчанию `"Preview"`); на **Linux** — имя бинарника в `PATH` или fallback `xdg-open`. Не закрывай итоговое окно редактора.
+- Ограничение безопасности: `output_path` (и `out_dir` на Windows) должен иметь расширение `.png`/`.jpg`/`.jpeg` и находиться внутри системного временного каталога (`%TEMP%` на Windows; приватный каталог скриншотов или системный temp на macOS/Linux, без `..` traversal и симлинков/reparse points); `commands_file` — только `.json` (до 16 MiB).
 
 ---
 
@@ -66,4 +69,4 @@
 
 Используй только когда нужно нарисовать вектор/схему/аннотацию непосредственно на холсте `desktop_paint` (или поверх `image_path` с `clear: false` — работает на Windows, macOS и Linux).
 - Для 10+ команд записывай массив команд в `.json` через `write_file` и передавай `commands_file: "<путь>"`.
-- Примитивы (`width: 1280, height: 760`): `ink` (`taper`), `svg_path` (`d`, `fill`, `stroke`, `flip_x`, `mirror_x`), `shape`, `curve`, `bezier`, `blush`, `airbrush`, `hatch`, `ellipse`, `circle`, `arc`, `rect`, `polygon`, `gradient`, `fill`, `brush`, `pencil`, `eraser`; фактура `finish: "clean" | "hand_drawn" | "painterly"`.
+- Примитивы (`width: 1280, height: 760`): `ink` (`taper`), `svg_path` (`d`, `fill`, `stroke`, `flip_x`, `mirror_x`; дуги `A`/`a` — Windows-only), `shape`, `curve`, `bezier` *(на macOS/Linux — Catmull-Rom)*, `blush`, `airbrush`, `hatch`, `ellipse`, `circle`, `arc`, `rect` *(толщина обводки: `stroke_width` / `thickness` / `line_width`, не `width`!)*, `polygon`, `gradient`, `fill`, `brush`, `pencil`, `eraser`; фактура `finish: "clean" | "hand_drawn"` (`"painterly"` — **только Windows**).

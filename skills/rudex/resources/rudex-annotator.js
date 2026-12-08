@@ -112,15 +112,21 @@ function annDrawStroke(ctx, item) {
   } else if (item.tool === "arrow") {
     const dx = item.x2 - item.x1;
     const dy = item.y2 - item.y1;
+    const len = Math.hypot(dx, dy);
     const ang = Math.atan2(dy, dx);
     const headLen = Math.max(12, w * 3.8);
+    const shaftPull = len > 0 ? Math.min(len, headLen * 0.65) : 0;
+    const sx2 = item.x2 - shaftPull * Math.cos(ang);
+    const sy2 = item.y2 - shaftPull * Math.sin(ang);
     ctx.strokeStyle = item.color || "#ef4444";
     ctx.fillStyle = item.color || "#ef4444";
     ctx.lineWidth = w;
-    ctx.beginPath();
-    ctx.moveTo(item.x1, item.y1);
-    ctx.lineTo(item.x2, item.y2);
-    ctx.stroke();
+    if (len > shaftPull) {
+      ctx.beginPath();
+      ctx.moveTo(item.x1, item.y1);
+      ctx.lineTo(sx2, sy2);
+      ctx.stroke();
+    }
     ctx.beginPath();
     ctx.moveTo(item.x2, item.y2);
     ctx.lineTo(item.x2 - headLen * Math.cos(ang - Math.PI / 6), item.y2 - headLen * Math.sin(ang - Math.PI / 6));
@@ -130,15 +136,25 @@ function annDrawStroke(ctx, item) {
   } else if (item.tool === "text" && item.text) {
     const fs = Math.max(14, Math.round(w * 4.2));
     ctx.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-    const padX = 7;
-    const padY = 4;
+    const padX = Math.max(6, Math.round(fs * 0.36));
+    const padY = Math.max(4, Math.round(fs * 0.22));
+    const asc = Math.ceil(fs * 0.96);
+    const desc = Math.ceil(fs * 0.28);
     const metrics = ctx.measureText(item.text);
     const tw = Math.ceil(metrics.width);
-    const th = Math.ceil(fs * 1.25);
+    const boxH = asc + desc + padY * 2;
+    const canvasW = ctx.canvas && ctx.canvas.width > 0 ? ctx.canvas.width : 0;
+    const canvasH = ctx.canvas && ctx.canvas.height > 0 ? ctx.canvas.height : 0;
+    const minX = padX + 2;
+    const maxX = canvasW > tw + padX * 2 + 4 ? canvasW - tw - padX - 2 : minX;
+    const drawX = canvasW > 0 ? Math.max(minX, Math.min(maxX, item.x)) : item.x;
+    const minY = asc + padY + 2;
+    const maxY = canvasH > boxH + 4 ? canvasH - desc - padY - 2 : Infinity;
+    const drawY = Math.max(minY, Math.min(maxY, item.y));
     ctx.fillStyle = "rgba(15, 15, 18, 0.82)";
-    ctx.fillRect(item.x - padX, item.y - th + 3, tw + padX * 2, th + padY);
+    ctx.fillRect(drawX - padX, drawY - asc - padY, tw + padX * 2, boxH);
     ctx.fillStyle = item.color || "#ef4444";
-    ctx.fillText(item.text, item.x, item.y);
+    ctx.fillText(item.text, drawX, drawY);
   }
   ctx.restore();
 }
@@ -181,6 +197,7 @@ function createScreenshotAnnotator(options) {
     baseImage: null,
     baseDataUrl: "",
     strokes: [],
+    undoStack: [],
     redoStack: [],
     drawing: null,
     pendingTextPos: null,
@@ -196,6 +213,34 @@ function createScreenshotAnnotator(options) {
   let canvasEl = null;
   let stageEl = null;
   let fileInputEl = null;
+  let drawRafId = 0;
+
+  function cancelDrawRaf() {
+    if (drawRafId && win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(drawRafId); } catch (_e) {}
+    }
+    drawRafId = 0;
+  }
+
+  function scheduleRedrawCanvas() {
+    if (win && typeof win.requestAnimationFrame === "function") {
+      if (drawRafId) return;
+      drawRafId = win.requestAnimationFrame(() => {
+        drawRafId = 0;
+        redrawCanvas();
+      });
+    } else {
+      redrawCanvas();
+    }
+  }
+
+  function releaseCanvasBuffer(el) {
+    if (!el) return;
+    try {
+      el.width = 0;
+      el.height = 0;
+    } catch (_e) {}
+  }
 
   function isRu() {
     return getLocale() !== "en";
@@ -229,9 +274,11 @@ function createScreenshotAnnotator(options) {
       availH = Math.max(260, Math.min(920, Math.round(vh * 0.88)) - 148);
     }
     // Always fill the available stage generously (upscaling small previews up to 3.5x so they are crisp & easy to draw on)
+    // Preserve exact aspect ratio for ultra-wide / ultra-tall captures instead of clamping W and H independently.
     const fitScale = Math.min(availW / cw, availH / ch, 3.5);
-    const dispW = Math.max(120, Math.round(cw * fitScale * st.zoom));
-    const dispH = Math.max(80, Math.round(ch * fitScale * st.zoom));
+    const effScale = fitScale * st.zoom;
+    const dispW = Math.max(1, Math.round(cw * effScale));
+    const dispH = Math.max(1, Math.round(ch * effScale));
     if (canvasEl.style) {
       canvasEl.style.width = `${dispW}px`;
       canvasEl.style.height = `${dispH}px`;
@@ -269,16 +316,33 @@ function createScreenshotAnnotator(options) {
     if (st.drawing) {
       annDrawStroke(ctx, st.drawing);
     }
+    if (st.pendingTextPos && !st._exporting && typeof ctx.arc === "function") {
+      const mR = Math.max(5, Math.round(currentStrokeWidth() * 1.6));
+      ctx.save();
+      ctx.strokeStyle = st.color || "#ef4444";
+      ctx.lineWidth = Math.max(2, Math.round(mR * 0.35));
+      ctx.beginPath();
+      ctx.arc(st.pendingTextPos.x, st.pendingTextPos.y, mR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function exportPngDataUrl() {
     if (!canvasEl || !st.baseImage) return "";
-    redrawCanvas();
+    cancelDrawRaf();
+    st._exporting = true;
+    try {
+      redrawCanvas();
+    } finally {
+      st._exporting = false;
+    }
     try {
       const png = canvasEl.toDataURL("image/png");
       if (typeof png === "string" && png.startsWith("data:image/")) return png;
     } catch (_e) {}
-    return st.baseDataUrl && String(st.baseDataUrl).startsWith("data:image/") ? st.baseDataUrl : "";
+    // Security: NEVER fall back to unredacted st.baseDataUrl because blur/redaction masks would be stripped!
+    return "";
   }
 
   function loadImageDataUrl(dataUrl) {
@@ -300,8 +364,11 @@ function createScreenshotAnnotator(options) {
       st.loading = false;
       st.baseImage = img;
       st.baseDataUrl = dataUrl;
+      st.natW = img.naturalWidth || img.width || 0;
+      st.natH = img.naturalHeight || img.height || 0;
       st.zoom = 1;
       st.strokes = [];
+      st.undoStack = [];
       st.redoStack = [];
       st.drawing = null;
       st.pendingTextPos = null;
@@ -416,6 +483,7 @@ function createScreenshotAnnotator(options) {
   }
 
   function close() {
+    cancelDrawRaf();
     st.captureSeq += 1;
     st.open = false;
     st.loading = false;
@@ -426,9 +494,13 @@ function createScreenshotAnnotator(options) {
     st.sourceCtx = null;
     st.baseImage = null;
     st.baseDataUrl = "";
+    st.natW = 0;
+    st.natH = 0;
     st.strokes = [];
+    st.undoStack = [];
     st.redoStack = [];
     st.zoom = 1;
+    releaseCanvasBuffer(canvasEl);
     canvasEl = null;
     stageEl = null;
     fileInputEl = null;
@@ -452,10 +524,14 @@ function createScreenshotAnnotator(options) {
   function pasteImageIntoNativeComposer(dataUrl, noteText) {
     let pasted = false;
     if (doc && typeof rv5FindNativeComposer === "function") {
-      const { editable } = rv5FindNativeComposer(doc);
+      const { container, editable } = rv5FindNativeComposer(doc);
       if (editable) {
         try {
           if (typeof editable.focus === "function") editable.focus();
+          const scopeEl = container || editable.parentElement || editable;
+          const prevImgCount = scopeEl && typeof scopeEl.querySelectorAll === "function"
+            ? scopeEl.querySelectorAll("img").length
+            : 0;
           const blob = annDataUrlToBlob(dataUrl);
           if (blob && typeof DataTransfer !== "undefined" && typeof File !== "undefined") {
             const dt = new DataTransfer();
@@ -463,11 +539,14 @@ function createScreenshotAnnotator(options) {
             const PasteEvt = (win && win.ClipboardEvent) || (typeof ClipboardEvent !== "undefined" ? ClipboardEvent : null);
             if (PasteEvt) {
               const evt = new PasteEvt("paste", { bubbles: true, cancelable: true, clipboardData: dt });
-              editable.dispatchEvent(evt);
-              pasted = true;
+              const notCancelled = editable.dispatchEvent(evt);
+              const nextImgCount = scopeEl && typeof scopeEl.querySelectorAll === "function"
+                ? scopeEl.querySelectorAll("img").length
+                : 0;
+              pasted = Boolean(notCancelled === false || evt.defaultPrevented || nextImgCount > prevImgCount);
             }
           }
-          if (noteText && noteText.trim() && typeof rv5ReadEditableText === "function" && !rv5ReadEditableText(editable)) {
+          if (pasted && noteText && noteText.trim() && typeof rv5ReadEditableText === "function" && !rv5ReadEditableText(editable)) {
             if (editable.tagName === "TEXTAREA") {
               const proto = win && win.HTMLTextAreaElement ? win.HTMLTextAreaElement.prototype : null;
               const desc = proto ? Object.getOwnPropertyDescriptor(proto, "value") : null;
@@ -538,59 +617,135 @@ function createScreenshotAnnotator(options) {
     } catch (_e) {}
   }
 
+  function flushOpenPendingTextSilent() {
+    if (!st.pendingTextPos || !mountEl || typeof mountEl.querySelector !== "function") return;
+    const inp = mountEl.querySelector('[data-ann-role="textOverlayInput"]');
+    const txt = inp ? String(inp.value || "").trim() : "";
+    if (txt) {
+      pushStrokeSnapshot();
+      st.strokes.push({
+        tool: "text",
+        color: st.color,
+        width: currentStrokeWidth(),
+        x: st.pendingTextPos.x,
+        y: st.pendingTextPos.y,
+        text: txt,
+      });
+    }
+    st.pendingTextPos = null;
+  }
+
   function handleAttachToChat() {
     if (st.attaching) return;
+    flushOpenPendingTextSilent();
     const dataUrl = exportPngDataUrl();
-    if (!dataUrl) return;
+    if (!dataUrl) {
+      const errMsg = isRu()
+        ? "Не удалось экспортировать изображение с правками (оригинал не отправлен ради безопасности)"
+        : "Failed to export annotated image (original withheld to protect redactions)";
+      st.statusMsg = errMsg;
+      if (onNotify) onNotify(errMsg);
+      render();
+      return;
+    }
     if (onExportedImage) {
       try { onExportedImage(dataUrl); } catch (_e) {}
     }
     st.attaching = true;
+    const seq = st.captureSeq;
     const note = st.noteText.trim();
     const srcCtx = st.sourceCtx;
     Promise.resolve(invokeIpc("agy-studio:write-clipboard-image", { dataUrl }))
       .catch(() => ({ ok: false }))
       .then((res) => {
+        if (!st.open || seq !== st.captureSeq) {
+          st.attaching = false;
+          return;
+        }
         const clipOk = Boolean(res && res.ok);
-        closeNativeLightboxIfAny(srcCtx);
-        removeOriginalThumbIfAny(srcCtx);
-        const doPaste = () => {
+        const failMsg = isRu() ? "Не удалось вставить или скопировать скрин" : "Failed to attach or copy image";
+        const finishAttach = () => {
+          if (!st.open || seq !== st.captureSeq) {
+            st.attaching = false;
+            return;
+          }
           const okPaste = pasteImageIntoNativeComposer(dataUrl, note);
+          if (!okPaste && !clipOk) {
+            st.attaching = false;
+            st.statusMsg = failMsg;
+            if (onNotify) onNotify(failMsg);
+            render();
+            return;
+          }
+          // Only delete the original screenshot thumbnail when paste/insert ACTUALLY succeeded!
+          if (okPaste) {
+            removeOriginalThumbIfAny(srcCtx);
+          }
           if (onNotify) {
             onNotify(
               okPaste
                 ? (isRu() ? (clipOk ? "Скрин с правками вставлен в чат (также в буфере)" : "Скрин с правками вставлен в чат") : "Annotated image attached to chat")
-                : (isRu() ? (clipOk ? "Скрин скопирован — нажмите Ctrl+V в чате" : "Не удалось вставить скрин") : (clipOk ? "Copied — press Ctrl+V in chat" : "Failed to attach image"))
+                : (isRu() ? "Скопировано в буфер обмена — нажмите Ctrl+V" : "Copied to clipboard — press Ctrl+V")
             );
           }
+          st.attaching = false;
+          close();
         };
-        if (srcCtx && (srcCtx.fromLightbox || srcCtx.thumbWrapper) && win && typeof win.setTimeout === "function") {
-          win.setTimeout(doPaste, 45);
+        closeNativeLightboxIfAny(srcCtx);
+        if (srcCtx && srcCtx.fromLightbox && win && typeof win.setTimeout === "function") {
+          win.setTimeout(finishAttach, 45);
         } else {
-          doPaste();
+          finishAttach();
         }
-        st.attaching = false;
-        close();
       });
   }
 
+  function updateStatusMsgInPlace(msg) {
+    st.statusMsg = msg ? String(msg) : "";
+    if (!mountEl || typeof mountEl.querySelector !== "function") return;
+    const el = mountEl.querySelector('[data-ann-role="statusMsg"]');
+    if (!el) return;
+    el.textContent = st.statusMsg;
+    if (typeof el.setAttribute === "function") el.setAttribute("title", st.statusMsg);
+    if (el.style) el.style.display = st.statusMsg ? "" : "none";
+  }
+
   function handleCopyOnly() {
+    flushOpenPendingTextSilent();
     const dataUrl = exportPngDataUrl();
-    if (!dataUrl) return;
+    if (!dataUrl) {
+      const errMsg = isRu()
+        ? "Не удалось экспортировать изображение с правками"
+        : "Failed to export annotated image";
+      updateStatusMsgInPlace(errMsg);
+      if (onNotify) onNotify(errMsg);
+      return;
+    }
+    const seq = st.captureSeq;
     Promise.resolve(invokeIpc("agy-studio:write-clipboard-image", { dataUrl }))
       .catch(() => ({ ok: false }))
       .then((res) => {
-        if (!st.open) return;
-        st.statusMsg = res && res.ok
-          ? (isRu() ? "Скопировано в буфер обмена (Ctrl+V в чат)" : "Copied to clipboard")
+        if (!st.open || seq !== st.captureSeq) return;
+        const msg = res && res.ok
+          ? (isRu() ? "Скопировано в буфер обмена — нажмите Ctrl+V" : "Copied to clipboard — press Ctrl+V")
           : (isRu() ? "Ошибка копирования" : "Copy failed");
-        render();
+        updateStatusMsgInPlace(msg);
       });
   }
 
   function handleSendLive() {
+    flushOpenPendingTextSilent();
     const dataUrl = exportPngDataUrl();
-    if (!dataUrl || !onSendLiveEdit) return;
+    if (!dataUrl) {
+      const errMsg = isRu()
+        ? "Не удалось экспортировать изображение с правками (оригинал не отправлен)"
+        : "Failed to export annotated image (original withheld)";
+      st.statusMsg = errMsg;
+      if (onNotify) onNotify(errMsg);
+      render();
+      return;
+    }
+    if (!onSendLiveEdit) return;
     if (onExportedImage) {
       try { onExportedImage(dataUrl); } catch (_e) {}
     }
@@ -598,24 +753,44 @@ function createScreenshotAnnotator(options) {
     close();
   }
 
+  function pushStrokeSnapshot() {
+    st.undoStack.push(st.strokes.slice());
+    if (st.undoStack.length > 60) st.undoStack.shift();
+    st.redoStack = [];
+  }
+
+  function canUndo() {
+    return st.undoStack.length > 0 || st.strokes.length > 0;
+  }
+
   function undo() {
-    if (st.strokes.length === 0) return;
-    st.redoStack.push(st.strokes.pop());
+    if (!canUndo()) return;
+    cancelDrawRaf();
+    st.redoStack.push(st.strokes.slice());
+    if (st.undoStack.length > 0) {
+      st.strokes = st.undoStack.pop();
+    } else {
+      st.strokes.pop();
+    }
     redrawCanvas();
     updateUndoRedoButtons();
   }
 
   function redo() {
     if (st.redoStack.length === 0) return;
-    st.strokes.push(st.redoStack.pop());
+    cancelDrawRaf();
+    st.undoStack.push(st.strokes.slice());
+    const next = st.redoStack.pop();
+    st.strokes = Array.isArray(next) ? next : st.strokes.concat([next]);
     redrawCanvas();
     updateUndoRedoButtons();
   }
 
   function clearStrokes() {
     if (st.strokes.length === 0) return;
+    cancelDrawRaf();
+    pushStrokeSnapshot();
     st.strokes = [];
-    st.redoStack = [];
     redrawCanvas();
     updateUndoRedoButtons();
   }
@@ -625,7 +800,7 @@ function createScreenshotAnnotator(options) {
     const u = mountEl.querySelector('[data-ann-act="undo"]');
     const r = mountEl.querySelector('[data-ann-act="redo"]');
     const c = mountEl.querySelector('[data-ann-act="clear"]');
-    if (u) u.disabled = st.strokes.length === 0;
+    if (u) u.disabled = !canUndo();
     if (r) r.disabled = st.redoStack.length === 0;
     if (c) c.disabled = st.strokes.length === 0;
   }
@@ -633,6 +808,7 @@ function createScreenshotAnnotator(options) {
   function commitPendingText(val) {
     const txt = String(val || "").trim();
     if (txt && st.pendingTextPos) {
+      pushStrokeSnapshot();
       st.strokes.push({
         tool: "text",
         color: st.color,
@@ -641,7 +817,6 @@ function createScreenshotAnnotator(options) {
         y: st.pendingTextPos.y,
         text: txt,
       });
-      st.redoStack = [];
     }
     st.pendingTextPos = null;
     render();
@@ -680,17 +855,18 @@ function createScreenshotAnnotator(options) {
         st.drawing.x2 = pt.x;
         st.drawing.y2 = pt.y;
       }
-      redrawCanvas();
+      scheduleRedrawCanvas();
     });
 
     const finishStroke = () => {
       if (!st.drawing) return;
+      cancelDrawRaf();
       const d = st.drawing;
       st.drawing = null;
       const isZeroShape = !d.points && Math.hypot((d.x2 || 0) - (d.x1 || 0), (d.y2 || 0) - (d.y1 || 0)) < 3;
       if (!isZeroShape) {
+        pushStrokeSnapshot();
         st.strokes.push(d);
-        st.redoStack = [];
       }
       redrawCanvas();
       updateUndoRedoButtons();
@@ -701,7 +877,22 @@ function createScreenshotAnnotator(options) {
 
   function render() {
     if (!mountEl) return;
+    cancelDrawRaf();
+    if (st.drawing) {
+      const pendingStroke = st.drawing;
+      st.drawing = null;
+      if (st.open) {
+        const isZeroShape = !pendingStroke.points && Math.hypot((pendingStroke.x2 || 0) - (pendingStroke.x1 || 0), (pendingStroke.y2 || 0) - (pendingStroke.y1 || 0)) < 3;
+        const isTinyFreehand = Array.isArray(pendingStroke.points) && pendingStroke.points.length < 2;
+        if (!isZeroShape && !isTinyFreehand) {
+          pushStrokeSnapshot();
+          st.strokes.push(pendingStroke);
+        }
+      }
+    }
+    if (canvasEl) releaseCanvasBuffer(canvasEl);
     if (!st.open) {
+      canvasEl = null;
       mountEl.innerHTML = "";
       return;
     }
@@ -732,9 +923,11 @@ function createScreenshotAnnotator(options) {
                 }).join("")}
               </div>
               <span class="rx-ann-sep"></span>
-              <button type="button" class="rx-ann-tool-btn" data-ann-act="undo" ${st.strokes.length === 0 ? "disabled" : ""} title="Ctrl+Z">${annIconSvg("undo", 13)}</button>
-              <button type="button" class="rx-ann-tool-btn" data-ann-act="redo" ${st.redoStack.length === 0 ? "disabled" : ""} title="Ctrl+Y">${annIconSvg("redo", 13)}</button>
-              <button type="button" class="rx-ann-tool-btn" data-ann-act="clear" ${st.strokes.length === 0 ? "disabled" : ""} title="${ru ? "Очистить штрихи" : "Clear drawing"}">${annIconSvg("trash", 13)}</button>
+              <div class="rx-ann-seg">
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="undo" ${!canUndo() ? "disabled" : ""} style="width:28px;padding:0" title="Ctrl+Z">${annIconSvg("undo", 13)}</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="redo" ${st.redoStack.length === 0 ? "disabled" : ""} style="width:28px;padding:0" title="Ctrl+Y">${annIconSvg("redo", 13)}</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="clear" ${st.strokes.length === 0 ? "disabled" : ""} style="width:28px;padding:0" title="${ru ? "Очистить штрихи" : "Clear drawing"}">${annIconSvg("trash", 13)}</button>
+              </div>
             </div>
 
             <div class="rx-ann-group">
@@ -761,11 +954,11 @@ function createScreenshotAnnotator(options) {
           </div>
 
           ${st.pendingTextPos ? `
-            <div style="display:flex;align-items:center;gap:8px;padding:7px 14px;border-top:1px solid var(--rx-border);background:var(--rx-surface)">
-              <span style="font-size:11.5px;color:var(--rx-muted);flex-shrink:0;white-space:nowrap">${ru ? "Подпись на скрин:" : "Text label:"}</span>
-              <input type="text" class="text-input" style="flex:1;min-width:0" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
+            <div style="display:flex;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--rx-border);background:color-mix(in srgb, var(--rx-surface) 96%, transparent)">
+              <span style="font-size:11.5px;font-weight:550;color:var(--rx-muted);flex-shrink:0;white-space:nowrap">${ru ? "Подпись на скрин:" : "Text label:"}</span>
+              <input type="text" class="text-input" style="flex:1;min-width:0;border-radius:999px;padding:6px 13px" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
               <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-ann-act="commit-text">${ru ? "Добавить" : "Add"}</button>
-              <button type="button" class="btn btn-sm" style="flex-shrink:0" data-ann-act="cancel-text">${annIconSvg("close", 12)}</button>
+              <button type="button" class="btn btn-sm btn-ghost" style="flex-shrink:0;width:26px;height:26px;padding:0" data-ann-act="cancel-text">${annIconSvg("close", 12)}</button>
             </div>
           ` : ""}
 
@@ -778,7 +971,7 @@ function createScreenshotAnnotator(options) {
               </div>
               ${dimText ? `<span class="rx-ann-dims">${annEscapeHtml(dimText)}</span>` : ""}
             </div>
-            ${st.statusMsg ? `<span style="font-size:11.5px;color:var(--rx-accent);flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${annEscapeHtml(st.statusMsg)}">${annEscapeHtml(st.statusMsg)}</span>` : ""}
+            <span data-ann-role="statusMsg" style="${st.statusMsg ? "" : "display:none;"}font-size:11.5px;color:var(--rx-accent);flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${annEscapeHtml(st.statusMsg)}">${annEscapeHtml(st.statusMsg)}</span>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
               <button type="button" class="btn btn-sm" data-ann-act="copy" ${st.baseImage ? "" : "disabled"}>${annIconSvg("clipboard", 12)}<span>${ru ? "Копировать" : "Copy"}</span></button>
               <button type="button" class="btn btn-sm btn-primary" data-ann-act="attach" ${st.baseImage ? "" : "disabled"}>${annIconSvg("check", 12)}<span>${ru ? "Готово · Вставить в чат" : "Done · Attach"}</span></button>
@@ -802,6 +995,7 @@ function createScreenshotAnnotator(options) {
     if (stageEl && typeof stageEl.addEventListener === "function") {
       stageEl.addEventListener("wheel", (ev) => {
         if (!st.baseImage || !ev) return;
+        if (st.zoom > 1 && !(ev.ctrlKey || ev.metaKey)) return;
         if (typeof ev.preventDefault === "function") ev.preventDefault();
         const delta = (ev.deltaY || 0) < 0 ? 0.15 : -0.15;
         st.zoom = Math.max(0.5, Math.min(4, Math.round((st.zoom + delta) * 100) / 100));
@@ -811,10 +1005,16 @@ function createScreenshotAnnotator(options) {
     if (fileInputEl) {
       fileInputEl.addEventListener("change", () => {
         const f = fileInputEl.files && fileInputEl.files[0];
+        fileInputEl.value = "";
         if (!f || typeof FileReader === "undefined") return;
         const reader = new FileReader();
         reader.onload = () => {
           if (typeof reader.result === "string") loadImageDataUrl(reader.result);
+        };
+        reader.onerror = () => {
+          if (!st.open) return;
+          st.statusMsg = isRu() ? "Не удалось прочитать файл" : "Failed to read file";
+          render();
         };
         reader.readAsDataURL(f);
       });
@@ -894,13 +1094,19 @@ function createScreenshotAnnotator(options) {
     }
   }
 
+  function getEventAnnRole(e) {
+    const rawTarget = (e && typeof e.composedPath === "function" && e.composedPath()[0]) || (e && e.target);
+    return rawTarget && typeof rawTarget.getAttribute === "function" ? (rawTarget.getAttribute("data-ann-role") || "") : "";
+  }
+
   function handleKeydown(e) {
     if (!st.open || !e) return false;
-    const role = e.target && typeof e.target.getAttribute === "function" ? e.target.getAttribute("data-ann-role") : "";
+    const role = getEventAnnRole(e);
     if (role === "textOverlayInput") {
       if (e.key === "Enter") {
         if (typeof e.preventDefault === "function") e.preventDefault();
-        commitPendingText(e.target.value);
+        const inp = (typeof e.composedPath === "function" && e.composedPath()[0]) || e.target;
+        commitPendingText(inp ? inp.value : "");
         return true;
       }
       if (e.key === "Escape") {
@@ -921,7 +1127,7 @@ function createScreenshotAnnotator(options) {
     const keyLow = String(e.key || "").toLowerCase();
     const isUndoKey = e.code === "KeyZ" || keyLow === "z" || keyLow === "я";
     const isRedoKey = e.code === "KeyY" || keyLow === "y" || keyLow === "н";
-    if ((e.ctrlKey || e.metaKey) && isUndoKey) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && isUndoKey) {
       if (role === "noteInput") return false;
       if (typeof e.preventDefault === "function") e.preventDefault();
       if (typeof e.stopPropagation === "function") e.stopPropagation();
@@ -929,7 +1135,7 @@ function createScreenshotAnnotator(options) {
       else undo();
       return true;
     }
-    if ((e.ctrlKey || e.metaKey) && isRedoKey) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && isRedoKey) {
       if (role === "noteInput") return false;
       if (typeof e.preventDefault === "function") e.preventDefault();
       if (typeof e.stopPropagation === "function") e.stopPropagation();
@@ -941,6 +1147,8 @@ function createScreenshotAnnotator(options) {
 
   function handlePaste(e) {
     if (!st.open || !e || !e.clipboardData) return false;
+    const role = getEventAnnRole(e);
+    if (role === "textOverlayInput") return false;
     const items = e.clipboardData.items;
     if (!items) return false;
     for (let i = 0; i < items.length; i += 1) {

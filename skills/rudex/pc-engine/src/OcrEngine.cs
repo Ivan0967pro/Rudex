@@ -30,6 +30,17 @@ namespace WinPilot
         private static readonly object EngineLock = new object();
         private static readonly Dictionary<string, OcrEngine> EngineCache = new Dictionary<string, OcrEngine>(StringComparer.OrdinalIgnoreCase);
 
+        private static bool LanguageTagMatches(string requested, string actual)
+        {
+            if (string.IsNullOrEmpty(requested) || string.IsNullOrEmpty(actual)) return false;
+            if (string.Equals(requested, actual, StringComparison.OrdinalIgnoreCase)) return true;
+            int reqDash = requested.IndexOf('-');
+            int actDash = actual.IndexOf('-');
+            string reqPrimary = reqDash > 0 ? requested.Substring(0, reqDash) : requested;
+            string actPrimary = actDash > 0 ? actual.Substring(0, actDash) : actual;
+            return string.Equals(reqPrimary, actPrimary, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static OcrEngine GetEngine(string lang)
         {
             string key = string.IsNullOrEmpty(lang) ? "ru" : lang;
@@ -38,12 +49,18 @@ namespace WinPilot
                 OcrEngine eng;
                 if (EngineCache.TryGetValue(key, out eng)) return eng;
 
+                bool exactMatch = false;
                 try
                 {
                     Language l = new Language(key);
                     if (OcrEngine.IsLanguageSupported(l))
                     {
                         eng = OcrEngine.TryCreateFromLanguage(l);
+                        if (eng != null)
+                        {
+                            string tag = eng.RecognizerLanguage != null ? eng.RecognizerLanguage.LanguageTag : "";
+                            exactMatch = LanguageTagMatches(key, tag);
+                        }
                     }
                 }
                 catch { eng = null; }
@@ -58,13 +75,28 @@ namespace WinPilot
                 {
                     try
                     {
-                        Language en = new Language("en-US");
-                        eng = OcrEngine.TryCreateFromLanguage(en);
+                        if (!EngineCache.TryGetValue("en-US", out eng))
+                        {
+                            Language en = new Language("en-US");
+                            eng = OcrEngine.TryCreateFromLanguage(en);
+                        }
                     }
                     catch { eng = null; }
                 }
 
-                if (eng != null) EngineCache[key] = eng;
+                if (eng != null)
+                {
+                    string actualTag = eng.RecognizerLanguage != null ? eng.RecognizerLanguage.LanguageTag : "";
+                    if (exactMatch || LanguageTagMatches(key, actualTag))
+                    {
+                        EngineCache[key] = eng;
+                    }
+                    else if (!string.IsNullOrEmpty(actualTag))
+                    {
+                        // Cache fallback engine only under its actual language tag, never under requested key (e.g. don't poison "ru" with "en-US")
+                        EngineCache[actualTag] = eng;
+                    }
+                }
                 return eng;
             }
         }
@@ -141,10 +173,13 @@ namespace WinPilot
             int w = src.Width;
             int h = src.Height;
             Bitmap dst = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            BitmapData sbd = src.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            BitmapData dbd = dst.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            BitmapData sbd = null;
+            BitmapData dbd = null;
+            bool ok = false;
             try
             {
+                sbd = src.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                dbd = dst.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
                 byte* sp = (byte*)sbd.Scan0.ToPointer();
                 byte* dp = (byte*)dbd.Scan0.ToPointer();
                 int sStride = sbd.Stride;
@@ -167,11 +202,13 @@ namespace WinPilot
                         dRow[off + 3] = 255;
                     }
                 }
+                ok = true;
             }
             finally
             {
-                src.UnlockBits(sbd);
-                dst.UnlockBits(dbd);
+                if (dbd != null) dst.UnlockBits(dbd);
+                if (sbd != null) src.UnlockBits(sbd);
+                if (!ok) dst.Dispose();
             }
             return dst;
         }
@@ -230,8 +267,11 @@ namespace WinPilot
                 dw.WriteBytes(bgra);
                 buffer = dw.DetachBuffer();
             }
+            BitmapAlphaMode alphaMode = forceOpaque
+                ? BitmapAlphaMode.Ignore
+                : ((lockFmt == PixelFormat.Format32bppPArgb) ? BitmapAlphaMode.Premultiplied : BitmapAlphaMode.Straight);
             using (SoftwareBitmap sb = SoftwareBitmap.CreateCopyFromBuffer(
-                buffer, BitmapPixelFormat.Bgra8, w, h, BitmapAlphaMode.Premultiplied))
+                buffer, BitmapPixelFormat.Bgra8, w, h, alphaMode))
             {
                 OcrResult ocrResult = AwaitAsync(engine.RecognizeAsync(sb));
                 if (ocrResult != null && ocrResult.Lines != null)

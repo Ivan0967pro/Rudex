@@ -10,6 +10,7 @@ namespace WinPilot
     public class ElementInfo
     {
         public string Id;
+        public string Ref;
         public long NativeHwnd;
         public int ControlTypeId;
         public string ShortType;
@@ -18,6 +19,7 @@ namespace WinPilot
         public string AutomationId;
         public string RawAutomationId;
         public string Value;
+        public bool IsPassword;
         public int ToggleState;
         public int Left;
         public int Top;
@@ -62,10 +64,13 @@ namespace WinPilot
     {
         private const int UIA_RuntimeIdPropertyId = 30000;
         private const int UIA_BoundingRectanglePropertyId = 30001;
+        private const int UIA_ProcessIdPropertyId = 30002;
         private const int UIA_ControlTypePropertyId = 30003;
         private const int UIA_NamePropertyId = 30005;
         private const int UIA_IsEnabledPropertyId = 30010;
         private const int UIA_AutomationIdPropertyId = 30011;
+        private const int UIA_ClassNamePropertyId = 30012;
+        private const int UIA_IsPasswordPropertyId = 30019;
         private const int UIA_NativeWindowHandlePropertyId = 30020;
         private const int UIA_IsOffscreenPropertyId = 30022;
         private const int UIA_IsExpandCollapsePatternAvailablePropertyId = 30028;
@@ -92,6 +97,9 @@ namespace WinPilot
         private readonly object _sync = new object();
         private IUIAutomation _uia;
         private IUIAutomationCacheRequest _cacheReq;
+        private IUIAutomationCacheRequest _liveHitCacheReq;
+        private IUIAutomationCacheRequest _docUrlCacheReq;
+        private IUIAutomationCacheRequest _countOnlyCacheReq;
         private IUIAutomationCondition _interactiveCond;
         private IUIAutomationCondition _allUsefulCond;
         private IUIAutomationCondition _docCond;
@@ -99,6 +107,7 @@ namespace WinPilot
 
         private readonly Dictionary<long, List<ElementInfo>> _lastByHwnd = new Dictionary<long, List<ElementInfo>>();
         private readonly Dictionary<long, DateTime> _lastByHwndUtc = new Dictionary<long, DateTime>();
+        private readonly Dictionary<long, Dictionary<string, ElementInfo>> _refsByHwnd = new Dictionary<long, Dictionary<string, ElementInfo>>();
         private readonly Dictionary<string, ElementInfo> _idIndex = new Dictionary<string, ElementInfo>(StringComparer.OrdinalIgnoreCase);
         private long _lastObservedHwnd;
 
@@ -126,8 +135,8 @@ namespace WinPilot
             if (_uia != null) return;
 
             CUIAutomation8Class cls = new CUIAutomation8Class();
-            _uia = (IUIAutomation)cls;
-            IUIAutomation2 uia2 = _uia as IUIAutomation2;
+            IUIAutomation uia = (IUIAutomation)cls;
+            IUIAutomation2 uia2 = uia as IUIAutomation2;
             if (uia2 != null)
             {
                 try
@@ -138,49 +147,119 @@ namespace WinPilot
                 catch { }
             }
 
-            _cacheReq = _uia.CreateCacheRequest();
-            _cacheReq.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
-            _cacheReq.TreeScope = TreeScope.TreeScope_Element;
-            _cacheReq.AddProperty(UIA_RuntimeIdPropertyId);
-            _cacheReq.AddProperty(UIA_BoundingRectanglePropertyId);
-            _cacheReq.AddProperty(UIA_ControlTypePropertyId);
-            _cacheReq.AddProperty(UIA_NamePropertyId);
-            _cacheReq.AddProperty(UIA_IsEnabledPropertyId);
-            _cacheReq.AddProperty(UIA_AutomationIdPropertyId);
-            _cacheReq.AddProperty(UIA_NativeWindowHandlePropertyId);
-            _cacheReq.AddProperty(UIA_IsOffscreenPropertyId);
-            _cacheReq.AddProperty(UIA_IsExpandCollapsePatternAvailablePropertyId);
-            _cacheReq.AddProperty(UIA_IsInvokePatternAvailablePropertyId);
-            _cacheReq.AddProperty(UIA_IsRangeValuePatternAvailablePropertyId);
-            _cacheReq.AddProperty(UIA_IsScrollItemPatternAvailablePropertyId);
-            _cacheReq.AddProperty(UIA_IsSelectionItemPatternAvailablePropertyId);
-            _cacheReq.AddProperty(UIA_IsTogglePatternAvailablePropertyId);
-            _cacheReq.AddProperty(UIA_IsValuePatternAvailablePropertyId);
-            _cacheReq.AddProperty(UIA_ValueValuePropertyId);
-            _cacheReq.AddProperty(UIA_ToggleToggleStatePropertyId);
+            IUIAutomationCacheRequest cacheReq = uia.CreateCacheRequest();
+            cacheReq.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
+            cacheReq.TreeScope = TreeScope.TreeScope_Element;
+            cacheReq.AddProperty(UIA_RuntimeIdPropertyId);
+            cacheReq.AddProperty(UIA_BoundingRectanglePropertyId);
+            cacheReq.AddProperty(UIA_ControlTypePropertyId);
+            cacheReq.AddProperty(UIA_NamePropertyId);
+            cacheReq.AddProperty(UIA_IsEnabledPropertyId);
+            cacheReq.AddProperty(UIA_AutomationIdPropertyId);
+            cacheReq.AddProperty(UIA_IsPasswordPropertyId);
+            cacheReq.AddProperty(UIA_NativeWindowHandlePropertyId);
+            cacheReq.AddProperty(UIA_IsOffscreenPropertyId);
+            cacheReq.AddProperty(UIA_IsExpandCollapsePatternAvailablePropertyId);
+            cacheReq.AddProperty(UIA_IsInvokePatternAvailablePropertyId);
+            cacheReq.AddProperty(UIA_IsRangeValuePatternAvailablePropertyId);
+            cacheReq.AddProperty(UIA_IsScrollItemPatternAvailablePropertyId);
+            cacheReq.AddProperty(UIA_IsSelectionItemPatternAvailablePropertyId);
+            cacheReq.AddProperty(UIA_IsTogglePatternAvailablePropertyId);
+            cacheReq.AddProperty(UIA_IsValuePatternAvailablePropertyId);
+            cacheReq.AddProperty(UIA_ValueValuePropertyId);
+            cacheReq.AddProperty(UIA_ToggleToggleStatePropertyId);
 
-            IUIAutomationCondition notOffscreen = _uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
-            IUIAutomationCondition enabled = _uia.CreatePropertyCondition(UIA_IsEnabledPropertyId, true);
+            // Single-IPC cache request for live element resolution (retains Full live reference for pattern invocation)
+            IUIAutomationCacheRequest liveHitCacheReq = uia.CreateCacheRequest();
+            liveHitCacheReq.AutomationElementMode = AutomationElementMode.AutomationElementMode_Full;
+            liveHitCacheReq.TreeScope = TreeScope.TreeScope_Element;
+            liveHitCacheReq.AddProperty(UIA_ControlTypePropertyId);
+            liveHitCacheReq.AddProperty(UIA_ProcessIdPropertyId);
+            liveHitCacheReq.AddProperty(UIA_NamePropertyId);
+            liveHitCacheReq.AddProperty(UIA_BoundingRectanglePropertyId);
+
+            IUIAutomationCacheRequest docUrlCacheReq = uia.CreateCacheRequest();
+            docUrlCacheReq.AutomationElementMode = AutomationElementMode.AutomationElementMode_Full;
+            docUrlCacheReq.TreeScope = TreeScope.TreeScope_Element;
+            docUrlCacheReq.AddProperty(UIA_ValueValuePropertyId);
+
+            IUIAutomationCacheRequest countOnlyCacheReq = uia.CreateCacheRequest();
+            countOnlyCacheReq.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
+            countOnlyCacheReq.TreeScope = TreeScope.TreeScope_Element;
+
+            IUIAutomationCondition notOffscreen = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
+            IUIAutomationCondition enabled = uia.CreatePropertyCondition(UIA_IsEnabledPropertyId, true);
 
             List<IUIAutomationCondition> typeConds = new List<IUIAutomationCondition>();
             for (int i = 0; i < InteractiveControlTypes.Length; i++)
             {
-                typeConds.Add(_uia.CreatePropertyCondition(UIA_ControlTypePropertyId, InteractiveControlTypes[i]));
+                typeConds.Add(uia.CreatePropertyCondition(UIA_ControlTypePropertyId, InteractiveControlTypes[i]));
             }
-            IUIAutomationCondition anyInteractive = _uia.CreateOrConditionFromArray(typeConds.ToArray());
-            _interactiveCond = _uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyInteractive });
+            IUIAutomationCondition anyInteractive = uia.CreateOrConditionFromArray(typeConds.ToArray());
+            IUIAutomationCondition interactiveCond = uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyInteractive });
 
             List<IUIAutomationCondition> allTypeConds = new List<IUIAutomationCondition>(typeConds);
-            allTypeConds.Add(_uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50020)); // Text
-            IUIAutomationCondition anyUseful = _uia.CreateOrConditionFromArray(allTypeConds.ToArray());
-            _allUsefulCond = _uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyUseful });
+            allTypeConds.Add(uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50020)); // Text
+            IUIAutomationCondition anyUseful = uia.CreateOrConditionFromArray(allTypeConds.ToArray());
+            IUIAutomationCondition allUsefulCond = uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyUseful });
 
-            _docCond = _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50030); // Document
-            IUIAutomationCondition tabOrEdit = _uia.CreateOrCondition(
-                _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50019), // TabItem
-                _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50004)  // Edit (Address bar)
+            IUIAutomationCondition docCond = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50030); // Document
+            IUIAutomationCondition tabOrEdit = uia.CreateOrCondition(
+                uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50019), // TabItem
+                uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50004)  // Edit (Address bar)
             );
-            _browserChromeCond = _uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, tabOrEdit });
+            IUIAutomationCondition browserChromeCond = uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, tabOrEdit });
+
+            // Assign atomically at the end so partial initialization never leaves _uia non-null with null conditions
+            _cacheReq = cacheReq;
+            _liveHitCacheReq = liveHitCacheReq;
+            _docUrlCacheReq = docUrlCacheReq;
+            _countOnlyCacheReq = countOnlyCacheReq;
+            _interactiveCond = interactiveCond;
+            _allUsefulCond = allUsefulCond;
+            _docCond = docCond;
+            _browserChromeCond = browserChromeCond;
+            _uia = uia;
+        }
+
+        private const int MaxCachedHwnds = 32;
+
+        private void PruneClosedHwndsLocked()
+        {
+            if (_lastByHwnd.Count == 0) return;
+            List<long> dead = null;
+            foreach (long h in _lastByHwnd.Keys)
+            {
+                if (h == 0 || !NativeWin32.IsWindow(new IntPtr(h)))
+                {
+                    if (dead == null) dead = new List<long>();
+                    dead.Add(h);
+                }
+            }
+            if (dead != null)
+            {
+                for (int i = 0; i < dead.Count; i++)
+                {
+                    _lastByHwnd.Remove(dead[i]);
+                    _lastByHwndUtc.Remove(dead[i]);
+                    _refsByHwnd.Remove(dead[i]);
+                }
+            }
+            while (_lastByHwnd.Count > MaxCachedHwnds)
+            {
+                long oldestH = 0;
+                DateTime oldestTs = DateTime.MaxValue;
+                foreach (long h in _lastByHwnd.Keys)
+                {
+                    DateTime ts;
+                    if (!_lastByHwndUtc.TryGetValue(h, out ts)) ts = DateTime.MinValue;
+                    if (ts <= oldestTs) { oldestTs = ts; oldestH = h; }
+                }
+                if (oldestH == 0) break;
+                _lastByHwnd.Remove(oldestH);
+                _lastByHwndUtc.Remove(oldestH);
+                _refsByHwnd.Remove(oldestH);
+            }
         }
 
         public void InvalidateCache(long hwnd)
@@ -190,10 +269,16 @@ namespace WinPilot
                 if (hwnd != 0)
                 {
                     _lastByHwndUtc.Remove(hwnd);
+                    if (!NativeWin32.IsWindow(new IntPtr(hwnd)))
+                    {
+                        _lastByHwnd.Remove(hwnd);
+                        _refsByHwnd.Remove(hwnd);
+                    }
                 }
                 else
                 {
                     _lastByHwndUtc.Clear();
+                    PruneClosedHwndsLocked();
                 }
             }
         }
@@ -220,18 +305,22 @@ namespace WinPilot
                     EnsureInit();
                     root = _uia.ElementFromHandle(new IntPtr(hwnd));
                     if (root == null) return false;
-                    docRoot = root.FindFirst(TreeScope.TreeScope_Descendants, _docCond);
+                    try { docRoot = root.FindFirstBuildCache(TreeScope.TreeScope_Descendants, _docCond, _docUrlCacheReq); }
+                    catch { docRoot = root.FindFirst(TreeScope.TreeScope_Descendants, _docCond); }
                     if (docRoot == null) return false;
 
                     if (!string.IsNullOrEmpty(expectedHost))
                     {
-                        string docUrl = "";
-                        try
+                        string docUrl = GetCachedString(docRoot, UIA_ValueValuePropertyId);
+                        if (string.IsNullOrEmpty(docUrl))
                         {
-                            object v = docRoot.GetCurrentPropertyValue(UIA_ValueValuePropertyId);
-                            docUrl = v as string ?? "";
+                            try
+                            {
+                                object v = docRoot.GetCurrentPropertyValue(UIA_ValueValuePropertyId);
+                                docUrl = v as string ?? "";
+                            }
+                            catch { }
                         }
-                        catch { }
                         if (!string.IsNullOrEmpty(docUrl))
                         {
                             string lowUrl = docUrl.ToLowerInvariant();
@@ -244,7 +333,8 @@ namespace WinPilot
                         }
                     }
 
-                    arr = docRoot.FindAll(TreeScope.TreeScope_Subtree, _interactiveCond);
+                    try { arr = docRoot.FindAllBuildCache(TreeScope.TreeScope_Subtree, _interactiveCond, _countOnlyCacheReq); }
+                    catch { arr = docRoot.FindAll(TreeScope.TreeScope_Subtree, _interactiveCond); }
                     docInteractiveCount = arr != null ? arr.Length : 0;
                     return docInteractiveCount >= 6;
                 }
@@ -286,15 +376,84 @@ namespace WinPilot
             }
         }
 
+        public static string NormalizeElementRef(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            return raw.Trim().TrimStart('@', '[', '#').TrimEnd(']').Trim();
+        }
+
+        public static bool IsExplicitElementRefToken(string tok)
+        {
+            if (string.IsNullOrEmpty(tok)) return false;
+            string s = tok.Trim();
+            if (s.Length < 2) return false;
+            if (s[0] == '@')
+            {
+                string rest = s.Substring(1);
+                if (rest.Length >= 2 && (rest[0] == 'e' || rest[0] == 'E' || rest[0] == 'o' || rest[0] == 'O'))
+                {
+                    int dummy;
+                    return int.TryParse(rest.Substring(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out dummy) && dummy > 0;
+                }
+                int nOnly;
+                return int.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out nOnly) && nOnly > 0;
+            }
+            if ((s[0] == 'e' || s[0] == 'E') && s.Length >= 2 && char.IsDigit(s[1]))
+            {
+                int n;
+                return int.TryParse(s.Substring(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n > 0;
+            }
+            return false;
+        }
+
         public ElementInfo ResolveCachedId(string id)
         {
-            if (string.IsNullOrEmpty(id)) return null;
+            return ResolveCachedRef(0, id);
+        }
+
+        public ElementInfo ResolveCachedRef(long hwnd, string rawId)
+        {
+            string key = NormalizeElementRef(rawId);
+            if (key.Length == 0) return null;
+            string altKey = (key.Length >= 2 && (key[0] == 'e' || key[0] == 'E') && char.IsDigit(key[1]))
+                ? key.Substring(1)
+                : (char.IsDigit(key[0]) ? ("e" + key) : null);
             lock (_sync)
             {
+                Dictionary<string, ElementInfo> hMap;
                 ElementInfo el;
-                if (_idIndex.TryGetValue(id.Trim(), out el)) return el;
+                if (hwnd != 0)
+                {
+                    // Strict per-HWND isolation: never fall back to global _idIndex when a target hwnd is specified
+                    // (prevents clicking a stale element from a completely different window!).
+                    if (_refsByHwnd.TryGetValue(hwnd, out hMap) && hMap != null)
+                    {
+                        if (hMap.TryGetValue(key, out el)) return el;
+                        if (altKey != null && hMap.TryGetValue(altKey, out el)) return el;
+                    }
+                    return null;
+                }
+                if (_idIndex.TryGetValue(key, out el)) return el;
+                if (altKey != null && _idIndex.TryGetValue(altKey, out el)) return el;
+                if (_lastObservedHwnd != 0 && _refsByHwnd.TryGetValue(_lastObservedHwnd, out hMap) && hMap != null)
+                {
+                    if (hMap.TryGetValue(key, out el)) return el;
+                    if (altKey != null && hMap.TryGetValue(altKey, out el)) return el;
+                }
                 return null;
             }
+        }
+
+        private static void RemoveStaleOcrKeys(Dictionary<string, ElementInfo> map)
+        {
+            if (map == null || map.Count == 0) return;
+            List<string> staleOcr = new List<string>();
+            foreach (string k in map.Keys)
+            {
+                if (k.Length >= 2 && (k[0] == 'O' || k[0] == 'o') && char.IsDigit(k[1]))
+                    staleOcr.Add(k);
+            }
+            for (int s = 0; s < staleOcr.Count; s++) map.Remove(staleOcr[s]);
         }
 
         public void RegisterOcrElements(long hwnd, List<OcrItem> ocrItems)
@@ -302,25 +461,32 @@ namespace WinPilot
             if (ocrItems == null || ocrItems.Count == 0) return;
             lock (_sync)
             {
-                if (hwnd != 0 && _lastObservedHwnd != 0 && hwnd != _lastObservedHwnd)
+                Dictionary<string, ElementInfo> hMap = null;
+                if (hwnd != 0)
                 {
-                    _idIndex.Clear();
-                    _lastObservedHwnd = hwnd;
-                }
-                else
-                {
-                    List<string> staleOcr = new List<string>();
-                    foreach (string k in _idIndex.Keys)
+                    PruneClosedHwndsLocked();
+                    if (!_refsByHwnd.TryGetValue(hwnd, out hMap) || hMap == null)
                     {
-                        if (k.StartsWith("O", StringComparison.OrdinalIgnoreCase)) staleOcr.Add(k);
+                        hMap = new Dictionary<string, ElementInfo>(StringComparer.OrdinalIgnoreCase);
+                        _refsByHwnd[hwnd] = hMap;
                     }
-                    for (int s = 0; s < staleOcr.Count; s++) _idIndex.Remove(staleOcr[s]);
+                    RemoveStaleOcrKeys(hMap);
+                    _lastByHwndUtc[hwnd] = DateTime.UtcNow;
                 }
+
+                bool updateGlobal = (hwnd == 0 || hwnd == _lastObservedHwnd || _lastObservedHwnd == 0);
+                if (updateGlobal)
+                {
+                    RemoveStaleOcrKeys(_idIndex);
+                    if (hwnd != 0) _lastObservedHwnd = hwnd;
+                }
+
                 for (int i = 0; i < ocrItems.Count; i++)
                 {
                     OcrItem o = ocrItems[i];
                     ElementInfo el = new ElementInfo();
                     el.Id = "O" + o.Index.ToString(CultureInfo.InvariantCulture);
+                    el.Ref = el.Id;
                     el.ControlTypeId = 50020;
                     el.ShortType = "OCR";
                     el.Name = o.Text;
@@ -331,7 +497,8 @@ namespace WinPilot
                     el.Cx = o.Cx;
                     el.Cy = o.Cy;
                     el.IsInteractive = true;
-                    _idIndex[el.Id] = el;
+                    if (hMap != null) hMap[el.Id] = el;
+                    if (updateGlobal) _idIndex[el.Id] = el;
                 }
             }
         }
@@ -430,25 +597,10 @@ namespace WinPilot
                                     {
                                         try
                                         {
-                                            topArr = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, _browserChromeCond, _cacheReq);
-                                            int topLen = topArr != null ? topArr.Length : 0;
-                                            int topKept = 0;
-                                            int chromeMaxY = win.Top + 135;
-                                            for (int t = 0; t < topLen && topKept < 8; t++)
-                                            {
-                                                IUIAutomationElement te = topArr.GetElement(t);
-                                                if (te == null) continue;
-                                                tagRECT tr = te.CachedBoundingRectangle;
-                                                if (tr.bottom <= chromeMaxY && tr.right > tr.left)
-                                                {
-                                                    orderedRaw.Add(te);
-                                                    topKept++;
-                                                }
-                                                else
-                                                {
-                                                    if (Marshal.IsComObject(te)) { try { Marshal.ReleaseComObject(te); } catch { } }
-                                                }
-                                            }
+                                            // Bounded chrome-only BFS skipping Document (50030) subtrees so we NEVER walk the browser DOM twice!
+                                            double dpiScale = NativeWin32.GetWindowDpiSafe(new IntPtr(win.Hwnd)) / 96.0;
+                                            int chromeMaxY = win.Top + (int)Math.Round(135.0 * dpiScale);
+                                            CollectBrowserChromeSkippingDocument(root, chromeMaxY, 8, orderedRaw);
                                         }
                                         catch { }
                                     }
@@ -542,11 +694,12 @@ namespace WinPilot
                         if (el == null) continue;
 
                         int ct = el.CachedControlType;
+                        bool isPwd = GetCachedBool(el, UIA_IsPasswordPropertyId);
                         string rawNameFull = el.CachedName ?? "";
                         string rawAutoIdFull = el.CachedAutomationId ?? "";
                         string name = SanitizeText(rawNameFull, 80);
                         string autoId = SanitizeText(rawAutoIdFull, 48);
-                        string val = SanitizeText(GetCachedString(el, UIA_ValueValuePropertyId), 64);
+                        string val = isPwd ? "[REDACTED]" : SanitizeText(GetCachedString(el, UIA_ValueValuePropertyId), 64);
 
                         bool isTxt = (ct == 50020);
                         if (isTxt && string.IsNullOrEmpty(name) && string.IsNullOrEmpty(val))
@@ -589,6 +742,7 @@ namespace WinPilot
                         info.AutomationId = autoId;
                         info.RawAutomationId = rawAutoIdFull;
                         info.Value = val;
+                        info.IsPassword = isPwd;
                         info.ToggleState = canTog ? GetCachedInt(el, UIA_ToggleToggleStatePropertyId, -1) : -1;
                         info.Left = rc.left;
                         info.Top = rc.top;
@@ -716,12 +870,22 @@ namespace WinPilot
                 _lastByHwnd[win.Hwnd] = collected;
                 _lastByHwndUtc[win.Hwnd] = DateTime.UtcNow;
                 _lastObservedHwnd = win.Hwnd;
-
+                // Ensure every element has a sequential Ref ("e1", "e2", ...) and update per-HWND bounded ref cache
+                Dictionary<string, ElementInfo> hwndRefs = new Dictionary<string, ElementInfo>(StringComparer.OrdinalIgnoreCase);
                 _idIndex.Clear();
                 for (int i = 0; i < collected.Count; i++)
                 {
-                    _idIndex[collected[i].Id] = collected[i];
+                    ElementInfo ce = collected[i];
+                    if (string.IsNullOrEmpty(ce.Id)) ce.Id = (i + 1).ToString(CultureInfo.InvariantCulture);
+                    if (string.IsNullOrEmpty(ce.Ref))
+                        ce.Ref = char.IsDigit(ce.Id[0]) ? ("e" + ce.Id) : ce.Id;
+                    _idIndex[ce.Id] = ce;
+                    _idIndex[ce.Ref] = ce;
+                    hwndRefs[ce.Id] = ce;
+                    hwndRefs[ce.Ref] = ce;
                 }
+                _refsByHwnd[win.Hwnd] = hwndRefs;
+                if (_lastByHwnd.Count > MaxCachedHwnds) PruneClosedHwndsLocked();
 
                 ObserveResult res = new ObserveResult();
                 res.Hwnd = win.Hwnd;
@@ -903,7 +1067,7 @@ namespace WinPilot
                     List<ElementInfo> ocrEls = new List<ElementInfo>(ocrItems.Count);
                     for (int i = 0; i < ocrItems.Count; i++)
                     {
-                        ElementInfo oe = ResolveCachedId("O" + ocrItems[i].Index.ToString(CultureInfo.InvariantCulture));
+                        ElementInfo oe = ResolveCachedRef(targetHwnd, "O" + ocrItems[i].Index.ToString(CultureInfo.InvariantCulture));
                         if (oe != null) ocrEls.Add(oe);
                     }
                     ElementInfo ruHit = MatchByQueries(ocrEls, queries, false);
@@ -922,7 +1086,7 @@ namespace WinPilot
                         List<ElementInfo> enEls = new List<ElementInfo>(enItems.Count);
                         for (int i = 0; i < enItems.Count; i++)
                         {
-                            ElementInfo oe = ResolveCachedId("O" + enItems[i].Index.ToString(CultureInfo.InvariantCulture));
+                            ElementInfo oe = ResolveCachedRef(targetHwnd, "O" + enItems[i].Index.ToString(CultureInfo.InvariantCulture));
                             if (oe != null) enEls.Add(oe);
                         }
                         return MatchByQueries(enEls, queries, false);
@@ -1261,10 +1425,22 @@ namespace WinPilot
                             }
                         }
                     }
-                    else if ((act == "click" || act == "invoke" || act == "toggle"))
+                    else if ((act == "click" || act == "invoke" || act == "toggle" || act == "select"))
                     {
+                        if (act == "select" && el.CanSelect)
+                        {
+                            patToRelease = live.GetCurrentPattern(UIA_SelectionItemPatternId);
+                            IUIAutomationSelectionItemPattern selFirst = patToRelease as IUIAutomationSelectionItemPattern;
+                            if (selFirst != null)
+                            {
+                                selFirst.Select();
+                                methodUsed = "UIA3.SelectionItemPattern.Select";
+                                return true;
+                            }
+                            ReleaseComSafe(patToRelease); patToRelease = null;
+                        }
                         // Standard UIA3 patterns FIRST so Electron/WinUI controls execute cleanly instead of LegacyIAccessible no-op!
-                        if (el.CanInvoke && act != "toggle")
+                        if (el.CanInvoke && act != "toggle" && act != "select")
                         {
                             patToRelease = live.GetCurrentPattern(UIA_InvokePatternId);
                             IUIAutomationInvokePattern inv = patToRelease as IUIAutomationInvokePattern;
@@ -1336,6 +1512,12 @@ namespace WinPilot
                         catch { }
                         finally { ReleaseComSafe(legObj); }
                     }
+                    else if (act == "focus")
+                    {
+                        live.SetFocus();
+                        methodUsed = "UIA3.SetFocus";
+                        return true;
+                    }
                     else if (act == "scroll_into_view")
                     {
                         patToRelease = live.GetCurrentPattern(UIA_ScrollItemPatternId);
@@ -1368,6 +1550,103 @@ namespace WinPilot
             return false;
         }
 
+        private const int MaxReadElementTextChars = 65536;
+        private const int MaxReadElementTextNodes = 2000;
+        private const int ES_PASSWORD = 0x0020;
+
+        private static bool IsWin32PasswordControl(IntPtr hCtrl)
+        {
+            if (hCtrl == IntPtr.Zero || !NativeWin32.IsWindow(hCtrl)) return false;
+            try
+            {
+                int style = NativeWin32.GetWindowStyle(hCtrl);
+                return (style & ES_PASSWORD) != 0;
+            }
+            catch { return false; }
+        }
+
+        private void CollectBrowserChromeSkippingDocument(IUIAutomationElement root, int chromeMaxY, int maxKeep, List<IUIAutomationElement> dest)
+        {
+            if (_uia == null || root == null || maxKeep <= 0) return;
+            IUIAutomationTreeWalker walker = null;
+            Queue<KeyValuePair<IUIAutomationElement, int>> queue = new Queue<KeyValuePair<IUIAutomationElement, int>>();
+            try
+            {
+                walker = _uia.ControlViewWalker;
+                if (walker == null) return;
+                IUIAutomationElement first = walker.GetFirstChildElement(root);
+                while (first != null && queue.Count < 64)
+                {
+                    queue.Enqueue(new KeyValuePair<IUIAutomationElement, int>(first, 1));
+                    first = walker.GetNextSiblingElement(first);
+                }
+
+                int visited = 0;
+                int kept = 0;
+                const int maxVisited = 220;
+                const int maxDepth = 10;
+
+                while (queue.Count > 0 && visited < maxVisited && kept < maxKeep)
+                {
+                    KeyValuePair<IUIAutomationElement, int> item = queue.Dequeue();
+                    IUIAutomationElement cur = item.Key;
+                    int depth = item.Value;
+                    visited++;
+                    try
+                    {
+                        int ct = cur.CurrentControlType;
+                        if (ct == 50030) // Document — skip entire web DOM subtree!
+                            continue;
+                        tagRECT rc = cur.CurrentBoundingRectangle;
+                        if (rc.top > chromeMaxY + 8)
+                            continue;
+                        if ((ct == 50019 || ct == 50004) && rc.bottom <= chromeMaxY && rc.right > rc.left)
+                        {
+                            bool offscreen = false;
+                            bool enabled = true;
+                            try { offscreen = cur.CurrentIsOffscreen != 0; } catch { }
+                            try { enabled = cur.CurrentIsEnabled != 0; } catch { }
+                            if (!offscreen && enabled)
+                            {
+                                IUIAutomationElement cached = cur.BuildUpdatedCache(_cacheReq);
+                                if (cached != null)
+                                {
+                                    dest.Add(cached);
+                                    kept++;
+                                }
+                            }
+                            continue;
+                        }
+                        if (depth < maxDepth)
+                        {
+                            IUIAutomationElement child = walker.GetFirstChildElement(cur);
+                            int childrenQueued = 0;
+                            while (child != null && childrenQueued < 40 && (visited + queue.Count) < maxVisited)
+                            {
+                                queue.Enqueue(new KeyValuePair<IUIAutomationElement, int>(child, depth + 1));
+                                childrenQueued++;
+                                child = walker.GetNextSiblingElement(child);
+                            }
+                            if (child != null) ReleaseComSafe(child);
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        ReleaseComSafe(cur);
+                    }
+                }
+            }
+            finally
+            {
+                while (queue.Count > 0)
+                {
+                    ReleaseComSafe(queue.Dequeue().Key);
+                }
+                ReleaseComSafe(walker);
+            }
+        }
+
         public string ReadElementText(long hwnd, string query)
         {
             string q = string.IsNullOrEmpty(query) ? null : query.ToLowerInvariant();
@@ -1382,13 +1661,26 @@ namespace WinPilot
                     for (int i = 0; i < w32.Count; i++)
                     {
                         ElementInfo el = w32[i];
-                        string piece = !string.IsNullOrEmpty(el.Value) ? el.Value : el.Name;
+                        bool isPwdW = el.IsPassword || (el.ControlTypeId == 50004 && el.NativeHwnd != 0 && IsWin32PasswordControl(new IntPtr(el.NativeHwnd)));
+                        string safeVal = isPwdW ? "[REDACTED]" : el.Value;
+                        string piece = !string.IsNullOrEmpty(safeVal) ? safeVal : el.Name;
                         if (string.IsNullOrEmpty(piece)) continue;
                         if (q != null)
                         {
                             if (!(el.Name ?? "").ToLowerInvariant().Contains(q) &&
-                                !(el.Value ?? "").ToLowerInvariant().Contains(q))
+                                !(safeVal ?? "").ToLowerInvariant().Contains(q))
                                 continue;
+                        }
+                        if (sbW.Length + piece.Length + 1 > MaxReadElementTextChars)
+                        {
+                            int rem = MaxReadElementTextChars - sbW.Length - 1;
+                            if (rem > 0)
+                            {
+                                if (sbW.Length > 0) sbW.Append('\n');
+                                sbW.Append(piece, 0, Math.Min(rem, piece.Length));
+                            }
+                            sbW.Append("\n...[truncated]");
+                            break;
                         }
                         if (sbW.Length > 0) sbW.Append('\n');
                         sbW.Append(piece);
@@ -1407,17 +1699,19 @@ namespace WinPilot
                     root = _uia.ElementFromHandle(new IntPtr(hwnd));
                     if (root == null) return "";
                     arr = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, _allUsefulCond, _cacheReq);
-                    int len = arr != null ? arr.Length : 0;
+                    int len = arr != null ? Math.Min(arr.Length, MaxReadElementTextNodes) : 0;
                     StringBuilder sb = new StringBuilder();
+                    bool truncated = (arr != null && arr.Length > MaxReadElementTextNodes);
                     for (int i = 0; i < len; i++)
                     {
                         IUIAutomationElement el = arr.GetElement(i);
                         if (el == null) continue;
                         try
                         {
+                            bool isPwd = GetCachedBool(el, UIA_IsPasswordPropertyId);
                             string name = el.CachedName ?? "";
                             string autoId = el.CachedAutomationId ?? "";
-                            string val = GetCachedString(el, UIA_ValueValuePropertyId);
+                            string val = isPwd ? "[REDACTED]" : GetCachedString(el, UIA_ValueValuePropertyId);
                             if (q != null)
                             {
                                 if (!name.ToLowerInvariant().Contains(q) && !autoId.ToLowerInvariant().Contains(q) && !val.ToLowerInvariant().Contains(q))
@@ -1426,6 +1720,17 @@ namespace WinPilot
                             string piece = !string.IsNullOrEmpty(val) ? val : name;
                             if (!string.IsNullOrEmpty(piece))
                             {
+                                if (sb.Length + piece.Length + 1 > MaxReadElementTextChars)
+                                {
+                                    int rem = MaxReadElementTextChars - sb.Length - 1;
+                                    if (rem > 0)
+                                    {
+                                        if (sb.Length > 0) sb.Append('\n');
+                                        sb.Append(piece, 0, Math.Min(rem, piece.Length));
+                                    }
+                                    truncated = true;
+                                    break;
+                                }
                                 if (sb.Length > 0) sb.Append('\n');
                                 sb.Append(piece);
                             }
@@ -1435,6 +1740,7 @@ namespace WinPilot
                             ReleaseComSafe(el);
                         }
                     }
+                    if (truncated) sb.Append("\n...[truncated]");
                     return sb.ToString();
                 }
                 finally
@@ -1478,8 +1784,9 @@ namespace WinPilot
                 }
             }
 
-            // Strategy 1: O(1) ElementFromPoint check (1-5ms) — strictly verify target PID so overlapping windows NEVER hijack the hit!
-            if (el.Cx > 0 || el.Cy > 0)
+            // Strategy 1: O(1) ElementFromPointBuildCache check (1 IPC round-trip instead of 4!) —
+            // supports negative coordinates on monitors positioned left/above primary!
+            if (el.Right > el.Left && el.Bottom > el.Top)
             {
                 IUIAutomationElement hit = null;
                 bool matchedHit = false;
@@ -1488,14 +1795,29 @@ namespace WinPilot
                     tagPOINT pt;
                     pt.x = el.Cx;
                     pt.y = el.Cy;
-                    hit = _uia.ElementFromPoint(pt);
-                    if (hit != null && hit.CurrentControlType == el.ControlTypeId)
+                    bool usedCache = false;
+                    try
                     {
-                        bool pidOk = (targetPid == 0) || (hit.CurrentProcessId == targetPid);
-                        if (pidOk && (string.IsNullOrEmpty(matchName) || string.Equals(hit.CurrentName, matchName, StringComparison.Ordinal)))
+                        hit = _uia.ElementFromPointBuildCache(pt, _liveHitCacheReq);
+                        usedCache = (hit != null);
+                    }
+                    catch
+                    {
+                        hit = _uia.ElementFromPoint(pt);
+                    }
+                    if (hit != null)
+                    {
+                        int hitCt = usedCache ? hit.CachedControlType : hit.CurrentControlType;
+                        if (hitCt == el.ControlTypeId)
                         {
-                            matchedHit = true;
-                            return hit;
+                            int hitPid = usedCache ? hit.CachedProcessId : hit.CurrentProcessId;
+                            bool pidOk = (targetPid == 0) || (hitPid == targetPid);
+                            string hitName = usedCache ? hit.CachedName : hit.CurrentName;
+                            if (pidOk && (string.IsNullOrEmpty(matchName) || string.Equals(hitName, matchName, StringComparison.Ordinal)))
+                            {
+                                matchedHit = true;
+                                return hit;
+                            }
                         }
                     }
                 }
@@ -1551,30 +1873,58 @@ namespace WinPilot
                         c1 = _uia.CreatePropertyCondition(UIA_NamePropertyId, matchName);
                         c2 = _uia.CreatePropertyCondition(UIA_ControlTypePropertyId, el.ControlTypeId);
                         both = _uia.CreateAndCondition(c1, c2);
-                        arr = root.FindAll(TreeScope.TreeScope_Subtree, both);
+                        bool usedArrCache = false;
+                        try
+                        {
+                            arr = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, both, _liveHitCacheReq);
+                            usedArrCache = (arr != null);
+                        }
+                        catch
+                        {
+                            arr = root.FindAll(TreeScope.TreeScope_Subtree, both);
+                        }
                         int len = arr != null ? arr.Length : 0;
                         IUIAutomationElement nearest = null;
                         int bestDist = int.MaxValue;
-                        for (int i = 0; i < len && i < 24; i++)
+                        try
                         {
-                            IUIAutomationElement cand = arr.GetElement(i);
-                            if (cand == null) continue;
-                            tagRECT rc = cand.CurrentBoundingRectangle;
-                            int cx = (rc.left + rc.right) / 2;
-                            int cy = (rc.top + rc.bottom) / 2;
-                            int dist = Math.Abs(cx - el.Cx) + Math.Abs(cy - el.Cy);
-                            if (dist < bestDist)
+                            for (int i = 0; i < len && i < 24; i++)
                             {
-                                ReleaseComSafe(nearest);
-                                bestDist = dist;
-                                nearest = cand;
+                                IUIAutomationElement cand = null;
+                                bool keepCand = false;
+                                try
+                                {
+                                    cand = arr.GetElement(i);
+                                    if (cand == null) continue;
+                                    tagRECT rc = usedArrCache ? cand.CachedBoundingRectangle : cand.CurrentBoundingRectangle;
+                                    int cx = (rc.left + rc.right) / 2;
+                                    int cy = (rc.top + rc.bottom) / 2;
+                                    int dist = Math.Abs(cx - el.Cx) + Math.Abs(cy - el.Cy);
+                                    if (dist < bestDist)
+                                    {
+                                        ReleaseComSafe(nearest);
+                                        bestDist = dist;
+                                        nearest = cand;
+                                        keepCand = true;
+                                    }
+                                }
+                                catch { }
+                                finally
+                                {
+                                    if (!keepCand) ReleaseComSafe(cand);
+                                }
                             }
-                            else
+                            if (nearest != null)
                             {
-                                ReleaseComSafe(cand);
+                                IUIAutomationElement resultEl = nearest;
+                                nearest = null;
+                                return resultEl;
                             }
                         }
-                        if (nearest != null) return nearest;
+                        finally
+                        {
+                            ReleaseComSafe(nearest);
+                        }
                     }
                 }
                 catch { }
@@ -1589,6 +1939,240 @@ namespace WinPilot
             }
 
             return null;
+        }
+
+        public static string CompactRoleName(int controlTypeId, string fallbackShort)
+        {
+            switch (controlTypeId)
+            {
+                case 50000: return "button";
+                case 50002: return "checkbox";
+                case 50003: return "combobox";
+                case 50004: return "textbox";
+                case 50005: return "link";
+                case 50007: return "listitem";
+                case 50011: return "menuitem";
+                case 50013: return "radio";
+                case 50015: return "slider";
+                case 50016: return "spinner";
+                case 50019: return "tab";
+                case 50020: return "text";
+                case 50024: return "treeitem";
+                case 50029: return "dataitem";
+                case 50030: return "document";
+                case 50031: return "splitbutton";
+                default: return string.IsNullOrEmpty(fallbackShort) ? "control" : fallbackShort.ToLowerInvariant();
+            }
+        }
+
+        public static string FormatCompactDsl(ObserveResult res, string filter)
+        {
+            if (res == null) return "";
+            string fl = string.IsNullOrEmpty(filter) ? null : filter.ToLowerInvariant();
+            StringBuilder sb = new StringBuilder();
+            int shown = 0;
+            for (int i = 0; i < res.Elements.Count; i++)
+            {
+                ElementInfo el = res.Elements[i];
+                if (!MatchesFilter(el, fl)) continue;
+                string refTag = !string.IsNullOrEmpty(el.Ref) ? el.Ref : ("e" + el.Id);
+                string role = CompactRoleName(el.ControlTypeId, el.ShortType);
+                int ew = Math.Max(0, el.Right - el.Left);
+                int eh = Math.Max(0, el.Bottom - el.Top);
+                sb.Append(refTag).Append(" [").Append(role).Append("]");
+                if (!string.IsNullOrEmpty(el.Name))
+                    sb.Append(" \"").Append(EscapeShort(el.Name)).Append("\"");
+                else if (!string.IsNullOrEmpty(el.AutomationId))
+                    sb.Append(" #").Append(el.AutomationId);
+                if (!string.IsNullOrEmpty(el.Value) && el.ShortType != "Link")
+                    sb.Append(" val=\"").Append(EscapeShort(el.Value)).Append("\"");
+                if (el.ToggleState >= 0)
+                    sb.Append(el.ToggleState == 1 ? " [ON]" : " [OFF]");
+                sb.AppendFormat(CultureInfo.InvariantCulture, " ({0},{1} {2}x{3})\n", el.Cx, el.Cy, ew, eh);
+                shown++;
+            }
+            if (fl != null && shown == 0) sb.Append("(no matches)\n");
+            if (fl == null && res.UsedOcrFallback && res.OcrItems != null && res.OcrItems.Count > 0)
+            {
+                for (int i = 0; i < res.OcrItems.Count; i++)
+                {
+                    OcrItem o = res.OcrItems[i];
+                    sb.AppendFormat(CultureInfo.InvariantCulture, "O{0} [ocr] \"{1}\" ({2},{3} {4}x{5})\n",
+                        o.Index, EscapeShort(o.Text), o.Cx, o.Cy, Math.Max(0, o.Right - o.Left), Math.Max(0, o.Bottom - o.Top));
+                }
+            }
+            return sb.ToString().TrimEnd('\r', '\n');
+        }
+
+        public string ReadSingleElementText(long hwnd, ElementInfo el)
+        {
+            if (el == null) return "";
+            if (el.IsPassword) return "[REDACTED]";
+            if (el.NativeHwnd != 0 && NativeWin32.IsWindow(new IntPtr(el.NativeHwnd)))
+            {
+                if (el.ControlTypeId == 50004 && IsWin32PasswordControl(new IntPtr(el.NativeHwnd)))
+                    return "[REDACTED]";
+                string txt = NativeWin32.GetControlText(new IntPtr(el.NativeHwnd));
+                if (!string.IsNullOrEmpty(txt)) return txt;
+            }
+            lock (_sync)
+            {
+                try
+                {
+                    EnsureInit();
+                    IUIAutomationElement live = ResolveLiveElement(hwnd, el);
+                    if (live != null)
+                    {
+                        try
+                        {
+                            try
+                            {
+                                object pwdObj = live.GetCurrentPropertyValue(UIA_IsPasswordPropertyId);
+                                if (pwdObj is bool && (bool)pwdObj)
+                                    return "[REDACTED]";
+                            }
+                            catch { }
+
+                            object vpObj = null;
+                            try
+                            {
+                                vpObj = live.GetCurrentPattern(UIA_ValuePatternId);
+                                IUIAutomationValuePattern vp = vpObj as IUIAutomationValuePattern;
+                                if (vp != null && !string.IsNullOrEmpty(vp.CurrentValue))
+                                    return vp.CurrentValue;
+                            }
+                            catch { }
+                            finally { ReleaseComSafe(vpObj); }
+
+                            object tpObj = null;
+                            IUIAutomationTextRange docRange = null;
+                            try
+                            {
+                                tpObj = live.GetCurrentPattern(UIA_TextPatternId);
+                                IUIAutomationTextPattern tp = tpObj as IUIAutomationTextPattern;
+                                if (tp != null)
+                                {
+                                    docRange = tp.DocumentRange;
+                                    if (docRange != null)
+                                    {
+                                        string t = docRange.GetText(4096);
+                                        if (!string.IsNullOrEmpty(t)) return t;
+                                    }
+                                }
+                            }
+                            catch { }
+                            finally
+                            {
+                                ReleaseComSafe(docRange);
+                                ReleaseComSafe(tpObj);
+                            }
+
+                            string liveName = live.CurrentName;
+                            if (!string.IsNullOrEmpty(liveName)) return liveName;
+                        }
+                        finally { ReleaseComSafe(live); }
+                    }
+                }
+                catch { }
+            }
+            return !string.IsNullOrEmpty(el.Value) ? el.Value : (el.RawName ?? el.Name ?? "");
+        }
+
+        private static int ComputeFuzzyScore(string queryLow, string candLow)
+        {
+            if (string.IsNullOrEmpty(queryLow) || string.IsNullOrEmpty(candLow)) return 0;
+            if (candLow == queryLow) return 100;
+            if (candLow.StartsWith(queryLow, StringComparison.Ordinal)) return 92;
+            if (candLow.Contains(queryLow)) return 82;
+            if (queryLow.Contains(candLow) && candLow.Length >= 3) return 72;
+
+            // Token overlap score
+            string[] qToks = queryLow.Split(new char[] { ' ', '_', '-', '/', '.', ':' }, StringSplitOptions.RemoveEmptyEntries);
+            int hits = 0;
+            for (int i = 0; i < qToks.Length; i++)
+            {
+                if (qToks[i].Length >= 2 && candLow.Contains(qToks[i])) hits++;
+            }
+            int tokScore = qToks.Length > 0 ? (hits * 68) / qToks.Length : 0;
+
+            // Bounded Levenshtein similarity (max 48 chars each)
+            string a = queryLow.Length > 48 ? queryLow.Substring(0, 48) : queryLow;
+            string b = candLow.Length > 48 ? candLow.Substring(0, 48) : candLow;
+            int n = a.Length, m = b.Length;
+            int[] prev = new int[m + 1];
+            int[] curr = new int[m + 1];
+            for (int j = 0; j <= m; j++) prev[j] = j;
+            for (int i = 1; i <= n; i++)
+            {
+                curr[0] = i;
+                for (int j = 1; j <= m; j++)
+                {
+                    int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+                    int del = prev[j] + 1;
+                    int ins = curr[j - 1] + 1;
+                    int sub = prev[j - 1] + cost;
+                    int best = del < ins ? del : ins;
+                    if (sub < best) best = sub;
+                    curr[j] = best;
+                }
+                int[] tmp = prev; prev = curr; curr = tmp;
+            }
+            int maxLen = n > m ? n : m;
+            int levScore = maxLen > 0 ? Math.Max(0, (int)Math.Round((1.0 - (double)prev[m] / maxLen) * 65.0)) : 0;
+            return tokScore > levScore ? tokScore : levScore;
+        }
+
+        public List<Dictionary<string, object>> FindFuzzySuggestions(long hwnd, string query, int topN)
+        {
+            List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
+            if (topN <= 0) topN = 3;
+            List<ElementInfo> pool = GetCachedElements(hwnd);
+            if (pool == null || pool.Count == 0) return result;
+            string qLow = (query ?? "").Trim().ToLowerInvariant().Replace('ё', 'е');
+            List<KeyValuePair<int, ElementInfo>> scored = new List<KeyValuePair<int, ElementInfo>>();
+            for (int i = 0; i < pool.Count; i++)
+            {
+                ElementInfo el = pool[i];
+                if (el == null) continue;
+                string label = !string.IsNullOrEmpty(el.Name) ? el.Name : (el.AutomationId ?? el.Value ?? "");
+                if (string.IsNullOrEmpty(label) && !string.IsNullOrEmpty(qLow)) continue;
+                int s;
+                if (string.IsNullOrEmpty(qLow))
+                {
+                    s = el.IsInteractive ? 50 : 20;
+                }
+                else
+                {
+                    string lblLow = label.ToLowerInvariant().Replace('ё', 'е');
+                    s = ComputeFuzzyScore(qLow, lblLow);
+                    if (!string.IsNullOrEmpty(el.AutomationId))
+                    {
+                        int sAid = ComputeFuzzyScore(qLow, el.AutomationId.ToLowerInvariant());
+                        if (sAid > s) s = sAid;
+                    }
+                    if (!string.IsNullOrEmpty(el.Ref) && el.Ref.Equals(qLow.TrimStart('@'), StringComparison.OrdinalIgnoreCase))
+                        s = 99;
+                    if (el.IsInteractive && s > 0) s = Math.Min(100, s + 5);
+                }
+                if (s > 0) scored.Add(new KeyValuePair<int, ElementInfo>(s, el));
+            }
+            scored.Sort(delegate(KeyValuePair<int, ElementInfo> x, KeyValuePair<int, ElementInfo> y)
+            {
+                return y.Key.CompareTo(x.Key);
+            });
+            for (int i = 0; i < scored.Count && result.Count < topN; i++)
+            {
+                ElementInfo el = scored[i].Value;
+                Dictionary<string, object> row = new Dictionary<string, object>();
+                row["ref"] = !string.IsNullOrEmpty(el.Ref) ? el.Ref : ("e" + el.Id);
+                row["id"] = el.Id;
+                row["name"] = el.Name ?? "";
+                row["role"] = CompactRoleName(el.ControlTypeId, el.ShortType);
+                row["rect"] = new int[] { el.Left, el.Top, Math.Max(0, el.Right - el.Left), Math.Max(0, el.Bottom - el.Top) };
+                row["score"] = scored[i].Key;
+                result.Add(row);
+            }
+            return result;
         }
 
         private static bool MatchesFilter(ElementInfo el, string filterLower)
@@ -1671,7 +2255,8 @@ namespace WinPilot
         private static void AppendElementLine(StringBuilder sb, ElementInfo el, string prefix)
         {
             sb.Append(prefix);
-            sb.AppendFormat(CultureInfo.InvariantCulture, "[{0}] {1}", el.Id, el.ShortType);
+            string refLabel = !string.IsNullOrEmpty(el.Ref) ? el.Ref : ("e" + el.Id);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "[{0}] {1}", refLabel, el.ShortType);
             if (!string.IsNullOrEmpty(el.Name))
             {
                 string dispName = el.Name;

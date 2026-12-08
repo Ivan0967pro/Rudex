@@ -182,9 +182,15 @@ namespace WinPilot
             }
             if (action == "open")
             {
-                string openPath = JsonLite.GetStr(args, "image_path", JsonLite.GetStr(args, "result_path", JsonLite.GetStr(args, "path", "")));
-                if (string.IsNullOrEmpty(openPath) || !File.Exists(openPath))
+                string openPath = NativeWin32.StripOuterQuotes(JsonLite.GetStr(args, "image_path", JsonLite.GetStr(args, "result_path", JsonLite.GetStr(args, "path", ""))));
+                if (string.IsNullOrEmpty(openPath))
                     throw new ArgumentException("Image file not found for action='open': " + openPath);
+                if (NativeWin32.IsUncOrDevicePath(openPath) || NativeWin32.HasNtfsAlternateDataStream(openPath))
+                    throw new ArgumentException("Invalid or unsafe input image path for action='open': " + openPath);
+                if (!File.Exists(openPath))
+                    throw new ArgumentException("Image file not found for action='open': " + openPath);
+                if (!PcConfig.Current.AllowHostShell && !NativeWin32.IsAllowedPaintImageExtension(openPath))
+                    throw new InvalidOperationException("desktop_paint action='open' only accepts image files when allowHostShell is false.");
                 bool doOpen = JsonLite.GetBool(args, "open_in_paint", true);
                 string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
                 string openedApp = OpenImageInPaintQuietly(openPath, doOpen, targetApp);
@@ -225,15 +231,33 @@ namespace WinPilot
 
         private static void WriteJobStateSafe(Dictionary<string, object> st)
         {
+            string tmp = null;
             try
             {
                 Directory.CreateDirectory(ScreenCapture.TempDir);
-                string tmp = PaintJobStatePath + ".tmp";
+                tmp = PaintJobStatePath + "." + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + "." + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + ".tmp";
                 File.WriteAllText(tmp, JsonLite.Serialize(st), new UTF8Encoding(false));
-                if (File.Exists(PaintJobStatePath)) File.Delete(PaintJobStatePath);
+                if (File.Exists(PaintJobStatePath))
+                {
+                    try
+                    {
+                        File.Replace(tmp, PaintJobStatePath, null);
+                        tmp = null;
+                        return;
+                    }
+                    catch
+                    {
+                        File.Delete(PaintJobStatePath);
+                    }
+                }
                 File.Move(tmp, PaintJobStatePath);
+                tmp = null;
             }
             catch { }
+            finally
+            {
+                if (tmp != null) { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+            }
         }
 
         private static Dictionary<string, object> ExecutePaintStatus(Dictionary<string, object> args)
@@ -626,11 +650,35 @@ namespace WinPilot
             ui.ActiveB = b;
         }
 
+        private static int ClampToVirtualX(int x)
+        {
+            int vx = NativeWin32.GetSystemMetrics(NativeWin32.SM_XVIRTUALSCREEN);
+            int vw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXVIRTUALSCREEN);
+            if (vw > 0)
+            {
+                if (x < vx) return vx;
+                if (x > vx + vw - 1) return vx + vw - 1;
+            }
+            return x;
+        }
+
+        private static int ClampToVirtualY(int y)
+        {
+            int vy = NativeWin32.GetSystemMetrics(NativeWin32.SM_YVIRTUALSCREEN);
+            int vh = NativeWin32.GetSystemMetrics(NativeWin32.SM_CYVIRTUALSCREEN);
+            if (vh > 0)
+            {
+                if (y < vy) return vy;
+                if (y > vy + vh - 1) return vy + vh - 1;
+            }
+            return y;
+        }
+
         private static bool VerifyToolbarColor1Rgb(PaintUiMap ui, int targetR, int targetG, int targetB)
         {
             try
             {
-                using (Bitmap b = ScreenCapture.CaptureRegion(Math.Max(0, ui.Color1El.Cx - 2), Math.Max(0, ui.Color1El.Cy - 2), 5, 5))
+                using (Bitmap b = ScreenCapture.CaptureRegion(ClampToVirtualX(ui.Color1El.Cx - 2), ClampToVirtualY(ui.Color1El.Cy - 2), 5, 5))
                 {
                     Color c = b.GetPixel(2, 2);
                     int diff = Math.Abs(c.R - targetR) + Math.Abs(c.G - targetG) + Math.Abs(c.B - targetB);
@@ -672,9 +720,11 @@ namespace WinPilot
                 InputEngine.TypeText(hex6, "unicode", false, false);
                 Thread.Sleep(slowFallback ? 20 : 12);
 
-                // Commit LostFocus on neutral dark title header inside modal
-                if (slowFallback) InputEngine.ClickUiReliable(ui.ModalOkX, ui.ModalHexY - 46);
-                else InputEngine.ClickModalFast(ui.ModalOkX, ui.ModalHexY - 46);
+                // Commit LostFocus on neutral dark title header inside modal (DPI-scaled offset)
+                double modalDpiScale = NativeWin32.GetWindowDpiSafe(new IntPtr(ui.Hwnd)) / 96.0;
+                int headerOffY = (int)Math.Round(46.0 * modalDpiScale);
+                if (slowFallback) InputEngine.ClickUiReliable(ui.ModalOkX, ui.ModalHexY - headerOffY);
+                else InputEngine.ClickModalFast(ui.ModalOkX, ui.ModalHexY - headerOffY);
                 Thread.Sleep(slowFallback ? 20 : 10);
 
                 if (slowFallback) InputEngine.ClickUiReliable(ui.ModalOkX, ui.ModalOkY);
@@ -701,12 +751,22 @@ namespace WinPilot
 
         private static void CalibrateEditColorsModal(PaintUiMap ui)
         {
+            double dpiScale = NativeWin32.GetWindowDpiSafe(new IntPtr(ui.Hwnd)) / 96.0;
+            int rw = (int)Math.Round(760.0 * dpiScale);
+            int rh = (int)Math.Round(720.0 * dpiScale);
             int cx = ui.WinLeft + ui.WinWidth / 2;
             int cy = ui.WinTop + ui.WinHeight / 2;
-            int rx = Math.Max(0, cx - 380);
-            int ry = Math.Max(0, cy - 340);
-            int rw = 760;
-            int rh = 720;
+            int vx = NativeWin32.GetSystemMetrics(NativeWin32.SM_XVIRTUALSCREEN);
+            int vy = NativeWin32.GetSystemMetrics(NativeWin32.SM_YVIRTUALSCREEN);
+            int vw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXVIRTUALSCREEN);
+            int vh = NativeWin32.GetSystemMetrics(NativeWin32.SM_CYVIRTUALSCREEN);
+            int rx = cx - rw / 2;
+            int ry = cy - (int)Math.Round(340.0 * dpiScale);
+            if (vw > 0 && vh > 0)
+            {
+                if (rx < vx) rx = vx;
+                if (ry < vy) ry = vy;
+            }
 
             Stopwatch sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < 1200)
@@ -750,12 +810,12 @@ namespace WinPilot
                         bmp.UnlockBits(bd);
                     }
 
-                    if (barMaxY - barMinY >= 14 && barRight - barLeft >= 220)
+                    if (barMaxY - barMinY >= (int)Math.Round(14.0 * dpiScale) && barRight - barLeft >= (int)Math.Round(180.0 * dpiScale))
                     {
                         ui.ModalOkX = rx + (barLeft + barRight) / 2;
                         ui.ModalOkY = ry + (barMinY + barMaxY) / 2;
-                        ui.ModalHexX = ui.ModalOkX + 277;
-                        ui.ModalHexY = ui.ModalOkY - 521;
+                        ui.ModalHexX = ui.ModalOkX + (int)Math.Round(277.0 * dpiScale);
+                        ui.ModalHexY = ui.ModalOkY - (int)Math.Round(521.0 * dpiScale);
                         ui.ModalCalibrated = true;
                         Thread.Sleep(20);
                         return;
@@ -763,16 +823,16 @@ namespace WinPilot
                 }
             }
 
-            ui.ModalOkX = cx - 157;
-            ui.ModalOkY = cy + 292;
-            ui.ModalHexX = ui.ModalOkX + 277;
-            ui.ModalHexY = ui.ModalOkY - 521;
+            ui.ModalOkX = cx - (int)Math.Round(157.0 * dpiScale);
+            ui.ModalOkY = cy + (int)Math.Round(292.0 * dpiScale);
+            ui.ModalHexX = ui.ModalOkX + (int)Math.Round(277.0 * dpiScale);
+            ui.ModalHexY = ui.ModalOkY - (int)Math.Round(521.0 * dpiScale);
             ui.ModalCalibrated = true;
         }
 
         private static bool IsSkyBlueOkPixel(int okX, int okY)
         {
-            using (Bitmap b = ScreenCapture.CaptureRegion(Math.Max(0, okX - 85), okY, 4, 4))
+            using (Bitmap b = ScreenCapture.CaptureRegion(ClampToVirtualX(okX - 85), ClampToVirtualY(okY), 4, 4))
             {
                 Color c = b.GetPixel(1, 1);
                 return (c.B >= 200 && c.G >= 150 && c.R <= 135);
@@ -864,21 +924,42 @@ namespace WinPilot
 
         private static string OpenImageInPaintQuietly(string pngPath, bool openInPaint, string targetApp)
         {
-            if (!openInPaint || string.IsNullOrEmpty(pngPath) || !File.Exists(pngPath)) return "";
+            if (!openInPaint || string.IsNullOrEmpty(pngPath) || NativeWin32.IsUncOrDevicePath(pngPath) || NativeWin32.HasNtfsAlternateDataStream(pngPath) || !File.Exists(pngPath)) return "";
             string launchExe = "mspaint.exe";
             string expectedProcHint = "mspaint";
             string openedLabel = "mspaint";
-            string cleanApp = (targetApp ?? "").Trim();
+            string cleanApp = NativeWin32.StripOuterQuotes(targetApp ?? "");
             if (!string.IsNullOrEmpty(cleanApp))
             {
+                if (NativeWin32.IsUncOrDevicePath(cleanApp))
+                    throw new InvalidOperationException("Blocked UNC/device path in target_app: " + cleanApp);
+                if (NativeWin32.IsDisallowedLaunchUri(cleanApp) || NativeWin32.IsAllowedSteamLaunchUri(cleanApp))
+                    throw new InvalidOperationException("Blocked URI scheme in target_app: " + cleanApp);
+                if (NativeWin32.HasNtfsAlternateDataStream(cleanApp))
+                    throw new InvalidOperationException("Blocked NTFS alternate data stream in target_app: " + cleanApp);
+                if (!PcConfig.Current.AllowHostShell && (NativeWin32.IsShellInterpreterExe(cleanApp) || NativeWin32.IsDirectScriptFile(cleanApp)))
+                {
+                    throw new InvalidOperationException("Refused to open image with shell/script interpreter '" + Path.GetFileName(cleanApp) + "' while allowHostShell is false.");
+                }
                 string lowApp = cleanApp.ToLowerInvariant();
                 if (lowApp != "paint" && lowApp != "mspaint" && lowApp != "mspaint.exe" && lowApp != "ms paint" && lowApp != "microsoft paint")
                 {
-                    if (File.Exists(cleanApp))
+                    if (File.Exists(cleanApp) || NativeWin32.IsShortcutFile(cleanApp))
                     {
-                        launchExe = cleanApp;
-                        expectedProcHint = Path.GetFileNameWithoutExtension(cleanApp).ToLowerInvariant();
-                        openedLabel = Path.GetFileNameWithoutExtension(cleanApp);
+                        string resolvedFile = cleanApp;
+                        if (NativeWin32.IsShortcutFile(resolvedFile))
+                        {
+                            string scTarget, scArgs, scErr;
+                            if (!NativeWin32.ResolveShortcutIterative(resolvedFile, "", 5, out scTarget, out scArgs, out scErr))
+                                throw new InvalidOperationException(scErr ?? ("Blocked unresolved shortcut in target_app: " + resolvedFile));
+                            resolvedFile = scTarget;
+                            if (!PcConfig.Current.AllowHostShell && !string.IsNullOrWhiteSpace(scArgs) &&
+                                (NativeWin32.IsShellInterpreterExe(resolvedFile) || NativeWin32.IsExplorerWithUnsafeArgs(resolvedFile, scArgs)))
+                                throw new InvalidOperationException("Blocked shortcut arguments in target_app while allowHostShell is false.");
+                        }
+                        launchExe = resolvedFile;
+                        expectedProcHint = Path.GetFileNameWithoutExtension(resolvedFile).ToLowerInvariant();
+                        openedLabel = Path.GetFileNameWithoutExtension(resolvedFile);
                     }
                     else
                     {
@@ -886,14 +967,16 @@ namespace WinPilot
                         try { resolved = AppResolver.ResolveBest(cleanApp); } catch { }
                         if (resolved != null && resolved.Entry != null && !string.IsNullOrEmpty(resolved.Entry.Target))
                         {
-                            string t = resolved.Entry.Target;
-                            if (t.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                            string t = NativeWin32.StripOuterQuotes(resolved.Entry.Target);
+                            if (NativeWin32.IsShortcutFile(t))
                             {
-                                string lnkExe, lnkArgs, lnkWd;
-                                if (AppResolver.ResolveShortcutTarget(t, out lnkExe, out lnkArgs, out lnkWd) && !string.IsNullOrEmpty(lnkExe))
-                                {
-                                    t = lnkExe;
-                                }
+                                string scTarget, scArgs, scErr;
+                                if (!NativeWin32.ResolveShortcutIterative(t, "", 5, out scTarget, out scArgs, out scErr))
+                                    throw new InvalidOperationException(scErr ?? ("Blocked unresolved shortcut for target_app: " + cleanApp));
+                                t = scTarget;
+                                if (!PcConfig.Current.AllowHostShell && !string.IsNullOrWhiteSpace(scArgs) &&
+                                    (NativeWin32.IsShellInterpreterExe(t) || NativeWin32.IsExplorerWithUnsafeArgs(t, scArgs)))
+                                    throw new InvalidOperationException("Blocked shortcut arguments for target_app while allowHostShell is false.");
                             }
                             if (!string.IsNullOrEmpty(t))
                             {
@@ -906,6 +989,25 @@ namespace WinPilot
                 }
             }
 
+            launchExe = NativeWin32.StripOuterQuotes(launchExe);
+            if (NativeWin32.IsUncOrDevicePath(launchExe) || NativeWin32.HasNtfsAlternateDataStream(launchExe) || NativeWin32.IsDisallowedLaunchUri(launchExe) || NativeWin32.IsAllowedSteamLaunchUri(launchExe))
+            {
+                throw new InvalidOperationException("Blocked unsafe target_app executable path: " + launchExe);
+            }
+            if (!PcConfig.Current.AllowHostShell && (NativeWin32.IsShellInterpreterExe(launchExe) || NativeWin32.IsDirectScriptFile(launchExe) || NativeWin32.IsShortcutFile(launchExe)))
+            {
+                throw new InvalidOperationException("Refused to open image with shell/script/shortcut '" + Path.GetFileName(launchExe) + "' while allowHostShell is false.");
+            }
+            string cleanPng = NativeWin32.StripOuterQuotes(pngPath);
+            if (cleanPng.IndexOf('"') >= 0 || cleanPng.IndexOf('\0') >= 0 || NativeWin32.IsUncOrDevicePath(cleanPng) || NativeWin32.HasNtfsAlternateDataStream(cleanPng))
+            {
+                throw new ArgumentException("Invalid or unsafe image path");
+            }
+            if (!PcConfig.Current.AllowHostShell && !NativeWin32.IsAllowedPaintImageExtension(cleanPng))
+            {
+                throw new InvalidOperationException("Refused to open non-image file while allowHostShell is false.");
+            }
+
             IntPtr prevFg = NativeWin32.GetForegroundWindow();
             HashSet<long> beforeHwnds = new HashSet<long>();
             try
@@ -916,7 +1018,7 @@ namespace WinPilot
             catch { }
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo(launchExe, "\"" + pngPath + "\"");
+                ProcessStartInfo psi = new ProcessStartInfo(launchExe, "\"" + cleanPng + "\"");
                 psi.UseShellExecute = true;
                 int launchedPid = 0;
                 IntPtr firstMainHwnd = IntPtr.Zero;
@@ -927,6 +1029,20 @@ namespace WinPilot
                     try { firstMainHwnd = p.MainWindowHandle; } catch { }
                     try { p.Dispose(); } catch { }
                 }
+                string procMatch = expectedProcHint;
+                Func<IntPtr, bool> matchesTarget = delegate(IntPtr hw)
+                {
+                    if (hw == IntPtr.Zero || !NativeWin32.IsWindow(hw)) return false;
+                    int hPid = 0;
+                    NativeWin32.GetWindowThreadProcessId(hw, out hPid);
+                    if (launchedPid > 0 && hPid == launchedPid) return true;
+                    if (!string.IsNullOrEmpty(procMatch))
+                    {
+                        string pn = (NativeWin32.FastGetProcessName(hPid) ?? "").ToLowerInvariant();
+                        if (pn.Contains(procMatch)) return true;
+                    }
+                    return false;
+                };
                 // Tuck target app cleanly behind user's current foreground window (both immediately and via 2.2s guard)
                 if (prevFg != IntPtr.Zero && NativeWin32.IsWindow(prevFg))
                 {
@@ -940,7 +1056,7 @@ namespace WinPilot
                     {
                         Thread.Sleep(55);
                         IntPtr curFg = NativeWin32.GetForegroundWindow();
-                        if (curFg != IntPtr.Zero && curFg != prevFg && !beforeHwnds.Contains(curFg.ToInt64()))
+                        if (curFg != IntPtr.Zero && curFg != prevFg && !beforeHwnds.Contains(curFg.ToInt64()) && matchesTarget(curFg))
                         {
                             trackedPaint = curFg;
                             NativeWin32.TuckWindowBehindUser(curFg, prevFg, false);
@@ -948,7 +1064,6 @@ namespace WinPilot
                         }
                     }
 
-                    string procMatch = expectedProcHint;
                     Thread guard = new Thread(delegate ()
                     {
                         try
@@ -987,7 +1102,7 @@ namespace WinPilot
                                 else
                                 {
                                     IntPtr curFg = NativeWin32.GetForegroundWindow();
-                                    if (curFg != IntPtr.Zero && curFg != prevFg && !beforeHwnds.Contains(curFg.ToInt64()))
+                                    if (curFg != IntPtr.Zero && curFg != prevFg && !beforeHwnds.Contains(curFg.ToInt64()) && matchesTarget(curFg))
                                     {
                                         tracked = curFg;
                                         NativeWin32.TuckWindowBehindUser(curFg, prevFg, false);
@@ -1008,11 +1123,20 @@ namespace WinPilot
             }
         }
 
+        private const int MaxPaintImageDim = 8192;
+        private const long MaxPaintImagePixels = 33554432L; // 32 MP (~128 MB RGBA)
+        private static readonly string[] AllowedPaintOutputExts = new string[] { ".png", ".jpg", ".jpeg" };
+
         private static Bitmap LoadBitmap32(string path)
         {
-            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (Bitmap raw = new Bitmap(fs))
+            string clean = NativeWin32.StripOuterQuotes(path);
+            if (string.IsNullOrWhiteSpace(clean) || NativeWin32.IsUncOrDevicePath(clean) || NativeWin32.HasNtfsAlternateDataStream(clean))
+                throw new ArgumentException("Invalid or unsafe input image path: " + path);
+            using (FileStream fs = new FileStream(clean, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (Image raw = Image.FromStream(fs, false, false))
             {
+                if (raw.Width <= 0 || raw.Height <= 0 || raw.Width > MaxPaintImageDim || raw.Height > MaxPaintImageDim || ((long)raw.Width * (long)raw.Height) > MaxPaintImagePixels)
+                    throw new ArgumentException("Input image dimensions (" + raw.Width + "x" + raw.Height + ") exceed safe limit (" + MaxPaintImageDim + "x" + MaxPaintImageDim + ", max 32 MP)");
                 Bitmap copy = new Bitmap(raw.Width, raw.Height, PixelFormat.Format32bppArgb);
                 using (Graphics g = Graphics.FromImage(copy))
                 {
@@ -1093,10 +1217,12 @@ namespace WinPilot
                 double halfH = Math.Max(1.0, rh * 0.5);
                 double cornerR = Math.Min(Math.Min(halfW, halfH) * 0.38, Math.Max(10.0, feather * 1.4));
 
-                BitmapData bdBase = baseBmp.LockBits(new Rectangle(0, 0, bw, bh), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-                BitmapData bdOver = overlayScaled.LockBits(new Rectangle(0, 0, bw, bh), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                BitmapData bdBase = null;
+                BitmapData bdOver = null;
                 try
                 {
+                    bdBase = baseBmp.LockBits(new Rectangle(0, 0, bw, bh), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                    bdOver = overlayScaled.LockBits(new Rectangle(0, 0, bw, bh), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                     int bytes = Math.Abs(bdBase.Stride) * bh;
                     byte[] baseBuf = new byte[bytes];
                     byte[] overBuf = new byte[bytes];
@@ -1195,8 +1321,8 @@ namespace WinPilot
                 }
                 finally
                 {
-                    baseBmp.UnlockBits(bdBase);
-                    overlayScaled.UnlockBits(bdOver);
+                    if (bdOver != null) overlayScaled.UnlockBits(bdOver);
+                    if (bdBase != null) baseBmp.UnlockBits(bdBase);
                 }
             }
             finally
@@ -1239,18 +1365,24 @@ namespace WinPilot
             {
                 if (!string.IsNullOrEmpty(basePath))
                 {
+                    if (NativeWin32.IsUncOrDevicePath(basePath) || NativeWin32.HasNtfsAlternateDataStream(basePath))
+                        throw new ArgumentException("Invalid or unsafe input image path: " + basePath);
                     if (!File.Exists(basePath)) throw new FileNotFoundException("base_image_path not found: " + basePath);
                     canvas = LoadBitmap32(basePath);
                 }
                 else
                 {
                     string firstImg = JsonLite.GetStr(layerList[0], "image_path", JsonLite.GetStr(layerList[0], "path", ""));
-                    if (string.IsNullOrEmpty(firstImg) || !File.Exists(firstImg))
+                    if (string.IsNullOrEmpty(firstImg))
+                        throw new FileNotFoundException("Layer image_path not found: " + firstImg);
+                    if (NativeWin32.IsUncOrDevicePath(firstImg) || NativeWin32.HasNtfsAlternateDataStream(firstImg))
+                        throw new ArgumentException("Invalid or unsafe input image path: " + firstImg);
+                    if (!File.Exists(firstImg))
                         throw new FileNotFoundException("Layer image_path not found: " + firstImg);
                     using (Bitmap probe = LoadBitmap32(firstImg))
                     {
-                        int cw = Math.Max(64, JsonLite.GetInt(args, "width", probe.Width));
-                        int ch = Math.Max(64, JsonLite.GetInt(args, "height", probe.Height));
+                        int cw = Math.Min(4096, Math.Max(64, JsonLite.GetInt(args, "width", probe.Width)));
+                        int ch = Math.Min(4096, Math.Max(64, JsonLite.GetInt(args, "height", probe.Height)));
                         canvas = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
                         string bgHex = JsonLite.GetStr(args, "background_color", "#FFFFFF");
                         Color bgCol = Color.White;
@@ -1265,7 +1397,11 @@ namespace WinPilot
                 {
                     Dictionary<string, object> lcfg = layerList[i];
                     string lp = JsonLite.GetStr(lcfg, "image_path", JsonLite.GetStr(lcfg, "overlay_path", JsonLite.GetStr(lcfg, "path", "")));
-                    if (string.IsNullOrEmpty(lp) || !File.Exists(lp))
+                    if (string.IsNullOrEmpty(lp))
+                        throw new FileNotFoundException("Layer image_path not found: " + lp);
+                    if (NativeWin32.IsUncOrDevicePath(lp) || NativeWin32.HasNtfsAlternateDataStream(lp))
+                        throw new ArgumentException("Invalid or unsafe input image path: " + lp);
+                    if (!File.Exists(lp))
                         throw new FileNotFoundException("Layer image_path not found: " + lp);
                     using (Bitmap over = LoadBitmap32(lp))
                     {
@@ -1274,10 +1410,12 @@ namespace WinPilot
                     }
                 }
 
-                string outDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+                string rawOutDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+                string outDir = NativeWin32.ValidateSafeTempOutputDir(string.IsNullOrWhiteSpace(rawOutDir) ? ScreenCapture.TempDir : rawOutDir, "out_dir");
                 string explicitOut = JsonLite.GetStr(args, "output_path", "");
                 if (!string.IsNullOrEmpty(explicitOut))
                 {
+                    explicitOut = NativeWin32.ValidateSafeTempOutputPath(explicitOut, AllowedPaintOutputExts, "output_path");
                     string explicitDir = Path.GetDirectoryName(explicitOut);
                     if (!string.IsNullOrEmpty(explicitDir)) Directory.CreateDirectory(explicitDir);
                 }
@@ -1377,12 +1515,16 @@ namespace WinPilot
         {
             if (cmd == null || !cmd.ContainsKey("opacity") || cmd["opacity"] == null)
                 return defaultAlpha;
+            object rawObj = cmd["opacity"];
             double raw = JsonLite.GetDouble(cmd, "opacity", -1.0);
-            if (raw < 0.0) return defaultAlpha;
-            if (raw > 0.0 && raw <= 1.0 && Convert.ToString(cmd["opacity"], CultureInfo.InvariantCulture).Contains("."))
-                return Math.Max(2, Math.Min(255, (int)Math.Round(raw * 255.0)));
-            int pct = Math.Max(1, Math.Min(100, (int)Math.Round(raw)));
-            return Math.Max(2, Math.Min(255, (int)Math.Round(pct * 2.55)));
+            if (double.IsNaN(raw) || double.IsInfinity(raw) || raw < 0.0) return defaultAlpha;
+            if (raw == 0.0) return 0;
+            bool isFrac = (rawObj is double || rawObj is float || rawObj is decimal ||
+                           Convert.ToString(rawObj, CultureInfo.InvariantCulture).Contains("."));
+            if (raw > 0.0 && raw <= 1.0 && isFrac)
+                return Math.Max(1, Math.Min(255, (int)Math.Round(raw * 255.0)));
+            int pct = Math.Max(0, Math.Min(100, (int)Math.Round(raw)));
+            return Math.Max(0, Math.Min(255, (int)Math.Round(pct * 2.55)));
         }
 
         private static bool TryParseRichColor(string s, out Color col)
@@ -1948,11 +2090,17 @@ namespace WinPilot
             string cmdFile = JsonLite.GetStr(args, "commands_file", "");
             if (!string.IsNullOrEmpty(cmdFile))
             {
-                if (!File.Exists(cmdFile))
+                string safeCmdFile = NativeWin32.ValidateSafeCommandsFilePath(cmdFile);
+                if (!File.Exists(safeCmdFile))
                 {
-                    throw new FileNotFoundException("commands_file not found: " + cmdFile);
+                    throw new FileNotFoundException("commands_file not found: " + safeCmdFile);
                 }
-                string raw = File.ReadAllText(cmdFile, Encoding.UTF8);
+                FileInfo fi = new FileInfo(safeCmdFile);
+                if (fi.Length > 16L * 1024L * 1024L)
+                {
+                    throw new ArgumentException("commands_file exceeds 16 MiB limit: " + safeCmdFile);
+                }
+                string raw = File.ReadAllText(safeCmdFile, Encoding.UTF8);
                 object parsed = JsonLite.Parse(raw);
                 if (parsed is List<object>)
                 {
@@ -1995,10 +2143,12 @@ namespace WinPilot
             List<object> cmds = ResolveDrawCommands(args);
             int w = Math.Max(120, Math.Min(2560, JsonLite.GetInt(args, "width", 1280)));
             int h = Math.Max(120, Math.Min(1800, JsonLite.GetInt(args, "height", 760)));
-            string outDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+            string rawOutDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+            string outDir = NativeWin32.ValidateSafeTempOutputDir(string.IsNullOrWhiteSpace(rawOutDir) ? ScreenCapture.TempDir : rawOutDir, "out_dir");
             string explicitOut = JsonLite.GetStr(args, "output_path", "");
             if (!string.IsNullOrEmpty(explicitOut))
             {
+                explicitOut = NativeWin32.ValidateSafeTempOutputPath(explicitOut, AllowedPaintOutputExts, "output_path");
                 string explicitDir = Path.GetDirectoryName(explicitOut);
                 if (!string.IsNullOrEmpty(explicitDir)) Directory.CreateDirectory(explicitDir);
             }
@@ -2019,15 +2169,13 @@ namespace WinPilot
                 if (TryParseRichColor(bgHex, out parsedBg)) bgCol = Color.FromArgb(255, parsedBg.R, parsedBg.G, parsedBg.B);
             }
 
+            if (!clear && !string.IsNullOrEmpty(baseImg) && (NativeWin32.IsUncOrDevicePath(baseImg) || NativeWin32.HasNtfsAlternateDataStream(baseImg)))
+                throw new ArgumentException("Invalid or unsafe base image path: " + baseImg);
+
             Bitmap bmp;
             if (!clear && !string.IsNullOrEmpty(baseImg) && File.Exists(baseImg))
             {
-                using (FileStream fsIn = new FileStream(baseImg, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (Bitmap loaded = new Bitmap(fsIn))
-                {
-                    bmp = new Bitmap(loaded.Width, loaded.Height, PixelFormat.Format32bppArgb);
-                    using (Graphics g0 = Graphics.FromImage(bmp)) g0.DrawImage(loaded, 0, 0, loaded.Width, loaded.Height);
-                }
+                bmp = LoadBitmap32(baseImg);
             }
             else
             {
@@ -2069,8 +2217,10 @@ namespace WinPilot
                         hasFillCol = true;
                     }
 
-                    float sz = (float)JsonLite.GetDouble(cmd, "size", JsonLite.GetDouble(cmd, "width", JsonLite.GetDouble(cmd, "thickness", (tool == "pencil" || tool == "карандаш") ? 2.0 : 3.5)));
+                    double defaultSz = (tool == "pencil" || tool == "карандаш") ? 2.0 : 3.5;
+                    float sz = (float)JsonLite.GetDouble(cmd, "stroke_width", JsonLite.GetDouble(cmd, "line_width", JsonLite.GetDouble(cmd, "size", JsonLite.GetDouble(cmd, "thickness", defaultSz))));
                     if (sz < 0.5f) sz = 0.5f;
+                    if (sz > 512f) sz = 512f;
                     float jitter = (float)JsonLite.GetDouble(cmd, "jitter", defaultJitter);
                     bool wantTaper = (tool == "ink" || tool == "pen" || tool == "calligraphy" || tool == "taper") || JsonLite.GetBool(cmd, "taper", false);
                     float taperStart = (float)JsonLite.GetDouble(cmd, "taper_start", wantTaper ? 0.22 : 0.0);
@@ -2194,8 +2344,8 @@ namespace WinPilot
                         {
                             float hcx = (float)JsonLite.GetDouble(cmd, "cx", JsonLite.GetDouble(cmd, "x", bmp.Width * 0.5));
                             float hcy = (float)JsonLite.GetDouble(cmd, "cy", JsonLite.GetDouble(cmd, "y", bmp.Height * 0.5));
-                            float hrx = Math.Max(4f, (float)JsonLite.GetDouble(cmd, "rx", JsonLite.GetDouble(cmd, "w", 46.0) * 0.5));
-                            float hry = Math.Max(4f, (float)JsonLite.GetDouble(cmd, "ry", JsonLite.GetDouble(cmd, "h", 24.0) * 0.5));
+                            float hrx = Math.Min(4096f, Math.Max(4f, (float)JsonLite.GetDouble(cmd, "rx", JsonLite.GetDouble(cmd, "w", 46.0) * 0.5)));
+                            float hry = Math.Min(4096f, Math.Max(4f, (float)JsonLite.GetDouble(cmd, "ry", JsonLite.GetDouble(cmd, "h", 24.0) * 0.5)));
                             float lineAng = (float)JsonLite.GetDouble(cmd, "angle", -28.0);
                             float regAng = (float)JsonLite.GetDouble(cmd, "region_angle", 0.0);
                             float spacing = Math.Max(2.5f, (float)JsonLite.GetDouble(cmd, "spacing", 6.5));
@@ -2229,7 +2379,7 @@ namespace WinPilot
                                         float normX = -dirY;
                                         float normY = dirX;
                                         int idxSeed = 0;
-                                        for (float off = -diag; off <= diag; off += spacing)
+                                        for (float off = -diag; off <= diag && idxSeed < 2000; off += spacing)
                                         {
                                             float mx = hcx + normX * off;
                                             float my = hcy + normY * off;
@@ -2398,7 +2548,7 @@ namespace WinPilot
                                 }
                                 else
                                 {
-                                    int spikes = Math.Max(3, JsonLite.GetInt(cmd, "spikes", 5));
+                                    int spikes = Math.Min(256, Math.Max(3, JsonLite.GetInt(cmd, "spikes", 5)));
                                     float rIn = (float)JsonLite.GetDouble(cmd, "innerRadius", r * 0.44);
                                     PointF[] sPts = new PointF[spikes * 2];
                                     for (int k = 0; k < spikes * 2; k++)
@@ -2424,7 +2574,7 @@ namespace WinPilot
                                 }
                                 if (!filled || hasExplicitStroke)
                                 {
-                                    using (Pen sp = new Pen(drawCol, Math.Max(1f, (float)JsonLite.GetDouble(cmd, "stroke_width", 1.8))))
+                                    using (Pen sp = new Pen(drawCol, Math.Max(1f, (float)JsonLite.GetDouble(cmd, "stroke_width", JsonLite.GetDouble(cmd, "line_width", 1.8)))))
                                     {
                                         sp.LineJoin = LineJoin.Round;
                                         g.DrawPath(sp, sgp);
@@ -2457,16 +2607,16 @@ namespace WinPilot
 
                                         using (Matrix m = new Matrix())
                                         {
+                                            if (Math.Abs(scX - 1f) > 0.001f || Math.Abs(scY - 1f) > 0.001f)
+                                                m.Scale(scX, scY, MatrixOrder.Append);
+                                            if (Math.Abs(tx) > 0.01f || Math.Abs(ty) > 0.01f)
+                                                m.Translate(tx, ty, MatrixOrder.Append);
                                             if (flipX)
                                             {
                                                 m.Translate(-mirrorX, 0f, MatrixOrder.Append);
                                                 m.Scale(-1f, 1f, MatrixOrder.Append);
                                                 m.Translate(mirrorX, 0f, MatrixOrder.Append);
                                             }
-                                            if (Math.Abs(scX - 1f) > 0.001f || Math.Abs(scY - 1f) > 0.001f)
-                                                m.Scale(scX, scY, MatrixOrder.Append);
-                                            if (Math.Abs(tx) > 0.01f || Math.Abs(ty) > 0.01f)
-                                                m.Translate(tx, ty, MatrixOrder.Append);
                                             if (Math.Abs(rotDeg) > 0.05f)
                                             {
                                                 RectangleF bnd = svgGp.GetBounds(m);
@@ -2848,8 +2998,8 @@ namespace WinPilot
         private static Dictionary<string, object> ExecutePreviewOrPaint(Uia3Engine uia, Dictionary<string, object> args, bool previewOnly)
         {
             string imgPath = JsonLite.GetStr(args, "image_path", JsonLite.GetStr(args, "src_path", JsonLite.GetStr(args, "path", "")));
-            if (string.IsNullOrEmpty(imgPath) || !File.Exists(imgPath))
-                throw new ArgumentException("Reference image file not found: " + imgPath);
+            if (string.IsNullOrEmpty(imgPath) || NativeWin32.IsUncOrDevicePath(imgPath) || NativeWin32.HasNtfsAlternateDataStream(imgPath) || !File.Exists(imgPath))
+                throw new ArgumentException("Reference image file not found or blocked: " + imgPath);
 
             string style = JsonLite.GetStr(args, "style", "masterpiece").Trim().ToLowerInvariant();
             int paletteSize = JsonLite.GetInt(args, "palette_size", 56);
@@ -2860,7 +3010,13 @@ namespace WinPilot
             bool clear = JsonLite.GetBool(args, "clear", true);
             bool isWorker = JsonLite.GetBool(args, "_worker", false);
             string asyncMode = JsonLite.GetStr(args, "async", "auto").Trim().ToLowerInvariant();
-            string outDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+            string rawOutDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
+            string outDir = NativeWin32.ValidateSafeTempOutputDir(string.IsNullOrWhiteSpace(rawOutDir) ? ScreenCapture.TempDir : rawOutDir, "out_dir");
+            string explicitOutValidated = JsonLite.GetStr(args, "output_path", "");
+            if (!string.IsNullOrEmpty(explicitOutValidated))
+            {
+                explicitOutValidated = NativeWin32.ValidateSafeTempOutputPath(explicitOutValidated, AllowedPaintOutputExts, "output_path");
+            }
             Directory.CreateDirectory(outDir);
 
             bool bgMode = !previewOnly && !isWorker && ShouldUseBackgroundPaintMode(args);
@@ -2872,7 +3028,7 @@ namespace WinPilot
 
             if (!previewOnly && !bgMode)
             {
-                LiveHudOverlay.ShowStatus("Paint v5.2 · калибровка холста Windows 11 Paint", 2200);
+                LiveHudOverlay.ShowStatus("Paint v6.3.0 · калибровка холста Windows 11 Paint", 2200);
                 ui = InspectAndPreparePaint(uia, clear, true);
                 availW = Math.Max(200, ui.CanvasWidth - margin * 2);
                 availH = Math.Max(200, ui.CanvasHeight - margin * 2);
@@ -2913,7 +3069,7 @@ namespace WinPilot
             if (bgMode)
             {
                 Stopwatch rsw = Stopwatch.StartNew();
-                string explicitOut = JsonLite.GetStr(args, "output_path", "");
+                string explicitOut = explicitOutValidated;
                 if (!string.IsNullOrEmpty(explicitOut))
                 {
                     string explicitDir = Path.GetDirectoryName(explicitOut);
@@ -2927,6 +3083,8 @@ namespace WinPilot
                 {
                     using (Graphics g0 = Graphics.FromImage(canvas)) g0.Clear(Color.White);
                     RenderGroupsOnBitmap(canvas, plan.Groups);
+                    if (!string.IsNullOrEmpty(baseImgPath) && (NativeWin32.IsUncOrDevicePath(baseImgPath) || NativeWin32.HasNtfsAlternateDataStream(baseImgPath)))
+                        throw new ArgumentException("Invalid or unsafe base image path: " + baseImgPath);
                     if (!string.IsNullOrEmpty(baseImgPath) && File.Exists(baseImgPath))
                     {
                         using (Bitmap baseCanvas = LoadBitmap32(baseImgPath))
@@ -2960,8 +3118,9 @@ namespace WinPilot
             if (runAsync)
             {
                 string exePath = Process.GetCurrentProcess().MainModule.FileName;
-                string reqPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_req.json");
-                string outPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_out.json");
+                string workerTag = Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + "_" + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+                string reqPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_req_" + workerTag + ".json");
+                string outPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_out_" + workerTag + ".json");
                 Dictionary<string, object> wArgs = new Dictionary<string, object>(args);
                 wArgs["_worker"] = true;
                 wArgs["async"] = "false";
@@ -3165,8 +3324,10 @@ namespace WinPilot
             try
             {
             using (FileStream fs = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (Bitmap raw = new Bitmap(fs))
+            using (Image raw = Image.FromStream(fs, false, false))
             {
+                if (raw.Width <= 0 || raw.Height <= 0 || raw.Width > MaxPaintImageDim || raw.Height > MaxPaintImageDim || ((long)raw.Width * (long)raw.Height) > MaxPaintImagePixels)
+                    throw new ArgumentException("Reference image dimensions (" + raw.Width + "x" + raw.Height + ") exceed safe limit (" + MaxPaintImageDim + "x" + MaxPaintImageDim + ", max 32 MP)");
                 double sc = Math.Min((double)maxW / Math.Max(1, raw.Width), (double)maxH / Math.Max(1, raw.Height));
                 int capLong = (detail == "ultra") ? 880 : ((detail == "normal") ? 680 : 795);
                 if (Math.Max(raw.Width * sc, raw.Height * sc) > capLong)
@@ -3388,7 +3549,9 @@ namespace WinPilot
             CompiledPainting cp = new CompiledPainting();
             cp.OutW = W;
             cp.OutH = H;
-            cp.Style = sketchOnly ? "sketch" : "masterpiece";
+            cp.Style = sketchOnly
+                ? "sketch"
+                : (string.Equals((style ?? "").Trim(), "pure_color", StringComparison.OrdinalIgnoreCase) ? "pure_color" : "masterpiece");
             cp.Palette = orderedPalette;
             cp.Groups = allGroups;
             cp.SketchStrokes = sketchCnt;

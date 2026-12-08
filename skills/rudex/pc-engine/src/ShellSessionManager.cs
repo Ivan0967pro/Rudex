@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -22,19 +23,133 @@ namespace WinPilot
             public readonly StringBuilder ErrBuf = new StringBuilder();
             public int ReadPosOut;
             public int ReadPosErr;
+            public long DroppedOutChars;
+            public long DroppedErrChars;
             public long LastByteUtcTicks;
             public long FirstByteMs = -1;
             public Stopwatch SpawnClock;
             public readonly DateTime CreatedUtc = DateTime.UtcNow;
             public bool IsPersistentPwsh;
+            public StreamWriter Utf8Stdin;
         }
 
+        private const int MaxSessions = 16;
         private static readonly object _poolLock = new object();
         private static readonly Dictionary<string, ManagedSession> _sessions = new Dictionary<string, ManagedSession>(StringComparer.OrdinalIgnoreCase);
         private static long _seqCounter;
 
+        private static string GenerateCryptoNonceHex(int numBytes)
+        {
+            byte[] buf = new byte[numBytes];
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(buf);
+            }
+            StringBuilder sb = new StringBuilder(numBytes * 2);
+            for (int i = 0; i < buf.Length; i++)
+                sb.Append(buf[i].ToString("x2", CultureInfo.InvariantCulture));
+            return sb.ToString();
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern uint GetOEMCP();
+
+        internal static Encoding GetCmdOemEncoding()
+        {
+            try
+            {
+                int cp = (int)GetOEMCP();
+                if (cp > 0) return Encoding.GetEncoding(cp);
+            }
+            catch { }
+            try
+            {
+                int cp = CultureInfo.CurrentCulture.TextInfo.OEMCodePage;
+                if (cp > 0) return Encoding.GetEncoding(cp);
+            }
+            catch { }
+            return Encoding.UTF8;
+        }
+
+        internal static string ResolveSystemExe(string relativeUnderSystem32, string fallbackName)
+        {
+            try
+            {
+                string sysDir = Environment.SystemDirectory;
+                if (!string.IsNullOrEmpty(sysDir))
+                {
+                    string candidate = Path.Combine(sysDir, relativeUnderSystem32);
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            catch { }
+            return fallbackName;
+        }
+
+        private static void DisposeSessionHandles(ManagedSession s)
+        {
+            if (s == null) return;
+            if (s.Utf8Stdin != null)
+            {
+                try { s.Utf8Stdin.Dispose(); } catch { }
+                s.Utf8Stdin = null;
+            }
+            if (s.Proc != null)
+            {
+                try { s.Proc.Dispose(); } catch { }
+            }
+        }
+
+        private static void PruneExitedSessionsLocked(bool aggressive)
+        {
+            if (_sessions.Count == 0) return;
+            List<string> staleKeys = new List<string>();
+            DateTime now = DateTime.UtcNow;
+            foreach (KeyValuePair<string, ManagedSession> kv in _sessions)
+            {
+                ManagedSession s = kv.Value;
+                if (s == null || SafeHasExited(s.Proc))
+                {
+                    if (aggressive || s == null || (now - s.CreatedUtc).TotalSeconds > 30.0)
+                        staleKeys.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < staleKeys.Count; i++)
+            {
+                ManagedSession stale;
+                if (_sessions.TryGetValue(staleKeys[i], out stale))
+                    DisposeSessionHandles(stale);
+                _sessions.Remove(staleKeys[i]);
+            }
+        }
+
+        private static void EnsureSessionCapacityLocked(string incomingId)
+        {
+            if (_sessions.ContainsKey(incomingId)) return;
+            PruneExitedSessionsLocked(false);
+            if (_sessions.Count >= MaxSessions)
+                PruneExitedSessionsLocked(true);
+            if (_sessions.Count >= MaxSessions)
+                throw new InvalidOperationException("Max concurrent shell sessions reached (" + MaxSessions + "); kill an existing session first.");
+        }
+
+        private static void WriteLineUtf8(ManagedSession s, string line)
+        {
+            if (s.Utf8Stdin != null)
+            {
+                s.Utf8Stdin.WriteLine(line ?? "");
+                s.Utf8Stdin.Flush();
+            }
+            else
+            {
+                s.Proc.StandardInput.WriteLine(line ?? "");
+                s.Proc.StandardInput.Flush();
+            }
+        }
+
         public static Dictionary<string, object> Execute(Dictionary<string, object> args)
         {
+            lock (_poolLock) { PruneExitedSessionsLocked(false); }
             string action = JsonLite.GetStr(args, "action", "exec").Trim().ToLowerInvariant();
             if (action == "list" || action == "sessions")
             {
@@ -94,15 +209,23 @@ namespace WinPilot
             return OsFusionEngine.ExecuteHostShell(cmd, shell, cwd, maxMs);
         }
 
+        private static bool SafeHasExited(Process p)
+        {
+            if (p == null) return true;
+            try { return p.HasExited; }
+            catch { return true; }
+        }
+
         private static Dictionary<string, object> ExecuteInPersistentPowerShell(string sessionId, string command, string cwd, int timeoutMs)
         {
             Stopwatch totalSw = Stopwatch.StartNew();
             bool coldBoot = false;
             ManagedSession sess = GetOrCreatePersistentPowerShell(sessionId, out coldBoot);
-            if (sess == null || sess.Proc == null || sess.Proc.HasExited) return null;
+            if (sess == null || SafeHasExited(sess.Proc)) return null;
 
             long seq = Interlocked.Increment(ref _seqCounter);
-            string donePrefix = "__RUDEX_DONE_" + seq.ToString(CultureInfo.InvariantCulture) + "_";
+            string nonce = GenerateCryptoNonceHex(12);
+            string donePrefix = "__RUDEX_DONE_" + nonce + "_" + seq.ToString(CultureInfo.InvariantCulture) + "_";
 
             StringBuilder wrapped = new StringBuilder();
             if (!string.IsNullOrEmpty(cwd))
@@ -113,28 +236,29 @@ namespace WinPilot
                     wrapped.Append("Set-Location -LiteralPath '").Append(expCwd.Replace("'", "''")).Append("'; ");
                 }
             }
-            wrapped.Append("$global:LASTEXITCODE = 0; ");
+            wrapped.Append("$global:LASTEXITCODE = 0; $global:__rdx_inner_ok = $true; ");
             wrapped.Append(command);
+            wrapped.Append("\n$global:__rdx_inner_ok = $?");
 
             string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(wrapped.ToString()));
-            // Put try/catch and done sentinel OUTSIDE Invoke-Expression so PowerShell parse errors ALWAYS emit donePrefix (zero 15s hangs!)
-            string oneLiner = "try { Invoke-Expression ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('" + b64 + "'))) } catch { [Console]::Error.WriteLine($_.Exception.Message); $global:LASTEXITCODE = 1 }; [Console]::Out.WriteLine('" + donePrefix + "' + ([int]$global:LASTEXITCODE) + '__')";
+            // Put try/catch, $? cmdlet-error check (both inner script & outer Invoke-Expression), and crypto-nonce done sentinel
+            // OUTSIDE Invoke-Expression so PowerShell parse errors and non-terminating cmdlet errors ALWAYS propagate exit_code cleanly.
+            string oneLiner = "$global:LASTEXITCODE = 0; $global:__rdx_inner_ok = $true; $__rdx_ok = $true; try { Invoke-Expression ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('" + b64 + "'))); $__rdx_ok = $? } catch { [Console]::Error.WriteLine($_.Exception.Message); $__rdx_ok = $false; if ([int]$global:LASTEXITCODE -eq 0) { $global:LASTEXITCODE = 1 } }; $__rdx_code = [int]$global:LASTEXITCODE; if (((-not $__rdx_ok) -or (-not $global:__rdx_inner_ok)) -and $__rdx_code -eq 0) { $__rdx_code = 1 }; [Console]::Out.WriteLine('" + donePrefix + "' + $__rdx_code + '__')";
 
             lock (sess.SyncLock)
             {
-                int startOut, startErr;
+                long startTotalOut, startTotalErr;
                 lock (sess.BufLock)
                 {
-                    startOut = sess.OutBuf.Length;
-                    startErr = sess.ErrBuf.Length;
+                    startTotalOut = sess.DroppedOutChars + sess.OutBuf.Length;
+                    startTotalErr = sess.DroppedErrChars + sess.ErrBuf.Length;
                 }
 
                 Stopwatch cmdSw = Stopwatch.StartNew();
                 long firstByteAt = -1;
                 try
                 {
-                    sess.Proc.StandardInput.WriteLine(oneLiner);
-                    sess.Proc.StandardInput.Flush();
+                    WriteLineUtf8(sess, oneLiner);
                 }
                 catch
                 {
@@ -144,34 +268,47 @@ namespace WinPilot
 
                 int foundExitCode = 0;
                 bool completed = false;
+                bool procExited = false;
                 string rawOut = "";
+                long scannedTotalOut = startTotalOut;
 
                 while (cmdSw.ElapsedMilliseconds < timeoutMs)
                 {
-                    if (sess.Proc.HasExited) break;
+                    if (SafeHasExited(sess.Proc)) { procExited = true; break; }
                     lock (sess.BufLock)
                     {
-                        if (firstByteAt < 0 && (sess.OutBuf.Length > startOut || sess.ErrBuf.Length > startErr))
+                        int relOut = (int)Math.Max(0L, Math.Min((long)sess.OutBuf.Length, startTotalOut - sess.DroppedOutChars));
+                        int relErr = (int)Math.Max(0L, Math.Min((long)sess.ErrBuf.Length, startTotalErr - sess.DroppedErrChars));
+                        if (firstByteAt < 0 && (sess.OutBuf.Length > relOut || sess.ErrBuf.Length > relErr))
                         {
                             firstByteAt = cmdSw.ElapsedMilliseconds;
                         }
-                        if (sess.OutBuf.Length > startOut)
+                        if (sess.OutBuf.Length > relOut)
                         {
-                            rawOut = sess.OutBuf.ToString(startOut, sess.OutBuf.Length - startOut);
-                            int markerIdx = rawOut.IndexOf(donePrefix, StringComparison.Ordinal);
-                            if (markerIdx >= 0)
+                            int overlap = donePrefix.Length + 24;
+                            int scanStart = (int)Math.Max((long)relOut, Math.Min((long)sess.OutBuf.Length, scannedTotalOut - sess.DroppedOutChars - overlap));
+                            string tail = sess.OutBuf.ToString(scanStart, sess.OutBuf.Length - scanStart);
+                            int tailIdx = tail.IndexOf(donePrefix, StringComparison.Ordinal);
+                            if (tailIdx >= 0)
                             {
-                                int endMarker = rawOut.IndexOf("__", markerIdx + donePrefix.Length, StringComparison.Ordinal);
-                                if (endMarker > markerIdx)
+                                int endTail = tail.IndexOf("__", tailIdx + donePrefix.Length, StringComparison.Ordinal);
+                                if (endTail > tailIdx)
                                 {
-                                    string codeStr = rawOut.Substring(markerIdx + donePrefix.Length, endMarker - (markerIdx + donePrefix.Length));
+                                    string codeStr = tail.Substring(tailIdx + donePrefix.Length, endTail - (tailIdx + donePrefix.Length));
                                     int parsedCode;
                                     if (int.TryParse(codeStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedCode))
                                         foundExitCode = parsedCode;
-                                    rawOut = rawOut.Substring(0, markerIdx).TrimEnd('\r', '\n');
+                                    int absMarkerPos = scanStart + tailIdx;
+                                    rawOut = (absMarkerPos > relOut)
+                                        ? sess.OutBuf.ToString(relOut, absMarkerPos - relOut).TrimEnd('\r', '\n')
+                                        : "";
                                     completed = true;
                                     break;
                                 }
+                            }
+                            else
+                            {
+                                scannedTotalOut = sess.DroppedOutChars + sess.OutBuf.Length;
                             }
                         }
                     }
@@ -181,35 +318,45 @@ namespace WinPilot
 
                 if (!completed)
                 {
+                    if (procExited) Thread.Sleep(20);
+                    int exitedCode = -1;
+                    if (procExited)
+                    {
+                        try { if (sess.Proc != null && sess.Proc.HasExited) exitedCode = sess.Proc.ExitCode; } catch { }
+                    }
                     string partialOut, partialErr;
                     lock (sess.BufLock)
                     {
-                        partialOut = sess.OutBuf.Length > startOut ? sess.OutBuf.ToString(startOut, sess.OutBuf.Length - startOut) : "";
-                        partialErr = sess.ErrBuf.Length > startErr ? sess.ErrBuf.ToString(startErr, sess.ErrBuf.Length - startErr) : "";
+                        int relOut = (int)Math.Max(0L, Math.Min((long)sess.OutBuf.Length, startTotalOut - sess.DroppedOutChars));
+                        int relErr = (int)Math.Max(0L, Math.Min((long)sess.ErrBuf.Length, startTotalErr - sess.DroppedErrChars));
+                        partialOut = sess.OutBuf.Length > relOut ? sess.OutBuf.ToString(relOut, sess.OutBuf.Length - relOut) : "";
+                        partialErr = sess.ErrBuf.Length > relErr ? sess.ErrBuf.ToString(relErr, sess.ErrBuf.Length - relErr) : "";
                     }
-                    // Reset hung persistent session so subsequent commands start clean
+                    // Reset hung/exited persistent session so subsequent commands start clean
                     KillSession(sessionId);
                     Dictionary<string, object> toRes = new Dictionary<string, object>();
                     toRes["session_id"] = sessionId;
-                    toRes["exit_code"] = -1;
-                    toRes["timed_out"] = true;
-                    toRes["exit_reason"] = "timeout";
+                    toRes["exit_code"] = exitedCode;
+                    toRes["timed_out"] = !procExited;
+                    toRes["exit_reason"] = procExited ? "process_exit" : "timeout";
                     toRes["stdout"] = TruncateSafe(partialOut, 16000);
                     toRes["stderr"] = TruncateSafe(partialErr, 8000);
                     toRes["shell_ms"] = totalSw.ElapsedMilliseconds;
                     return toRes;
                 }
 
-                // Wait up to 6ms for any trailing stderr line flush
+                // Wait briefly for any trailing stderr line flush
+                Thread.Sleep(6);
                 string errOut;
                 lock (sess.BufLock)
                 {
-                    errOut = sess.ErrBuf.Length > startErr ? sess.ErrBuf.ToString(startErr, sess.ErrBuf.Length - startErr).TrimEnd('\r', '\n') : "";
+                    int relErr = (int)Math.Max(0L, Math.Min((long)sess.ErrBuf.Length, startTotalErr - sess.DroppedErrChars));
+                    errOut = sess.ErrBuf.Length > relErr ? sess.ErrBuf.ToString(relErr, sess.ErrBuf.Length - relErr).TrimEnd('\r', '\n') : "";
                     sess.ReadPosOut = sess.OutBuf.Length;
                     sess.ReadPosErr = sess.ErrBuf.Length;
                     // Compact buffers if > 256 KB so long sessions never leak RAM
-                    if (sess.OutBuf.Length > 262144) { sess.OutBuf.Clear(); sess.ReadPosOut = 0; }
-                    if (sess.ErrBuf.Length > 131072) { sess.ErrBuf.Clear(); sess.ReadPosErr = 0; }
+                    if (sess.OutBuf.Length > 262144) { sess.DroppedOutChars += sess.OutBuf.Length; sess.OutBuf.Clear(); sess.ReadPosOut = 0; }
+                    if (sess.ErrBuf.Length > 131072) { sess.DroppedErrChars += sess.ErrBuf.Length; sess.ErrBuf.Clear(); sess.ReadPosErr = 0; }
                 }
 
                 totalSw.Stop();
@@ -236,19 +383,21 @@ namespace WinPilot
                 ManagedSession existing;
                 if (_sessions.TryGetValue(sessionId, out existing))
                 {
-                    if (existing != null && existing.IsPersistentPwsh && existing.Proc != null && !existing.Proc.HasExited)
+                    if (existing != null && existing.IsPersistentPwsh && existing.Proc != null && !SafeHasExited(existing.Proc))
                     {
                         return existing;
                     }
-                    if (existing != null && existing.Proc != null) { try { existing.Proc.Dispose(); } catch { } }
+                    DisposeSessionHandles(existing);
                     _sessions.Remove(sessionId);
                 }
+
+                EnsureSessionCapacityLocked(sessionId);
 
                 try
                 {
                     coldBoot = true;
                     ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = "powershell.exe";
+                    psi.FileName = ResolveSystemExe("WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe");
                     psi.Arguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass -Command -";
                     psi.UseShellExecute = false;
                     psi.CreateNoWindow = true;
@@ -265,19 +414,34 @@ namespace WinPilot
                     s.SpawnClock = Stopwatch.StartNew();
 
                     Process p = new Process();
-                    p.StartInfo = psi;
-                    AttachStreamReaders(s, p);
-                    p.Start();
-                    p.BeginOutputReadLine();
-                    p.BeginErrorReadLine();
-                    s.Proc = p;
+                    bool stored = false;
+                    try
+                    {
+                        p.StartInfo = psi;
+                        AttachStreamReaders(s, p);
+                        p.Start();
+                        p.BeginOutputReadLine();
+                        p.BeginErrorReadLine();
+                        s.Proc = p;
+                        s.Utf8Stdin = new StreamWriter(p.StandardInput.BaseStream, new UTF8Encoding(false), 4096, true);
 
-                    // Configure UTF-8 console output once at session startup
-                    p.StandardInput.WriteLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8");
-                    p.StandardInput.Flush();
+                        // Configure UTF-8 console input + output once at session startup (ASCII-only command works under any initial CP)
+                        s.Utf8Stdin.WriteLine("[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8");
+                        s.Utf8Stdin.Flush();
 
-                    _sessions[sessionId] = s;
-                    return s;
+                        _sessions[sessionId] = s;
+                        stored = true;
+                        return s;
+                    }
+                    finally
+                    {
+                        if (!stored)
+                        {
+                            try { if (!SafeHasExited(p)) KillProcessTree(p); } catch { }
+                            DisposeSessionHandles(s);
+                            try { p.Dispose(); } catch { }
+                        }
+                    }
                 }
                 catch
                 {
@@ -294,29 +458,39 @@ namespace WinPilot
                 : requestedId;
 
             KillSession(sid);
+            lock (_poolLock) { EnsureSessionCapacityLocked(sid); }
 
             ProcessStartInfo psi = new ProcessStartInfo();
+            Encoding procOutEnc = Encoding.UTF8;
+            bool useUtf8Stdin = false;
             if (shell == "cmd")
             {
-                psi.FileName = "cmd.exe";
-                psi.Arguments = string.IsNullOrEmpty(command) ? "/q" : ("/d /s /c \"" + command + "\"");
+                psi.FileName = ResolveSystemExe("cmd.exe", "cmd.exe");
+                psi.Arguments = string.IsNullOrEmpty(command)
+                    ? "/d /q"
+                    : ("/d /s /c \"" + command + "\"");
+                procOutEnc = GetCmdOemEncoding();
             }
             else if (shell == "raw" || shell == "exe")
             {
+                if (NativeWin32.IsUncOrDevicePath(command))
+                    throw new ArgumentException("Blocked UNC/device executable path in shell session");
                 psi.FileName = command;
             }
             else
             {
-                psi.FileName = "powershell.exe";
+                psi.FileName = ResolveSystemExe("WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe");
                 if (string.IsNullOrEmpty(command))
                 {
                     psi.Arguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass -Command -";
+                    useUtf8Stdin = true;
                 }
                 else
                 {
-                    string wrapped = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; " + command;
+                    string wrapped = "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; " + command;
                     string b64 = Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapped));
                     psi.Arguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64;
+                    useUtf8Stdin = true;
                 }
             }
 
@@ -331,8 +505,8 @@ namespace WinPilot
             psi.RedirectStandardInput = true;
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
+            psi.StandardOutputEncoding = procOutEnc;
+            psi.StandardErrorEncoding = procOutEnc;
 
             ManagedSession s = new ManagedSession();
             s.Id = sid;
@@ -341,20 +515,47 @@ namespace WinPilot
             s.SpawnClock = Stopwatch.StartNew();
 
             Process p = new Process();
-            p.StartInfo = psi;
-            AttachStreamReaders(s, p);
-            p.Start();
-            p.BeginOutputReadLine();
-            p.BeginErrorReadLine();
-            s.Proc = p;
-
-            lock (_poolLock)
+            bool stored = false;
+            try
             {
-                _sessions[sid] = s;
+                p.StartInfo = psi;
+                AttachStreamReaders(s, p);
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                s.Proc = p;
+                if (useUtf8Stdin)
+                {
+                    s.Utf8Stdin = new StreamWriter(p.StandardInput.BaseStream, new UTF8Encoding(false), 4096, true);
+                    if (shell != "cmd" && string.IsNullOrEmpty(command))
+                    {
+                        s.Utf8Stdin.WriteLine("[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8");
+                        s.Utf8Stdin.Flush();
+                    }
+                }
+
+                lock (_poolLock)
+                {
+                    EnsureSessionCapacityLocked(sid);
+                    _sessions[sid] = s;
+                }
+                stored = true;
+            }
+            finally
+            {
+                if (!stored)
+                {
+                    try { if (!SafeHasExited(p)) KillProcessTree(p); } catch { }
+                    DisposeSessionHandles(s);
+                    try { p.Dispose(); } catch { }
+                }
             }
 
-            int listenCap = Math.Min(waitMs, 8000);
-            return WaitSessionWindow(s, listenCap, earlyPattern, quietMs > 0 ? quietMs : 280);
+            int listenCap = Math.Max(0, Math.Min(waitMs, 30000));
+            lock (s.SyncLock)
+            {
+                return WaitSessionWindow(s, listenCap, earlyPattern, quietMs > 0 ? quietMs : 280);
+            }
         }
 
         private static Dictionary<string, object> InteractWithSession(string sid, string input, int timeoutMs, string earlyPattern, int quietMs)
@@ -362,7 +563,7 @@ namespace WinPilot
             ManagedSession s;
             lock (_poolLock)
             {
-                if (!_sessions.TryGetValue(sid, out s) || s == null || s.Proc == null || s.Proc.HasExited)
+                if (!_sessions.TryGetValue(sid, out s) || s == null || s.Proc == null || SafeHasExited(s.Proc))
                     throw new InvalidOperationException("Session is not active: " + sid);
             }
 
@@ -373,8 +574,7 @@ namespace WinPilot
                     s.ReadPosOut = s.OutBuf.Length;
                     s.ReadPosErr = s.ErrBuf.Length;
                 }
-                s.Proc.StandardInput.WriteLine(input ?? "");
-                s.Proc.StandardInput.Flush();
+                WriteLineUtf8(s, input ?? "");
                 return WaitSessionWindow(s, Math.Min(timeoutMs, 30000), earlyPattern, quietMs > 0 ? quietMs : 180);
             }
         }
@@ -387,7 +587,10 @@ namespace WinPilot
                 if (!_sessions.TryGetValue(sid, out s) || s == null)
                     throw new InvalidOperationException("Session not found: " + sid);
             }
-            return WaitSessionWindow(s, Math.Max(0, Math.Min(waitMs, 15000)), earlyPattern, 120);
+            lock (s.SyncLock)
+            {
+                return WaitSessionWindow(s, Math.Max(0, Math.Min(waitMs, 15000)), earlyPattern, 120);
+            }
         }
 
         private static Dictionary<string, object> WaitSessionWindow(ManagedSession s, int maxWaitMs, string earlyPattern, int quietSettleMs)
@@ -396,13 +599,13 @@ namespace WinPilot
             Regex rx = null;
             if (!string.IsNullOrEmpty(earlyPattern))
             {
-                try { rx = new Regex(earlyPattern, RegexOptions.IgnoreCase); } catch { rx = null; }
+                try { rx = new Regex(earlyPattern, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250)); } catch { rx = null; }
             }
 
             string exitReason = "timeout";
             while (sw.ElapsedMilliseconds < maxWaitMs)
             {
-                if (s.Proc.HasExited)
+                if (SafeHasExited(s.Proc))
                 {
                     Thread.Sleep(20);
                     exitReason = "process_exit";
@@ -418,10 +621,20 @@ namespace WinPilot
                     lastTicks = s.LastByteUtcTicks;
                 }
 
-                if (rx != null && (rx.IsMatch(curOut) || rx.IsMatch(curErr)))
+                if (rx != null)
                 {
-                    exitReason = "early_exit_pattern";
-                    break;
+                    try
+                    {
+                        if (rx.IsMatch(curOut) || rx.IsMatch(curErr))
+                        {
+                            exitReason = "early_exit_pattern";
+                            break;
+                        }
+                    }
+                    catch (RegexMatchTimeoutException)
+                    {
+                        rx = null;
+                    }
                 }
 
                 if ((curOut.Length > 0 || curErr.Length > 0) && lastTicks > 0)
@@ -451,7 +664,7 @@ namespace WinPilot
             int pid = 0;
             try
             {
-                alive = !s.Proc.HasExited;
+                alive = !SafeHasExited(s.Proc);
                 pid = s.Proc.Id;
                 if (!alive) exitCode = s.Proc.ExitCode;
             }
@@ -487,6 +700,7 @@ namespace WinPilot
                     {
                         int drop = s.OutBuf.Length - 262144;
                         s.OutBuf.Remove(0, drop);
+                        s.DroppedOutChars += drop;
                         s.ReadPosOut = Math.Max(0, s.ReadPosOut - drop);
                     }
                 }
@@ -505,6 +719,7 @@ namespace WinPilot
                     {
                         int drop = s.ErrBuf.Length - 131072;
                         s.ErrBuf.Remove(0, drop);
+                        s.DroppedErrChars += drop;
                         s.ReadPosErr = Math.Max(0, s.ReadPosErr - drop);
                     }
                 }
@@ -522,7 +737,7 @@ namespace WinPilot
                     ManagedSession s = kv.Value;
                     bool alive = false;
                     int pid = 0;
-                    try { if (s.Proc != null && !s.Proc.HasExited) { alive = true; pid = s.Proc.Id; } } catch { }
+                    try { if (s.Proc != null && !SafeHasExited(s.Proc)) { alive = true; pid = s.Proc.Id; } } catch { }
                     if (!alive && (DateTime.UtcNow - s.CreatedUtc).TotalSeconds > 30.0)
                     {
                         staleKeys.Add(kv.Key);
@@ -540,9 +755,9 @@ namespace WinPilot
                 for (int i = 0; i < staleKeys.Count; i++)
                 {
                     ManagedSession stale;
-                    if (_sessions.TryGetValue(staleKeys[i], out stale) && stale != null && stale.Proc != null)
+                    if (_sessions.TryGetValue(staleKeys[i], out stale) && stale != null)
                     {
-                        try { stale.Proc.Dispose(); } catch { }
+                        DisposeSessionHandles(stale);
                     }
                     _sessions.Remove(staleKeys[i]);
                 }
@@ -553,13 +768,14 @@ namespace WinPilot
             return res;
         }
 
-        private static void KillProcessTree(Process proc)
+        internal static void KillProcessTree(Process proc)
         {
             if (proc == null) return;
             try
             {
                 int pid = proc.Id;
-                ProcessStartInfo psi = new ProcessStartInfo("taskkill", "/PID " + pid.ToString(CultureInfo.InvariantCulture) + " /T /F");
+                string taskkillPath = ResolveSystemExe("taskkill.exe", "taskkill.exe");
+                ProcessStartInfo psi = new ProcessStartInfo(taskkillPath, "/PID " + pid.ToString(CultureInfo.InvariantCulture) + " /T /F");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 using (Process tk = Process.Start(psi))
@@ -568,32 +784,32 @@ namespace WinPilot
                 }
             }
             catch { }
-            try { if (!proc.HasExited) proc.Kill(); } catch { }
+            try { if (!SafeHasExited(proc)) proc.Kill(); } catch { }
         }
 
         public static Dictionary<string, object> KillSession(string sessionId)
         {
-            bool killed = false;
+            ManagedSession toKill = null;
             lock (_poolLock)
             {
-                ManagedSession s;
-                if (_sessions.TryGetValue(sessionId, out s))
+                if (_sessions.TryGetValue(sessionId, out toKill))
                 {
                     _sessions.Remove(sessionId);
-                    try
-                    {
-                        if (s != null && s.Proc != null)
-                        {
-                            if (!s.Proc.HasExited)
-                            {
-                                KillProcessTree(s.Proc);
-                                killed = true;
-                            }
-                            try { s.Proc.Dispose(); } catch { }
-                        }
-                    }
-                    catch { }
                 }
+            }
+            bool killed = false;
+            if (toKill != null && toKill.Proc != null)
+            {
+                try
+                {
+                    if (!SafeHasExited(toKill.Proc))
+                    {
+                        KillProcessTree(toKill.Proc);
+                        killed = true;
+                    }
+                    DisposeSessionHandles(toKill);
+                }
+                catch { }
             }
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["session_id"] = sessionId;
@@ -619,8 +835,8 @@ namespace WinPilot
                 {
                     if (s.Proc != null)
                     {
-                        if (!s.Proc.HasExited) KillProcessTree(s.Proc);
-                        try { s.Proc.Dispose(); } catch { }
+                        if (!SafeHasExited(s.Proc)) KillProcessTree(s.Proc);
+                        DisposeSessionHandles(s);
                     }
                 }
                 catch { }

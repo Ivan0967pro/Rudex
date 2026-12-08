@@ -5,7 +5,7 @@
 process.noAsar = true;
 
 /**
- * Rudex PC Engine v7.3 — Cross-Platform Background-First MCP Server (macOS & Linux)
+ * Rudex PC Engine v6.3 — Cross-Platform Background-First MCP Server (macOS & Linux)
  * Zero external npm dependencies (pure Node.js built-ins: fs, path, os, zlib, child_process).
  * Implements the exact 4 MCP tools matching Windows rudex-pc.exe:
  *   - desktop_run
@@ -22,7 +22,7 @@ const zlib = require("zlib");
 const cp = require("child_process");
 
 const SERVER_NAME = "rudex-pc";
-const SERVER_VERSION = "7.3.0";
+const SERVER_VERSION = "6.3.0";
 
 const APP_ALIASES = {
   minecraft: ["prism launcher", "prismlauncher", "modrinth", "multimc", "curseforge", "lunar client", "badlion", "minecraft launcher", "minecraft"],
@@ -45,7 +45,183 @@ function sanitizeStr(v, maxLen) {
 }
 
 function escapeAppleScript(str) {
-  return String(str || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return String(str || "")
+    .replace(/\0/g, "")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t");
+}
+
+function isWaylandSession(envObj) {
+  const env = envObj || process.env;
+  if (!env) return false;
+  return Boolean(env.WAYLAND_DISPLAY) || String(env.XDG_SESSION_TYPE || "").toLowerCase() === "wayland";
+}
+
+function normalizeX11Id(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return null;
+  if (/^0x[0-9a-f]+$/i.test(s)) {
+    const num = parseInt(s, 16);
+    if (!Number.isSafeInteger(num) || num < 0) return null;
+    return { num, hex: "0x" + num.toString(16), dec: String(num) };
+  }
+  if (/^\d+$/.test(s)) {
+    const num = parseInt(s, 10);
+    if (!Number.isSafeInteger(num) || num < 0) return null;
+    return { num, hex: "0x" + num.toString(16), dec: String(num) };
+  }
+  return null;
+}
+
+function validateGotoUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim().replace(/^["']+|["']+$/g, "").trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) {
+    return { ok: false, error: "goto requires a valid http://, https://, or about:blank URL." };
+  }
+  if (/^about:blank$/i.test(trimmed)) {
+    return { ok: true, url: "about:blank" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_e) {
+    return { ok: false, error: `Refused invalid URL in goto: '${trimmed}'. Only http:, https:, and about:blank are allowed.` };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: `Refused disallowed URI scheme '${parsed.protocol}' in goto. Only http:, https:, and about:blank are allowed.` };
+  }
+  return { ok: true, url: parsed.href };
+}
+
+function tokenizeExecArgs(rawStr) {
+  const s = String(rawStr || "").trim();
+  if (!s) return [];
+  const tokens = [];
+  let cur = "";
+  let quote = "";
+  let hasTok = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (quote === "'") {
+      if (ch === "'") quote = "";
+      else cur += ch;
+      hasTok = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < s.length) {
+        const nxt = s[i + 1];
+        if (nxt === '"' || nxt === "\\" || nxt === "$" || nxt === "`") {
+          cur += nxt;
+          i += 1;
+          hasTok = true;
+          continue;
+        }
+      }
+      if (ch === '"') quote = "";
+      else cur += ch;
+      hasTok = true;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < s.length) {
+      cur += s[i + 1];
+      i += 1;
+      hasTok = true;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasTok = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasTok) {
+        tokens.push(cur);
+        cur = "";
+        hasTok = false;
+      }
+      continue;
+    }
+    cur += ch;
+    hasTok = true;
+  }
+  if (hasTok) tokens.push(cur);
+  return tokens;
+}
+
+function escapeWaylandTitleRegex(raw) {
+  return String(raw || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const stripOuterQuotesGlobal = (v) => String(v || "").trim().replace(/^["']+|["']+$/g, "").trim();
+
+const BLOCKED_UNIX_INTERP_RE = /^(?:sh|r?bash|zsh|dash|ash|ksh\d*|mksh|pdksh|csh|tcsh|fish|osascript|python(?:\d+(?:\.\d+)*)?|pythonw(?:\d+(?:\.\d+)*)?|pypy(?:\d+(?:\.\d+)*)?|perl(?:\d+(?:\.\d+)*)?|ruby(?:\d+(?:\.\d+)*)?|irb(?:\d+(?:\.\d+)*)?|php(?:\d+(?:\.\d+)*)?|node(?:js)?(?:\d+(?:\.\d+)*)?|deno|bun|env|pwsh|powershell|cmd|wscript|cscript|mshta|awk|gawk|mawk|nawk|sed|gsed|lua(?:\d+(?:\.\d+)*)?|tclsh(?:\d+(?:\.\d+)*)?|wish(?:\d+(?:\.\d+)*)?|timeout|nice|ionice|nohup|setsid|stdbuf|chrt|taskset|busybox|xargs|script|expect|doas|sudo|pkexec|su|screen|tmux|find|gdb|lldb|strace|ltrace|eval|exec|gnome-terminal(?:-server)?|konsole|xterm|alacritty|kitty|wezterm(?:-gui)?|xfce4-terminal|mate-terminal|tilix|terminator|urxvt|rxvt(?:-unicode)?|foot|st|ghostty|terminal|iterm|iterm2|warp|hyper|xdg-open|gio|open|flatpak-spawn|systemd-run|script\s+editor|automator|shortcuts|ssh|git|curl|wget|npm|npx|java|dotnet|make|tar|docker|podman|flock|unshare|nsenter|watch|time|vim|nvim|emacs)(?:\.exe|\.app)?$/i;
+const BLOCKED_UNIX_SCRIPT_RE = /\.(?:sh|bash|zsh|ksh|csh|tcsh|fish|py|pyw|pl|pm|rb|js|mjs|cjs|ts|php|lua|tcl|command|scpt|applescript|bat|cmd|ps1|vbs|hta)$/i;
+const DANGEROUS_DESKTOP_ENV_RE = /^(?:LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|DYLD_FRAMEWORK_PATH|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV|ZDOTDIR|GIT_SSH_COMMAND|GLIBC_TUNABLES|GTK_MODULES|QT_PLUGIN_PATH|IFS|PATH|GCONV_PATH|HOSTALIASES|SHELLOPTS|PS4)$/i;
+const UNSAFE_IM_CODER_RE = /^(?:ephemeral|url|https?|ftp|file|msl|mvg|label|caption|txt|text|pango|inline|data|fd|clip|clipboard|pattern|plasma|gradient|radial-gradient|xc|canvas|null|info|histogram|json|sparse-color|show|win|x|vid|tile|stegano|mpr|mpc|pipe):/i;
+
+function isBlockedUnixInterp(binPath, fsOverride) {
+  const clean = stripOuterQuotesGlobal(binPath).replace(/[\\/]+$/, "");
+  if (!clean) return false;
+  const checkBase = (candidate) => {
+    const b = path.basename(String(candidate || "").replace(/[\\/]+$/, "")).toLowerCase();
+    return Boolean(b) && BLOCKED_UNIX_INTERP_RE.test(b);
+  };
+  if (checkBase(clean)) return true;
+  const fsImpl = fsOverride || fs;
+  try {
+    if (fsImpl && typeof fsImpl.realpathSync === "function") {
+      const hasSep = clean.includes("/") || clean.includes("\\");
+      if (hasSep || (typeof fsImpl.existsSync === "function" && fsImpl.existsSync(clean))) {
+        const real = fsImpl.realpathSync(clean);
+        if (real && checkBase(real)) return true;
+      }
+    }
+  } catch (_e) {}
+  return false;
+}
+
+function isBlockedUnixScript(fileOrUrl, fsOverride) {
+  let p = stripOuterQuotesGlobal(fileOrUrl);
+  if (!p) return false;
+  if (/^file:\/\//i.test(p)) {
+    p = p.replace(/^file:\/\//i, "");
+    p = p.replace(/[?#].*$/, "");
+    try { p = decodeURIComponent(p); } catch (_e) {}
+  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(p)) {
+    return false;
+  } else {
+    p = p.replace(/[?#].*$/, "");
+  }
+  if (BLOCKED_UNIX_SCRIPT_RE.test(p.replace(/\.+$/, ""))) return true;
+  const fsImpl = fsOverride || fs;
+  try {
+    if (fsImpl && typeof fsImpl.realpathSync === "function") {
+      const hasSep = p.includes("/") || p.includes("\\");
+      if (hasSep || (typeof fsImpl.existsSync === "function" && fsImpl.existsSync(p))) {
+        const real = fsImpl.realpathSync(p);
+        if (real && BLOCKED_UNIX_SCRIPT_RE.test(String(real).replace(/\.+$/, ""))) return true;
+      }
+    }
+  } catch (_e) {}
+  return false;
+}
+
+function isUnsafeImageMagickPath(p) {
+  const s = String(p || "").trim();
+  if (!s || s.includes("\0") || s.startsWith("@") || s.startsWith("-")) return true;
+  if (/^[a-zA-Z]:[\\/]/.test(s)) return false;
+  if (UNSAFE_IM_CODER_RE.test(s)) return true;
+  const colonIdx = s.indexOf(":");
+  const slashIdx = Math.min(
+    s.indexOf("/") < 0 ? Infinity : s.indexOf("/"),
+    s.indexOf("\\") < 0 ? Infinity : s.indexOf("\\")
+  );
+  if (colonIdx > 0 && colonIdx < slashIdx) return true;
+  return false;
 }
 
 function getUserDataDir(platform, envObj, homeDir) {
@@ -83,6 +259,7 @@ function parseDesktopEntry(content, filePath) {
   const lines = String(content || "").split(/\r?\n/);
   let inDesktopEntry = false;
   let name = "";
+  let nameRu = "";
   let genericName = "";
   let execCmd = "";
   let comment = "";
@@ -104,6 +281,7 @@ function parseDesktopEntry(content, filePath) {
     const key = raw.slice(0, eq).trim();
     const val = raw.slice(eq + 1).trim();
     if (key === "Name" && !name) name = val;
+    else if (key === "Name[ru]" && !nameRu) nameRu = val;
     else if (key === "GenericName" && !genericName) genericName = val;
     else if (key === "Exec" && !execCmd) execCmd = val;
     else if (key === "Comment" && !comment) comment = val;
@@ -113,19 +291,30 @@ function parseDesktopEntry(content, filePath) {
     else if (key === "Categories") categories = val;
   }
 
+  if (!name && nameRu) name = nameRu;
   if (!name || !execCmd || noDisplay || hidden || (type && type !== "Application")) {
     return null;
   }
 
-  const cleanedExec = execCmd
-    .replace(/\s+%[fFuUdDnNickvm]\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const PCT_SENTINEL = "\u0001PCT\u0001";
+  const rawTokens = tokenizeExecArgs(execCmd);
+  const execTokens = [];
+  for (let ti = 0; ti < rawTokens.length; ti += 1) {
+    const t = rawTokens[ti].replace(/%%/g, PCT_SENTINEL);
+    if (/^%[fFuUdDnNickvm]$/.test(t)) continue;
+    const stripped = t.replace(/%[fFuUdDnNickvm]/g, "").replace(/\u0001PCT\u0001/g, "%");
+    if (stripped || rawTokens[ti] === "") execTokens.push(stripped);
+  }
+  const quoteDesktopTok = (t) => (/[\s"'\\]/.test(t) ? `"${t.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : t);
+  const cleanedExec = execTokens.map(quoteDesktopTok).join(" ").trim();
+  if (!cleanedExec) return null;
 
   return {
     name,
+    nameRu: nameRu || undefined,
     genericName,
     exec: cleanedExec,
+    execTokens,
     comment,
     categories,
     source: "desktop",
@@ -203,7 +392,11 @@ function discoverApps(query, opts) {
     const key = `${String(item.name || "").toLowerCase()}|${String(item.path || item.exec || item.launchUri || "").toLowerCase()}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const score = rawQuery ? scoreAppMatch(item.name, rawQuery, terms) : 50;
+    let score = rawQuery ? scoreAppMatch(item.name, rawQuery, terms) : 50;
+    if (rawQuery && item.nameRu) {
+      const ruScore = scoreAppMatch(item.nameRu, rawQuery, terms);
+      if (ruScore > score) score = ruScore;
+    }
     if (rawQuery && score <= 0) return;
     found.push(Object.assign({}, item, { score }));
   };
@@ -253,19 +446,27 @@ function discoverApps(query, opts) {
           path.join(home, ".local", "share", "flatpak", "exports", "share", "applications"),
           "/var/lib/snapd/desktop/applications",
         ];
-    for (const dir of desktopDirs) {
+    const scanDesktopDir = (dir, depth) => {
       try {
-        if (!f.existsSync(dir)) continue;
+        if (!f.existsSync(dir)) return;
         const entries = f.readdirSync(dir);
         for (const ent of entries) {
-          if (!ent.endsWith(".desktop")) continue;
           const fp = path.join(dir, ent);
-          try {
-            const parsed = parseDesktopEntry(f.readFileSync(fp, "utf8"), fp);
-            if (parsed) pushApp(parsed);
-          } catch (_e2) {}
+          if (ent.endsWith(".desktop")) {
+            try {
+              const parsed = parseDesktopEntry(f.readFileSync(fp, "utf8"), fp);
+              if (parsed) pushApp(parsed);
+            } catch (_e2) {}
+          } else if (depth < 1 && typeof f.statSync === "function") {
+            try {
+              if (f.statSync(fp).isDirectory()) scanDesktopDir(fp, depth + 1);
+            } catch (_e3) {}
+          }
         }
       } catch (_e) {}
+    };
+    for (const dir of desktopDirs) {
+      scanDesktopDir(dir, 0);
     }
     const steamDirs = Array.isArray(o.steamDirs)
       ? o.steamDirs
@@ -385,23 +586,37 @@ const NAMED_COLORS = {
 
 function normalizeColor(c, fallback) {
   if (Array.isArray(c) && c.length >= 3) {
+    let a = 255;
+    if (c.length >= 4 && c[3] !== undefined && c[3] !== null) {
+      const na = Number(c[3]);
+      if (Number.isFinite(na)) a = Math.max(0, Math.min(255, Math.round(na)));
+    }
     return [
       Math.max(0, Math.min(255, Math.round(Number(c[0]) || 0))),
       Math.max(0, Math.min(255, Math.round(Number(c[1]) || 0))),
       Math.max(0, Math.min(255, Math.round(Number(c[2]) || 0))),
-      c.length >= 4 ? Math.max(0, Math.min(255, Math.round(Number(c[3]) || 255))) : 255,
+      a,
     ];
   }
   const s = String(c || "").trim().toLowerCase();
   if (!s) return fallback || [255, 255, 255, 255];
   if (NAMED_COLORS[s]) return NAMED_COLORS[s].slice();
-  const h6 = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(s);
+  const h8 = /^#([0-9a-f]{8})$/i.exec(s);
+  if (h8) {
+    return [
+      parseInt(h8[1].slice(2, 4), 16),
+      parseInt(h8[1].slice(4, 6), 16),
+      parseInt(h8[1].slice(6, 8), 16),
+      parseInt(h8[1].slice(0, 2), 16),
+    ];
+  }
+  const h6 = /^#([0-9a-f]{6})$/i.exec(s);
   if (h6) {
     return [
       parseInt(h6[1].slice(0, 2), 16),
       parseInt(h6[1].slice(2, 4), 16),
       parseInt(h6[1].slice(4, 6), 16),
-      h6[2] ? parseInt(h6[2], 16) : 255,
+      255,
     ];
   }
   const h3 = /^#([0-9a-f]{3})$/i.exec(s);
@@ -490,6 +705,7 @@ function decodePngToRgba(buf) {
   let height = 0;
   let bitDepth = 8;
   let colorType = 6;
+  let interlace = 0;
   const idatParts = [];
   while (off + 8 <= buf.length) {
     const len = buf.readUInt32BE(off);
@@ -502,6 +718,7 @@ function decodePngToRgba(buf) {
       height = buf.readUInt32BE(dataStart + 4);
       bitDepth = buf[dataStart + 8];
       colorType = buf[dataStart + 9];
+      interlace = buf[dataStart + 12];
     } else if (type === "IDAT") {
       idatParts.push(buf.subarray(dataStart, dataEnd));
     } else if (type === "IEND") {
@@ -510,10 +727,20 @@ function decodePngToRgba(buf) {
     off = dataEnd + 4;
   }
   if (!width || !height || bitDepth !== 8) throw new Error(`Unsupported PNG format (${width}x${height}, depth=${bitDepth}, type=${colorType})`);
+  if (width > 8192 || height > 8192 || width * height > 33554432) {
+    throw new Error(`PNG dimensions exceed safety limit (${width}x${height})`);
+  }
+  if (interlace !== 0) {
+    throw new Error(`Unsupported interlaced PNG (interlace=${interlace})`);
+  }
   const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : (colorType === 4 ? 2 : (colorType === 0 ? 1 : 0)));
   if (!bpp) throw new Error(`Unsupported PNG colorType=${colorType}`);
-  const inflated = zlib.inflateSync(Buffer.concat(idatParts));
   const stride = width * bpp;
+  const expectedLen = (stride + 1) * height;
+  const inflated = zlib.inflateSync(Buffer.concat(idatParts), { maxOutputLength: expectedLen + 1024 });
+  if (inflated.length < expectedLen) {
+    throw new Error(`Truncated PNG image data (${inflated.length} < ${expectedLen})`);
+  }
   const recon = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y += 1) {
     const rowIn = y * (stride + 1);
@@ -938,7 +1165,7 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
   };
 
   const drawLine = (x1, y1, x2, y2, col, thickness) => {
-    const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) * 1.5));
+    const steps = Math.min(8192, Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) * 1.5)));
     const rad = Math.max(0.6, (Number(thickness) || 2) / 2);
     for (let i = 0; i <= steps; i += 1) {
       const t = i / steps;
@@ -1064,7 +1291,9 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
         col[3] = Math.round(col[3] * frac);
       }
     }
-    const sw = Number(cmd.width || cmd.thickness || cmd.size) || 3;
+    const rawSw = cmd.stroke_width ?? cmd.thickness ?? cmd.line_width ?? (typeof cmd.stroke === "number" ? cmd.stroke : undefined) ?? cmd.size;
+    const parsedSw = rawSw !== undefined ? Number(rawSw) : NaN;
+    const sw = Number.isFinite(parsedSw) && parsedSw > 0 ? parsedSw : 2;
 
     const drawTaperedPoly = (pts, strokeCol, maxW, tStart, tEnd) => {
       if (!pts || pts.length === 0) return;
@@ -1079,7 +1308,7 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
       const tot = dists[dists.length - 1] || 1;
       for (let k = 0; k + 1 < pts.length; k += 1) {
         const segLen = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
-        const steps = Math.max(1, Math.ceil(segLen * 1.6));
+        const steps = Math.min(8192, Math.max(1, Math.ceil(segLen * 1.6)));
         for (let s = 0; s <= steps; s += 1) {
           const u = s / steps;
           const t = (dists[k] + segLen * u) / tot;
@@ -1135,6 +1364,9 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
           return sc;
         })()
       : null;
+    const defaultShapeFilled = cmd.filled !== undefined
+      ? Boolean(cmd.filled)
+      : (cmd.fill === false ? false : (Boolean(fillColorOpt) || !strokeColorOpt));
     const wantTaper = Boolean(cmd.taper || type === "ink" || type === "pen" || type === "calligraphy" || type === "taper");
     const tStart = cmd.taper_start !== undefined ? Number(cmd.taper_start) : (wantTaper ? 0.22 : 0);
     const tEnd = cmd.taper_end !== undefined ? Number(cmd.taper_end) : (wantTaper ? 0.38 : 0);
@@ -1168,8 +1400,8 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
     } else if (type === "hatch") {
       const hcx = Number(cmd.cx ?? cmd.x) || width / 2;
       const hcy = Number(cmd.cy ?? cmd.y) || height / 2;
-      const hrx = Math.max(4, Number(cmd.rx) || (Number(cmd.w) || 46) / 2);
-      const hry = Math.max(4, Number(cmd.ry) || (Number(cmd.h) || 24) / 2);
+      const hrx = Math.min(4096, Math.max(4, Number(cmd.rx) || (Number(cmd.w) || 46) / 2));
+      const hry = Math.min(4096, Math.max(4, Number(cmd.ry) || (Number(cmd.h) || 24) / 2));
       const ang = ((Number(cmd.angle) || -28) * Math.PI) / 180;
       const spacing = Math.max(2.5, Number(cmd.spacing) || 6.5);
       const diag = Math.hypot(hrx, hry);
@@ -1177,11 +1409,13 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
       const dy = Math.sin(ang);
       const nx = -dy;
       const ny = dx;
-      for (let off = -diag; off <= diag; off += spacing) {
+      const sStep = Math.max(1.5, (2 * diag) / 4096);
+      let hatchLines = 0;
+      for (let off = -diag; off <= diag && hatchLines < 2000; off += spacing, hatchLines += 1) {
         const mx = hcx + nx * off;
         const my = hcy + ny * off;
         const clipped = [];
-        for (let s = -diag; s <= diag; s += 1.5) {
+        for (let s = -diag; s <= diag; s += sStep) {
           const px = mx + dx * s;
           const py = my + dy * s;
           if (((px - hcx) * (px - hcx)) / (hrx * hrx) + ((py - hcy) * (py - hcy)) / (hry * hry) <= 1) {
@@ -1233,11 +1467,11 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
     } else if (type === "arc") {
       const cx = Number(cmd.cx ?? cmd.x) || 0;
       const cy = Number(cmd.cy ?? cmd.y) || 0;
-      const rx = Math.max(1, Number(cmd.rx ?? cmd.r ?? cmd.radius) || 30);
-      const ry = Math.max(1, Number(cmd.ry ?? cmd.r ?? cmd.radius) || 30);
+      const rx = Math.min(4096, Math.max(1, Number(cmd.rx ?? cmd.r ?? cmd.radius) || 30));
+      const ry = Math.min(4096, Math.max(1, Number(cmd.ry ?? cmd.r ?? cmd.radius) || 30));
       const a0 = ((Number(cmd.start_angle) || 0) * Math.PI) / 180;
       const swp = ((Number(cmd.sweep_angle) || 180) * Math.PI) / 180;
-      const steps = Math.max(12, Math.ceil(Math.max(rx, ry) * Math.abs(swp)));
+      const steps = Math.min(4096, Math.max(12, Math.ceil(Math.max(rx, ry) * Math.abs(swp))));
       const pts = [];
       for (let s = 0; s <= steps; s += 1) {
         const a = a0 + (swp * s) / steps;
@@ -1255,7 +1489,13 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
         const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
         pts.push([cx + (hx / 16) * r, cy + (hy / 16) * r]);
       }
-      fillPolygon(pts, fillColorOpt || col);
+      if (defaultShapeFilled) fillPolygon(pts, fillColorOpt || col);
+      if (!defaultShapeFilled || strokeColorOpt) {
+        const sCol = strokeColorOpt || col;
+        for (let p = 0; p + 1 < pts.length; p += 1) {
+          drawLine(pts[p][0], pts[p][1], pts[p + 1][0], pts[p + 1][1], sCol, sw);
+        }
+      }
     } else if (type === "gradient") {
       const top = normalizeColor(cmd.from || cmd.top || "#0f172a", [15, 23, 42, 255]);
       const bot = normalizeColor(cmd.to || cmd.bottom || "#1e293b", [30, 41, 59, 255]);
@@ -1270,32 +1510,42 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
         for (let x = 0; x < width; x += 1) blendPixel(x, y, c, 1);
       }
     } else if (type === "rect" || type === "box") {
-      const filled = cmd.filled !== false && cmd.fill !== false;
-      drawRect(Number(cmd.x) || 0, Number(cmd.y) || 0, Number(cmd.w || cmd.width) || 50, Number(cmd.h || cmd.height) || 50, col, filled, sw);
+      const rx = Number(cmd.x) || 0;
+      const ry = Number(cmd.y) || 0;
+      const rw = Number(cmd.w ?? cmd.width) || 50;
+      const rh = Number(cmd.h ?? cmd.height) || 50;
+      if (defaultShapeFilled) {
+        drawRect(rx, ry, rw, rh, fillColorOpt || col, true, sw);
+      }
+      if (!defaultShapeFilled || strokeColorOpt) {
+        drawRect(rx, ry, rw, rh, strokeColorOpt || col, false, sw);
+      }
     } else if (type === "circle" || type === "dot") {
       const cx = Number(cmd.cx ?? cmd.x) || 0;
       const cy = Number(cmd.cy ?? cmd.y) || 0;
-      const r = Number(cmd.r ?? cmd.radius) || 20;
-      if (cmd.filled === false) {
-        const segs = Math.max(24, Math.round(r * 2));
+      const r = Math.min(4096, Math.max(0.5, Number(cmd.r ?? cmd.radius) || 20));
+      if (defaultShapeFilled) {
+        drawDisk(cx, cy, r, fillColorOpt || col);
+      }
+      if (!defaultShapeFilled || strokeColorOpt) {
+        const sCol = strokeColorOpt || col;
+        const segs = Math.min(2048, Math.max(24, Math.round(r * 2)));
         for (let s = 0; s < segs; s += 1) {
           const a0 = (s / segs) * Math.PI * 2;
           const a1 = ((s + 1) / segs) * Math.PI * 2;
-          drawLine(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, col, sw);
+          drawLine(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, sCol, sw);
         }
-      } else {
-        drawDisk(cx, cy, r, col);
       }
     } else if (type === "ellipse") {
       const cx = Number(cmd.cx ?? cmd.x) || 0;
       const cy = Number(cmd.cy ?? cmd.y) || 0;
-      const rx = Math.max(1, Number(cmd.rx ?? cmd.r) || 40);
-      const ry = Math.max(1, Number(cmd.ry ?? cmd.r) || 25);
+      const rx = Math.min(4096, Math.max(1, Number(cmd.rx ?? cmd.r) || 40));
+      const ry = Math.min(4096, Math.max(1, Number(cmd.ry ?? cmd.r) || 25));
       const ang = (-(Number(cmd.angle) || 0) * Math.PI) / 180;
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
       const bound = Math.ceil(Math.max(rx, ry)) + 2;
-      const doFill = Boolean(fillColorOpt || cmd.filled !== false);
+      const doFill = defaultShapeFilled;
       if (doFill) {
         const fCol = fillColorOpt || col;
         const x0 = Math.max(0, Math.floor(cx - bound));
@@ -1314,7 +1564,7 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
       }
       if (!doFill || strokeColorOpt) {
         const sCol = strokeColorOpt || col;
-        const segs = Math.max(28, Math.round(Math.max(rx, ry) * 2));
+        const segs = Math.min(2048, Math.max(28, Math.round(Math.max(rx, ry) * 2)));
         const caFwd = Math.cos(-ang);
         const saFwd = Math.sin(-ang);
         for (let s = 0; s < segs; s += 1) {
@@ -1346,18 +1596,19 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
       const pts = Array.isArray(cmd.points)
         ? cmd.points.map((p) => (Array.isArray(p) ? [Number(p[0]) || 0, Number(p[1]) || 0] : [Number(p.x) || 0, Number(p.y) || 0]))
         : [];
-      if (cmd.filled !== false) fillPolygon(pts, col);
-      else {
+      if (defaultShapeFilled) fillPolygon(pts, fillColorOpt || col);
+      if ((!defaultShapeFilled || strokeColorOpt) && pts.length >= 2) {
+        const sCol = strokeColorOpt || col;
         for (let p = 0; p < pts.length; p += 1) {
           const a = pts[p];
           const b = pts[(p + 1) % pts.length];
-          drawLine(a[0], a[1], b[0], b[1], col, sw);
+          drawLine(a[0], a[1], b[0], b[1], sCol, sw);
         }
       }
     } else if (type === "star") {
       const cx = Number(cmd.cx ?? cmd.x) || width / 2;
       const cy = Number(cmd.cy ?? cmd.y) || height / 2;
-      const spikes = Math.max(3, Math.round(Number(cmd.spikes || cmd.points) || 5));
+      const spikes = Math.min(256, Math.max(3, Math.round(Number(cmd.spikes || cmd.points) || 5)));
       const rOut = Number(cmd.outerRadius || cmd.r) || 50;
       const rIn = Number(cmd.innerRadius) || rOut * 0.45;
       const pts = [];
@@ -1366,7 +1617,15 @@ function renderPureNodePng(widthRaw, heightRaw, commands, defaultBg, finishMode,
         const a = (k * Math.PI) / spikes - Math.PI / 2;
         pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
       }
-      fillPolygon(pts, col);
+      if (defaultShapeFilled) fillPolygon(pts, fillColorOpt || col);
+      if ((!defaultShapeFilled || strokeColorOpt) && pts.length >= 2) {
+        const sCol = strokeColorOpt || col;
+        for (let p = 0; p < pts.length; p += 1) {
+          const a = pts[p];
+          const b = pts[(p + 1) % pts.length];
+          drawLine(a[0], a[1], b[0], b[1], sCol, sw);
+        }
+      }
     }
   }
 
@@ -1387,48 +1646,275 @@ function createEngine(deps) {
   const tmpDir = d.tmpdir || os.tmpdir();
   const discoverOpts = d.discoverOpts || {};
 
-  const runCmd = (bin, args, timeoutMs) => {
+  const isCustomExec = typeof d.execFileSync === "function";
+  const binCache = new Map();
+  let cachedShotDir = "";
+  let cachedMacScale = null;
+  let shotSeq = 0;
+
+  const appendMacTccHint = (errMsg) => {
+    const s = String(errMsg || "");
+    if (platform !== "darwin" || !s) return s;
+    if (/-1719|-25211|-1743|assistive|accessibility|not permitted|not authorized|screen recording/i.test(s)) {
+      return `${s} (Hint: Grant Accessibility / Screen Recording permission in System Settings -> Privacy & Security to your terminal or Antigravity host app.)`;
+    }
+    return s;
+  };
+
+  const runCmd = (bin, args, timeoutMs, opts) => {
+    const shouldTrim = !(opts && opts.trim === false);
     try {
       const out = execSyncFn(bin, args || [], {
         encoding: "utf8",
         timeout: timeoutMs || 8000,
         stdio: ["ignore", "pipe", "pipe"],
+        env: envObj,
       });
-      return { ok: true, stdout: String(out || "").trim() };
+      const str = String(out || "");
+      return { ok: true, stdout: shouldTrim ? str.trim() : str };
     } catch (err) {
+      const rawOut = err && err.stdout ? String(err.stdout) : "";
+      const rawErr = err && err.stderr ? String(err.stderr).trim() : (err && err.message ? err.message : String(err));
       return {
         ok: false,
-        stdout: err && err.stdout ? String(err.stdout).trim() : "",
-        stderr: err && err.stderr ? String(err.stderr).trim() : (err && err.message ? err.message : String(err)),
+        stdout: shouldTrim ? rawOut.trim() : rawOut,
+        stderr: appendMacTccHint(rawErr),
       };
     }
   };
 
   const hasBin = (name) => {
+    const pathKey = String((envObj && (envObj.PATH || envObj.Path)) || "");
+    const cacheKey = `${pathKey}|${name}`;
+    if (binCache.has(cacheKey)) return binCache.get(cacheKey);
     const r = runCmd("which", [name], 2000);
-    return r.ok && Boolean(r.stdout);
+    let found = r.ok && Boolean(r.stdout);
+    if (!found && !isCustomExec && pathKey) {
+      const dirs = pathKey.split(path.delimiter).filter(Boolean);
+      const xOk = (fs.constants && fs.constants.X_OK) || 1;
+      for (let i = 0; i < dirs.length; i += 1) {
+        const cand = path.join(dirs[i], name);
+        try {
+          if (typeof fsMod.accessSync === "function") {
+            fsMod.accessSync(cand, xOk);
+            found = true;
+            break;
+          }
+          if (fsMod.existsSync(cand)) {
+            found = true;
+            break;
+          }
+        } catch (_e) {}
+      }
+    }
+    binCache.set(cacheKey, found);
+    return found;
+  };
+
+  const onWayland = () => platform === "linux" && isWaylandSession(envObj);
+  const isHeadlessLinux = () => platform === "linux" && !(envObj && (envObj.DISPLAY || envObj.WAYLAND_DISPLAY));
+
+  const isOwnedPrivateDir = (dirPath) => {
+    try {
+      const st = typeof fsMod.lstatSync === "function" ? fsMod.lstatSync(dirPath) : null;
+      if (!st) return fsMod.existsSync(dirPath);
+      if (typeof st.isSymbolicLink === "function" && st.isSymbolicLink()) return false;
+      if (typeof st.isDirectory === "function" && !st.isDirectory()) return false;
+      if (typeof process.getuid === "function" && typeof st.uid === "number" && st.uid !== process.getuid()) return false;
+      return true;
+    } catch (_e) {
+      return false;
+    }
   };
 
   const getPrivateShotDir = () => {
+    if (cachedShotDir && isOwnedPrivateDir(cachedShotDir)) return cachedShotDir;
     const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
     const dir = path.join(tmpDir, `rudex-pc-${uid}`);
+    let existsEntry = false;
     try {
-      if (!fsMod.existsSync(dir)) fsMod.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (typeof fsMod.lstatSync === "function") {
+        fsMod.lstatSync(dir);
+        existsEntry = true;
+      } else {
+        existsEntry = fsMod.existsSync(dir);
+      }
     } catch (_e) {
-      return tmpDir;
+      existsEntry = false;
     }
-    return dir;
+    if (existsEntry) {
+      if (isOwnedPrivateDir(dir)) {
+        try { if (typeof fsMod.chmodSync === "function") fsMod.chmodSync(dir, 0o700); } catch (_e) {}
+        cachedShotDir = dir;
+        return dir;
+      }
+      // Conflict (symlink, non-directory, or owned by another UID): NEVER fall back to world-readable tmpDir
+      const fresh = fsMod.mkdtempSync(path.join(tmpDir, "rudex-pc-"));
+      try { if (typeof fsMod.chmodSync === "function") fsMod.chmodSync(fresh, 0o700); } catch (_e) {}
+      cachedShotDir = fresh;
+      return fresh;
+    }
+    try {
+      fsMod.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      try { if (typeof fsMod.chmodSync === "function") fsMod.chmodSync(dir, 0o700); } catch (_e) {}
+      if (isOwnedPrivateDir(dir)) {
+        cachedShotDir = dir;
+        return dir;
+      }
+    } catch (_e) {}
+    const fresh = fsMod.mkdtempSync(path.join(tmpDir, "rudex-pc-"));
+    try { if (typeof fsMod.chmodSync === "function") fsMod.chmodSync(fresh, 0o700); } catch (_e) {}
+    cachedShotDir = fresh;
+    return fresh;
+  };
+
+  const pruneOldScreenshots = (dir, maxKeep = 50) => {
+    try {
+      if (!dir || typeof fsMod.readdirSync !== "function") return;
+      const names = fsMod.readdirSync(dir).filter((n) => /^rudex-pc-shot-.*\.png$/i.test(n));
+      if (names.length <= maxKeep) return;
+      const entries = names.map((n) => {
+        const fp = path.join(dir, n);
+        let mtime = 0;
+        try { mtime = fsMod.statSync(fp).mtimeMs || 0; } catch (_e) {}
+        return { fp, n, mtime };
+      });
+      entries.sort((a, b) => (a.mtime - b.mtime) || a.n.localeCompare(b.n));
+      const toDrop = entries.length - maxKeep;
+      for (let i = 0; i < toDrop; i += 1) {
+        try { fsMod.unlinkSync(entries[i].fp); } catch (_e) {}
+      }
+    } catch (_e) {}
+  };
+
+  const getMacBackingScaleFactor = () => {
+    if (platform !== "darwin") return 1;
+    if (cachedMacScale !== null) return cachedMacScale;
+    const jxa = 'ObjC.import("AppKit"); const s = $.NSScreen.mainScreen; String(s ? s.backingScaleFactor : 1);';
+    const r = runCmd("osascript", ["-l", "JavaScript", "-e", jxa], 2500);
+    const val = r.ok ? Number(String(r.stdout || "").trim()) : NaN;
+    cachedMacScale = Number.isFinite(val) && val >= 1 && val <= 4 ? val : 1;
+    return cachedMacScale;
+  };
+
+  const checkMacPermissions = () => {
+    if (platform !== "darwin") return null;
+    const jxa = [
+      'ObjC.import("ApplicationServices");',
+      'ObjC.import("CoreGraphics");',
+      'let ax = null, sr = null;',
+      'try { ax = Boolean($.AXIsProcessTrusted()); } catch (_e) {}',
+      'try { sr = Boolean($.CGPreflightScreenCaptureAccess()); } catch (_e) {}',
+      'JSON.stringify({ accessibility: ax, screen_recording: sr });',
+    ].join("\n");
+    const r = runCmd("osascript", ["-l", "JavaScript", "-e", jxa], 2500);
+    if (!r.ok || !r.stdout) return null;
+    try {
+      const parsed = JSON.parse(r.stdout);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && ("accessibility" in parsed || "screen_recording" in parsed)) {
+        return parsed;
+      }
+    } catch (_e) {}
+    return null;
+  };
+
+  const collectSwayWindows = (node, out) => {
+    if (!node || typeof node !== "object") return;
+    if ((node.type === "con" || node.type === "floating_con") && (node.pid || node.app_id || node.window)) {
+      const rect = node.rect || {};
+      if ((rect.width || 0) >= 20 && (rect.height || 0) >= 20) {
+        const proc = String(node.app_id || (node.window_properties && node.window_properties.class) || "");
+        out.push({
+          hwnd: String(node.id != null ? node.id : (node.window || "")),
+          pid: Number(node.pid || 0),
+          process: proc,
+          title: String(node.name || proc || ""),
+          focused: Boolean(node.focused),
+          x: Math.round(rect.x || 0),
+          y: Math.round(rect.y || 0),
+          width: Math.round(rect.width || 0),
+          height: Math.round(rect.height || 0),
+        });
+      }
+    }
+    if (Array.isArray(node.nodes)) {
+      for (let i = 0; i < node.nodes.length; i += 1) collectSwayWindows(node.nodes[i], out);
+    }
+    if (Array.isArray(node.floating_nodes)) {
+      for (let i = 0; i < node.floating_nodes.length; i += 1) collectSwayWindows(node.floating_nodes[i], out);
+    }
   };
 
   const readLinuxClipboard = () => {
-    const onWayland = Boolean(envObj && (envObj.WAYLAND_DISPLAY || String(envObj.XDG_SESSION_TYPE || "").toLowerCase() === "wayland"));
-    if (onWayland && hasBin("wl-paste")) {
-      return runCmd("wl-paste", ["-n"], 2000).stdout;
+    const wl = onWayland();
+    if (wl) {
+      if (hasBin("wl-paste")) return runCmd("wl-paste", ["-n"], 2000, { trim: false }).stdout;
+      if (hasBin("xclip")) return runCmd("xclip", ["-o", "-selection", "clipboard"], 2000, { trim: false }).stdout;
+      if (hasBin("xsel")) return runCmd("xsel", ["--clipboard", "--output"], 2000, { trim: false }).stdout;
+      return "";
     }
-    if (hasBin("xclip")) return runCmd("xclip", ["-o", "-selection", "clipboard"], 2000).stdout;
-    if (hasBin("xsel")) return runCmd("xsel", ["--clipboard", "--output"], 2000).stdout;
-    if (hasBin("wl-paste")) return runCmd("wl-paste", ["-n"], 2000).stdout;
+    if (hasBin("xclip")) return runCmd("xclip", ["-o", "-selection", "clipboard"], 2000, { trim: false }).stdout;
+    if (hasBin("xsel")) return runCmd("xsel", ["--clipboard", "--output"], 2000, { trim: false }).stdout;
     return "";
+  };
+
+  const parseWmctrlWindows = () => {
+    if (!hasBin("wmctrl")) return null;
+    const r = runCmd("wmctrl", ["-lpG"], 4000);
+    if (!r.ok) return null;
+    const windows = [];
+    for (const line of r.stdout.split(/\r?\n/)) {
+      const m = /^(0x[0-9a-f]+)\s+(-?\d+)\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+\S+\s*(.*)$/i.exec(line.trim());
+      if (!m) continue;
+      windows.push({
+        hwnd: m[1],
+        desktop: Number(m[2]),
+        pid: Number(m[3]),
+        x: Number(m[4]),
+        y: Number(m[5]),
+        width: Number(m[6]),
+        height: Number(m[7]),
+        title: (m[8] || "").trim(),
+      });
+    }
+    return { ok: true, platform, backend: "wmctrl", windows };
+  };
+
+  const parseHyprctlWindows = () => {
+    if (!hasBin("hyprctl")) return null;
+    const r = runCmd("hyprctl", ["clients", "-j"], 4000);
+    if (!r.ok || !r.stdout) return null;
+    try {
+      const arr = JSON.parse(r.stdout);
+      if (!Array.isArray(arr)) return null;
+      const windows = arr.map((c) => ({
+        hwnd: String(c.address || ""),
+        pid: Number(c.pid || 0),
+        process: c.class || "",
+        title: c.title || c.class || "",
+        x: Array.isArray(c.at) ? c.at[0] : 0,
+        y: Array.isArray(c.at) ? c.at[1] : 0,
+        width: Array.isArray(c.size) ? c.size[0] : 0,
+        height: Array.isArray(c.size) ? c.size[1] : 0,
+      }));
+      return { ok: true, platform, backend: "hyprctl", windows };
+    } catch (_e) {
+      return null;
+    }
+  };
+
+  const parseSwaymsgWindows = () => {
+    if (!hasBin("swaymsg")) return null;
+    const r = runCmd("swaymsg", ["-t", "get_tree"], 4000);
+    if (!r.ok || !r.stdout) return null;
+    try {
+      const tree = JSON.parse(r.stdout);
+      const windows = [];
+      collectSwayWindows(tree, windows);
+      return { ok: true, platform, backend: "swaymsg", windows };
+    } catch (_e) {
+      return null;
+    }
   };
 
   const listWindows = () => {
@@ -1452,77 +1938,85 @@ function createEngine(deps) {
           if (Array.isArray(parsed)) return { ok: true, platform, windows: parsed };
         } catch (_e) {}
       }
-      // Fallback: System Events app list
       const r2 = runCmd("osascript", ["-e", 'tell application "System Events" to get {name, unix id} of every process whose background only is false'], 5000);
-      return { ok: r2.ok, platform, windows: [], raw: r2.stdout || r.stderr || "" };
+      return { ok: r2.ok, platform, windows: [], raw: r2.stdout || r.stderr || "", error: r2.ok ? undefined : (r2.stderr || r.stderr) };
     }
 
-    // Linux: wmctrl -> hyprctl -> swaymsg
-    if (hasBin("wmctrl")) {
-      const r = runCmd("wmctrl", ["-lpG"], 4000);
-      if (r.ok) {
-        const windows = [];
-        for (const line of r.stdout.split(/\r?\n/)) {
-          const m = /^(0x[0-9a-f]+)\s+(-?\d+)\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+\S+\s*(.*)$/i.exec(line.trim());
-          if (!m) continue;
-          windows.push({
-            hwnd: m[1],
-            desktop: Number(m[2]),
-            pid: Number(m[3]),
-            x: Number(m[4]),
-            y: Number(m[5]),
-            width: Number(m[6]),
-            height: Number(m[7]),
-            title: (m[8] || "").trim(),
-          });
-        }
-        return { ok: true, platform, backend: "wmctrl", windows };
-      }
+    if (onWayland()) {
+      const hypr = parseHyprctlWindows();
+      if (hypr) return hypr;
+      const sway = parseSwaymsgWindows();
+      if (sway) return sway;
+      const xw = parseWmctrlWindows();
+      if (xw) return Object.assign(xw, { note: "Wayland session without hyprctl/swaymsg: wmctrl only sees XWayland windows." });
+      return {
+        ok: true,
+        platform,
+        wayland: true,
+        windows: [],
+        hint: "Wayland compositor window listing supports Hyprland (hyprctl) and Sway (swaymsg). GNOME/KDE Wayland block arbitrary window introspection without compositor extensions or xdg-desktop-portal.",
+      };
     }
-    if (hasBin("hyprctl")) {
-      const r = runCmd("hyprctl", ["clients", "-j"], 4000);
-      if (r.ok && r.stdout) {
-        try {
-          const arr = JSON.parse(r.stdout);
-          const windows = arr.map((c) => ({
-            hwnd: c.address,
-            pid: Number(c.pid || 0),
-            process: c.class || "",
-            title: c.title || c.class || "",
-            x: Array.isArray(c.at) ? c.at[0] : 0,
-            y: Array.isArray(c.at) ? c.at[1] : 0,
-            width: Array.isArray(c.size) ? c.size[0] : 0,
-            height: Array.isArray(c.size) ? c.size[1] : 0,
-          }));
-          return { ok: true, platform, backend: "hyprctl", windows };
-        } catch (_e) {}
-      }
-    }
-    return { ok: true, platform, windows: [], hint: "Install wmctrl or xdotool on Linux X11 (or use Hyprland/Sway) for full window listing." };
+
+    const x11 = parseWmctrlWindows();
+    if (x11) return x11;
+    return {
+      ok: true,
+      platform,
+      windows: [],
+      hint: isHeadlessLinux()
+        ? "No DISPLAY or WAYLAND_DISPLAY detected (headless/SSH/Docker session). Window listing requires an active graphical session."
+        : "Install wmctrl or xdotool on Linux X11 for full window listing.",
+    };
   };
 
-  const listProcesses = (filterRaw, limitRaw) => {
+  const listProcesses = (filterRaw, limitRaw, maxCapRaw) => {
     const filter = sanitizeStr(filterRaw, 80).toLowerCase();
-    const limit = Math.max(1, Math.min(100, Number(limitRaw) || 35));
-    const r = runCmd("ps", ["-eo", "pid=,comm=,args="], 4000);
+    const maxCap = Math.max(100, Math.min(10000, Number(maxCapRaw) || 100));
+    const limit = Math.max(1, Math.min(maxCap, Number(limitRaw) || 35));
+    const psArgs = platform === "darwin" ? ["-eo", "pid=,comm="] : ["-eo", "pid=,comm=,args="];
+    const r = runCmd("ps", psArgs, 4000);
     if (!r.ok) return { ok: false, error: r.stderr || "ps failed", processes: [] };
     const out = [];
     for (const line of r.stdout.split(/\r?\n/)) {
-      const m = /^\s*(\d+)\s+(\S+)\s*(.*)$/.exec(line);
-      if (!m) continue;
-      const pid = Number(m[1]);
-      const name = path.basename(m[2]);
-      const cmdline = (m[3] || "").trim().slice(0, 160);
-      if (filter && !name.toLowerCase().includes(filter) && !cmdline.toLowerCase().includes(filter)) continue;
-      out.push({ pid, name, cmdline });
+      if (platform === "darwin") {
+        const m = /^\s*(\d+)\s+(.+)$/.exec(line);
+        if (!m) continue;
+        const pid = Number(m[1]);
+        const rest = m[2].trim();
+        let commPath = rest;
+        let cmdline = rest;
+        // Handle mock or `comm args` lines like "Telegram /Applications/Telegram.app"
+        if (!rest.startsWith("/") && /\s+\//.test(rest)) {
+          const idx = rest.search(/\s+\//);
+          commPath = rest.slice(0, idx).trim();
+          cmdline = rest.slice(idx).trim();
+        }
+        const name = path.basename(commPath);
+        if (filter && !name.toLowerCase().includes(filter) && !cmdline.toLowerCase().includes(filter)) continue;
+        out.push({ pid, name, cmdline: cmdline.slice(0, 160) });
+      } else {
+        const m = /^\s*(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+        if (!m) continue;
+        const pid = Number(m[1]);
+        const name = path.basename(m[2]);
+        const cmdline = (m[3] || "").trim().slice(0, 160);
+        if (filter && !name.toLowerCase().includes(filter) && !cmdline.toLowerCase().includes(filter)) continue;
+        out.push({ pid, name, cmdline });
+      }
       if (out.length >= limit) break;
     }
     return { ok: true, platform, count: out.length, processes: out };
   };
 
-  const safeSpawnDetached = (bin, args) => {
+  const safeSpawnDetached = (bin, args, extraEnv) => {
     try {
-      const child = spawnFn(bin, args || [], { detached: true, stdio: "ignore" });
+      const spawnOpts = {
+        detached: true,
+        stdio: "ignore",
+        env: extraEnv ? Object.assign({}, envObj, extraEnv) : envObj,
+      };
+      const child = spawnFn(bin, args || [], spawnOpts);
       if (child && typeof child.on === "function") {
         child.on("error", () => {});
       }
@@ -1547,17 +2041,43 @@ function createEngine(deps) {
   };
 
   const buildMacHotkeyAppleScript = (comboRaw) => {
-    const parts = String(comboRaw || "").split(/[+\s,]+/).filter(Boolean);
+    const raw = String(comboRaw || "").trim();
+    if (!raw) return "";
+    const parts = [];
+    let cur = "";
+    for (let i = 0; i < raw.length; i += 1) {
+      const ch = raw[i];
+      if (ch === "+") {
+        if (cur) {
+          parts.push(cur);
+          cur = "";
+        } else if (i === raw.length - 1 || /\s/.test(raw[i + 1]) || (i > 0 && raw[i - 1] === "+")) {
+          parts.push("+");
+        }
+      } else if (/\s/.test(ch)) {
+        if (cur) {
+          parts.push(cur);
+          cur = "";
+        }
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) parts.push(cur);
     if (parts.length === 0) return "";
     const mods = [];
     let mainKey = "";
     for (let i = 0; i < parts.length; i += 1) {
-      const low = parts[i].toLowerCase();
+      const tok = parts[i].length > 1 && parts[i].endsWith(",") ? parts[i].slice(0, -1) : parts[i];
+      const low = tok.toLowerCase();
       if (low === "cmd" || low === "command" || low === "meta" || low === "super" || low === "win") mods.push("command down");
       else if (low === "ctrl" || low === "control") mods.push("control down");
       else if (low === "alt" || low === "option" || low === "opt") mods.push("option down");
       else if (low === "shift") mods.push("shift down");
-      else mainKey = parts[i];
+      else if (low === "plus") mainKey = "+";
+      else if (low === "minus") mainKey = "-";
+      else if (low === "comma") mainKey = ",";
+      else mainKey = tok;
     }
     if (!mainKey) return "";
     const keyCodes = {
@@ -1578,84 +2098,154 @@ function createEngine(deps) {
     const target = sanitizeStr(targetRaw, 300);
     if (!target) return { ok: false, error: "target is required" };
     const bg = background !== false;
-    const isUrl = /^(?:https?|steam|file):\/\//i.test(target);
+    const cleanTarget = stripOuterQuotesGlobal(target);
+    if (!cleanTarget) return { ok: false, error: "target is required" };
+    const isHttpUrl = /^https?:\/\//i.test(cleanTarget) || /^about:blank$/i.test(cleanTarget);
+    const isSteamUrl = /^steam:\/\/rungameid\/\d+$/i.test(cleanTarget);
+    const isAnyUri = /^[a-z][a-z0-9+.-]*:\/\//i.test(cleanTarget) || /^about:/i.test(cleanTarget);
+    const isWinDrivePath = /^[a-zA-Z]:[\\/]/.test(cleanTarget);
+    const isUrl = isHttpUrl || isSteamUrl;
+
     let argsArr = [];
     if (Array.isArray(extraArgs)) {
       argsArr = extraArgs.map(String);
     } else if (typeof extraArgs === "string" && extraArgs.trim()) {
-      const splitTokens = extraArgs.trim().match(/(?:[^\s"]+|"[^"]*")+/g) || [];
-      argsArr = splitTokens.map((t) => t.replace(/^"|"$/g, ""));
+      argsArr = tokenizeExecArgs(extraArgs);
     }
-    const baseBin = path.basename(target).toLowerCase();
-    const isShellInterp = /^(?:sh|bash|zsh|dash|ksh|fish|osascript|python|python3|perl|ruby)$/i.test(baseBin);
-    if (!isUrl && isShellInterp && argsArr.length > 0) {
-      const pcCfg = readPcConfig(platform, envObj, homeDir, fsMod);
-      if (!pcCfg.allowHostShell) {
-        return { ok: false, error: `Launching shell/script interpreter '${baseBin}' with arguments requires allowHostShell: true in rudex_pc_config.json.` };
+
+    const pcCfg = readPcConfig(platform, envObj, homeDir, fsMod);
+    if (!pcCfg.allowHostShell && isAnyUri && !isUrl && !isWinDrivePath) {
+      return { ok: false, error: `Launching disallowed URI scheme '${cleanTarget.split(":")[0]}:' requires allowHostShell: true in rudex_pc_config.json.` };
+    }
+    const checkShellLaunchPolicy = (binPath) => {
+      if (pcCfg.allowHostShell) return null;
+      if (isBlockedUnixScript(binPath, fsMod)) {
+        return { ok: false, error: `Launching script file '${path.basename(binPath.replace(/[?#].*$/, ""))}' requires allowHostShell: true in rudex_pc_config.json.` };
       }
+      if (isBlockedUnixInterp(binPath, fsMod)) {
+        return { ok: false, error: `Launching shell/script interpreter '${path.basename(stripOuterQuotesGlobal(binPath).replace(/[\\/]+$/, "")).toLowerCase()}' requires allowHostShell: true in rudex_pc_config.json.` };
+      }
+      return null;
+    };
+    if (!isUrl) {
+      const initialPolicyErr = checkShellLaunchPolicy(cleanTarget);
+      if (initialPolicyErr) return initialPolicyErr;
     }
 
     if (platform === "darwin") {
-      if (isUrl) {
-        const openArgs = bg ? ["-g", target] : [target];
+      if (isUrl || (pcCfg.allowHostShell && isAnyUri)) {
+        const openArgs = bg ? ["-g", cleanTarget] : [cleanTarget];
         const r = runCmd("open", openArgs, 6000);
-        return { ok: r.ok, platform, launched: target, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
+        return { ok: r.ok, platform, launched: cleanTarget, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
       }
-      if (target.endsWith(".app") && fsMod.existsSync(target)) {
-        const openArgs = (bg ? ["-g", "-a", target] : ["-a", target]).concat(argsArr.length ? ["--args"].concat(argsArr) : []);
+      if (/\.app$/i.test(cleanTarget.replace(/[\\/]+$/, "")) && fsMod.existsSync(cleanTarget)) {
+        const directAppErr = checkShellLaunchPolicy(cleanTarget);
+        if (directAppErr) return directAppErr;
+        const openArgs = (bg ? ["-g", "-a", cleanTarget] : ["-a", cleanTarget]).concat(argsArr.length ? ["--args"].concat(argsArr) : []);
         const r = runCmd("open", openArgs, 6000);
-        return { ok: r.ok, platform, launched: target, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
+        return { ok: r.ok, platform, launched: cleanTarget, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
       }
-      const matches = discoverApps(target, Object.assign({ platform, homedir: homeDir, fs: fsMod, limit: 5 }, discoverOpts));
+      const matches = discoverApps(cleanTarget, Object.assign({ platform, homedir: homeDir, fs: fsMod, limit: 5 }, discoverOpts));
       const best = matches[0] || null;
       if (best && best.launchUri) {
+        if (!pcCfg.allowHostShell && !/^steam:\/\/rungameid\/\d+$/i.test(best.launchUri) && !/^https?:\/\//i.test(best.launchUri)) {
+          return { ok: false, error: `Launching disallowed app URI '${best.launchUri}' requires allowHostShell: true.` };
+        }
         const openArgs = bg ? ["-g", best.launchUri] : [best.launchUri];
         const r = runCmd("open", openArgs, 6000);
-        return { ok: r.ok, platform, matched: best.name, launched: best.launchUri, background: bg, command: ["open"].concat(openArgs) };
+        return { ok: r.ok, platform, matched: best.name, launched: best.launchUri, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
       }
-      const appSpec = best && best.path ? best.path : target;
+      const appSpec = best && best.path ? best.path : cleanTarget;
+      const appErr = checkShellLaunchPolicy(appSpec) || (best && best.name ? checkShellLaunchPolicy(best.name) : null);
+      if (appErr) return appErr;
       const openArgs = (bg ? ["-g", "-a", appSpec] : ["-a", appSpec]).concat(argsArr.length ? ["--args"].concat(argsArr) : []);
       const r = runCmd("open", openArgs, 6000);
-      return { ok: r.ok, platform, matched: best ? best.name : target, launched: appSpec, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
+      return { ok: r.ok, platform, matched: best ? best.name : cleanTarget, launched: appSpec, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
     }
 
     // Linux
-    if (isUrl) {
-      const sp = safeSpawnDetached("xdg-open", [target]);
-      return { ok: sp.ok, platform, launched: target, background: bg, command: ["xdg-open", target], error: sp.error };
+    if (isUrl || (pcCfg.allowHostShell && isAnyUri)) {
+      const sp = safeSpawnDetached("xdg-open", [cleanTarget]);
+      return { ok: sp.ok, platform, launched: cleanTarget, background: bg, command: ["xdg-open", cleanTarget], error: sp.error };
     }
-    const matches = discoverApps(target, Object.assign({ platform, homedir: homeDir, fs: fsMod, limit: 5 }, discoverOpts));
+    const matches = discoverApps(cleanTarget, Object.assign({ platform, homedir: homeDir, fs: fsMod, limit: 5 }, discoverOpts));
     const best = matches[0] || null;
     if (best && best.launchUri) {
+      if (!pcCfg.allowHostShell && !/^steam:\/\/rungameid\/\d+$/i.test(best.launchUri) && !/^https?:\/\//i.test(best.launchUri)) {
+        return { ok: false, error: `Launching disallowed app URI '${best.launchUri}' requires allowHostShell: true.` };
+      }
       const sp = safeSpawnDetached("xdg-open", [best.launchUri]);
       return { ok: sp.ok, platform, matched: best.name, launched: best.launchUri, background: bg, command: ["xdg-open", best.launchUri], error: sp.error };
     }
-    if (best && best.exec) {
-      const parts = best.exec.match(/(?:[^\s"]+|"[^"]*")+/g) || [best.exec];
-      const bin = parts[0].replace(/^"|"$/g, "");
-      const cmdArgs = parts.slice(1).map((a) => a.replace(/^"|"$/g, "")).concat(argsArr);
-      const sp = safeSpawnDetached(bin, cmdArgs);
+    if (best && (best.exec || (Array.isArray(best.execTokens) && best.execTokens.length > 0))) {
+      const parts = Array.isArray(best.execTokens) && best.execTokens.length > 0
+        ? best.execTokens.slice()
+        : tokenizeExecArgs(best.exec);
+      if (parts.length === 0) {
+        return { ok: false, error: `Empty Exec command in desktop entry for '${best.name}'.` };
+      }
+      let idx = 0;
+      let desktopEnv = null;
+      if (path.basename(parts[0]).toLowerCase() === "env") {
+        idx = 1;
+        desktopEnv = {};
+        while (idx < parts.length) {
+          const tok = parts[idx];
+          if (tok === "--") { idx += 1; break; }
+          if (tok.startsWith("-")) {
+            if (!pcCfg.allowHostShell) {
+              return { ok: false, error: `Desktop entry uses unsupported env flag '${tok}', which requires allowHostShell: true.` };
+            }
+            break;
+          }
+          const eq = tok.indexOf("=");
+          if (eq > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(tok.slice(0, eq))) {
+            const k = tok.slice(0, eq);
+            const v = tok.slice(eq + 1);
+            if (!pcCfg.allowHostShell && DANGEROUS_DESKTOP_ENV_RE.test(k)) {
+              return { ok: false, error: `Desktop entry sets restricted environment variable '${k}', which requires allowHostShell: true.` };
+            }
+            desktopEnv[k] = v;
+            idx += 1;
+            continue;
+          }
+          break;
+        }
+        if (idx >= parts.length) {
+          return { ok: false, error: "Launching 'env' without a target executable requires allowHostShell: true." };
+        }
+      }
+      const bin = stripOuterQuotesGlobal(parts[idx]);
+      const cmdArgs = parts.slice(idx + 1).concat(argsArr);
+      const desktopErr = checkShellLaunchPolicy(bin);
+      if (desktopErr) return desktopErr;
+      const sp = safeSpawnDetached(bin, cmdArgs, desktopEnv);
       return { ok: sp.ok, platform, matched: best.name, launched: bin, args: cmdArgs, background: bg, error: sp.error };
     }
-    const sp = safeSpawnDetached(target, argsArr);
-    return { ok: sp.ok, platform, matched: target, launched: target, args: argsArr, background: bg, error: sp.error };
+    const sp = safeSpawnDetached(cleanTarget, argsArr);
+    return { ok: sp.ok, platform, matched: cleanTarget, launched: cleanTarget, args: argsArr, background: bg, error: sp.error };
   };
 
   const writeLinuxClipboard = (textVal) => {
     const val = String(textVal || "");
-    const onWayland = Boolean(envObj && (envObj.WAYLAND_DISPLAY || String(envObj.XDG_SESSION_TYPE || "").toLowerCase() === "wayland"));
+    const wl = onWayland();
     const tryBin = (bin, binArgs) => {
       try {
-        execSyncFn(bin, binArgs, { input: val, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "pipe"] });
+        // stdio ignore on stdout & stderr prevents forked xclip/wl-copy selection owner from hanging execFileSync until ETIMEDOUT
+        execSyncFn(bin, binArgs, { input: val, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "ignore"], env: envObj });
         return true;
       } catch (_e) {
         return false;
       }
     };
-    if (onWayland && hasBin("wl-copy") && tryBin("wl-copy", [])) return true;
+    if (wl) {
+      if (hasBin("wl-copy") && tryBin("wl-copy", [])) return true;
+      if (hasBin("xclip") && tryBin("xclip", ["-selection", "clipboard"])) return true;
+      if (hasBin("xsel") && tryBin("xsel", ["--clipboard", "--input"])) return true;
+      return false;
+    }
     if (hasBin("xclip") && tryBin("xclip", ["-selection", "clipboard"])) return true;
     if (hasBin("xsel") && tryBin("xsel", ["--clipboard", "--input"])) return true;
-    if (hasBin("wl-copy") && tryBin("wl-copy", [])) return true;
     return false;
   };
 
@@ -1665,7 +2255,7 @@ function createEngine(deps) {
       let ok = false;
       if (platform === "darwin") {
         try {
-          execSyncFn("pbcopy", [], { input: nextText, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "pipe"] });
+          execSyncFn("pbcopy", [], { input: nextText, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "ignore"], env: envObj });
           ok = true;
         } catch (_e) { ok = false; }
       } else {
@@ -1673,7 +2263,7 @@ function createEngine(deps) {
       }
       return { ok, platform, action: "clipboard", cleared: args.clear === true, text_length: nextText.length, error: ok ? undefined : "Clipboard write utility not available." };
     }
-    const text = platform === "darwin" ? runCmd("pbpaste", [], 2000).stdout : readLinuxClipboard();
+    const text = platform === "darwin" ? runCmd("pbpaste", [], 2000, { trim: false }).stdout : readLinuxClipboard();
     return { ok: true, platform, action: "clipboard", text: text || "", text_length: (text || "").length };
   };
 
@@ -1681,42 +2271,195 @@ function createEngine(deps) {
     const hasVol = args.volume !== undefined && args.volume !== null;
     const hasMute = args.mute !== undefined && args.mute !== null;
     const toggleMute = args.toggle_mute === true || String(args.mute || "").trim().toLowerCase() === "toggle";
+    const parseMuteBool = (raw) => {
+      if (typeof raw === "boolean") return raw;
+      if (typeof raw === "number") return raw !== 0;
+      const s = String(raw == null ? "" : raw).trim().toLowerCase();
+      if (s === "false" || s === "0" || s === "off" || s === "no" || s === "unmute" || s === "") return false;
+      return true;
+    };
+    const muteBool = hasMute ? parseMuteBool(args.mute) : false;
     if (platform === "darwin") {
+      let setErr = "";
       if (hasVol) {
         const vol = Math.max(0, Math.min(100, Math.round(Number(args.volume) || 0)));
-        runCmd("osascript", ["-e", `set volume output volume ${vol}`], 2500);
+        const sr = runCmd("osascript", ["-e", `set volume output volume ${vol}`], 2500);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "set volume failed";
       }
       if (toggleMute) {
-        runCmd("osascript", ["-e", "set volume output muted (not (output muted of (get volume settings)))"], 2500);
+        const sr = runCmd("osascript", ["-e", "set volume output muted (not (output muted of (get volume settings)))"], 2500);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "toggle mute failed";
       } else if (hasMute) {
-        runCmd("osascript", ["-e", `set volume output muted ${args.mute ? "true" : "false"}`], 2500);
+        const sr = runCmd("osascript", ["-e", `set volume output muted ${muteBool ? "true" : "false"}`], 2500);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "set mute failed";
       }
-      const r = runCmd("osascript", ["-e", "output volume of (get volume settings) & \",\" & output muted of (get volume settings)"], 2500);
+      const r = runCmd("osascript", ["-e", 'set v to (get volume settings)\nreturn ((output volume of v) as text) & "," & ((output muted of v) as text)'], 2500);
       const parts = String(r.stdout || "").split(",").map((s) => s.trim());
       const vol = parseInt(parts[0], 10);
-      return { ok: r.ok, platform, action: "audio", available: r.ok, volume_percent: Number.isFinite(vol) ? vol : -1, muted: parts[1] === "true" };
+      const ok = r.ok && !setErr;
+      return {
+        ok,
+        platform,
+        action: "audio",
+        available: r.ok,
+        volume_percent: Number.isFinite(vol) ? vol : -1,
+        muted: parts[1] === "true",
+        error: ok ? undefined : (setErr || r.stderr),
+      };
     }
     if (hasBin("wpctl")) {
+      let setErr = "";
       if (hasVol) {
         const vol = Math.max(0, Math.min(100, Math.round(Number(args.volume) || 0)));
-        runCmd("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", `${vol}%`], 2000);
+        const sr = runCmd("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", `${vol}%`], 2000);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "wpctl set-volume failed";
       }
-      if (toggleMute) runCmd("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], 2000);
-      else if (hasMute) runCmd("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", args.mute ? "1" : "0"], 2000);
+      if (toggleMute) {
+        const sr = runCmd("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], 2000);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "wpctl set-mute failed";
+      } else if (hasMute) {
+        const sr = runCmd("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", muteBool ? "1" : "0"], 2000);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "wpctl set-mute failed";
+      }
       const r = runCmd("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], 2000);
       const m = /([\d.]+)/.exec(r.stdout || "");
-      return { ok: r.ok, platform, action: "audio", available: r.ok, volume_percent: m ? Math.round(parseFloat(m[1]) * 100) : -1, muted: /MUTED/i.test(r.stdout || "") };
+      const ok = r.ok && !setErr;
+      return { ok, platform, action: "audio", available: r.ok, volume_percent: m ? Math.round(parseFloat(m[1]) * 100) : -1, muted: /MUTED/i.test(r.stdout || ""), error: ok ? undefined : (setErr || r.stderr) };
     }
     if (hasBin("pactl")) {
+      let setErr = "";
       if (hasVol) {
         const vol = Math.max(0, Math.min(100, Math.round(Number(args.volume) || 0)));
-        runCmd("pactl", ["set-sink-volume", "@DEFAULT_SINK@", `${vol}%`], 2000);
+        const sr = runCmd("pactl", ["set-sink-volume", "@DEFAULT_SINK@", `${vol}%`], 2000);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "pactl set-sink-volume failed";
       }
-      if (toggleMute) runCmd("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"], 2000);
-      else if (hasMute) runCmd("pactl", ["set-sink-mute", "@DEFAULT_SINK@", args.mute ? "1" : "0"], 2000);
-      return { ok: true, platform, action: "audio", available: true };
+      if (toggleMute) {
+        const sr = runCmd("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"], 2000);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "pactl set-sink-mute failed";
+      } else if (hasMute) {
+        const sr = runCmd("pactl", ["set-sink-mute", "@DEFAULT_SINK@", muteBool ? "1" : "0"], 2000);
+        if (!sr.ok && !setErr) setErr = sr.stderr || "pactl set-sink-mute failed";
+      }
+      const vr = runCmd("pactl", ["get-sink-volume", "@DEFAULT_SINK@"], 2000);
+      const mr = runCmd("pactl", ["get-sink-mute", "@DEFAULT_SINK@"], 2000);
+      const vm = /(\d+)%/.exec(vr.stdout || "");
+      const ok = !setErr && (vr.ok || mr.ok);
+      return {
+        ok,
+        platform,
+        action: "audio",
+        available: vr.ok || mr.ok,
+        volume_percent: vm ? parseInt(vm[1], 10) : -1,
+        muted: /yes/i.test(mr.stdout || ""),
+        error: ok ? undefined : (setErr || vr.stderr || mr.stderr),
+      };
     }
-    return { ok: false, platform, action: "audio", available: false, error: "Audio control requires wpctl or pactl on Linux." };
+    return { ok: false, platform, action: "audio", available: false, volume_percent: -1, muted: false, error: "Audio control requires wpctl or pactl on Linux." };
+  };
+
+  const resolveMacTargetApp = (winName, hwnd) => {
+    if (winName) return { name: winName, hit: null };
+    if (hwnd) {
+      const wl = listWindows();
+      const arr = (wl && Array.isArray(wl.windows)) ? wl.windows : [];
+      const parsed = normalizeX11Id(hwnd);
+      const hit = arr.find((w) => {
+        if (!w) return false;
+        const wp = normalizeX11Id(w.hwnd);
+        if (parsed && wp && parsed.num === wp.num) return true;
+        return String(w.hwnd || "").toLowerCase() === hwnd.toLowerCase();
+      }) || null;
+      if (hit && (hit.process || hit.title)) {
+        return { name: String(hit.process || hit.title), hit };
+      }
+    }
+    return { name: "", hit: null };
+  };
+
+  const getMacVisibleScreenFrame = () => {
+    const jxa = [
+      'ObjC.import("AppKit");',
+      'const s = $.NSScreen.mainScreen;',
+      'if (!s) { ""; } else {',
+      '  const f = s.frame; const v = s.visibleFrame;',
+      '  JSON.stringify({ x: Math.round(v.origin.x), y: Math.round(f.size.height - (v.origin.y + v.size.height)), width: Math.round(v.size.width), height: Math.round(v.size.height) });',
+      '}',
+    ].join("\n");
+    const r = runCmd("osascript", ["-l", "JavaScript", "-e", jxa], 2500);
+    if (r.ok && r.stdout) {
+      try {
+        const p = JSON.parse(r.stdout);
+        if (p && !Array.isArray(p) && Number.isFinite(p.width) && p.width > 0 && Number.isFinite(p.height) && p.height > 0) {
+          return { x: Number(p.x) || 0, y: Number(p.y) || 0, width: p.width, height: p.height };
+        }
+      } catch (_e) {}
+    }
+    return { x: 0, y: 28, width: 1440, height: 872 };
+  };
+
+  const isHostAntigravityWindow = (w) => Boolean(w && (/antigravity/i.test(String(w.process || "")) || /antigravity/i.test(String(w.title || ""))));
+
+  const checkLinuxCloseHostGuard = (winName, hwnd, idArg) => {
+    const parsedHwnd = hwnd ? normalizeX11Id(hwnd) : null;
+    const useIdFlag = Boolean(parsedHwnd);
+    const lowQueries = [winName, hwnd, idArg]
+      .map((v) => String(v || "").trim().toLowerCase())
+      .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
+    for (let i = 0; i < lowQueries.length; i += 1) {
+      const q = lowQueries[i];
+      if (/antigravity/i.test(q)) {
+        return "Refused to close host Antigravity IDE window from an active turn.";
+      }
+    }
+    let winsArr = [];
+    try {
+      const listed = listWindows();
+      winsArr = (listed && Array.isArray(listed.windows)) ? listed.windows : [];
+      for (let wi = 0; wi < winsArr.length; wi += 1) {
+        const w = winsArr[wi];
+        if (!isHostAntigravityWindow(w)) continue;
+        const wHwndStr = String(w.hwnd || "").trim();
+        const wParsed = normalizeX11Id(wHwndStr);
+        if (useIdFlag) {
+          if ((parsedHwnd && wParsed && parsedHwnd.num === wParsed.num) || wHwndStr.toLowerCase() === idArg.toLowerCase()) {
+            return "Refused to close host Antigravity IDE window from an active turn.";
+          }
+        } else {
+          const wTitleLow = String(w.title || "").toLowerCase();
+          const wProcLow = String(w.process || "").toLowerCase();
+          for (let qi = 0; qi < lowQueries.length; qi += 1) {
+            const q = lowQueries[qi];
+            if (wTitleLow.includes(q) || wProcLow.includes(q)) {
+              return "Refused to close host Antigravity IDE window from an active turn.";
+            }
+          }
+        }
+      }
+    } catch (_e) {}
+    // Substring safety: wmctrl -c / title queries match substrings of "Antigravity" (e.g. "anti", "an") even if listWindows omitted it
+    if (!useIdFlag) {
+      for (let qi = 0; qi < lowQueries.length; qi += 1) {
+        const q = lowQueries[qi];
+        if (q.length >= 1 && "antigravity".includes(q)) {
+          return "Refused to close host Antigravity IDE window from an active turn.";
+        }
+        if (q.length < 3) {
+          const safeMatches = winsArr.filter((w) => {
+            if (!w || isHostAntigravityWindow(w)) return false;
+            const wt = String(w.title || "").toLowerCase();
+            const wp = String(w.process || "").toLowerCase();
+            return wt.includes(q) || wp.includes(q);
+          });
+          if (safeMatches.length !== 1) {
+            return `Refused ambiguous short window query '${q}' for close action without explicit hwnd.`;
+          }
+        }
+      }
+      if (hwnd) {
+        return `Invalid hwnd '${hwnd}' for close action (expected numeric or 0x hex window ID, not a title substring).`;
+      }
+    }
+    return null;
   };
 
   const handleWindows = (args) => {
@@ -1733,44 +2476,65 @@ function createEngine(deps) {
       return launchTarget(args.target || args.window || "", args.args, args.background !== false);
     }
     if (action === "processes") {
-      return listProcesses(args.target || args.window || "", args.limit);
+      return listProcesses(args.target || args.window || "", args.limit, 100);
     }
     if (action === "kill_process") {
-      const protectedRe = /^(?:antigravity|rudex-pc|language_server|launchd|windowserver|loginwindow|systemd|init|dbus-daemon|xorg|wayland|gnome-shell|kwin)$/i;
+      const protectedRe = /^(?:antigravity|rudex-pc|language_server|launchd|windowserver|loginwindow|dock|finder|systemd|init|dbus-daemon|xorg|xwayland|wayland|gnome-shell|mutter|kwin|kwin_wayland|kwin_x11|hyprland|sway|sshd|pipewire)$/i;
+      const getAncestorPidSet = () => {
+        const protectedPids = new Set();
+        if (Number.isInteger(process.pid) && process.pid > 0) protectedPids.add(process.pid);
+        if (Number.isInteger(process.ppid) && process.ppid > 0) protectedPids.add(process.ppid);
+        let cur = process.ppid;
+        for (let depth = 0; depth < 32 && Number.isInteger(cur) && cur > 1; depth += 1) {
+          const pr = runCmd("ps", ["-p", String(cur), "-o", "ppid="], 1500);
+          if (!pr.ok) break;
+          const next = parseInt(String(pr.stdout || "").trim(), 10);
+          if (!Number.isInteger(next) || next <= 1 || protectedPids.has(next)) break;
+          protectedPids.add(next);
+          cur = next;
+        }
+        return protectedPids;
+      };
+      const normalizeProcBase = (raw) => path.basename(String(raw || "").trim().replace(/[\\/]+$/, "")).toLowerCase().replace(/\.(?:exe|app)$/i, "");
       const pid = Number(args.pid || 0);
       const targetName = sanitizeStr(args.target || args.window || "", 120);
       if (pid > 0) {
-        if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || pid === process.ppid) {
+        const ancestorPids = getAncestorPidSet();
+        if (!Number.isInteger(pid) || pid <= 1 || ancestorPids.has(pid)) {
           return { ok: false, error: "Refused to terminate protected/invalid PID." };
         }
         const psCheck = runCmd("ps", ["-p", String(pid), "-o", "comm="], 2000);
         const procName = path.basename((psCheck.stdout || "").trim());
-        if (procName && (protectedRe.test(procName) || /antigravity|language_server/i.test(procName))) {
+        const procBase = normalizeProcBase(procName);
+        if (procBase && (protectedRe.test(procBase) || /antigravity|language_server|rudex-pc/i.test(procName))) {
           return { ok: false, error: `Refused to terminate protected host/system process: ${procName}` };
         }
         try {
           process.kill(pid, "SIGTERM");
-          return { ok: true, platform, killedPid: pid };
+          return { ok: true, platform, killedPid: pid, killed: 1 };
         } catch (err) {
           return { ok: false, error: err && err.message ? err.message : String(err) };
         }
       }
       if (targetName) {
-        if (protectedRe.test(targetName) || /antigravity|language_server|rudex-pc/i.test(targetName)) {
+        const targetBase = normalizeProcBase(targetName);
+        if (!targetBase) {
+          return { ok: false, error: "Refused to terminate protected/invalid process name." };
+        }
+        if (protectedRe.test(targetBase) || /antigravity|language_server|rudex-pc/i.test(targetName)) {
           return { ok: false, error: `Refused to terminate protected host/system process: ${targetName}` };
         }
-        const targetLow = targetName.toLowerCase();
-        const listRes = listProcesses(targetName, 50);
+        const ancestorPids = getAncestorPidSet();
+        const listRes = listProcesses("", 5000, 5000);
         const killedPids = [];
         for (const p of (listRes.processes || [])) {
-          if (!p || p.pid <= 1 || p.pid === process.pid || p.pid === process.ppid) continue;
-          const pNameLow = String(p.name || "").toLowerCase();
-          // Match strictly on process binary name, never accidental substring in another process's cmdline!
-          if (!pNameLow || !pNameLow.includes(targetLow)) continue;
-          if (protectedRe.test(p.name) || /antigravity|language_server|rudex-pc/i.test(p.name)) continue;
+          if (!p || p.pid <= 1 || ancestorPids.has(p.pid)) continue;
+          const pBase = normalizeProcBase(p.name);
+          if (!pBase || pBase !== targetBase) continue;
+          if (protectedRe.test(pBase) || /antigravity|language_server|rudex-pc/i.test(String(p.name || ""))) continue;
           try { process.kill(p.pid, "SIGTERM"); killedPids.push(p.pid); } catch (_e) {}
         }
-        return { ok: killedPids.length > 0, platform, target: targetName, killedPids, error: killedPids.length > 0 ? undefined : `No matching terminable process found: ${targetName}` };
+        return { ok: killedPids.length > 0, platform, target: targetName, killedPids, killed: killedPids.length, error: killedPids.length > 0 ? undefined : `No matching terminable process found: ${targetName}` };
       }
       return { ok: false, error: "Refused to terminate protected/invalid PID." };
     }
@@ -1779,162 +2543,663 @@ function createEngine(deps) {
     const hwnd = sanitizeStr(args.hwnd != null ? String(args.hwnd) : "", 40);
 
     if (platform === "darwin") {
-      const appName = escapeAppleScript(winName);
-      if (action === "focus" || action === "restore") {
+      const resolved = resolveMacTargetApp(winName, hwnd);
+      if (!resolved.name) {
+        return { ok: false, platform, action, error: "window or resolvable hwnd is required on macOS." };
+      }
+      const appName = escapeAppleScript(resolved.name);
+      if (action === "focus") {
         const r = runCmd("osascript", ["-e", `tell application "${appName}" to activate`], 5000);
-        return { ok: r.ok, platform, action, window: winName, error: r.ok ? undefined : r.stderr };
+        return { ok: r.ok, platform, action, window: resolved.name, error: r.ok ? undefined : r.stderr };
+      }
+      if (action === "restore") {
+        runCmd("osascript", ["-e", `tell application "System Events" to set value of attribute "AXMinimized" of window 1 of process "${appName}" to false`], 3000);
+        const r = runCmd("osascript", ["-e", `tell application "${appName}" to activate`], 5000);
+        return { ok: r.ok, platform, action, window: resolved.name, error: r.ok ? undefined : r.stderr };
       }
       if (action === "minimize") {
-        const r = runCmd("osascript", ["-e", `tell application "System Events" to set miniaturized of window 1 of process "${appName}" to true`], 5000);
-        return { ok: r.ok, platform, action, window: winName, error: r.ok ? undefined : r.stderr };
+        const r = runCmd("osascript", ["-e", `tell application "System Events" to set value of attribute "AXMinimized" of window 1 of process "${appName}" to true`], 5000);
+        return { ok: r.ok, platform, action, window: resolved.name, error: r.ok ? undefined : r.stderr };
       }
       if (action === "close") {
-        const r = runCmd("osascript", ["-e", `tell application "${appName}" to close front window`], 5000);
-        return { ok: r.ok, platform, action, window: winName, error: r.ok ? undefined : r.stderr };
+        if (/antigravity/i.test(resolved.name) || /antigravity/i.test(winName) || isHostAntigravityWindow(resolved.hit)) {
+          return { ok: false, platform, action, window: resolved.name, error: "Refused to close host Antigravity IDE window from an active turn." };
+        }
+        let r = runCmd("osascript", ["-e", `tell application "System Events" to tell process "${appName}" to click (first button of window 1 whose subrole is "AXCloseButton")`], 5000);
+        if (!r.ok) {
+          r = runCmd("osascript", ["-e", `tell application "${appName}" to close front window`], 5000);
+        }
+        return { ok: r.ok, platform, action, window: resolved.name, error: r.ok ? undefined : r.stderr };
       }
-      if (action === "move" || action === "maximize") {
-        const x = Number(args.x || 0);
-        const y = Number(args.y || 28);
-        const w = Number(args.width || 1280);
-        const h = Number(args.height || 800);
-        const script = action === "maximize"
-          ? `tell application "System Events" to tell process "${appName}" to set {position, size} of window 1 to {{0, 28}, {1440, 872}}`
-          : `tell application "System Events" to tell process "${appName}" to set {position, size} of window 1 to {{${x}, ${y}}, {${w}, ${h}}}`;
+      if (action === "maximize") {
+        const scr = getMacVisibleScreenFrame();
+        const script = `tell application "System Events" to tell process "${appName}" to set {position, size} of window 1 to {{${scr.x}, ${scr.y}}, {${scr.width}, ${scr.height}}}`;
         const r = runCmd("osascript", ["-e", script], 5000);
-        return { ok: r.ok, platform, action, window: winName, error: r.ok ? undefined : r.stderr };
+        return { ok: r.ok, platform, action, window: resolved.name, bounds: scr, error: r.ok ? undefined : r.stderr };
       }
-      return { ok: false, error: `Unsupported window action: ${action}` };
+      if (action === "move") {
+        const xNum = args.x !== undefined && args.x !== null && args.x !== "" ? Number(args.x) : NaN;
+        const yNum = args.y !== undefined && args.y !== null && args.y !== "" ? Number(args.y) : NaN;
+        const wNum = args.width !== undefined && args.width !== null && args.width !== "" ? Number(args.width) : NaN;
+        const hNum = args.height !== undefined && args.height !== null && args.height !== "" ? Number(args.height) : NaN;
+        const hasPos = Number.isFinite(xNum) || Number.isFinite(yNum);
+        const hasSize = Number.isFinite(wNum) && wNum > 0 && Number.isFinite(hNum) && hNum > 0;
+        const x = Number.isFinite(xNum) ? Math.round(xNum) : 0;
+        const y = Number.isFinite(yNum) ? Math.round(yNum) : 0;
+        let script;
+        if (hasSize && hasPos) {
+          script = `tell application "System Events" to tell process "${appName}" to set {position, size} of window 1 to {{${x}, ${y}}, {${Math.round(wNum)}, ${Math.round(hNum)}}}`;
+        } else if (hasSize) {
+          script = `tell application "System Events" to tell process "${appName}" to set size of window 1 to {${Math.round(wNum)}, ${Math.round(hNum)}}`;
+        } else {
+          script = `tell application "System Events" to tell process "${appName}" to set position of window 1 to {${x}, ${y}}`;
+        }
+        const r = runCmd("osascript", ["-e", script], 5000);
+        return { ok: r.ok, platform, action, window: resolved.name, error: r.ok ? undefined : r.stderr };
+      }
+      return { ok: false, error: `Unsupported window action on darwin: ${action}` };
     }
 
-    // Linux wmctrl / xdotool
+    // Linux (Wayland hyprctl/swaymsg -> X11 wmctrl/xdotool)
     const idArg = hwnd || winName;
     if (!idArg) return { ok: false, error: "window or hwnd is required" };
-    const useIdFlag = Boolean(hwnd && /^0x[0-9a-f]+$/i.test(hwnd));
+    if (idArg.startsWith("-")) {
+      return { ok: false, platform, action, error: "Window target must not start with '-'." };
+    }
+    const parsedHwnd = hwnd ? normalizeX11Id(hwnd) : null;
+    const useIdFlag = Boolean(parsedHwnd);
+    const wmctrlId = parsedHwnd ? parsedHwnd.hex : idArg;
+    const xdotoolId = parsedHwnd ? parsedHwnd.dec : idArg;
+
+    if (action === "close") {
+      const guardErr = checkLinuxCloseHostGuard(winName, hwnd, idArg);
+      if (guardErr) {
+        return { ok: false, platform, action, target: idArg, error: guardErr };
+      }
+    }
+
+    if (onWayland()) {
+      if (hasBin("hyprctl")) {
+        const hyprParsed = parsedHwnd || (/^0x[0-9a-f]+$/i.test(idArg) ? normalizeX11Id(idArg) : null);
+        const safeHyprTitle = escapeWaylandTitleRegex(idArg.replace(/[\r\n\0]/g, ""));
+        const sel = hyprParsed ? `address:${hyprParsed.hex}` : `title:${safeHyprTitle}`;
+        if (action === "focus" || action === "restore") {
+          const r = runCmd("hyprctl", ["dispatch", "focuswindow", sel], 4000);
+          return { ok: r.ok, platform, backend: "hyprctl", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "close") {
+          const r = runCmd("hyprctl", ["dispatch", "closewindow", sel], 4000);
+          return { ok: r.ok, platform, backend: "hyprctl", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "maximize") {
+          runCmd("hyprctl", ["dispatch", "focuswindow", sel], 3000);
+          const r = runCmd("hyprctl", ["dispatch", "fullscreen", "1"], 4000);
+          return { ok: r.ok, platform, backend: "hyprctl", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "minimize") {
+          const r = runCmd("hyprctl", ["dispatch", "movetoworkspacesilent", `special:minimized,${sel}`], 4000);
+          return { ok: r.ok, platform, backend: "hyprctl", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "move") {
+          const x = Number.isFinite(Number(args.x)) ? Math.round(Number(args.x)) : 0;
+          const y = Number.isFinite(Number(args.y)) ? Math.round(Number(args.y)) : 0;
+          const r = runCmd("hyprctl", ["dispatch", "movewindowpixel", `exact ${x} ${y},${sel}`], 4000);
+          if (r.ok && Number.isFinite(Number(args.width)) && Number(args.width) > 0 && Number.isFinite(Number(args.height)) && Number(args.height) > 0) {
+            runCmd("hyprctl", ["dispatch", "resizewindowpixel", `exact ${Math.round(Number(args.width))} ${Math.round(Number(args.height))},${sel}`], 4000);
+          }
+          return { ok: r.ok, platform, backend: "hyprctl", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+      }
+      if (hasBin("swaymsg")) {
+        const swayParsed = parsedHwnd || (/^\d+$/.test(idArg) ? normalizeX11Id(idArg) : null);
+        const safeTitle = escapeWaylandTitleRegex(idArg.replace(/[\r\n\0]/g, "")).replace(/"/g, '\\"');
+        const crit = swayParsed ? `[con_id=${swayParsed.num}]` : `[title="${safeTitle}"]`;
+        if (action === "focus" || action === "restore") {
+          const r = runCmd("swaymsg", [`${crit} focus`], 4000);
+          return { ok: r.ok, platform, backend: "swaymsg", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "close") {
+          const r = runCmd("swaymsg", [`${crit} kill`], 4000);
+          return { ok: r.ok, platform, backend: "swaymsg", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "maximize") {
+          const r = runCmd("swaymsg", [`${crit} fullscreen toggle`], 4000);
+          return { ok: r.ok, platform, backend: "swaymsg", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "minimize") {
+          const r = runCmd("swaymsg", [`${crit} move scratchpad`], 4000);
+          return { ok: r.ok, platform, backend: "swaymsg", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+        if (action === "move") {
+          const x = Number.isFinite(Number(args.x)) ? Math.round(Number(args.x)) : 0;
+          const y = Number.isFinite(Number(args.y)) ? Math.round(Number(args.y)) : 0;
+          const r = runCmd("swaymsg", [`${crit} move position ${x} ${y}`], 4000);
+          return { ok: r.ok, platform, backend: "swaymsg", action, target: idArg, error: r.ok ? undefined : r.stderr };
+        }
+      }
+      if (!hasBin("wmctrl")) {
+        return {
+          ok: false,
+          platform,
+          wayland: true,
+          action,
+          target: idArg,
+          error: `Window action '${action}' is unsupported on this Wayland compositor (Hyprland hyprctl / Sway swaymsg not found). GNOME and KDE Plasma Wayland restrict window control outside compositor extensions or xdg-desktop-portal.`,
+        };
+      }
+    }
+
     const flag = useIdFlag ? "-i" : "";
     if (action === "focus" || action === "restore") {
-      const a = useIdFlag ? ["-i", "-a", idArg] : ["-a", idArg];
+      const a = useIdFlag ? ["-i", "-a", wmctrlId] : ["-a", wmctrlId];
       const r = runCmd("wmctrl", a, 4000);
       return { ok: r.ok, platform, action, target: idArg, error: r.ok ? undefined : r.stderr };
     }
     if (action === "close") {
-      const a = useIdFlag ? ["-i", "-c", idArg] : ["-c", idArg];
+      const a = useIdFlag ? ["-i", "-c", wmctrlId] : ["-c", wmctrlId];
       const r = runCmd("wmctrl", a, 4000);
       return { ok: r.ok, platform, action, target: idArg, error: r.ok ? undefined : r.stderr };
     }
     if (action === "minimize") {
       const r = hasBin("xdotool")
-        ? runCmd("xdotool", useIdFlag ? ["windowminimize", idArg] : ["search", "--name", idArg, "windowminimize"], 4000)
-        : runCmd("wmctrl", (flag ? [flag] : []).concat(["-r", idArg, "-b", "add,hidden"]), 4000);
+        ? runCmd("xdotool", useIdFlag ? ["windowminimize", "--", xdotoolId] : ["search", "--name", "--", idArg, "windowminimize"], 4000)
+        : runCmd("wmctrl", (flag ? [flag] : []).concat(["-r", wmctrlId, "-b", "add,hidden"]), 4000);
       return { ok: r.ok, platform, action, target: idArg, error: r.ok ? undefined : r.stderr };
     }
     if (action === "maximize") {
-      const a = (flag ? [flag] : []).concat(["-r", idArg, "-b", "add,maximized_vert,maximized_horz"]);
+      const a = (flag ? [flag] : []).concat(["-r", wmctrlId, "-b", "add,maximized_vert,maximized_horz"]);
       const r = runCmd("wmctrl", a, 4000);
       return { ok: r.ok, platform, action, target: idArg, error: r.ok ? undefined : r.stderr };
     }
     if (action === "move") {
-      const g = `0,${Number(args.x || 0)},${Number(args.y || 0)},${Number(args.width || -1)},${Number(args.height || -1)}`;
-      const a = (flag ? [flag] : []).concat(["-r", idArg, "-e", g]);
+      const x = Number.isFinite(Number(args.x)) ? Math.round(Number(args.x)) : 0;
+      const y = Number.isFinite(Number(args.y)) ? Math.round(Number(args.y)) : 0;
+      const w = Number.isFinite(Number(args.width)) && Number(args.width) > 0 ? Math.round(Number(args.width)) : -1;
+      const h = Number.isFinite(Number(args.height)) && Number(args.height) > 0 ? Math.round(Number(args.height)) : -1;
+      const g = `0,${x},${y},${w},${h}`;
+      const a = (flag ? [flag] : []).concat(["-r", wmctrlId, "-e", g]);
       const r = runCmd("wmctrl", a, 4000);
       return { ok: r.ok, platform, action, target: idArg, error: r.ok ? undefined : r.stderr };
     }
     return { ok: false, error: `Unsupported window action: ${action}` };
   };
 
+  // Fast bounded state caches for short @eN refs, perceptual 64-bit dHash, and last capture geometry
+  const MAX_CACHE_KEYS = 32;
+  const refsByKey = new Map();
+  const lastHashByKey = new Map();
+  const lastCapByKey = new Map();
+  let lastObservedKey = "__default__";
+
+  const setBounded = (map, k, v) => {
+    if (map.has(k)) map.delete(k);
+    map.set(k, v);
+    while (map.size > MAX_CACHE_KEYS) {
+      const oldest = map.keys().next().value;
+      map.delete(oldest);
+    }
+  };
+
+  const computeRgbaDHashHex = (rgba, w, h) => {
+    if (!rgba || w <= 0 || h <= 0) return "0000000000000000";
+    let hi = 0;
+    let lo = 0;
+    let bit = 0;
+    const sampleLum = (gx, gy) => {
+      const sx = Math.min(w - 1, Math.floor(((gx + 0.5) * w) / 9));
+      const sy = Math.min(h - 1, Math.floor(((gy + 0.5) * h) / 8));
+      const off = (sy * w + sx) * 4;
+      return (rgba[off] * 77 + rgba[off + 1] * 150 + rgba[off + 2] * 29) >> 8;
+    };
+    for (let y = 0; y < 8; y += 1) {
+      let prev = sampleLum(0, y);
+      for (let x = 1; x < 9; x += 1) {
+        const cur = sampleLum(x, y);
+        if (cur > prev) {
+          if (bit < 32) lo = (lo | (1 << bit)) >>> 0;
+          else hi = (hi | (1 << (bit - 32))) >>> 0;
+        }
+        prev = cur;
+        bit += 1;
+      }
+    }
+    return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+  };
+
+  const dHashHamming = (aHex, bHex) => {
+    const a = String(aHex || "").trim().replace(/^0x/i, "");
+    const b = String(bHex || "").trim().replace(/^0x/i, "");
+    if (!/^[0-9a-f]{1,16}$/i.test(a) || !/^[0-9a-f]{1,16}$/i.test(b)) return 64;
+    const pa = a.padStart(16, "0");
+    const pb = b.padStart(16, "0");
+    const pop32 = (n) => {
+      let x = n >>> 0;
+      let c = 0;
+      while (x) { x &= x - 1; c += 1; }
+      return c;
+    };
+    const dHi = (parseInt(pa.slice(0, 8), 16) ^ parseInt(pb.slice(0, 8), 16)) >>> 0;
+    const dLo = (parseInt(pa.slice(8, 16), 16) ^ parseInt(pb.slice(8, 16), 16)) >>> 0;
+    return pop32(dHi) + pop32(dLo);
+  };
+
+  const probePngFileHashAndSize = (filePath) => {
+    try {
+      const raw = fsMod.readFileSync(filePath);
+      if (raw.length >= 24 && raw[0] === 137 && raw[1] === 80 && raw[2] === 78 && raw[3] === 71) {
+        const w = raw.readUInt32BE(16);
+        const h = raw.readUInt32BE(20);
+        try {
+          const dec = decodePngToRgba(raw);
+          return { width: dec.width, height: dec.height, frame_hash: computeRgbaDHashHex(dec.rgba, dec.width, dec.height) };
+        } catch (_e) {
+          const fallbackHex = require("crypto").createHash("sha256").update(raw).digest("hex").slice(0, 16);
+          return { width: w, height: h, frame_hash: fallbackHex };
+        }
+      }
+      const hex = require("crypto").createHash("sha256").update(raw).digest("hex").slice(0, 16);
+      return { width: 0, height: 0, frame_hash: hex };
+    } catch (_e) {
+      return { width: 0, height: 0, frame_hash: "" };
+    }
+  };
+
+  const normalizeRefKey = (raw) => String(raw || "").trim().replace(/^[@[#]+/, "").replace(/\]+$/, "").trim().toLowerCase();
+  const isExplicitRefTok = (raw) => /^@(?:e?\d+)$/i.test(String(raw || "").trim()) || /^e\d+$/i.test(String(raw || "").trim());
+
+  const resolveUnixRef = (winKey, rawRef) => {
+    const k = normalizeRefKey(rawRef);
+    if (!k) return null;
+    const alt = /^e\d+$/.test(k) ? k.slice(1) : (/^\d+$/.test(k) ? `e${k}` : null);
+    const tryList = (key) => {
+      if (!key) return null;
+      const entry = refsByKey.get(key);
+      if (!entry) return null;
+      return entry.byRef.get(k) || (alt ? entry.byRef.get(alt) : null) || null;
+    };
+    const explicitKey = String(winKey || "").trim();
+    if (explicitKey) {
+      return tryList(explicitKey);
+    }
+    return tryList(lastObservedKey);
+  };
+
+  const fuzzyScoreUnix = (qLow, cLow) => {
+    if (!qLow || !cLow) return 0;
+    if (cLow === qLow) return 100;
+    if (cLow.startsWith(qLow)) return 92;
+    if (cLow.includes(qLow)) return 82;
+    if (qLow.includes(cLow) && cLow.length >= 3) return 72;
+    const qToks = qLow.split(/[\s_\-/.:]+/).filter((t) => t.length >= 2);
+    const hits = qToks.filter((t) => cLow.includes(t)).length;
+    const tokScore = qToks.length ? Math.floor((hits * 68) / qToks.length) : 0;
+    const a = qLow.slice(0, 48);
+    const b = cLow.slice(0, 48);
+    const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i += 1) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= b.length; j += 1) {
+        const tmp = dp[j];
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+        prev = tmp;
+      }
+    }
+    const maxLen = Math.max(a.length, b.length) || 1;
+    const levScore = Math.max(0, Math.round((1 - dp[b.length] / maxLen) * 65));
+    return Math.max(tokScore, levScore);
+  };
+
+  const findFuzzySuggestionsUnix = (winKey, query, topN = 3) => {
+    const explicitKey = String(winKey || "").trim();
+    const entry = explicitKey ? refsByKey.get(explicitKey) : refsByKey.get(lastObservedKey);
+    const items = entry && Array.isArray(entry.items) ? entry.items : [];
+    const qLow = String(query || "").trim().toLowerCase().replace(/^@/, "");
+    const scored = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      const lbl = String(it.name || it.title || it.process || "").toLowerCase();
+      let s = qLow ? fuzzyScoreUnix(qLow, lbl) : 50;
+      if (qLow && String(it.ref || "").toLowerCase() === qLow) s = 99;
+      if (s > 0) scored.push({ s, it });
+    }
+    scored.sort((x, y) => y.s - x.s);
+    return scored.slice(0, topN).map(({ s, it }) => ({
+      ref: it.ref,
+      name: it.name || it.title || "",
+      role: it.role || "window",
+      rect: [it.x || 0, it.y || 0, it.width || 0, it.height || 0],
+      score: s,
+    }));
+  };
+
+  const parseZoomRect = (zr) => {
+    if (Array.isArray(zr) && zr.length >= 4) {
+      const [x, y, w, h] = zr.map(Number);
+      if ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) return { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h) };
+    } else if (zr && typeof zr === "object") {
+      const x = Number(zr.x);
+      const y = Number(zr.y);
+      const w = Number(zr.w ?? zr.width);
+      const h = Number(zr.h ?? zr.height);
+      if ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) return { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h) };
+    }
+    return null;
+  };
+
+  const translateCoordUnix = (rawX, rawY, coordSpace, winKey, winRect) => {
+    const cs = String(coordSpace || "screen").trim().toLowerCase();
+    const nx = Number(rawX);
+    const ny = Number(rawY);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return { x: 0, y: 0 };
+    if (cs === "norm1000" || cs === "normalized" || cs === "norm") {
+      const cap = lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey);
+      const ox = winRect ? (winRect.x || 0) : (cap ? (cap.x || 0) : 0);
+      const oy = winRect ? (winRect.y || 0) : (cap ? (cap.y || 0) : 0);
+      const w = (winRect && winRect.width > 0) ? winRect.width : ((cap && cap.origW > 0) ? cap.origW : 1920);
+      const h = (winRect && winRect.height > 0) ? winRect.height : ((cap && cap.origH > 0) ? cap.origH : 1080);
+      return {
+        x: Math.round(ox + (Math.max(0, Math.min(1000, nx)) / 1000) * w),
+        y: Math.round(oy + (Math.max(0, Math.min(1000, ny)) / 1000) * h),
+      };
+    }
+    if (cs === "image") {
+      const cap = lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey);
+      if (cap && cap.outW > 0 && cap.outH > 0) {
+        return {
+          x: Math.round((cap.x || 0) + (nx * cap.origW) / cap.outW),
+          y: Math.round((cap.y || 0) + (ny * cap.origH) / cap.outH),
+        };
+      }
+      return { x: Math.round(nx), y: Math.round(ny) };
+    }
+    if (cs === "window" && winRect) {
+      return { x: Math.round((winRect.x || 0) + nx), y: Math.round((winRect.y || 0) + ny) };
+    }
+    return { x: Math.round(nx), y: Math.round(ny) };
+  };
+
+  const resolveWindowMatch = (targetWin, hwnd) => {
+    const wl = listWindows();
+    const arr = (wl && Array.isArray(wl.windows)) ? wl.windows : [];
+    const parsedHwnd = hwnd ? normalizeX11Id(hwnd) : null;
+    if (hwnd) {
+      const hit = arr.find((w) => {
+        if (!w) return false;
+        const wp = normalizeX11Id(w.hwnd);
+        if (parsedHwnd && wp && parsedHwnd.num === wp.num) return true;
+        return String(w.hwnd || "").toLowerCase() === hwnd.toLowerCase();
+      });
+      if (hit) return { hit, total: arr.length };
+    }
+    if (targetWin) {
+      const low = targetWin.toLowerCase();
+      const exact = arr.find((w) => String(w.title || "").toLowerCase() === low || String(w.process || "").toLowerCase() === low);
+      if (exact) return { hit: exact, total: arr.length };
+      const sub = arr.find((w) => String(w.title || "").toLowerCase().includes(low) || String(w.process || "").toLowerCase().includes(low));
+      if (sub) return { hit: sub, total: arr.length };
+    }
+    return { hit: null, total: arr.length };
+  };
+
+  const getLinuxMemAvailableMb = () => {
+    if (platform !== "linux") return null;
+    try {
+      const raw = fsMod.readFileSync("/proc/meminfo", "utf8");
+      const m = /^MemAvailable:\s+(\d+)\s+kB/m.exec(raw);
+      if (m) return Math.round(parseInt(m[1], 10) / 1024);
+    } catch (_e) {}
+    return null;
+  };
+
   const handleObserve = (args) => {
-    const view = sanitizeStr(args.view || "uia", 30).toLowerCase();
+    const zoom = parseZoomRect(args.zoom_rect);
+    const view = zoom ? "crop" : sanitizeStr(args.view || "uia", 30).toLowerCase();
     const targetWin = sanitizeStr(args.window || "", 120);
     const hwnd = sanitizeStr(args.hwnd != null ? String(args.hwnd) : "", 40);
+    const format = sanitizeStr(args.format || "full", 20).toLowerCase();
+    const cacheKey = hwnd || targetWin.toLowerCase() || "__default__";
 
     if (view === "context") {
       let clipboard = "";
       let activeWindow = "";
       if (platform === "darwin") {
-        clipboard = runCmd("pbpaste", [], 2000).stdout.slice(0, 2000);
+        clipboard = runCmd("pbpaste", [], 2000, { trim: false }).stdout.slice(0, 2000);
         activeWindow = runCmd("osascript", ["-e", 'tell application "System Events" to get name of first process whose frontmost is true'], 3000).stdout;
       } else {
         clipboard = readLinuxClipboard().slice(0, 2000);
-        if (hasBin("xdotool")) activeWindow = runCmd("xdotool", ["getactivewindow", "getwindowname"], 2000).stdout;
+        if (onWayland()) {
+          if (hasBin("hyprctl")) {
+            const hr = runCmd("hyprctl", ["activewindow", "-j"], 2000);
+            if (hr.ok && hr.stdout) {
+              try {
+                const aw = JSON.parse(hr.stdout);
+                activeWindow = String((aw && (aw.title || aw.class)) || "");
+              } catch (_e) {}
+            }
+          }
+          if (!activeWindow && hasBin("swaymsg")) {
+            const sw = parseSwaymsgWindows();
+            const foc = sw && Array.isArray(sw.windows) ? sw.windows.find((w) => w.focused) : null;
+            if (foc) activeWindow = foc.title || foc.process || "";
+          }
+        } else if (hasBin("xdotool")) {
+          activeWindow = runCmd("xdotool", ["getactivewindow", "getwindowname"], 2000).stdout;
+        }
       }
       return { ok: true, platform, activeWindow, clipboard };
     }
 
     if (view === "screenshot" || view === "crop") {
-      const outFile = path.join(getPrivateShotDir(), `rudex-pc-shot-${Date.now()}.png`);
-      let r;
+      const cropX = zoom ? zoom.x : Number(args.x || 0);
+      const cropY = zoom ? zoom.y : Number(args.y || 0);
+      const cropW = zoom ? zoom.width : Number(args.width || 0);
+      const cropH = zoom ? zoom.height : Number(args.height || 0);
+      const isCrop = view === "crop" && cropW > 0 && cropH > 0;
+      const annotatedRequested = Boolean(args.annotated || args.som);
+      const onlyIfChanged = Boolean(args.only_if_changed);
+      const sinceHash = sanitizeStr(args.since_hash || "", 32) || lastHashByKey.get(cacheKey) || "";
+
+      let winHit = null;
+      if (!isCrop && (targetWin || hwnd)) {
+        const looked = resolveWindowMatch(targetWin, hwnd);
+        winHit = looked.hit;
+        if (targetWin && !winHit) {
+          return { ok: false, platform, view, error: `Window not found for screenshot: ${targetWin}` };
+        }
+      }
+
+      const shotDir = getPrivateShotDir();
+      shotSeq += 1;
+      const outFile = path.join(shotDir, `rudex-pc-shot-${Date.now()}-${process.pid}-${shotSeq}.png`);
+      let r = { ok: false, stderr: "No screenshot backend available." };
+
       if (platform === "darwin") {
         const capArgs = ["-x"];
-        if (hwnd && /^\d+$/.test(hwnd)) capArgs.push("-l", hwnd);
-        else if (view === "crop" && args.width && args.height) capArgs.push("-R", `${Number(args.x || 0)},${Number(args.y || 0)},${Number(args.width)},${Number(args.height)}`);
+        const macWinId = winHit && winHit.hwnd ? String(winHit.hwnd) : (hwnd && /^\d+$/.test(hwnd) ? hwnd : "");
+        if (isCrop) capArgs.push("-R", `${Math.round(cropX)},${Math.round(cropY)},${Math.round(cropW)},${Math.round(cropH)}`);
+        else if (macWinId && /^\d+$/.test(macWinId)) capArgs.push("-l", macWinId);
         capArgs.push(outFile);
         r = runCmd("screencapture", capArgs, 8000);
-      } else if (hasBin("grim")) {
-        const capArgs = view === "crop" && args.width && args.height
-          ? ["-g", `${Number(args.x || 0)},${Number(args.y || 0)} ${Number(args.width)}x${Number(args.height)}`, outFile]
-          : [outFile];
-        r = runCmd("grim", capArgs, 8000);
-      } else if (hasBin("import")) {
-        const capArgs = ["-window", hwnd || "root", outFile];
-        r = runCmd("import", capArgs, 8000);
+      } else if (onWayland()) {
+        // Wayland: try grim (wlroots) -> spectacle (KDE) -> gnome-screenshot (GNOME) -> portal note
+        const geomStr = isCrop
+          ? `${Math.round(cropX)},${Math.round(cropY)} ${Math.round(cropW)}x${Math.round(cropH)}`
+          : (winHit && winHit.width > 0 && winHit.height > 0 ? `${Math.round(winHit.x)},${Math.round(winHit.y)} ${Math.round(winHit.width)}x${Math.round(winHit.height)}` : "");
+        if (hasBin("grim")) {
+          const capArgs = geomStr ? ["-g", geomStr, outFile] : [outFile];
+          r = runCmd("grim", capArgs, 8000);
+        }
+        if (!r.ok && !isCrop && hasBin("spectacle")) {
+          r = runCmd("spectacle", ["-b", "-n", "-o", outFile], 8000);
+        }
+        if (!r.ok && !isCrop && hasBin("gnome-screenshot")) {
+          r = runCmd("gnome-screenshot", ["-f", outFile], 8000);
+        }
+        if (!r.ok) {
+          const baseErr = r.stderr ? `${r.stderr} ` : "";
+          r = {
+            ok: false,
+            stderr: `${baseErr}Wayland screenshot failed. On wlroots (Hyprland/Sway) install 'grim'; on KDE Plasma install 'spectacle'; on GNOME install 'gnome-screenshot' (GNOME/KDE restrict capture outside xdg-desktop-portal).`,
+          };
+        }
       } else {
-        r = runCmd("scrot", [outFile], 8000);
+        // X11: NEVER select grim!
+        if (hasBin("import")) {
+          if (isUnsafeImageMagickPath(outFile)) {
+            return { ok: false, platform, view, error: "Unsafe screenshot output path rejected for ImageMagick." };
+          }
+          const winTargetRaw = winHit && winHit.hwnd ? String(winHit.hwnd) : (hwnd || "root");
+          const parsedWin = winTargetRaw !== "root" ? normalizeX11Id(winTargetRaw) : null;
+          const imWin = winTargetRaw === "root" ? "root" : (parsedWin ? parsedWin.hex : "");
+          if (!imWin) {
+            return { ok: false, platform, view, error: `Invalid X11 window ID for screenshot: ${winTargetRaw}` };
+          }
+          const capArgs = isCrop
+            ? ["-window", "root", "-crop", `${Math.round(cropW)}x${Math.round(cropH)}+${Math.round(cropX)}+${Math.round(cropY)}`, "+repage", "--", outFile]
+            : ["-window", imWin, "--", outFile];
+          r = runCmd("import", capArgs, 8000);
+        } else if (hasBin("scrot")) {
+          const capArgs = isCrop
+            ? ["-a", `${Math.round(cropX)},${Math.round(cropY)},${Math.round(cropW)},${Math.round(cropH)}`, "--", outFile]
+            : (winHit && winHit.width > 0 && winHit.height > 0
+                ? ["-a", `${Math.round(winHit.x)},${Math.round(winHit.y)},${Math.round(winHit.width)},${Math.round(winHit.height)}`, "--", outFile]
+                : ["--", outFile]);
+          r = runCmd("scrot", capArgs, 8000);
+        } else {
+          r = {
+            ok: false,
+            stderr: isHeadlessLinux()
+              ? "No DISPLAY or WAYLAND_DISPLAY detected (headless session). Cannot capture screenshot."
+              : "Install ImageMagick ('import') or 'scrot' on Linux X11 for screenshots.",
+          };
+        }
+      }
+
+      const exists = r.ok && fsMod.existsSync(outFile);
+      let frameHash = "";
+      let outW = isCrop ? Math.round(cropW) : 0;
+      let outH = isCrop ? Math.round(cropH) : 0;
+      const originX = isCrop ? Math.round(cropX) : (winHit ? Math.round(winHit.x || 0) : 0);
+      const originY = isCrop ? Math.round(cropY) : (winHit ? Math.round(winHit.y || 0) : 0);
+      let scale = 1;
+      let origW = outW;
+      let origH = outH;
+
+      if (exists) {
+        const probed = probePngFileHashAndSize(outFile);
+        frameHash = probed.frame_hash;
+        if (probed.width > 0) outW = probed.width;
+        if (probed.height > 0) outH = probed.height;
+        if (platform === "darwin") {
+          if (winHit && winHit.width > 0 && outW > 0) {
+            const ratio = outW / winHit.width;
+            scale = Number.isFinite(ratio) && ratio >= 1 && ratio <= 4 ? Number(ratio.toFixed(2)) : getMacBackingScaleFactor();
+            origW = Math.round(winHit.width);
+            origH = winHit.height > 0 ? Math.round(winHit.height) : Math.round(outH / scale);
+          } else if (isCrop && cropW > 0 && outW > 0) {
+            const ratio = outW / cropW;
+            scale = Number.isFinite(ratio) && ratio >= 1 && ratio <= 4 ? Number(ratio.toFixed(2)) : getMacBackingScaleFactor();
+            origW = Math.round(cropW);
+            origH = Math.round(cropH);
+          } else {
+            scale = getMacBackingScaleFactor();
+            origW = outW > 0 ? Math.round(outW / scale) : 0;
+            origH = outH > 0 ? Math.round(outH / scale) : 0;
+          }
+        } else {
+          origW = winHit && winHit.width > 0 && !isCrop ? Math.round(winHit.width) : (isCrop ? Math.round(cropW) : outW);
+          origH = winHit && winHit.height > 0 && !isCrop ? Math.round(winHit.height) : (isCrop ? Math.round(cropH) : outH);
+          scale = origW > 0 && outW > 0 ? Number((outW / origW).toFixed(2)) : 1;
+        }
+        if (onlyIfChanged && sinceHash && frameHash && dHashHamming(sinceHash, frameHash) <= 2) {
+          try { fsMod.unlinkSync(outFile); } catch (_e) {}
+          return { ok: true, changed: false, frame_hash: frameHash, platform, view };
+        }
+        if (frameHash) setBounded(lastHashByKey, cacheKey, frameHash);
+        if (outW > 0 && outH > 0 && origW > 0 && origH > 0) {
+          setBounded(lastCapByKey, cacheKey, { x: originX, y: originY, origW, origH, outW, outH, scale });
+        }
+        pruneOldScreenshots(shotDir, 50);
       }
       return {
-        ok: r.ok && fsMod.existsSync(outFile),
+        ok: exists,
+        changed: true,
         platform,
         view,
-        path: outFile,
-        image_path: outFile,
-        error: r.ok ? undefined : r.stderr,
+        annotated: false,
+        annotated_requested: annotatedRequested || undefined,
+        warning: annotatedRequested ? "SoM badge overlay (annotated/som) is currently Windows-only; returned unannotated screenshot." : undefined,
+        frame_hash: frameHash || undefined,
+        origin: [originX, originY],
+        size: outW > 0 && outH > 0 ? [outW, outH] : undefined,
+        orig_size: origW > 0 && origH > 0 ? [origW, origH] : undefined,
+        out_size: outW > 0 && outH > 0 ? [outW, outH] : undefined,
+        scale,
+        coord_scale: outW > 0 && origW > 0 ? Number((origW / outW).toFixed(4)) : 1,
+        zoom_rect: zoom ? [zoom.x, zoom.y, zoom.width, zoom.height] : undefined,
+        path: exists ? outFile : undefined,
+        image_path: exists ? outFile : undefined,
+        error: r.ok ? (exists ? undefined : `Screenshot file was not created: ${outFile}`) : r.stderr,
       };
     }
 
     if (view === "ocr") {
-      const shot = handleObserve(Object.assign({}, args, { view: "screenshot" }));
-      if (!shot.ok) return shot;
+      const hasRegion = Number(args.width) > 0 && Number(args.height) > 0;
+      const shot = handleObserve(Object.assign({}, args, {
+        view: hasRegion ? "crop" : "screenshot",
+        only_if_changed: false,
+      }));
+      if (!shot.ok || !shot.image_path) return shot;
       if (hasBin("tesseract")) {
-        const lang = String(args.lang || "eng").startsWith("ru") ? "rus+eng" : "eng";
+        const lang = String(args.lang || "eng").toLowerCase().startsWith("ru") ? "rus+eng" : "eng";
         const r = runCmd("tesseract", [shot.image_path, "stdout", "-l", lang], 10000);
-        return { ok: r.ok, platform, path: shot.image_path, image_path: shot.image_path, text: r.stdout, error: r.ok ? undefined : r.stderr };
+        return { ok: r.ok, platform, view: "ocr", path: shot.image_path, image_path: shot.image_path, text: r.stdout, error: r.ok ? undefined : r.stderr };
       }
-      return { ok: true, platform, path: shot.image_path, image_path: shot.image_path, text: "", hint: "Install tesseract for CLI OCR, or inspect image_path directly." };
+      return { ok: true, platform, view: "ocr", path: shot.image_path, image_path: shot.image_path, text: "", hint: "Install tesseract for CLI OCR, or inspect image_path directly." };
     }
 
     if (view === "clipboard") {
       const text = platform === "darwin"
-        ? runCmd("pbpaste", [], 2000).stdout
+        ? runCmd("pbpaste", [], 2000, { trim: false }).stdout
         : readLinuxClipboard();
       return { ok: true, platform, view: "clipboard", text: text || "", text_length: (text || "").length };
     }
 
     if (view === "audio") {
-      if (platform === "darwin") {
-        const r = runCmd("osascript", ["-e", "output volume of (get volume settings) & \",\" & output muted of (get volume settings)"], 2500);
-        const parts = String(r.stdout || "").split(",").map((s) => s.trim());
-        const vol = parseInt(parts[0], 10);
-        return { ok: r.ok, platform, view: "audio", available: r.ok, volume_percent: Number.isFinite(vol) ? vol : -1, muted: parts[1] === "true" };
+      const res = handleAudioAction({});
+      if (platform !== "darwin" && !res.available) {
+        return { ok: true, platform, view: "audio", available: false, volume_percent: -1, muted: false };
       }
-      if (hasBin("wpctl")) {
-        const r = runCmd("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], 2000);
-        const m = /([\d.]+)/.exec(r.stdout || "");
-        return { ok: r.ok, platform, view: "audio", available: r.ok, volume_percent: m ? Math.round(parseFloat(m[1]) * 100) : -1, muted: /MUTED/i.test(r.stdout || "") };
-      }
-      return { ok: true, platform, view: "audio", available: false, volume_percent: -1, muted: false };
+      return {
+        ok: res.ok,
+        platform,
+        view: "audio",
+        available: Boolean(res.available),
+        volume_percent: Number.isFinite(res.volume_percent) ? res.volume_percent : -1,
+        muted: Boolean(res.muted),
+        error: res.ok ? undefined : res.error,
+      };
     }
 
     if (view === "system") {
       const totalMb = Math.round(os.totalmem() / (1024 * 1024));
-      const availMb = Math.round(os.freemem() / (1024 * 1024));
+      const procAvail = getLinuxMemAvailableMb();
+      const availMb = procAvail !== null ? procAvail : Math.round(os.freemem() / (1024 * 1024));
+      const perms = platform === "darwin" ? checkMacPermissions() : null;
       return {
         ok: true,
         platform,
         view: "system",
+        wayland: platform === "linux" ? onWayland() : undefined,
         os: `${os.type()} ${os.release()}`,
         machine: os.hostname(),
         cpu_cores: (os.cpus() || []).length || 1,
         memory_total_mb: totalMb,
         memory_avail_mb: availMb,
         memory_load_pct: totalMb > 0 ? Math.round(((totalMb - availMb) * 100) / totalMb) : 0,
+        permissions: perms || undefined,
         monitors: [],
       };
     }
@@ -1945,15 +3210,156 @@ function createEngine(deps) {
       return { ok: true, platform, activeWindow: ctx.activeWindow, windows: wins.windows || [] };
     }
 
-    // Default "uia" view: macOS Accessibility tree or Linux window list
-    if (platform === "darwin" && targetWin) {
-      const esc = escapeAppleScript(targetWin);
-      const script = `tell application "System Events" to tell process "${esc}" to get {role, name, position, size} of every UI element of window 1`;
-      const r = runCmd("osascript", ["-e", script], 6000);
-      return { ok: r.ok, platform, view: "uia", window: targetWin, raw: r.stdout, error: r.ok ? undefined : r.stderr };
+    // Default "uia" view: macOS JXA Accessibility traversal or Linux window list with sequential @eN short refs
+    if (platform === "darwin" && (targetWin || hwnd)) {
+      const resolved = resolveMacTargetApp(targetWin, hwnd);
+      const appQuery = resolved.name || targetWin;
+      const maxEl = Math.max(1, Math.min(500, Math.round(Number(args.max_elements) || 150)));
+      const maxDepth = Math.max(1, Math.min(16, Math.round(Number(args.max_depth) || 8)));
+      const interactiveOnly = String(args.mode || "").toLowerCase() === "interactive_only" ? "1" : "0";
+      const filterStr = sanitizeStr(args.filter || "", 120);
+      const jxa = [
+        "function run(argv) {",
+        '  var target = String(argv[0] || "").trim();',
+        '  var maxEl = Math.max(1, Math.min(500, parseInt(argv[1] || "150", 10) || 150));',
+        '  var maxDepth = Math.max(1, Math.min(16, parseInt(argv[2] || "8", 10) || 8));',
+        '  var interactiveOnly = argv[3] === "1";',
+        '  var filterLow = String(argv[4] || "").trim().toLowerCase();',
+        '  var se = Application("System Events");',
+        "  var procs = se.processes();",
+        "  var tLow = target.toLowerCase();",
+        "  var proc = null;",
+        "  for (var i = 0; i < procs.length; i += 1) {",
+        '    var pn = "";',
+        '    try { pn = String(procs[i].name() || ""); } catch (_e) {}',
+        "    if (pn.toLowerCase() === tLow) { proc = procs[i]; break; }",
+        "    if (!proc && pn.toLowerCase().indexOf(tLow) >= 0) proc = procs[i];",
+        "  }",
+        '  if (!proc) return JSON.stringify({ error: "Process not found: " + target, items: [] });',
+        "  var wins = [];",
+        '  try { wins = proc.windows(); } catch (e) { return JSON.stringify({ error: "Accessibility error (-1719): " + String(e), items: [] }); }',
+        "  if (!wins || wins.length === 0) return JSON.stringify([]);",
+        "  var interRe = /button|textfield|textarea|checkbox|radiobutton|popupbutton|combobox|menuitem|tab|link|slider|incrementor|outline|row|cell|toolbar|searchfield|switch/i;",
+        "  var out = [];",
+        "  var pushEl = function (el) {",
+        "    if (out.length >= maxEl) return;",
+        '    var role = "", subrole = "", name = "", value = "", pos = [0, 0], sz = [0, 0], isPassword = false;',
+        '    try { role = String(el.role() || ""); } catch (_e) { return; }',
+        '    try { subrole = String(el.subrole() || ""); } catch (_e) {}',
+        '    try { name = String(el.title() || el.description() || el.name() || ""); } catch (_e) {}',
+        '    isPassword = role === "AXSecureTextField" || /secure/i.test(role) || /secure/i.test(subrole);',
+        '    if (isPassword) { value = "[REDACTED]"; } else { try { var v = el.value(); if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") value = String(v).slice(0, 120); } catch (_e) {} }',
+        "    try { pos = el.position() || [0, 0]; } catch (_e) {}",
+        "    try { sz = el.size() || [0, 0]; } catch (_e) {}",
+        '    var shortRole = role.replace(/^AX/i, "").toLowerCase() || "control";',
+        "    if (interactiveOnly && !interRe.test(shortRole)) return;",
+        "    if (filterLow && name.toLowerCase().indexOf(filterLow) < 0 && shortRole.indexOf(filterLow) < 0 && value.toLowerCase().indexOf(filterLow) < 0) return;",
+        "    var w = Math.round(Number(sz[0]) || 0);",
+        "    var h = Math.round(Number(sz[1]) || 0);",
+        "    if (w <= 0 && h <= 0 && !name) return;",
+        "    out.push({ role: shortRole, axRole: role, name: name.slice(0, 160), value: value || undefined, isPassword: isPassword || undefined, x: Math.round(Number(pos[0]) || 0), y: Math.round(Number(pos[1]) || 0), width: w, height: h });",
+        "  };",
+        "  var queue = [{ el: wins[0], depth: 0 }];",
+        "  var visited = 0;",
+        "  var visitCap = Math.min(2500, maxEl * 12);",
+        "  while (queue.length > 0 && out.length < maxEl && visited < visitCap) {",
+        "    var cur = queue.shift();",
+        "    visited += 1;",
+        "    if (cur.depth > 0) pushEl(cur.el);",
+        "    if (cur.depth >= maxDepth) continue;",
+        "    var children = [];",
+        "    try { children = cur.el.uiElements() || []; } catch (_e) {}",
+        "    for (var ci = 0; ci < children.length && queue.length + visited < visitCap; ci += 1) {",
+        "      queue.push({ el: children[ci], depth: cur.depth + 1 });",
+        "    }",
+        "  }",
+        "  if (out.length === 0) {",
+        "    var all = [];",
+        "    try { all = wins[0].entireContents() || []; } catch (_e) {}",
+        "    var lim = Math.min(all.length, maxEl * 4, 1200);",
+        "    for (var ai = 0; ai < lim && out.length < maxEl; ai += 1) pushEl(all[ai]);",
+        "  }",
+        "  return JSON.stringify(out);",
+        "}",
+      ].join("\n");
+      const r = runCmd("osascript", ["-l", "JavaScript", "-e", jxa, "--", appQuery, String(maxEl), String(maxDepth), interactiveOnly, filterStr], 8000);
+      const items = [];
+      const byRef = new Map();
+      let jxaErr = "";
+      const rawStr = String(r.stdout || "").trim();
+      if (rawStr) {
+        try {
+          const parsed = JSON.parse(rawStr);
+          const arr = Array.isArray(parsed)
+            ? parsed
+            : (parsed && Array.isArray(parsed.items) ? parsed.items : null);
+          if (parsed && !Array.isArray(parsed) && parsed.error) jxaErr = appendMacTccHint(String(parsed.error));
+          if (arr) {
+            arr.forEach((el, idx) => {
+              if (!el || typeof el !== "object") return;
+              const ref = `e${idx + 1}`;
+              const x = Math.round(Number(el.x || 0));
+              const y = Math.round(Number(el.y || 0));
+              const w = Math.round(Number(el.width || 0));
+              const h = Math.round(Number(el.height || 0));
+              const role = String(el.role || "control").replace(/^AX/i, "").toLowerCase();
+              const name = String(el.name || el.title || "");
+              const value = el.value !== undefined && el.value !== null ? String(el.value) : undefined;
+              const rec = { ref, id: String(idx + 1), role, name, value, x, y, width: w, height: h, cx: Math.round(x + w / 2), cy: Math.round(y + h / 2) };
+              items.push(rec);
+              byRef.set(ref, rec);
+              byRef.set(String(idx + 1), rec);
+            });
+          }
+        } catch (_e) {}
+      }
+      setBounded(refsByKey, cacheKey, { items, byRef });
+      lastObservedKey = cacheKey;
+      const dsl = items.map((it) => `${it.ref} [${it.role}] "${it.name}" (${it.cx},${it.cy} ${it.width}x${it.height})`).join("\n");
+      const ok = r.ok && !jxaErr;
+      return {
+        ok,
+        platform,
+        view: "uia",
+        format,
+        window: appQuery,
+        raw: format === "compact" ? undefined : r.stdout,
+        dsl: dsl || undefined,
+        ref_count: items.length,
+        error: ok ? undefined : (jxaErr || r.stderr),
+      };
     }
+
     const wins = listWindows();
-    return { ok: true, platform, view: "uia", windows: wins.windows || [] };
+    const winArr = wins.windows || [];
+    const items = [];
+    const byRef = new Map();
+    const taggedWins = winArr.map((w, idx) => {
+      const ref = `e${idx + 1}`;
+      const x = Number(w.x || 0);
+      const y = Number(w.y || 0);
+      const width = Number(w.width || 0);
+      const height = Number(w.height || 0);
+      const rec = { ref, id: String(idx + 1), role: "window", name: String(w.title || w.process || ""), process: String(w.process || ""), hwnd: w.hwnd, x, y, width, height, cx: Math.round(x + width / 2), cy: Math.round(y + height / 2) };
+      items.push(rec);
+      byRef.set(ref, rec);
+      byRef.set(String(idx + 1), rec);
+      return Object.assign({ ref }, w);
+    });
+    setBounded(refsByKey, cacheKey, { items, byRef });
+    lastObservedKey = cacheKey;
+    const dsl = items.map((it) => `${it.ref} [${it.role}] "${it.name}" (${it.cx},${it.cy} ${it.width}x${it.height})`).join("\n");
+    return {
+      ok: true,
+      platform,
+      view: "uia",
+      format,
+      degraded: platform === "linux" ? "windows_only" : undefined,
+      hint: platform === "linux" ? "Linux UIA view lists top-level windows only (AT-SPI element tree traversal is not active; use view:'ocr' or view:'screenshot' for in-window UI)." : undefined,
+      windows: format === "compact" ? undefined : taggedWins,
+      dsl,
+      ref_count: items.length,
+    };
   };
 
   const resolveLinuxWindowId = (args, explicitWin) => {
@@ -1961,7 +3367,7 @@ function createEngine(deps) {
     if (expQ) {
       if (/^(?:0x[0-9a-f]+|\d+)$/i.test(expQ)) return expQ;
       if (hasBin("xdotool")) {
-        const sr = runCmd("xdotool", ["search", "--onlyvisible", "--name", expQ], 3000);
+        const sr = runCmd("xdotool", ["search", "--onlyvisible", "--name", "--", expQ], 3000);
         if (sr.ok && sr.stdout) {
           const firstLine = sr.stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
           if (firstLine) return firstLine;
@@ -1973,7 +3379,7 @@ function createEngine(deps) {
     if (rawHwnd && /^(?:0x[0-9a-f]+|\d+)$/i.test(rawHwnd)) return rawHwnd;
     const query = sanitizeStr((args && args.window) || "", 160);
     if (!query || !hasBin("xdotool")) return "";
-    const sr = runCmd("xdotool", ["search", "--onlyvisible", "--name", query], 3000);
+    const sr = runCmd("xdotool", ["search", "--onlyvisible", "--name", "--", query], 3000);
     if (sr.ok && sr.stdout) {
       const firstLine = sr.stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
       if (firstLine) return firstLine;
@@ -1981,78 +3387,369 @@ function createEngine(deps) {
     return "";
   };
 
+  const buildWtypeHotkeyArgs = (comboRaw) => {
+    const toks = String(comboRaw || "").split("+").filter(Boolean);
+    if (toks.length === 0) return null;
+    const mods = [];
+    let mainKey = "";
+    for (let i = 0; i < toks.length; i += 1) {
+      const low = toks[i].trim().toLowerCase();
+      if (low === "ctrl" || low === "control") mods.push("ctrl");
+      else if (low === "alt" || low === "option") mods.push("alt");
+      else if (low === "shift") mods.push("shift");
+      else if (low === "super" || low === "meta" || low === "win" || low === "cmd") mods.push("logo");
+      else mainKey = toks[i].trim();
+    }
+    if (!mainKey) return null;
+    const keyAlias = {
+      enter: "Return", return: "Return", esc: "Escape", escape: "Escape",
+      tab: "Tab", space: "space", backspace: "BackSpace", delete: "Delete", del: "Delete",
+      up: "Up", down: "Down", left: "Left", right: "Right", home: "Home", end: "End",
+    };
+    const mappedKey = keyAlias[mainKey.toLowerCase()] || mainKey;
+    const out = [];
+    for (const m of mods) out.push("-M", m);
+    if (mappedKey.length === 1 && mods.length === 0) out.push("--", mappedKey);
+    else out.push("-k", mappedKey);
+    for (let i = mods.length - 1; i >= 0; i -= 1) out.push("-m", mods[i]);
+    return out;
+  };
+
+  const runUnixPointerClick = (x, y, normClickOp, isWayland) => {
+    if (platform === "darwin") {
+      if (hasBin("cliclick")) {
+        return runCmd("cliclick", [normClickOp === "double_click" ? `dc:${x},${y}` : (normClickOp === "right_click" ? `rc:${x},${y}` : `c:${x},${y}`)], 4000);
+      }
+      if (normClickOp === "click") {
+        const sr = runCmd("osascript", ["-e", `tell application "System Events" to click at {${x}, ${y}}`], 4000);
+        if (sr.ok) return sr;
+      }
+      return { ok: false, stderr: "Install cliclick (`brew install cliclick`) for coordinate clicks on macOS, or use chrome-devtools / Accessibility." };
+    }
+    if (isWayland) {
+      if (hasBin("ydotool")) {
+        const mv = runCmd("ydotool", ["mousemove", "--absolute", "-x", String(x), "-y", String(y)], 4000);
+        if (!mv.ok) return mv;
+        const code = normClickOp === "right_click" ? "0xC1" : "0xC0";
+        const clickArgs = normClickOp === "double_click" ? ["click", "--repeat", "2", code] : ["click", code];
+        return runCmd("ydotool", clickArgs, 4000);
+      }
+      return { ok: false, stderr: "Wayland coordinate click requires 'ydotool' (with ydotoold running). GNOME/KDE Wayland block synthetic pointer input outside xdg-desktop-portal RemoteDesktop." };
+    }
+    if (!hasBin("xdotool")) {
+      return { ok: false, stderr: isHeadlessLinux() ? "No DISPLAY detected (headless session)." : "Install xdotool for coordinate clicks on Linux X11." };
+    }
+    const btn = normClickOp === "right_click" ? "3" : "1";
+    const xArgs = ["mousemove", "--", String(x), String(y), "click"].concat(normClickOp === "double_click" ? ["--repeat", "2", btn] : [btn]);
+    return runCmd("xdotool", xArgs, 4000);
+  };
+
+  const findOcrWordCenter = (imgPath, query, langRaw, cacheKey) => {
+    const lang = String(langRaw || "eng").toLowerCase().startsWith("ru") ? "rus+eng" : "eng";
+    const r = runCmd("tesseract", [imgPath, "stdout", "-l", lang, "tsv"], 10000);
+    if (!r.ok) return { ok: false, error: r.stderr || "tesseract tsv failed" };
+    const qLow = String(query || "").trim().toLowerCase();
+    const qWords = qLow.split(/\s+/).filter(Boolean);
+    if (qWords.length === 0) return { ok: false, error: "Empty OCR query" };
+    const words = [];
+    const lines = String(r.stdout || "").split(/\r?\n/);
+    for (let li = 1; li < lines.length; li += 1) {
+      const cols = lines[li].split("\t");
+      if (cols.length < 12) continue;
+      const txt = String(cols[11] || "").trim();
+      if (!txt) continue;
+      const left = Number(cols[6]);
+      const top = Number(cols[7]);
+      const w = Number(cols[8]);
+      const h = Number(cols[9]);
+      if (![left, top, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+      words.push({ txt, low: txt.toLowerCase(), left, top, w, h });
+    }
+    let hitBox = null;
+    if (qWords.length === 1) {
+      const hit = words.find((wd) => wd.low === qLow) || words.find((wd) => wd.low.includes(qLow));
+      if (hit) hitBox = { x: hit.left + hit.w / 2, y: hit.top + hit.h / 2, text: hit.txt };
+    } else {
+      for (let i = 0; i + qWords.length <= words.length; i += 1) {
+        const slice = words.slice(i, i + qWords.length);
+        const joined = slice.map((w) => w.low).join(" ");
+        if (joined === qLow || joined.includes(qLow)) {
+          const minX = Math.min(...slice.map((w) => w.left));
+          const minY = Math.min(...slice.map((w) => w.top));
+          const maxX = Math.max(...slice.map((w) => w.left + w.w));
+          const maxY = Math.max(...slice.map((w) => w.top + w.h));
+          hitBox = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, text: slice.map((w) => w.txt).join(" ") };
+          break;
+        }
+      }
+    }
+    if (!hitBox) return { ok: false, error: `OCR text '${query}' not found on screen.` };
+    const mapped = translateCoordUnix(hitBox.x, hitBox.y, "image", cacheKey, null);
+    return { ok: true, x: mapped.x, y: mapped.y, text: hitBox.text };
+  };
+
   const handleRun = (args) => {
-    const steps = parseDslScript(args.script || "");
+    const steps = [];
+    if (Array.isArray(args.actions) && args.actions.length > 0) {
+      for (const a of args.actions) {
+        if (!a || typeof a !== "object") continue;
+        const op = String(a.op || a.type || a.action || "").toLowerCase();
+        if (!op) continue;
+        const stArgs = [];
+        if (a.ref) stArgs.push(String(a.ref));
+        else if (a.id) stArgs.push(`@${a.id}`);
+        if (op === "type" || op === "keys") {
+          stArgs.push(String(a.text ?? a.value ?? ""));
+          if (a.enter) stArgs.push("enter");
+        } else if (op === "click" || op === "double_click" || op === "dblclick" || op === "dclick" || op === "right_click" || op === "rclick" || op === "hover") {
+          if (!a.ref && !a.id) stArgs.push(String(a.x ?? 0), String(a.y ?? 0));
+        } else if (op === "hotkey" || op === "key") {
+          const comboVal = a.keys ?? a.combo ?? a.key ?? a.text ?? a.value ?? "";
+          if (Array.isArray(comboVal)) stArgs.push(comboVal.map(String).join("+"));
+          else stArgs.push(String(comboVal));
+        } else if (op === "volume" || op === "vol") {
+          stArgs.push(String(a.volume ?? a.value ?? a.level ?? "50"));
+        } else if (op === "mute") {
+          if (a.toggle_mute === true) stArgs.push("toggle");
+          else if (a.mute !== undefined && a.mute !== null) stArgs.push(String(a.mute));
+          else stArgs.push("toggle");
+        } else if (op === "media") {
+          const mediaCmd = (a.op === "media" || a.type === "media") && a.action ? a.action : (a.sub ?? a.command ?? a.media ?? "play");
+          stArgs.push(String(mediaCmd));
+        } else if (op === "sleep") {
+          stArgs.push(String(a.ms ?? a.timeout_ms ?? a.duration_ms ?? 150));
+        } else if (op === "wait_settle") {
+          stArgs.push(String(a.timeout_ms ?? a.ms ?? 1500));
+        } else if (op === "wait") {
+          const wq = a.window ?? a.target ?? a.query ?? "";
+          if (wq) {
+            stArgs.push(String(wq));
+            if (a.timeout_ms != null || a.ms != null) stArgs.push(String(a.timeout_ms ?? a.ms));
+          } else {
+            stArgs.push(String(a.ms ?? a.timeout_ms ?? 150));
+          }
+        } else if (op === "expect_text" || op === "assert" || op === "assert_text" || op === "expect_window" || op === "wait_window" || op === "wait_win" || op === "expect_element" || op === "wait_ocr") {
+          stArgs.push(String(a.expect ?? a.text ?? a.name ?? a.query ?? a.window ?? a.target ?? ""));
+          if (a.timeout_ms != null || a.ms != null) stArgs.push(String(a.timeout_ms ?? a.ms));
+        } else if (op === "click_name" || op === "click_ocr") {
+          stArgs.push(String(a.name ?? a.text ?? a.query ?? a.target ?? ""));
+        } else if (op === "scroll") {
+          const delta = a.delta_y ?? a.delta ?? a.amount ?? -3;
+          if (!a.ref && !a.id && a.x != null && a.y != null) {
+            stArgs.push(String(a.x), String(a.y), String(delta));
+            steps.push({ op, args: stArgs, coord_space: a.coord_space, explicit_xy_delta: true });
+            continue;
+          }
+          stArgs.push(String(delta));
+        } else if (op === "drag") {
+          if (a.from_ref && a.to_ref) {
+            stArgs.length = 0;
+            stArgs.push(String(a.from_ref), String(a.to_ref));
+          } else if ((a.ref || a.id) && (a.target_ref || a.to_ref)) {
+            stArgs.push(String(a.target_ref || a.to_ref));
+          } else {
+            stArgs.push(String(a.x1 ?? a.x ?? 0), String(a.y1 ?? a.y ?? 0), String(a.x2 ?? 0), String(a.y2 ?? 0));
+          }
+        } else if (op === "wait_change") {
+          stArgs.push(String(a.timeout_ms ?? a.ms ?? 3000));
+        } else if (a.target || a.window || a.url) {
+          stArgs.push(String(a.target || a.window || a.url));
+        }
+        steps.push({ op, args: stArgs, coord_space: a.coord_space });
+      }
+    }
+    if (typeof args.script === "string" && args.script.trim()) {
+      const parsedScript = parseDslScript(args.script);
+      for (const s of parsedScript) steps.push(s);
+    }
     if (steps.length === 0) return { ok: false, error: "Empty script" };
+
     const bg = args.background !== false;
-    const isWayland = platform === "linux" && String((envObj && envObj.XDG_SESSION_TYPE) || "").toLowerCase() === "wayland";
+    const defaultCoordSpace = sanitizeStr(args.coord_space || "screen", 20).toLowerCase();
+    const isWayland = onWayland();
     let boundWinId = platform === "linux" ? resolveLinuxWindowId(args, "") : "";
     let boundWinName = sanitizeStr(args.window || "", 160);
+    let boundHwndRaw = sanitizeStr(args && args.hwnd != null ? String(args.hwnd) : "", 40);
+    const getActiveCacheKey = () => boundWinId || boundHwndRaw || boundWinName.toLowerCase() || lastObservedKey || "__default__";
+    const getActiveRefsEntry = () => {
+      const activeKey = getActiveCacheKey();
+      const hasExplicit = Boolean(boundWinId || boundHwndRaw || boundWinName);
+      return hasExplicit ? refsByKey.get(activeKey) : (refsByKey.get(activeKey) || refsByKey.get(lastObservedKey));
+    };
+    let cacheKey = getActiveCacheKey();
+    const refreshCacheKey = () => { cacheKey = getActiveCacheKey(); return cacheKey; };
+    const findBoundWinRect = () => {
+      try {
+        const wl = listWindows();
+        const arr = (wl && Array.isArray(wl.windows)) ? wl.windows : [];
+        if (boundWinId) {
+          const parsedBound = normalizeX11Id(boundWinId);
+          const hit = arr.find((w) => {
+            if (!w) return false;
+            const wp = normalizeX11Id(w.hwnd);
+            if (parsedBound && wp && parsedBound.num === wp.num) return true;
+            return String(w.hwnd || "").toLowerCase() === boundWinId.toLowerCase();
+          });
+          if (hit) return hit;
+        }
+        if (boundWinName) {
+          const low = boundWinName.toLowerCase();
+          const hit = arr.find((w) => String(w.title || "").toLowerCase().includes(low) || String(w.process || "").toLowerCase().includes(low));
+          if (hit) return hit;
+        }
+      } catch (_e) {}
+      return null;
+    };
     if (!bg && (boundWinName || (args && args.hwnd))) {
       handleWindows({ action: "focus", window: boundWinName, hwnd: args.hwnd });
     }
     const results = [];
+    let aborted = false;
+    const WINDOWS_ONLY_OPS = new Set(["toggle", "select", "scroll_into_view", "fill_dialog", "click_id"]);
 
-    for (let i = 0; i < steps.length; i += 1) {
+    for (let i = 0; i < steps.length && !aborted; i += 1) {
       const st = steps[i];
-      if (st.op === "open" || st.op === "launch") {
+      const stepCs = st.coord_space || defaultCoordSpace;
+      if (WINDOWS_ONLY_OPS.has(st.op)) {
+        results.push({
+          step: i + 1,
+          op: st.op,
+          ok: false,
+          windows_only: true,
+          error: `DSL op '${st.op}' requires Windows UIA3 and is not supported on ${platform}.`,
+        });
+      } else if (st.op === "open" || st.op === "launch") {
         const target = st.args[0] || "";
         const extra = st.args.slice(1);
-        results.push(Object.assign({ step: i + 1, op: st.op }, launchTarget(target, extra, bg)));
+        const lres = launchTarget(target, extra, bg);
+        if (lres.ok && target && !/^(?:https?|steam|about):/i.test(stripOuterQuotesGlobal(target))) {
+          boundWinName = sanitizeStr(lres.matched || target, 160);
+          boundHwndRaw = "";
+          boundWinId = platform === "linux" ? resolveLinuxWindowId({}, boundWinName) : "";
+          refreshCacheKey();
+        }
+        results.push(Object.assign({ step: i + 1, op: st.op }, lres));
       } else if (st.op === "goto" || st.op === "new_tab") {
-        results.push(Object.assign({ step: i + 1, op: st.op }, launchTarget(st.args.join(" "), [], bg)));
+        const check = validateGotoUrl(st.args.join(" "));
+        if (!check.ok) {
+          results.push({ step: i + 1, op: st.op, ok: false, error: check.error });
+        } else {
+          results.push(Object.assign({ step: i + 1, op: st.op }, launchTarget(check.url, [], bg)));
+        }
       } else if (st.op === "switch" || st.op === "focus") {
-        const wq = st.args.join(" ");
+        let wq = st.args.join(" ");
+        let switchedHwnd = "";
+        if (st.args.length === 1 && isExplicitRefTok(st.args[0])) {
+          const hitRef = resolveUnixRef(cacheKey, st.args[0]);
+          if (!hitRef) {
+            results.push({ step: i + 1, op: st.op, ok: false, error: `Ref ${st.args[0]} not found in snapshot`, suggestions: findFuzzySuggestionsUnix(cacheKey, st.args[0], 3) });
+            aborted = true;
+            continue;
+          }
+          wq = hitRef.process || hitRef.name || String(hitRef.hwnd || "");
+          if (hitRef.hwnd) switchedHwnd = String(hitRef.hwnd);
+        }
         boundWinName = wq;
+        boundHwndRaw = switchedHwnd;
+        boundWinId = platform === "linux" ? (switchedHwnd || resolveLinuxWindowId({}, wq)) : "";
+        refreshCacheKey();
         if (bg) {
-          if (platform === "linux") boundWinId = resolveLinuxWindowId(args, wq);
           results.push({ step: i + 1, op: st.op, ok: true, background: true, background_bound: true, window: wq, windowId: boundWinId || undefined });
         } else {
-          results.push(Object.assign({ step: i + 1, op: st.op }, handleWindows({ action: "focus", window: wq })));
+          results.push(Object.assign({ step: i + 1, op: st.op }, handleWindows({ action: "focus", window: wq, hwnd: switchedHwnd || undefined })));
+        }
+      } else if (st.op === "read") {
+        const tok = st.args[0] || "";
+        const hitRef = resolveUnixRef(cacheKey, tok);
+        if (!hitRef) {
+          results.push({ step: i + 1, op: "read", ok: false, error: `Ref ${tok} not found in snapshot`, suggestions: findFuzzySuggestionsUnix(cacheKey, tok, 3) });
+          aborted = true;
+        } else {
+          results.push({ step: i + 1, op: "read", ok: true, ref: hitRef.ref, text: hitRef.value || hitRef.name || "", name: hitRef.name || "", role: hitRef.role || "control" });
         }
       } else if (st.op === "type" || st.op === "keys") {
-        const text = st.args[0] || "";
-        const sendEnter = st.args.slice(1).some((x) => x.toLowerCase() === "enter");
+        let argOffset = 0;
+        let hitRef = null;
+        if (st.args.length >= 2 && isExplicitRefTok(st.args[0])) {
+          hitRef = resolveUnixRef(cacheKey, st.args[0]);
+          if (!hitRef) {
+            results.push({ step: i + 1, op: st.op, ok: false, error: `Ref ${st.args[0]} not found in snapshot`, suggestions: findFuzzySuggestionsUnix(cacheKey, st.args[0], 3) });
+            aborted = true;
+            continue;
+          }
+          if (hitRef.hwnd && platform === "linux") { boundWinId = String(hitRef.hwnd); refreshCacheKey(); }
+          argOffset = 1;
+        }
+        const text = st.args[argOffset] || "";
+        const sendEnter = st.args.slice(argOffset + 1).some((x) => x.toLowerCase() === "enter");
         if (platform === "darwin") {
           if (bg) {
-            results.push({ step: i + 1, op: st.op, ok: false, background: true, error: "Background mode refused global macOS System Events keystroke (would type into user's active app). Pass background: false for foreground typing." });
-          } else if (/[^\x20-\x7e]/.test(text)) {
-            // Non-ASCII (e.g. Cyrillic) is dropped by AppleScript keystroke — paste cleanly via pbcopy + Cmd+V
-            const prevClip = runCmd("pbpaste", [], 1500);
-            try {
-              execSyncFn("pbcopy", [], { input: text, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "pipe"] });
-              const r = runCmd("osascript", ["-e", 'tell application "System Events" to keystroke "v" using {command down}' + (sendEnter ? '\ntell application "System Events" to key code 36' : "")], 5000);
-              results.push({ step: i + 1, op: st.op, ok: r.ok, method: "pbcopy+cmd-v", error: r.ok ? undefined : r.stderr });
-            } catch (err) {
-              results.push({ step: i + 1, op: st.op, ok: false, error: err && err.message ? err.message : String(err) });
-            } finally {
-              if (prevClip.ok) {
-                try { execSyncFn("pbcopy", [], { input: prevClip.stdout, encoding: "utf8", timeout: 1500, stdio: ["pipe", "ignore", "pipe"] }); } catch (_e) {}
-              }
-            }
+            results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: false, background: true, error: "Background mode refused global macOS System Events keystroke (AX background input unavailable without hijacking user's active app). Pass background: false for foreground typing." });
           } else {
-            const r = runCmd("osascript", ["-e", `tell application "System Events" to keystroke "${escapeAppleScript(text)}"` + (sendEnter ? "\ntell application \"System Events\" to key code 36" : "")], 5000);
-            results.push({ step: i + 1, op: st.op, ok: r.ok, error: r.ok ? undefined : r.stderr });
+            if (hitRef && Number.isFinite(hitRef.cx) && Number.isFinite(hitRef.cy) && (hitRef.width > 0 || hitRef.height > 0 || hitRef.cx > 0 || hitRef.cy > 0)) {
+              const focusClick = runUnixPointerClick(hitRef.cx, hitRef.cy, "click", false);
+              if (!focusClick.ok) {
+                results.push({ step: i + 1, op: st.op, ref: hitRef.ref, ok: false, x: hitRef.cx, y: hitRef.cy, error: `Failed to focus ${hitRef.ref} before typing: ${focusClick.stderr}` });
+                continue;
+              }
+              sleepSyncMs(40);
+            }
+            if (/[^\x20-\x7e]/.test(text)) {
+              // Non-ASCII (e.g. Cyrillic) — paste via pbcopy + layout-independent Cmd+V (key code 9), preserve exact clipboard whitespace, wait before restore
+              const prevClip = runCmd("pbpaste", [], 1500, { trim: false });
+              try {
+                execSyncFn("pbcopy", [], { input: text, encoding: "utf8", timeout: 2500, stdio: ["pipe", "ignore", "ignore"], env: envObj });
+                const r = runCmd("osascript", ["-e", 'tell application "System Events" to key code 9 using {command down}' + (sendEnter ? '\ntell application "System Events" to key code 36' : "")], 5000);
+                sleepSyncMs(120);
+                results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: r.ok, method: "pbcopy+cmd-v", error: r.ok ? undefined : r.stderr });
+              } catch (err) {
+                results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: false, error: err && err.message ? err.message : String(err) });
+              } finally {
+                if (prevClip.ok) {
+                  try { execSyncFn("pbcopy", [], { input: prevClip.stdout, encoding: "utf8", timeout: 1500, stdio: ["pipe", "ignore", "ignore"], env: envObj }); } catch (_e) {}
+                }
+              }
+            } else {
+              const r = runCmd("osascript", ["-e", `tell application "System Events" to keystroke "${escapeAppleScript(text)}"` + (sendEnter ? '\ntell application "System Events" to key code 36' : "")], 5000);
+              results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: r.ok, error: r.ok ? undefined : r.stderr });
+            }
           }
         } else {
           if (bg) {
             if (isWayland || !hasBin("xdotool") || !boundWinId) {
-              results.push({ step: i + 1, op: st.op, ok: false, background: true, error: isWayland ? "Background targeted typing is unavailable on Wayland; pass background: false if foreground typing is acceptable." : "Background mode requires a target X11 window (pass window/hwnd or switch \"App\") with xdotool, or pass background: false." });
+              results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: false, background: true, error: isWayland ? "Background targeted typing is unavailable on Wayland; pass background: false if foreground typing is acceptable." : "Background mode requires a target X11 window (pass window/hwnd or switch \"App\") with xdotool, or pass background: false." });
             } else {
-              const r = runCmd("xdotool", ["type", "--window", boundWinId, "--clearmodifiers", text], 5000);
-              if (r.ok && sendEnter) runCmd("xdotool", ["key", "--window", boundWinId, "Return"], 3000);
-              results.push({ step: i + 1, op: st.op, ok: r.ok, background: true, windowId: boundWinId, error: r.ok ? undefined : r.stderr });
+              const r = runCmd("xdotool", ["type", "--window", boundWinId, "--clearmodifiers", "--", text], 5000);
+              if (r.ok && sendEnter) runCmd("xdotool", ["key", "--window", boundWinId, "--", "Return"], 3000);
+              results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: r.ok, background: true, windowId: boundWinId, error: r.ok ? undefined : r.stderr });
             }
           } else {
-            const useWtype = hasBin("wtype");
-            const r = useWtype
-              ? runCmd("wtype", [text], 5000)
-              : runCmd("xdotool", ["type", "--clearmodifiers", text], 5000);
-            if (r.ok && sendEnter) {
-              if (useWtype) runCmd("wtype", ["-k", "Return"], 3000);
-              else if (hasBin("xdotool")) runCmd("xdotool", ["key", "Return"], 3000);
+            if (hitRef && hitRef.role !== "window" && Number.isFinite(hitRef.cx) && Number.isFinite(hitRef.cy)) {
+              const fc = runUnixPointerClick(hitRef.cx, hitRef.cy, "click", isWayland);
+              if (!fc.ok) {
+                results.push({ step: i + 1, op: st.op, ref: hitRef.ref, ok: false, error: `Failed to focus ${hitRef.ref} before typing: ${fc.stderr}` });
+                continue;
+              }
+              sleepSyncMs(35);
             }
-            results.push({ step: i + 1, op: st.op, ok: r.ok, error: r.ok ? undefined : r.stderr });
+            if (isWayland) {
+              if (hasBin("wtype")) {
+                const r = runCmd("wtype", ["--", text], 5000);
+                if (r.ok && sendEnter) runCmd("wtype", ["-k", "Return"], 3000);
+                results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: r.ok, backend: "wtype", error: r.ok ? undefined : r.stderr });
+              } else if (hasBin("ydotool")) {
+                const r = runCmd("ydotool", ["type", "--", text], 5000);
+                if (r.ok && sendEnter) runCmd("ydotool", ["key", "28:1", "28:0"], 3000);
+                results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: r.ok, backend: "ydotool", error: r.ok ? undefined : r.stderr });
+              } else {
+                results.push({ step: i + 1, op: st.op, ok: false, error: "Wayland typing requires 'wtype' (wlroots/Hyprland/Sway) or 'ydotool' (with ydotoold). GNOME/KDE Wayland restrict synthetic input outside xdg-desktop-portal." });
+              }
+            } else {
+              // X11: NEVER select wtype!
+              const r = runCmd("xdotool", ["type", "--clearmodifiers", "--", text], 5000);
+              if (r.ok && sendEnter && hasBin("xdotool")) runCmd("xdotool", ["key", "--", "Return"], 3000);
+              results.push({ step: i + 1, op: st.op, ref: hitRef ? hitRef.ref : undefined, ok: r.ok, backend: "xdotool", error: r.ok ? undefined : r.stderr });
+            }
           }
         }
       } else if (st.op === "hotkey" || st.op === "key") {
@@ -2073,52 +3770,467 @@ function createEngine(deps) {
             if (isWayland || !hasBin("xdotool") || !boundWinId) {
               results.push({ step: i + 1, op: st.op, ok: false, background: true, combo, error: isWayland ? "Background targeted hotkey is unavailable on Wayland; pass background: false." : "Background mode requires a bound X11 window (pass window/hwnd or switch \"App\") with xdotool, or pass background: false." });
             } else {
-              const r = runCmd("xdotool", ["key", "--window", boundWinId, normCombo], 4000);
+              const r = runCmd("xdotool", ["key", "--window", boundWinId, "--", normCombo], 4000);
               results.push({ step: i + 1, op: st.op, ok: r.ok, background: true, windowId: boundWinId, combo, error: r.ok ? undefined : r.stderr });
             }
+          } else if (isWayland) {
+            if (hasBin("wtype")) {
+              const wArgs = buildWtypeHotkeyArgs(combo);
+              const r = wArgs ? runCmd("wtype", wArgs, 4000) : { ok: false, stderr: `Invalid hotkey: ${combo}` };
+              results.push({ step: i + 1, op: st.op, ok: r.ok, backend: "wtype", combo, error: r.ok ? undefined : r.stderr });
+            } else {
+              results.push({ step: i + 1, op: st.op, ok: false, combo, error: "Wayland foreground hotkey requires 'wtype' (wlroots/Hyprland/Sway). GNOME/KDE Wayland restrict synthetic keyboard input outside xdg-desktop-portal." });
+            }
           } else {
-            const r = runCmd("xdotool", ["key", normCombo], 4000);
+            const r = runCmd("xdotool", ["key", "--", normCombo], 4000);
             results.push({ step: i + 1, op: st.op, ok: r.ok, combo, error: r.ok ? undefined : r.stderr });
           }
         }
-      } else if (st.op === "click" || st.op === "double_click" || st.op === "right_click") {
-        const x = Number(st.args[0] || 0);
-        const y = Number(st.args[1] || 0);
-        if (platform === "darwin") {
-          if (bg) {
-            results.push({ step: i + 1, op: st.op, ok: false, background: true, x, y, error: "Background mode refused physical cursor click on macOS (cliclick moves mouse). Pass background: false for foreground clicks." });
+      } else if (st.op === "click" || st.op === "double_click" || st.op === "dblclick" || st.op === "dclick" || st.op === "right_click" || st.op === "rclick") {
+        const normClickOp = (st.op === "dblclick" || st.op === "dclick") ? "double_click" : (st.op === "rclick" ? "right_click" : st.op);
+        let x;
+        let y;
+        let usedRef;
+        if (st.args.length >= 1 && isExplicitRefTok(st.args[0])) {
+          const hitRef = resolveUnixRef(cacheKey, st.args[0]);
+          if (!hitRef) {
+            results.push({ step: i + 1, op: normClickOp, ok: false, error: `Ref ${st.args[0]} not found in snapshot`, suggestions: findFuzzySuggestionsUnix(cacheKey, st.args[0], 3) });
+            aborted = true;
+            continue;
+          }
+          x = hitRef.cx;
+          y = hitRef.cy;
+          usedRef = hitRef.ref;
+        } else {
+          const mapped = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+          x = mapped.x;
+          y = mapped.y;
+        }
+        if (bg) {
+          results.push({
+            step: i + 1,
+            op: normClickOp,
+            ref: usedRef,
+            ok: false,
+            background: true,
+            x,
+            y,
+            error: platform === "darwin"
+              ? "Background mode refused physical cursor click on macOS (cliclick moves mouse). Pass background: false for foreground clicks."
+              : (isWayland
+                  ? "Background targeted clicks are unavailable on Wayland; pass background: false."
+                  : "Background coordinate clicks (x,y) are unsupported on Linux X11 xdotool without moving the physical mouse cursor. Pass background: false for foreground coordinate clicks."),
+          });
+        } else {
+          const r = runUnixPointerClick(x, y, normClickOp, isWayland);
+          results.push({ step: i + 1, op: normClickOp, ref: usedRef, ok: r.ok, x, y, error: r.ok ? undefined : r.stderr });
+        }
+      } else if (st.op === "hover") {
+        let x;
+        let y;
+        let usedRef;
+        if (st.args.length >= 1 && isExplicitRefTok(st.args[0])) {
+          const hitRef = resolveUnixRef(cacheKey, st.args[0]);
+          if (!hitRef) {
+            results.push({ step: i + 1, op: "hover", ok: false, error: `Ref ${st.args[0]} not found in snapshot`, suggestions: findFuzzySuggestionsUnix(cacheKey, st.args[0], 3) });
+            aborted = true;
+            continue;
+          }
+          x = hitRef.cx; y = hitRef.cy; usedRef = hitRef.ref;
+        } else {
+          const mapped = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+          x = mapped.x; y = mapped.y;
+        }
+        if (bg) {
+          results.push({ step: i + 1, op: "hover", ref: usedRef, ok: false, background: true, x, y, error: `Background mode refused physical cursor move on ${platform}. Pass background: false for hover.` });
+        } else if (platform === "darwin") {
+          const r = hasBin("cliclick")
+            ? runCmd("cliclick", [`m:${x},${y}`], 4000)
+            : { ok: false, stderr: "Install cliclick (`brew install cliclick`) for hover on macOS." };
+          results.push({ step: i + 1, op: "hover", ref: usedRef, ok: r.ok, x, y, error: r.ok ? undefined : r.stderr });
+        } else if (isWayland) {
+          const r = hasBin("ydotool")
+            ? runCmd("ydotool", ["mousemove", "--absolute", "-x", String(x), "-y", String(y)], 4000)
+            : { ok: false, stderr: "Wayland hover requires 'ydotool' (with ydotoold)." };
+          results.push({ step: i + 1, op: "hover", ref: usedRef, ok: r.ok, x, y, error: r.ok ? undefined : r.stderr });
+        } else {
+          const r = runCmd("xdotool", ["mousemove", "--", String(x), String(y)], 4000);
+          results.push({ step: i + 1, op: "hover", ref: usedRef, ok: r.ok, x, y, error: r.ok ? undefined : r.stderr });
+        }
+      } else if (st.op === "scroll") {
+        let delta = -3;
+        let sx = null;
+        let sy = null;
+        let usedRef;
+        if (st.args.length >= 1 && isExplicitRefTok(st.args[0])) {
+          const hitRef = resolveUnixRef(cacheKey, st.args[0]);
+          if (!hitRef) {
+            results.push({ step: i + 1, op: "scroll", ok: false, error: `Ref ${st.args[0]} not found in snapshot`, suggestions: findFuzzySuggestionsUnix(cacheKey, st.args[0], 3) });
+            aborted = true;
+            continue;
+          }
+          sx = hitRef.cx; sy = hitRef.cy; usedRef = hitRef.ref;
+          const dVal = Number(st.args[1]);
+          delta = Number.isFinite(dVal) ? Math.round(dVal) : -3;
+        } else if (st.args.length >= 3) {
+          const n1 = Number(st.args[0]);
+          const n3 = Number(st.args[2]);
+          const isLegacyDeltaFirst = !st.explicit_xy_delta && Number.isFinite(n1) && Number.isFinite(n3) && n1 !== 0 && Math.abs(n1) <= 60 && Math.abs(n3) > 60;
+          if (!isLegacyDeltaFirst) {
+            const mapped = translateCoordUnix(st.args[0], st.args[1], stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+            sx = mapped.x; sy = mapped.y;
+            delta = Number.isFinite(n3) ? Math.round(n3) : -3;
           } else {
-            const r = hasBin("cliclick")
-              ? runCmd("cliclick", [st.op === "double_click" ? `dc:${x},${y}` : (st.op === "right_click" ? `rc:${x},${y}` : `c:${x},${y}`)], 4000)
-              : { ok: false, stderr: "Install cliclick (`brew install cliclick`) for coordinate clicks on macOS, or use chrome-devtools / AppleScript." };
-            results.push({ step: i + 1, op: st.op, ok: r.ok, x, y, error: r.ok ? undefined : r.stderr });
+            delta = Math.round(n1);
+            const mapped = translateCoordUnix(st.args[1], st.args[2], stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+            sx = mapped.x; sy = mapped.y;
           }
         } else {
-          const btn = st.op === "right_click" ? "3" : "1";
-          if (bg) {
-            results.push({
-              step: i + 1,
-              op: st.op,
-              ok: false,
-              background: true,
-              x,
-              y,
-              error: isWayland
-                ? "Background targeted clicks are unavailable on Wayland; pass background: false."
-                : "Background coordinate clicks (x,y) are unsupported on Linux X11 xdotool without moving the physical mouse cursor. Pass background: false for foreground coordinate clicks.",
-            });
+          const dVal = Number(st.args[0]);
+          delta = Number.isFinite(dVal) ? Math.round(dVal) : -3;
+        }
+        if (bg) {
+          results.push({ step: i + 1, op: "scroll", ref: usedRef, ok: false, background: true, delta, error: `Background scroll is unsupported on ${platform}. Pass background: false for foreground scroll.` });
+        } else if (platform === "darwin") {
+          if (sx !== null && sy !== null && hasBin("cliclick")) runCmd("cliclick", [`m:${sx},${sy}`], 3000);
+          const jxa = `ObjC.import("CoreGraphics"); const ev = $.CGEventCreateScrollWheelEvent($(), $.kCGScrollEventUnitLine, 1, ${delta}); $.CGEventPost($.kCGHIDEventTap, ev);`;
+          const r = runCmd("osascript", ["-l", "JavaScript", "-e", jxa], 4000);
+          results.push({ step: i + 1, op: "scroll", ref: usedRef, ok: r.ok, delta, error: r.ok ? undefined : r.stderr });
+        } else if (isWayland) {
+          if (hasBin("ydotool")) {
+            if (sx !== null && sy !== null) runCmd("ydotool", ["mousemove", "--absolute", "-x", String(sx), "-y", String(sy)], 3000);
+            const r = runCmd("ydotool", ["mousemove", "--wheel", "-x", "0", "-y", String(delta)], 4000);
+            results.push({ step: i + 1, op: "scroll", ref: usedRef, ok: r.ok, delta, error: r.ok ? undefined : r.stderr });
           } else {
-            const xArgs = ["mousemove", String(x), String(y), "click"].concat(st.op === "double_click" ? ["--repeat", "2", btn] : [btn]);
-            const r = runCmd("xdotool", xArgs, 4000);
-            results.push({ step: i + 1, op: st.op, ok: r.ok, x, y, error: r.ok ? undefined : r.stderr });
+            results.push({ step: i + 1, op: "scroll", ok: false, delta, error: "Wayland scroll requires 'ydotool' (with ydotoold)." });
           }
+        } else {
+          const btn = delta >= 0 ? "4" : "5";
+          const count = Math.max(1, Math.min(50, Math.abs(delta) || 1));
+          const xArgs = sx !== null && sy !== null
+            ? ["mousemove", "--", String(sx), String(sy), "click", "--repeat", String(count), btn]
+            : ["click", "--repeat", String(count), btn];
+          const r = runCmd("xdotool", xArgs, 4000);
+          results.push({ step: i + 1, op: "scroll", ref: usedRef, ok: r.ok, delta, error: r.ok ? undefined : r.stderr });
+        }
+      } else if (st.op === "drag") {
+        let x1; let y1; let x2; let y2;
+        if (st.args.length >= 2 && isExplicitRefTok(st.args[0]) && isExplicitRefTok(st.args[1])) {
+          const r1 = resolveUnixRef(cacheKey, st.args[0]);
+          const r2 = resolveUnixRef(cacheKey, st.args[1]);
+          if (!r1 || !r2) {
+            const miss = !r1 ? st.args[0] : st.args[1];
+            results.push({ step: i + 1, op: "drag", ok: false, error: `Ref ${miss} not found in snapshot`, suggestions: findFuzzySuggestionsUnix(cacheKey, miss, 3) });
+            aborted = true;
+            continue;
+          }
+          x1 = r1.cx; y1 = r1.cy; x2 = r2.cx; y2 = r2.cy;
+        } else {
+          const wr = stepCs === "screen" ? null : findBoundWinRect();
+          const p1 = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, wr);
+          const p2 = translateCoordUnix(st.args[2] || 0, st.args[3] || 0, stepCs, cacheKey, wr);
+          x1 = p1.x; y1 = p1.y; x2 = p2.x; y2 = p2.y;
+        }
+        if (bg) {
+          results.push({ step: i + 1, op: "drag", ok: false, background: true, error: `Background drag is unsupported on ${platform} (would move physical cursor). Pass background: false for foreground drag.` });
+        } else if (platform === "darwin") {
+          const r = hasBin("cliclick")
+            ? runCmd("cliclick", [`dd:${x1},${y1}`, `du:${x2},${y2}`], 5000)
+            : { ok: false, stderr: "Install cliclick (`brew install cliclick`) for drag on macOS." };
+          results.push({ step: i + 1, op: "drag", ok: r.ok, from: [x1, y1], to: [x2, y2], error: r.ok ? undefined : r.stderr });
+        } else if (isWayland) {
+          if (hasBin("ydotool")) {
+            const r1 = runCmd("ydotool", ["mousemove", "--absolute", "-x", String(x1), "-y", String(y1)], 3000);
+            const r2 = r1.ok ? runCmd("ydotool", ["click", "0x40"], 2000) : r1;
+            const r3 = r2.ok ? runCmd("ydotool", ["mousemove", "--absolute", "-x", String(x2), "-y", String(y2)], 3000) : r2;
+            const r4 = r3.ok ? runCmd("ydotool", ["click", "0x80"], 2000) : r3;
+            results.push({ step: i + 1, op: "drag", ok: r4.ok, from: [x1, y1], to: [x2, y2], error: r4.ok ? undefined : r4.stderr });
+          } else {
+            results.push({ step: i + 1, op: "drag", ok: false, error: "Wayland drag requires 'ydotool' (with ydotoold)." });
+          }
+        } else {
+          const r = runCmd("xdotool", ["mousemove", "--", String(x1), String(y1), "mousedown", "1", "mousemove", "--", String(x2), String(y2), "mouseup", "1"], 5000);
+          results.push({ step: i + 1, op: "drag", ok: r.ok, from: [x1, y1], to: [x2, y2], error: r.ok ? undefined : r.stderr });
+        }
+      } else if (st.op === "click_name") {
+        const label = String(st.args.join(" ") || "").trim();
+        if (!label) {
+          results.push({ step: i + 1, op: "click_name", ok: false, error: "click_name requires a target label." });
+          continue;
+        }
+        let entry = getActiveRefsEntry();
+        if (!entry || !entry.items || entry.items.length === 0) {
+          handleObserve({ view: "uia", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined });
+          refreshCacheKey();
+          entry = getActiveRefsEntry();
+        }
+        const items = entry && Array.isArray(entry.items) ? entry.items : [];
+        const qLow = label.toLowerCase();
+        const exact = items.find((it) => String(it.name || "").toLowerCase() === qLow)
+          || items.find((it) => String(it.name || "").toLowerCase().includes(qLow));
+        if (!exact) {
+          results.push({ step: i + 1, op: "click_name", ok: false, query: label, error: `Element '${label}' not found in UI snapshot.`, suggestions: findFuzzySuggestionsUnix(cacheKey, label, 3) });
+          aborted = true;
+        } else if (bg) {
+          results.push({ step: i + 1, op: "click_name", ref: exact.ref, ok: false, background: true, x: exact.cx, y: exact.cy, error: `Background click_name refused physical cursor click on ${platform}. Pass background: false.` });
+        } else {
+          const r = runUnixPointerClick(exact.cx, exact.cy, "click", isWayland);
+          results.push({ step: i + 1, op: "click_name", ref: exact.ref, name: exact.name, ok: r.ok, x: exact.cx, y: exact.cy, error: r.ok ? undefined : r.stderr });
+        }
+      } else if (st.op === "expect_element") {
+        const q = String(st.args[0] || "").trim();
+        if (!q) {
+          results.push({ step: i + 1, op: "expect_element", ok: false, expect: "", error: "expect_element requires a non-empty query." });
+          aborted = true;
+          continue;
+        }
+        const timeoutMs = Math.max(0, Math.min(30000, Number(st.args[1]) || 0));
+        const deadline = Date.now() + timeoutMs;
+        let hitEl = null;
+        const qLow = q.toLowerCase();
+        do {
+          handleObserve({ view: "uia", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, format: "compact" });
+          refreshCacheKey();
+          const entry = getActiveRefsEntry();
+          const items = entry && Array.isArray(entry.items) ? entry.items : [];
+          hitEl = items.find((it) => String(it.name || "").toLowerCase().includes(qLow) || String(it.role || "").toLowerCase() === qLow) || null;
+          if (hitEl || Date.now() >= deadline) break;
+          sleepSyncMs(Math.min(120, Math.max(1, deadline - Date.now())));
+        } while (Date.now() <= deadline);
+        if (!hitEl) {
+          results.push({ step: i + 1, op: "expect_element", ok: false, expect: q, error: `expect_element failed at step ${i + 1}: '${q}' not found`, suggestions: findFuzzySuggestionsUnix(cacheKey, q, 3) });
+          aborted = true;
+        } else {
+          results.push({ step: i + 1, op: "expect_element", ok: true, expect: q, ref: hitEl.ref, name: hitEl.name, role: hitEl.role });
+        }
+      } else if (st.op === "wait_ocr") {
+        const q = String(st.args[0] || "").trim();
+        if (!q) {
+          results.push({ step: i + 1, op: "wait_ocr", ok: false, expect: "", error: "wait_ocr requires a non-empty query." });
+          aborted = true;
+          continue;
+        }
+        const timeoutMs = Math.max(0, Math.min(30000, Number(st.args[1]) || 3000));
+        if (!hasBin("tesseract")) {
+          results.push({ step: i + 1, op: "wait_ocr", ok: false, expect: q, error: "wait_ocr requires 'tesseract' to be installed." });
+          aborted = true;
+          continue;
+        }
+        const deadline = Date.now() + timeoutMs;
+        let matched = false;
+        const qLow = q.toLowerCase();
+        do {
+          const ocrRes = handleObserve({ view: "ocr", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, lang: args.lang });
+          refreshCacheKey();
+          if (ocrRes.image_path) { try { if (fsMod.existsSync(ocrRes.image_path)) fsMod.unlinkSync(ocrRes.image_path); } catch (_e) {} }
+          if (ocrRes.ok && String(ocrRes.text || "").toLowerCase().includes(qLow)) {
+            matched = true;
+            break;
+          }
+          if (Date.now() >= deadline) break;
+          sleepSyncMs(Math.min(200, Math.max(1, deadline - Date.now())));
+        } while (Date.now() <= deadline);
+        if (!matched) {
+          results.push({ step: i + 1, op: "wait_ocr", ok: false, expect: q, error: `wait_ocr timed out after ${timeoutMs}ms: '${q}' not found` });
+          aborted = true;
+        } else {
+          results.push({ step: i + 1, op: "wait_ocr", ok: true, expect: q });
+        }
+      } else if (st.op === "click_ocr") {
+        const q = String(st.args.join(" ") || "").trim();
+        if (!q) {
+          results.push({ step: i + 1, op: "click_ocr", ok: false, query: "", error: "click_ocr requires a non-empty query." });
+          continue;
+        }
+        if (!hasBin("tesseract")) {
+          results.push({ step: i + 1, op: "click_ocr", ok: false, query: q, error: "click_ocr requires 'tesseract' to be installed." });
+          continue;
+        }
+        if (bg) {
+          results.push({ step: i + 1, op: "click_ocr", ok: false, background: true, query: q, error: `Background click_ocr refused physical cursor click on ${platform}. Pass background: false.` });
+          continue;
+        }
+        const shot = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false });
+        refreshCacheKey();
+        if (!shot.ok || !shot.image_path) {
+          results.push({ step: i + 1, op: "click_ocr", ok: false, query: q, error: shot.error || "Screenshot failed for click_ocr." });
+          continue;
+        }
+        try {
+          const found = findOcrWordCenter(shot.image_path, q, args.lang, cacheKey);
+          if (!found.ok) {
+            results.push({ step: i + 1, op: "click_ocr", ok: false, query: q, error: found.error });
+            aborted = true;
+          } else {
+            const cr = runUnixPointerClick(found.x, found.y, "click", isWayland);
+            results.push({ step: i + 1, op: "click_ocr", ok: cr.ok, query: q, matched: found.text, x: found.x, y: found.y, error: cr.ok ? undefined : cr.stderr });
+          }
+        } finally {
+          try { if (fsMod.existsSync(shot.image_path)) fsMod.unlinkSync(shot.image_path); } catch (_e) {}
+        }
+      } else if (st.op === "wait_change") {
+        const timeoutMs = Math.max(0, Math.min(30000, Number(st.args[0]) || 3000));
+        const startTs = Date.now();
+        let baseHash = lastHashByKey.get(cacheKey) || "";
+        if (!baseHash) {
+          const s0 = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false });
+          refreshCacheKey();
+          if (s0.ok && s0.frame_hash) {
+            baseHash = s0.frame_hash;
+            try { if (s0.path && fsMod.existsSync(s0.path)) fsMod.unlinkSync(s0.path); } catch (_e) {}
+          }
+        }
+        let changed = false;
+        let curHash = baseHash;
+        let pollIdx = 0;
+        while (Date.now() - startTs < timeoutMs && baseHash) {
+          const delay = pollIdx < 4 ? 40 : (pollIdx < 10 ? 80 : 120);
+          pollIdx += 1;
+          sleepSyncMs(Math.min(delay, Math.max(1, timeoutMs - (Date.now() - startTs))));
+          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || args.hwnd, only_if_changed: false });
+          if (sn.path) { try { if (fsMod.existsSync(sn.path)) fsMod.unlinkSync(sn.path); } catch (_e) {} }
+          if (sn.ok && sn.frame_hash && dHashHamming(baseHash, sn.frame_hash) > 2) {
+            changed = true;
+            curHash = sn.frame_hash;
+            break;
+          }
+        }
+        results.push({ step: i + 1, op: "wait_change", ok: true, changed, frame_hash: curHash || undefined, wait_ms: Date.now() - startTs });
+      } else if (st.op === "wait_settle") {
+        const timeoutMs = Math.max(0, Math.min(15000, Number(st.args[0]) || 1500));
+        const startTs = Date.now();
+        let prevHash = "";
+        let stableCount = 0;
+        let settled = false;
+        let canCapture = true;
+        while (Date.now() - startTs <= timeoutMs) {
+          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || args.hwnd, only_if_changed: false });
+          if (sn.path) { try { if (fsMod.existsSync(sn.path)) fsMod.unlinkSync(sn.path); } catch (_e) {} }
+          if (!sn.ok || !sn.frame_hash) {
+            canCapture = false;
+            break;
+          }
+          if (prevHash && dHashHamming(prevHash, sn.frame_hash) <= 2) {
+            stableCount += 1;
+            if (stableCount >= 2) { settled = true; break; }
+          } else {
+            stableCount = 0;
+          }
+          prevHash = sn.frame_hash;
+          const rem = timeoutMs - (Date.now() - startTs);
+          if (rem <= 0) break;
+          sleepSyncMs(Math.min(120, rem));
+        }
+        if (!canCapture) {
+          const fbWait = Math.min(timeoutMs, 150);
+          sleepSyncMs(fbWait);
+          results.push({ step: i + 1, op: "wait_settle", ok: true, settled: false, waitedMs: Date.now() - startTs, note: "Screenshot backend unavailable; waited fallback interval." });
+        } else {
+          results.push({ step: i + 1, op: "wait_settle", ok: true, settled, frame_hash: prevHash || undefined, waitedMs: Date.now() - startTs });
+        }
+      } else if (st.op === "expect_window") {
+        const q = String(st.args[0] || "").trim();
+        if (!q) {
+          results.push({ step: i + 1, op: "expect_window", ok: false, expect: "", error: "expect_window requires a non-empty query." });
+          aborted = true;
+          continue;
+        }
+        const timeoutMs = Math.max(0, Math.min(30000, Number(st.args[1]) || 0));
+        const deadline = Date.now() + timeoutMs;
+        let hitWin = null;
+        do {
+          const wl = listWindows();
+          const arr = (wl && Array.isArray(wl.windows)) ? wl.windows : [];
+          hitWin = arr.find((w) => String(w.title || "").toLowerCase().includes(q.toLowerCase()) || String(w.process || "").toLowerCase().includes(q.toLowerCase())) || null;
+          if (hitWin || Date.now() >= deadline) break;
+          sleepSyncMs(Math.min(80, Math.max(1, deadline - Date.now())));
+        } while (Date.now() <= deadline);
+        if (!hitWin) {
+          results.push({ step: i + 1, op: "expect_window", ok: false, expect: q, error: `expect_window failed at step ${i + 1}: '${q}' not found`, suggestions: findFuzzySuggestionsUnix(cacheKey, q, 3) });
+          aborted = true;
+        } else {
+          results.push({ step: i + 1, op: "expect_window", ok: true, expect: q, window: hitWin.title || hitWin.process });
+        }
+      } else if (st.op === "expect_text" || st.op === "assert" || st.op === "assert_text") {
+        const q = String(st.args[0] || "").trim();
+        if (!q) {
+          results.push({ step: i + 1, op: "expect_text", ok: false, expect: "", error: "expect_text requires a non-empty query." });
+          aborted = true;
+          continue;
+        }
+        const qLow = q.toLowerCase();
+        const timeoutMs = Math.max(0, Math.min(30000, Number(st.args[1]) || 0));
+        const deadline = Date.now() + timeoutMs;
+        let matched = false;
+        let source = "";
+        do {
+          // Live refresh UIA tree / window titles (never rely purely on stale cache)
+          const obs = handleObserve({ view: "uia", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, format: "compact" });
+          refreshCacheKey();
+          const entry = getActiveRefsEntry();
+          if (obs.ok && entry && Array.isArray(entry.items) && entry.items.some((it) => String(it.name || "").toLowerCase().includes(qLow) || String(it.value || "").toLowerCase().includes(qLow))) {
+            matched = true;
+            source = "uia";
+          } else {
+            const wl = listWindows();
+            const arr = (wl && Array.isArray(wl.windows)) ? wl.windows : [];
+            if (arr.some((w) => String(w.title || "").toLowerCase().includes(qLow))) {
+              matched = true;
+              source = "window_title";
+            } else if (hasBin("tesseract")) {
+              const ocrRes = handleObserve({ view: "ocr", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, lang: args.lang });
+              refreshCacheKey();
+              if (ocrRes.image_path) { try { if (fsMod.existsSync(ocrRes.image_path)) fsMod.unlinkSync(ocrRes.image_path); } catch (_e) {} }
+              if (ocrRes.ok && String(ocrRes.text || "").toLowerCase().includes(qLow)) {
+                matched = true;
+                source = "ocr";
+              }
+            }
+          }
+          if (matched || Date.now() >= deadline) break;
+          sleepSyncMs(Math.min(120, Math.max(1, deadline - Date.now())));
+        } while (Date.now() <= deadline);
+        if (!matched) {
+          results.push({ step: i + 1, op: "expect_text", ok: false, expect: q, error: `expect_text failed at step ${i + 1}: '${q}' not found`, suggestions: findFuzzySuggestionsUnix(cacheKey, q, 3) });
+          aborted = true;
+        } else {
+          results.push({ step: i + 1, op: "expect_text", ok: true, expect: q, source });
         }
       } else if (st.op === "media") {
         const sub = String(st.args[0] || "play").toLowerCase();
         if (platform === "darwin") {
+          // Never auto-launch Apple Music: target already-running Spotify/Music, otherwise post NX_KEYTYPE system media key
           const keyMap = { play: "playpause", pause: "playpause", next: "next track", prev: "previous track" };
-          const r = runCmd("osascript", ["-e", `tell application "Music" to ${keyMap[sub] || "playpause"}`], 3000);
-          results.push({ step: i + 1, op: st.op, ok: r.ok, media: sub });
+          const actionCmd = keyMap[sub] || "playpause";
+          const runningScript = [
+            'tell application "System Events"',
+            '  set pNames to name of every process',
+            'end tell',
+            'if pNames contains "Spotify" then',
+            `  tell application "Spotify" to ${actionCmd}`,
+            '  return "Spotify"',
+            'else if pNames contains "Music" then',
+            `  tell application "Music" to ${actionCmd}`,
+            '  return "Music"',
+            'else',
+            '  return "NONE"',
+            'end if',
+          ].join("\n");
+          const r = runCmd("osascript", ["-e", runningScript], 3000);
+          if (r.ok && r.stdout === "NONE") {
+            const nxCode = sub === "next" ? 17 : (sub === "prev" ? 18 : 16);
+            const jxaKey = [
+              'ObjC.import("AppKit");',
+              'ObjC.import("CoreGraphics");',
+              `const code = ${nxCode};`,
+              'const send = (down) => { const flags = down ? 0xa00 : 0xb00; const ev = $.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(14, $.NSMakePoint(0,0), flags, 0, 0, $(), 8, (code << 16) | (flags), -1); $.CGEventPost($.kCGHIDEventTap, ev.CGEvent); };',
+              "send(true); send(false);",
+            ].join("\n");
+            const kr = runCmd("osascript", ["-l", "JavaScript", "-e", jxaKey], 3000);
+            results.push({ step: i + 1, op: st.op, ok: kr.ok, media: sub, player: "system-media-key", error: kr.ok ? undefined : kr.stderr });
+          } else {
+            results.push({ step: i + 1, op: st.op, ok: r.ok, media: sub, player: r.stdout || undefined, error: r.ok ? undefined : r.stderr });
+          }
         } else {
           const map = { play: "play-pause", pause: "play-pause", next: "next", prev: "previous" };
           const r = runCmd("playerctl", [map[sub] || "play-pause"], 3000);
@@ -2133,14 +4245,14 @@ function createEngine(deps) {
           const base = Number.isFinite(cur.volume_percent) && cur.volume_percent >= 0 ? cur.volume_percent : 50;
           targetVol = base + (Number(rawVol) || 0);
         }
-        results.push(Object.assign({ step: i + 1, op: st.op }, handleAudioAction({ volume: Math.max(0, Math.min(100, Math.round(targetVol))) })));
+        results.push(Object.assign({ step: i + 1, op: st.op }, handleAudioAction({ volume: Math.max(0, Math.min(100, Math.round(Number.isFinite(targetVol) ? targetVol : 50))) })));
       } else if (st.op === "mute") {
         const mMode = String(st.args[0] || "toggle").toLowerCase();
         const muteArg = mMode === "on" || mMode === "true" || mMode === "1" ? true : (mMode === "off" || mMode === "false" || mMode === "0" || mMode === "unmute" ? false : "toggle");
         results.push(Object.assign({ step: i + 1, op: st.op }, handleAudioAction(muteArg === "toggle" ? { toggle_mute: true } : { mute: muteArg })));
-      } else if (st.op === "wait" || st.op === "wait_window" || st.op === "wait_win" || st.op === "wait_settle") {
+      } else if (st.op === "sleep" || st.op === "wait" || st.op === "wait_window" || st.op === "wait_win") {
         const firstArg = st.args[0] || "";
-        const isNumericWait = st.op === "wait_settle" || !firstArg || /^\d+$/.test(firstArg);
+        const isNumericWait = st.op === "sleep" || !firstArg || /^\d+$/.test(firstArg);
         if (isNumericWait) {
           const waitMs = Math.max(0, Math.min(10000, Number(firstArg) || 150));
           sleepSyncMs(waitMs);
@@ -2180,59 +4292,168 @@ function createEngine(deps) {
       platform,
       background: bg,
       stepsExecuted: results.length,
+      steps_completed: results.length,
       results,
     };
     const afterView = sanitizeStr(args.after || "", 30).toLowerCase();
     if (afterView && afterView !== "none") {
-      const mappedView = afterView === "observe" || afterView === "diff" ? "uia" : afterView;
-      out.after = handleObserve({ view: mappedView, window: args.window, hwnd: args.hwnd });
+      if (afterView === "colors" || afterView === "scan") {
+        out.after = { ok: false, unsupported: true, windows_only: true, view: afterView, error: `after='${afterView}' is Windows-only and not supported on ${platform}.` };
+      } else if (afterView === "som" || afterView === "annotated") {
+        out.after = handleObserve({ view: "screenshot", annotated: true, window: boundWinName || args.window, hwnd: boundWinId || boundHwndRaw || undefined });
+      } else {
+        const mappedView = afterView === "observe" || afterView === "diff" ? "uia" : afterView;
+        out.after = handleObserve({ view: mappedView, window: boundWinName || args.window, hwnd: boundWinId || boundHwndRaw || undefined });
+      }
     }
     return out;
   };
 
+  const isAllowedPaintImagePath = (p) => /\.(?:png|jpe?g|bmp|gif|webp|tiff?|ico|svg|psd|kra|xcf|pdn|clip|avif|heic|heif|jxl)$/i.test(String(p || "").trim());
+  const isBlockedPaintApp = (app) => {
+    const clean = stripOuterQuotesGlobal(app);
+    if (!clean) return false;
+    return isBlockedUnixInterp(clean, fsMod) || isBlockedUnixScript(clean, fsMod);
+  };
+
+  const resolveNearestExistingRealpath = (targetPath) => {
+    if (typeof fsMod.realpathSync !== "function") return path.resolve(targetPath);
+    let cur = path.resolve(targetPath);
+    const tail = [];
+    while (true) {
+      try {
+        const real = fsMod.realpathSync(cur);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch (_e) {
+        const parent = path.dirname(cur);
+        if (parent === cur) return path.resolve(targetPath);
+        tail.push(path.basename(cur));
+        cur = parent;
+      }
+    }
+  };
+
+  const isPathInsideRoot = (candidate, rootDir) => {
+    const norm = (p) => {
+      const r = path.resolve(p);
+      return process.platform === "win32" ? r.toLowerCase() : r;
+    };
+    const cNorm = norm(candidate);
+    const rNorm = norm(rootDir);
+    if (cNorm === rNorm) return false; // must be a file INSIDE the root directory
+    const rel = path.relative(rNorm, cNorm);
+    return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+  };
+
+  const validatePaintOutputPath = (rawOutPath) => {
+    const s = String(rawOutPath || "").trim();
+    if (!s || s.includes("\0")) {
+      return { ok: false, error: "Invalid output_path (empty or contains NUL byte)." };
+    }
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(s)) {
+      return { ok: false, error: "output_path must not contain '..' path traversal segments." };
+    }
+    if (!/\.(?:png|jpe?g)$/i.test(s)) {
+      return { ok: false, error: "output_path must end with .png, .jpg, or .jpeg." };
+    }
+    const resolved = path.resolve(s);
+    const realCand = resolveNearestExistingRealpath(resolved);
+    const shotDir = getPrivateShotDir();
+    const roots = [shotDir, tmpDir, os.tmpdir()]
+      .filter(Boolean)
+      .flatMap((r) => [path.resolve(r), resolveNearestExistingRealpath(r)]);
+    const allowed = roots.some((root) => isPathInsideRoot(realCand, root) || isPathInsideRoot(resolved, root));
+    const escapesViaSymlink = !roots.some((root) => isPathInsideRoot(realCand, root));
+    if (!allowed || escapesViaSymlink) {
+      return { ok: false, error: "output_path must reside inside the private screenshot directory or system temp directory (no traversal or symlink escape)." };
+    }
+    return { ok: true, path: resolved };
+  };
+
+  const validateCommandsFilePath = (rawCmdFile) => {
+    const s = String(rawCmdFile || "").trim();
+    if (!s || s.includes("\0")) {
+      return { ok: false, error: "Invalid commands_file path." };
+    }
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(s)) {
+      return { ok: false, error: "commands_file must not contain '..' path traversal segments." };
+    }
+    if (!/\.json$/i.test(s)) {
+      return { ok: false, error: "commands_file must have a .json extension." };
+    }
+    return { ok: true, path: s };
+  };
+
   const openImageInAppUnix = (filePath, shouldOpen, targetApp) => {
     if (!shouldOpen || !filePath) return { opened: false, app: "" };
-    const cleanApp = sanitizeStr(targetApp || "", 120);
+    const cleanApp = stripOuterQuotesGlobal(sanitizeStr(targetApp || "", 120));
+    const pcCfg = readPcConfig(platform, envObj, homeDir, fsMod);
+    if (!pcCfg.allowHostShell) {
+      if (!isAllowedPaintImagePath(filePath)) {
+        return { opened: false, app: "", error: "desktop_paint only opens image files when allowHostShell is false." };
+      }
+      if (cleanApp && isBlockedPaintApp(cleanApp)) {
+        return { opened: false, app: "", error: `Refused to open image with shell/script interpreter '${path.basename(cleanApp)}' while allowHostShell is false.` };
+      }
+    }
+    const resolvedFile = path.resolve(String(filePath));
     if (platform === "darwin") {
       const appName = cleanApp && !/^(?:paint|mspaint|ms paint)$/i.test(cleanApp) ? cleanApp : "Preview";
-      const r = runCmd("open", ["-g", "-a", appName, filePath], 5000);
+      const r = runCmd("open", ["-g", "-a", appName, "--", resolvedFile], 5000);
       if (r.ok) return { opened: true, app: appName };
       if (appName !== "Preview") {
-        const fb = runCmd("open", ["-g", "-a", "Preview", filePath], 5000);
+        const fb = runCmd("open", ["-g", "-a", "Preview", "--", resolvedFile], 5000);
         return { opened: fb.ok, app: fb.ok ? "Preview" : "" };
       }
       return { opened: false, app: "" };
     }
     if (cleanApp && !/^(?:paint|mspaint|ms paint)$/i.test(cleanApp) && hasBin(cleanApp)) {
-      const sp = safeSpawnDetached(cleanApp, [filePath]);
+      const sp = safeSpawnDetached(cleanApp, ["--", resolvedFile]);
       if (sp.ok) return { opened: true, app: cleanApp };
     }
-    const sp = safeSpawnDetached("xdg-open", [filePath]);
+    const sp = safeSpawnDetached("xdg-open", ["--", resolvedFile]);
     return { opened: sp.ok, app: sp.ok ? "xdg-open" : "" };
   };
 
   const loadImageRgbaUnix = (imgPath) => {
-    const raw = fsMod.readFileSync(imgPath);
+    if (isUnsafeImageMagickPath(imgPath)) {
+      throw new Error(`Refused unsafe image path / coder prefix: ${imgPath}`);
+    }
+    const resolvedImg = path.resolve(String(imgPath));
+    const raw = fsMod.readFileSync(resolvedImg);
     if (raw.length >= 8 && raw[0] === 137 && raw[1] === 80 && raw[2] === 78 && raw[3] === 71) {
       return decodePngToRgba(raw);
     }
-    const tmpPng = path.join(os.tmpdir(), `rudex-conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`);
+    const privDir = getPrivateShotDir();
+    const tmpPng = path.join(privDir, `rudex-conv-${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 8)}.png`);
     try {
       let ok = false;
       if (platform === "darwin") {
-        ok = runCmd("sips", ["-s", "format", "png", imgPath, "--out", tmpPng], 8000).ok;
+        ok = runCmd("sips", ["-s", "format", "png", resolvedImg, "--out", tmpPng], 8000).ok;
       } else {
         if (hasBin("python3")) {
-          ok = runCmd("python3", ["-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2])", imgPath, tmpPng], 8000).ok;
+          ok = runCmd("python3", ["-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2])", resolvedImg, tmpPng], 8000).ok;
         }
-        if (!ok && hasBin("convert")) ok = runCmd("convert", [imgPath, tmpPng], 8000).ok;
-        if (!ok && hasBin("ffmpeg")) ok = runCmd("ffmpeg", ["-y", "-i", imgPath, tmpPng], 8000).ok;
+        if (!ok && hasBin("convert") && !isUnsafeImageMagickPath(resolvedImg) && !isUnsafeImageMagickPath(tmpPng)) {
+          ok = runCmd("convert", ["--", resolvedImg, tmpPng], 8000).ok;
+        }
+        if (!ok && hasBin("ffmpeg")) {
+          ok = runCmd("ffmpeg", ["-y", "-i", resolvedImg, tmpPng], 8000).ok;
+        }
       }
       if (!ok || !fsMod.existsSync(tmpPng)) throw new Error(`Cannot decode non-PNG image on ${platform}: ${imgPath}`);
       return decodePngToRgba(fsMod.readFileSync(tmpPng));
     } finally {
       try { if (fsMod.existsSync(tmpPng)) fsMod.unlinkSync(tmpPng); } catch (_e) {}
     }
+  };
+
+  const resolvePaintWritePath = (rawOutPath, defaultFileName) => {
+    if (rawOutPath !== undefined && rawOutPath !== null && String(rawOutPath).trim() !== "") {
+      return validatePaintOutputPath(rawOutPath);
+    }
+    const defaultDir = getPrivateShotDir();
+    return { ok: true, path: path.join(defaultDir, defaultFileName) };
   };
 
   const handlePaint = (args) => {
@@ -2254,7 +4475,9 @@ function createEngine(deps) {
         canvas_rect: [0, 0, cw, ch],
       };
       if (action === "clear" && args.output_path) {
-        const outPath = String(args.output_path);
+        const checkedOut = validatePaintOutputPath(args.output_path);
+        if (!checkedOut.ok) return { ok: false, platform, action, error: checkedOut.error };
+        const outPath = checkedOut.path;
         try { fsMod.mkdirSync(path.dirname(outPath), { recursive: true }); } catch (_e) {}
         const blankPng = renderPureNodePng(cw, ch, [], args.background_color || args.background || "#ffffff", "clean", null);
         fsMod.writeFileSync(outPath, blankPng);
@@ -2266,14 +4489,42 @@ function createEngine(deps) {
       return resObj;
     }
     if (action === "open") {
-      const openTarget = String(args.image_path || args.result_path || args.path || "");
-      if (!openTarget || !fsMod.existsSync(openTarget)) {
+      const openTargetRaw = stripOuterQuotesGlobal(String(args.image_path || args.result_path || args.path || ""));
+      if (!openTargetRaw) {
+        return { ok: false, platform, action, error: `Image file not found: ${openTargetRaw}` };
+      }
+      const openTarget = path.resolve(openTargetRaw);
+      if (!fsMod.existsSync(openTarget)) {
         return { ok: false, platform, action, error: `Image file not found: ${openTarget}` };
       }
+      const pcCfg = readPcConfig(platform, envObj, homeDir, fsMod);
+      if (!pcCfg.allowHostShell && !isAllowedPaintImagePath(openTarget)) {
+        return { ok: false, platform, action, error: "desktop_paint action='open' only accepts image files when allowHostShell is false." };
+      }
       const openRes = openImageInAppUnix(openTarget, args.open_in_paint !== false, targetApp);
+      if (openRes.error) {
+        return { ok: false, platform, action, error: openRes.error };
+      }
       return { ok: true, platform, mode: "background", zero_cursor_hijack: true, action, path: openTarget, result_path: openTarget, paint_file: openTarget, opened_in_paint: openRes.opened, opened_in_background: openRes.opened, opened_app: openRes.app };
     }
-    if (action === "composite" || action === "layer" || action === "merge" || ((action === "paint" || action === "render" || action === "preview") && (args.image_path || args.base_image_path || Array.isArray(args.layers)))) {
+
+    const hasVectorInputs = (Array.isArray(args.commands) && args.commands.length > 0)
+      || Boolean(args.commands_file)
+      || Boolean(typeof args.commands_json === "string" && args.commands_json.trim());
+    // Reject action="paint" with image_path and empty vector commands cleanly even when the file exists
+    // (CIELAB stroke stylization style/detail/palette_size is Windows-only)
+    if (action === "paint" && args.image_path && !args.base_image_path && !args.base_path && !(Array.isArray(args.layers) && args.layers.length > 0) && !hasVectorInputs) {
+      return {
+        ok: false,
+        platform,
+        action,
+        error: `desktop_paint action='paint' requires vector commands on ${platform}; image_path without commands (CIELAB stroke stylization) is Windows-only. Use action='open' to display an image, action='composite' to blend layers/regions, or action='draw' with clear: false and commands.`,
+      };
+    }
+
+    if (action === "composite" || action === "layer" || action === "merge" || ((action === "render" || action === "preview") && (args.image_path || args.base_image_path || Array.isArray(args.layers))) || (action === "paint" && (args.base_image_path || args.base_path || (Array.isArray(args.layers) && args.layers.length > 0)))) {
+      const checkedOut = resolvePaintWritePath(args.output_path, `rudex-paint-${action}-${Date.now()}.png`);
+      if (!checkedOut.ok) return { ok: false, platform, action, error: checkedOut.error };
       const basePath = String(args.base_image_path || args.base_path || "");
       const layerList = Array.isArray(args.layers) && args.layers.length > 0
         ? args.layers.filter((x) => x && typeof x === "object")
@@ -2290,8 +4541,8 @@ function createEngine(deps) {
           const firstPath = String(layerList[0].image_path || layerList[0].path || "");
           if (!firstPath || !fsMod.existsSync(firstPath)) return { ok: false, platform, action, error: `image_path not found: ${firstPath}` };
           const probe = loadImageRgbaUnix(firstPath);
-          const cw = Math.max(16, Math.round(Number(args.width) || probe.width));
-          const ch = Math.max(16, Math.round(Number(args.height) || probe.height));
+          const cw = Math.min(4096, Math.max(16, Math.round(Number(args.width) || probe.width)));
+          const ch = Math.min(4096, Math.max(16, Math.round(Number(args.height) || probe.height)));
           const rgba = Buffer.alloc(cw * ch * 4);
           const bgCol = normalizeColor(args.background_color || "#ffffff", [255, 255, 255, 255]);
           for (let i = 0; i < cw * ch; i += 1) {
@@ -2312,12 +4563,14 @@ function createEngine(deps) {
           composited += 1;
         }
         const pngBuf = encodeRgbaToPng(baseImg.width, baseImg.height, baseImg.rgba);
-        const outDir = args.output_path ? path.dirname(String(args.output_path)) : path.join(homeDir, "Pictures", "RudexPaint");
-        try { fsMod.mkdirSync(outDir, { recursive: true }); } catch (_e) {}
-        const outPath = args.output_path ? String(args.output_path) : path.join(outDir, `rudex-paint-${action}-${Date.now()}.png`);
+        const outPath = checkedOut.path;
+        try { fsMod.mkdirSync(path.dirname(outPath), { recursive: true }); } catch (_e) {}
         fsMod.writeFileSync(outPath, pngBuf);
         const shouldOpen = action === "preview" ? false : (args.open_in_paint !== false);
         const openRes = openImageInAppUnix(outPath, shouldOpen, targetApp);
+        if (openRes.error) {
+          return { ok: false, platform, action, error: openRes.error };
+        }
         return {
           ok: true,
           platform,
@@ -2344,12 +4597,26 @@ function createEngine(deps) {
     }
     let commands = Array.isArray(args.commands) ? args.commands : [];
     if ((!commands || commands.length === 0) && args.commands_file) {
-      const cmdFile = String(args.commands_file);
+      const cfCheck = validateCommandsFilePath(args.commands_file);
+      if (!cfCheck.ok) return { ok: false, platform, action, error: cfCheck.error };
+      const cmdFile = cfCheck.path;
       if (!fsMod.existsSync(cmdFile)) {
         return { ok: false, platform, action, error: `commands_file not found: ${cmdFile}` };
       }
+      const MAX_COMMANDS_FILE_BYTES = 16 * 1024 * 1024;
       try {
-        const parsed = JSON.parse(fsMod.readFileSync(cmdFile, "utf8").replace(/^\uFEFF/, ""));
+        if (typeof fsMod.statSync === "function") {
+          const cfStat = fsMod.statSync(cmdFile);
+          if (cfStat && Number.isFinite(cfStat.size) && cfStat.size > MAX_COMMANDS_FILE_BYTES) {
+            return { ok: false, platform, action, error: `commands_file exceeds 16 MiB limit (${cfStat.size} bytes): ${cmdFile}` };
+          }
+        }
+        const rawCmdText = fsMod.readFileSync(cmdFile, "utf8");
+        const rawCmdBytes = Buffer.byteLength(String(rawCmdText || ""), "utf8");
+        if (rawCmdBytes > MAX_COMMANDS_FILE_BYTES) {
+          return { ok: false, platform, action, error: `commands_file exceeds 16 MiB limit (${rawCmdBytes} bytes): ${cmdFile}` };
+        }
+        const parsed = JSON.parse(String(rawCmdText || "").replace(/^\uFEFF/, ""));
         commands = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.commands) ? parsed.commands : []);
       } catch (err) {
         return { ok: false, platform, action, error: `Invalid JSON in commands_file (${cmdFile}): ${err && err.message ? err.message : String(err)}` };
@@ -2368,9 +4635,11 @@ function createEngine(deps) {
         ok: false,
         platform,
         action,
-        error: "desktop_paint action='draw' received 0 drawing commands. Write your JSON array of commands to a .json file with write_file and pass commands_file: '<path>' (or pass a non-empty commands array / commands_json string).",
+        error: `desktop_paint action='${action}' received 0 drawing commands. Write your JSON array of commands to a .json file with write_file and pass commands_file: '<path>' (or pass a non-empty commands array / commands_json string).`,
       };
     }
+    const checkedOut = resolvePaintWritePath(args.output_path, `rudex-paint-${Date.now()}.png`);
+    if (!checkedOut.ok) return { ok: false, platform, action, error: checkedOut.error };
     let baseImgForDraw = null;
     if (args.clear === false && args.image_path) {
       const baseDrawPath = String(args.image_path);
@@ -2387,16 +4656,14 @@ function createEngine(deps) {
     const height = baseImgForDraw ? baseImgForDraw.height : Math.max(64, Math.min(2560, Number(args.height) || 760));
     const pngBuf = renderPureNodePng(width, height, commands, args.background_color || args.background || "", args.finish || "clean", baseImgForDraw);
 
-    const outDir = args.output_path
-      ? path.dirname(String(args.output_path))
-      : path.join(homeDir, "Pictures", "RudexPaint");
-    try { fsMod.mkdirSync(outDir, { recursive: true }); } catch (_e) {}
-    const outPath = args.output_path
-      ? String(args.output_path)
-      : path.join(outDir, `rudex-paint-${Date.now()}.png`);
+    const outPath = checkedOut.path;
+    try { fsMod.mkdirSync(path.dirname(outPath), { recursive: true }); } catch (_e) {}
     fsMod.writeFileSync(outPath, pngBuf);
 
-    const openRes = openImageInAppUnix(outPath, args.open_in_paint === true, targetApp);
+    const openRes = openImageInAppUnix(outPath, args.open_in_paint !== false, targetApp);
+    if (openRes.error) {
+      return { ok: false, platform, action, error: openRes.error };
+    }
     return {
       ok: true,
       platform,
@@ -2421,39 +4688,53 @@ function createEngine(deps) {
   const getToolsSchema = () => [
     {
       name: "desktop_run",
-      description: "Execute a background-first desktop automation script (open/launch apps, URLs, switch windows, type, hotkeys, media) on macOS & Linux without stealing mouse focus.",
+      description: "Execute a background-first desktop automation script (`script` DSL or JSON `actions`) with `@eN` short refs, `coord_space`, `wait_change`, `wait_settle`, `expect_text`/`expect_window`/`expect_element` assertions, and top-3 fuzzy recovery hints on macOS & Linux.",
+      annotations: { title: "Run Desktop Actions", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         type: "object",
         properties: {
-          script: { type: "string", description: "Semicolon-separated commands (e.g. 'open \"Prism Launcher\"', 'goto \"https://youtube.com\"')." },
+          script: { type: "string", description: "Semicolon-separated commands (e.g. 'open \"Prism Launcher\"', 'click @e1; wait_change 2000; expect_window \"Firefox\"')." },
+          actions: { type: "array", items: { type: "object" }, description: "Optional structured JSON action batch supporting ref ('e1'/'@e1') and coord_space." },
           window: { type: "string", description: "Optional window title/name to bind for targeted background actions on Linux X11." },
           hwnd: { type: "string", description: "Optional window ID to bind for targeted background actions." },
+          coord_space: { type: "string", enum: ["screen", "window", "image", "norm1000"], description: "Coordinate space for raw x/y clicks (default screen)." },
           background: { type: "boolean", description: "Run in background without stealing mouse/focus (default true)." },
           after: { type: "string", description: "Optional post-action observation view." },
+          lang: { type: "string", description: "Optional OCR language for wait_ocr / click_ocr / expect_text (e.g. 'ru', 'eng')." },
         },
-        required: ["script"],
       },
     },
     {
       name: "desktop_observe",
-      description: "Inspect desktop windows, Accessibility elements, clipboard context, or capture background window screenshots on macOS & Linux.",
+      description: "Inspect desktop windows/Accessibility elements (macOS JXA AX tree / Linux window list with short `@eN` refs & `format: 'compact'`), clipboard context, or capture background screenshots with 64-bit dHash `frame_hash` & `only_if_changed` on macOS & Linux.",
+      annotations: { title: "Observe Desktop Window / OS", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         type: "object",
         properties: {
           view: { type: "string", enum: ["uia", "ocr", "screenshot", "crop", "context", "snapshot", "clipboard", "audio", "system"] },
           window: { type: "string" },
           hwnd: { type: "string" },
+          format: { type: "string", enum: ["full", "compact"] },
+          mode: { type: "string", enum: ["all", "interactive_only"] },
+          filter: { type: "string" },
+          max_elements: { type: "number" },
           lang: { type: "string" },
           x: { type: "number" },
           y: { type: "number" },
           width: { type: "number" },
           height: { type: "number" },
+          zoom_rect: { type: "array", items: { type: "number" }, description: "Optional high-detail crop region [x, y, w, h]." },
+          som: { type: "boolean" },
+          annotated: { type: "boolean" },
+          only_if_changed: { type: "boolean" },
+          since_hash: { type: "string" },
         },
       },
     },
     {
       name: "desktop_windows",
       description: "Smart app & game launcher (macOS .app / Linux .desktop / Steam) and background window, process, clipboard, and audio manager.",
+      annotations: { title: "Manage Desktop Windows & Apps", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         type: "object",
         properties: {
@@ -2462,7 +4743,7 @@ function createEngine(deps) {
           window: { type: "string" },
           hwnd: { type: "string" },
           pid: { type: "number" },
-          args: { description: "Optional launch arguments (array of strings or command-line string)." },
+          args: { type: "string", description: "Optional launch arguments (command-line string; runtime also accepts array of strings)." },
           limit: { type: "number" },
           x: { type: "number" },
           y: { type: "number" },
@@ -2475,16 +4756,16 @@ function createEngine(deps) {
           toggle_mute: { type: "boolean" },
           background: { type: "boolean" },
         },
-        required: ["action"],
       },
     },
     {
       name: "desktop_paint",
-      description: "Desktop graphics editor & off-screen compositing helper (macOS/Linux): open an image quietly in Preview/target_app (open/paint), composite layers/regions with feather & blend modes (composite), or render vector commands to PNG (draw). Use only for desktop editors or compositing.",
+      description: "Desktop graphics editor & off-screen compositing helper (macOS/Linux): open an image quietly in Preview/target_app (open), composite layers/regions with feather & blend modes (composite), or render vector commands to PNG (draw). CIELAB stroke stylization (`paint` with image_path only) is Windows-only.",
+      annotations: { title: "Desktop Paint & Layer Compositor", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["paint", "composite", "open", "draw", "preview", "status", "clear"] },
+          action: { type: "string", enum: ["paint", "composite", "open", "draw", "preview", "status", "clear", "inspect", "setup"] },
           width: { type: "number" },
           height: { type: "number" },
           background_color: { type: "string" },
@@ -2527,6 +4808,14 @@ function createEngine(deps) {
     if (!msg || typeof msg !== "object") return null;
     const id = msg.id;
     const method = String(msg.method || "");
+    if (msg.jsonrpc !== "2.0") {
+      if (id === undefined) return null;
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32600, message: "Invalid Request: jsonrpc must be '2.0'" },
+      };
+    }
     if (id === undefined || (id === null && method.startsWith("notifications/"))) {
       return null;
     }
@@ -2536,9 +4825,9 @@ function createEngine(deps) {
         id,
         result: {
           protocolVersion: (msg.params && msg.params.protocolVersion) || "2024-11-05",
-          capabilities: { tools: {} },
+          capabilities: { tools: { listChanged: true } },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION, platform },
-          instructions: `Rudex PC Desktop Automation (${platform}, Background-First). Supplement ONLY for desktop apps/games, OS windows/processes/clipboard/audio, desktop graphics editors, and live verification/E2E testing of local desktop GUI apps. Never replace native CLI/code/browser/image-generator/custom-animation workflows. Keep background:true by default.`,
+          instructions: `Rudex PC (${platform}, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state, desktop graphics editors, and live local GUI E2E verification — never replace native CLI/code/browser/image-generator/animation tools. Fast loop: observe(format:'compact') once for @eN refs -> batch actions + wait_change + expect_text/expect_window in ONE desktop_run -> use only_if_changed:true with frame_hash/since_hash -> use zoom_rect/coord_space:'norm1000'|'image' only when visual precision is needed. Keep background:true by default.`,
         },
       };
     }
@@ -2594,25 +4883,69 @@ function startStdioMcpServer() {
     }
   };
 
+  const MAX_MCP_BYTES = 16 * 1024 * 1024;
+  let discardBytesRemaining = 0;
+  let discardingOversizedLine = false;
+
   const processPayload = (rawStr) => {
     const trimmed = String(rawStr || "").trim();
     if (!trimmed) return;
+    let msg;
     try {
-      const msg = JSON.parse(trimmed);
-      const reply = engine.handleMcpRequest(msg);
-      if (reply) writeMsg(reply);
+      msg = JSON.parse(trimmed);
     } catch (err) {
       writeMsg({
         jsonrpc: "2.0",
         id: null,
         error: { code: -32700, message: err && err.message ? err.message : "Parse error" },
       });
+      return;
+    }
+    try {
+      const reply = engine.handleMcpRequest(msg);
+      if (reply) writeMsg(reply);
+    } catch (err) {
+      if (msg && typeof msg === "object" && Object.prototype.hasOwnProperty.call(msg, "id") && msg.id !== undefined) {
+        writeMsg({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32603, message: err && err.message ? err.message : "Internal error" },
+        });
+      }
     }
   };
 
   process.stdin.on("data", (chunk) => {
     buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8")]);
     while (buffer.length > 0) {
+      if (discardBytesRemaining > 0) {
+        const drop = Math.min(buffer.length, discardBytesRemaining);
+        buffer = buffer.subarray(drop);
+        discardBytesRemaining -= drop;
+        if (discardBytesRemaining === 0) {
+          writeMsg({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
+          });
+        }
+        continue;
+      }
+      if (discardingOversizedLine) {
+        const nlDrop = buffer.indexOf("\n");
+        if (nlDrop < 0) {
+          buffer = Buffer.alloc(0);
+          break;
+        }
+        buffer = buffer.subarray(nlDrop + 1);
+        discardingOversizedLine = false;
+        writeMsg({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
+        });
+        continue;
+      }
       let lead = 0;
       while (lead < buffer.length && (buffer[lead] === 13 || buffer[lead] === 10)) lead += 1;
       if (lead > 0) {
@@ -2630,15 +4963,27 @@ function startStdioMcpServer() {
           sepLen = 2;
         }
         if (sepIdx < 0) {
-          if (buffer.length > 65536) buffer = Buffer.alloc(0);
+          if (buffer.length > 65536) {
+            buffer = Buffer.alloc(0);
+            writeMsg({
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32600, message: "Invalid Request: MCP header exceeds 64 KiB limit" },
+            });
+          }
           break;
         }
         const hdr = buffer.toString("utf8", 0, sepIdx);
         const m = /Content-Length:\s*(\d+)/i.exec(hdr);
         if (!m) { buffer = buffer.subarray(sepIdx + sepLen); continue; }
         const bodyLen = parseInt(m[1], 10);
-        if (!Number.isFinite(bodyLen) || bodyLen <= 0 || bodyLen > 16 * 1024 * 1024) {
+        if (!Number.isFinite(bodyLen) || bodyLen <= 0) {
           buffer = buffer.subarray(sepIdx + sepLen);
+          continue;
+        }
+        if (bodyLen > MAX_MCP_BYTES) {
+          buffer = buffer.subarray(sepIdx + sepLen);
+          discardBytesRemaining = bodyLen;
           continue;
         }
         const total = sepIdx + sepLen + bodyLen;
@@ -2648,7 +4993,22 @@ function startStdioMcpServer() {
         processPayload(body);
       } else {
         const nlIdx = buffer.indexOf("\n");
-        if (nlIdx < 0) break;
+        if (nlIdx < 0) {
+          if (buffer.length > MAX_MCP_BYTES) {
+            discardingOversizedLine = true;
+            buffer = Buffer.alloc(0);
+          }
+          break;
+        }
+        if (nlIdx > MAX_MCP_BYTES) {
+          buffer = buffer.subarray(nlIdx + 1);
+          writeMsg({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
+          });
+          continue;
+        }
         const line = buffer.toString("utf8", 0, nlIdx);
         buffer = buffer.subarray(nlIdx + 1);
         processPayload(line);
@@ -2656,7 +5016,20 @@ function startStdioMcpServer() {
     }
   });
   process.stdin.on("end", () => {
-    process.exit(0);
+    if (!useContentLengthFraming && !discardingOversizedLine && discardBytesRemaining === 0 && buffer.length > 0) {
+      if (buffer.length > MAX_MCP_BYTES) {
+        writeMsg({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
+        });
+      } else {
+        const tail = buffer.toString("utf8");
+        buffer = Buffer.alloc(0);
+        processPayload(tail);
+      }
+    }
+    process.stdout.write("", () => process.exit(0));
   });
 }
 
@@ -2668,6 +5041,14 @@ module.exports = {
   SERVER_NAME,
   SERVER_VERSION,
   APP_ALIASES,
+  escapeAppleScript,
+  isWaylandSession,
+  normalizeX11Id,
+  validateGotoUrl,
+  tokenizeExecArgs,
+  isBlockedUnixInterp,
+  isBlockedUnixScript,
+  isUnsafeImageMagickPath,
   parseDesktopEntry,
   parseSteamAcf,
   expandSearchQueries,

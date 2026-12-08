@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.1.0 -- Uninstaller for macOS & Linux (Restores Stock English UI)
+# Rudex v6.3.0 -- Uninstaller for macOS & Linux (Restores Stock English UI)
 # =============================================================================
 set -e
 
 echo "========================================================"
-echo "  Rudex v6.1.0 -- Uninstaller (Restore English UI)"
+echo "  Rudex v6.3.0 -- Uninstaller (Restore English UI)"
 echo "========================================================"
 echo ""
 
@@ -52,11 +52,45 @@ find_node() {
     fi
   done
   local latest_nvm=""
+  local fallback_nvm=""
+  local best_maj=-1
+  local best_min=-1
+  local best_pat=-1
+  local ver=""
+  local old_ifs=""
+  local maj=""
+  local min=""
+  local pat=""
   for cand in "$HOME"/.nvm/versions/node/*/bin/node; do
     if [ -x "$cand" ]; then
-      latest_nvm="$cand"
+      fallback_nvm="$cand"
+      ver="${cand#"$HOME"/.nvm/versions/node/}"
+      ver="${ver%%/bin/node}"
+      ver="${ver#v}"
+      old_ifs="$IFS"
+      IFS=.
+      set -- $ver
+      IFS="$old_ifs"
+      maj="${1:-}"
+      min="${2:-0}"
+      pat="${3:-0}"
+      pat="${pat%%-*}"
+      case "$maj:$min:$pat" in
+        ""|:*|*:*:|*[!0-9:]*) continue ;;
+      esac
+      if [ "$maj" -gt "$best_maj" ] || \
+         { [ "$maj" -eq "$best_maj" ] && [ "$min" -gt "$best_min" ]; } || \
+         { [ "$maj" -eq "$best_maj" ] && [ "$min" -eq "$best_min" ] && [ "$pat" -ge "$best_pat" ]; }; then
+        best_maj="$maj"
+        best_min="$min"
+        best_pat="$pat"
+        latest_nvm="$cand"
+      fi
     fi
   done
+  if [ -z "$latest_nvm" ]; then
+    latest_nvm="$fallback_nvm"
+  fi
   if [ -n "$latest_nvm" ]; then
     printf '%s\n' "$latest_nvm"
     return 0
@@ -185,7 +219,7 @@ is_inside_antigravity() {
 
 is_antigravity_running() {
   if [ "$OS_TYPE" = "Darwin" ]; then
-    pgrep -x "Antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravity" >/dev/null 2>&1
+    pgrep -x "Antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravi" >/dev/null 2>&1 || pgrep -f "/Contents/MacOS/Google Antigravity" >/dev/null 2>&1
   else
     pgrep -x "antigravity" >/dev/null 2>&1 || pgrep -x "Antigravity" >/dev/null 2>&1
   fi
@@ -209,6 +243,8 @@ close_antigravity() {
     if [ "$OS_TYPE" = "Darwin" ]; then
       pkill -KILL -x "Antigravity" 2>/dev/null || true
       pkill -KILL -x "Google Antigravity" 2>/dev/null || true
+      pkill -KILL -x "Google Antigravi" 2>/dev/null || true
+      pkill -KILL -f "/Contents/MacOS/Google Antigravity" 2>/dev/null || true
     else
       pkill -KILL -x "antigravity" 2>/dev/null || true
       pkill -KILL -x "Antigravity" 2>/dev/null || true
@@ -218,24 +254,18 @@ close_antigravity() {
 }
 
 NO_RESTART=0
-REMOVE_PLUGIN=0
+KEEP_PLUGIN=0
+FORCE_CLOSE=0
 for arg in "$@"; do
   case "$arg" in
     --no-restart) NO_RESTART=1 ;;
-    --remove-plugin) REMOVE_PLUGIN=1 ;;
+    --keep-plugin) KEEP_PLUGIN=1 ;;
+    --remove-plugin) KEEP_PLUGIN=0 ;;
+    --force|-f) FORCE_CLOSE=1 ;;
   esac
 done
 
-WAS_RUNNING=0
-if is_antigravity_running; then
-  WAS_RUNNING=1
-fi
-
-if [ "$WAS_RUNNING" -eq 1 ] && ! is_inside_antigravity; then
-  echo "[Rudex] Closing Antigravity before restoring stock English UI..."
-  close_antigravity
-fi
-
+# Detect resources dir and verify/obtain sudo credentials BEFORE closing Antigravity
 RES_DIR=""
 if [ -n "$INSTALL_JS" ] && [ -f "$INSTALL_JS" ]; then
   RES_OUT="$(run_js "$INSTALL_JS" --print-resources 2>/dev/null || true)"
@@ -246,12 +276,60 @@ if [ -n "$INSTALL_JS" ] && [ -f "$INSTALL_JS" ]; then
   [ -z "$AGY_BUNDLE" ] && [ -n "$DETECTED_BUNDLE" ] && AGY_BUNDLE="$DETECTED_BUNDLE"
 fi
 
+NEEDS_SUDO=0
+if [ -n "$RES_DIR" ] && [ -d "$RES_DIR" ] && [ ! -w "$RES_DIR" ]; then
+  if ! command -v sudo >/dev/null 2>&1; then
+    echo "[ERROR] No write permission to $RES_DIR and 'sudo' is unavailable."
+    echo "Run as root or grant write permissions to $RES_DIR, then re-run."
+    exit 1
+  fi
+  echo "[Rudex] Elevated permissions needed for $RES_DIR (requesting sudo before closing Antigravity)..."
+  sudo -v
+  NEEDS_SUDO=1
+fi
+
+WAS_RUNNING=0
+CLOSED_APP=0
+if is_antigravity_running; then
+  WAS_RUNNING=1
+fi
+
+if [ "$WAS_RUNNING" -eq 1 ] && ! is_inside_antigravity; then
+  if [ "$FORCE_CLOSE" -eq 1 ]; then
+    echo "[Rudex] Closing Antigravity before restoring stock English UI..."
+    close_antigravity
+    CLOSED_APP=1
+  elif [ "$NO_RESTART" -eq 0 ]; then
+    if [ -t 0 ]; then
+      printf "Antigravity is running. Close it now to restore stock English UI? [Y/n] "
+      read -r resp
+      case "$resp" in
+        [nN][oO]|[nN])
+          echo "Continuing without closing Antigravity -- restart it manually afterward."
+          ;;
+        *)
+          echo "[Rudex] Closing Antigravity..."
+          close_antigravity
+          CLOSED_APP=1
+          ;;
+      esac
+    else
+      echo "[Rudex] Closing Antigravity before restoring stock English UI..."
+      close_antigravity
+      CLOSED_APP=1
+    fi
+  fi
+fi
+
 echo "[Rudex] Restoring stock English Antigravity UI..."
 u_args=()
-[ "$REMOVE_PLUGIN" -eq 1 ] && u_args+=(--remove-plugin)
+if [ "$KEEP_PLUGIN" -eq 1 ]; then
+  u_args+=(--keep-plugin)
+else
+  u_args+=(--remove-plugin)
+fi
 
-if [ -n "$RES_DIR" ] && [ -d "$RES_DIR" ] && [ ! -w "$RES_DIR" ] && command -v sudo >/dev/null 2>&1; then
-  echo "[Rudex] Elevated permissions needed for $RES_DIR (requesting sudo)..."
+if [ "$NEEDS_SUDO" -eq 1 ]; then
   run_js_as_sudo "$RES_DIR" "$UNINSTALL_JS" --resources-only
   run_js "$UNINSTALL_JS" "${u_args[@]}"
 else
@@ -260,7 +338,7 @@ fi
 
 echo ""
 echo "[Rudex] Stock English Antigravity UI restored cleanly."
-if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
+if [ "$CLOSED_APP" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   if [ "$OS_TYPE" = "Darwin" ] && [ -n "$AGY_BUNDLE" ] && [ -d "$AGY_BUNDLE" ]; then
     open -a "$AGY_BUNDLE" >/dev/null 2>&1 || open "$AGY_BUNDLE" >/dev/null 2>&1 || true
   elif [ "$OS_TYPE" = "Darwin" ]; then

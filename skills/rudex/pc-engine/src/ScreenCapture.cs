@@ -41,6 +41,10 @@ namespace WinPilot
         public int OutHeight;
         public double Scale;
         public string Base64Jpeg;
+        public string FrameHash;
+        public bool IsBlankFallback;
+        public string CaptureMethod;
+        public string CaptureWarning;
     }
 
     public static class ScreenCapture
@@ -64,49 +68,88 @@ namespace WinPilot
             return _jpegCodec;
         }
 
+        private const int MaxCaptureDim = 8192;
+
         public static Bitmap CaptureRegion(int x, int y, int width, int height)
         {
-            if (width <= 0 || height <= 0)
-                throw new ArgumentException("Invalid capture dimensions");
+            if (width <= 0 || height <= 0 || width > MaxCaptureDim || height > MaxCaptureDim)
+                throw new ArgumentException("Invalid capture dimensions (must be 1.." + MaxCaptureDim + ")");
 
             bool hudHidden = LiveHudOverlay.SuspendForCapture();
-            IntPtr hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
-            IntPtr hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
-            IntPtr hBitmap = NativeWin32.CreateCompatibleBitmap(hScreenDC, width, height);
-            IntPtr hOld = NativeWin32.SelectObject(hMemDC, hBitmap);
+            IntPtr hScreenDC = IntPtr.Zero;
+            IntPtr hMemDC = IntPtr.Zero;
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr hOld = IntPtr.Zero;
             try
             {
+                hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
+                if (hScreenDC == IntPtr.Zero) throw new InvalidOperationException("GetDC failed");
+                hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
+                if (hMemDC == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleDC failed");
+                hBitmap = NativeWin32.CreateCompatibleBitmap(hScreenDC, width, height);
+                if (hBitmap == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleBitmap failed");
+                hOld = NativeWin32.SelectObject(hMemDC, hBitmap);
                 NativeWin32.BitBlt(hMemDC, 0, 0, width, height, hScreenDC, x, y, NativeWin32.SRCCOPY);
                 return Image.FromHbitmap(hBitmap);
             }
             finally
             {
-                NativeWin32.SelectObject(hMemDC, hOld);
-                NativeWin32.DeleteObject(hBitmap);
-                NativeWin32.DeleteDC(hMemDC);
-                NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
+                if (hMemDC != IntPtr.Zero && hOld != IntPtr.Zero) NativeWin32.SelectObject(hMemDC, hOld);
+                if (hBitmap != IntPtr.Zero) NativeWin32.DeleteObject(hBitmap);
+                if (hMemDC != IntPtr.Zero) NativeWin32.DeleteDC(hMemDC);
+                if (hScreenDC != IntPtr.Zero) NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
                 if (hudHidden) LiveHudOverlay.ResumeAfterCapture();
             }
         }
 
-        private static bool IsDirectScreenOnlyWindow(IntPtr hWndPtr)
+        [DllImport("gdi32.dll")]
+        private static extern bool SetBrushOrgEx(IntPtr hdc, int x, int y, IntPtr lppt);
+
+        private static Bitmap CaptureRegionScaled(int x, int y, int srcWidth, int srcHeight, int dstWidth, int dstHeight)
         {
+            if (srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0 || dstWidth > MaxCaptureDim || dstHeight > MaxCaptureDim)
+                throw new ArgumentException("Invalid scaled capture dimensions (must be 1.." + MaxCaptureDim + ")");
+
+            bool hudHidden = LiveHudOverlay.SuspendForCapture();
+            IntPtr hScreenDC = IntPtr.Zero;
+            IntPtr hMemDC = IntPtr.Zero;
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr hOld = IntPtr.Zero;
             try
             {
-                int pid;
-                NativeWin32.GetWindowThreadProcessId(hWndPtr, out pid);
-                string proc = (NativeWin32.FastGetProcessName(pid) ?? "").ToLowerInvariant();
-                if (proc.Length == 0) return false;
-                return proc.Contains("javaw") || proc == "java" || proc.Contains("minecraft") ||
-                       proc.Contains("cs2") || proc.Contains("dota2") || proc.Contains("roblox") ||
-                       proc.Contains("unity") || proc.Contains("unreal") || proc.Contains("valorant") ||
-                       proc.Contains("blender") || proc.Contains("godot");
+                hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
+                if (hScreenDC == IntPtr.Zero) throw new InvalidOperationException("GetDC failed");
+                hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
+                if (hMemDC == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleDC failed");
+                hBitmap = NativeWin32.CreateCompatibleBitmap(hScreenDC, dstWidth, dstHeight);
+                if (hBitmap == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleBitmap failed");
+                hOld = NativeWin32.SelectObject(hMemDC, hBitmap);
+                NativeWin32.SetStretchBltMode(hMemDC, 4); // HALFTONE
+                SetBrushOrgEx(hMemDC, 0, 0, IntPtr.Zero);
+                NativeWin32.StretchBlt(hMemDC, 0, 0, dstWidth, dstHeight, hScreenDC, x, y, srcWidth, srcHeight, NativeWin32.SRCCOPY);
+                return Image.FromHbitmap(hBitmap);
             }
-            catch { return false; }
+            finally
+            {
+                if (hMemDC != IntPtr.Zero && hOld != IntPtr.Zero) NativeWin32.SelectObject(hMemDC, hOld);
+                if (hBitmap != IntPtr.Zero) NativeWin32.DeleteObject(hBitmap);
+                if (hMemDC != IntPtr.Zero) NativeWin32.DeleteDC(hMemDC);
+                if (hScreenDC != IntPtr.Zero) NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
+                if (hudHidden) LiveHudOverlay.ResumeAfterCapture();
+            }
         }
 
         public static Bitmap CaptureWindowOrRegion(long hwnd, out int originX, out int originY)
         {
+            bool dummyBlank;
+            string dummyMethod;
+            return CaptureWindowOrRegion(hwnd, out originX, out originY, out dummyBlank, out dummyMethod);
+        }
+
+        public static Bitmap CaptureWindowOrRegion(long hwnd, out int originX, out int originY, out bool isBlankFallback, out string captureMethod)
+        {
+            isBlankFallback = false;
+            captureMethod = "fullscreen";
             if (hwnd != 0 && NativeWin32.IsWindow(new IntPtr(hwnd)))
             {
                 IntPtr hWndPtr = new IntPtr(hwnd);
@@ -119,37 +162,54 @@ namespace WinPilot
                     originY = r.Top;
                     bool isMin = NativeWin32.IsIconic(hWndPtr);
                     bool isFg = (NativeWin32.GetForegroundWindow() == hWndPtr) && !isMin;
-                    bool isDirectOnly = !isMin && IsDirectScreenOnlyWindow(hWndPtr);
-                    if (isFg || isDirectOnly)
+                    int safeW = Math.Min(MaxCaptureDim, Math.Max(1, w));
+                    int safeH = Math.Min(MaxCaptureDim, Math.Max(1, h));
+                    // Only BitBlt screen coords when the target window itself is actually foreground;
+                    // for unfocused/covered windows (including DirectX/OpenGL/Java apps), try PrintWindow first
+                    // so an unrelated foreground window covering the target is never leaked.
+                    if (isFg)
                     {
-                        Bitmap fgBmp = CaptureRegion(r.Left, r.Top, w, h);
-                        if (!IsLikelyBlank(fgBmp)) return fgBmp;
+                        Bitmap fgBmp = CaptureRegion(r.Left, r.Top, safeW, safeH);
+                        if (!IsLikelyBlank(fgBmp))
+                        {
+                            captureMethod = "bitblt";
+                            return fgBmp;
+                        }
                         fgBmp.Dispose();
                     }
 
                     Bitmap pw2 = TryPrintWindow(hWndPtr, r, NativeWin32.PW_RENDERFULLCONTENT);
                     if (pw2 != null)
                     {
-                        if (!IsLikelyBlank(pw2)) return pw2;
-                        if (!isFg && !IsAllBlackOrZero(pw2)) return pw2;
+                        if (!IsLikelyBlank(pw2) || (!isFg && !IsAllBlackOrZero(pw2)))
+                        {
+                            captureMethod = "printwindow_full";
+                            return pw2;
+                        }
                         pw2.Dispose();
                     }
 
                     Bitmap pw0 = TryPrintWindow(hWndPtr, r, 0);
                     if (pw0 != null)
                     {
-                        if (!IsLikelyBlank(pw0)) return pw0;
-                        if (!isFg && !IsAllBlackOrZero(pw0)) return pw0;
+                        if (!IsLikelyBlank(pw0) || (!isFg && !IsAllBlackOrZero(pw0)))
+                        {
+                            captureMethod = "printwindow";
+                            return pw0;
+                        }
                         pw0.Dispose();
                     }
 
-                    // Only fall back to screen BitBlt when window is foreground or direct-screen-only;
+                    // Only fall back to screen BitBlt when window is foreground;
                     // never capture an unrelated foreground window that happens to cover a background target!
-                    if (!isMin && (isFg || isDirectOnly))
+                    if (!isMin && isFg)
                     {
-                        return CaptureRegion(r.Left, r.Top, w, h);
+                        captureMethod = "bitblt";
+                        return CaptureRegion(r.Left, r.Top, safeW, safeH);
                     }
-                    Bitmap minFallback = new Bitmap(Math.Max(16, w), Math.Max(16, h), PixelFormat.Format24bppRgb);
+                    isBlankFallback = true;
+                    captureMethod = "blank_fallback";
+                    Bitmap minFallback = new Bitmap(Math.Min(MaxCaptureDim, Math.Max(16, safeW)), Math.Min(MaxCaptureDim, Math.Max(16, safeH)), PixelFormat.Format24bppRgb);
                     return minFallback;
                 }
             }
@@ -166,13 +226,22 @@ namespace WinPilot
             }
             originX = vx;
             originY = vy;
+            if (vw > MaxCaptureDim || vh > MaxCaptureDim)
+            {
+                double s = Math.Min((double)MaxCaptureDim / vw, (double)MaxCaptureDim / vh);
+                int dstW = Math.Max(1, Math.Min(MaxCaptureDim, (int)Math.Round(vw * s)));
+                int dstH = Math.Max(1, Math.Min(MaxCaptureDim, (int)Math.Round(vh * s)));
+                captureMethod = "fullscreen_scaled";
+                return CaptureRegionScaled(vx, vy, vw, vh, dstW, dstH);
+            }
+            captureMethod = "fullscreen";
             return CaptureRegion(vx, vy, vw, vh);
         }
 
         private static Bitmap TryPrintWindow(IntPtr hWndPtr, NativeWin32.RECT accurateRect, uint flags)
         {
-            int targetW = accurateRect.Right - accurateRect.Left;
-            int targetH = accurateRect.Bottom - accurateRect.Top;
+            int targetW = Math.Min(MaxCaptureDim, accurateRect.Right - accurateRect.Left);
+            int targetH = Math.Min(MaxCaptureDim, accurateRect.Bottom - accurateRect.Top);
             if (targetW <= 0 || targetH <= 0) return null;
 
             NativeWin32.RECT fullRect;
@@ -182,8 +251,8 @@ namespace WinPilot
             int cropY = 0;
             if (NativeWin32.GetWindowRect(hWndPtr, out fullRect))
             {
-                int fw = fullRect.Right - fullRect.Left;
-                int fh = fullRect.Bottom - fullRect.Top;
+                int fw = Math.Min(MaxCaptureDim, fullRect.Right - fullRect.Left);
+                int fh = Math.Min(MaxCaptureDim, fullRect.Bottom - fullRect.Top);
                 if (fw >= targetW && fh >= targetH && fw <= targetW + 64 && fh <= targetH + 64)
                 {
                     fullW = fw;
@@ -193,12 +262,26 @@ namespace WinPilot
                 }
             }
 
-            IntPtr hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
-            IntPtr hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
-            IntPtr hBmp = NativeWin32.CreateCompatibleBitmap(hScreenDC, fullW, fullH);
-            IntPtr hOld = NativeWin32.SelectObject(hMemDC, hBmp);
+            fullW = Math.Max(1, Math.Min(MaxCaptureDim, fullW));
+            fullH = Math.Max(1, Math.Min(MaxCaptureDim, fullH));
+            targetW = Math.Max(1, Math.Min(fullW - cropX, targetW));
+            targetH = Math.Max(1, Math.Min(fullH - cropY, targetH));
+
+            IntPtr hScreenDC = IntPtr.Zero;
+            IntPtr hMemDC = IntPtr.Zero;
+            IntPtr hBmp = IntPtr.Zero;
+            IntPtr hOld = IntPtr.Zero;
             try
             {
+                hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
+                if (hScreenDC == IntPtr.Zero) return null;
+                hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
+                if (hMemDC == IntPtr.Zero) return null;
+                hBmp = NativeWin32.CreateCompatibleBitmap(hScreenDC, fullW, fullH);
+                if (hBmp == IntPtr.Zero) return null;
+                hOld = NativeWin32.SelectObject(hMemDC, hBmp);
+                if (hOld == IntPtr.Zero) return null;
+
                 if (NativeWin32.PrintWindow(hWndPtr, hMemDC, flags))
                 {
                     Bitmap fullBmp = Image.FromHbitmap(hBmp);
@@ -220,10 +303,10 @@ namespace WinPilot
             }
             finally
             {
-                NativeWin32.SelectObject(hMemDC, hOld);
-                NativeWin32.DeleteObject(hBmp);
-                NativeWin32.DeleteDC(hMemDC);
-                NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
+                if (hMemDC != IntPtr.Zero && hOld != IntPtr.Zero) NativeWin32.SelectObject(hMemDC, hOld);
+                if (hBmp != IntPtr.Zero) NativeWin32.DeleteObject(hBmp);
+                if (hMemDC != IntPtr.Zero) NativeWin32.DeleteDC(hMemDC);
+                if (hScreenDC != IntPtr.Zero) NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
             }
         }
 
@@ -327,25 +410,36 @@ namespace WinPilot
                 }
                 if (rw > 4 && rh > 4)
                 {
-                    IntPtr hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
-                    IntPtr hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
-                    IntPtr hBmp32 = NativeWin32.CreateCompatibleBitmap(hScreenDC, 32, 32);
-                    IntPtr hOld = NativeWin32.SelectObject(hMemDC, hBmp32);
+                    IntPtr hScreenDC = IntPtr.Zero;
+                    IntPtr hMemDC = IntPtr.Zero;
+                    IntPtr hBmp32 = IntPtr.Zero;
+                    IntPtr hOld = IntPtr.Zero;
                     try
                     {
-                        NativeWin32.SetStretchBltMode(hMemDC, 3); // COLORONCOLOR
-                        NativeWin32.StretchBlt(hMemDC, 0, 0, 32, 32, hScreenDC, rx, ry, rw, rh, NativeWin32.SRCCOPY);
-                        using (Bitmap small32 = Image.FromHbitmap(hBmp32))
+                        hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
+                        if (hScreenDC != IntPtr.Zero)
                         {
-                            return ExtractMetrics32(small32);
+                            hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
+                            hBmp32 = NativeWin32.CreateCompatibleBitmap(hScreenDC, 32, 32);
+                            if (hMemDC != IntPtr.Zero && hBmp32 != IntPtr.Zero)
+                            {
+                                hOld = NativeWin32.SelectObject(hMemDC, hBmp32);
+                                NativeWin32.SetStretchBltMode(hMemDC, 4); // HALFTONE
+                                SetBrushOrgEx(hMemDC, 0, 0, IntPtr.Zero);
+                                NativeWin32.StretchBlt(hMemDC, 0, 0, 32, 32, hScreenDC, rx, ry, rw, rh, NativeWin32.SRCCOPY);
+                                using (Bitmap small32 = Image.FromHbitmap(hBmp32))
+                                {
+                                    return ExtractMetrics32(small32);
+                                }
+                            }
                         }
                     }
                     finally
                     {
-                        NativeWin32.SelectObject(hMemDC, hOld);
-                        NativeWin32.DeleteObject(hBmp32);
-                        NativeWin32.DeleteDC(hMemDC);
-                        NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
+                        if (hMemDC != IntPtr.Zero && hOld != IntPtr.Zero) NativeWin32.SelectObject(hMemDC, hOld);
+                        if (hBmp32 != IntPtr.Zero) NativeWin32.DeleteObject(hBmp32);
+                        if (hMemDC != IntPtr.Zero) NativeWin32.DeleteDC(hMemDC);
+                        if (hScreenDC != IntPtr.Zero) NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
                     }
                 }
             }
@@ -472,25 +566,36 @@ namespace WinPilot
                 }
                 if (rw > 4 && rh > 4)
                 {
-                    IntPtr hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
-                    IntPtr hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
-                    IntPtr hBmp16 = NativeWin32.CreateCompatibleBitmap(hScreenDC, 16, 16);
-                    IntPtr hOld = NativeWin32.SelectObject(hMemDC, hBmp16);
+                    IntPtr hScreenDC = IntPtr.Zero;
+                    IntPtr hMemDC = IntPtr.Zero;
+                    IntPtr hBmp16 = IntPtr.Zero;
+                    IntPtr hOld = IntPtr.Zero;
                     try
                     {
-                        NativeWin32.SetStretchBltMode(hMemDC, 3); // COLORONCOLOR
-                        NativeWin32.StretchBlt(hMemDC, 0, 0, 16, 16, hScreenDC, rx, ry, rw, rh, NativeWin32.SRCCOPY);
-                        using (Bitmap smallFast = Image.FromHbitmap(hBmp16))
+                        hScreenDC = NativeWin32.GetDC(IntPtr.Zero);
+                        if (hScreenDC != IntPtr.Zero)
                         {
-                            return ExtractLuma16(smallFast);
+                            hMemDC = NativeWin32.CreateCompatibleDC(hScreenDC);
+                            hBmp16 = NativeWin32.CreateCompatibleBitmap(hScreenDC, 16, 16);
+                            if (hMemDC != IntPtr.Zero && hBmp16 != IntPtr.Zero)
+                            {
+                                hOld = NativeWin32.SelectObject(hMemDC, hBmp16);
+                                NativeWin32.SetStretchBltMode(hMemDC, 4); // HALFTONE
+                                SetBrushOrgEx(hMemDC, 0, 0, IntPtr.Zero);
+                                NativeWin32.StretchBlt(hMemDC, 0, 0, 16, 16, hScreenDC, rx, ry, rw, rh, NativeWin32.SRCCOPY);
+                                using (Bitmap smallFast = Image.FromHbitmap(hBmp16))
+                                {
+                                    return ExtractLuma16(smallFast);
+                                }
+                            }
                         }
                     }
                     finally
                     {
-                        NativeWin32.SelectObject(hMemDC, hOld);
-                        NativeWin32.DeleteObject(hBmp16);
-                        NativeWin32.DeleteDC(hMemDC);
-                        NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
+                        if (hMemDC != IntPtr.Zero && hOld != IntPtr.Zero) NativeWin32.SelectObject(hMemDC, hOld);
+                        if (hBmp16 != IntPtr.Zero) NativeWin32.DeleteObject(hBmp16);
+                        if (hMemDC != IntPtr.Zero) NativeWin32.DeleteDC(hMemDC);
+                        if (hScreenDC != IntPtr.Zero) NativeWin32.ReleaseDC(IntPtr.Zero, hScreenDC);
                     }
                 }
             }
@@ -565,6 +670,96 @@ namespace WinPilot
             return SaveAnnotatedScreenshot(hwnd, elements, somOverlay, showGrid, maxWidth, quality, outPath, includeBase64, true);
         }
 
+        public static ulong ComputeDHash64(Bitmap bmp)
+        {
+            if (bmp == null || bmp.Width <= 0 || bmp.Height <= 0) return 0UL;
+            using (Bitmap small = new Bitmap(9, 8, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(small))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.CompositingQuality = CompositingQuality.HighSpeed;
+                    g.DrawImage(bmp, 0, 0, 9, 8);
+                }
+                return ExtractDHash64From9x8(small);
+            }
+        }
+
+        private static ulong ExtractDHash64From9x8(Bitmap small9x8)
+        {
+            BitmapData bd = small9x8.LockBits(new Rectangle(0, 0, 9, 8), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(bd.Stride);
+                byte[] raw = new byte[stride * 8];
+                Marshal.Copy(bd.Scan0, raw, 0, raw.Length);
+                ulong hash = 0UL;
+                int bit = 0;
+                for (int y = 0; y < 8; y++)
+                {
+                    int rowOff = y * stride;
+                    int prevLum = (raw[rowOff + 2] * 77 + raw[rowOff + 1] * 150 + raw[rowOff] * 29) >> 8;
+                    for (int x = 1; x < 9; x++)
+                    {
+                        int off = rowOff + x * 4;
+                        int curLum = (raw[off + 2] * 77 + raw[off + 1] * 150 + raw[off] * 29) >> 8;
+                        if (curLum > prevLum) hash |= (1UL << bit);
+                        prevLum = curLum;
+                        bit++;
+                    }
+                }
+                return hash;
+            }
+            finally
+            {
+                small9x8.UnlockBits(bd);
+            }
+        }
+
+        public static string FormatDHashHex(ulong hash)
+        {
+            return hash.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        public static bool TryParseDHashHex(string hex, out ulong value)
+        {
+            value = 0UL;
+            if (string.IsNullOrEmpty(hex)) return false;
+            string s = hex.Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+            if (s.Length == 0 || s.Length > 16) return false;
+            return ulong.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out value);
+        }
+
+        public static int HammingDistance64(ulong a, ulong b)
+        {
+            ulong x = a ^ b;
+            int cnt = 0;
+            while (x != 0UL)
+            {
+                x &= (x - 1UL);
+                cnt++;
+            }
+            return cnt;
+        }
+
+        public static ulong ComputeWindowDHash64(long hwnd)
+        {
+            // Use the exact same capture + HighQualityBilinear ComputeDHash64 pipeline as SaveAnnotatedScreenshotIfChanged
+            // so wait_change and screenshot(only_if_changed:true) produce bit-for-bit identical 64-bit hashes (no COLORONCOLOR vs Bilinear drift).
+            int ox, oy;
+            using (Bitmap bmp = CaptureWindowOrRegion(hwnd, out ox, out oy))
+            {
+                return ComputeDHash64(bmp);
+            }
+        }
+
+        public static string ComputeWindowDHashHex(long hwnd)
+        {
+            return FormatDHashHex(ComputeWindowDHash64(hwnd));
+        }
+
         public static CaptureResult SaveAnnotatedScreenshot(
             long hwnd,
             List<ElementInfo> elements,
@@ -576,9 +771,60 @@ namespace WinPilot
             bool includeBase64,
             bool saveToDisk)
         {
+            bool dummyUnchanged;
+            string dummyHash;
+            return SaveAnnotatedScreenshotIfChanged(hwnd, elements, somOverlay, showGrid, maxWidth, quality, outPath, includeBase64, saveToDisk, null, -1, out dummyUnchanged, out dummyHash);
+        }
+
+        public static CaptureResult SaveAnnotatedScreenshotIfChanged(
+            long hwnd,
+            List<ElementInfo> elements,
+            bool somOverlay,
+            bool showGrid,
+            int maxWidth,
+            int quality,
+            string outPath,
+            bool includeBase64,
+            bool saveToDisk,
+            string sinceHash,
+            int maxHamming,
+            out bool unchanged,
+            out string frameHash)
+        {
+            unchanged = false;
+            frameHash = "";
             int ox, oy;
-            using (Bitmap src = CaptureWindowOrRegion(hwnd, out ox, out oy))
+            bool isBlankFallback;
+            string captureMethod;
+            using (Bitmap src = CaptureWindowOrRegion(hwnd, out ox, out oy, out isBlankFallback, out captureMethod))
             {
+                if (isBlankFallback)
+                {
+                    CaptureResult blankRes = new CaptureResult();
+                    blankRes.Path = "";
+                    blankRes.OrigX = ox;
+                    blankRes.OrigY = oy;
+                    blankRes.OrigWidth = src.Width;
+                    blankRes.OrigHeight = src.Height;
+                    blankRes.OutWidth = 0;
+                    blankRes.OutHeight = 0;
+                    blankRes.Scale = 1.0;
+                    blankRes.FrameHash = "";
+                    blankRes.IsBlankFallback = true;
+                    blankRes.CaptureMethod = captureMethod;
+                    blankRes.CaptureWarning = "PrintWindow returned blank/unavailable frame (window may be minimized, hardware-accelerated DirectX/OpenGL/Vulkan, or elevated under UIPI)";
+                    return blankRes;
+                }
+
+                ulong curHash = ComputeDHash64(src);
+                frameHash = FormatDHashHex(curHash);
+                ulong prevHash;
+                if (maxHamming >= 0 && TryParseDHashHex(sinceHash, out prevHash) && HammingDistance64(prevHash, curHash) <= maxHamming)
+                {
+                    unchanged = true;
+                    return null;
+                }
+
                 int origW = src.Width;
                 int origH = src.Height;
                 double scale = 1.0;
@@ -609,18 +855,24 @@ namespace WinPilot
                         }
                     }
 
-                    return SaveJpeg(canvas, ox, oy, origW, origH, outW, outH, scale, quality, outPath, includeBase64, "shot", saveToDisk);
+                    CaptureResult res = SaveJpeg(canvas, ox, oy, origW, origH, outW, outH, scale, quality, outPath, includeBase64, "shot", saveToDisk);
+                    res.FrameHash = frameHash;
+                    res.IsBlankFallback = false;
+                    res.CaptureMethod = captureMethod;
+                    return res;
                 }
             }
         }
 
-        private static Bitmap TryCropFromWindow(long hwnd, int x, int y, int w, int h)
+        internal static Bitmap TryCropFromWindow(long hwnd, int x, int y, int w, int h)
         {
             if (hwnd == 0 || !NativeWin32.IsWindow(new IntPtr(hwnd))) return null;
             int ox, oy;
-            using (Bitmap winBmp = CaptureWindowOrRegion(hwnd, out ox, out oy))
+            bool isBlank;
+            string method;
+            using (Bitmap winBmp = CaptureWindowOrRegion(hwnd, out ox, out oy, out isBlank, out method))
             {
-                if (winBmp == null || winBmp.Width <= 0 || winBmp.Height <= 0) return null;
+                if (isBlank || winBmp == null || winBmp.Width <= 0 || winBmp.Height <= 0) return null;
                 int relX = x - ox;
                 int relY = y - oy;
                 // Only crop from target window if requested screen rect actually overlaps the window
@@ -633,21 +885,20 @@ namespace WinPilot
                     g.Clear(Color.Black);
                     g.DrawImage(winBmp, new Rectangle(0, 0, w, h), new Rectangle(relX, relY, w, h), GraphicsUnit.Pixel);
                 }
-                if (IsLikelyBlank(crop))
-                {
-                    crop.Dispose();
-                    return null;
-                }
                 return crop;
             }
         }
 
         public static CaptureResult SaveCrop(int x, int y, int w, int h, int gridStep, string outPath, bool includeBase64, long fallbackHwnd)
         {
-            if (w <= 0 || h <= 0)
-                throw new ArgumentException("Invalid crop dimensions");
+            if (w <= 0 || h <= 0 || w > MaxCaptureDim || h > MaxCaptureDim)
+                throw new ArgumentException("Invalid crop dimensions (must be 1.." + MaxCaptureDim + ")");
+
+            if (!string.IsNullOrWhiteSpace(outPath))
+                outPath = NativeWin32.ValidateSafeTempOutputPath(outPath, new string[] { ".jpg", ".jpeg", ".png" }, "path");
 
             Bitmap src = null;
+            string captureMethod = "bitblt";
             IntPtr targetPtr = new IntPtr(fallbackHwnd);
             bool hasTargetWin = fallbackHwnd != 0 && NativeWin32.IsWindow(targetPtr);
             bool targetIsFg = hasTargetWin &&
@@ -661,8 +912,22 @@ namespace WinPilot
                 src = TryCropFromWindow(fallbackHwnd, x, y, w, h);
                 if (src == null)
                 {
-                    src = new Bitmap(Math.Max(1, w), Math.Max(1, h), PixelFormat.Format24bppRgb);
+                    CaptureResult blankCrop = new CaptureResult();
+                    blankCrop.Path = "";
+                    blankCrop.OrigX = x;
+                    blankCrop.OrigY = y;
+                    blankCrop.OrigWidth = w;
+                    blankCrop.OrigHeight = h;
+                    blankCrop.OutWidth = 0;
+                    blankCrop.OutHeight = 0;
+                    blankCrop.Scale = 1.0;
+                    blankCrop.FrameHash = "";
+                    blankCrop.IsBlankFallback = true;
+                    blankCrop.CaptureMethod = "blank_fallback";
+                    blankCrop.CaptureWarning = "Background crop failed: PrintWindow returned blank/unavailable or requested region is outside target window";
+                    return blankCrop;
                 }
+                captureMethod = "printwindow_crop";
             }
 
             if (src == null)
@@ -677,6 +942,7 @@ namespace WinPilot
                         {
                             src.Dispose();
                             src = winCrop;
+                            captureMethod = "printwindow_crop";
                         }
                     }
                 }
@@ -689,6 +955,7 @@ namespace WinPilot
 
             using (src)
             {
+                string cropHash = FormatDHashHex(ComputeDHash64(src));
                 if (gridStep > 0)
                 {
                     using (Graphics g = Graphics.FromImage(src))
@@ -697,7 +964,11 @@ namespace WinPilot
                         DrawCoordinateGrid(g, x, y, w, h, w, h, 1.0, gridStep);
                     }
                 }
-                return SaveJpeg(src, x, y, w, h, w, h, 1.0, 90, outPath, includeBase64, "crop", true);
+                CaptureResult cropRes = SaveJpeg(src, x, y, w, h, w, h, 1.0, 90, outPath, includeBase64, "crop", true);
+                cropRes.FrameHash = cropHash;
+                cropRes.IsBlankFallback = false;
+                cropRes.CaptureMethod = captureMethod;
+                return cropRes;
             }
         }
 
@@ -785,7 +1056,9 @@ namespace WinPilot
                         g.FillEllipse(dotBrush, cx - 2.2f, cy - 2.2f, 4.4f, 4.4f);
                     }
 
-                    string tag = el.Id;
+                    string tag = !string.IsNullOrEmpty(el.Ref)
+                        ? el.Ref
+                        : ((!string.IsNullOrEmpty(el.Id) && char.IsDigit(el.Id[0])) ? ("e" + el.Id) : (el.Id ?? ""));
                     SizeF sz = g.MeasureString(tag, badgeFont);
                     float pw = sz.Width + 5f;
                     float ph = sz.Height;
@@ -953,6 +1226,7 @@ namespace WinPilot
                 }
                 else
                 {
+                    outPath = NativeWin32.ValidateSafeTempOutputPath(outPath, new string[] { ".jpg", ".jpeg", ".png" }, "path");
                     string dir = System.IO.Path.GetDirectoryName(outPath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 }

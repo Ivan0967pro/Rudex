@@ -14,10 +14,12 @@ const vm = require("vm");
 const { spawn, spawnSync } = require("child_process");
 const { patchElectronShell } = require("./electron-shell.js");
 const {
+  compareSemver,
   readZipEocdComment,
   extractCommitShaFromText,
   readGitHeadMeta,
   posixShellQuote,
+  escapeWinBatchSetValue,
   wshEscapeJsString,
   resolveWscriptExe,
   spawnSilentWindowsWsh,
@@ -59,30 +61,6 @@ function getUserDataDir(env = process.env, platform = process.platform) {
   }
   const xdg = (env && env.XDG_CONFIG_HOME) || path.join(home, ".config");
   return path.join(xdg, "Antigravity");
-}
-
-/**
- * Numeric semver comparison (returns > 0 if a > b, < 0 if a < b, 0 if equal).
- */
-function compareSemver(a, b) {
-  const parse = (v) => {
-    const clean = String(v || "").trim().replace(/^v/i, "").split(/[-+]/)[0];
-    const parts = clean.split(".").map((p) => {
-      const n = parseInt(p, 10);
-      return Number.isFinite(n) ? n : 0;
-    });
-    while (parts.length < 3) parts.push(0);
-    return parts;
-  };
-  const pa = parse(a);
-  const pb = parse(b);
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i += 1) {
-    const da = pa[i] || 0;
-    const db = pb[i] || 0;
-    if (da !== db) return da - db;
-  }
-  return String(a || "").localeCompare(String(b || ""));
 }
 
 /**
@@ -219,20 +197,26 @@ function detectAntigravity(options = {}) {
     }
 
     let shellVersion = "";
+    if (!appVersion && fs.existsSync(asarPath)) {
+      const asarVer = readVersionFromAsar(asarPath);
+      if (asarVer) shellVersion = asarVer;
+    }
     const pkgCandidates = [
       path.join(appDir, "package.json"),
       path.join(resolved, "package.json"),
     ];
-    for (const pkgPath of pkgCandidates) {
-      try {
-        if (fs.existsSync(pkgPath)) {
-          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-          if (pkg && pkg.version) {
-            shellVersion = String(pkg.version);
-            break;
+    if (!shellVersion) {
+      for (const pkgPath of pkgCandidates) {
+        try {
+          if (fs.existsSync(pkgPath)) {
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            if (pkg && pkg.version) {
+              shellVersion = String(pkg.version);
+              break;
+            }
           }
-        }
-      } catch (_e) {}
+        } catch (_e) {}
+      }
     }
 
     if (!appVersion) appVersion = shellVersion || (backups[0] ? backups[0].version : "unknown");
@@ -339,6 +323,61 @@ function readExactSync(fd, length, position) {
   return total === length ? buf : buf.subarray(0, total);
 }
 
+function hasValidAsarHeader(asarPath) {
+  let fd = null;
+  try {
+    if (!asarPath || !fs.existsSync(asarPath)) return false;
+    const st = fs.statSync(asarPath);
+    if (!st.isFile() || st.size < 16) return false;
+    fd = fs.openSync(asarPath, "r");
+    const pre = readExactSync(fd, 16, 0);
+    if (pre.length < 16 || pre.readUInt32LE(0) !== 4) return false;
+    const headerSize = pre.readUInt32LE(4);
+    const jsonSize = pre.readUInt32LE(12);
+    if (!headerSize || !jsonSize || jsonSize > 64 * 1024 * 1024) return false;
+    if (st.size < 8 + headerSize || 16 + jsonSize > st.size) return false;
+    const hdrBuf = readExactSync(fd, jsonSize, 16);
+    if (hdrBuf.length !== jsonSize) return false;
+    const hdr = JSON.parse(hdrBuf.toString("utf8"));
+    return Boolean(hdr && typeof hdr === "object" && hdr.files && typeof hdr.files === "object");
+  } catch (_e) {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (_c) {}
+    }
+  }
+}
+
+function readVersionFromAsar(asarPath) {
+  let fd = null;
+  try {
+    if (!asarPath || !fs.existsSync(asarPath)) return "";
+    const st = fs.statSync(asarPath);
+    if (!st.isFile() || st.size < 16) return "";
+    fd = fs.openSync(asarPath, "r");
+    const pre = readExactSync(fd, 16, 0);
+    if (pre.length < 16 || pre.readUInt32LE(0) !== 4) return "";
+    const headerSize = pre.readUInt32LE(4);
+    const jsonSize = pre.readUInt32LE(12);
+    if (!headerSize || !jsonSize || jsonSize > 16 * 1024 * 1024 || 16 + jsonSize > st.size) return "";
+    const hdr = JSON.parse(readExactSync(fd, jsonSize, 16).toString("utf8"));
+    const pkgEntry = hdr && hdr.files && hdr.files["package.json"];
+    if (!pkgEntry || pkgEntry.unpacked || typeof pkgEntry.size !== "number" || pkgEntry.size <= 0 || pkgEntry.size > 1024 * 1024) return "";
+    const offset = parseInt(String(pkgEntry.offset || "0"), 10);
+    const dataOffset = 8 + headerSize;
+    if (!Number.isFinite(offset) || offset < 0 || dataOffset + offset + pkgEntry.size > st.size) return "";
+    const pkg = JSON.parse(readExactSync(fd, pkgEntry.size, dataOffset + offset).toString("utf8"));
+    return pkg && typeof pkg.version === "string" ? pkg.version.trim() : "";
+  } catch (_e) {
+    return "";
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (_c) {}
+    }
+  }
+}
+
 /**
  * Extract an Electron ASAR archive into outDir safely.
  */
@@ -372,23 +411,54 @@ function unpackAsar(asarPath, outDir) {
           fs.mkdirSync(target, { recursive: true });
           walk(entry, path.join(relDir, name));
         } else if (entry && entry.link) {
+          const linkStr = String(entry.link);
+          if (path.isAbsolute(linkStr) || /^[a-zA-Z]:/.test(linkStr)) {
+            throw new Error(`Unsafe absolute ASAR symlink blocked: ${relDir}/${name} -> ${linkStr}`);
+          }
+          const resolvedLinkTarget = path.resolve(path.dirname(target), linkStr);
+          if (resolvedLinkTarget !== resolvedOut && !resolvedLinkTarget.startsWith(resolvedOut + path.sep)) {
+            throw new Error(`Unsafe ASAR symlink traversal blocked: ${relDir}/${name} -> ${linkStr}`);
+          }
           fs.mkdirSync(path.dirname(target), { recursive: true });
           try {
             if (fs.existsSync(target)) fs.rmSync(target, { recursive: true, force: true });
-            fs.symlinkSync(entry.link, target);
+            fs.symlinkSync(linkStr, target);
           } catch (_e) {}
         } else if (entry && typeof entry.size === "number") {
           fs.mkdirSync(path.dirname(target), { recursive: true });
           if (entry.unpacked) {
-            const unpackedSrc = path.join(asarPath + ".unpacked", relDir, name);
-            if (fs.existsSync(unpackedSrc)) fs.copyFileSync(unpackedSrc, target);
+            const primaryUnpackedDir = asarPath + ".unpacked";
+            const fallbackUnpackedDir = path.join(path.dirname(asarPath), "app.asar.unpacked");
+            const primarySrc = path.join(primaryUnpackedDir, relDir, name);
+            const fallbackSrc = path.join(fallbackUnpackedDir, relDir, name);
+            let unpackedSrc = "";
+            if (fs.existsSync(primarySrc)) {
+              unpackedSrc = primarySrc;
+            } else if (fallbackSrc !== primarySrc && fs.existsSync(fallbackSrc)) {
+              unpackedSrc = fallbackSrc;
+            }
+            if (unpackedSrc) {
+              fs.copyFileSync(unpackedSrc, target);
+            } else {
+              console.warn(
+                `[Rudex] Warning: unpacked ASAR entry "${relDir ? relDir + "/" : ""}${name}" not found in "${primaryUnpackedDir}"` +
+                (fallbackSrc !== primarySrc ? ` or fallback "${fallbackUnpackedDir}"` : "") + "."
+              );
+              continue;
+            }
           } else {
             const offset = parseInt(String(entry.offset || "0"), 10);
             const size = entry.size;
+            if (!Number.isFinite(offset) || offset < 0 || !Number.isFinite(size) || size < 0) {
+              throw new Error(`Invalid ASAR entry offset/size: ${relDir}/${name} (${offset}/${size})`);
+            }
             if (size === 0) {
               fs.writeFileSync(target, Buffer.alloc(0));
             } else {
               const data = readExactSync(fd, size, dataOffset + offset);
+              if (data.length !== size) {
+                throw new Error(`Truncated ASAR entry: ${relDir}/${name} (expected ${size} bytes, read ${data.length})`);
+              }
               fs.writeFileSync(target, data);
             }
           }
@@ -505,21 +575,62 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
 
   let dynamicRulesCount = 0;
   try {
-    const dyn = require(path.join(resourcesDir, "dynamic-rules-ru.js"));
-    if (Array.isArray(dyn.DYNAMIC_RULES)) dynamicRulesCount = dyn.DYNAMIC_RULES.length;
+    const dyn = require(path.resolve(resourcesDir, "dynamic-rules-ru.js"));
+    if (Array.isArray(dyn.DYNAMIC_RULES)) {
+      dynamicRulesCount =
+        dyn.DYNAMIC_RULES.length +
+        (Array.isArray(dyn.SWARM_DYNAMIC_RULES) ? dyn.SWARM_DYNAMIC_RULES.length : 0);
+    }
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
+  const versionStr = pkg.version || "6.3.0";
+  let releaseHighlights = [];
+  try {
+    const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
+    if (fs.existsSync(readmePath)) {
+      const readmeText = fs.readFileSync(readmePath, "utf8");
+      const header = `## Что нового в v${versionStr}`;
+      const hIdx = readmeText.indexOf(header);
+      if (hIdx !== -1) {
+        const rest = readmeText.slice(hIdx + header.length);
+        const nextSec = rest.search(/\r?\n---\r?\n|\r?\n##\s+/);
+        const section = (nextSec === -1 ? rest : rest.slice(0, nextSec)).trim();
+        const stripMd = (s) => String(s || "")
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+          .replace(/[`*_~]/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        for (const ln of section.split(/\r?\n/)) {
+          const m = /^\s*[-*]\s+\*\*([^*]{2,120})\*\*(?:\s*(?:—|–|-|:)\s*(.+))?$/.exec(ln);
+          if (!m || !m[1]) continue;
+          const rt = stripMd(m[1]);
+          if (!rt) continue;
+          const title = rt.length > 76 ? `${rt.slice(0, 73).trimEnd()}…` : rt;
+          let desc = "";
+          if (m[2]) {
+            const cl = stripMd(m[2]);
+            const fsnt = cl.split(/(?<=[.!?])\s+/)[0] || cl;
+            const base = fsnt.length >= 28 ? fsnt : cl;
+            desc = base.length > 150 ? `${base.slice(0, 147).trimEnd()}…` : base;
+          }
+          releaseHighlights.push({ title, desc });
+          if (releaseHighlights.length >= 6) break;
+        }
+      }
+    }
+  } catch (_e) {}
 
   return {
     name: pkg.name || "rudex",
     displayName: pkg.displayName || "Rudex",
-    version: pkg.version || "6.1.0",
+    version: versionStr,
     dictEntries,
     dynamicRulesCount,
     commitSha: commitMeta.commitSha,
     commitShort: commitMeta.commitShort,
     commitDate: commitMeta.commitDate,
+    releaseHighlights,
   };
 }
 
@@ -532,21 +643,24 @@ function buildPreloadSnippet(resourcesDir = RESOURCES_SRC_DIR, pluginMeta = read
   const dictParsed = JSON.parse(dictRaw);
   const dictJson = JSON.stringify(dictParsed);
 
-  const loadStripped = (file) => stripCjsPrologueEpilogue(fs.readFileSync(path.join(resourcesDir, file), "utf8"));
+  const loadStripped = (file) => {
+    const full = path.join(resourcesDir, file);
+    if (!fs.existsSync(full)) {
+      throw new Error(`Missing required Rudex preload resource: ${file} (expected at ${full})`);
+    }
+    return stripCjsPrologueEpilogue(fs.readFileSync(full, "utf8"));
+  };
 
   const dynSrc = loadStripped("dynamic-rules-ru.js");
   const domSrc = loadStripped("dom-translator.js");
   const telSrc = loadStripped("telemetry-engine.js");
+  const seasonalSrc = loadStripped("rudex-seasonal.js");
   const themeSrc = loadStripped("theme-engine.js");
   const stylesSrc = loadStripped("studio-styles.js");
-  const v5CorePath = path.join(resourcesDir, "rudex-v5-core.js");
-  const v5CoreSrc = fs.existsSync(v5CorePath) ? loadStripped("rudex-v5-core.js") : "";
-  const v5UiPath = path.join(resourcesDir, "rudex-v5-ui.js");
-  const v5UiSrc = fs.existsSync(v5UiPath) ? loadStripped("rudex-v5-ui.js") : "";
-  const annPath = path.join(resourcesDir, "rudex-annotator.js");
-  const annSrc = fs.existsSync(annPath) ? loadStripped("rudex-annotator.js") : "";
-  const optPath = path.join(resourcesDir, "rudex-optimizer.js");
-  const optSrc = fs.existsSync(optPath) ? loadStripped("rudex-optimizer.js") : "";
+  const v5CoreSrc = loadStripped("rudex-v5-core.js");
+  const v5UiSrc = loadStripped("rudex-v5-ui.js");
+  const annSrc = loadStripped("rudex-annotator.js");
+  const optSrc = loadStripped("rudex-optimizer.js");
   const panelSrc = loadStripped("studio-panel.js");
 
   const snippet = [
@@ -562,6 +676,7 @@ function buildPreloadSnippet(resourcesDir = RESOURCES_SRC_DIR, pluginMeta = read
     domSrc,
     telSrc,
     `const STUDIO_META = ${JSON.stringify(pluginMeta)};`,
+    seasonalSrc,
     themeSrc,
     stylesSrc,
     v5CoreSrc,
@@ -569,12 +684,13 @@ function buildPreloadSnippet(resourcesDir = RESOURCES_SRC_DIR, pluginMeta = read
     annSrc,
     optSrc,
     panelSrc,
-    `const _rawBootLocale = (() => { try { return _ipc.sendSync("agy-i18n:get-locale-sync"); } catch (_e) { return "ru"; } })();`,
+    `const _rawBootLocale = (() => { try { return _ipc.sendSync("agy-i18n:get-locale-sync"); } catch (_e) { return ""; } })();`,
     `if (_rawBootLocale === "__disabled__") return;`,
-    `const _bootLocale = _rawBootLocale === "en" ? "en" : "ru";`,
+    `const _bootLocale = _rawBootLocale === "en" ? "en" : (_rawBootLocale === "ru" ? "ru" : (typeof navigator !== "undefined" && /^ru(?:[-_]|$)/i.test(String(navigator.language || "")) ? "ru" : "en"));`,
     `const _voiceBoot = (() => { try { return _ipc.sendSync("agy-studio:get-voice-boot-sync"); } catch (_e) { return null; } })();`,
     `const _bootState = (() => { try { return _ipc.sendSync("agy-studio:get-boot-state-sync"); } catch (_e) { return null; } })();`,
     `if (typeof bootMainWorldVoiceEarly === "function") { try { bootMainWorldVoiceEarly({ window: typeof window !== "undefined" ? window : globalThis, webFrame: _webFrame, ipcRenderer: _ipc, boot: _voiceBoot, locale: _bootLocale }); } catch (_e) {} }`,
+    `if (typeof bootMainWorldNativeContextPatch === "function") { try { bootMainWorldNativeContextPatch({ window: typeof window !== "undefined" ? window : globalThis, document, webFrame: _webFrame, ipcRenderer: _ipc }); } catch (_e) {} }`,
     `const _translator = createDomTranslator({ document, window: typeof window !== "undefined" ? window : globalThis, dictionary: DICT, applyDynamicRules: typeof applyDynamicRules === "function" ? applyDynamicRules : () => null, initialLocale: _bootLocale, initialGreeting: _bootState && _bootState.greeting ? _bootState.greeting : null, initialCustomLabels: _bootState && Array.isArray(_bootState.customLabels) ? _bootState.customLabels : [] });`,
     `const _studioPanel = createStudioPanel({ document, window: typeof window !== "undefined" ? window : globalThis, ipcRenderer: _ipc, webFrame: _webFrame, translator: _translator, initialLocale: _bootLocale, initialBoot: _bootState, pluginMeta: STUDIO_META, buildStyles: typeof buildStudioStyles === "function" ? buildStudioStyles : null });`,
     `if (_bootState && typeof _studioPanel.bootEarlyTheme === "function") { try { _studioPanel.bootEarlyTheme(); } catch (_e) {} }`,
@@ -584,7 +700,6 @@ function buildPreloadSnippet(resourcesDir = RESOURCES_SRC_DIR, pluginMeta = read
     `_ipc.on("agy-studio:hotkey-action", (_event, payload) => { try { if (typeof _studioPanel.handleHotkeyAction === "function") _studioPanel.handleHotkeyAction(payload && payload.action); } catch (_e) {} });`,
     `_ipc.on("agy-studio:live-edits-changed", (_event, payload) => { try { _studioPanel.applyLiveEditsUpdate(payload); } catch (_e) {} });`,
     `_ipc.on("agy-studio:settings-changed", (_event, nextState) => { try { _studioPanel.applyRemoteState(nextState); } catch (_e) {} });`,
-    `_ipc.on("agy-studio:quota-updated", (_event, summary) => { try { if (typeof _studioPanel.applyQuotaSummary === "function") _studioPanel.applyQuotaSummary(summary); } catch (_e) {} });`,
     `_ipc.on("agy-studio:quota-restored", (_event, payload) => { try { if (typeof _studioPanel.handleQuotaRestored === "function") _studioPanel.handleQuotaRestored(payload); } catch (_e) {} });`,
     `_ipc.on("agy-studio:notification-clicked", (_event, payload) => { try { if (typeof _studioPanel.handleNotificationClicked === "function") _studioPanel.handleNotificationClicked(payload); } catch (_e) {} });`,
     `_ipc.on("agy-studio:os-summon", (_event, payload) => { try { if (typeof _studioPanel.handleOsSummon === "function") _studioPanel.handleOsSummon(payload); } catch (_e) {} });`,
@@ -605,19 +720,20 @@ function buildPreloadSnippet(resourcesDir = RESOURCES_SRC_DIR, pluginMeta = read
 function copyI18nDataFiles(distDir, resourcesDir = RESOURCES_SRC_DIR, scriptsDir = SCRIPTS_SRC_DIR) {
   const dataDir = path.join(distDir, "i18nData");
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.copyFileSync(path.join(resourcesDir, "dictionary-ru.json"), path.join(dataDir, "dictionary-ru.json"));
-  fs.copyFileSync(path.join(resourcesDir, "dynamic-rules-ru.js"), path.join(dataDir, "dynamic-rules-ru.js"));
-  fs.copyFileSync(path.join(scriptsDir, "zip-builder.js"), path.join(dataDir, "zip-builder.js"));
-  fs.copyFileSync(path.join(scriptsDir, "updater-core.js"), path.join(dataDir, "updater-core.js"));
-  fs.copyFileSync(path.join(scriptsDir, "thinking-translator.js"), path.join(dataDir, "thinking-translator.js"));
-  const wsPath = path.join(scriptsDir, "agy-workshop.js");
-  if (fs.existsSync(wsPath)) {
-    fs.copyFileSync(wsPath, path.join(dataDir, "agy-workshop.js"));
-  }
-  const perfPath = path.join(scriptsDir, "perf-cache-engine.js");
-  if (fs.existsSync(perfPath)) {
-    fs.copyFileSync(perfPath, path.join(dataDir, "perf-cache-engine.js"));
-  }
+  const copyReq = (srcDir, name) => {
+    const src = path.join(srcDir, name);
+    if (!fs.existsSync(src)) {
+      throw new Error(`Missing required Rudex i18nData file: ${name} (expected at ${src})`);
+    }
+    fs.copyFileSync(src, path.join(dataDir, name));
+  };
+  copyReq(resourcesDir, "dictionary-ru.json");
+  copyReq(resourcesDir, "dynamic-rules-ru.js");
+  copyReq(scriptsDir, "zip-builder.js");
+  copyReq(scriptsDir, "updater-core.js");
+  copyReq(scriptsDir, "thinking-translator.js");
+  copyReq(scriptsDir, "agy-workshop.js");
+  copyReq(scriptsDir, "perf-cache-engine.js");
 }
 
 function hasSystemNode() {
@@ -689,14 +805,35 @@ function copyFileSafe(srcPath, destPath) {
       if (!err || !RETRYABLE_FS_CODES.has(err.code)) throw err;
       try {
         if (fs.existsSync(destPath)) {
-          try { fs.chmodSync(destPath, 0o666); } catch (_c) {}
-          const srcBuf = fs.readFileSync(srcPath);
+          let origMode = null;
+          let changedMode = false;
           try {
-            const dstBuf = fs.readFileSync(destPath);
-            if (Buffer.compare(srcBuf, dstBuf) === 0) return;
-          } catch (_r) {}
-          fs.writeFileSync(destPath, srcBuf);
-          return;
+            const st = fs.statSync(destPath);
+            origMode = st.mode & 0o777;
+            const writableMode = (origMode | 0o200) & 0o777;
+            if (writableMode !== origMode) {
+              fs.chmodSync(destPath, writableMode);
+              changedMode = true;
+            }
+          } catch (_c) {
+            try {
+              fs.chmodSync(destPath, 0o644);
+              changedMode = true;
+            } catch (_c2) {}
+          }
+          try {
+            const srcBuf = fs.readFileSync(srcPath);
+            try {
+              const dstBuf = fs.readFileSync(destPath);
+              if (Buffer.compare(srcBuf, dstBuf) === 0) return;
+            } catch (_r) {}
+            fs.writeFileSync(destPath, srcBuf);
+            return;
+          } finally {
+            if (changedMode && origMode !== null) {
+              try { fs.chmodSync(destPath, origMode); } catch (_rc) {}
+            }
+          }
         }
       } catch (_w) {
         // On Windows NTFS, a running .exe (e.g. active rudex-pc.exe MCP daemon) cannot be overwritten,
@@ -775,8 +912,23 @@ function verifyJsFilesSyntax(files) {
 
 /**
  * Build workspace-independent absolute hook command for `~/.gemini/config/plugins/rudex/hooks.json`.
- * Ensures hooks resolve `rudex-hook.js` reliably from ANY workspace `cwd` (e.g. `DePatch`) across Windows, macOS & Linux.
+ * Ensures hooks resolve `rudex-hook.js` reliably from ANY workspace `cwd` (e.g. any external project directory) across Windows, macOS & Linux.
  */
+function appendPreToolUseEventArg(commandStr) {
+  const cmd = String(commandStr || "").trim();
+  if (!cmd || /--event=PreToolUse\b/i.test(cmd)) return cmd;
+  if (/^\s*node\s+-e\s/i.test(cmd)) return `${cmd} -- --event=PreToolUse`;
+  return `${cmd} --event=PreToolUse`;
+}
+
+function sanitizeMatcherToolToken(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 64) return "";
+  if (/^[a-zA-Z0-9_-]+$/.test(s)) return s;
+  if (/^[a-zA-Z0-9_-]+\.\*$/.test(s)) return s;
+  return "";
+}
+
 function resolveDeployedHookCommand(targetDir, opts = {}) {
   const platform = (opts && opts.platform) || process.platform;
   const useHookRunner =
@@ -787,7 +939,7 @@ function resolveDeployedHookCommand(targetDir, opts = {}) {
   if (platform === "win32") {
     const winRoot = String(targetDir).replace(/\//g, "\\");
     const winScripts = String(scriptsDir).replace(/\//g, "\\");
-    const hasCmdMeta = /[&|<>^"%!]/.test(winRoot);
+    const hasCmdMeta = /[&|<>^"%!;,=()']/.test(winRoot);
     const hasSpace = /\s/.test(winRoot);
     if (useHookRunner) {
       if (!hasSpace && !hasCmdMeta) {
@@ -797,7 +949,8 @@ function resolveDeployedHookCommand(targetDir, opts = {}) {
         // Quote-free `cd /d` handles spaces under BOTH Go/libuv EscapeArg (`cmd /c <arg>`) and verbatim `cmd /d /s /c`!
         return `cd /d ${winRoot} && call skills\\rudex\\scripts\\hook-runner.cmd`;
       }
-      return `call "${winScripts}\\hook-runner.cmd"`;
+      const safeScripts = escapeWinBatchSetValue(winScripts);
+      return `call "${safeScripts}\\hook-runner.cmd"`;
     }
     if (!hasSpace && !hasCmdMeta) {
       return `node ${winScripts}\\rudex-hook.js`;
@@ -953,7 +1106,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     ensureDirSafe(targetDir);
 
     copyFileSafe(path.join(repoRoot, "plugin.json"), path.join(targetDir, "plugin.json"));
-    for (const docFile of ["README.md", "LICENSE"]) {
+    for (const docFile of ["README.md", "LICENSE", "uninstall.sh"]) {
       const docSrc = path.join(repoRoot, docFile);
       if (fs.existsSync(docSrc)) {
         copyFileSafe(docSrc, path.join(targetDir, docFile));
@@ -991,6 +1144,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
 
   if (process.platform !== "win32") {
     const execFiles = [
+      path.join(targetDir, "uninstall.sh"),
       path.join(targetDir, "skills", "rudex", "scripts", "hook-runner.sh"),
       path.join(targetDir, "skills", "rudex", "scripts", "install.js"),
       path.join(targetDir, "skills", "rudex", "scripts", "uninstall.js"),
@@ -1007,11 +1161,12 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
   }
 
   // Sync hooks.json with workspace-independent ABSOLUTE paths so hooks ALWAYS resolve rudex-hook.js
-  // regardless of the active workspace cwd (e.g. DePatch) across Windows, macOS & Linux.
+  // regardless of the active workspace cwd (e.g. any external project directory) across Windows, macOS & Linux.
   const deployedHookCmd = resolveDeployedHookCommand(targetDir, {
     platform: effPlatform,
     useHookRunner: syncOpts && typeof syncOpts.useHookRunner === "boolean" ? syncOpts.useHookRunner : undefined,
   });
+  const deployedPreToolUseCmd = appendPreToolUseEventArg(deployedHookCmd);
   const hooksObj = JSON.parse(fs.readFileSync(path.join(repoRoot, "hooks.json"), "utf8"));
   try {
     const userDataDir = effUserDataDir;
@@ -1039,6 +1194,16 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       return false;
     })();
     const wantPcDisabledGate = Boolean(parsedSt && parsedSt.pcControl && parsedSt.pcControl.enabled === false);
+    let wantHostShellGate = Boolean(parsedSt && parsedSt.pcControl && parsedSt.pcControl.allowHostShell === false);
+    if (!wantHostShellGate) {
+      try {
+        const pcCfgPath = path.join(userDataDir, "rudex_pc_config.json");
+        if (fs.existsSync(pcCfgPath)) {
+          const pcCfg = JSON.parse(fs.readFileSync(pcCfgPath, "utf8"));
+          if (pcCfg && pcCfg.allowHostShell === false) wantHostShellGate = true;
+        }
+      } catch (_pce) {}
+    }
     const wantChromeProtect = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.protectPersonalChrome === true);
     const wantSmartCheck = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.smartSelfCheck === true);
     const wantCreativePaint = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.creativePaintMode === true);
@@ -1058,7 +1223,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       } else if (fs.existsSync(creativePaintFlag)) {
         fs.unlinkSync(creativePaintFlag);
       }
-      if (wantChromeProtect && !fs.existsSync(toolPolicyFlag)) {
+      if ((wantChromeProtect || wantPcDisabledGate || wantHostShellGate) && !fs.existsSync(toolPolicyFlag)) {
         fs.mkdirSync(userDataDir, { recursive: true });
         fs.writeFileSync(toolPolicyFlag, "1\n", "utf8");
       }
@@ -1068,46 +1233,68 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
         ap.readOnly === true ||
         ap.safetyMode === "readonly" ||
         ap.safetyMode === "cautious" ||
-        (Array.isArray(ap.disabledTools) && ap.disabledTools.includes("run_command"))
+        (Array.isArray(ap.disabledTools) && ap.disabledTools.some((t) => String(t || "").trim() === "run_command"))
       )
     );
-    let wantShellGate = Boolean(
-      wantUrgent ||
-      (parsedSt && parsedSt.agentProfileDefault && parsedSt.agentProfileDefault.applyToNewChats && apNeedsShell(parsedSt.agentProfileDefault))
-    );
-    if (!wantShellGate) {
-      try {
-        const chatsPath = path.join(userDataDir, "agy_studio_chats.json");
-        if (fs.existsSync(chatsPath)) {
-          const chObj = JSON.parse(fs.readFileSync(chatsPath, "utf8"));
-          if (chObj && chObj.pendingNewChatAgentProfile && apNeedsShell(chObj.pendingNewChatAgentProfile.profile)) {
-            wantShellGate = true;
-          }
-          const chMap = (chObj && chObj.chats) || {};
-          const nowMs = Date.now();
-          for (const [ck, c] of Object.entries(chMap)) {
-            const ap = c && c.agentProfile;
-            const isActive = Boolean(chObj && chObj.lastActiveChatKey && chObj.lastActiveChatKey === ck);
-            if (ap && ap.enabled && (isActive || !c.updatedAt || nowMs - Number(c.updatedAt) < 8 * 60 * 60 * 1000)) {
-              if (apNeedsShell(ap)) {
-                wantShellGate = true;
-                break;
-              }
-            }
+    const extraDisabledTools = new Set();
+    let wantMcpGate = Boolean(wantChromeProtect || wantPcDisabledGate || wantHostShellGate);
+    const inspectActiveProfile = (ap) => {
+      if (!ap || !ap.enabled) return;
+      if (apNeedsShell(ap)) wantShellGate = true;
+      if (ap.browser === "off" || ap.mcp === "off") wantMcpGate = true;
+      if (Array.isArray(ap.disabledTools)) {
+        for (const rawTool of ap.disabledTools) {
+          const tok = sanitizeMatcherToolToken(rawTool);
+          if (!tok || tok === "run_command") continue;
+          if (tok.startsWith("mcp_") || tok === "browser") wantMcpGate = true;
+          extraDisabledTools.add(tok);
+        }
+      }
+    };
+    let wantShellGate = Boolean(wantUrgent);
+    if (parsedSt && parsedSt.agentProfileDefault && parsedSt.agentProfileDefault.applyToNewChats) {
+      inspectActiveProfile(parsedSt.agentProfileDefault);
+    }
+    try {
+      const chatsPath = path.join(userDataDir, "agy_studio_chats.json");
+      if (fs.existsSync(chatsPath)) {
+        const chObj = JSON.parse(fs.readFileSync(chatsPath, "utf8"));
+        if (chObj && chObj.pendingNewChatAgentProfile) {
+          inspectActiveProfile(chObj.pendingNewChatAgentProfile.profile);
+        }
+        const chMap = (chObj && chObj.chats) || {};
+        const nowMs = Date.now();
+        for (const [ck, c] of Object.entries(chMap)) {
+          const ap = c && c.agentProfile;
+          const isActive = Boolean(chObj && chObj.lastActiveChatKey && chObj.lastActiveChatKey === ck);
+          if (ap && ap.enabled && (isActive || !c.updatedAt || nowMs - Number(c.updatedAt) < 8 * 60 * 60 * 1000)) {
+            inspectActiveProfile(ap);
           }
         }
-      } catch (_ce) {}
-    }
-    if ((fs.existsSync(toolPolicyFlag) || wantUrgent || wantPcDisabledGate || wantChromeProtect) && hooksObj && hooksObj["rudex-studio"]) {
+      }
+    } catch (_ce) {}
+    const hasToolPolicyFlag = fs.existsSync(toolPolicyFlag);
+    if (hasToolPolicyFlag) wantMcpGate = true;
+    if ((hasToolPolicyFlag || wantUrgent || wantPcDisabledGate || wantHostShellGate || wantChromeProtect) && hooksObj && hooksObj["rudex-studio"]) {
+      const baseMatcher = wantShellGate
+        ? "search_web|read_url_content|web_search|invoke_subagent|swarm|run_workflow|schedule|manage_task|browser_.*|call_mcp_tool|run_command|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file|delete_file|move_file|send_command_input|notebook_edit|swarm_wait|read_file|read_board|post_message|send_message|grep_search|find_by_name|list_dir"
+        : "search_web|read_url_content|web_search|invoke_subagent|swarm|run_workflow|schedule|manage_task|browser_.*|call_mcp_tool|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file|delete_file|move_file|send_command_input|notebook_edit|swarm_wait|read_file|read_board|post_message|send_message|grep_search|find_by_name|list_dir";
+      const matcherTokens = baseMatcher.split("|");
+      if (wantMcpGate) matcherTokens.push("mcp_.*");
+      const tokenSet = new Set(matcherTokens);
+      for (const extra of extraDisabledTools) {
+        if (!tokenSet.has(extra)) {
+          tokenSet.add(extra);
+          matcherTokens.push(extra);
+        }
+      }
       hooksObj["rudex-studio"].PreToolUse = [
         {
-          matcher: wantShellGate
-            ? "search_web|read_url_content|web_search|invoke_subagent|swarm|browser_.*|call_mcp_tool|run_command|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file"
-            : "search_web|read_url_content|web_search|invoke_subagent|swarm|browser_.*|call_mcp_tool|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file",
+          matcher: matcherTokens.join("|"),
           hooks: [
             {
               type: "command",
-              command: deployedHookCmd,
+              command: deployedPreToolUseCmd,
               timeout: 5,
             },
           ],
@@ -1120,7 +1307,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
           hooks: [
             {
               type: "command",
-              command: deployedHookCmd,
+              command: deployedPreToolUseCmd,
               timeout: 5,
             },
           ],
@@ -1131,25 +1318,26 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     }
   } catch (_e) {}
   if (hooksObj && typeof hooksObj === "object") {
-    const rewriteHookCmd = (entry) => {
+    const rewriteHookCmd = (entry, isPreToolUse) => {
       if (entry && typeof entry.command === "string" && /rudex-hook\.js\b|hook-runner\.(?:cmd|sh)\b/.test(entry.command)) {
-        entry.command = deployedHookCmd;
+        entry.command = isPreToolUse ? deployedPreToolUseCmd : deployedHookCmd;
       }
     };
     for (const group of Object.values(hooksObj)) {
       if (!group || typeof group !== "object") continue;
-      for (const hookList of Object.values(group)) {
+      for (const [eventName, hookList] of Object.entries(group)) {
         if (!Array.isArray(hookList)) continue;
+        const isPre = eventName === "PreToolUse";
         for (const item of hookList) {
-          rewriteHookCmd(item);
+          rewriteHookCmd(item, isPre);
           if (item && Array.isArray(item.hooks)) {
-            for (const sub of item.hooks) rewriteHookCmd(sub);
+            for (const sub of item.hooks) rewriteHookCmd(sub, isPre);
           }
         }
       }
     }
   }
-  fs.writeFileSync(path.join(targetDir, "hooks.json"), JSON.stringify(hooksObj, null, 2) + "\n", "utf8");
+  writeFileAtomicUtf8(path.join(targetDir, "hooks.json"), JSON.stringify(hooksObj, null, 2) + "\n");
 
   // Cross-Platform Background-First Rudex PC Engine MCP config (Windows C# binary / macOS & Linux pure-Node runner).
   // Respects explicit user opt-out (`enabled: false`) from Rudex -> Управление ПК.
@@ -1170,7 +1358,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
 
   const mcpObj = buildPluginMcpConfig(targetDir, { platform: effPlatform, pcEnabled });
   if (mcpObj) {
-    fs.writeFileSync(targetMcpPath, JSON.stringify(mcpObj, null, 2) + "\n", "utf8");
+    writeFileAtomicUtf8(targetMcpPath, JSON.stringify(mcpObj, null, 2) + "\n");
   } else if (fs.existsSync(targetMcpPath)) {
     try { fs.unlinkSync(targetMcpPath); } catch (_e) {}
   }
@@ -1229,8 +1417,14 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
   }
 
   // Write install commit metadata inside ~/.gemini/config/plugins/rudex/.rudex-install-meta.json
+  const installMode = syncOpts && typeof syncOpts.mode === "string" && syncOpts.mode.trim()
+    ? syncOpts.mode.trim()
+    : "full";
+  if (installMode === "full") {
+    clearUninstallTombstones(targetDir, effUserDataDir);
+  }
   try {
-    let pkgVer = "6.1.0";
+    let pkgVer = "6.3.0";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -1238,11 +1432,23 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       }
     } catch (_e) {}
     const commitMeta = resolveSourceCommitMeta(repoRoot);
-    fs.writeFileSync(
+    let recordedAppVersion =
+      syncOpts && typeof syncOpts.appVersion === "string" ? syncOpts.appVersion.trim() : "";
+    if (!recordedAppVersion && !(syncOpts && syncOpts.skipDetect === true)) {
+      try {
+        const det = detectAntigravity({ platform: effPlatform, skipPathLookup: true });
+        if (det && det.appVersion && det.appVersion !== "unknown") {
+          recordedAppVersion = String(det.appVersion).trim();
+        }
+      } catch (_de) {}
+    }
+    writeFileAtomicUtf8(
       path.join(targetDir, ".rudex-install-meta.json"),
       JSON.stringify(
         {
           version: pkgVer,
+          mode: installMode,
+          appVersion: recordedAppVersion || "",
           commitSha: commitMeta.commitSha || "",
           commitShort: commitMeta.commitShort || "",
           commitDate: commitMeta.commitDate || "",
@@ -1250,8 +1456,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
         },
         null,
         2
-      ) + "\n",
-      "utf8"
+      ) + "\n"
     );
   } catch (_e) {}
 
@@ -1290,7 +1495,413 @@ function deployStagedApp(stagingDir, appDir) {
   }
 
   copyDirRecursiveSync(stagingDir, appDir);
+  pruneObsoleteEntries(appDir, stagingDir);
   try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch (_e) {}
+}
+
+function writeFileAtomicUtf8(filePath, content) {
+  const dir = path.dirname(filePath);
+  ensureDirSafe(dir);
+  const tmpPath = `${filePath}.rudex-tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    try {
+      fs.renameSync(tmpPath, filePath);
+    } catch (_rnErr) {
+      fs.writeFileSync(filePath, content, "utf8");
+      try { fs.unlinkSync(tmpPath); } catch (_u) {}
+    }
+  } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_u) {}
+    throw err;
+  }
+}
+
+function isPidAlive(pid) {
+  const num = Number(pid);
+  if (!Number.isInteger(num) || num <= 0) return false;
+  try {
+    process.kill(num, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === "EPERM");
+  }
+}
+
+function acquireInstallLock(lockDir, opts = {}) {
+  const lockPath = path.join(lockDir, ".rudex-install.lock");
+  const staleMs = Number.isFinite(opts.staleMs) ? opts.staleMs : 5 * 60 * 1000;
+  const waitMs = Number.isFinite(opts.waitMs) ? opts.waitMs : 10000;
+  const deadline = Date.now() + Math.max(0, waitMs);
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+  const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now(), token }) + "\n";
+
+  while (true) {
+    try {
+      fs.writeFileSync(lockPath, payload, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      return { lockPath, token, pid: process.pid };
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") throw err;
+      let existingPid = 0;
+      let startedAt = 0;
+      let isStale = false;
+      try {
+        const st = fs.statSync(lockPath);
+        startedAt = st.mtimeMs || 0;
+        const raw = fs.readFileSync(lockPath, "utf8").trim();
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Number.isInteger(parsed.pid)) existingPid = parsed.pid;
+          if (parsed && Number.isFinite(parsed.startedAt)) startedAt = parsed.startedAt;
+        }
+      } catch (_re) {
+        if (!fs.existsSync(lockPath)) continue;
+      }
+      const ageMs = Date.now() - startedAt;
+      if ((existingPid > 0 && existingPid !== process.pid && !isPidAlive(existingPid)) || ageMs >= staleMs) {
+        isStale = true;
+      }
+      if (isStale) {
+        try { fs.unlinkSync(lockPath); } catch (_ue) {}
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Another Rudex install operation is already in progress (PID ${existingPid || "unknown"}, lock: ${lockPath}).`
+        );
+      }
+      sleepSync(200);
+    }
+  }
+}
+
+function releaseInstallLock(handle) {
+  if (!handle || !handle.lockPath) return;
+  try {
+    if (!fs.existsSync(handle.lockPath)) return;
+    const raw = fs.readFileSync(handle.lockPath, "utf8").trim();
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.token && handle.token && parsed.token !== handle.token) {
+        return;
+      }
+    }
+    fs.unlinkSync(handle.lockPath);
+  } catch (_e) {}
+}
+
+function clearUninstallTombstones(pluginDir, userDataDir) {
+  const targets = [];
+  if (pluginDir) targets.push(path.join(pluginDir, ".rudex-uninstalled"));
+  if (userDataDir) targets.push(path.join(userDataDir, "rudex_uninstalled.flag"));
+  for (const p of targets) {
+    try {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch (_e) {}
+  }
+}
+
+function scanBinaryForElectronAsarFuses(filePath) {
+  const res = { found: false, embeddedAsarIntegrityFuse: false, onlyLoadAppFromAsar: false };
+  if (!filePath || !fs.existsSync(filePath)) return res;
+  let fd = null;
+  try {
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size < 40 || st.size > 512 * 1024 * 1024) return res;
+    const sentinel = Buffer.from("dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX", "ascii");
+    const chunkSize = 1024 * 1024;
+    const overlap = 128;
+    const buf = Buffer.allocUnsafe(chunkSize + overlap);
+    fd = fs.openSync(filePath, "r");
+    let pos = 0;
+    let carry = 0;
+    while (pos < st.size) {
+      const toRead = Math.min(chunkSize, st.size - pos);
+      const n = fs.readSync(fd, buf, carry, toRead, pos);
+      if (n <= 0) break;
+      const validLen = carry + n;
+      let searchFrom = 0;
+      while (searchFrom < validLen) {
+        const idx = buf.indexOf(sentinel, searchFrom);
+        if (idx === -1 || idx >= validLen) break;
+        const headerStart = idx + sentinel.length;
+        if (headerStart + 2 <= validLen) {
+          const fuseVer = buf[headerStart];
+          const wireLen = buf[headerStart + 1];
+          if (fuseVer === 1 && wireLen >= 6 && wireLen <= 64 && headerStart + 2 + wireLen <= validLen) {
+            let validWire = true;
+            for (let i = 0; i < wireLen; i += 1) {
+              const b = buf[headerStart + 2 + i];
+              if (b !== 0x30 && b !== 0x31 && b !== 0x72) {
+                validWire = false;
+                break;
+              }
+            }
+            if (validWire) {
+              res.found = true;
+              // Electron FuseV1Options: 4 = EnableEmbeddedAsarIntegrityValidation, 5 = OnlyLoadAppFromAsar
+              res.embeddedAsarIntegrityFuse = buf[headerStart + 2 + 4] === 0x31;
+              res.onlyLoadAppFromAsar = buf[headerStart + 2 + 5] === 0x31;
+              return res;
+            }
+          }
+        }
+        searchFrom = idx + 1;
+      }
+      pos += n;
+      if (validLen > overlap) {
+        buf.copy(buf, 0, validLen - overlap, validLen);
+        carry = overlap;
+      } else {
+        carry = validLen;
+      }
+    }
+  } catch (_e) {
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (_c) {}
+    }
+  }
+  return res;
+}
+
+function inspectMacOsAsarIntegrity(info, opts = {}) {
+  const effPlatform = (opts && opts.platform) || process.platform;
+  if (effPlatform !== "darwin" || !info || !info.resourcesDir) {
+    return {
+      checked: false,
+      hasAsarIntegrity: false,
+      embeddedAsarIntegrityFuse: false,
+      onlyLoadAppFromAsar: false,
+      plistPath: "",
+      fuseSourcePath: "",
+      bundlePath: "",
+    };
+  }
+  const rootDir = info.rootDir || path.dirname(info.resourcesDir);
+  const bundlePath = info.appBundlePath || path.dirname(rootDir);
+  const plistPath = path.join(rootDir, "Info.plist");
+  let hasAsarIntegrity = false;
+  let embeddedAsarIntegrityFuse = false;
+  let onlyLoadAppFromAsar = false;
+  let fuseSourcePath = "";
+
+  try {
+    if (fs.existsSync(plistPath)) {
+      const rawBuf = fs.readFileSync(plistPath);
+      const isBinaryPlist = rawBuf.length >= 8 && rawBuf.subarray(0, 8).toString("ascii") === "bplist00";
+      if (isBinaryPlist) {
+        const latin1 = rawBuf.toString("latin1");
+        if (latin1.includes("ElectronAsarIntegrity")) hasAsarIntegrity = true;
+      } else {
+        const text = rawBuf.toString("utf8");
+        if (/<key>\s*ElectronAsarIntegrity\s*<\/key>/i.test(text)) hasAsarIntegrity = true;
+        if (/<key>\s*OnlyLoadAppFromAsar\s*<\/key>\s*<true\s*\/>/i.test(text)) onlyLoadAppFromAsar = true;
+      }
+    }
+  } catch (_pe) {}
+
+  if (!opts.skipBinaryFuseScan) {
+    const candBins = [
+      path.join(rootDir, "Frameworks", "Electron Framework.framework", "Versions", "A", "Electron Framework"),
+      path.join(rootDir, "Frameworks", "Electron Framework.framework", "Electron Framework"),
+      info.exePath || "",
+    ];
+    const seen = new Set();
+    for (const cand of candBins) {
+      if (!cand || !fs.existsSync(cand)) continue;
+      let real = cand;
+      try { real = fs.realpathSync(cand); } catch (_re) {}
+      if (seen.has(real)) continue;
+      seen.add(real);
+      const scanned = scanBinaryForElectronAsarFuses(real);
+      if (scanned.found) {
+        fuseSourcePath = real;
+        if (scanned.embeddedAsarIntegrityFuse) embeddedAsarIntegrityFuse = true;
+        if (scanned.onlyLoadAppFromAsar) onlyLoadAppFromAsar = true;
+        break;
+      }
+    }
+  }
+
+  return {
+    checked: true,
+    hasAsarIntegrity,
+    embeddedAsarIntegrityFuse,
+    onlyLoadAppFromAsar,
+    plistPath,
+    fuseSourcePath,
+    bundlePath,
+  };
+}
+
+function copyFileAtomicSafe(srcPath, destPath) {
+  const expectedSize = fs.statSync(srcPath).size;
+  const tmpPath = `${destPath}.rudex-tmp-${process.pid}-${Date.now()}`;
+  try {
+    copyFileSafe(srcPath, tmpPath);
+    if (fs.statSync(tmpPath).size !== expectedSize) {
+      throw new Error(`Truncated atomic backup copy: ${destPath}`);
+    }
+    try {
+      fs.renameSync(tmpPath, destPath);
+    } catch (_rnErr) {
+      copyFileSafe(tmpPath, destPath);
+      if (fs.statSync(destPath).size !== expectedSize) {
+        throw new Error(`Truncated fallback backup copy: ${destPath}`);
+      }
+      try { fs.unlinkSync(tmpPath); } catch (_u) {}
+    }
+  } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_u) {}
+    throw err;
+  }
+}
+
+function getFileSizeOrZero(filePath) {
+  if (!filePath) return 0;
+  try {
+    return fs.existsSync(filePath) ? fs.statSync(filePath).size : 0;
+  } catch (_e) {
+    return 0;
+  }
+}
+
+function retireLiveAsar(info, sourceAsarHash = "") {
+  if (!info || !info.asarPath || !fs.existsSync(info.asarPath)) {
+    const existingBackup = info && info.backups && info.backups[0] ? info.backups[0].path : "";
+    return {
+      cleanAsarPath: existingBackup,
+      backupAsarSize: getFileSizeOrZero(existingBackup),
+      backupAsarName: existingBackup ? path.basename(existingBackup) : "",
+      asarLocked: false,
+      retired: false,
+    };
+  }
+  const verLabel = info.appVersion || "unknown";
+  const newBackupPath = path.join(info.resourcesDir, `app.asar.orig-${verLabel}`);
+  let asarLocked = false;
+  if (!fs.existsSync(newBackupPath)) {
+    try {
+      fs.renameSync(info.asarPath, newBackupPath);
+    } catch (err) {
+      if (err && (err.code === "EBUSY" || err.code === "EPERM")) {
+        try {
+          copyFileAtomicSafe(info.asarPath, newBackupPath);
+        } catch (cpErr) {
+          if (cpErr && (cpErr.code === "EBUSY" || cpErr.code === "EPERM")) {
+            console.warn(
+              `[Rudex] Warning: unable to copy stock backup "${path.basename(newBackupPath)}" while app.asar is locked (${cpErr.code}). Close Antigravity and re-run installer if activation cannot finish automatically.`
+            );
+            return { cleanAsarPath: "", backupAsarSize: 0, backupAsarName: "", asarLocked: true, retired: false };
+          }
+          throw cpErr;
+        }
+        asarLocked = true;
+      } else {
+        throw err;
+      }
+    }
+    return {
+      cleanAsarPath: newBackupPath,
+      backupAsarSize: getFileSizeOrZero(newBackupPath),
+      backupAsarName: path.basename(newBackupPath),
+      asarLocked,
+      retired: !asarLocked,
+    };
+  }
+
+  // Existing app.asar.orig-<ver> present: NEVER overwrite a valid original backup with a potentially patched file,
+  // and NEVER unlink live app.asar if refreshing an empty/corrupted backup fails with EBUSY/EPERM.
+  const existingSize = getFileSizeOrZero(newBackupPath);
+  const liveSize = getFileSizeOrZero(info.asarPath);
+  const liveHasAsarHdr = hasValidAsarHeader(info.asarPath);
+  const backupIsValid = existingSize > 0 && (!liveHasAsarHdr || hasValidAsarHeader(newBackupPath));
+  let activeBackupPath = newBackupPath;
+
+  if (!backupIsValid) {
+    try {
+      copyFileAtomicSafe(info.asarPath, newBackupPath);
+    } catch (err) {
+      if (err && (err.code === "EBUSY" || err.code === "EPERM")) {
+        return {
+          cleanAsarPath: newBackupPath,
+          backupAsarSize: existingSize,
+          backupAsarName: path.basename(newBackupPath),
+          asarLocked: true,
+          retired: false,
+        };
+      }
+      throw err;
+    }
+  } else {
+    let effectiveLiveHash = sourceAsarHash || "";
+    if (!effectiveLiveHash && liveSize !== existingSize && liveSize > 0) {
+      try { effectiveLiveHash = hashFileSha256(info.asarPath); } catch (_he) {}
+    }
+    let hashDiffers = false;
+    if (effectiveLiveHash) {
+      try {
+        hashDiffers = hashFileSha256(newBackupPath) !== effectiveLiveHash;
+      } catch (_he) {
+        hashDiffers = liveSize !== existingSize;
+      }
+    } else if (liveSize !== existingSize) {
+      hashDiffers = true;
+    }
+
+    if (liveSize > 0 && liveSize !== existingSize) {
+      // Distinct same-version live app.asar (e.g. hotfix or third-party patch with different byte size):
+      // keep the original app.asar.orig-<ver> untouched AND archive this live copy under a short SHA-256 suffix
+      // so neither copy is lost and uninstall.js always finds a size-verified backup.
+      const hash8 = (effectiveLiveHash || crypto.createHash("sha256").update(`${verLabel}:${liveSize}`).digest("hex")).slice(0, 8);
+      const altBackupPath = path.join(info.resourcesDir, `app.asar.orig-${verLabel}-${hash8}`);
+      const altValid =
+        getFileSizeOrZero(altBackupPath) === liveSize &&
+        (!liveHasAsarHdr || hasValidAsarHeader(altBackupPath));
+      if (!altValid) {
+        try {
+          copyFileAtomicSafe(info.asarPath, altBackupPath);
+        } catch (altErr) {
+          if (altErr && (altErr.code === "EBUSY" || altErr.code === "EPERM")) {
+            return {
+              cleanAsarPath: newBackupPath,
+              backupAsarSize: existingSize,
+              backupAsarName: path.basename(newBackupPath),
+              asarLocked: true,
+              retired: false,
+            };
+          }
+          throw altErr;
+        }
+      }
+      activeBackupPath = altBackupPath;
+      console.warn(
+        `[Rudex] Preserving existing valid backup "${path.basename(newBackupPath)}" (${existingSize} B) and saving distinct live app.asar (${liveSize} B) as "${path.basename(altBackupPath)}".`
+      );
+    } else if (hashDiffers) {
+      console.warn(
+        `[Rudex] Preserving existing valid backup "${path.basename(newBackupPath)}" (refusing to overwrite with differing live app.asar).`
+      );
+    }
+  }
+
+  try {
+    fs.unlinkSync(info.asarPath);
+  } catch (err) {
+    if (err && (err.code === "EBUSY" || err.code === "EPERM")) {
+      asarLocked = true;
+    } else {
+      throw err;
+    }
+  }
+  return {
+    cleanAsarPath: activeBackupPath,
+    backupAsarSize: getFileSizeOrZero(activeBackupPath),
+    backupAsarName: path.basename(activeBackupPath),
+    asarLocked,
+    retired: !asarLocked,
+  };
 }
 
 /**
@@ -1341,7 +1952,7 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
     } catch (_e) {}
     if (!unpackSourcePath || !fs.existsSync(unpackSourcePath)) {
       unpackSourcePath = info.asarPath;
-    } else if (!dryRun && sourceAsarHash) {
+    } else if (sourceAsarHash) {
       try {
         if (hashFileSha256(unpackSourcePath) !== sourceAsarHash) {
           unpackSourcePath = info.asarPath;
@@ -1389,50 +2000,12 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
   ];
   verifyJsFilesSyntax(syntaxTargets);
 
-  // Stage & syntax verification succeeded! Now safely back up and retire live app.asar.
-  if (!dryRun && hasLiveAsar) {
-    const newBackupPath = path.join(info.resourcesDir, `app.asar.orig-${info.appVersion || "unknown"}`);
-    if (!fs.existsSync(newBackupPath)) {
-      try {
-        fs.renameSync(info.asarPath, newBackupPath);
-      } catch (err) {
-        if (err && (err.code === "EBUSY" || err.code === "EPERM")) {
-          copyFileSafe(info.asarPath, newBackupPath);
-          asarLocked = true;
-        } else {
-          throw err;
-        }
-      }
-      cleanAsarPath = newBackupPath;
-    } else {
-      try {
-        let differs = true;
-        if (sourceAsarHash) {
-          try {
-            differs = hashFileSha256(newBackupPath) !== sourceAsarHash;
-          } catch (_e) {
-            differs = true;
-          }
-        }
-        if (differs) {
-          copyFileSafe(info.asarPath, newBackupPath);
-        }
-      } catch (err) {
-        if (!err || (err.code !== "EBUSY" && err.code !== "EPERM")) {
-          throw err;
-        }
-      }
-      try {
-        fs.unlinkSync(info.asarPath);
-      } catch (err) {
-        if (err && (err.code === "EBUSY" || err.code === "EPERM")) {
-          asarLocked = true;
-        } else {
-          throw err;
-        }
-      }
-      cleanAsarPath = newBackupPath;
-    }
+  // Stage & syntax verification succeeded! Retire live app.asar now unless caller defers until after deployStagedApp.
+  const deferAsarRetire = Boolean(opts && opts.deferAsarRetire);
+  if (!dryRun && !deferAsarRetire && hasLiveAsar) {
+    const retiredRes = retireLiveAsar(info, sourceAsarHash);
+    cleanAsarPath = retiredRes.cleanAsarPath;
+    asarLocked = retiredRes.asarLocked;
   } else if (!cleanAsarPath) {
     cleanAsarPath = unpackSourcePath;
   }
@@ -1458,8 +2031,10 @@ function runDryRun() {
   }
   const pluginMeta = readPluginMeta();
   const preloadSnippet = buildPreloadSnippet(RESOURCES_SRC_DIR, pluginMeta);
-  const tmpStage = path.join(os.tmpdir(), `rudex-dryrun-${process.pid}-${Date.now()}`);
+  const tmpDryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-dryrun-"));
   try {
+    try { fs.chmodSync(tmpDryRoot, 0o700); } catch (_ce) {}
+    const tmpStage = path.join(tmpDryRoot, "stage");
     const { unpackedCount, patchResult, cleanAsarPath } = buildPatchedStaging(info, preloadSnippet, pluginMeta, tmpStage, { dryRun: true });
     console.log(`Dry-run source ASAR: ${cleanAsarPath}`);
     console.log(`Unpacked files: ${unpackedCount}, Patched files: ${patchResult.patchedFiles.length}, Warnings: ${patchResult.warnings.length}`);
@@ -1469,7 +2044,7 @@ function runDryRun() {
     console.log("Syntax verification (vm.Script) PASSED.");
     console.log(patchResult.warnings.length > 0 ? "Dry-run PASSED (with optional warnings)." : "Dry-run PASSED.");
   } finally {
-    try { fs.rmSync(tmpStage, { recursive: true, force: true }); } catch (_e) {}
+    try { fs.rmSync(tmpDryRoot, { recursive: true, force: true }); } catch (_e) {}
   }
 }
 
@@ -1478,21 +2053,19 @@ function writeApplyRestartCmd(info, opts = {}) {
   const outPath = opts.outPath || path.join(os.homedir(), "Desktop", "Rudex-Apply-Restart.cmd");
   const removeAsar = Boolean(opts.removeAsar);
   // Use `ping -n` instead of cmd `timeout` so detached stdio:"ignore" runs never abort early on Windows
+  const safeExe = escapeWinBatchSetValue(info.exePath);
+  const safeRes = escapeWinBatchSetValue(info.resourcesDir);
   const lines = [
     "@echo off",
     "chcp 65001 >nul",
-    `set "AGY_EXE=${info.exePath}"`,
-    `set "RES_DIR=${info.resourcesDir}"`,
+    `set "AGY_EXE=${safeExe}"`,
+    `set "RES_DIR=${safeRes}"`,
     "setlocal EnableDelayedExpansion",
     "echo Restarting Antigravity to apply Rudex...",
     "taskkill /IM Antigravity.exe >nul 2>&1",
     "ping -n 3 127.0.0.1 >nul",
     "taskkill /F /IM Antigravity.exe >nul 2>&1",
     "for /L %%I in (1,1,10) do (",
-    '  if exist "!RES_DIR!\\app.asar.orig-*" if exist "!RES_DIR!\\app" (',
-    '    del /F /Q "!RES_DIR!\\app.asar" >nul 2>&1',
-    '    if not exist "!RES_DIR!\\app.asar" goto after_exit',
-    "  )",
     '  tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >nul',
     "  if errorlevel 1 goto after_exit",
     "  ping -n 2 127.0.0.1 >nul",
@@ -1501,7 +2074,7 @@ function writeApplyRestartCmd(info, opts = {}) {
   ];
   if (removeAsar && info.resourcesDir) {
     lines.push(
-      'if exist "!RES_DIR!\\app.asar.orig-*" if exist "!RES_DIR!\\app" (',
+      'if exist "!RES_DIR!\\app.asar.orig-*" if exist "!RES_DIR!\\app" if exist "!RES_DIR!\\app\\rudex-patch-meta.json" (',
       "  for /L %%R in (1,1,6) do (",
       '    if not exist "!RES_DIR!\\app.asar" goto launch_app',
       '    del /F /Q "!RES_DIR!\\app.asar" >nul 2>&1',
@@ -1513,6 +2086,7 @@ function writeApplyRestartCmd(info, opts = {}) {
   lines.push(
     ":launch_app",
     'start "" "!AGY_EXE!"',
+    "endlocal",
     'del "%~f0" >nul 2>&1',
     ""
   );
@@ -1530,17 +2104,45 @@ function writeApplyRestartCmd(info, opts = {}) {
  * Waits until Antigravity exits cleanly on its own, then removes the unlocked stale app.asar.
  * Uses `ping -n` (never cmd timeout) so it works reliably when spawned with stdio:"ignore".
  */
+function resolveWatcherTombstonePaths(installJs, opts = {}) {
+  let pluginDir = opts && opts.pluginDir ? path.resolve(opts.pluginDir) : "";
+  if (!pluginDir && installJs) {
+    const norm = path.resolve(installJs);
+    const tail = `${path.sep}skills${path.sep}rudex${path.sep}scripts${path.sep}install.js`;
+    if (norm.toLowerCase().endsWith(tail.toLowerCase())) {
+      pluginDir = norm.slice(0, norm.length - tail.length);
+    }
+  }
+  if (!pluginDir) {
+    pluginDir = path.join(os.homedir(), ".gemini", "config", "plugins", "rudex");
+  }
+  const udDir = opts && opts.userDataDir ? path.resolve(opts.userDataDir) : getUserDataDir();
+  return {
+    pluginTomb: path.join(pluginDir, ".rudex-uninstalled"),
+    udTomb: udDir ? path.join(udDir, "rudex_uninstalled.flag") : "",
+  };
+}
+
 function writeOnExitActivateCmd(info, opts = {}) {
   if (process.platform !== "win32" || !info || !info.resourcesDir) return "";
   const outPath = opts.outPath || path.join(os.tmpdir(), "rudex-on-exit-activate.cmd");
   const lockPath = opts.lockPath || path.join(os.tmpdir(), "rudex-on-exit-activate.lock");
+  const tombs = resolveWatcherTombstonePaths(opts.installJs || "", opts);
+  const safeRes = escapeWinBatchSetValue(info.resourcesDir);
+  const safeLock = escapeWinBatchSetValue(lockPath);
+  const safePlugTomb = escapeWinBatchSetValue(tombs.pluginTomb);
+  const safeUdTomb = escapeWinBatchSetValue(tombs.udTomb);
   const lines = [
     "@echo off",
     "chcp 65001 >nul",
-    `set "RES_DIR=${info.resourcesDir}"`,
-    `set "LOCK_FILE=${lockPath}"`,
+    `set "RES_DIR=${safeRes}"`,
+    `set "LOCK_FILE=${safeLock}"`,
+    `set "PLUGIN_TOMB=${safePlugTomb}"`,
+    `set "UD_TOMB=${safeUdTomb}"`,
     "setlocal EnableDelayedExpansion",
     "for /L %%I in (1,1,3600) do (",
+    '  if exist "!PLUGIN_TOMB!" goto cleanup',
+    '  if defined UD_TOMB if exist "!UD_TOMB!" goto cleanup',
     '  if not exist "!RES_DIR!\\app.asar" goto cleanup',
     '  tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >nul',
     "  if errorlevel 1 goto unlock",
@@ -1549,6 +2151,8 @@ function writeOnExitActivateCmd(info, opts = {}) {
     "goto cleanup",
     ":unlock",
     "ping -n 2 127.0.0.1 >nul",
+    'if exist "!PLUGIN_TOMB!" goto cleanup',
+    'if defined UD_TOMB if exist "!UD_TOMB!" goto cleanup',
     'if exist "!RES_DIR!\\app.asar.orig-*" if exist "!RES_DIR!\\app\\rudex-patch-meta.json" (',
     "  for /L %%R in (1,1,6) do (",
     '    if not exist "!RES_DIR!\\app.asar" goto cleanup',
@@ -1558,6 +2162,7 @@ function writeOnExitActivateCmd(info, opts = {}) {
     ")",
     ":cleanup",
     'if exist "!LOCK_FILE!" del /F /Q "!LOCK_FILE!" >nul 2>&1',
+    "endlocal",
     'del "%~f0" >nul 2>&1',
     "",
   ];
@@ -1583,6 +2188,7 @@ function writeOnExitActivateWsh(info, opts = {}) {
   const outPath = opts.outPath || path.join(os.tmpdir(), "rudex-on-exit-activate.js");
   const lockPath = opts.lockPath || path.join(os.tmpdir(), "rudex-on-exit-activate.lock");
   const installJs = opts.installJs || path.join(os.homedir(), ".gemini", "config", "plugins", "rudex", "skills", "rudex", "scripts", "install.js");
+  const tombs = resolveWatcherTombstonePaths(installJs, opts);
   const exePath = (info && info.exePath) || "";
   const expectedSize = Number(opts.expectedAsarSize) || 0;
   const expectedMtimeSec = Number(opts.expectedAsarMtimeSec) || 0;
@@ -1593,10 +2199,17 @@ function writeOnExitActivateWsh(info, opts = {}) {
     `var lockFile = ${wshEscapeJsString(lockPath)};`,
     `var installJs = ${wshEscapeJsString(installJs)};`,
     `var agyExe = ${wshEscapeJsString(exePath)};`,
+    `var pluginTomb = ${wshEscapeJsString(tombs.pluginTomb)};`,
+    `var udTomb = ${wshEscapeJsString(tombs.udTomb)};`,
     `var expectedSize = ${expectedSize};`,
     `var expectedMtimeSec = ${expectedMtimeSec};`,
     "var asarPath = resDir + '\\\\app.asar';",
     "var metaPath = resDir + '\\\\app\\\\rudex-patch-meta.json';",
+    "function hasTombstone() {",
+    "  try { if (pluginTomb && fso.FileExists(pluginTomb)) return true; } catch (e) {}",
+    "  try { if (udTomb && fso.FileExists(udTomb)) return true; } catch (e) {}",
+    "  return false;",
+    "}",
     "function countProcs(query) {",
     "  try {",
     "    var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\\\\\.\\\\root\\\\cimv2');",
@@ -1609,7 +2222,8 @@ function writeOnExitActivateWsh(info, opts = {}) {
     "    var folder = fso.GetFolder(dir);",
     "    var en = new Enumerator(folder.Files);",
     "    for (; !en.atEnd(); en.moveNext()) {",
-    "      if (String(en.item().Name).toLowerCase().indexOf('app.asar.orig-') === 0) return true;",
+    "      var _it = en.item();",
+    "      if (String(_it.Name).toLowerCase().indexOf('app.asar.orig-') === 0 && _it.Size > 0) return true;",
     "    }",
     "  } catch (e) {}",
     "  return false;",
@@ -1622,7 +2236,7 @@ function writeOnExitActivateWsh(info, opts = {}) {
     "  } catch (e) { return ''; }",
     "}",
     "function runHiddenInstall() {",
-    "  if (!fso.FileExists(installJs)) return;",
+    "  if (hasTombstone() || !fso.FileExists(installJs)) return;",
     "  var env = sh.Environment('Process');",
     "  env('ELECTRON_RUN_AS_NODE') = '1';",
     "  env('ELECTRON_NO_ASAR') = '1';",
@@ -1637,12 +2251,12 @@ function writeOnExitActivateWsh(info, opts = {}) {
     "  var dup = countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'wscript.exe' AND CommandLine LIKE '%rudex-on-exit-activate.js%'\");",
     "  if (dup > 1) WScript.Quit(0);",
     "  for (var i = 0; i < 21600; i++) {",
-    "    if (!fso.FileExists(asarPath)) break;",
+    "    if (hasTombstone() || !fso.FileExists(asarPath)) break;",
     "    var running = countUiProcs();",
     "    if (running === 0) {",
     "      WScript.Sleep(350);",
     "      if (countUiProcs() !== 0) continue;",
-    "      if (!fso.FileExists(asarPath)) break;",
+    "      if (hasTombstone() || !fso.FileExists(asarPath)) break;",
     "      var curChanged = false;",
     "      if (expectedSize > 0) {",
     "        try {",
@@ -1652,15 +2266,17 @@ function writeOnExitActivateWsh(info, opts = {}) {
     "        } catch (e) {}",
     "      }",
     "      if (curChanged) {",
-    "        var s1 = fileStamp(asarPath);",
-    "        WScript.Sleep(1200);",
-    "        var s2 = fileStamp(asarPath);",
-    "        if (s1 && s1 === s2 && countUiProcs() === 0) {",
-    "          runHiddenInstall();",
+    "        if (!hasTombstone() && fso.FileExists(metaPath) && fso.FileExists(lockFile)) {",
+    "          var s1 = fileStamp(asarPath);",
+    "          WScript.Sleep(1200);",
+    "          var s2 = fileStamp(asarPath);",
+    "          if (!hasTombstone() && s1 && s1 === s2 && countUiProcs() === 0 && fso.FileExists(metaPath) && fso.FileExists(lockFile)) {",
+    "            runHiddenInstall();",
+    "          }",
     "        }",
-    "      } else if (fso.FileExists(metaPath) && hasOrigBackup(resDir)) {",
+    "      } else if (!hasTombstone() && fso.FileExists(metaPath) && fso.FileExists(lockFile) && hasOrigBackup(resDir)) {",
     "        for (var r = 0; r < 10; r++) {",
-    "          if (!fso.FileExists(asarPath)) break;",
+    "          if (hasTombstone() || !fso.FileExists(asarPath)) break;",
     "          try { fso.DeleteFile(asarPath, true); } catch (e) {}",
     "          if (fso.FileExists(asarPath)) WScript.Sleep(300);",
     "        }",
@@ -1684,13 +2300,55 @@ function writeOnExitActivateWsh(info, opts = {}) {
   }
 }
 
+function isRootOwnedSafePath(targetPath) {
+  if (!targetPath || process.platform === "win32") return false;
+  try {
+    let cur = path.resolve(targetPath);
+    const seen = new Set();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) return false;
+      if (st.uid !== 0) return false;
+      if ((st.mode & 0o022) !== 0) return false;
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
+function resolvePrivatePosixWatcherDir(opts = {}) {
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  if (opts.watcherDir) {
+    fs.mkdirSync(opts.watcherDir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(opts.watcherDir, 0o700); } catch (_c) {}
+    return opts.watcherDir;
+  }
+  if (!isRoot) {
+    try {
+      const candidate = path.join(getUserDataDir(), "rudex-watchers");
+      fs.mkdirSync(candidate, { recursive: true, mode: 0o700 });
+      try { fs.chmodSync(candidate, 0o700); } catch (_c) {}
+      const st = fs.lstatSync(candidate);
+      if (st.isDirectory() && !st.isSymbolicLink()) {
+        if (typeof process.getuid !== "function" || st.uid === process.getuid()) {
+          return candidate;
+        }
+      }
+    } catch (_e) {}
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), isRoot ? "rudex-act-root-" : "rudex-act-"));
+  try { fs.chmodSync(tmpDir, 0o700); } catch (_c) {}
+  return tmpDir;
+}
+
 function writeOnExitActivatePosix(info, opts = {}) {
   if (!info || !info.resourcesDir) return "";
-  const outPath = opts.outPath || path.join(os.tmpdir(), "rudex-on-exit-activate.sh");
-  const lockPath = opts.lockPath || path.join(os.tmpdir(), "rudex-on-exit-activate.lock");
   const installJs = opts.installJs || path.join(os.homedir(), ".gemini", "config", "plugins", "rudex", "skills", "rudex", "scripts", "install.js");
-  const expectedSize = Number(opts.expectedAsarSize) || 0;
-  const expectedMtimeSec = Number(opts.expectedAsarMtimeSec) || 0;
   const isExeFile = Boolean(
     info.exePath &&
     (() => {
@@ -1698,6 +2356,30 @@ function writeOnExitActivatePosix(info, opts = {}) {
     })()
   );
   const runnerBin = isExeFile ? info.exePath : process.execPath;
+
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  if (isRoot && (!isRootOwnedSafePath(installJs) || !isRootOwnedSafePath(runnerBin))) {
+    console.warn(
+      "[Rudex] Refusing to create deferred root on-exit activator because target script/runtime is not strictly root-owned and non-writable by group/other. Close Antigravity and re-run the installer."
+    );
+    return "";
+  }
+
+  let outPath = opts.outPath || "";
+  let lockPath = opts.lockPath || "";
+  if (!outPath || !lockPath) {
+    try {
+      const privDir = resolvePrivatePosixWatcherDir(opts);
+      const token = crypto.randomBytes(6).toString("hex");
+      if (!outPath) outPath = path.join(privDir, `rudex-on-exit-activate-${token}.sh`);
+      if (!lockPath) lockPath = path.join(privDir, `rudex-on-exit-activate-${token}.lock`);
+    } catch (_dirErr) {
+      return "";
+    }
+  }
+  const expectedSize = Number(opts.expectedAsarSize) || 0;
+  const expectedMtimeSec = Number(opts.expectedAsarMtimeSec) || 0;
+  const tombs = resolveWatcherTombstonePaths(installJs, opts);
   const q = posixShellQuote;
   const lines = [
     "#!/bin/sh",
@@ -1708,6 +2390,8 @@ function writeOnExitActivatePosix(info, opts = {}) {
     `LOCK_FILE=${q(lockPath)}`,
     `INSTALL_JS=${q(installJs)}`,
     `RUNNER_BIN=${q(runnerBin)}`,
+    `PLUGIN_TOMB=${q(tombs.pluginTomb)}`,
+    `UD_TOMB=${q(tombs.udTomb)}`,
     `EXPECTED_SIZE=${expectedSize}`,
     `EXPECTED_MTIME=${expectedMtimeSec}`,
     `SELF_PATH=${q(outPath)}`,
@@ -1715,8 +2399,13 @@ function writeOnExitActivatePosix(info, opts = {}) {
     '  rm -f "$LOCK_FILE" "$SELF_PATH" 2>/dev/null || true',
     "}",
     "trap cleanup EXIT INT TERM",
+    "has_tombstone() {",
+    '  [ -n "$PLUGIN_TOMB" ] && [ -f "$PLUGIN_TOMB" ] && return 0',
+    '  [ -n "$UD_TOMB" ] && [ -f "$UD_TOMB" ] && return 0',
+    "  return 1",
+    "}",
     "is_running() {",
-    '  pgrep -x "Antigravity" >/dev/null 2>&1 || pgrep -x "antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravity" >/dev/null 2>&1',
+    '  pgrep -x "Antigravity" >/dev/null 2>&1 || pgrep -x "antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravi" >/dev/null 2>&1 || pgrep -f "/Contents/MacOS/Google Antigravity" >/dev/null 2>&1',
     "}",
     "file_size() {",
     '  wc -c < "$1" 2>/dev/null | tr -d " "',
@@ -1724,13 +2413,24 @@ function writeOnExitActivatePosix(info, opts = {}) {
     "file_mtime() {",
     '  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0',
     "}",
+    "has_orig_backup() {",
+    '  for _bf in "$RES_DIR"/app.asar.orig-*; do',
+    '    [ -s "$_bf" ] && return 0',
+    "  done",
+    "  return 1",
+    "}",
     "i=0",
     "while [ $i -lt 7200 ]; do",
+    "  has_tombstone && break",
     '  [ ! -f "$ASAR_PATH" ] && break',
+    '  [ ! -f "$META_PATH" ] && break',
     "  if ! is_running; then",
     "    sleep 1",
     "    is_running && continue",
+    "    has_tombstone && break",
     '    [ ! -f "$ASAR_PATH" ] && break',
+    '    [ ! -f "$META_PATH" ] && break',
+    '    [ ! -f "$LOCK_FILE" ] && break',
     "    CUR_CHANGED=0",
     '    if [ "$EXPECTED_SIZE" -gt 0 ] 2>/dev/null; then',
     '      CUR_SIZE="$(file_size "$ASAR_PATH")"',
@@ -1743,10 +2443,10 @@ function writeOnExitActivatePosix(info, opts = {}) {
     '      S1="$(file_size "$ASAR_PATH"):$(file_mtime "$ASAR_PATH")"',
     "      sleep 1",
     '      S2="$(file_size "$ASAR_PATH"):$(file_mtime "$ASAR_PATH")"',
-    '      if [ -n "$S1" ] && [ "$S1" = "$S2" ] && ! is_running && [ -f "$INSTALL_JS" ]; then',
+    '      if ! has_tombstone && [ -n "$S1" ] && [ "$S1" = "$S2" ] && ! is_running && [ -f "$META_PATH" ] && [ -f "$LOCK_FILE" ] && [ -f "$INSTALL_JS" ]; then',
     '        ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" "$RUNNER_BIN" "$INSTALL_JS" --no-sync-plugin >/dev/null 2>&1 || true',
     "      fi",
-    '    elif [ -f "$META_PATH" ] && ls "$RES_DIR"/app.asar.orig-* >/dev/null 2>&1 && [ -d "$APP_DIR" ]; then',
+    '    elif ! has_tombstone && [ -f "$META_PATH" ] && [ -f "$LOCK_FILE" ] && has_orig_backup && [ -d "$APP_DIR" ]; then',
     '      rm -f "$ASAR_PATH" 2>/dev/null || true',
     "    fi",
     "    break",
@@ -1757,8 +2457,8 @@ function writeOnExitActivatePosix(info, opts = {}) {
     "",
   ];
   try {
-    fs.writeFileSync(outPath, lines.join("\n"), "utf8");
-    try { fs.chmodSync(outPath, 0o755); } catch (_c) {}
+    fs.writeFileSync(outPath, lines.join("\n"), { encoding: "utf8", mode: 0o700, flag: "wx" });
+    try { fs.chmodSync(outPath, 0o700); } catch (_c) {}
     return outPath;
   } catch (_e) {
     return "";
@@ -1768,21 +2468,44 @@ function writeOnExitActivatePosix(info, opts = {}) {
 function spawnOnExitActivatorIfNeeded(info, extraOpts = {}) {
   if (!info || !info.resourcesDir) return false;
   if (process.platform !== "win32") {
-    const shTarget = path.join(os.tmpdir(), "rudex-on-exit-activate.sh");
-    const lockPath = path.join(os.tmpdir(), "rudex-on-exit-activate.lock");
+    const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+    const installJs = extraOpts.installJs || path.join(os.homedir(), ".gemini", "config", "plugins", "rudex", "skills", "rudex", "scripts", "install.js");
+    if (isRoot && !isRootOwnedSafePath(installJs)) {
+      console.warn(
+        "[Rudex] Skipping deferred root on-exit activator (install.js is user-writable). Close Antigravity and re-run install.sh."
+      );
+      return false;
+    }
     try {
-      if (fs.existsSync(lockPath) && fs.existsSync(shTarget)) {
-        const st = fs.statSync(lockPath);
-        if (Date.now() - st.mtimeMs < 90 * 60 * 1000) return true;
-      }
-      fs.writeFileSync(lockPath, String(Date.now()), "utf8");
+      const privDir = resolvePrivatePosixWatcherDir(extraOpts);
+      try {
+        for (const ent of fs.readdirSync(privDir)) {
+          if (!/^rudex-on-exit-activate-[0-9a-f]+\.lock$/i.test(ent)) continue;
+          const existingLock = path.join(privDir, ent);
+          const existingSh = existingLock.replace(/\.lock$/i, ".sh");
+          try {
+            const st = fs.lstatSync(existingLock);
+            if (!st.isSymbolicLink() && fs.existsSync(existingSh) && Date.now() - st.mtimeMs < 90 * 60 * 1000) {
+              return true;
+            }
+          } catch (_le) {}
+        }
+      } catch (_re) {}
+      const token = crypto.randomBytes(6).toString("hex");
+      const shTarget = path.join(privDir, `rudex-on-exit-activate-${token}.sh`);
+      const lockPath = path.join(privDir, `rudex-on-exit-activate-${token}.lock`);
+      fs.writeFileSync(lockPath, String(Date.now()), { encoding: "utf8", mode: 0o600, flag: "wx" });
       const shPath = writeOnExitActivatePosix(info, {
         outPath: shTarget,
         lockPath,
+        installJs,
         expectedAsarSize: extraOpts.expectedAsarSize || 0,
         expectedAsarMtimeSec: extraOpts.expectedAsarMtimeSec || 0,
       });
-      if (!shPath || !fs.existsSync(shPath)) return false;
+      if (!shPath || !fs.existsSync(shPath)) {
+        try { fs.unlinkSync(lockPath); } catch (_ul) {}
+        return false;
+      }
       const child = spawn("sh", [shPath], { detached: true, stdio: "ignore" });
       if (child && typeof child.unref === "function") child.unref();
       return true;
@@ -1820,7 +2543,7 @@ function spawnOnExitActivatorIfNeeded(info, extraOpts = {}) {
     }
     const cmdPath = writeOnExitActivateCmd(info, { outPath: cmdTarget, lockPath });
     if (!cmdPath || !fs.existsSync(cmdPath)) return false;
-    const child = spawn("cmd.exe", ["/c", `"${cmdPath}"`], {
+    const child = spawn("cmd.exe", ["/d", "/s", "/c", `""${cmdPath}""`], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
@@ -1868,10 +2591,10 @@ function pruneInstallTempFiles(userDataDir, opts = {}) {
     } catch (_e) {}
   }
 
-  // 2) Prune orphaned *.tmp-* atomic write temp files older than tmpMaxAgeMs (default 5 minutes)
+  // 2) Prune orphaned *.tmp-* / *.rudex-tmp-* atomic write temp files older than tmpMaxAgeMs (default 5 minutes)
   try {
     for (const ent of fs.readdirSync(userDataDir, { withFileTypes: true })) {
-      if (!ent.isFile() || !ent.name.includes(".tmp-")) continue;
+      if (!ent.isFile() || (!ent.name.includes(".tmp-") && !ent.name.includes(".rudex-tmp-"))) continue;
       const full = path.join(userDataDir, ent.name);
       try {
         const st = fs.statSync(full);
@@ -1934,10 +2657,38 @@ function syncPerfFlagAndLightMaintenance(options = {}) {
 }
 
 function runInstall(options = {}) {
-  const info = detectAntigravity();
+  const effPlatform = options.platform || process.platform;
+  const info = (options.env || options.platform || options.skipPathLookup)
+    ? detectAntigravity({ env: options.env, platform: effPlatform, skipPathLookup: Boolean(options.skipPathLookup) })
+    : detectAntigravity();
   if (!info.found) {
     console.error("Antigravity installation directory not found.");
     process.exit(1);
+  }
+
+  // macOS preflight: inspect Info.plist ElectronAsarIntegrity & Electron fuses before mutating app.asar
+  if (effPlatform === "darwin") {
+    const macCheck = inspectMacOsAsarIntegrity(info, { platform: effPlatform });
+    const resignCmd = `codesign --force --deep --sign - ${posixShellQuote(macCheck.bundlePath || "/Applications/Antigravity.app")}`;
+    if (macCheck.hasAsarIntegrity || macCheck.embeddedAsarIntegrityFuse) {
+      console.warn(
+        `[Rudex][macOS] Warning: ElectronAsarIntegrity detected` +
+        (macCheck.embeddedAsarIntegrityFuse ? " (EnableEmbeddedAsarIntegrityValidation fuse active)" : " in Info.plist") +
+        `. Modifying or retiring app.asar invalidates the macOS app bundle code signature (Gatekeeper/TCC/Keychain).`
+      );
+      console.warn(`[Rudex][macOS] If macOS refuses to launch after patching, re-sign ad-hoc with: ${resignCmd}`);
+    }
+    if (macCheck.onlyLoadAppFromAsar) {
+      if (!options.force) {
+        const fuseErr = new Error(
+          `macOS Antigravity bundle enables OnlyLoadAppFromAsar (Electron will refuse to boot from unpacked resources/app). ` +
+          `Aborting fail-safe without modifying app.asar. Install skills/hooks/MCP with --plugin-only, or re-run with --force and re-sign via: ${resignCmd}`
+        );
+        fuseErr.code = "RUDEX_DARWIN_ASAR_FUSE";
+        throw fuseErr;
+      }
+      console.warn(`[Rudex][macOS] Warning: OnlyLoadAppFromAsar detected -- continuing because --force was passed. Re-sign afterward with: ${resignCmd}`);
+    }
   }
 
   // Verify resourcesDir write access BEFORE syncing plugin metadata so failed EACCES installs
@@ -1945,7 +2696,7 @@ function runInstall(options = {}) {
   try {
     fs.accessSync(info.resourcesDir, fs.constants.W_OK);
   } catch (err) {
-    if (process.platform !== "win32") {
+    if (effPlatform !== "win32") {
       throw new Error(
         `No write permission to "${info.resourcesDir}" (${err.code || "EACCES"}). ` +
         `Run with sudo (e.g. sudo node "${__filename}" --no-sync-plugin or ./install.sh from the repository) or set ANTIGRAVITY_RESOURCES_DIR for extracted AppImage.`
@@ -1954,19 +2705,26 @@ function runInstall(options = {}) {
     throw err;
   }
 
+  const lockHandle = acquireInstallLock(info.resourcesDir, {
+    waitMs: typeof options.lockWaitMs === "number" ? options.lockWaitMs : 10000,
+    staleMs: typeof options.lockStaleMs === "number" ? options.lockStaleMs : 5 * 60 * 1000,
+  });
+
   const pluginMeta = readPluginMeta();
-  const preloadSnippet = buildPreloadSnippet(RESOURCES_SRC_DIR, pluginMeta);
   const stagingDir = path.join(info.resourcesDir, `.rudex-staging-${process.pid}-${Date.now()}`);
 
+  let retiredBackupPath = "";
+  let retiredLiveAsar = false;
   try {
+    const preloadSnippet = buildPreloadSnippet(RESOURCES_SRC_DIR, pluginMeta);
     let staged;
     try {
-      staged = buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir);
+      staged = buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, { deferAsarRetire: true });
     } catch (stageErr) {
       if (stageErr && stageErr.code === "RUDEX_LEGACY_SHELL") {
         console.warn(`[Rudex] Legacy Antigravity shell layout detected (${info.appVersion || "old"}): keeping stock app.asar untouched and installing Rudex skills/hooks/MCP plugin safely.`);
         if (options.syncPlugin !== false) {
-          syncPluginToGlobalConfig(PLUGIN_ROOT);
+          syncPluginToGlobalConfig(PLUGIN_ROOT, { appVersion: info.appVersion || "" });
         }
         syncPerfFlagAndLightMaintenance();
         if (info.exePath) {
@@ -1981,7 +2739,6 @@ function runInstall(options = {}) {
       unpackedCount,
       patchResult,
       stampVersion,
-      asarLocked,
       sourceAsarHash,
       sourceAsarSize,
       sourceAsarMtimeSec,
@@ -2000,6 +2757,8 @@ function runInstall(options = {}) {
       stampVersion,
       sourceAsarHash: sourceAsarHash || "",
       sourceAsarSize: sourceAsarSize || 0,
+      backupAsarSize: staged.cleanAsarPath ? getFileSizeOrZero(staged.cleanAsarPath) : (sourceAsarSize || 0),
+      backupAsarName: staged.cleanAsarPath ? path.basename(staged.cleanAsarPath) : "",
       sourceAsarMtimeSec: sourceAsarMtimeSec || 0,
       sourceAsarSig: sourceAsarSig || "",
       patchedAt: new Date().toISOString(),
@@ -2031,9 +2790,30 @@ function runInstall(options = {}) {
     ];
     verifyJsFilesSyntax(postInstallSyntaxTargets);
 
-    // Sync plugin & .rudex-install-meta.json ONLY after app patching & syntax verification succeed
+    // Retire live app.asar ONLY AFTER resources/app is deployed and syntax-verified!
+    const retireRes = retireLiveAsar(info, sourceAsarHash);
+    const asarLocked = retireRes.asarLocked;
+    retiredBackupPath = retireRes.cleanAsarPath;
+    retiredLiveAsar = retireRes.retired;
+
+    // Persist exact backupAsarSize / backupAsarName after retireLiveAsar so uninstall.js never hits size mismatch
+    try {
+      const resolvedBackupSize = retireRes.backupAsarSize || getFileSizeOrZero(retiredBackupPath);
+      const resolvedBackupName = retireRes.backupAsarName || (retiredBackupPath ? path.basename(retiredBackupPath) : "");
+      if (metaPayload.backupAsarSize !== resolvedBackupSize || metaPayload.backupAsarName !== resolvedBackupName) {
+        metaPayload.backupAsarSize = resolvedBackupSize;
+        metaPayload.backupAsarName = resolvedBackupName;
+        writeFileAtomicUtf8(path.join(info.appDir, PATCH_META_FILENAME), JSON.stringify(metaPayload, null, 2));
+      }
+    } catch (_bmErr) {}
+
+    // Clear uninstall tombstones and sync plugin ONLY on explicit full install
+    // (NEVER clear tombstones when --no-sync-plugin is passed by background auto-repatch!).
     if (options.syncPlugin !== false) {
-      syncPluginToGlobalConfig(PLUGIN_ROOT);
+      const effHomeDir = (options.env && (options.env.HOME || options.env.USERPROFILE)) || os.homedir();
+      const defaultPluginDir = path.join(effHomeDir, ".gemini", "config", "plugins", "rudex");
+      clearUninstallTombstones(defaultPluginDir, getUserDataDir(options.env || process.env, effPlatform));
+      syncPluginToGlobalConfig(PLUGIN_ROOT, { mode: "full", appVersion: info.appVersion || "" });
     }
 
     // Auto-activate Gemini File & Prompt Cache SessionStart protocol unless explicitly disabled by user
@@ -2070,10 +2850,17 @@ function runInstall(options = {}) {
     if (info.appVersion && info.appVersion !== "unknown") {
       const keepBackupName = `app.asar.orig-${info.appVersion}`;
       const keepBackupPath = path.join(info.resourcesDir, keepBackupName);
+      const keepNames = new Set([keepBackupName]);
+      if (retiredBackupPath) {
+        const activeName = path.basename(retiredBackupPath);
+        if (activeName === keepBackupName || activeName.startsWith(`${keepBackupName}-`)) {
+          keepNames.add(activeName);
+        }
+      }
       try {
         if (fs.existsSync(keepBackupPath) && fs.statSync(keepBackupPath).size > 0) {
           for (const entryName of fs.readdirSync(info.resourcesDir)) {
-            if (/^app\.asar\.orig-.+$/.test(entryName) && entryName !== keepBackupName) {
+            if (/^app\.asar\.orig-.+$/.test(entryName) && !keepNames.has(entryName)) {
               try { fs.unlinkSync(path.join(info.resourcesDir, entryName)); } catch (_e) {}
             }
           }
@@ -2110,10 +2897,16 @@ function runInstall(options = {}) {
       }
       console.log("STATUS=ACTIVATED");
     }
+  } catch (installErr) {
+    if (retiredLiveAsar && retiredBackupPath && fs.existsSync(retiredBackupPath) && info.asarPath && !fs.existsSync(info.asarPath)) {
+      try { copyFileAtomicSafe(retiredBackupPath, info.asarPath); } catch (_rbErr) {}
+    }
+    throw installErr;
   } finally {
     if (fs.existsSync(stagingDir)) {
       try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch (_e) {}
     }
+    releaseInstallLock(lockHandle);
   }
 }
 
@@ -2129,10 +2922,19 @@ function runStatus() {
     try { meta = JSON.parse(fs.readFileSync(metaPath, "utf8")); } catch (_e) {}
   }
 
-  let locale = "unknown";
+  let locale = (() => {
+    try {
+      return /^ru(?:[-_.]|$)/i.test(String(Intl.DateTimeFormat().resolvedOptions().locale || "")) ? "auto (ru)" : "auto (en)";
+    } catch (_e) {
+      return "auto (en)";
+    }
+  })();
   const localePath = path.join(userDataDir, "agy_locale.json");
   if (fs.existsSync(localePath)) {
-    try { locale = JSON.parse(fs.readFileSync(localePath, "utf8")).locale || "ru"; } catch (_e) {}
+    try {
+      const savedLoc = JSON.parse(fs.readFileSync(localePath, "utf8")).locale;
+      if (savedLoc === "ru" || savedLoc === "en") locale = savedLoc;
+    } catch (_e) {}
   }
 
   console.log("=== Rudex Status ===");
@@ -2159,6 +2961,31 @@ function printResourcesInfo() {
   if (info.appVersion) console.log(`APP_VERSION=${info.appVersion}`);
 }
 
+function isAntigravityProcessRunning(platform = process.platform) {
+  try {
+    if (platform === "win32") {
+      const r = spawnSync("tasklist", ["/FI", "IMAGENAME eq Antigravity.exe", "/NH"], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 3000,
+      });
+      return Boolean(r && r.status === 0 && /Antigravity\.exe/i.test(String(r.stdout || "")));
+    }
+    const names = platform === "darwin"
+      ? ["Antigravity", "Google Antigravity", "Google Antigravi"]
+      : ["antigravity", "Antigravity"];
+    for (const nm of names) {
+      const r = spawnSync("pgrep", ["-x", nm], { stdio: "ignore", timeout: 2000 });
+      if (r && r.status === 0) return true;
+    }
+    if (platform === "darwin") {
+      const r = spawnSync("pgrep", ["-f", "/Contents/MacOS/Google Antigravity"], { stdio: "ignore", timeout: 2000 });
+      if (r && r.status === 0) return true;
+    }
+  } catch (_e) {}
+  return false;
+}
+
 function runDiagnostics(cleanNow) {
   const perfMod = require("./perf-cache-engine.js");
   const userDataDir = getUserDataDir();
@@ -2172,7 +2999,14 @@ function runDiagnostics(cleanNow) {
     }
   } catch (_e) {}
   if (cleanNow) {
-    const cleaned = perfMod.cleanSafeCaches({ userDataDir, includeChromium: true, includePartitions: true, includeRudexTemp: true });
+    const appRunning = isAntigravityProcessRunning();
+    const cleaned = perfMod.cleanSafeCaches({
+      userDataDir,
+      includeChromium: true,
+      includePartitions: true,
+      includeRudexTemp: true,
+      appRunning,
+    });
     const pruned = perfMod.pruneStaleAppStorage({ userDataDir, geminiDir, dryRun: false });
     console.log(`CACHE_CLEANED_MB=${(cleaned.freedBytes / (1024 * 1024)).toFixed(2)}`);
     console.log(`CACHE_FILES_REMOVED=${cleaned.removedFiles}`);
@@ -2202,7 +3036,8 @@ function main() {
   } else if (args.has("--diagnostics") || args.has("--clean-cache")) {
     runDiagnostics(args.has("--clean-cache"));
   } else if (args.has("--plugin-only")) {
-    syncPluginToGlobalConfig(PLUGIN_ROOT);
+    const pluginMode = args.has("--mode=full") ? "full" : "plugin-only";
+    syncPluginToGlobalConfig(PLUGIN_ROOT, { mode: pluginMode });
     syncPerfFlagAndLightMaintenance();
     console.log("STATUS=PLUGIN_ONLY");
   } else {
@@ -2210,12 +3045,19 @@ function main() {
       syncPlugin: !args.has("--no-sync-plugin"),
       onExitActivate: args.has("--on-exit-activate"),
       writeRestartCmd: args.has("--write-restart-cmd"),
+      force: args.has("--force") || args.has("-f"),
     });
   }
 }
 
 if (require.main === module) {
-  main();
+  try {
+    main();
+  } catch (err) {
+    console.error("STATUS=ERROR");
+    console.error(err && err.stack ? err.stack : err);
+    process.exit(1);
+  }
 }
 
 module.exports = {
@@ -2224,15 +3066,26 @@ module.exports = {
   compareSemver,
   findBackups,
   unpackAsar,
+  hasValidAsarHeader,
+  readVersionFromAsar,
+  acquireInstallLock,
+  releaseInstallLock,
+  isRootOwnedSafePath,
+  isAntigravityProcessRunning,
   stripCjsPrologueEpilogue,
   buildPreloadSnippet,
   syncPluginToGlobalConfig,
   resolveDeployedHookCommand,
+  appendPreToolUseEventArg,
   buildPluginMcpConfig,
   syncProductJsonChecksums,
   readPluginMeta,
   hashFileSha256,
   posixShellQuote,
+  retireLiveAsar,
+  inspectMacOsAsarIntegrity,
+  clearUninstallTombstones,
+  writeApplyRestartCmd,
   writeOnExitActivateCmd,
   writeOnExitActivateWsh,
   writeOnExitActivatePosix,

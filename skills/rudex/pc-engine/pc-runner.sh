@@ -8,33 +8,79 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 SERVER_JS="$SCRIPT_DIR/rudex-pc-unix.js"
 
 if [ ! -f "$SERVER_JS" ]; then
+  printf '%s\n' "[rudex-pc] Missing server script: $SERVER_JS" >&2
   exit 1
 fi
 
+is_usable_node() {
+  [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
+}
+
 find_node_bin() {
   if command -v node >/dev/null 2>&1; then
-    command -v node
-    return 0
+    path_node="$(command -v node)"
+    if is_usable_node "$path_node"; then
+      printf '%s\n' "$path_node"
+      return 0
+    fi
   fi
   for cand in \
     "/opt/homebrew/bin/node" \
     "/usr/local/bin/node" \
+    "/opt/local/bin/node" \
+    "/home/linuxbrew/.linuxbrew/bin/node" \
     "/usr/bin/node" \
     "$HOME/.volta/bin/node" \
-    "$HOME/.asdf/shims/node" \
+    "$HOME/.local/share/mise/shims/node" \
     "$HOME/.mise/shims/node" \
+    "$HOME/.asdf/shims/node" \
     "$HOME/.local/share/fnm/aliases/default/bin/node" \
+    "$HOME/Library/Application Support/fnm/aliases/default/bin/node" \
     "$HOME/.fnm/aliases/default/bin/node" \
     "$HOME/.local/bin/node"; do
-    if [ -x "$cand" ]; then
+    if is_usable_node "$cand"; then
       printf '%s\n' "$cand"
       return 0
     fi
   done
   latest_nvm=""
-  for cand in "$HOME"/.nvm/versions/node/*/bin/node; do
+  best_maj=-1
+  best_min=-1
+  best_pat=-1
+  nvm_root="${NVM_DIR:-$HOME/.nvm}"
+  for cand in "$nvm_root"/versions/node/*/bin/node; do
     if [ -x "$cand" ]; then
-      latest_nvm="$cand"
+      ver_dir="$(basename -- "$(dirname -- "$(dirname -- "$cand")")")"
+      ver_clean="${ver_dir#v}"
+      maj="${ver_clean%%.*}"
+      rest="${ver_clean#*.}"
+      if [ "$rest" = "$ver_clean" ]; then
+        min=0
+        pat=0
+      else
+        min="${rest%%.*}"
+        pat_raw="${rest#*.}"
+        if [ "$pat_raw" = "$rest" ]; then
+          pat=0
+        else
+          pat="${pat_raw%%[-+]*}"
+        fi
+      fi
+      case "$maj" in ''|*[!0-9]*) maj=0 ;; esac
+      case "$min" in ''|*[!0-9]*) min=0 ;; esac
+      case "$pat" in ''|*[!0-9]*) pat=0 ;; esac
+      if [ "$maj" -lt 18 ]; then
+        continue
+      fi
+      if { [ "$maj" -gt "$best_maj" ] || \
+         { [ "$maj" -eq "$best_maj" ] && [ "$min" -gt "$best_min" ]; } || \
+         { [ "$maj" -eq "$best_maj" ] && [ "$min" -eq "$best_min" ] && [ "$pat" -gt "$best_pat" ]; }; } && \
+         is_usable_node "$cand"; then
+        best_maj="$maj"
+        best_min="$min"
+        best_pat="$pat"
+        latest_nvm="$cand"
+      fi
     fi
   done
   if [ -n "$latest_nvm" ]; then
@@ -93,4 +139,5 @@ if [ -n "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
   ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 exec "$AGY_BIN" "$SERVER_JS" "$@"
 fi
 
+printf '%s\n' "[rudex-pc] No Node.js or Antigravity Electron runtime found in PATH or standard locations." >&2
 exit 1

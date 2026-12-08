@@ -14,11 +14,21 @@ namespace WinPilot
         private List<WindowInfo> _cachedWindows;
         private DateTime _windowsUpdatedUtc = DateTime.MinValue;
 
+        private sealed class CachedObserveEntry
+        {
+            public long Hwnd;
+            public ObserveResult Obs;
+            public DateTime Utc;
+        }
+
+        private const int MaxCachedObserveEntries = 32;
         private ObserveResult _cachedObserve;
         private long _cachedObserveHwnd;
+        private string _cachedObserveKey;
         private DateTime _observeUpdatedUtc = DateTime.MinValue;
         private readonly Dictionary<long, ObserveResult> _extObserveCache = new Dictionary<long, ObserveResult>();
         private readonly Dictionary<long, DateTime> _extObserveUtc = new Dictionary<long, DateTime>();
+        private readonly Dictionary<string, CachedObserveEntry> _extObserveByKey = new Dictionary<string, CachedObserveEntry>(StringComparer.Ordinal);
         private readonly Dictionary<long, byte[]> _extFrameHashes = new Dictionary<long, byte[]>();
         private readonly Dictionary<long, string> _extTitles = new Dictionary<long, string>();
         private long _cacheHits;
@@ -58,12 +68,98 @@ namespace WinPilot
         {
             lock (_lock)
             {
+                _cachedObserve = null;
+                _cachedObserveHwnd = 0;
+                _cachedObserveKey = null;
                 _observeUpdatedUtc = DateTime.MinValue;
+                _extObserveCache.Clear();
                 _extObserveUtc.Clear();
+                _extObserveByKey.Clear();
                 _extFrameHashes.Clear();
+                _extTitles.Clear();
             }
             _uia.InvalidateCache(0);
             Interlocked.Exchange(ref _forceReobserve, 1);
+        }
+
+        private static string BuildObserveKey(long hwnd, string mode, string engine, int maxElements)
+        {
+            string m = (mode ?? "").Trim().ToLowerInvariant();
+            string e = (engine ?? "").Trim().ToLowerInvariant();
+            return hwnd.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + m + "|" +
+                   maxElements.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + e;
+        }
+
+        private void PruneClosedObserveLocked()
+        {
+            if (_extObserveCache.Count > 0)
+            {
+                List<long> deadHwnds = null;
+                foreach (long h in _extObserveCache.Keys)
+                {
+                    if (h == 0 || !NativeWin32.IsWindow(new IntPtr(h)))
+                    {
+                        if (deadHwnds == null) deadHwnds = new List<long>();
+                        deadHwnds.Add(h);
+                    }
+                }
+                if (deadHwnds != null)
+                {
+                    for (int i = 0; i < deadHwnds.Count; i++)
+                    {
+                        long dh = deadHwnds[i];
+                        _extObserveCache.Remove(dh);
+                        _extObserveUtc.Remove(dh);
+                        _extFrameHashes.Remove(dh);
+                        _extTitles.Remove(dh);
+                    }
+                }
+                while (_extObserveCache.Count > MaxCachedObserveEntries)
+                {
+                    long oldestH = 0;
+                    DateTime oldestTs = DateTime.MaxValue;
+                    foreach (long h in _extObserveCache.Keys)
+                    {
+                        DateTime ts;
+                        if (!_extObserveUtc.TryGetValue(h, out ts)) ts = DateTime.MinValue;
+                        if (ts <= oldestTs) { oldestTs = ts; oldestH = h; }
+                    }
+                    if (oldestH == 0) break;
+                    _extObserveCache.Remove(oldestH);
+                    _extObserveUtc.Remove(oldestH);
+                    _extFrameHashes.Remove(oldestH);
+                    _extTitles.Remove(oldestH);
+                }
+            }
+
+            if (_extObserveByKey.Count > 0)
+            {
+                List<string> deadKeys = null;
+                foreach (KeyValuePair<string, CachedObserveEntry> kv in _extObserveByKey)
+                {
+                    if (kv.Value == null || kv.Value.Hwnd == 0 || !NativeWin32.IsWindow(new IntPtr(kv.Value.Hwnd)))
+                    {
+                        if (deadKeys == null) deadKeys = new List<string>();
+                        deadKeys.Add(kv.Key);
+                    }
+                }
+                if (deadKeys != null)
+                {
+                    for (int i = 0; i < deadKeys.Count; i++) _extObserveByKey.Remove(deadKeys[i]);
+                }
+                while (_extObserveByKey.Count > MaxCachedObserveEntries)
+                {
+                    string oldestKey = null;
+                    DateTime oldestTs = DateTime.MaxValue;
+                    foreach (KeyValuePair<string, CachedObserveEntry> kv in _extObserveByKey)
+                    {
+                        DateTime ts = kv.Value != null ? kv.Value.Utc : DateTime.MinValue;
+                        if (ts <= oldestTs) { oldestTs = ts; oldestKey = kv.Key; }
+                    }
+                    if (oldestKey == null) break;
+                    _extObserveByKey.Remove(oldestKey);
+                }
+            }
         }
 
         public void Start()
@@ -184,7 +280,7 @@ namespace WinPilot
 
         public ObserveResult GetCachedObserveForHwnd(long hwnd, int maxAgeMs)
         {
-            if (hwnd == 0) return null;
+            if (hwnd == 0 || !NativeWin32.IsWindow(new IntPtr(hwnd))) return null;
             lock (_lock)
             {
                 ObserveResult obs;
@@ -200,20 +296,22 @@ namespace WinPilot
 
         public ObserveResult GetFreshObserve(WindowInfo win, string mode, string engine, string filter, int maxElements, int maxAgeMs, out bool hit)
         {
-            if (win != null && string.IsNullOrEmpty(filter) &&
-                (string.Equals(mode, "all", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "interactive_only", StringComparison.OrdinalIgnoreCase)) &&
-                string.Equals(engine, "auto", StringComparison.OrdinalIgnoreCase))
+            string key = win != null ? BuildObserveKey(win.Hwnd, mode, engine, maxElements) : null;
+            if (win != null && key != null && maxAgeMs > 0 && string.IsNullOrEmpty(filter) &&
+                (string.Equals(mode, "all", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "interactive_only", StringComparison.OrdinalIgnoreCase)))
             {
-                ObserveResult extHit = GetCachedObserveForHwnd(win.Hwnd, maxAgeMs);
-                if (extHit != null)
-                {
-                    Interlocked.Increment(ref _cacheHits);
-                    hit = true;
-                    return extHit;
-                }
                 lock (_lock)
                 {
+                    CachedObserveEntry entry;
+                    if (_extObserveByKey.TryGetValue(key, out entry) && entry != null && entry.Obs != null &&
+                        (DateTime.UtcNow - entry.Utc).TotalMilliseconds <= maxAgeMs)
+                    {
+                        Interlocked.Increment(ref _cacheHits);
+                        hit = true;
+                        return entry.Obs;
+                    }
                     if (_cachedObserve != null && _cachedObserveHwnd == win.Hwnd &&
+                        string.Equals(_cachedObserveKey, key, StringComparison.Ordinal) &&
                         (DateTime.UtcNow - _observeUpdatedUtc).TotalMilliseconds <= maxAgeMs)
                     {
                         Interlocked.Increment(ref _cacheHits);
@@ -224,16 +322,26 @@ namespace WinPilot
             }
             hit = false;
             ObserveResult obs = _uia.Observe(win, mode, false, maxElements, false, engine, filter);
-            if (string.IsNullOrEmpty(filter) && win != null)
+            if (string.IsNullOrEmpty(filter) && win != null && key != null)
             {
                 DateTime stamp = DateTime.UtcNow;
+                CachedObserveEntry entry = new CachedObserveEntry();
+                entry.Hwnd = win.Hwnd;
+                entry.Obs = obs;
+                entry.Utc = stamp;
                 lock (_lock)
                 {
                     _cachedObserve = obs;
                     _cachedObserveHwnd = win.Hwnd;
+                    _cachedObserveKey = key;
                     _observeUpdatedUtc = stamp;
+                    _extObserveByKey[key] = entry;
                     _extObserveCache[win.Hwnd] = obs;
                     _extObserveUtc[win.Hwnd] = stamp;
+                    if (_extObserveCache.Count > MaxCachedObserveEntries || _extObserveByKey.Count > MaxCachedObserveEntries)
+                    {
+                        PruneClosedObserveLocked();
+                    }
                 }
             }
             return obs;

@@ -26,6 +26,9 @@ function tryReplaceExact(src, target, replacement, desc, warnings) {
 }
 
 function applySecondaryFile(src, requireTarget, requireReplacement, desc, fn, warnings) {
+  if (src.includes('require("./i18nMain")') || src.includes('require("../i18nMain")') || src.includes("const i18nMain_1 =")) {
+    return src;
+  }
   if (!src.includes(requireTarget)) {
     warnings.push(`Skipped optional file patch [${desc}]: anchor not found`);
     return src;
@@ -88,15 +91,43 @@ function patchMainJs(src, stampVersion, warnings) {
                     } else if (_meta.sourceAsarMtimeSec && Math.abs(_curM - _meta.sourceAsarMtimeSec) > 1) {
                         _needsRepatch = true;
                     } else if (_meta.sourceAsarHash && _curSize > 0 && _curSize <= 32 * 1024 * 1024) {
-                        const _h = require("crypto").createHash("sha256").update(_fs.readFileSync(_asarPath)).digest("hex");
-                        if (_h && _h !== _meta.sourceAsarHash) _needsRepatch = true;
+                        let _fd = null;
+                        try {
+                            const _hash = require("crypto").createHash("sha256");
+                            const _chunk = Buffer.allocUnsafe(1024 * 1024);
+                            _fd = _fs.openSync(_asarPath, "r");
+                            while (true) {
+                                const _n = _fs.readSync(_fd, _chunk, 0, _chunk.length, null);
+                                if (_n <= 0) break;
+                                _hash.update(_n === _chunk.length ? _chunk : _chunk.subarray(0, _n));
+                            }
+                            const _h = _hash.digest("hex");
+                            if (_h && _h !== _meta.sourceAsarHash) _needsRepatch = true;
+                        } finally {
+                            if (_fd !== null) {
+                                try { _fs.closeSync(_fd); } catch {}
+                            }
+                        }
                     }
                 } catch {}
             }
         }
+        const _resolveConfigDir = () => {
+            const _envCfg = process.env && typeof process.env.RUDEX_AGY_CONFIG_DIR === "string" ? process.env.RUDEX_AGY_CONFIG_DIR.trim() : "";
+            return _envCfg ? _path.resolve(_envCfg) : _path.join(_os.homedir(), ".gemini", "config");
+        };
+        const _earlyCfgDir = _resolveConfigDir();
+        const _earlyRudexDir = _path.join(_earlyCfgDir, "plugins", "rudex");
+        const _earlyUserDataDir = (() => { try { return _app.getPath("userData"); } catch { return ""; } })();
+        const _hasUninstallTombstone =
+            _fs.existsSync(_path.join(_earlyRudexDir, ".rudex-uninstalled")) ||
+            Boolean(_earlyUserDataDir && _fs.existsSync(_path.join(_earlyUserDataDir, "rudex_uninstalled.flag")));
+        if (_hasUninstallTombstone) {
+            globalThis.__RUDEX_DISABLED__ = true;
+            _needsRepatch = false;
+        }
         if (_needsRepatch) {
-            const _homeDir = _os.homedir();
-            const _installJs = _path.join(_homeDir, ".gemini", "config", "plugins", "rudex", "skills", "rudex", "scripts", "install.js");
+            const _installJs = _path.join(_earlyRudexDir, "skills", "rudex", "scripts", "install.js");
             let _repatched = false;
             let _stagedForExitActivator = false;
             if (_fs.existsSync(_installJs)) {
@@ -140,7 +171,8 @@ function patchMainJs(src, stampVersion, warnings) {
                 globalThis.__RUDEX_DISABLED__ = true;
             } else {
                 try {
-                    _fs.renameSync(_appDir, _appDir + ".rudex-outdated-" + _STAMP);
+                    const _safeStampName = String(_STAMP || "old").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 32) || "old";
+                    _fs.renameSync(_appDir, _appDir + ".rudex-outdated-" + _safeStampName + "-" + Date.now());
                     if (process.env) process.env.RUDEX_REPATCH_ATTEMPT = "1";
                     _app.relaunch();
                     _app.exit(0);
@@ -156,8 +188,8 @@ function patchMainJs(src, stampVersion, warnings) {
         let _managed = true;
         if (_meta && _meta.managedByPlugin === false) _managed = false;
         if (_managed) {
-            const _homeDir = _os.homedir();
-            const _rudexDir = _path.join(_homeDir, ".gemini", "config", "plugins", "rudex");
+            const _cfgDir = _resolveConfigDir();
+            const _rudexDir = _path.join(_cfgDir, "plugins", "rudex");
             const _hasPlugin = _fs.existsSync(_path.join(_rudexDir, "plugin.json")) &&
                 (_fs.existsSync(_path.join(_rudexDir, "skills", "rudex", "SKILL.md")) ||
                  _fs.existsSync(_path.join(_rudexDir, "skills", "rudex", "SKILL.md.disabled")));
@@ -172,6 +204,7 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "studio_smart_check_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_creative_paint.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_creative_paint_anchors.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_deep_stop_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_perf_agent.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_pc_config.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_os_summon.json") : "",
@@ -185,7 +218,7 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify.js") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify-payload.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify.sh") : "",
-                    _path.join(_homeDir, ".gemini", "config", "rules", "antigravity-ru-persona.md"),
+                    _path.join(_cfgDir, "rules", "antigravity-ru-persona.md"),
                 ];
                 for (let _fi = 0; _fi < _staleFlags.length; _fi += 1) {
                     const _fp = _staleFlags[_fi];
@@ -194,15 +227,43 @@ function patchMainJs(src, stampVersion, warnings) {
                 }
 
                 const _cmpVer = (a, b) => {
-                    const _p = (v) => String(v || "").trim().replace(/^v/i, "").split(/[-+]/)[0].split(".").map((n) => parseInt(n, 10) || 0);
-                    const _pa = _p(a);
-                    const _pb = _p(b);
-                    const _len = Math.max(_pa.length, _pb.length, 3);
+                    const _parse = (v) => {
+                        const _raw = String(v || "").trim().replace(/^v/i, "").split("+")[0];
+                        const _m = /^(\\d+(?:\\.\\d+)*)(?:-([0-9A-Za-z.-]+)|\\.([A-Za-z][0-9A-Za-z.-]*)|([A-Za-z][0-9A-Za-z.-]*))?$/.exec(_raw);
+                        const _coreStr = _m ? _m[1] : _raw.split("-")[0];
+                        const _preStr = _m ? (_m[2] || _m[3] || _m[4] || "") : (_raw.indexOf("-") !== -1 ? _raw.slice(_raw.indexOf("-") + 1) : "");
+                        const _core = _coreStr.split(".").map((n) => parseInt(n, 10) || 0);
+                        while (_core.length < 3) _core.push(0);
+                        const _pre = _preStr
+                            ? _preStr.split(".").filter(Boolean).map((id) => (/^\\d+$/.test(id) ? { num: true, v: parseInt(id, 10) } : { num: false, v: id }))
+                            : [];
+                        return { core: _core, pre: _pre };
+                    };
+                    const _pa = _parse(a);
+                    const _pb = _parse(b);
+                    const _len = Math.max(_pa.core.length, _pb.core.length);
                     for (let _k = 0; _k < _len; _k += 1) {
-                        const _d = (_pa[_k] || 0) - (_pb[_k] || 0);
+                        const _d = (_pa.core[_k] || 0) - (_pb.core[_k] || 0);
                         if (_d !== 0) return _d;
                     }
-                    return String(a || "").localeCompare(String(b || ""));
+                    if (_pa.pre.length === 0 && _pb.pre.length === 0) return 0;
+                    if (_pa.pre.length === 0) return 1;
+                    if (_pb.pre.length === 0) return -1;
+                    const _plen = Math.max(_pa.pre.length, _pb.pre.length);
+                    for (let _k = 0; _k < _plen; _k += 1) {
+                        if (_k >= _pa.pre.length) return -1;
+                        if (_k >= _pb.pre.length) return 1;
+                        const _ia = _pa.pre[_k];
+                        const _ib = _pb.pre[_k];
+                        if (_ia.num && _ib.num) {
+                            if (_ia.v !== _ib.v) return _ia.v - _ib.v;
+                        } else if (_ia.num !== _ib.num) {
+                            return _ia.num ? -1 : 1;
+                        } else if (_ia.v !== _ib.v) {
+                            return _ia.v < _ib.v ? -1 : 1;
+                        }
+                    }
+                    return 0;
                 };
 
                 const _backups = [];
@@ -215,28 +276,49 @@ function patchMainJs(src, stampVersion, warnings) {
                         const _bp = _path.join(_resDir, _name);
                         try {
                             const _bst = _fs.statSync(_bp);
-                            if (_bst.isFile() && _bst.size > 0) _backups.push({ version: _m[1], path: _bp });
+                            if (_bst.isFile() && _bst.size > 0) _backups.push({ version: _m[1], path: _bp, size: _bst.size });
                         } catch {}
                     }
                     _backups.sort((x, y) => _cmpVer(y.version, x.version));
                 } catch {}
 
-        const _asarCheckPath = _path.join(_resDir, "app.asar");
-                const _hasValidAsar = () => {
-                    try { return _fs.existsSync(_asarCheckPath) && _fs.statSync(_asarCheckPath).size > 0; } catch { return false; }
+                const _asarCheckPath = _path.join(_resDir, "app.asar");
+                const _expectedAsarSize =
+                    _meta && typeof _meta.sourceAsarSize === "number" && _meta.sourceAsarSize > 0 &&
+                    (!_cur || !_meta.appVersion || _cur === _meta.appVersion)
+                        ? _meta.sourceAsarSize
+                        : 0;
+                const _hasValidAsar = (_reqSize) => {
+                    try {
+                        if (!_fs.existsSync(_asarCheckPath)) return false;
+                        const _sz = _fs.statSync(_asarCheckPath).size;
+                        if (_sz <= 0) return false;
+                        if (_reqSize > 0 && _sz !== _reqSize) return false;
+                        return true;
+                    } catch { return false; }
                 };
 
-                if (!_hasValidAsar() && _backups.length > 0) {
+                let _restoredExpectedSize = 0;
+                if (!_hasValidAsar(_expectedAsarSize) && _backups.length > 0) {
+                    const _chosen = (_expectedAsarSize > 0 && _backups.find((b) => b.size === _expectedAsarSize)) || _backups[0];
                     const _tmpAsar = _path.join(_resDir, "app.asar.rudex-restore.tmp");
                     try {
-                        _fs.copyFileSync(_backups[0].path, _tmpAsar);
-                        if (_fs.statSync(_tmpAsar).size > 0) _fs.renameSync(_tmpAsar, _asarCheckPath);
+                        _fs.copyFileSync(_chosen.path, _tmpAsar);
+                        const _tmpSz = _fs.statSync(_tmpAsar).size;
+                        const _sizeMatches = _tmpSz > 0 && _tmpSz === _chosen.size && (_expectedAsarSize <= 0 || _tmpSz === _expectedAsarSize);
+                        if (_sizeMatches) {
+                            _fs.renameSync(_tmpAsar, _asarCheckPath);
+                            _restoredExpectedSize = _tmpSz;
+                        } else {
+                            try { _fs.unlinkSync(_tmpAsar); } catch {}
+                        }
                     } catch {
                         try { if (_fs.existsSync(_tmpAsar)) _fs.unlinkSync(_tmpAsar); } catch {}
                     }
                 }
 
-                if (_hasValidAsar() && _fs.existsSync(_appDir)) {
+                const _finalExpectedSize = _expectedAsarSize > 0 ? _expectedAsarSize : _restoredExpectedSize;
+                if (_hasValidAsar(_finalExpectedSize) && _fs.existsSync(_appDir)) {
                     const _removedDir = _appDir + ".rudex-removed-" + Date.now();
                     try {
                         _fs.renameSync(_appDir, _removedDir);
@@ -1046,7 +1128,7 @@ function patchIpcHandlersJs(src, warnings) {
       out = tryReplaceExact(
         out,
         `exports.registerIpcHandlers = registerIpcHandlers;`,
-        `exports.registerIpcHandlers = registerIpcHandlers;\nexports.buildContextMenuTemplate = buildContextMenuTemplate;`,
+        `exports.registerIpcHandlers = registerIpcHandlers;\nif (typeof buildContextMenuTemplate === "function") exports.buildContextMenuTemplate = buildContextMenuTemplate;`,
         "ipcHandlers.js export buildContextMenuTemplate",
         warns
       ).text;
@@ -1157,6 +1239,9 @@ function patchIpcHandlersJs(src, warnings) {
             const win = remote
                 ? windowForSender(event?.sender)
                 : (0, utils_1.getLocalHubWindows)()[0];
+            if (remote && (!win || win.isDestroyed())) {
+                return;
+            }
             if (typeof i18nMain_1.focusAntigravityWindow === 'function') {
                 i18nMain_1.focusAntigravityWindow(win, null);
             } else if (win) {
@@ -1164,7 +1249,9 @@ function patchIpcHandlersJs(src, warnings) {
                 win.show();
                 win.focus();
             }
-            const targetWin = (win && !win.isDestroyed()) ? win : ((0, utils_1.getLocalHubWindows)()[0] || null);
+            const targetWin = remote
+                ? ((win && !win.isDestroyed()) ? win : null)
+                : ((win && !win.isDestroyed()) ? win : ((0, utils_1.getLocalHubWindows)()[0] || null));
             if (targetWin && options?.payload) {
                 try { targetWin.webContents.send('notification:clicked', options.payload); } catch {}
             }

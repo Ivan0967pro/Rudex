@@ -24,17 +24,41 @@ const DEFAULT_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const DEFAULT_SNOOZE_MS = 6 * 60 * 60 * 1000;
 const MAX_ZIP_BYTES = 50 * 1024 * 1024;
 
+const ALLOWED_GITHUB_HOSTS = new Set([
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "codeload.github.com",
+  "raw.githubusercontent.com",
+]);
+
+const SENSITIVE_REDIRECT_HEADERS = new Set([
+  "authorization",
+  "cookie",
+  "proxy-authorization",
+  "x-github-token",
+  "if-none-match",
+  "if-modified-since",
+]);
+
 function compareSemver(a, b) {
   const parse = (v) => {
     const stripped = String(v || "").trim().replace(/^v/i, "").split("+")[0];
-    const dashIdx = stripped.indexOf("-");
-    const core = dashIdx === -1 ? stripped : stripped.slice(0, dashIdx);
-    const pre = dashIdx === -1 ? "" : stripped.slice(dashIdx + 1);
+    const m = /^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+)|\.([A-Za-z][0-9A-Za-z.-]*)|([A-Za-z][0-9A-Za-z.-]*))?$/.exec(stripped);
+    const core = m ? m[1] : stripped.split("-")[0];
+    const preStr = m ? (m[2] || m[3] || m[4] || "") : (stripped.indexOf("-") !== -1 ? stripped.slice(stripped.indexOf("-") + 1) : "");
     const parts = core.split(".").map((p) => {
       const n = parseInt(p, 10);
       return Number.isFinite(n) ? n : 0;
     });
     while (parts.length < 3) parts.push(0);
+    const pre = preStr
+      ? preStr
+          .split(".")
+          .filter(Boolean)
+          .map((id) => (/^\d+$/.test(id) ? { num: true, v: parseInt(id, 10) } : { num: false, v: id }))
+      : [];
     return { parts, pre };
   };
   const pa = parse(a);
@@ -45,15 +69,97 @@ function compareSemver(a, b) {
     const db = pb.parts[i] || 0;
     if (da !== db) return da - db;
   }
-  if (!pa.pre && !pb.pre) return 0;
-  if (!pa.pre && pb.pre) return 1;
-  if (pa.pre && !pb.pre) return -1;
-  return pa.pre.localeCompare(pb.pre);
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const plen = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < plen; i += 1) {
+    if (i >= pa.pre.length) return -1;
+    if (i >= pb.pre.length) return 1;
+    const ia = pa.pre[i];
+    const ib = pb.pre[i];
+    if (ia.num && ib.num) {
+      if (ia.v !== ib.v) return ia.v - ib.v;
+    } else if (ia.num !== ib.num) {
+      return ia.num ? -1 : 1;
+    } else if (ia.v !== ib.v) {
+      return ia.v < ib.v ? -1 : 1;
+    }
+  }
+  return 0;
 }
 
 function extractCommitShaFromText(str) {
   const m = /\b([0-9a-f]{40})\b/i.exec(String(str || ""));
   return m ? m[1].toLowerCase() : "";
+}
+
+function parseReleaseHighlights(body, limit = 6) {
+  const maxItems = Math.max(1, Math.min(10, Number(limit) || 6));
+  const out = [];
+  if (typeof body !== "string" || !body.trim()) return out;
+  const stripMd = (s) => String(s || "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (const rawLine of body.split(/\r?\n/)) {
+    const m = /^\s*[-*]\s+\*\*([^*]{2,120})\*\*(?:\s*(?:—|–|-|:)\s*(.+))?$/.exec(rawLine);
+    if (!m || !m[1]) continue;
+    const rawTitle = stripMd(m[1]);
+    if (!rawTitle) continue;
+    const title = rawTitle.length > 76 ? `${rawTitle.slice(0, 73).trimEnd()}…` : rawTitle;
+    let desc = "";
+    if (m[2]) {
+      const cleaned = stripMd(m[2]);
+      const firstSent = cleaned.split(/(?<=[.!?])\s+/)[0] || cleaned;
+      const base = firstSent.length >= 28 ? firstSent : cleaned;
+      desc = base.length > 150 ? `${base.slice(0, 147).trimEnd()}…` : base;
+    }
+    out.push({ title, desc });
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function extractCommitShaFromReleaseBody(body) {
+  const m = /^\s*(?:[-*]\s+)?Commit:\s*`?([0-9a-f]{40})`?\b/im.exec(String(body || ""));
+  return m ? m[1].toLowerCase() : "";
+}
+
+function parseRateLimitInfo(status, headers = {}) {
+  const hdrs = {};
+  if (headers && typeof headers === "object") {
+    for (const [k, v] of Object.entries(headers)) {
+      hdrs[String(k).toLowerCase()] = Array.isArray(v) ? v[0] : v;
+    }
+  }
+  const remaining = hdrs["x-ratelimit-remaining"];
+  const resetRaw = hdrs["x-ratelimit-reset"];
+  const retryAfterRaw = hdrs["retry-after"];
+  let retryAfter = null;
+  if (retryAfterRaw !== undefined && retryAfterRaw !== null && String(retryAfterRaw).trim() !== "") {
+    const s = String(retryAfterRaw).trim();
+    if (/^\d+$/.test(s)) {
+      retryAfter = Math.max(0, parseInt(s, 10));
+    } else {
+      const ts = Date.parse(s);
+      if (Number.isFinite(ts)) {
+        retryAfter = Math.max(0, Math.ceil((ts - Date.now()) / 1000));
+      }
+    }
+  }
+  let rateLimitReset = null;
+  if (resetRaw !== undefined && resetRaw !== null && /^\d+$/.test(String(resetRaw).trim())) {
+    rateLimitReset = parseInt(String(resetRaw).trim(), 10);
+    if (retryAfter === null) {
+      retryAfter = Math.max(0, Math.ceil(rateLimitReset - Date.now() / 1000));
+    }
+  }
+  const rateLimited =
+    status === 429 ||
+    (status === 403 && (String(remaining).trim() === "0" || retryAfter !== null || rateLimitReset !== null));
+  return { rateLimited, retryAfter, rateLimitReset };
 }
 
 function computeFileSha256(filePath) {
@@ -129,7 +235,7 @@ function readZipEocdComment(zipPath) {
         view[pos + 3] === 0x06
       ) {
         const commentLen = view.readUInt16LE(pos + 20);
-        if (pos + 22 + commentLen <= view.length) {
+        if (pos + 22 + commentLen === view.length) {
           return view.subarray(pos + 22, pos + 22 + commentLen).toString("utf8").trim();
         }
       }
@@ -242,7 +348,72 @@ function evaluateUpdateAvailability(installed, remote) {
   return { available: false, reason: "up-to-date", updateKey };
 }
 
-function httpGetBuffer(targetUrl, opts = {}, redirectCount = 0) {
+function isLoopbackHostname(hostname) {
+  const h = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || h === "127.0.0.1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+function isAllowedGithubHost(hostname) {
+  const h = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return ALLOWED_GITHUB_HOSTS.has(h);
+}
+
+function stripSensitiveHeadersForCrossOrigin(opts = {}, prevOrigin = "", nextOrigin = "") {
+  if (!prevOrigin || !nextOrigin || prevOrigin === nextOrigin) return opts;
+  const cleanedHeaders = {};
+  if (opts.headers && typeof opts.headers === "object") {
+    for (const [k, v] of Object.entries(opts.headers)) {
+      if (!SENSITIVE_REDIRECT_HEADERS.has(String(k).toLowerCase())) {
+        cleanedHeaders[k] = v;
+      }
+    }
+  }
+  const nextOpts = Object.assign({}, opts, { headers: cleanedHeaders });
+  delete nextOpts.ifNoneMatch;
+  return nextOpts;
+}
+
+function parseAllowedHttpUrl(targetUrl, prevProtocol = "", prevHostname = "") {
+  let parsed;
+  try {
+    parsed = new URL(targetUrl);
+  } catch (_err) {
+    throw new Error(`Invalid URL: ${targetUrl}`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+  }
+  const nextHost = parsed.hostname;
+  const nextIsLoopback = isLoopbackHostname(nextHost);
+  const prevWasRedirect = Boolean(prevProtocol);
+  const prevWasLoopback = prevHostname ? isLoopbackHostname(prevHostname) : false;
+
+  if (parsed.protocol === "http:") {
+    if (prevProtocol === "https:") {
+      throw new Error(`Blocked insecure HTTP redirect downgrade from HTTPS: ${parsed.origin}`);
+    }
+    if (!nextIsLoopback) {
+      throw new Error(`Blocked insecure HTTP URL for non-loopback host: ${nextHost}`);
+    }
+    if (prevWasRedirect && prevHostname && !prevWasLoopback) {
+      throw new Error(`Blocked redirect to loopback host: ${nextHost}`);
+    }
+  } else if (parsed.protocol === "https:") {
+    if (!isAllowedGithubHost(nextHost)) {
+      const allowLocalLoopback = nextIsLoopback && (!prevWasRedirect || (prevHostname && prevWasLoopback));
+      if (!allowLocalLoopback) {
+        throw new Error(
+          prevWasRedirect
+            ? `Blocked HTTPS redirect to untrusted host: ${nextHost}`
+            : `Blocked HTTPS URL for untrusted host: ${nextHost}`
+        );
+      }
+    }
+  }
+  return parsed;
+}
+
+function httpGetBuffer(targetUrl, opts = {}, redirectCount = 0, prevProtocol = "", prevHostname = "") {
   const maxRedirects = typeof opts.maxRedirects === "number" ? opts.maxRedirects : 6;
   const timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : 15000;
   const maxBytes = typeof opts.maxBytes === "number" ? opts.maxBytes : MAX_ZIP_BYTES;
@@ -258,9 +429,9 @@ function httpGetBuffer(targetUrl, opts = {}, redirectCount = 0) {
 
     let parsed;
     try {
-      parsed = new URL(targetUrl);
+      parsed = parseAllowedHttpUrl(targetUrl, prevProtocol, prevHostname);
     } catch (err) {
-      done(new Error(`Invalid URL: ${targetUrl}`));
+      done(err);
       return;
     }
 
@@ -289,14 +460,15 @@ function httpGetBuffer(targetUrl, opts = {}, redirectCount = 0) {
             done(new Error("Too many HTTP redirects"));
             return;
           }
-          let nextUrl;
+          let nextParsed;
           try {
-            nextUrl = new URL(loc, parsed).toString();
+            nextParsed = new URL(loc, parsed);
           } catch (err) {
             done(new Error("Invalid redirect location"));
             return;
           }
-          httpGetBuffer(nextUrl, opts, redirectCount + 1).then(
+          const nextOpts = stripSensitiveHeadersForCrossOrigin(opts, parsed.origin, nextParsed.origin);
+          httpGetBuffer(nextParsed.toString(), nextOpts, redirectCount + 1, parsed.protocol, parsed.hostname).then(
             (v) => done(null, v),
             (e) => done(e)
           );
@@ -340,7 +512,7 @@ function httpGetBuffer(targetUrl, opts = {}, redirectCount = 0) {
   });
 }
 
-function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
+function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0, prevProtocol = "", prevHostname = "") {
   const maxRedirects = typeof opts.maxRedirects === "number" ? opts.maxRedirects : 6;
   const timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : 60000;
   const maxBytes = typeof opts.maxBytes === "number" ? opts.maxBytes : MAX_ZIP_BYTES;
@@ -369,7 +541,7 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
           };
           wsRef.once("close", finishErr);
           try { wsRef.destroy(); } catch {}
-          setTimeout(finishErr, 300);
+          setTimeout(finishErr, 300).unref();
           return;
         }
         cleanupPartial();
@@ -381,9 +553,9 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
 
     let parsed;
     try {
-      parsed = new URL(targetUrl);
-    } catch (_err) {
-      done(new Error(`Invalid URL: ${targetUrl}`));
+      parsed = parseAllowedHttpUrl(targetUrl, prevProtocol, prevHostname);
+    } catch (err) {
+      done(err);
       return;
     }
 
@@ -398,14 +570,15 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
           done(new Error("Too many HTTP redirects"));
           return;
         }
-        let nextUrl;
+        let nextParsed;
         try {
-          nextUrl = new URL(loc, parsed).toString();
+          nextParsed = new URL(loc, parsed);
         } catch (_err) {
           done(new Error("Invalid redirect location"));
           return;
         }
-        httpDownloadToFile(nextUrl, destPath, opts, redirectCount + 1).then(
+        const nextOpts = stripSensitiveHeadersForCrossOrigin(opts, parsed.origin, nextParsed.origin);
+        httpDownloadToFile(nextParsed.toString(), destPath, nextOpts, redirectCount + 1, parsed.protocol, parsed.hostname).then(
           (v) => done(null, v),
           (e) => done(e)
         );
@@ -422,6 +595,7 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
       const ws = fs.createWriteStream(destPath);
       activeWs = ws;
       let totalBytes = 0;
+      let streamFinished = false;
 
       res.on("data", (chunk) => {
         totalBytes += chunk.length;
@@ -445,6 +619,20 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0) {
         done(err);
       });
       ws.on("finish", () => {
+        streamFinished = true;
+        if (res.complete === false) {
+          done(new Error("Incomplete update archive download"));
+          return;
+        }
+        if (ws.closed) {
+          done(null, { path: destPath, sizeBytes: totalBytes });
+        }
+      });
+      ws.on("close", () => {
+        if (!streamFinished) {
+          done(new Error("Update archive write stream closed prematurely"));
+          return;
+        }
         if (res.complete === false) {
           done(new Error("Incomplete update archive download"));
           return;
@@ -502,12 +690,38 @@ async function checkRemoteRelease(opts = {}) {
   const timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : 15000;
   const prevEtag = !bypassCache && typeof opts.prevEtag === "string" ? opts.prevEtag : "";
   const prevRemote = opts.prevRemote && typeof opts.prevRemote === "object" ? opts.prevRemote : null;
+  const allowUnverifiedBranch = Boolean(opts.allowUnverifiedBranch === true);
+  const isDevChannel = opts.channel === "dev";
+  const canFallbackToBranch = allowUnverifiedBranch || isDevChannel;
   const tryReleaseApi =
     Boolean(opts.releaseApiUrl) ||
-    (!opts.manifestUrl && !opts.commitApiUrl && opts.channel !== "dev");
+    (!opts.manifestUrl && !opts.commitApiUrl && !isDevChannel);
 
   if (tryReleaseApi) {
     const relUrl = opts.releaseApiUrl || API_LATEST_RELEASE_URL;
+    const probeBranchAhead = async (baseVersion) => {
+      if (!canFallbackToBranch) return false;
+      if (!baseVersion || (!opts.manifestUrl && relUrl !== API_LATEST_RELEASE_URL)) return false;
+      try {
+        const probeManifestUrl = opts.manifestUrl || RAW_MANIFEST_URL;
+        const probeUrl = bypassCache
+          ? `${probeManifestUrl}${probeManifestUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
+          : probeManifestUrl;
+        const mRes = await httpGetBuffer(probeUrl, {
+          timeoutMs: Math.min(timeoutMs, 6000),
+          accept: "application/json",
+          maxBytes: 256 * 1024,
+        });
+        if (mRes && mRes.status >= 200 && mRes.status < 300) {
+          const mPkg = JSON.parse(mRes.body.toString("utf8"));
+          const branchVer = mPkg && typeof mPkg.version === "string" ? mPkg.version.trim() : "";
+          if (branchVer && compareSemver(branchVer, baseVersion) > 0) {
+            return true;
+          }
+        }
+      } catch (_probeErr) {}
+      return false;
+    };
     try {
       const relRes = await httpGetBuffer(relUrl, {
         timeoutMs,
@@ -516,22 +730,33 @@ async function checkRemoteRelease(opts = {}) {
         maxBytes: 2 * 1024 * 1024,
       });
       if (relRes && relRes.status === 304 && prevRemote) {
-        return {
-          ok: true,
-          notModified: true,
-          etag: (relRes.headers && relRes.headers.etag) || prevEtag,
-          remote: prevRemote,
-        };
-      }
-      if (relRes && relRes.status >= 200 && relRes.status < 300) {
+        const cachedBranchAhead = canFallbackToBranch ? await probeBranchAhead(prevRemote.version) : false;
+        if (!cachedBranchAhead) {
+          return {
+            ok: true,
+            notModified: true,
+            etag: (relRes.headers && relRes.headers.etag) || prevEtag,
+            remote: prevRemote,
+          };
+        }
+      } else if (relRes && relRes.status >= 200 && relRes.status < 300) {
         const data = JSON.parse(relRes.body.toString("utf8"));
         if (data && !data.draft && typeof data.tag_name === "string" && data.tag_name.trim()) {
           const tagName = data.tag_name.trim();
           const relVersion = tagName.replace(/^v/i, "").trim();
           const assets = Array.isArray(data.assets) ? data.assets : [];
-          const zipAsset = assets.find(
-            (a) => a && typeof a.name === "string" && /\.zip$/i.test(a.name) && typeof a.browser_download_url === "string"
-          );
+          const expectedZipName = `rudex-v${relVersion}.zip`.toLowerCase();
+          const zipAsset =
+            assets.find(
+              (a) =>
+                a &&
+                typeof a.name === "string" &&
+                a.name.toLowerCase() === expectedZipName &&
+                typeof a.browser_download_url === "string"
+            ) ||
+            assets.find(
+              (a) => a && typeof a.name === "string" && /\.zip$/i.test(a.name) && typeof a.browser_download_url === "string"
+            );
           const sumAsset = assets.find(
             (a) =>
               a &&
@@ -544,70 +769,56 @@ async function checkRemoteRelease(opts = {}) {
             (typeof data.zipball_url === "string" && data.zipball_url) ||
             `https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/tags/${encodeURIComponent(tagName)}.zip`;
 
-          let sha256 = "";
-          let checksumUrl = "";
-          if (sumAsset && sumAsset.browser_download_url) {
-            checksumUrl = sumAsset.browser_download_url;
-            try {
-              const sumRes = await httpGetBuffer(checksumUrl, {
-                timeoutMs: Math.min(timeoutMs, 10000),
-                accept: "text/plain, */*",
-                maxBytes: 256 * 1024,
-              });
-              if (sumRes && sumRes.status >= 200 && sumRes.status < 300) {
-                const sums = parseSha256Sums(sumRes.body.toString("utf8"));
-                if (zipAsset && zipAsset.name) {
-                  sha256 = sums[zipAsset.name] || sums[zipAsset.name.toLowerCase()] || "";
+          // Only probe unverified branch drift when caller explicitly opts in (allowUnverifiedBranch / dev channel)
+          const branchIsAheadOfRelease = canFallbackToBranch ? await probeBranchAhead(relVersion) : false;
+          if (!branchIsAheadOfRelease) {
+            let sha256 = "";
+            let checksumUrl = "";
+            if (sumAsset && sumAsset.browser_download_url && zipAsset && zipAsset.name) {
+              checksumUrl = sumAsset.browser_download_url;
+              let sumErrMsg = "";
+              try {
+                const sumRes = await httpGetBuffer(checksumUrl, {
+                  timeoutMs: Math.min(timeoutMs, 10000),
+                  accept: "text/plain, */*",
+                  maxBytes: 256 * 1024,
+                });
+                if (!sumRes || sumRes.status < 200 || sumRes.status >= 300) {
+                  sumErrMsg = `HTTP ${sumRes ? sumRes.status : 0} fetching ${sumAsset.name}`;
                 } else {
-                  const zipKeys = Object.keys(sums).filter((k) => /\.zip$/i.test(k));
-                  if (zipKeys.length === 1 || (zipKeys.length === 2 && zipKeys[0].toLowerCase() === zipKeys[1].toLowerCase())) {
-                    sha256 = sums[zipKeys[0]] || "";
+                  const sums = parseSha256Sums(sumRes.body.toString("utf8"));
+                  sha256 = sums[zipAsset.name] || sums[zipAsset.name.toLowerCase()] || "";
+                  if (!/^[0-9a-f]{64}$/i.test(sha256)) {
+                    sumErrMsg = `Checksum entry missing for ${zipAsset.name} in ${sumAsset.name}`;
                   }
                 }
+              } catch (sumErr) {
+                sumErrMsg = sumErr && sumErr.message ? sumErr.message : String(sumErr);
               }
-            } catch (_sumErr) {}
-          }
-
-          let releaseSummary = "";
-          if (typeof data.body === "string" && data.body.trim()) {
-            const bulletTitles = [];
-            for (const line of data.body.split(/\r?\n/)) {
-              const m = /^\s*[-*]\s+\*\*([^*]{2,64})\*\*/.exec(line);
-              if (m && m[1]) bulletTitles.push(m[1].trim());
-              if (bulletTitles.length >= 3) break;
+              if (sumErrMsg) {
+                return { ok: false, rateLimited: false, retryAfter: null, error: `Release SHA-256 verification metadata unavailable: ${sumErrMsg}` };
+              }
             }
-            if (bulletTitles.length > 0) releaseSummary = bulletTitles.join(" · ");
-          }
-          const relCommitSha =
-            extractCommitShaFromText(data.target_commitish) ||
-            extractCommitShaFromText(data.body) ||
-            "";
 
-          // Guard against main-branch version drift: if production check (or explicit manifestUrl) shows
-          // a strictly higher semver in main/plugin.json than the latest GitHub Release tag, fall through to branch!
-          let branchIsAheadOfRelease = false;
-          if (opts.manifestUrl || relUrl === API_LATEST_RELEASE_URL) {
-            try {
-              const probeManifestUrl = opts.manifestUrl || RAW_MANIFEST_URL;
-              const probeUrl = bypassCache
-                ? `${probeManifestUrl}${probeManifestUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
-                : probeManifestUrl;
-              const mRes = await httpGetBuffer(probeUrl, {
-                timeoutMs: Math.min(timeoutMs, 6000),
-                accept: "application/json",
-                maxBytes: 256 * 1024,
-              });
-              if (mRes && mRes.status >= 200 && mRes.status < 300) {
-                const mPkg = JSON.parse(mRes.body.toString("utf8"));
-                const branchVer = mPkg && typeof mPkg.version === "string" ? mPkg.version.trim() : "";
-                if (branchVer && compareSemver(branchVer, relVersion) > 0) {
-                  branchIsAheadOfRelease = true;
+            let releaseSummary = "";
+            const releaseHighlights = parseReleaseHighlights(data.body, 6);
+            if (typeof data.body === "string" && data.body.trim()) {
+              const bulletTitles = [];
+              for (const line of data.body.split(/\r?\n/)) {
+                const m = /^\s*[-*]\s+\*\*([^*]{2,120})\*\*/.exec(line);
+                if (m && m[1]) {
+                  const cleanTitle = m[1].trim();
+                  bulletTitles.push(cleanTitle.length > 64 ? `${cleanTitle.slice(0, 61).trimEnd()}…` : cleanTitle);
                 }
+                if (bulletTitles.length >= 3) break;
               }
-            } catch (_probeErr) {}
-          }
+              if (bulletTitles.length > 0) releaseSummary = bulletTitles.join(" · ");
+            }
+            const relCommitSha =
+              extractCommitShaFromText(data.target_commitish) ||
+              extractCommitShaFromReleaseBody(data.body) ||
+              "";
 
-          if (!branchIsAheadOfRelease) {
             return {
               ok: true,
               etag: (relRes.headers && relRes.headers.etag) || "",
@@ -618,6 +829,7 @@ async function checkRemoteRelease(opts = {}) {
                 commitShort: relCommitSha ? relCommitSha.slice(0, 7) : "",
                 commitDate: String(data.published_at || data.created_at || ""),
                 commitMessage: String(releaseSummary || data.name || tagName).slice(0, 140),
+                highlights: releaseHighlights,
                 htmlUrl: typeof data.html_url === "string" ? data.html_url : "",
                 archiveUrl,
                 sha256,
@@ -626,9 +838,37 @@ async function checkRemoteRelease(opts = {}) {
               },
             };
           }
+        } else if (!canFallbackToBranch) {
+          return {
+            ok: false,
+            rateLimited: false,
+            retryAfter: null,
+            error: "GitHub Releases API returned no published release tag",
+          };
         }
+      } else if (!canFallbackToBranch) {
+        const st = relRes ? relRes.status : 0;
+        const rl = parseRateLimitInfo(st, (relRes && relRes.headers) || {});
+        return {
+          ok: false,
+          status: st,
+          rateLimited: rl.rateLimited,
+          retryAfter: rl.retryAfter,
+          error: rl.rateLimited
+            ? `GitHub API rate limit exceeded (HTTP ${st})${rl.retryAfter !== null ? `; retry after ${rl.retryAfter}s` : ""}`
+            : `GitHub Releases API returned HTTP ${st}`,
+        };
       }
-    } catch (_relErr) {}
+    } catch (relErr) {
+      if (!canFallbackToBranch) {
+        return {
+          ok: false,
+          rateLimited: false,
+          retryAfter: null,
+          error: (relErr && relErr.message) || "Failed to reach GitHub Releases API",
+        };
+      }
+    }
   }
 
   const rawManifestUrl = opts.manifestUrl || RAW_MANIFEST_URL;
@@ -640,12 +880,13 @@ async function checkRemoteRelease(opts = {}) {
     ? opts.atomFeedUrl
     : (commitApiUrl === API_COMMIT_URL ? ATOM_FEED_URL : "");
 
+  const commitIfNoneMatch = prevEtag && (!prevRemote || prevRemote.source !== "release") ? prevEtag : undefined;
   const [manSettled, apiSettled] = await Promise.allSettled([
     httpGetBuffer(manifestUrl, { timeoutMs, accept: "application/json", maxBytes: 1024 * 1024 }),
     httpGetBuffer(commitApiUrl, {
       timeoutMs,
       accept: "application/vnd.github+json",
-      ifNoneMatch: prevEtag || undefined,
+      ifNoneMatch: commitIfNoneMatch,
       maxBytes: 2 * 1024 * 1024,
     }),
   ]);
@@ -680,6 +921,7 @@ async function checkRemoteRelease(opts = {}) {
   let htmlUrl = "";
   let apiErr = "";
 
+  let apiRateLimit = { rateLimited: false, retryAfter: null };
   if (apiSettled.status === "fulfilled") {
     const res = apiSettled.value;
     if (res.status === 304 && prevRemote) {
@@ -711,6 +953,7 @@ async function checkRemoteRelease(opts = {}) {
         apiErr = err && err.message ? err.message : "Invalid commit API JSON";
       }
     } else {
+      apiRateLimit = parseRateLimitInfo(res.status, res.headers || {});
       apiErr = `HTTP ${res.status}`;
     }
   } else {
@@ -739,7 +982,12 @@ async function checkRemoteRelease(opts = {}) {
   }
 
   if (!manifestOk && !apiOk) {
-    return { ok: false, error: apiErr || manifestErr || "Failed to reach update endpoints" };
+    return {
+      ok: false,
+      rateLimited: apiRateLimit.rateLimited,
+      retryAfter: apiRateLimit.retryAfter,
+      error: apiErr || manifestErr || "Failed to reach update endpoints",
+    };
   }
 
   if (manifestOk && !apiOk && prevRemote && prevRemote.version === remoteVersion && prevRemote.commitSha) {
@@ -841,7 +1089,7 @@ function extractZipPureNode(zipPath, destDir) {
       buf[pos + 3] === 0x06
     ) {
       const commentLen = buf.readUInt16LE(pos + 20);
-      if (pos + 22 + commentLen <= buf.length) {
+      if (pos + 22 + commentLen === buf.length) {
         eocdPos = pos;
         break;
       }
@@ -893,10 +1141,25 @@ function extractZipPureNode(zipPath, destDir) {
     const commentLen = buf.readUInt16LE(offset + 32);
     const extAttrs = buf.readUInt32LE(offset + 38);
     const localHeaderOffset = buf.readUInt32LE(offset + 42);
+    if (compSize === 0xffffffff || uncompSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
+      throw new Error("ZIP64 archive entry requires external extractor");
+    }
+
+    const entryEnd = offset + 46 + nameLen + extraLen + commentLen;
+    if (offset + 46 + nameLen > buf.length || entryEnd > cdOffset + cdSize || entryEnd > buf.length) {
+      const e = new Error("Corrupted ZIP central directory entry bounds");
+      e.fatal = true;
+      throw e;
+    }
 
     const rawName = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+    if (rawName.includes("\0")) {
+      const e = new Error("Unsafe NUL byte in ZIP entry name");
+      e.fatal = true;
+      throw e;
+    }
     const normName = rawName.replace(/\\/g, "/");
-    offset += 46 + nameLen + extraLen + commentLen;
+    offset = entryEnd;
 
     if (!normName || normName.startsWith("/") || /^[a-zA-Z]:/.test(normName)) {
       const e = new Error(`Unsafe absolute ZIP entry blocked: ${rawName}`);
@@ -920,6 +1183,11 @@ function extractZipPureNode(zipPath, destDir) {
     if (isDir) {
       fs.mkdirSync(target, { recursive: true });
       continue;
+    }
+    if (target === resolvedDest) {
+      const e = new Error(`Unsafe ZIP file entry targeting root dir blocked: ${rawName}`);
+      e.fatal = true;
+      throw e;
     }
 
     totalUncompressed += uncompSize;
@@ -961,12 +1229,12 @@ function extractZipPureNode(zipPath, destDir) {
       e.fatal = true;
       throw e;
     }
-    if (((flags & 0x08) === 0 || uncompSize > 0) && data.length !== uncompSize) {
+    if (data.length !== uncompSize) {
       const e = new Error(`Corrupted ZIP entry size mismatch: ${normName}`);
       e.fatal = true;
       throw e;
     }
-    if (uncompSize > 0 && ((flags & 0x08) === 0 || expectedCrc !== 0)) {
+    if (uncompSize > 0 || expectedCrc !== 0) {
       const actualCrc = computeBufferCrc32(data);
       if (actualCrc !== expectedCrc) {
         const e = new Error(`Corrupted ZIP entry CRC-32 mismatch: ${normName}`);
@@ -1012,68 +1280,15 @@ function extractZipArchive(zipPath, destDir) {
   }
   fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
 
-  // Prefer zero-subprocess pure Node extraction (no PowerShell/Terminal popups on Windows, no unzip/python3 needed on Linux)
-  let extractedPure = false;
+  // Strict pure-Node ZIP extraction enforces Zip-Slip, symlink, CRC-32, and 250 MB zip-bomb guards
+  // without spawning external OS extractors (which bypass symlink/size protections).
   try {
     extractZipPureNode(resolvedZip, resolvedDest);
-    extractedPure = true;
   } catch (pureErr) {
     try {
       if (fs.existsSync(resolvedDest)) fs.rmSync(resolvedDest, { recursive: true, force: true });
     } catch (_c) {}
-    if (pureErr && pureErr.fatal) {
-      throw pureErr;
-    }
-  }
-
-  if (!extractedPure) {
-    if (process.platform === "win32") {
-      const psCmd =
-        "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
-        "[System.IO.Compression.ZipFile]::ExtractToDirectory($env:RUDEX_ZIP, $env:RUDEX_DEST)";
-      const res = spawnSync(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", psCmd],
-        {
-          env: Object.assign({}, process.env, { RUDEX_ZIP: resolvedZip, RUDEX_DEST: resolvedDest }),
-          encoding: "utf8",
-          timeout: 60000,
-          windowsHide: true,
-        }
-      );
-      if (res.status !== 0) {
-        const msg = (res.stderr || res.stdout || "").trim() || `PowerShell exit ${res.status}`;
-        throw new Error(`Failed to extract update ZIP: ${msg}`);
-      }
-    } else {
-      fs.mkdirSync(resolvedDest, { recursive: true });
-      let res = spawnSync("unzip", ["-qo", resolvedZip, "-d", resolvedDest], {
-        encoding: "utf8",
-        timeout: 60000,
-      });
-      if ((res.error || res.status !== 0) && process.platform === "darwin") {
-        res = spawnSync("ditto", ["-xk", resolvedZip, resolvedDest], {
-          encoding: "utf8",
-          timeout: 60000,
-        });
-      }
-      if (res.error || res.status !== 0) {
-        res = spawnSync("python3", ["-m", "zipfile", "-e", resolvedZip, resolvedDest], {
-          encoding: "utf8",
-          timeout: 60000,
-        });
-      }
-      if (res.error || res.status !== 0) {
-        res = spawnSync("tar", ["-xf", resolvedZip, "-C", resolvedDest], {
-          encoding: "utf8",
-          timeout: 60000,
-        });
-      }
-      if (res.error || res.status !== 0) {
-        const msg = (res.stderr || res.stdout || (res.error && res.error.message) || "").trim() || `Extractor exit ${res.status}`;
-        throw new Error(`Failed to extract update ZIP: ${msg}`);
-      }
-    }
+    throw pureErr;
   }
 
   const found = findPluginRootInDir(resolvedDest, 2);
@@ -1083,17 +1298,26 @@ function extractZipArchive(zipPath, destDir) {
   return found;
 }
 
+function escapeWinBatchSetValue(str) {
+  const s = String(str === undefined || str === null ? "" : str);
+  if (/[\r\n"]/.test(s)) {
+    throw new Error("Unsafe character (quote or newline) in Windows batch path");
+  }
+  return s.replace(/%/g, "%%");
+}
+
 function writeUpdaterRestartScript(exePath, opts = {}) {
   if (process.platform !== "win32" || !exePath) return "";
   const outPath = opts.outPath || path.join(os.tmpdir(), `rudex-update-restart-${Date.now()}.cmd`);
   const removeAsar = Boolean(opts.removeAsar && opts.resourcesDir);
+  const safeExe = escapeWinBatchSetValue(exePath);
   const lines = [
     "@echo off",
     "chcp 65001 >nul",
-    `set "AGY_EXE=${exePath}"`,
+    `set "AGY_EXE=${safeExe}"`,
   ];
   if (removeAsar) {
-    lines.push(`set "RES_DIR=${opts.resourcesDir}"`);
+    lines.push(`set "RES_DIR=${escapeWinBatchSetValue(opts.resourcesDir)}"`);
   }
   lines.push(
     "setlocal EnableDelayedExpansion",
@@ -1130,6 +1354,7 @@ function writeUpdaterRestartScript(exePath, opts = {}) {
   lines.push(
     ":start_app",
     'start "" "!AGY_EXE!"',
+    "endlocal",
     'del "%~f0" >nul 2>&1',
     ""
   );
@@ -1201,7 +1426,7 @@ function spawnSilentWindowsWsh(scriptPath, opts = {}) {
 function writeSilentCommandRunnerWsh(exePath, args = [], opts = {}) {
   if (process.platform !== "win32" || !exePath) return "";
   const ts = Date.now();
-  const rnd = Math.random().toString(36).slice(2, 7);
+  const rnd = crypto.randomBytes(4).toString("hex");
   const outPath = opts.outPath || path.join(os.tmpdir(), `rudex-bg-${ts}-${rnd}.js`);
   const cmdLine = [quoteWinCmdArg(exePath)].concat((args || []).map(quoteWinCmdArg)).join(" ");
   const envPatch = opts.envPatch && typeof opts.envPatch === "object" ? opts.envPatch : {};
@@ -1266,7 +1491,7 @@ function spawnSilentWindowsCommand(exePath, args = [], opts = {}) {
 function writeUpdaterRestartWsh(exePath, opts = {}) {
   if (process.platform !== "win32" || !exePath) return "";
   const ts = Date.now();
-  const rnd = Math.random().toString(36).slice(2, 6);
+  const rnd = crypto.randomBytes(4).toString("hex");
   const outPath = opts.outPath || path.join(os.tmpdir(), `rudex-update-restart-${ts}-${rnd}.js`);
   const removeAsar = Boolean(opts.removeAsar && opts.resourcesDir);
   const resDir = opts.resourcesDir || "";
@@ -1288,7 +1513,8 @@ function writeUpdaterRestartWsh(exePath, opts = {}) {
     "    var folder = fso.GetFolder(dir);",
     "    var en = new Enumerator(folder.Files);",
     "    for (; !en.atEnd(); en.moveNext()) {",
-    "      if (String(en.item().Name).toLowerCase().indexOf('app.asar.orig-') === 0) return true;",
+    "      var _it = en.item();",
+    "      if (String(_it.Name).toLowerCase().indexOf('app.asar.orig-') === 0 && _it.Size > 0) return true;",
     "    }",
     "  } catch (e) {}",
     "  return false;",
@@ -1347,17 +1573,39 @@ function parseInstallerKeyValues(stdoutText) {
 }
 
 async function installUpdateFromZip(opts = {}) {
-  const remoteMeta = opts.remote && typeof opts.remote === "object" ? opts.remote : {};
+  const hasRemoteObj = Boolean(opts.remote && typeof opts.remote === "object");
+  const remoteMeta = hasRemoteObj ? opts.remote : {};
+  const isReleaseSource = remoteMeta.source === "release";
+  const allowUnverifiedBranch = Boolean(opts.allowUnverifiedBranch === true);
   const archiveUrl = opts.archiveUrl || remoteMeta.archiveUrl || ARCHIVE_ZIP_URL;
   const expectedSha256 = String(opts.expectedSha256 || remoteMeta.sha256 || "").trim().toLowerCase();
-  const requireChecksum = Boolean(opts.requireChecksum);
+  const requireChecksum = Boolean(opts.requireChecksum || isReleaseSource || remoteMeta.checksumUrl);
   const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : () => {};
-  const tempRoot = path.join(os.tmpdir(), `rudex-update-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+
+  if (hasRemoteObj && !isReleaseSource && !allowUnverifiedBranch) {
+    throw new Error(
+      "Refusing to install unverified non-release update archive (pass allowUnverifiedBranch: true to override)"
+    );
+  }
+  if (!expectedSha256) {
+    if (requireChecksum) {
+      throw new Error("Missing SHA-256 checksum for required verified update");
+    }
+    if (!allowUnverifiedBranch) {
+      throw new Error(
+        "Refusing to install unverified non-release update archive without SHA-256 checksum (pass allowUnverifiedBranch: true to override)"
+      );
+    }
+  }
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-update-"));
+  if (process.platform !== "win32") {
+    try { fs.chmodSync(tempRoot, 0o700); } catch (_c) {}
+  }
   const zipPath = path.join(tempRoot, "rudex-update.zip");
   const extractDir = path.join(tempRoot, "extracted");
 
   try {
-    fs.mkdirSync(tempRoot, { recursive: true });
     onProgress("downloading");
     await httpDownloadToFile(archiveUrl, zipPath, {
       timeoutMs: typeof opts.downloadTimeoutMs === "number" ? opts.downloadTimeoutMs : 60000,
@@ -1403,9 +1651,10 @@ async function installUpdateFromZip(opts = {}) {
       timeout: 90000,
       windowsHide: true,
     });
-    if (runRes.status !== 0) {
+    if (runRes.error || runRes.status !== 0) {
       const errOut = (runRes.stderr || runRes.stdout || "").trim();
-      throw new Error(errOut || `Installer exited with code ${runRes.status}`);
+      const spawnMsg = runRes.error && runRes.error.message ? runRes.error.message : "";
+      throw new Error(errOut || spawnMsg || `Installer exited with code ${runRes.status}`);
     }
 
     const parsed = parseInstallerKeyValues(runRes.stdout);
@@ -1442,6 +1691,11 @@ module.exports = {
   MAX_ZIP_BYTES,
   compareSemver,
   extractCommitShaFromText,
+  extractCommitShaFromReleaseBody,
+  parseReleaseHighlights,
+  parseRateLimitInfo,
+  ALLOWED_GITHUB_HOSTS,
+  isAllowedGithubHost,
   computeFileSha256,
   parseSha256Sums,
   verifyFileSha256,
@@ -1455,8 +1709,11 @@ module.exports = {
   findPluginRootInDir,
   extractZipPureNode,
   extractZipArchive,
+  escapeWinBatchSetValue,
   writeUpdaterRestartScript,
   writeUpdaterRestartWsh,
+  isLoopbackHostname,
+  parseAllowedHttpUrl,
   posixShellQuote,
   wshEscapeJsString,
   resolveWscriptExe,

@@ -1,7 +1,16 @@
 .DS_Store
 Thumbs.db
+desktop.ini
 *.log
+*.tmp
+*.tmp-*
+*.bak
 Apply-Russian-And-Restart.cmd
 *.old.*
 rudex-pc.old*
+rudex-pc-build.exe
+.build_stage/
 dist-release/
+node_modules/
+coverage/
+*.zip
