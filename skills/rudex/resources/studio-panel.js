@@ -4255,8 +4255,10 @@ function createStudioPanel(options) {
       return { isGenerating: false, hasCancelBtn: false, isThinking: false, thinkingSec: 0, respFloatTok: 0, respTokens: 0, chatTokens: 0, userMsgCount: 0, respCount: 0, lastResp: null, firstUserNorm: "", modelName: "", contextLabel: "" };
     }
     try {
-      const rawResponses = doc.querySelectorAll('[data-testid="agent-response"]');
-      const rawUserMsgs = doc.querySelectorAll('[data-testid="user-message-content"]');
+      const activeScope = resolveActiveConversationScope();
+      const queryRoot = activeScope || doc;
+      const rawResponses = queryRoot.querySelectorAll('[data-testid="agent-response"]');
+      const rawUserMsgs = queryRoot.querySelectorAll('[data-testid="user-message-content"]');
       const responses = [];
       for (let i = 0; rawResponses && i < rawResponses.length; i += 1) {
         const r = rawResponses[i];
@@ -4276,8 +4278,8 @@ function createStudioPanel(options) {
       const lastResp = respCount > 0 ? responses[respCount - 1] : null;
 
       let hasCancelBtn = false;
-      if (typeof doc.querySelectorAll === "function") {
-        const cancelEls = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]');
+      if (typeof queryRoot.querySelectorAll === "function") {
+        const cancelEls = queryRoot.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]');
         for (let i = 0; cancelEls && i < cancelEls.length; i += 1) {
           const cb = cancelEls[i];
           if (!cb || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(cb))) continue;
@@ -4288,8 +4290,8 @@ function createStudioPanel(options) {
         }
       }
       let isGenerating = hasCancelBtn;
-      if (!isGenerating && typeof doc.querySelectorAll === "function") {
-        const pendingBtns = doc.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
+      if (!isGenerating && typeof queryRoot.querySelectorAll === "function") {
+        const pendingBtns = queryRoot.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
         for (let i = 0; pendingBtns && i < pendingBtns.length; i += 1) {
           const pb = pendingBtns[i];
           if (!pb || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(pb))) continue;
@@ -4301,8 +4303,8 @@ function createStudioPanel(options) {
       }
       let isThinking = false;
       const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запущено\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
+      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|starting\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запускает\S*\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
+      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|started\s+\d+\s+subagents?|invoked\s+subagent:|запущен[оа]?\s+(?:\d+\s+)?субагент\S*|show\s+\d+\s+more\s+subagents?|показать\s+ещ[её]\s+\d+\s+субагент\S*|subagent\s+ended|субагент\S*\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
       if (lastResp) {
         const statusEls = typeof lastResp.querySelectorAll === "function"
           ? lastResp.querySelectorAll('h6, [role="status"], [data-testid*="status"]')
@@ -4328,6 +4330,7 @@ function createStudioPanel(options) {
           for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
             const bn = busyNodes[i];
             if (!bn || hasMarkdownRootAncestor(bn, lastResp) || isHiddenAncestor(bn, doc.body)) continue;
+            if (typeof bn.getAttribute === "function" && bn.getAttribute("role") === "progressbar" && bn.getAttribute("aria-valuenow") !== null && bn.getAttribute("data-state") !== "indeterminate") continue;
             isGenerating = true;
             break;
           }
@@ -4335,9 +4338,9 @@ function createStudioPanel(options) {
       }
       if (!isGenerating) {
         const composerBtnSet = new Set();
-        const composerBtns = doc.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title], button[data-testid="input-cancel-button"]');
+        const composerBtns = queryRoot.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title], button[data-testid="input-cancel-button"]');
         for (let i = 0; composerBtns && i < composerBtns.length; i += 1) composerBtnSet.add(composerBtns[i]);
-        const nativeComp = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+        const nativeComp = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(queryRoot) : null;
         if (nativeComp && nativeComp.container && typeof nativeComp.container.querySelectorAll === "function") {
           const ncBtns = nativeComp.container.querySelectorAll("button[aria-label], button[title], button[data-testid]");
           for (let i = 0; ncBtns && i < ncBtns.length; i += 1) composerBtnSet.add(ncBtns[i]);
@@ -12700,9 +12703,35 @@ function createStudioPanel(options) {
     return false;
   }
 
+  function resolveActiveConversationScope() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return null;
+    try {
+      const views = doc.querySelectorAll('[data-testid="conversation-view"]');
+      if (!views || views.length <= 1) return null;
+      const ae = doc.activeElement;
+      if (ae && typeof ae.closest === "function") {
+        const aeView = ae.closest('[data-testid="conversation-view"]');
+        if (aeView && !isHiddenAncestor(aeView, doc.body)) return aeView;
+      }
+      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+      const anchor = (nc && (nc.editable || nc.container)) || null;
+      if (anchor && typeof anchor.closest === "function") {
+        const ncView = anchor.closest('[data-testid="conversation-view"]');
+        if (ncView && !isHiddenAncestor(ncView, doc.body)) return ncView;
+      }
+    } catch (_e) {}
+    return null;
+  }
+
   function hasActiveSwarmOrSubagentsInDom() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
+      const activeScope = resolveActiveConversationScope();
+      const isOtherPaneNode = (el) => {
+        if (!activeScope || !el || typeof el.closest !== "function") return false;
+        const ownView = el.closest('[data-testid="conversation-view"]');
+        return Boolean(ownView && ownView !== activeScope);
+      };
       // 1. Explicit Stop Subagent / Stop All Subagents controls
       const stopSubBtns = doc.querySelectorAll(
         '[data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], ' +
@@ -12712,26 +12741,42 @@ function createStudioPanel(options) {
       );
       for (let i = 0; stopSubBtns && i < stopSubBtns.length; i += 1) {
         const b = stopSubBtns[i];
-        if (!b || isUiOverlayNode(b) || isHiddenAncestor(b, doc.body)) continue;
+        if (!b || isUiOverlayNode(b) || isOtherPaneNode(b) || isHiddenAncestor(b, doc.body)) continue;
         return true;
       }
       // 2. Active Swarm header/tab/roster counters (Unicode-safe boundaries — JS \b fails on Cyrillic!)
-      const SW_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+      // Require an explicit active verb/state next to "субагент*" so historical "Запущено 2 субагента" /
+      // "Показать ещё 3 субагента" collapsible summaries in idle chats NEVER false-positive as running.
+      const SW_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+(?:работа\S*|в\s+работе|выполня\S*|активн\S*))(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
       const SW_CTX_WORD_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:done|finished|waiting|готово|завершено|жд[её]т|ожидает|swarm|рой|роя|agents?|агент\S*|workers?|воркер\S*|subagents?|субагент\S*|manage|управление|overview|обзор|board|доска)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+      const SW_HISTORY_OR_IDLE_RE = /^(?:started\s+\d+\s+subagents?|show\s+\d+\s+more\s+subagents?|запущен[оа]?\s+\d+\s+субагент\S*|показать\s+ещ[её]\s+\d+\s+субагент\S*)$|^(?:invoked\s+subagent:|запущен\s+субагент:)|swarm\s+stalled|no\s+swarm\s+in\s+this\s+conversation|рой\s+остановился|в\s+этом\s+чате\s+нет\s+активного\s+роя|subagent\s+ended|субагент\S*\s+завершил/i;
+      const SW_STARTING_SUBAGENT_RE = /^(?:starting\s+[1-9]\d*\s+subagents?|запускает\S*\s+[1-9]\d*\s+субагент\S*)$/i;
       const directSwActive = typeof doc.getElementById === "function" ? doc.getElementById("sw-active") : null;
-      if (directSwActive && !isHiddenAncestor(directSwActive, doc.body)) {
+      if (directSwActive && !isOtherPaneNode(directSwActive) && !isHiddenAncestor(directSwActive, doc.body)) {
         const swTxt = String(directSwActive.textContent || "").trim();
-        if (SW_ACTIVE_COUNT_RE.test(swTxt)) return true;
+        if (SW_ACTIVE_COUNT_RE.test(swTxt) && !SW_HISTORY_OR_IDLE_RE.test(swTxt)) return true;
       }
       const swarmCandidates = doc.querySelectorAll(
         '.swarm-tabbar, #swarm-pane header, #swarm-roster, [data-testid*="swarm"], [data-testid*="subagent"], [id*="swarm"], [class*="swarm"]'
       );
       for (let i = 0; swarmCandidates && i < swarmCandidates.length && i < 48; i += 1) {
         const el = swarmCandidates[i];
-        if (!el || isUiOverlayNode(el) || isHiddenAncestor(el, doc.body)) continue;
-        if (typeof el.closest === "function" && el.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-markdown-root], [data-testid="user-message-content"], .monaco-editor, code, pre')) continue;
+        if (!el || isUiOverlayNode(el) || isOtherPaneNode(el) || isHiddenAncestor(el, doc.body)) continue;
+        if (typeof el.closest === "function" && el.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-markdown-root], [data-testid="user-message-content"], [data-testid="worked-for-collapsible"], .monaco-editor, code, pre')) continue;
         const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
         if (!txt) continue;
+        const elTid = typeof el.getAttribute === "function" ? String(el.getAttribute("data-testid") || "") : "";
+        // Antigravity's historical subagent collapsible ("Started N subagents" / "Запущено N субагентов") stays in DOM permanently
+        // after subagents finish or stop. Only treat it as live when actively "Starting N subagents" or carrying a live spinner.
+        if (elTid === "subagent-group-collapsible" || (typeof el.closest === "function" && el.closest('[data-testid="subagent-group-collapsible"]'))) {
+          if (SW_STARTING_SUBAGENT_RE.test(txt)) return true;
+          if (typeof el.querySelector === "function" && el.querySelector('[aria-busy="true"], svg.animate-spin, .animate-spin')) {
+            const sp = el.querySelector('[aria-busy="true"], svg.animate-spin, .animate-spin');
+            if (sp && !isHiddenAncestor(sp, doc.body)) return true;
+          }
+          continue;
+        }
+        if (SW_HISTORY_OR_IDLE_RE.test(txt)) continue;
         if (txt.length <= 260 && SW_ACTIVE_COUNT_RE.test(txt) && SW_CTX_WORD_RE.test(txt)) {
           return true;
         }
@@ -12741,6 +12786,7 @@ function createStudioPanel(options) {
             const b = badges[bi];
             if (!b || b.childElementCount > 0) continue;
             const bt = String(b.textContent || "").trim();
+            if (!bt || SW_HISTORY_OR_IDLE_RE.test(bt)) continue;
             if (/^(?:working|running|thinking|streaming|работает|работают|в\s+работе|думает|выполняет)$/i.test(bt) && !isHiddenAncestor(b, doc.body)) return true;
             if (SW_ACTIVE_COUNT_RE.test(bt) && bt.length <= 42 && !isHiddenAncestor(b, doc.body)) return true;
           }
@@ -12770,49 +12816,61 @@ function createStudioPanel(options) {
   function buildMainWorldIsRunningProbeScript() {
     return `(() => {
       try {
-        const roots = [];
-        const pushUnique = (el) => { if (el && roots.indexOf(el) === -1) roots.push(el); };
+        const focusedRoots = [];
+        const fallbackRoots = [];
+        const pushUnique = (arr, el) => { if (el && arr.indexOf(el) === -1) arr.push(el); };
         const ae = document.activeElement;
         if (ae && typeof ae.closest === "function") {
           const aeBox = ae.closest('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer, form');
           if (aeBox) {
-            pushUnique(aeBox.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
-            pushUnique(aeBox);
+            pushUnique(focusedRoots, aeBox.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+            pushUnique(focusedRoots, aeBox);
           }
         }
-        pushUnique(document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
-        pushUnique(document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer'));
+        pushUnique(fallbackRoots, document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+        pushUnique(fallbackRoots, document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer'));
         const boolKeys = ["isRunning", "isGenerating", "isStreaming", "isAgentRunning", "isInvocationRunning", "canCancel", "isExecuting", "hasActiveSubagents", "isSwarmActive"];
-        let sawFalse = false;
-        for (let r = 0; r < roots.length; r += 1) {
-          let curEl = roots[r];
-          for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
-            const keys = Object.keys(curEl);
-            let fiber = null;
-            for (let ki = 0; ki < keys.length; ki += 1) {
-              if (keys[ki].startsWith("__reactFiber$") || keys[ki].startsWith("__reactInternalInstance$")) {
-                fiber = curEl[keys[ki]];
-                break;
-              }
-            }
-            let f = fiber;
-            for (let hop = 0; f && hop < 18; hop += 1) {
-              const p = f.memoizedProps || f.pendingProps;
-              if (p && typeof p === "object") {
-                for (let bi = 0; bi < boolKeys.length; bi += 1) {
-                  const bk = boolKeys[bi];
-                  if (typeof p[bk] === "boolean") {
-                    if (p[bk] === true) return true;
-                    sawFalse = true;
-                  }
+        const isVoiceAudioProps = (p) => Boolean(
+          p && ("audioPhase" in p || "hasMicrophone" in p || "isAudioStreamingAvailable" in p || "isSubmittingAudio" in p || "isFinalizing" in p)
+        );
+        const probeRoots = (roots) => {
+          let sawFalse = false;
+          for (let r = 0; r < roots.length; r += 1) {
+            let curEl = roots[r];
+            for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
+              const keys = Object.keys(curEl);
+              let fiber = null;
+              for (let ki = 0; ki < keys.length; ki += 1) {
+                if (keys[ki].startsWith("__reactFiber$") || keys[ki].startsWith("__reactInternalInstance$")) {
+                  fiber = curEl[keys[ki]];
+                  break;
                 }
               }
-              f = f.return;
+              let f = fiber;
+              for (let hop = 0; f && hop < 18; hop += 1) {
+                const p = f.memoizedProps || f.pendingProps;
+                if (p && typeof p === "object") {
+                  for (let bi = 0; bi < boolKeys.length; bi += 1) {
+                    const bk = boolKeys[bi];
+                    if (bk === "isStreaming" && isVoiceAudioProps(p)) continue;
+                    if (typeof p[bk] === "boolean") {
+                      if (p[bk] === true) return true;
+                      sawFalse = true;
+                    }
+                  }
+                }
+                f = f.return;
+              }
+              curEl = curEl.parentElement;
             }
-            curEl = curEl.parentElement;
           }
+          return sawFalse ? false : null;
+        };
+        if (focusedRoots.length > 0) {
+          const focusedRes = probeRoots(focusedRoots);
+          if (typeof focusedRes === "boolean") return focusedRes;
         }
-        if (sawFalse) return false;
+        return probeRoots(fallbackRoots);
       } catch (_e) {}
       return null;
     })()`;
@@ -13022,7 +13080,8 @@ function createStudioPanel(options) {
   function hasIdleNativeSendButtonNow() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const sendBtns = doc.querySelectorAll('[data-testid="send-button"], [data-testid="input-send-button"], button.agy-send-button');
+      const rootScope = resolveActiveConversationScope() || doc;
+      const sendBtns = rootScope.querySelectorAll('[data-testid="send-button"], [data-testid="input-send-button"], button.agy-send-button');
       for (let i = 0; sendBtns && i < sendBtns.length; i += 1) {
         const b = sendBtns[i];
         if (!b) continue;
@@ -13041,7 +13100,9 @@ function createStudioPanel(options) {
   function hasLiveDomAgentRunningSignal() {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const busyBtns = doc.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]');
+      const activeScope = resolveActiveConversationScope();
+      const queryRoot = activeScope || doc;
+      const busyBtns = queryRoot.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]');
       for (let i = 0; busyBtns && i < busyBtns.length; i += 1) {
         const b = busyBtns[i];
         if (!b) continue;
@@ -13056,9 +13117,9 @@ function createStudioPanel(options) {
       if (hasActiveSwarmOrSubagentsInDom()) return true;
       // Also check composer stop/cancel/queue buttons by aria-label/title (covers active subagent & div composer states!)
       const compBtnSet = new Set();
-      const labeledBtns = doc.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title]');
+      const labeledBtns = queryRoot.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title]');
       for (let i = 0; labeledBtns && i < labeledBtns.length; i += 1) compBtnSet.add(labeledBtns[i]);
-      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(doc) : null;
+      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(activeScope || doc) : null;
       if (nc && nc.container && typeof nc.container.querySelectorAll === "function") {
         const ncBtns = nc.container.querySelectorAll("button[aria-label], button[title], button[data-testid]");
         for (let i = 0; ncBtns && i < ncBtns.length; i += 1) compBtnSet.add(ncBtns[i]);
@@ -13079,10 +13140,10 @@ function createStudioPanel(options) {
         }
       }
       const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|agents?\s+working|subagents?\s+running|tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|subagent\s+ended|субагент\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запущено\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
+      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|started\s+\d+\s+subagents?|invoked\s+subagent:|запущен[оа]?\s+(?:\d+\s+)?субагент\S*|show\s+\d+\s+more\s+subagents?|показать\s+ещ[её]\s+\d+\s+субагент\S*|subagent\s+ended|субагент\S*\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
+      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+subagents?|starting\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|timer|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполнение\s+команды|пишет|запускает\S*\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
       // Check visible streaming / waiting-for-subagent status inside the latest agent response if pollStream hasn't ticked yet
-      const resps = doc.querySelectorAll('[data-testid="agent-response"]');
+      const resps = queryRoot.querySelectorAll('[data-testid="agent-response"]');
       if (resps && resps.length > 0) {
         const lastR = resps[resps.length - 1];
         if (lastR && !isHiddenAncestor(lastR, doc.body) && typeof lastR.querySelectorAll === "function") {
@@ -13096,7 +13157,9 @@ function createStudioPanel(options) {
           }
           const busyNodes = lastR.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin, [role="progressbar"], [data-testid*="spinner"]');
           for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
-            if (!busyNodes[i] || hasMarkdownRootAncestor(busyNodes[i], lastR) || isHiddenAncestor(busyNodes[i], doc.body)) continue;
+            const bn = busyNodes[i];
+            if (!bn || hasMarkdownRootAncestor(bn, lastR) || isHiddenAncestor(bn, doc.body)) continue;
+            if (typeof bn.getAttribute === "function" && bn.getAttribute("role") === "progressbar" && bn.getAttribute("aria-valuenow") !== null && bn.getAttribute("data-state") !== "indeterminate") continue;
             return true;
           }
         }
