@@ -26626,3 +26626,260 @@ function updateMenuState(step) {
   assert.ok(instSrc.includes("patchResult.patchedFiles"), "install.js syntax checks must include all patchedFiles");
   assert.ok(instSrc.includes("(function (exports, require, module, __filename, __dirname)"), "verifyJsFilesSyntax must use CJS wrapSafe wrapper");
 });
+
+test("143) studio-panel.js: idle chats with historical subagents, static progressbars, voice streaming & Split View do not false-positive as running", async () => {
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1440;
+  win.innerHeight = 900;
+
+  let capturedProbeScript = "";
+  const composer = doc.createElement("div");
+  composer.setAttribute("data-testid", "composer");
+  const editable = doc.createElement("div");
+  editable.setAttribute("contenteditable", "true");
+  editable.setAttribute("role", "textbox");
+  editable.textContent = "";
+  const sendBtn = doc.createElement("button");
+  sendBtn.setAttribute("data-testid", "send-button");
+  sendBtn.setAttribute("aria-label", "Send");
+  composer.appendChild(editable);
+  composer.appendChild(sendBtn);
+  doc.body.appendChild(composer);
+
+  const mockIpc = {
+    invoke: (ch) => {
+      if (ch === "agy-studio:get-state") {
+        return Promise.resolve({ locale: "ru", settings: { viewMode: "mini" } });
+      }
+      return Promise.resolve({ ok: true });
+    },
+    sendSync: () => "ru",
+    on: () => {},
+  };
+
+  const telemetryEngine = createTelemetryEngine();
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    ipcRenderer: mockIpc,
+    telemetryEngine,
+    webFrame: {
+      executeJavaScript: (script) => {
+        if (typeof script === "string" && script.includes("__reactFiber$")) {
+          capturedProbeScript = script;
+        }
+        return Promise.resolve(false);
+      },
+    },
+  });
+
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 1) Historical subagent collapsible summaries in idle chats (RU & EN) must NEVER mark chat as running
+    const subCollapsible = doc.createElement("div");
+    subCollapsible.setAttribute("data-testid", "subagent-group-collapsible");
+    const subSummaryBtn = doc.createElement("button");
+    subCollapsible.appendChild(subSummaryBtn);
+    doc.body.appendChild(subCollapsible);
+
+    const idleSubagentLabels = [
+      "Запущено 2 субагента",
+      "Запущен 1 субагент",
+      "Запущено 5 субагентов",
+      "Started 2 subagents",
+      "Started 1 subagent",
+      "Показать ещё 3 субагента",
+      "Show 3 more subagents",
+      "Запущен субагент: Researcher",
+      "Invoked subagent: Researcher",
+    ];
+    for (const label of idleSubagentLabels) {
+      subSummaryBtn.textContent = label;
+      assert.equal(panel.isAgentRunningNow(), false, `Historical subagent summary "${label}" must NOT mark idle chat as running`);
+    }
+
+    // Also test inside worked-for-collapsible ("Работал 4 мин >")
+    const workedFor = doc.createElement("div");
+    workedFor.setAttribute("data-testid", "worked-for-collapsible");
+    const nestedSub = doc.createElement("div");
+    nestedSub.setAttribute("data-testid", "subagent-summary");
+    nestedSub.textContent = "Запущено 2 субагента";
+    workedFor.appendChild(nestedSub);
+    doc.body.appendChild(workedFor);
+    subSummaryBtn.textContent = "Запущено 2 субагента";
+    assert.equal(panel.isAgentRunningNow(), false, "Historical worked-for collapsible with subagents must NOT report running");
+    doc.body.removeChild(workedFor);
+
+    // 2) Active subagent signals inside subagent-group-collapsible or explicit active counters MUST report running
+    subSummaryBtn.textContent = "Starting 2 subagents";
+    assert.equal(panel.isAgentRunningNow(), true, '"Starting 2 subagents" must report running');
+    subSummaryBtn.textContent = "Запускается 2 субагента";
+    assert.equal(panel.isAgentRunningNow(), true, '"Запускается 2 субагента" must report running');
+
+    // Live spinner inside subagent-group-collapsible must still report running even if label is "Запущено 2 субагента"
+    subSummaryBtn.textContent = "Запущено 2 субагента";
+    const spinner = doc.createElement("svg");
+    spinner.setAttribute("class", "animate-spin");
+    subCollapsible.appendChild(spinner);
+    assert.equal(panel.isAgentRunningNow(), true, "Live spinner inside subagent-group-collapsible must report running");
+    subCollapsible.removeChild(spinner);
+    assert.equal(panel.isAgentRunningNow(), false, "Removing live spinner returns historical subagent collapsible to idle");
+    doc.body.removeChild(subCollapsible);
+
+    // Active subagent count with explicit active verb & #sw-active counter
+    const swarmBar = doc.createElement("div");
+    swarmBar.setAttribute("data-testid", "swarm-status");
+    swarmBar.textContent = "2 субагента работают";
+    doc.body.appendChild(swarmBar);
+    assert.equal(panel.isAgentRunningNow(), true, '"2 субагента работают" must report running');
+    swarmBar.textContent = "2 subagents running";
+    assert.equal(panel.isAgentRunningNow(), true, '"2 subagents running" must report running');
+    swarmBar.textContent = "Рой остановился — нет активных агентов";
+    assert.equal(panel.isAgentRunningNow(), false, "Stalled swarm banner must NOT report running");
+    swarmBar.textContent = "В этом чате нет активного роя";
+    assert.equal(panel.isAgentRunningNow(), false, "No-swarm banner must NOT report running");
+    doc.body.removeChild(swarmBar);
+
+    const swActive = doc.createElement("span");
+    swActive.setAttribute("id", "sw-active");
+    swActive.textContent = "Активно 2";
+    doc.body.appendChild(swActive);
+    assert.equal(panel.isAgentRunningNow(), true, "#sw-active with active count must report running");
+    doc.body.removeChild(swActive);
+
+    const stopSubBtn = doc.createElement("button");
+    stopSubBtn.setAttribute("data-testid", "stop-subagent-button");
+    doc.body.appendChild(stopSubBtn);
+    assert.equal(panel.isAgentRunningNow(), true, "stop-subagent-button must report running");
+    doc.body.removeChild(stopSubBtn);
+
+    // 3) Agent-response status headers & determinate vs indeterminate progressbar
+    const resp = doc.createElement("div");
+    resp.setAttribute("data-testid", "agent-response");
+    const statusH6 = doc.createElement("h6");
+    statusH6.textContent = "Запущено 2 субагента";
+    resp.appendChild(statusH6);
+    const detBar = doc.createElement("div");
+    detBar.setAttribute("role", "progressbar");
+    detBar.setAttribute("aria-valuenow", "100");
+    resp.appendChild(detBar);
+    doc.body.appendChild(resp);
+    assert.equal(panel.isAgentRunningNow(), false, "Past-tense subagent h6 and determinate progressbar must NOT report running");
+
+    statusH6.textContent = "Запускается 2 субагента";
+    assert.equal(panel.isAgentRunningNow(), true, "Present-progressive subagent h6 must report running");
+    statusH6.textContent = "Готово";
+    assert.equal(panel.isAgentRunningNow(), false, "Completed status h6 must report idle");
+
+    detBar.setAttribute("data-state", "indeterminate");
+    assert.equal(panel.isAgentRunningNow(), true, "Indeterminate progressbar must report running");
+    detBar.removeAttribute("aria-valuenow");
+    detBar.removeAttribute("data-state");
+    assert.equal(panel.isAgentRunningNow(), true, "Progressbar without aria-valuenow must report running");
+    doc.body.removeChild(resp);
+
+    // 4) Trigger pollStream with draft text to capture the real Main-World React fiber probe script and verify it in VM
+    editable.textContent = "Draft text";
+    await new Promise((r) => setTimeout(r, 630));
+    panel.pollStream();
+    assert.ok(capturedProbeScript.includes("__reactFiber$"), "Main-world React fiber probe script must be captured");
+
+    // 4a) Voice dictation props with isStreaming:true MUST NOT false-positive as agent running
+    const voiceBtn = {
+      __reactFiber$test: {
+        memoizedProps: { isStreaming: true, audioPhase: "recording", hasMicrophone: true },
+        return: { memoizedProps: { isRunning: false }, return: null },
+      },
+      parentElement: null,
+    };
+    const voiceDoc = {
+      activeElement: null,
+      querySelector: (sel) => (sel.includes("send-button") ? voiceBtn : null),
+    };
+    assert.equal(
+      vm.runInNewContext(capturedProbeScript, { document: voiceDoc }),
+      false,
+      "Voice dictation isStreaming:true must be ignored by main-world fiber probe"
+    );
+
+    // 4b) Real agent running prop isRunning:true MUST return true
+    const runningBtn = {
+      __reactFiber$test: {
+        memoizedProps: { isRunning: true },
+        return: null,
+      },
+      parentElement: null,
+    };
+    const runningDoc = {
+      activeElement: null,
+      querySelector: (sel) => (sel.includes("send-button") ? runningBtn : null),
+    };
+    assert.equal(
+      vm.runInNewContext(capturedProbeScript, { document: runningDoc }),
+      true,
+      "Real agent isRunning:true prop must return true in main-world fiber probe"
+    );
+
+    // 4c) Split View main-world fiber probe: focused idle composer must NOT leak isRunning:true from sibling pane
+    const idleFocusedBtn = {
+      __reactFiber$test: { memoizedProps: { isRunning: false }, return: null },
+      parentElement: null,
+    };
+    const focusedComposerBox = {
+      querySelector: (sel) => (sel.includes("send-button") ? idleFocusedBtn : null),
+      parentElement: null,
+    };
+    const splitMainDoc = {
+      activeElement: { closest: () => focusedComposerBox },
+      querySelector: (sel) => (sel.includes("send-button") ? runningBtn : null),
+    };
+    assert.equal(
+      vm.runInNewContext(capturedProbeScript, { document: splitMainDoc }),
+      false,
+      "Focused idle composer in Split View must NOT fall back to sibling running pane"
+    );
+
+    // 5) Split View DOM scoping: Pane 1 running (input-cancel-button) + Pane 2 idle & focused
+    doc.body.removeChild(composer);
+    const pane1 = doc.createElement("div");
+    pane1.setAttribute("data-testid", "conversation-view");
+    const pane1Comp = doc.createElement("div");
+    pane1Comp.setAttribute("data-testid", "composer");
+    const pane1Ed = doc.createElement("div");
+    pane1Ed.setAttribute("contenteditable", "true");
+    pane1Ed.setAttribute("role", "textbox");
+    const pane1Cancel = doc.createElement("button");
+    pane1Cancel.setAttribute("data-testid", "input-cancel-button");
+    pane1Comp.appendChild(pane1Ed);
+    pane1Comp.appendChild(pane1Cancel);
+    pane1.appendChild(pane1Comp);
+
+    const pane2 = doc.createElement("div");
+    pane2.setAttribute("data-testid", "conversation-view");
+    const pane2Comp = doc.createElement("div");
+    pane2Comp.setAttribute("data-testid", "composer");
+    const pane2Ed = doc.createElement("div");
+    pane2Ed.setAttribute("contenteditable", "true");
+    pane2Ed.setAttribute("role", "textbox");
+    const pane2Send = doc.createElement("button");
+    pane2Send.setAttribute("data-testid", "send-button");
+    pane2Send.setAttribute("aria-label", "Send");
+    pane2Comp.appendChild(pane2Ed);
+    pane2Comp.appendChild(pane2Send);
+    pane2.appendChild(pane2Comp);
+
+    doc.body.appendChild(pane1);
+    doc.body.appendChild(pane2);
+
+    doc.activeElement = pane2Ed;
+    assert.equal(panel.isAgentRunningNow(), false, "Idle focused Split-View pane must report false even when sibling pane is running");
+
+    doc.activeElement = pane1Ed;
+    assert.equal(panel.isAgentRunningNow(), true, "Running focused Split-View pane must still report true");
+  } finally {
+    panel.destroy();
+  }
+});
