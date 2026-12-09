@@ -541,7 +541,7 @@ function normalizeSeasonalFpsMode(raw) {
   return "auto";
 }
 
-function normalizeAutumnLeavesConfig(raw) {
+function normalizeSeasonalModeConfig(raw, mode, defaults, palettes) {
   const src = raw && typeof raw === "object" ? raw : {};
   const clamp = (val, lo, hi, fb) => {
     if (val === null || val === undefined || val === "") return fb;
@@ -550,32 +550,32 @@ function normalizeAutumnLeavesConfig(raw) {
     return Math.min(hi, Math.max(lo, Math.round(n)));
   };
   const palRaw = typeof src.palette === "string" ? src.palette.trim().toLowerCase() : "";
-  const palette = Object.prototype.hasOwnProperty.call(AUTUMN_PALETTES, palRaw) ? palRaw : DEFAULT_AUTUMN_LEAVES.palette;
+  const palette = Object.prototype.hasOwnProperty.call(palettes, palRaw) ? palRaw : defaults.palette;
   const accentRaw = typeof src.accentColor === "string" ? src.accentColor.trim() : "";
   const accentColor = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(accentRaw) ? accentRaw : "";
   const uiRaw = typeof src.uiStyle === "string" ? src.uiStyle.trim().toLowerCase() : "";
   const uiStyle = uiRaw === "claude-code" || uiRaw === "codex" || uiRaw === "opencode" ? uiRaw : "antigravity";
   const pmRaw = typeof src.pileMode === "string" ? src.pileMode.trim().toLowerCase() : "";
   const validPm = pmRaw === "none" || pmRaw === "light" || pmRaw === "heavy" ? pmRaw : "";
-  const pileMode = src.pile === false ? "none" : (validPm || DEFAULT_AUTUMN_LEAVES.pileMode);
+  const pileMode = src.pile === false ? "none" : (validPm || defaults.pileMode);
   const pile = pileMode !== "none";
 
   return {
     enabled: Boolean(src.enabled),
-    mode: "autumn",
+    mode,
     isLight: Boolean(src.isLight),
-    density: clamp(src.density, 15, 100, DEFAULT_AUTUMN_LEAVES.density),
-    wind: clamp(src.wind, 0, 100, DEFAULT_AUTUMN_LEAVES.wind),
-    fallHeight: clamp(src.fallHeight, 80, 360, DEFAULT_AUTUMN_LEAVES.fallHeight),
+    density: clamp(src.density, 15, 100, defaults.density),
+    wind: clamp(src.wind, 0, 100, defaults.wind),
+    fallHeight: clamp(src.fallHeight, 80, 360, defaults.fallHeight),
     pile,
     pileMode,
-    pileAmount: clamp(src.pileAmount, 25, 250, DEFAULT_AUTUMN_LEAVES.pileAmount),
+    pileAmount: clamp(src.pileAmount, 25, 250, defaults.pileAmount),
     pileCursor: src.pileCursor !== false,
     cornerGlow: src.cornerGlow !== false,
     typingGust: src.typingGust !== false,
     cursorRepel: src.cursorRepel !== false,
     cursorFade: src.cursorFade === true,
-    cursorStrength: clamp(src.cursorStrength, 10, 200, DEFAULT_AUTUMN_LEAVES.cursorStrength),
+    cursorStrength: clamp(src.cursorStrength, 10, 200, defaults.cursorStrength),
     pauseOnBlur: src.pauseOnBlur !== false,
     fpsMode: normalizeSeasonalFpsMode(src.fpsMode),
     palette,
@@ -584,47 +584,12 @@ function normalizeAutumnLeavesConfig(raw) {
   };
 }
 
-function normalizeSnowConfig(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const clamp = (val, lo, hi, fb) => {
-    if (val === null || val === undefined || val === "") return fb;
-    const n = Number(val);
-    if (!Number.isFinite(n)) return fb;
-    return Math.min(hi, Math.max(lo, Math.round(n)));
-  };
-  const palRaw = typeof src.palette === "string" ? src.palette.trim().toLowerCase() : "";
-  const palette = Object.prototype.hasOwnProperty.call(SNOW_PALETTES, palRaw) ? palRaw : DEFAULT_SNOW_CONFIG.palette;
-  const accentRaw = typeof src.accentColor === "string" ? src.accentColor.trim() : "";
-  const accentColor = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(accentRaw) ? accentRaw : "";
-  const uiRaw = typeof src.uiStyle === "string" ? src.uiStyle.trim().toLowerCase() : "";
-  const uiStyle = uiRaw === "claude-code" || uiRaw === "codex" || uiRaw === "opencode" ? uiRaw : "antigravity";
-  const pmRaw = typeof src.pileMode === "string" ? src.pileMode.trim().toLowerCase() : "";
-  const validPm = pmRaw === "none" || pmRaw === "light" || pmRaw === "heavy" ? pmRaw : "";
-  const pileMode = src.pile === false ? "none" : (validPm || DEFAULT_SNOW_CONFIG.pileMode);
-  const pile = pileMode !== "none";
+function normalizeAutumnLeavesConfig(raw) {
+  return normalizeSeasonalModeConfig(raw, "autumn", DEFAULT_AUTUMN_LEAVES, AUTUMN_PALETTES);
+}
 
-  return {
-    enabled: Boolean(src.enabled),
-    mode: "snow",
-    isLight: Boolean(src.isLight),
-    density: clamp(src.density, 15, 100, DEFAULT_SNOW_CONFIG.density),
-    wind: clamp(src.wind, 0, 100, DEFAULT_SNOW_CONFIG.wind),
-    fallHeight: clamp(src.fallHeight, 80, 360, DEFAULT_SNOW_CONFIG.fallHeight),
-    pile,
-    pileMode,
-    pileAmount: clamp(src.pileAmount, 25, 250, DEFAULT_SNOW_CONFIG.pileAmount),
-    pileCursor: src.pileCursor !== false,
-    cornerGlow: src.cornerGlow !== false,
-    typingGust: src.typingGust !== false,
-    cursorRepel: src.cursorRepel !== false,
-    cursorFade: src.cursorFade === true,
-    cursorStrength: clamp(src.cursorStrength, 10, 200, DEFAULT_SNOW_CONFIG.cursorStrength),
-    pauseOnBlur: src.pauseOnBlur !== false,
-    fpsMode: normalizeSeasonalFpsMode(src.fpsMode),
-    palette,
-    accentColor,
-    uiStyle,
-  };
+function normalizeSnowConfig(raw) {
+  return normalizeSeasonalModeConfig(raw, "snow", DEFAULT_SNOW_CONFIG, SNOW_PALETTES);
 }
 
 function normalizeSeasonalConfig(raw) {
@@ -860,6 +825,15 @@ function createAutumnLeavesEngine(opts) {
   const IDLE_FRAME_MS = 1000 / 30;
   const BOOST_FRAME_MS = 1000 / 60;
   const isBlurPaused = () => Boolean(windowBlurred && config.pauseOnBlur !== false);
+  const isHostModalPaused = () => {
+    const root = doc && doc.documentElement;
+    if (!root || typeof root.getAttribute !== "function") return false;
+    return (
+      root.getAttribute("data-rudex-modal-open") === "1" ||
+      root.getAttribute("data-rudex-annotator-open") === "1" ||
+      root.getAttribute("data-rudex-animating") === "1"
+    );
+  };
   const getTargetFrameIntervalMs = (wallNow) => {
     const mode = config.fpsMode || "auto";
     if (mode === "120") return 0; // Native display refresh rate (120/144/240 Hz)
@@ -947,8 +921,17 @@ function createAutumnLeavesEngine(opts) {
   let mediaQueryList = null;
   let mediaQueryHandler = null;
   let visibilityHandler = null;
+  let visibilitySyncRafId = 0;
+  const cancelVisibilitySyncRaf = () => {
+    if (visibilitySyncRafId && win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(visibilitySyncRafId); } catch (_e) {}
+    }
+    visibilitySyncRafId = 0;
+  };
   let windowBlurHandler = null;
   let windowFocusHandler = null;
+  let modalPauseObserver = null;
+  let seasonalWakeHandler = null;
   let fixedSyncHandler = null;
   let fixedScrollRafId = null;
   let fixedListenersAttached = false;
@@ -4953,21 +4936,24 @@ function createAutumnLeavesEngine(opts) {
     const sparkSprite = getSoftGlowSprite(tone.spark, "autspark");
 
     // 1. Floating golden pollen / bokeh dust motes
-    for (let i = 0; i < entry.pollen.length; i += 1) {
-      const d = entry.pollen[i];
-      const edgeA = computeEdgeAlpha(d.x, d.y, d.r + 2, cw, ch);
-      const spawnA = smoothstep(0, d.fadeInDur || 0.78, d.age === undefined ? 1 : d.age);
-      const endA = d.fading ? (1 - smoothstep(0, 1, d.fadeOut || 0)) : 1;
-      const twinkle = 0.50 + 0.50 * Math.sin(d.phase * 1.6);
-      const a = d.alpha * edgeA * spawnA * endA * twinkle;
-      if (a <= 0.01) continue;
+    if (entry.pollen.length > 0) {
+      const canDrawSprite = Boolean(sparkSprite && typeof ctx.drawImage === "function");
       ctx.save();
-      ctx.globalAlpha = a;
-      if (sparkSprite && typeof ctx.drawImage === "function") {
-        const dd = d.r * 2.8;
-        ctx.drawImage(sparkSprite, d.x - dd * 0.5, d.y - dd * 0.5, dd, dd);
-      } else {
-        drawSoftDisc(ctx, d.x, d.y, d.r, tone.pollen[d.colorIdx % tone.pollen.length]);
+      for (let i = 0; i < entry.pollen.length; i += 1) {
+        const d = entry.pollen[i];
+        const edgeA = computeEdgeAlpha(d.x, d.y, d.r + 2, cw, ch);
+        const spawnA = smoothstep(0, d.fadeInDur || 0.78, d.age === undefined ? 1 : d.age);
+        const endA = d.fading ? (1 - smoothstep(0, 1, d.fadeOut || 0)) : 1;
+        const twinkle = 0.50 + 0.50 * Math.sin(d.phase * 1.6);
+        const a = d.alpha * edgeA * spawnA * endA * twinkle;
+        if (a <= 0.01) continue;
+        ctx.globalAlpha = a;
+        if (canDrawSprite) {
+          const dd = d.r * 2.8;
+          ctx.drawImage(sparkSprite, d.x - dd * 0.5, d.y - dd * 0.5, dd, dd);
+        } else {
+          drawSoftDisc(ctx, d.x, d.y, d.r, tone.pollen[d.colorIdx % tone.pollen.length]);
+        }
       }
       ctx.restore();
     }
@@ -4991,22 +4977,28 @@ function createAutumnLeavesEngine(opts) {
     }
 
     // 3. Soft approaching landing shadows on top rim as leaves near touchdown
-    if (config.pile) {
+    if (config.pile && entry.leaves.length > 0) {
+      const rimBaseY = getRimBaseY();
+      const shadowMul = config.isLight ? 0.18 : 0.28;
+      let shadowStateSaved = false;
       for (let i = 0; i < entry.leaves.length; i += 1) {
         const lf = entry.leaves[i];
         if (lf.fading || !lf.canSettle) continue;
         const lx = lf.x - FALL_PAD_X;
         if (lx < spRim.startX || lx > spRim.endX) continue;
-        const surfY = getRimBaseY() - (entry.leafDrift ? sampleDrift(entry.leafDrift, lx, m, 2) : 0);
+        const surfY = rimBaseY - (entry.leafDrift ? sampleDrift(entry.leafDrift, lx, m, 2) : 0);
         const dist = surfY - lf.y;
         if (dist <= 0 || dist >= 26) continue;
+        if (!shadowStateSaved) {
+          ctx.save();
+          ctx.fillStyle = tone.shadow;
+          shadowStateSaved = true;
+        }
         const prox = 1 - dist / 26;
-        ctx.save();
-        ctx.globalAlpha = prox * prox * (config.isLight ? 0.18 : 0.28) * lf.alphaScale;
-        ctx.fillStyle = tone.shadow;
+        ctx.globalAlpha = prox * prox * shadowMul * lf.alphaScale;
         drawSoftEllipse(ctx, lf.x, surfY + 0.2, lf.size * (0.45 + 0.36 * prox), Math.max(0.8, lf.size * 0.14), 0);
-        ctx.restore();
       }
+      if (shadowStateSaved) ctx.restore();
     }
 
     // 4. Multi-layer accumulated top-rim leaf pile & subtle under-bed
@@ -5874,11 +5866,23 @@ function createAutumnLeavesEngine(opts) {
       visibilityHandler = () => {
         docHidden = Boolean(doc.hidden);
         if (docHidden) {
+          cancelVisibilitySyncRaf();
           stopRaf();
         } else if (active && !destroyed) {
           lastTickMs = 0;
-          syncAnchors();
-          if (!reducedMotion && !isBlurPaused()) ensureRafRunning();
+          if (win && typeof win.requestAnimationFrame === "function") {
+            if (!visibilitySyncRafId) {
+              visibilitySyncRafId = win.requestAnimationFrame(() => {
+                visibilitySyncRafId = 0;
+                if (destroyed || !active || docHidden) return;
+                syncAnchors();
+                if (!reducedMotion && !isBlurPaused() && !isHostModalPaused()) ensureRafRunning();
+              });
+            }
+          } else {
+            syncAnchors();
+            if (!reducedMotion && !isBlurPaused() && !isHostModalPaused()) ensureRafRunning();
+          }
         }
       };
       doc.addEventListener("visibilitychange", visibilityHandler);
@@ -5908,11 +5912,35 @@ function createAutumnLeavesEngine(opts) {
             if (entry.fixedMode) entry.fixedPosDirty = true;
           });
           lastTickMs = 0;
-          if (!reducedMotion) ensureRafRunning();
+          if (!reducedMotion && !isHostModalPaused()) ensureRafRunning();
         }
       };
       win.addEventListener("blur", windowBlurHandler, { passive: true });
       win.addEventListener("focus", windowFocusHandler, { passive: true });
+    }
+
+    const syncHostModalPause = () => {
+      if (isHostModalPaused()) {
+        stopRaf();
+      } else if (active && !destroyed && !reducedMotion && !docHidden && !isBlurPaused()) {
+        lastTickMs = 0;
+        ensureRafRunning();
+      }
+    };
+    if (!modalPauseObserver && doc && doc.documentElement && win && typeof win.MutationObserver === "function") {
+      try {
+        modalPauseObserver = new win.MutationObserver(syncHostModalPause);
+        modalPauseObserver.observe(doc.documentElement, {
+          attributes: true,
+          attributeFilter: ["data-rudex-modal-open", "data-rudex-annotator-open", "data-rudex-animating"],
+        });
+      } catch (_e) {
+        modalPauseObserver = null;
+      }
+    }
+    if (!seasonalWakeHandler && win && typeof win.addEventListener === "function") {
+      seasonalWakeHandler = syncHostModalPause;
+      try { win.addEventListener("rudex:seasonal-wake", seasonalWakeHandler, { passive: true }); } catch (_e) {}
     }
   };
 
@@ -5957,6 +5985,7 @@ function createAutumnLeavesEngine(opts) {
       mediaQueryHandler = null;
     }
     if (visibilityHandler && doc && typeof doc.removeEventListener === "function") {
+      cancelVisibilitySyncRaf();
       try { doc.removeEventListener("visibilitychange", visibilityHandler); } catch (_e) {}
       visibilityHandler = null;
     }
@@ -5967,6 +5996,14 @@ function createAutumnLeavesEngine(opts) {
     if (windowFocusHandler && win && typeof win.removeEventListener === "function") {
       try { win.removeEventListener("focus", windowFocusHandler); } catch (_e) {}
       windowFocusHandler = null;
+    }
+    if (modalPauseObserver) {
+      try { modalPauseObserver.disconnect(); } catch (_e) {}
+      modalPauseObserver = null;
+    }
+    if (seasonalWakeHandler && win && typeof win.removeEventListener === "function") {
+      try { win.removeEventListener("rudex:seasonal-wake", seasonalWakeHandler); } catch (_e) {}
+      seasonalWakeHandler = null;
     }
     windowBlurred = false;
     if (fixedListenersAttached && win && typeof win.removeEventListener === "function") {
@@ -5999,7 +6036,7 @@ function createAutumnLeavesEngine(opts) {
 
   const frameTick = (ts) => {
     rafId = null;
-    if (!active || destroyed || reducedMotion || docHidden || isBlurPaused()) return;
+    if (!active || destroyed || reducedMotion || docHidden || isBlurPaused() || isHostModalPaused()) return;
     if (targets.size === 0) return;
 
     const wallNow = nowMs();
@@ -6075,13 +6112,13 @@ function createAutumnLeavesEngine(opts) {
       stepAndRenderEntry(entry, dt, false, wallNow);
     });
 
-    if (active && !destroyed && !reducedMotion && !docHidden && !isBlurPaused() && win && typeof win.requestAnimationFrame === "function") {
+    if (active && !destroyed && !reducedMotion && !docHidden && !isBlurPaused() && !isHostModalPaused() && win && typeof win.requestAnimationFrame === "function") {
       rafId = win.requestAnimationFrame(frameTick);
     }
   };
 
   const ensureRafRunning = () => {
-    if (!active || destroyed || reducedMotion || docHidden || isBlurPaused() || targets.size === 0) return;
+    if (!active || destroyed || reducedMotion || docHidden || isBlurPaused() || isHostModalPaused() || targets.size === 0) return;
     if (rafId !== null) return;
     if (!win || typeof win.requestAnimationFrame !== "function") {
       renderStaticFrameAll();
@@ -6343,7 +6380,7 @@ function createAutumnLeavesEngine(opts) {
       } else if (reducedMotion) {
         stopRaf();
         renderStaticFrameAll();
-      } else if (!docHidden && !windowBlurred) {
+      } else if (!docHidden && !isBlurPaused() && !isHostModalPaused()) {
         ensureRafRunning();
       }
     } finally {
@@ -6416,6 +6453,14 @@ function createAutumnLeavesEngine(opts) {
         entry.prevCursorLx = NaN;
         entry.rapidInputStreak = 0;
         entry.topUpHeavyPile = false;
+        entry.snowBodyGrad = null;
+        entry.snowBodyGradKey = "";
+        entry.snowCrestGrad = null;
+        entry.snowCrestGradKey = "";
+        entry.snowGradCtx = null;
+        entry.autumnBedGrad = null;
+        entry.autumnBedGradKey = "";
+        entry.autumnGradCtx = null;
       }
       if (cursorFadeTurnedOff) {
         for (let i = 0; i < entry.leaves.length; i += 1) entry.leaves[i].cursorTouch = 0;
@@ -6482,10 +6527,10 @@ function createAutumnLeavesEngine(opts) {
     syncAnchors();
     if (isBlurPaused()) {
       stopRaf();
-    } else if (!reducedMotion && !docHidden && targets.size > 0) {
+    } else if (!reducedMotion && !docHidden && !isHostModalPaused() && targets.size > 0) {
       ensureRafRunning();
     }
-    if (hadTargets && (modeChanged || visualChanged || pileChanged || pileModeChanged || pileAmountChanged || fallHeightDelta !== 0) && !reducedMotion) {
+    if (hadTargets && !docHidden && (modeChanged || visualChanged || pileChanged || pileModeChanged || pileAmountChanged || fallHeightDelta !== 0) && !reducedMotion) {
       renderStaticFrameAll();
     }
   };

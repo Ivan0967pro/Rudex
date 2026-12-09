@@ -19,7 +19,8 @@ namespace WinPilot
         public static int Main(string[] args)
         {
             NativeWin32.InitDpiAwareness();
-            Console.OutputEncoding = new UTF8Encoding(false);
+            try { Console.OutputEncoding = new UTF8Encoding(false); } catch { }
+            CleanupStaleOldBinaries();
 
             if (args == null || args.Length == 0)
             {
@@ -122,6 +123,35 @@ namespace WinPilot
                 Dictionary<string, object> parsed = JsonLite.ParseObject(resp);
                 return JsonLite.GetBool(parsed, "ok", false) ? 0 : 1;
             }
+        }
+
+        private static void CleanupStaleOldBinaries()
+        {
+            // Sweep leftover *.old* files created by live Windows binary swaps (install.js rename-aside on EBUSY/EPERM).
+            try
+            {
+                string selfPath = null;
+                try { selfPath = Assembly.GetExecutingAssembly().Location; } catch { selfPath = null; }
+                string dir = !string.IsNullOrEmpty(selfPath)
+                    ? System.IO.Path.GetDirectoryName(selfPath)
+                    : AppDomain.CurrentDomain.BaseDirectory;
+                if (string.IsNullOrEmpty(dir) || !System.IO.Directory.Exists(dir)) return;
+                string[] stale = System.IO.Directory.GetFiles(dir, "*.old*");
+                for (int i = 0; i < stale.Length; i++)
+                {
+                    string f = stale[i];
+                    if (!string.IsNullOrEmpty(selfPath) &&
+                        string.Equals(f, selfPath, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string name = System.IO.Path.GetFileName(f);
+                    if (string.IsNullOrEmpty(name)) continue;
+                    bool isKnown = name.StartsWith("rudex-pc", StringComparison.OrdinalIgnoreCase) ||
+                                   name.StartsWith("Interop.UIAutomationClient", StringComparison.OrdinalIgnoreCase);
+                    if (!isKnown) continue;
+                    try { System.IO.File.Delete(f); } catch { }
+                }
+            }
+            catch { }
         }
 
         private static string NormalizeToolName(string name)

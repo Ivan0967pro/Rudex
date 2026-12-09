@@ -300,7 +300,10 @@ function buildStudioStyles() {
     /* === Floating Widget (GPU-composited animations, zero layout-property transitions) === */
     .widget-wrap {
       position: fixed;
-      z-index: 40;
+      z-index: 80;
+      pointer-events: auto;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
       user-select: none;
       -webkit-user-select: none;
       touch-action: none;
@@ -985,6 +988,7 @@ function buildStudioStyles() {
       flex-shrink: 0;
       transition: background-color 0.14s var(--rx-ease-out), color 0.14s var(--rx-ease-out), transform 0.1s var(--rx-ease-out);
     }
+    .icon-btn svg { pointer-events: none; }
     .icon-btn:active { transform: scale(0.93); }
     .icon-btn:hover { background: var(--rx-hover); color: var(--rx-fg-strong); }
     .icon-btn.is-primary { color: var(--rx-fg); }
@@ -1336,6 +1340,13 @@ function buildStudioStyles() {
     .studio-root[data-studio-theme="claude-light"] .modal-backdrop:not(.is-appearance-live) {
       background: rgba(15, 23, 42, 0.30);
     }
+    .modal-backdrop.is-opening {
+      will-change: opacity;
+    }
+    .modal-backdrop:not(.is-appearance-live) {
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
     .modal-backdrop.is-appearance-live {
       background: transparent;
       backdrop-filter: none;
@@ -1349,6 +1360,7 @@ function buildStudioStyles() {
     .modal-shell {
       position: relative;
       pointer-events: auto;
+      contain: layout style paint;
       zoom: var(--rx-studio-zoom);
       width: min(980px, calc((100vw - 40px) / var(--rx-studio-zoom)));
       height: min(690px, calc((100vh - 44px) / var(--rx-studio-zoom)));
@@ -1375,6 +1387,13 @@ function buildStudioStyles() {
       backdrop-filter: blur(var(--rx-studio-blur));
       -webkit-backdrop-filter: blur(var(--rx-studio-blur));
       animation: rxDrawerIn 0.15s ease-out;
+    }
+    .modal-shell.is-appearance-live:not(.is-opening) {
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
+    .modal-shell.is-opening {
+      will-change: transform, opacity;
     }
     .modal-shell.is-resize-holding {
       border-color: color-mix(in srgb, var(--rx-accent) 62%, var(--rx-border-strong));
@@ -2317,7 +2336,7 @@ function buildStudioStyles() {
       background: color-mix(in srgb, var(--rx-accent) 88%, #ffffff);
       border-color: color-mix(in srgb, var(--rx-accent) 88%, #ffffff);
     }
-    .studio-root[data-theme="light"] .btn-primary:hover:not(:disabled),
+    .studio-root[data-theme="light"]:not([data-studio-theme="claude-dark"]) .btn-primary:hover:not(:disabled),
     .studio-root[data-studio-theme="claude-light"] .btn-primary:hover:not(:disabled) {
       background: color-mix(in srgb, var(--rx-accent) 88%, #000000);
       border-color: color-mix(in srgb, var(--rx-accent) 88%, #000000);
@@ -3549,6 +3568,10 @@ function buildStudioStyles() {
       z-index: 2147483145;
       pointer-events: none;
     }
+    .le-popover-mount > * {
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
     .live-edit-popover {
       pointer-events: auto;
       width: min(378px, calc(100vw - 24px));
@@ -3653,6 +3676,8 @@ function buildStudioStyles() {
     .update-toast-mount.is-left-bottom { left: 18px; right: auto; top: auto; bottom: 18px; }
     .update-toast {
       pointer-events: auto;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
       width: min(352px, calc(100vw - 28px));
       padding: 14px 16px;
       border-radius: 16px;
@@ -4934,6 +4959,209 @@ function buildStudioStyles() {
     .editor-box::-webkit-scrollbar-thumb,
     .le-textarea::-webkit-scrollbar-thumb { background: var(--rx-border-strong); border-radius: 999px; }
     .studio-root ::-webkit-scrollbar-corner { background: transparent; }
+
+    /* === Multi-VPS 3-Mode Onboarding Wizard & Responsive Rows === */
+    .rx-ssh-form-card {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      border-color: color-mix(in srgb, var(--rx-accent) 62%, var(--rx-border-strong));
+    }
+    .rx-ssh-form-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .rx-ssh-mode-tabs {
+      width: 100%;
+    }
+    .rx-ssh-mode-tabs .subtab-btn {
+      flex: 1 1 0;
+      text-align: center;
+      padding: 6px 10px;
+      font-size: 11.5px;
+    }
+    .rx-ssh-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+      min-width: 0;
+    }
+    .rx-ssh-field-label {
+      color: var(--rx-muted);
+      font-weight: 500;
+    }
+    .rx-ssh-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .rx-ssh-grid-3 {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 88px;
+      gap: 8px;
+    }
+    .rx-ssh-grid-host {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 84px;
+      gap: 8px;
+    }
+    .rx-ssh-grid-2 > *,
+    .rx-ssh-grid-3 > *,
+    .rx-ssh-grid-host > * {
+      min-width: 0;
+    }
+    .rx-ssh-pass-wrap,
+    .rx-ssh-inline-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .rx-ssh-pass-wrap .text-input,
+    .rx-ssh-inline-row .text-input {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .rx-ssh-step {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: var(--rx-r-sm, 8px);
+      background: color-mix(in srgb, var(--rx-bg) 72%, var(--rx-surface));
+      border: 1px solid var(--rx-border);
+    }
+    .rx-ssh-step-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .rx-ssh-step-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--rx-fg-strong);
+      min-width: 0;
+    }
+    .rx-ssh-step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 19px;
+      height: 19px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--rx-accent) 18%, var(--rx-surface-2));
+      color: var(--rx-accent);
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .rx-ssh-code-box {
+      font-family: var(--rx-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--rx-fg-strong);
+      background: var(--rx-bg);
+      border: 1px solid var(--rx-border-strong);
+      border-radius: 8px;
+      padding: 8px 10px;
+      word-break: break-all;
+      white-space: pre-wrap;
+      max-height: 118px;
+      overflow-y: auto;
+      user-select: all;
+    }
+    .rx-ssh-textarea {
+      font-family: var(--rx-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+      font-size: 11px;
+      line-height: 1.45;
+      min-height: 76px;
+      resize: vertical;
+    }
+    .rx-ssh-status {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 11px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      line-height: 1.42;
+      border: 1px solid var(--rx-border-strong);
+      background: var(--rx-surface-2);
+      color: var(--rx-fg);
+      word-break: break-word;
+    }
+    .rx-ssh-status.is-ok {
+      background: var(--rx-success-soft);
+      border-color: color-mix(in srgb, var(--rx-success) 38%, transparent);
+      color: var(--rx-success);
+    }
+    .rx-ssh-status.is-err {
+      background: var(--rx-danger-soft);
+      border-color: color-mix(in srgb, var(--rx-danger) 40%, transparent);
+      color: var(--rx-danger);
+    }
+    .rx-ssh-status.is-warn {
+      background: var(--rx-warning-soft);
+      border-color: color-mix(in srgb, var(--rx-warning) 40%, transparent);
+      color: var(--rx-warning);
+    }
+    .rx-ssh-status.is-busy {
+      background: color-mix(in srgb, var(--rx-accent) 12%, transparent);
+      border-color: color-mix(in srgb, var(--rx-accent) 36%, transparent);
+      color: var(--rx-fg-strong);
+    }
+    .rx-ssh-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--rx-bg) 56%, var(--rx-surface));
+      border: 1px solid var(--rx-border);
+      cursor: pointer;
+    }
+    .rx-ssh-form-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 2px;
+    }
+    .rx-ssh-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+    .rx-ssh-code-box::-webkit-scrollbar { width: 5px; height: 5px; }
+    .rx-ssh-code-box::-webkit-scrollbar-track { background: transparent; }
+    .rx-ssh-code-box::-webkit-scrollbar-thumb { background: var(--rx-border-strong); border-radius: 999px; }
+    @container studio-main (max-width: 500px) {
+      .rx-ssh-mode-tabs {
+        flex-wrap: wrap;
+        border-radius: 12px;
+      }
+      .rx-ssh-mode-tabs .subtab-btn {
+        flex: 1 1 auto;
+      }
+      .rx-ssh-grid-2,
+      .rx-ssh-grid-3,
+      .rx-ssh-grid-host {
+        grid-template-columns: 1fr !important;
+      }
+    }
 
     @media (max-width: 860px) {
       .modal-backdrop { padding: 12px; }

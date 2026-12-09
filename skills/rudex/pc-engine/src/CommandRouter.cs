@@ -21,6 +21,18 @@ namespace WinPilot
         private bool _preferBackground;
         private byte[] _preActionHash;
         private long _preActionHwnd;
+        private ulong _preActionDHash;
+        private long _preActionDHashHwnd;
+        private bool _preActionDHashValid;
+        private bool _lastBatchMutated;
+        private bool _lastBatchGlobalMutated;
+
+        private static readonly object _cdpProbeLock = new object();
+        private static DateTime _cdpLastProbeUtc = DateTime.MinValue;
+        private static bool _cdpLastReady;
+        private static int _cdpLastPort = 9222;
+        private static double _cdpLastFileAgeSec = -1.0;
+        private static bool _cdpLastHasFile;
 
         private sealed class LastCaptureMeta
         {
@@ -161,9 +173,8 @@ namespace WinPilot
 
                 if (cfg.HudEnabled && IsActiveHudTool(lowTool) && JsonLite.GetBool(args, "hud", true))
                 {
-                    LiveHudOverlay.EnsureStarted(_radar, _uia);
                     useHudSession = true;
-                    LiveHudOverlay.ShowSessionStatus(FormatHudToolLabel(lowTool), 15000);
+                    HudEnsureAndShowSession(_radar, _uia, FormatHudToolLabel(lowTool), 15000);
                 }
 
                 NativeWin32.ResetFailSafeBaseline();
@@ -172,8 +183,17 @@ namespace WinPilot
                 switch (lowTool)
                 {
                     case "desktop_run":
-                        data = HandleRun(args);
-                        _radar.InvalidateObserve();
+                        _lastBatchMutated = true;
+                        _lastBatchGlobalMutated = false;
+                        try
+                        {
+                            data = HandleRun(args);
+                        }
+                        finally
+                        {
+                            if (_lastBatchGlobalMutated) _radar.InvalidateObserve(0);
+                            else if (_lastBatchMutated) _radar.InvalidateObserve(_activeHwnd);
+                        }
                         break;
                     case "desktop_context":
                         data = HandleContext(args);
@@ -184,7 +204,7 @@ namespace WinPilot
                             return MakeError("Host Shell (desktop_shell) отключён в настройках Rudex Studio -> Управление ПК.", sw.ElapsedMilliseconds);
                         }
                         data = HandleShell(args);
-                        _radar.InvalidateObserve();
+                        _radar.InvalidateObserve(0);
                         break;
                     case "desktop_snapshot":
                         data = HandleSnapshot(args);
@@ -205,12 +225,27 @@ namespace WinPilot
                         data = HandleCrop(args);
                         break;
                     case "desktop_act":
-                        data = HandleAct(args);
-                        _radar.InvalidateObserve();
+                        try
+                        {
+                            data = HandleAct(args);
+                        }
+                        finally
+                        {
+                            _radar.InvalidateObserve(_activeHwnd);
+                        }
                         break;
                     case "desktop_batch":
-                        data = HandleBatch(args);
-                        _radar.InvalidateObserve();
+                        _lastBatchMutated = true;
+                        _lastBatchGlobalMutated = false;
+                        try
+                        {
+                            data = HandleBatch(args);
+                        }
+                        finally
+                        {
+                            if (_lastBatchGlobalMutated) _radar.InvalidateObserve(0);
+                            else if (_lastBatchMutated) _radar.InvalidateObserve(_activeHwnd);
+                        }
                         break;
                     case "desktop_wait":
                         data = HandleWait(args);
@@ -238,7 +273,7 @@ namespace WinPilot
                 sw.Stop();
                 if (ex.Message != null && ex.Message.StartsWith("ABORTED_BY_FAILSAFE", StringComparison.Ordinal))
                 {
-                    LiveHudOverlay.Hide();
+                    if (PcConfig.Current.HudEnabled) HudHide();
                     useHudSession = false;
                 }
                 Dictionary<string, object> errObj = MakeError(ex.Message, sw.ElapsedMilliseconds);
@@ -259,7 +294,7 @@ namespace WinPilot
                 if (useHudSession && !isLivePaint)
                 {
                     // Hide HUD cleanly as soon as the PC tool finishes (never leave a 15-second sticky pill on screen!)
-                    LiveHudOverlay.Hide();
+                    HudHide();
                 }
                 _radar.EndBusy();
             }
@@ -282,9 +317,22 @@ namespace WinPilot
 
             long reqHwnd = JsonLite.GetLong(args, "hwnd", 0);
             string reqWin = JsonLite.GetStr(args, "window", null);
-            WindowInfo target = (reqHwnd != 0 || !string.IsNullOrEmpty(reqWin))
-                ? NativeWin32.FindWindow(reqHwnd, reqWin)
-                : NativeWin32.FindWindow(0, null);
+            WindowInfo target = null;
+            if (reqHwnd != 0)
+            {
+                for (int i = 0; i < wins.Count; i++) { if (wins[i].Hwnd == reqHwnd) { target = wins[i]; break; } }
+                if (target == null) target = NativeWin32.GetWindowInfoByHwnd(reqHwnd);
+            }
+            else if (!string.IsNullOrEmpty(reqWin))
+            {
+                target = NativeWin32.MatchWindowInList(wins, reqWin);
+            }
+            else
+            {
+                long fgNow = NativeWin32.GetForegroundWindow().ToInt64();
+                for (int i = 0; i < wins.Count; i++) { if (wins[i].Hwnd == fgNow) { target = wins[i]; break; } }
+                if (target == null && wins.Count > 0) target = wins[0];
+            }
             if (target != null) _activeHwnd = target.Hwnd;
 
             string filter = JsonLite.GetStr(args, "filter", null);
@@ -351,11 +399,15 @@ namespace WinPilot
 
         private void ApplyAfterVerify(Dictionary<string, object> args, Dictionary<string, object> res)
         {
+            bool launchedNew = res.ContainsKey("_launched_new") && (res["_launched_new"] is bool) && ((bool)res["_launched_new"]);
+            if (res.ContainsKey("_launched_new")) res.Remove("_launched_new");
+            bool skipAfterWait = res.ContainsKey("_ended_with_sleep") && (res["_ended_with_sleep"] is bool) && ((bool)res["_ended_with_sleep"]);
+            if (res.ContainsKey("_ended_with_sleep")) res.Remove("_ended_with_sleep");
+
             string after = JsonLite.GetStr(args, "after", "none").ToLowerInvariant();
             if (after == "none" || string.IsNullOrEmpty(after)) return;
 
             long targetHwnd = _activeHwnd;
-            bool launchedNew = res.ContainsKey("_launched_new") && (res["_launched_new"] is bool) && ((bool)res["_launched_new"]);
             if (targetHwnd == 0 || (launchedNew && !_preferBackground))
             {
                 IntPtr fg = NativeWin32.GetForegroundWindow();
@@ -365,11 +417,7 @@ namespace WinPilot
                     _activeHwnd = targetHwnd;
                 }
             }
-            if (res.ContainsKey("_launched_new")) res.Remove("_launched_new");
             if (targetHwnd == 0) return;
-
-            bool skipAfterWait = res.ContainsKey("_ended_with_sleep") && (res["_ended_with_sleep"] is bool) && ((bool)res["_ended_with_sleep"]);
-            if (res.ContainsKey("_ended_with_sleep")) res.Remove("_ended_with_sleep");
 
             if (after == "scan")
             {
@@ -382,7 +430,13 @@ namespace WinPilot
             }
 
             int defaultWait = skipAfterWait ? 0 : (res.ContainsKey("ghost") && (res["ghost"] is bool) && ((bool)res["ghost"]) ? 70 : 185);
-            int waitMs = JsonLite.GetInt(args, "after_wait_ms", defaultWait);
+            int requestedWait = JsonLite.GetInt(args, "after_wait_ms", defaultWait);
+            // PC-4 fix: never stack after_wait_ms on top of a batch that already ended in wait_change / wait_settle / wait / sleep!
+            int waitMs = skipAfterWait ? 0 : requestedWait;
+            if (skipAfterWait && args.ContainsKey("after_wait_ms") && requestedWait > 0)
+            {
+                res["after_wait_skipped"] = true;
+            }
             if (waitMs > 0)
             {
                 bool alreadyChangedFromPre = false;
@@ -486,6 +540,7 @@ namespace WinPilot
             {
                 Dictionary<string, object> ocrArgs = new Dictionary<string, object>();
                 ocrArgs["hwnd"] = w.Hwnd;
+                ocrArgs["fresh"] = true;
                 Dictionary<string, object> ocrOut = HandleOcr(ocrArgs);
                 res["after_ocr_dsl"] = JsonLite.GetStr(ocrOut, "dsl", "");
                 res["ocr_count"] = JsonLite.GetInt(ocrOut, "count", 0);
@@ -539,7 +594,7 @@ namespace WinPilot
                 if (_preferBackground)
                     throw new InvalidOperationException("Background mode refused foreground global summon. Pass background: false to summon.");
                 bool withVoice = JsonLite.GetBool(args, "with_voice", false);
-                Dictionary<string, object> sum = LiveHudOverlay.TriggerGlobalOsSummon(withVoice, _radar, _uia);
+                Dictionary<string, object> sum = HudTriggerGlobalSummon(withVoice, _radar, _uia);
                 if (sum != null) return sum;
             }
             bool hit;
@@ -555,19 +610,134 @@ namespace WinPilot
             ObserveResult extObs = _radar.GetCachedObserveForHwnd(_radar.LastExternalHwnd, 8000);
             Dictionary<string, object> ctx = OsFusionEngine.BuildContextSnapshot(wins, fgWin, _radar.LastExternalHwnd, exp, _uia, includeClip, extObs);
             ctx["radar_win_hit"] = hit;
-            ctx["chrome_remote_debugging_ready"] = ProbeTcpPortOpen("127.0.0.1", 9222, 150);
+            int cdpPort;
+            bool hasDapFile;
+            double dapAgeSec;
+            bool cdpReady = CheckChromeCdpReadyCached(out cdpPort, out hasDapFile, out dapAgeSec);
+            ctx["chrome_remote_debugging_ready"] = cdpReady;
+            if (hasDapFile)
+            {
+                Dictionary<string, object> dap = new Dictionary<string, object>();
+                dap["port"] = cdpPort;
+                dap["age_sec"] = Math.Round(dapAgeSec, 1);
+                ctx["chrome_devtools_active_port"] = dap;
+            }
+            if (cdpReady)
+            {
+                bool chromeIsFg = fgWin != null && (fgWin.ProcessName ?? "").IndexOf("chrome", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!chromeIsFg)
+                {
+                    ctx["chrome_cdp_hint"] = "Chrome CDP is open, but Chrome is not foreground: Chrome 144+ --autoConnect shows an in-browser Allow consent prompt; if chrome-devtools list_pages hangs, bring Chrome forward briefly or ask user to click Allow.";
+                }
+            }
             return ctx;
+        }
+
+        private static bool CheckChromeCdpReadyCached(out int port, out bool hasFile, out double fileAgeSec)
+        {
+            DateTime now = DateTime.UtcNow;
+            lock (_cdpProbeLock)
+            {
+                if ((now - _cdpLastProbeUtc).TotalMilliseconds <= 3000.0)
+                {
+                    port = _cdpLastPort;
+                    hasFile = _cdpLastHasFile;
+                    fileAgeSec = _cdpLastFileAgeSec;
+                    return _cdpLastReady;
+                }
+            }
+
+            int probePort = 9222;
+            bool foundFile = false;
+            double ageSec = -1.0;
+            try
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (!string.IsNullOrEmpty(localApp))
+                {
+                    string dapPath = System.IO.Path.Combine(localApp, @"Google\Chrome\User Data\DevToolsActivePort");
+                    if (System.IO.File.Exists(dapPath))
+                    {
+                        foundFile = true;
+                        DateTime mtime = System.IO.File.GetLastWriteTimeUtc(dapPath);
+                        ageSec = Math.Max(0.0, (now - mtime).TotalSeconds);
+                        string[] lines = System.IO.File.ReadAllLines(dapPath);
+                        int parsed;
+                        if (lines != null && lines.Length > 0 && int.TryParse(lines[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) && parsed >= 1 && parsed <= 65535)
+                        {
+                            probePort = parsed;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            bool ready = ProbeTcpPortOpen("127.0.0.1", probePort, 150);
+            if (!ready && probePort != 9222)
+            {
+                if (ProbeTcpPortOpen("127.0.0.1", 9222, 150))
+                {
+                    ready = true;
+                    probePort = 9222;
+                }
+            }
+
+            lock (_cdpProbeLock)
+            {
+                _cdpLastProbeUtc = DateTime.UtcNow;
+                _cdpLastReady = ready;
+                _cdpLastPort = probePort;
+                _cdpLastHasFile = foundFile;
+                _cdpLastFileAgeSec = ageSec;
+            }
+            port = probePort;
+            hasFile = foundFile;
+            fileAgeSec = ageSec;
+            return ready;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HudEnsureAndShowSession(BackgroundRadar radar, Uia3Engine uia, string label, int ms)
+        {
+            LiveHudOverlay.EnsureStarted(radar, uia);
+            LiveHudOverlay.ShowSessionStatus(label, ms);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HudShowSession(string label, int ms)
+        {
+            LiveHudOverlay.ShowSessionStatus(label, ms);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HudShowStatus(string label, int ms)
+        {
+            LiveHudOverlay.ShowStatus(label, ms);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HudHide()
+        {
+            LiveHudOverlay.Hide();
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static Dictionary<string, object> HudTriggerGlobalSummon(bool withVoice, BackgroundRadar radar, Uia3Engine uia)
+        {
+            return LiveHudOverlay.TriggerGlobalOsSummon(withVoice, radar, uia);
         }
 
         private static bool ProbeTcpPortOpen(string host, int port, int timeoutMs)
         {
             System.Net.Sockets.TcpClient client = null;
             IAsyncResult ar = null;
+            bool signaled = false;
             try
             {
                 client = new System.Net.Sockets.TcpClient();
                 ar = client.BeginConnect(host, port, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(timeoutMs, false)) return false;
+                signaled = ar.AsyncWaitHandle.WaitOne(timeoutMs, false);
+                if (!signaled) return false;
                 client.EndConnect(ar);
                 return client.Connected;
             }
@@ -577,8 +747,8 @@ namespace WinPilot
             }
             finally
             {
-                if (ar != null) { try { ar.AsyncWaitHandle.Close(); } catch { } }
                 if (client != null) { try { client.Close(); } catch { } }
+                if (ar != null && signaled) { try { ar.AsyncWaitHandle.Close(); } catch { } }
             }
         }
 
@@ -589,9 +759,9 @@ namespace WinPilot
                 throw new InvalidOperationException("Мост Host Shell отключён пользователем в Rudex Studio -> Управление ПК.");
             }
             string act = JsonLite.GetStr(args, "action", "exec").ToLowerInvariant();
-            if (JsonLite.GetBool(args, "hud", true) && act != "list" && act != "read")
+            if (PcConfig.Current.HudEnabled && JsonLite.GetBool(args, "hud", true) && act != "list" && act != "read")
             {
-                LiveHudOverlay.ShowSessionStatus("Host Shell · выполнение команды", 30000);
+                HudShowSession("Host Shell · выполнение команды", 30000);
             }
             return ShellSessionManager.Execute(args);
         }
@@ -809,31 +979,34 @@ namespace WinPilot
                 List<WindowInfo> wins = NativeWin32.ListWindows();
                 List<object> items = new List<object>();
                 List<string> filterAliases = string.IsNullOrEmpty(filter) ? null : NativeWin32.ExpandWindowQueryAliases(filter);
-                for (int i = 0; i < wins.Count; i++)
+                using (NativeWin32.VirtualDesktopChecker vdm = new NativeWin32.VirtualDesktopChecker())
                 {
-                    WindowInfo w = wins[i];
-                    if (filterAliases != null && filterAliases.Count > 0)
+                    for (int i = 0; i < wins.Count; i++)
                     {
-                        string wt = (w.Title ?? "").ToLowerInvariant().Replace('ё', 'е');
-                        string wp = (w.ProcessName ?? "").ToLowerInvariant();
-                        bool matched = false;
-                        for (int a = 0; a < filterAliases.Count; a++)
+                        WindowInfo w = wins[i];
+                        if (filterAliases != null && filterAliases.Count > 0)
                         {
-                            if (wt.Contains(filterAliases[a]) || wp.Contains(filterAliases[a])) { matched = true; break; }
+                            string wt = (w.Title ?? "").ToLowerInvariant().Replace('ё', 'е');
+                            string wp = (w.ProcessName ?? "").ToLowerInvariant();
+                            bool matched = false;
+                            for (int a = 0; a < filterAliases.Count; a++)
+                            {
+                                if (wt.Contains(filterAliases[a]) || wp.Contains(filterAliases[a])) { matched = true; break; }
+                            }
+                            if (!matched) continue;
                         }
-                        if (!matched) continue;
+                        Dictionary<string, object> row = new Dictionary<string, object>();
+                        row["hwnd"] = w.Hwnd;
+                        row["title"] = w.Title;
+                        row["process"] = w.ProcessName;
+                        row["pid"] = w.Pid;
+                        row["rect"] = new int[] { w.Left, w.Top, w.Right - w.Left, w.Bottom - w.Top };
+                        row["fg"] = w.IsForeground;
+                        row["min"] = w.IsMinimized;
+                        row["max"] = w.IsMaximized;
+                        row["on_other_desktop"] = !vdm.IsOnCurrentDesktop(new IntPtr(w.Hwnd));
+                        items.Add(row);
                     }
-                    Dictionary<string, object> row = new Dictionary<string, object>();
-                    row["hwnd"] = w.Hwnd;
-                    row["title"] = w.Title;
-                    row["process"] = w.ProcessName;
-                    row["pid"] = w.Pid;
-                    row["rect"] = new int[] { w.Left, w.Top, w.Right - w.Left, w.Bottom - w.Top };
-                    row["fg"] = w.IsForeground;
-                    row["min"] = w.IsMinimized;
-                    row["max"] = w.IsMaximized;
-                    row["on_other_desktop"] = !NativeWin32.IsWindowOnCurrentVirtualDesktop(new IntPtr(w.Hwnd));
-                    items.Add(row);
                 }
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["count"] = items.Count;
@@ -903,16 +1076,21 @@ namespace WinPilot
                 Process[] all = Process.GetProcesses();
                 try
                 {
-                    Array.Sort(all, delegate(Process a, Process b)
+                    long[] wsBytes = new long[all.Length];
+                    int[] order = new int[all.Length];
+                    for (int i = 0; i < all.Length; i++)
                     {
-                        long ma = 0, mb = 0;
-                        try { ma = a.WorkingSet64; } catch { }
-                        try { mb = b.WorkingSet64; } catch { }
-                        return mb.CompareTo(ma);
+                        order[i] = i;
+                        try { wsBytes[i] = all[i].WorkingSet64; } catch { wsBytes[i] = 0; }
+                    }
+                    Array.Sort(order, delegate(int ia, int ib)
+                    {
+                        return wsBytes[ib].CompareTo(wsBytes[ia]);
                     });
-                    for (int i = 0; i < all.Length && procs.Count < maxProcs; i++)
+                    for (int oi = 0; oi < order.Length && procs.Count < maxProcs; oi++)
                     {
-                        Process p = all[i];
+                        int idx = order[oi];
+                        Process p = all[idx];
                         try
                         {
                             string pname = p.ProcessName ?? "";
@@ -922,8 +1100,7 @@ namespace WinPilot
                                 pname.ToLowerInvariant().IndexOf(filter, StringComparison.Ordinal) < 0 &&
                                 title.ToLowerInvariant().IndexOf(filter, StringComparison.Ordinal) < 0)
                                 continue;
-                            long memMb = 0;
-                            try { memMb = p.WorkingSet64 / (1024L * 1024L); } catch { }
+                            long memMb = wsBytes[idx] / (1024L * 1024L);
                             Dictionary<string, object> row = new Dictionary<string, object>();
                             row["pid"] = p.Id;
                             row["name"] = pname;
@@ -955,7 +1132,8 @@ namespace WinPilot
                 {
                     "system", "idle", "csrss", "wininit", "winlogon", "lsass", "services", "smss", "svchost", "explorer", "dwm", "antigravity", "rudex-pc", "language_server_windows_x64", "language_server"
                 };
-                int selfPid = Process.GetCurrentProcess().Id;
+                int selfPid;
+                using (Process curProc = Process.GetCurrentProcess()) selfPid = curProc.Id;
                 HashSet<int> protectedPids = NativeWin32.GetProtectedHostPids(selfPid);
                 int killed = 0;
                 if (targetPid > 0)
@@ -1308,7 +1486,7 @@ namespace WinPilot
                     IntPtr prevFg = NativeWin32.GetForegroundWindow();
                     bool wasMin = NativeWin32.IsIconic(h);
                     if (wasMin) NativeWin32.ShowWindowNoActivateSafe(h);
-                    System.Drawing.Rectangle wa = System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
+                    System.Drawing.Rectangle wa = NativeWin32.GetMonitorWorkArea(h, -1);
                     NativeWin32.SetWindowPos(h, IntPtr.Zero, wa.Left, wa.Top, wa.Width, wa.Height, NativeWin32.SWP_NOACTIVATE | 0x0004u);
                     if (wasMin && prevFg != IntPtr.Zero && prevFg != h && NativeWin32.IsWindow(prevFg))
                         NativeWin32.TuckWindowBehindUser(h, prevFg, false);
@@ -1320,18 +1498,56 @@ namespace WinPilot
             }
             else if (action == "restore")
             {
+                bool wasMin = NativeWin32.IsIconic(h);
                 if (_preferBackground)
                 {
                     IntPtr prevFg = NativeWin32.GetForegroundWindow();
-                    bool wasMin = NativeWin32.IsIconic(h);
                     NativeWin32.ShowWindowNoActivateSafe(h);
-                    if (wasMin && prevFg != IntPtr.Zero && prevFg != h && NativeWin32.IsWindow(prevFg))
-                        NativeWin32.TuckWindowBehindUser(h, prevFg, false);
+                    if (wasMin)
+                    {
+                        // Verify un-minimize actually took effect (some Chromium/Electron windows ignore SW_SHOWNOACTIVATE)
+                        for (int attempt = 0; attempt < 3; attempt++)
+                        {
+                            Thread.Sleep(40);
+                            if (!NativeWin32.IsIconic(h)) break;
+                            if (attempt == 1)
+                            {
+                                try { NativeWin32.ShowWindowAsync(h, NativeWin32.SW_SHOWNA); } catch { }
+                            }
+                        }
+                        if (!NativeWin32.IsIconic(h) && prevFg != IntPtr.Zero && prevFg != h && NativeWin32.IsWindow(prevFg))
+                            NativeWin32.TuckWindowBehindUser(h, prevFg, false);
+                    }
                 }
                 else
                 {
                     NativeWin32.ShowWindowAsync(h, NativeWin32.SW_RESTORE);
+                    if (wasMin)
+                    {
+                        for (int attempt = 0; attempt < 3; attempt++)
+                        {
+                            Thread.Sleep(35);
+                            if (!NativeWin32.IsIconic(h)) break;
+                        }
+                    }
                 }
+                bool stillMin = NativeWin32.IsIconic(h);
+                NativeWin32.RECT afterR = NativeWin32.GetAccurateWindowRect(h);
+                bool offscreenMin = stillMin || (afterR.Left <= -30000 && afterR.Top <= -30000);
+                Dictionary<string, object> rOut = new Dictionary<string, object>();
+                rOut["hwnd"] = win.Hwnd;
+                rOut["title"] = win.Title;
+                rOut["action"] = "restore";
+                rOut["restored"] = !offscreenMin;
+                rOut["still_minimized"] = offscreenMin;
+                rOut["rect"] = new int[] { afterR.Left, afterR.Top, afterR.Right - afterR.Left, afterR.Bottom - afterR.Top };
+                if (offscreenMin)
+                {
+                    rOut["hint"] = _preferBackground
+                        ? "Window stayed minimized under background:true (SW_SHOWNOACTIVATE ignored). Retry desktop_windows({action:'restore', hwnd:" + win.Hwnd.ToString(CultureInfo.InvariantCulture) + ", background:false}) or focus before observing."
+                        : "Window is still minimized after SW_RESTORE (it may be elevated under UIPI or animating).";
+                }
+                return rOut;
             }
             else if (action == "close")
             {
@@ -1367,11 +1583,8 @@ namespace WinPilot
             else if (action == "snap")
             {
                 string pos = JsonLite.GetStr(args, "position", JsonLite.GetStr(args, "side", "left")).Trim().ToLowerInvariant().Replace('-', '_');
-                System.Windows.Forms.Screen[] allScreens = System.Windows.Forms.Screen.AllScreens;
                 int monIdx = JsonLite.GetInt(args, "monitor", -1);
-                System.Drawing.Rectangle wa = (monIdx >= 0 && monIdx < allScreens.Length)
-                    ? allScreens[monIdx].WorkingArea
-                    : System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
+                System.Drawing.Rectangle wa = NativeWin32.GetMonitorWorkArea(h, monIdx);
                 int halfW = wa.Width / 2;
                 int halfH = wa.Height / 2;
                 int tx = wa.Left, ty = wa.Top, tw = wa.Width, th = wa.Height;
@@ -1623,7 +1836,7 @@ namespace WinPilot
             if (view == "crop") return HandleCrop(args);
             if (view == "context") return HandleContext(args);
             if (view == "snapshot") return HandleSnapshot(args);
-            if (view == "clipboard") return NativeWin32.GetClipboardRichInfo();
+            if (view == "clipboard") return NativeWin32.GetClipboardRichInfo(JsonLite.GetBool(args, "save_image", true));
             if (view == "audio") return NativeWin32.GetAudioState();
             if (view == "system") return NativeWin32.GetSystemInfo();
 
@@ -1633,18 +1846,28 @@ namespace WinPilot
             string mode = JsonLite.GetStr(args, "mode", "all");
             string format = JsonLite.GetStr(args, "format", "full").Trim().ToLowerInvariant();
             bool diff = JsonLite.GetBool(args, "diff", false);
+            bool forceFresh = JsonLite.GetBool(args, "fresh", false);
             int maxEl = JsonLite.GetInt(args, "max_elements", 150);
             bool autoOcr = JsonLite.GetBool(args, "auto_ocr_fallback", true);
             string engine = JsonLite.GetStr(args, "engine", "auto");
             string filter = JsonLite.GetStr(args, "filter", null);
             bool sampleColors = JsonLite.GetBool(args, "sample_colors", false);
+            bool isCompact = (format == "compact");
 
-            ObserveResult obs = _uia.Observe(win, mode, diff, maxEl, autoOcr, engine, filter, sampleColors);
+            bool obsCacheHit = false;
+            ObserveResult obs;
+            if (!diff && !sampleColors && !forceFresh)
+            {
+                obs = _radar.GetFreshObserve(win, mode, engine, filter, maxEl, 300, autoOcr, isCompact, out obsCacheHit);
+            }
+            else
+            {
+                obs = _uia.Observe(win, mode, diff, maxEl, autoOcr, engine, filter, sampleColors, isCompact && !diff);
+            }
             sw.Stop();
             Interlocked.Add(ref _totalObserveMs, sw.ElapsedMilliseconds);
             Interlocked.Increment(ref _observeCount);
 
-            bool isCompact = (format == "compact");
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["hwnd"] = obs.Hwnd;
             res["title"] = obs.WindowTitle;
@@ -1654,12 +1877,28 @@ namespace WinPilot
             res["total_elements"] = obs.TotalElements;
             res["interactive_count"] = obs.InteractiveCount;
             res["ref_count"] = obs.TotalElements;
+            if (obsCacheHit) res["cache_hit"] = true;
             if (!isCompact)
             {
                 res["used_ocr_fallback"] = obs.UsedOcrFallback;
                 res["is_diff"] = obs.IsDiff;
             }
-            res["dsl"] = (isCompact && !obs.IsDiff) ? Uia3Engine.FormatCompactDsl(obs, filter) : obs.TextDsl;
+            // PC-3 diagnostic: never silently return empty total_elements=0 without explaining why!
+            if (obs.TotalElements == 0)
+            {
+                bool isMinNow = win.IsMinimized || NativeWin32.IsIconic(new IntPtr(win.Hwnd)) || (win.Left <= -30000 && win.Top <= -30000);
+                res["is_minimized"] = isMinNow;
+                res["window_rect"] = new int[] { win.Left, win.Top, win.Right - win.Left, win.Bottom - win.Top };
+                if (isMinNow)
+                {
+                    res["hint"] = "Window is minimized (offscreen rect). Un-minimize via desktop_windows({action:'restore', hwnd:" + win.Hwnd.ToString(CultureInfo.InvariantCulture) + ", background:false}) before observing.";
+                }
+                else
+                {
+                    res["hint"] = "UIA3 returned 0 elements (custom GPU/Canvas/game, elevated UIPI window, or uninitialized accessibility tree). Try view:'ocr' or view:'screenshot' with inline:true (or chrome-devtools MCP for Chrome).";
+                }
+            }
+            res["dsl"] = (isCompact && !obs.IsDiff) ? Uia3Engine.FormatCompactDsl(obs, filter) : (obs.TextDsl ?? Uia3Engine.FormatFullDslPublic(obs, filter));
             return res;
         }
 
@@ -1716,19 +1955,52 @@ namespace WinPilot
                 long targetHwnd = win != null ? win.Hwnd : 0;
                 bool isBlankOcr;
                 string capMethodOcr;
-                bmp = ScreenCapture.CaptureWindowOrRegion(targetHwnd, out ox, out oy, out isBlankOcr, out capMethodOcr);
+                int rawOcrW, rawOcrH;
+                bmp = ScreenCapture.CaptureWindowOrRegion(targetHwnd, out ox, out oy, out isBlankOcr, out capMethodOcr, out rawOcrW, out rawOcrH);
                 if (isBlankOcr)
                 {
                     if (bmp != null) bmp.Dispose();
                     throw new InvalidOperationException("OCR capture failed: PrintWindow returned blank/unavailable frame (" + capMethodOcr + ")");
                 }
                 hwnd = targetHwnd;
+                // Preserve real >8192px virtual screen coordinates when CaptureWindowOrRegion pre-scaled via fullscreen_scaled
+                if (capMethodOcr == "fullscreen_scaled" && bmp != null && bmp.Width > 0 && bmp.Height > 0 && (rawOcrW > bmp.Width || rawOcrH > bmp.Height))
+                {
+                    args = new Dictionary<string, object>(args);
+                    args["__ocr_scale_x"] = (double)rawOcrW / bmp.Width;
+                    args["__ocr_scale_y"] = (double)rawOcrH / bmp.Height;
+                }
             }
 
             using (bmp)
             {
+                bool freshOcr = JsonLite.GetBool(args, "fresh", false);
                 string usedLang;
-                List<OcrItem> items = WinRtOcr.RecognizeBitmap(bmp, ox, oy, lang, out usedLang);
+                bool ocrCacheHit = false;
+                List<OcrItem> items = freshOcr
+                    ? WinRtOcr.RecognizeBitmap(bmp, ox, oy, lang, out usedLang)
+                    : WinRtOcr.RecognizeBitmapCached(bmp, hwnd, ox, oy, lang, out usedLang, out ocrCacheHit);
+                if (args.ContainsKey("__ocr_scale_x") && args["__ocr_scale_x"] is double && args.ContainsKey("__ocr_scale_y") && args["__ocr_scale_y"] is double)
+                {
+                    double sx = (double)args["__ocr_scale_x"];
+                    double sy = (double)args["__ocr_scale_y"];
+                    List<OcrItem> scaledItems = new List<OcrItem>(items.Count);
+                    for (int si = 0; si < items.Count; si++)
+                    {
+                        OcrItem srcOi = items[si];
+                        OcrItem copy = new OcrItem();
+                        copy.Index = srcOi.Index;
+                        copy.Text = srcOi.Text;
+                        copy.Left = ox + (int)Math.Round((srcOi.Left - ox) * sx);
+                        copy.Right = ox + (int)Math.Round((srcOi.Right - ox) * sx);
+                        copy.Top = oy + (int)Math.Round((srcOi.Top - oy) * sy);
+                        copy.Bottom = oy + (int)Math.Round((srcOi.Bottom - oy) * sy);
+                        copy.Cx = (copy.Left + copy.Right) / 2;
+                        copy.Cy = (copy.Top + copy.Bottom) / 2;
+                        scaledItems.Add(copy);
+                    }
+                    items = scaledItems;
+                }
                 _uia.RegisterOcrElements(hwnd, items);
 
                 bool includeItems = JsonLite.GetBool(args, "include_items", false);
@@ -1754,6 +2026,7 @@ namespace WinPilot
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["lang"] = usedLang;
                 res["count"] = items.Count;
+                if (ocrCacheHit) res["cache_hit"] = true;
                 res["dsl"] = dsl.ToString();
                 if (includeItems) res["items"] = list;
                 return res;
@@ -1767,13 +2040,14 @@ namespace WinPilot
                 outPath = NativeWin32.ValidateSafeTempOutputPath(outPath, AllowedObserveOutputExts, "path");
             bool fullScreen = JsonLite.GetBool(args, "full_screen", false);
             long hwnd = 0;
+            WindowInfo resolvedWin = null;
             if (!fullScreen)
             {
                 bool hasExplicit = JsonLite.GetLong(args, "hwnd", 0) != 0 || !string.IsNullOrEmpty(JsonLite.GetStr(args, "window", null));
-                WindowInfo win = ResolveTargetWindow(args, false);
-                if (hasExplicit && win == null)
+                resolvedWin = ResolveTargetWindow(args, false);
+                if (hasExplicit && resolvedWin == null)
                     throw new InvalidOperationException("Target window not found for screenshot: " + JsonLite.GetStr(args, "window", JsonLite.GetStr(args, "hwnd", "")));
-                if (win != null) hwnd = win.Hwnd;
+                if (resolvedWin != null) hwnd = resolvedWin.Hwnd;
             }
             bool som = JsonLite.GetBool(args, "som", false);
             bool annotated = JsonLite.GetBool(args, "annotated", false);
@@ -1789,22 +2063,24 @@ namespace WinPilot
             int maxWidth = JsonLite.GetInt(args, "max_width", 1280);
             int quality = JsonLite.GetInt(args, "quality", 78);
             bool inline = JsonLite.GetBool(args, "inline", false);
+            bool saveToDisk = !string.IsNullOrEmpty(outPath) || JsonLite.GetBool(args, "save_to_disk", !inline);
 
             List<ElementInfo> els = null;
             if (drawSom && hwnd != 0)
             {
-                els = _uia.GetCachedElements(hwnd);
+                // Strict per-HWND lookup with TTL prevents stamping another window's badges onto this screenshot!
+                els = _uia.GetStrictCachedElements(hwnd, 8000);
                 if (els == null)
                 {
-                    WindowInfo w = NativeWin32.FindWindow(hwnd, null);
-                    if (w != null) els = _uia.Observe(w, "all", false, 150, false, "auto").Elements;
+                    WindowInfo w = resolvedWin ?? NativeWin32.GetWindowInfoByHwnd(hwnd);
+                    if (w != null) els = _uia.Observe(w, "all", false, 150, false, "auto", null, false, true).Elements;
                 }
             }
 
             bool unchanged;
             string frameHash;
             CaptureResult cap = ScreenCapture.SaveAnnotatedScreenshotIfChanged(
-                hwnd, els, drawSom, grid, maxWidth, quality, outPath, inline, true,
+                hwnd, els, drawSom, grid, maxWidth, quality, outPath, inline, saveToDisk,
                 sinceHash, onlyIfChanged ? 2 : -1, out unchanged, out frameHash);
             if (unchanged)
             {
@@ -1842,7 +2118,10 @@ namespace WinPilot
                 res["click_coords_note"] = "Image is downscaled; use coord_space:'image' or multiply image pixel (x,y) by coord_scale and add origin to get screen coordinates.";
             }
             if (inline && !string.IsNullOrEmpty(cap.Base64Jpeg))
+            {
                 res["_inline_image_base64"] = cap.Base64Jpeg;
+                if (!string.IsNullOrEmpty(cap.MimeType)) res["_inline_image_mime"] = cap.MimeType;
+            }
             return res;
         }
 
@@ -1861,6 +2140,7 @@ namespace WinPilot
                 ? Math.Max(0, JsonLite.GetInt(args, "grid_step", 0))
                 : (showGrid ? 50 : 0);
             bool inline = JsonLite.GetBool(args, "inline", false);
+            bool saveToDisk = !string.IsNullOrWhiteSpace(outPath) || JsonLite.GetBool(args, "save_to_disk", !inline);
 
             long hwnd = JsonLite.GetLong(args, "hwnd", 0);
             string cropWinQ = JsonLite.GetStr(args, "window", null);
@@ -1874,7 +2154,7 @@ namespace WinPilot
                 hwnd = targetWin.Hwnd;
             }
             if (hwnd == 0) hwnd = _activeHwnd;
-            CaptureResult cap = ScreenCapture.SaveCrop(x, y, w, h, gridStep, outPath, inline, hwnd);
+            CaptureResult cap = ScreenCapture.SaveCrop(x, y, w, h, gridStep, outPath, inline, hwnd, saveToDisk);
             if (cap.IsBlankFallback)
             {
                 Dictionary<string, object> blankErr = new Dictionary<string, object>();
@@ -1896,7 +2176,10 @@ namespace WinPilot
             res["size"] = new int[] { cap.OutWidth, cap.OutHeight };
             res["scale"] = 1.0;
             if (inline && !string.IsNullOrEmpty(cap.Base64Jpeg))
+            {
                 res["_inline_image_base64"] = cap.Base64Jpeg;
+                if (!string.IsNullOrEmpty(cap.MimeType)) res["_inline_image_mime"] = cap.MimeType;
+            }
             return res;
         }
 
@@ -2043,7 +2326,22 @@ namespace WinPilot
                         if (isSetVal && JsonLite.GetBool(args, "enter", false) && _activeHwnd != 0)
                         {
                             Thread.Sleep(12);
-                            long enterTarget = (el.NativeHwnd != 0 && NativeWin32.IsWindow(new IntPtr(el.NativeHwnd))) ? el.NativeHwnd : _activeHwnd;
+                            long enterTarget;
+                            if (el.NativeHwnd != 0 && NativeWin32.IsWindow(new IntPtr(el.NativeHwnd)))
+                            {
+                                enterTarget = el.NativeHwnd;
+                                InputEngine.SetBgKeyboardTarget(_activeHwnd, new IntPtr(el.NativeHwnd));
+                            }
+                            else
+                            {
+                                // Avoid blindly sending Enter to window center when element has no child HWND:
+                                // route Enter to the exact deep child HWND under (el.Cx, el.Cy).
+                                int dummyCx, dummyCy;
+                                IntPtr childAtEl = NativeWin32.ResolveDeepChildAtScreenPoint(new IntPtr(_activeHwnd), el.Cx, el.Cy, out dummyCx, out dummyCy);
+                                if (childAtEl != IntPtr.Zero)
+                                    InputEngine.SetBgKeyboardTarget(_activeHwnd, childAtEl);
+                                enterTarget = _activeHwnd;
+                            }
                             if (!InputEngine.BgSendKey(enterTarget, "Enter", 1))
                                 throw new InvalidOperationException(InputEngine.FormatBgFailure("BgSendKey(Enter)"));
                         }
@@ -2088,6 +2386,8 @@ namespace WinPilot
                     res["y"] = el.Cy;
                     res["ghost"] = true;
                     res["background"] = true;
+                    string bgHintEl = InputEngine.GetBgInputHint(_activeHwnd, InputEngine.LastBgTargetClass);
+                    if (!string.IsNullOrEmpty(bgHintEl)) res["bg_hint"] = bgHintEl;
                     ApplyAfterVerify(args, res);
                     return res;
                 }
@@ -2143,6 +2443,8 @@ namespace WinPilot
                     if (!InputEngine.BgClick(bgTarget, x, y, button, clicks))
                         throw new InvalidOperationException(InputEngine.FormatBgFailure("BgClick"));
                     res["hwnd"] = bgTarget; res["x"] = x; res["y"] = y; res["background"] = true; res["ghost"] = true; res["method"] = "Win32.BgClick";
+                    string bgHintRaw = InputEngine.GetBgInputHint(bgTarget, InputEngine.LastBgTargetClass);
+                    if (!string.IsNullOrEmpty(bgHintRaw)) res["bg_hint"] = bgHintRaw;
                 }
                 else
                 {
@@ -2235,13 +2537,14 @@ namespace WinPilot
             if (type == "scroll_into_view")
             {
                 if (string.IsNullOrEmpty(id)) throw new ArgumentException("Missing element id for scroll_into_view");
-                string cleanId = id.Trim().TrimStart('[', '#').TrimEnd(']');
-                ElementInfo el = _uia.ResolveCachedId(cleanId);
-                if (el == null) throw new InvalidOperationException("Element id not in cache: " + id);
+                string cleanId = Uia3Engine.NormalizeElementRef(id);
+                ElementInfo el = _uia.ResolveCachedRef(_activeHwnd, cleanId);
+                if (el == null) throw BuildMissingTargetException("Element ref not in cache: " + id, _activeHwnd, id);
                 string method;
                 if (!_uia.GhostAct(_activeHwnd, el, "scroll_into_view", "", out method, true))
                     throw new InvalidOperationException("Element does not support ScrollItemPattern: " + id);
-                res["id"] = cleanId;
+                res["id"] = el.Id;
+                res["ref"] = !string.IsNullOrEmpty(el.Ref) ? el.Ref : ("e" + el.Id);
                 res["method"] = method;
                 res["background"] = true;
                 return res;
@@ -2550,6 +2853,8 @@ namespace WinPilot
                         throw new InvalidOperationException(InputEngine.FormatBgFailure("BgClick"));
                     res["background"] = true;
                     res["method"] = "Background.PostMessage.OCR";
+                    string bgHintOcr = InputEngine.GetBgInputHint(bgH, InputEngine.LastBgTargetClass);
+                    if (!string.IsNullOrEmpty(bgHintOcr)) res["bg_hint"] = bgHintOcr;
                 }
                 else
                 {
@@ -2585,6 +2890,14 @@ namespace WinPilot
             long targetHwnd = JsonLite.GetLong(args, "hwnd", _activeHwnd);
             string query = JsonLite.GetStr(args, "query", JsonLite.GetStr(args, "window", ""));
             double threshold = 0.25;
+
+            List<string> elementQueryVars = null;
+            if (kind == "element")
+            {
+                elementQueryVars = PcConfig.Current.SelfHealSynonyms
+                    ? Uia3Engine.ExpandUiSynonyms(query)
+                    : new List<string>((query ?? "").ToLowerInvariant().Split(new char[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
+            }
 
             if (kind == "visual_change")
             {
@@ -2627,9 +2940,7 @@ namespace WinPilot
                     if (w != null)
                     {
                         ObserveResult obs = _uia.Observe(w, "all", false, 180, false, "auto");
-                        List<string> qVars = PcConfig.Current.SelfHealSynonyms
-                            ? Uia3Engine.ExpandUiSynonyms(query)
-                            : new List<string>((query ?? "").ToLowerInvariant().Split(new char[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
+                        List<string> qVars = elementQueryVars;
                         for (int qIdx = 0; qIdx < qVars.Count; qIdx++)
                         {
                             string ql = qVars[qIdx].Trim();
@@ -2655,7 +2966,7 @@ namespace WinPilot
                 else if (kind == "ocr")
                 {
                     WindowInfo w = ResolveTargetWindow(args, false);
-                    ElementInfo ocrHit = _uia.FindByLiveOcr(w, query, PcConfig.Current.SelfHealSynonyms);
+                    ElementInfo ocrHit = _uia.FindByLiveOcr(w, query, PcConfig.Current.SelfHealSynonyms, true);
                     if (ocrHit != null)
                     {
                         Dictionary<string, object> res = new Dictionary<string, object>();
@@ -2726,15 +3037,40 @@ namespace WinPilot
             string cfgCursor = PcConfig.Current.CursorMode;
             string batchDefaultCursor = (cfgCursor == "smart") ? "snappy" : cfgCursor;
 
+            bool batchHasWaitChange = false;
+            for (int si = 0; si < steps.Count; si++)
+            {
+                Dictionary<string, object> sCheck = steps[si] as Dictionary<string, object>;
+                if (sCheck == null) continue;
+                string sOp = JsonLite.GetStr(sCheck, "op", JsonLite.GetStr(sCheck, "type", JsonLite.GetStr(sCheck, "action", ""))).ToLowerInvariant();
+                if (sOp == "wait_change") { batchHasWaitChange = true; break; }
+            }
+
+            _preActionDHashValid = false;
+            _preActionDHashHwnd = 0;
+            string batchAfter = JsonLite.GetStr(args, "after", "none").ToLowerInvariant();
             long preTarget = _activeHwnd != 0 ? _activeHwnd : _radar.LastExternalHwnd;
             if (preTarget != 0 && NativeWin32.IsWindow(new IntPtr(preTarget)))
             {
-                try
+                if (batchAfter != "none" && !string.IsNullOrEmpty(batchAfter))
                 {
-                    _preActionHwnd = preTarget;
-                    _preActionHash = ScreenCapture.ComputeFrameHash(preTarget);
+                    try
+                    {
+                        _preActionHwnd = preTarget;
+                        _preActionHash = ScreenCapture.ComputeFrameHash(preTarget);
+                    }
+                    catch { _preActionHash = null; }
                 }
-                catch { _preActionHash = null; }
+                if (batchHasWaitChange)
+                {
+                    try
+                    {
+                        _preActionDHash = ScreenCapture.ComputeWindowDHash64(preTarget);
+                        _preActionDHashHwnd = preTarget;
+                        _preActionDHashValid = true;
+                    }
+                    catch { _preActionDHashValid = false; }
+                }
             }
 
             List<object> trace = compactTrace ? null : new List<object>(steps.Count);
@@ -2744,6 +3080,8 @@ namespace WinPilot
             int skipped = 0;
             long sumStepMs = 0;
             string lastExecutedOp = "";
+            bool anyMutated = false;
+            bool anyGlobalMutated = false;
             for (int i = 0; i < steps.Count; i++)
             {
                 string fs = NativeWin32.CheckFailSafe(true);
@@ -2772,13 +3110,13 @@ namespace WinPilot
                     if (!string.IsNullOrEmpty(unlessEl) && elMatch != null) { skipped++; continue; }
                 }
 
-                if (showHud && (i == 0 || steps.Count <= 12 || (i & 31) == 0))
+                if (PcConfig.Current.HudEnabled && showHud && (i == 0 || steps.Count <= 12 || (i & 31) == 0))
                 {
                     string hudTxt = op == "hud" ? JsonLite.GetStr(step, "text", "") : FormatHudOpLabel(op, i, steps.Count);
                     if (!string.IsNullOrEmpty(hudTxt))
                     {
-                        if (op == "hud") LiveHudOverlay.ShowStatus(hudTxt, JsonLite.GetInt(step, "ms", 1600));
-                        else LiveHudOverlay.ShowSessionStatus(hudTxt, 30000);
+                        if (op == "hud") HudShowStatus(hudTxt, JsonLite.GetInt(step, "ms", 1600));
+                        else HudShowSession(hudTxt, 30000);
                     }
                 }
 
@@ -2791,7 +3129,7 @@ namespace WinPilot
                     {
                         string msg = JsonLite.GetStr(step, "text", "");
                         int ms = JsonLite.GetInt(step, "ms", 1600);
-                        LiveHudOverlay.ShowStatus(msg, ms);
+                        if (PcConfig.Current.HudEnabled) HudShowStatus(msg, ms);
                         stepOut = new Dictionary<string, object>();
                         stepOut["op"] = "hud";
                     }
@@ -2919,16 +3257,34 @@ namespace WinPilot
                         long wcHwnd = wcWin != null ? wcWin.Hwnd : _activeHwnd;
                         string sinceHex = JsonLite.GetStr(step, "since_hash", null);
                         ulong baseHash;
-                        if (string.IsNullOrEmpty(sinceHex) || !ScreenCapture.TryParseDHashHex(sinceHex, out baseHash))
+                        bool usedPreActionBaseline = false;
+                        if (!string.IsNullOrEmpty(sinceHex) && ScreenCapture.TryParseDHashHex(sinceHex, out baseHash))
+                        {
+                            usedPreActionBaseline = true;
+                        }
+                        else if (_preActionDHashValid && _preActionDHashHwnd == wcHwnd && anyMutated)
+                        {
+                            // Reuse pre-mutation dHash so instant UI updates during preceding click/type don't hang for the full timeout!
+                            baseHash = _preActionDHash;
+                            usedPreActionBaseline = true;
+                        }
+                        else
                         {
                             baseHash = ScreenCapture.ComputeWindowDHash64(wcHwnd);
                         }
+                        _preActionDHashValid = false;
                         Stopwatch wcSw = Stopwatch.StartNew();
                         bool changed = false;
                         ulong curHash = baseHash;
                         int hamming = 0;
+                        if (usedPreActionBaseline)
+                        {
+                            curHash = ScreenCapture.ComputeWindowDHash64(wcHwnd);
+                            hamming = ScreenCapture.HammingDistance64(baseHash, curHash);
+                            if (hamming > 2) changed = true;
+                        }
                         int pollIdx = 0;
-                        while (wcSw.ElapsedMilliseconds < maxMs)
+                        while (!changed && wcSw.ElapsedMilliseconds < maxMs)
                         {
                             string fsWc = NativeWin32.CheckFailSafe(true);
                             if (fsWc != null) throw new InvalidOperationException("ABORTED_BY_FAILSAFE: " + fsWc);
@@ -2954,6 +3310,47 @@ namespace WinPilot
                         stepOut["frame_hash"] = curHex;
                         stepOut["hamming"] = hamming;
                         stepOut["wait_ms"] = wcSw.ElapsedMilliseconds;
+                        if (usedPreActionBaseline) stepOut["used_pre_action_hash"] = true;
+                    }
+                    else if (op == "wait_text_gone")
+                    {
+                        string goneQuery = JsonLite.GetStr(step, "query", JsonLite.GetStr(step, "text", JsonLite.GetStr(step, "expect", "")));
+                        if (string.IsNullOrEmpty(goneQuery)) throw new ArgumentException("wait_text_gone requires text query");
+                        int maxMs = Math.Max(0, Math.Min(30000, JsonLite.GetInt(step, "timeout_ms", JsonLite.GetInt(step, "ms", 5000))));
+                        Stopwatch gSw = Stopwatch.StartNew();
+                        bool isGone = false;
+                        bool usedOcrFallback = false;
+                        while (true)
+                        {
+                            WindowInfo gw = ResolveTargetWindow(step, false);
+                            if (gw == null) { isGone = true; break; }
+                            string txtNow = _uia.ReadElementText(gw.Hwnd, null);
+                            bool stillThere = (txtNow != null && txtNow.IndexOf(goneQuery, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                                              (gw.Title != null && gw.Title.IndexOf(goneQuery, StringComparison.OrdinalIgnoreCase) >= 0);
+                            if (!stillThere && string.IsNullOrWhiteSpace(txtNow))
+                            {
+                                // GPU/Canvas/OCR-only windows expose empty UIA text — check live OCR (uncached) before reporting gone!
+                                try
+                                {
+                                    usedOcrFallback = true;
+                                    stillThere = (_uia.FindByLiveOcr(gw, goneQuery, false, true) != null);
+                                }
+                                catch { stillThere = false; }
+                            }
+                            if (!stillThere) { isGone = true; break; }
+                            if (gSw.ElapsedMilliseconds >= maxMs) break;
+                            string fsG = NativeWin32.CheckFailSafe(true);
+                            if (fsG != null) throw new InvalidOperationException("ABORTED_BY_FAILSAFE: " + fsG);
+                            Thread.Sleep(usedOcrFallback ? 150 : 90);
+                        }
+                        stepOut = new Dictionary<string, object>();
+                        stepOut["op"] = "wait_text_gone";
+                        stepOut["query"] = goneQuery;
+                        stepOut["gone"] = isGone;
+                        if (usedOcrFallback) stepOut["source"] = "ocr";
+                        stepOut["wait_ms"] = gSw.ElapsedMilliseconds;
+                        if (!isGone)
+                            throw new TimeoutException("wait_text_gone timed out at step " + (i + 1).ToString(CultureInfo.InvariantCulture) + ": '" + goneQuery + "' still present");
                     }
                     else if (op == "wait_settle")
                     {
@@ -3015,7 +3412,8 @@ namespace WinPilot
                             string kTxt = JsonLite.GetStr(step, "text", "");
                             if (_preferBackground)
                             {
-                                InputEngine.BgTypeText(swWin.Hwnd, kTxt, JsonLite.GetBool(step, "clear", false), JsonLite.GetBool(step, "enter", false));
+                                if (!InputEngine.BgTypeText(swWin.Hwnd, kTxt, JsonLite.GetBool(step, "clear", false), JsonLite.GetBool(step, "enter", false)))
+                                    throw new InvalidOperationException(InputEngine.FormatBgFailure("BgTypeText"));
                             }
                             else
                             {
@@ -3262,8 +3660,45 @@ namespace WinPilot
                 catch (Exception stepEx)
                 {
                     InputEngine.ReleaseAllHeldKeys();
-                    if (!optional || stepEx.Message.StartsWith("ABORTED_BY_FAILSAFE", StringComparison.Ordinal))
+                    _lastBatchMutated = anyMutated;
+                    _lastBatchGlobalMutated = anyGlobalMutated;
+                    bool isFailSafe = stepEx.Message != null && stepEx.Message.StartsWith("ABORTED_BY_FAILSAFE", StringComparison.Ordinal);
+                    if (!optional || isFailSafe)
+                    {
+                        // PC-1 fix: if >=1 mutating step already succeeded before failure, attach steps_completed + requested after-verify!
+                        if (!isFailSafe && anyMutated)
+                        {
+                            _radar.InvalidateObserve(anyGlobalMutated ? 0 : _activeHwnd);
+                            Dictionary<string, object> partialExtras = new Dictionary<string, object>();
+                            RichStepException prevRich = stepEx as RichStepException;
+                            if (prevRich != null && prevRich.Extras != null)
+                            {
+                                foreach (KeyValuePair<string, object> kv in prevRich.Extras) partialExtras[kv.Key] = kv.Value;
+                            }
+                            partialExtras["steps_completed"] = completed;
+                            if (!partialExtras.ContainsKey("failed_step")) partialExtras["failed_step"] = i + 1;
+                            if (!partialExtras.ContainsKey("failed_op")) partialExtras["failed_op"] = op;
+                            if (batchAfter != "none" && !string.IsNullOrEmpty(batchAfter) && _activeHwnd != 0)
+                            {
+                                try
+                                {
+                                    Dictionary<string, object> pArgs = new Dictionary<string, object>(args);
+                                    pArgs["after_wait_ms"] = 0;
+                                    partialExtras["_ended_with_sleep"] = true;
+                                    ApplyAfterVerify(pArgs, partialExtras);
+                                    partialExtras["partial_after_verify"] = true;
+                                }
+                                catch { }
+                                finally
+                                {
+                                    partialExtras.Remove("_ended_with_sleep");
+                                    partialExtras.Remove("_launched_new");
+                                }
+                            }
+                            throw new RichStepException(stepEx.Message, partialExtras);
+                        }
                         throw;
+                    }
                     skipped++;
                     stepOut = new Dictionary<string, object>();
                     stepOut["op"] = op;
@@ -3275,6 +3710,26 @@ namespace WinPilot
                 completed++;
                 sumStepMs += ssw.ElapsedMilliseconds;
                 lastExecutedOp = op;
+                bool isReadOnlyOp = (op == "read" || op == "read_id" || op == "observe" || op == "sleep" ||
+                                     op == "clipboard_get" || op == "assert_text" || op == "expect_text" ||
+                                     op == "expect_element" || op == "expect_window" || op == "hud" ||
+                                     op.StartsWith("wait_", StringComparison.Ordinal));
+                if (!isReadOnlyOp)
+                {
+                    anyMutated = true;
+                    if (op == "launch" || op == "open" || op == "close" || op == "shell" || op == "explorer")
+                        anyGlobalMutated = true;
+                }
+                if (batchHasWaitChange && (op == "focus" || op == "wait_window" || op == "expect_window") && _activeHwnd != 0 && _preActionDHashHwnd != _activeHwnd)
+                {
+                    try
+                    {
+                        _preActionDHash = ScreenCapture.ComputeWindowDHash64(_activeHwnd);
+                        _preActionDHashHwnd = _activeHwnd;
+                        _preActionDHashValid = true;
+                    }
+                    catch { }
+                }
                 if (stepOut != null)
                 {
                     if (trace != null)
@@ -3284,7 +3739,7 @@ namespace WinPilot
                     }
                     else if (op == "clipboard_get" || op == "observe" || op == "assert_text" ||
                              op == "expect_text" || op == "expect_element" || op == "expect_window" ||
-                             op == "wait_change" || op == "read" || op == "read_id" ||
+                             op == "wait_change" || op == "wait_text_gone" || op == "read" || op == "read_id" ||
                              op == "fill_dialog" || op == "volume" || op == "mute" || op == "media" || op == "shell")
                     {
                         dataResults.Add(stepOut);
@@ -3292,6 +3747,8 @@ namespace WinPilot
                 }
             }
             InputEngine.ReleaseAllHeldKeys();
+            _lastBatchMutated = anyMutated;
+            _lastBatchGlobalMutated = anyGlobalMutated;
 
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["steps_completed"] = completed;
@@ -3301,9 +3758,12 @@ namespace WinPilot
             else if (dataResults.Count > 0) res["results"] = dataResults;
             if (returnObserve && _activeHwnd != 0)
             {
+                if (anyGlobalMutated) _radar.InvalidateObserve(0);
+                else if (anyMutated) _radar.InvalidateObserve(_activeHwnd);
                 Dictionary<string, object> obsArgs = new Dictionary<string, object>();
                 obsArgs["hwnd"] = _activeHwnd;
                 obsArgs["diff"] = observeDiff;
+                if (anyMutated || anyGlobalMutated) obsArgs["fresh"] = true;
                 res["observe"] = HandleObserve(obsArgs);
             }
             if (lastExecutedOp == "sleep" || lastExecutedOp == "goto" || lastExecutedOp == "new_tab" || lastExecutedOp == "scan_feed" || lastExecutedOp.StartsWith("wait_", StringComparison.Ordinal))
@@ -3376,7 +3836,7 @@ namespace WinPilot
         {
             if (string.IsNullOrEmpty(proc)) return false;
             string p = proc.ToLowerInvariant();
-            return p.Contains("chrome") || p.Contains("msedge") || p.Contains("brave") || p.Contains("opera") || p.Contains("firefox") || p.Contains("vivaldi");
+            return p.Contains("chrome") || p.Contains("msedge") || p == "browser" || p.Contains("brave") || p.Contains("opera") || p.Contains("firefox") || p.Contains("vivaldi");
         }
 
         private static int CountBodyElements(WindowInfo w, List<ElementInfo> list)
@@ -4013,7 +4473,8 @@ namespace WinPilot
             {
                 if (_scanHwnd == 0 || !NativeWin32.IsWindow(new IntPtr(_scanHwnd)))
                     throw new InvalidOperationException("Background mode refused physical click_scan because scanned window is no longer valid.");
-                InputEngine.BgClick(_scanHwnd, clickX, clickY, "left", 1);
+                if (!InputEngine.BgClick(_scanHwnd, clickX, clickY, "left", 1))
+                    throw new InvalidOperationException(InputEngine.FormatBgFailure("BgClick"));
             }
             else
             {
@@ -4112,6 +4573,11 @@ namespace WinPilot
                     string rawOp = JsonLite.GetStr(copy, "op", JsonLite.GetStr(copy, "type", JsonLite.GetStr(copy, "action", ""))).Trim().ToLowerInvariant();
                     if (rawOp == "dblclick" || rawOp == "dclick") rawOp = "double_click";
                     else if (rawOp == "rclick") rawOp = "right_click";
+                    else if (rawOp == "wait" && (copy.ContainsKey("ms") || (!copy.ContainsKey("window") && !copy.ContainsKey("query") && !copy.ContainsKey("target"))))
+                    {
+                        rawOp = "sleep";
+                        if (!copy.ContainsKey("ms") && copy.ContainsKey("timeout_ms")) copy["ms"] = copy["timeout_ms"];
+                    }
                     if (rawOp == "focus" && (copy.ContainsKey("ref") || copy.ContainsKey("id"))) rawOp = "focus_id";
                     copy["op"] = rawOp;
                     steps.Add(copy);
@@ -4215,6 +4681,12 @@ namespace WinPilot
             for (int i = 0; i < script.Length; i++)
             {
                 char c = script[i];
+                if (c == '\\' && inDouble && i + 1 < script.Length && script[i + 1] == '\\')
+                {
+                    cur.Append(c);
+                    cur.Append(script[++i]);
+                    continue;
+                }
                 if (c == '\\' && inDouble && i + 1 < script.Length && script[i + 1] == '"')
                 {
                     // Treat \" as escaped quote ONLY when NOT a trailing Windows directory slash like "C:\dir\" (followed by whitespace, ';', or EOF)
@@ -4551,10 +5023,32 @@ namespace WinPilot
 
             if (verb == "wait" || verb == "wait_window" || verb == "wait_win")
             {
-                if (tok.Count < 2) throw new ArgumentException(verb + " requires window query");
+                if (tok.Count < 2) throw new ArgumentException(verb + " requires duration ms (for wait) or window query");
+                if (verb == "wait")
+                {
+                    string arg1 = tok[1].Trim();
+                    string numPart = arg1.EndsWith("ms", StringComparison.OrdinalIgnoreCase) && arg1.Length > 2
+                        ? arg1.Substring(0, arg1.Length - 2).Trim()
+                        : arg1;
+                    if (IsDslInt(numPart) && tok.Count == 2)
+                    {
+                        step["op"] = "sleep";
+                        step["ms"] = Math.Max(0, Math.Min(30000, ParseDslInt(numPart, 100)));
+                        return step;
+                    }
+                }
                 step["op"] = "wait_window";
                 step["query"] = tok[1];
                 step["timeout_ms"] = tok.Count > 2 ? ParseDslInt(tok[2], 4000) : 4000;
+                return step;
+            }
+
+            if (verb == "wait_text_gone" || verb == "wait_gone_text")
+            {
+                if (tok.Count < 2) throw new ArgumentException(verb + " requires text query");
+                step["op"] = "wait_text_gone";
+                step["query"] = tok[1];
+                step["timeout_ms"] = tok.Count > 2 ? ParseDslInt(tok[2], 5000) : 5000;
                 return step;
             }
 
@@ -5151,7 +5645,7 @@ namespace WinPilot
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["version"] = "6.3.0";
-            res["pid"] = Process.GetCurrentProcess().Id;
+            using (Process curProc = Process.GetCurrentProcess()) res["pid"] = curProc.Id;
             res["uptime_sec"] = Math.Round((DateTime.UtcNow - _startedUtc).TotalSeconds, 1);
             res["requests_served"] = _requestsServed;
             res["observe_count"] = _observeCount;

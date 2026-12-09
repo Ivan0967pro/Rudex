@@ -26,20 +26,47 @@ const crypto = require("crypto");
 
 const _binCache = new Map();
 
-function hasBinary(cmd) {
+function isExecutableFileSafe(filePath) {
+  try {
+    const st = fs.statSync(filePath);
+    if (!st.isFile()) return false;
+    if (process.platform !== "win32") {
+      fs.accessSync(filePath, (fs.constants && fs.constants.X_OK) || 1);
+    }
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
+function resolveBinary(cmd) {
   const pathEnv = process.env.PATH || process.env.Path || "";
   const cacheKey = `${pathEnv}|${cmd}`;
   if (_binCache.has(cacheKey)) return _binCache.get(cacheKey);
-  let found = false;
+  let resolved = "";
   try {
     const checker = process.platform === "win32" ? "where" : "which";
-    const r = cp.spawnSync(checker, [cmd], { stdio: "ignore", timeout: 3000 });
-    found = r.status === 0;
-  } catch (_e) {
-    found = false;
+    const r = cp.spawnSync(checker, [cmd], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000, windowsHide: true });
+    if (r.status === 0 && r.stdout) {
+      const first = String(r.stdout).split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (first) resolved = first;
+    }
+  } catch (_e) {}
+  if (!resolved && process.platform !== "win32") {
+    const extraDirs = process.platform === "darwin"
+      ? ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", path.join(os.homedir(), ".local", "bin")]
+      : ["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", path.join(os.homedir(), ".local", "bin")];
+    const dirs = pathEnv.split(path.delimiter).filter(Boolean).concat(extraDirs);
+    for (let i = 0; i < dirs.length; i += 1) {
+      const cand = path.join(dirs[i], cmd);
+      if (isExecutableFileSafe(cand)) {
+        resolved = cand;
+        break;
+      }
+    }
   }
-  _binCache.set(cacheKey, found);
-  return found;
+  _binCache.set(cacheKey, resolved);
+  return resolved;
 }
 
 function finiteOr(v, fallback) {
@@ -67,6 +94,7 @@ function sanitizeFileSlug(raw, fallback) {
   return cleaned || fallback;
 }
 
+// Parses CSS hex colors: #RGB, #RRGGBB, or #RRGGBBAA (note: desktop_paint uses #AARRGGBB).
 function parseHexColor(str, fallback = [255, 255, 255, 255]) {
   const s = String(str || "").trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{6}$/.test(s)) {
@@ -128,12 +156,13 @@ function probeMediaDimensions(filePath, fallbackW = 1080, fallbackH = 1080) {
     }
   }
 
-  if (hasBinary("ffprobe")) {
+  const ffprobeBin = resolveBinary("ffprobe");
+  if (ffprobeBin) {
     try {
       const r = cp.spawnSync(
-        "ffprobe",
+        ffprobeBin,
         ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", filePath],
-        { encoding: "utf8", timeout: 5000 }
+        { encoding: "utf8", timeout: 5000, windowsHide: true }
       );
       if (r.status === 0 && r.stdout) {
         const m = /(\d+)x(\d+)/.exec(r.stdout.trim());
@@ -198,15 +227,16 @@ function loadAudioMonoFloat(audioPath, targetSr = 44100) {
   if (!audioPath || !fs.existsSync(audioPath)) {
     throw new Error(`Audio file not found: ${audioPath}`);
   }
-  const ffmpegAvailable = hasBinary("ffmpeg");
+  const ffmpegBin = resolveBinary("ffmpeg");
+  const ffmpegAvailable = Boolean(ffmpegBin);
   let lastFfmpegErr = "";
   if (ffmpegAvailable) {
     // Handle non-standard TikTok/Telegram AAC channel layouts (e.g. LFE+LFE2) cleanly via pan filter
     for (const afExpr of [`pan=1c|c0=0.5*c0+0.5*c1,aresample=${targetSr}`, `pan=1c|c0=c0,aresample=${targetSr}`]) {
       const r = cp.spawnSync(
-        "ffmpeg",
+        ffmpegBin,
         ["-v", "error", "-i", audioPath, "-vn", "-af", afExpr, "-f", "s16le", "pipe:1"],
-        { maxBuffer: 120 * 1024 * 1024, timeout: 30000 }
+        { maxBuffer: 120 * 1024 * 1024, timeout: 30000, windowsHide: true }
       );
       if (r.status === 0 && r.stdout && r.stdout.length >= 4) {
         const count = Math.floor(r.stdout.length / 2);

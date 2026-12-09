@@ -132,36 +132,42 @@ namespace WinPilot
             }
         }
 
+        private static readonly object _schemaCacheLock = new object();
+        private static List<object> _cachedSchemasStandard;
+        private static List<object> _cachedSchemasWithShell;
+
         private static string ReadAsciiOrUtf8Line(Stream s, Encoding enc, out bool oversized)
         {
             oversized = false;
-            List<byte> buf = new List<byte>(256);
-            while (true)
+            using (MemoryStream buf = new MemoryStream(256))
             {
-                int b = s.ReadByte();
-                if (b < 0)
+                while (true)
                 {
-                    if (buf.Count == 0 && !oversized) return null;
-                    break;
-                }
-                if (b == '\n') break;
-                if (b != '\r')
-                {
-                    if (!oversized)
+                    int b = s.ReadByte();
+                    if (b < 0)
                     {
-                        if (buf.Count >= MaxMessageBytes)
+                        if (buf.Length == 0 && !oversized) return null;
+                        break;
+                    }
+                    if (b == '\n') break;
+                    if (b != '\r')
+                    {
+                        if (!oversized)
                         {
-                            oversized = true;
-                            buf.Clear();
-                        }
-                        else
-                        {
-                            buf.Add((byte)b);
+                            if (buf.Length >= MaxMessageBytes)
+                            {
+                                oversized = true;
+                                buf.SetLength(0);
+                            }
+                            else
+                            {
+                                buf.WriteByte((byte)b);
+                            }
                         }
                     }
                 }
+                return oversized ? "" : enc.GetString(buf.GetBuffer(), 0, (int)buf.Length);
             }
-            return oversized ? "" : enc.GetString(buf.ToArray());
         }
 
         public static int Run()
@@ -170,7 +176,7 @@ namespace WinPilot
             CommandRouter router = new CommandRouter();
             router.InitRuntimeIfConfigured();
             Stream stdinStream = new BufferedStream(Console.OpenStandardInput(), 65536);
-            Stream stdoutStream = Console.OpenStandardOutput();
+            Stream stdoutStream = new BufferedStream(Console.OpenStandardOutput(), 65536);
             bool useContentLengthFraming = false;
             bool lastAllowHostShell = PcConfig.Current.AllowHostShell;
             bool initialized = false;
@@ -280,27 +286,32 @@ namespace WinPilot
                         }
                         bool ok = JsonLite.GetBool(execRes, "ok", false);
                         string inlineB64 = JsonLite.GetStr(execRes, "_inline_image_base64", null);
+                        string inlineMime = JsonLite.GetStr(execRes, "_inline_image_mime", "image/jpeg");
                         if (execRes.ContainsKey("_inline_image_base64")) execRes.Remove("_inline_image_base64");
+                        if (execRes.ContainsKey("_inline_image_mime")) execRes.Remove("_inline_image_mime");
 
                         List<object> content = new List<object>();
                         Dictionary<string, object> textItem = new Dictionary<string, object>();
                         textItem["type"] = "text";
-                        textItem["text"] = JsonLite.Serialize(execRes);
+                        string textJson = JsonLite.Serialize(execRes);
+                        textItem["text"] = textJson;
                         content.Add(textItem);
 
+                        int estCap = textJson.Length + 512;
                         if (!string.IsNullOrEmpty(inlineB64))
                         {
                             Dictionary<string, object> imgItem = new Dictionary<string, object>();
                             imgItem["type"] = "image";
                             imgItem["data"] = inlineB64;
-                            imgItem["mimeType"] = "image/jpeg";
+                            imgItem["mimeType"] = string.IsNullOrEmpty(inlineMime) ? "image/jpeg" : inlineMime;
                             content.Add(imgItem);
+                            estCap += inlineB64.Length + 128;
                         }
 
                         Dictionary<string, object> callResult = new Dictionary<string, object>();
                         callResult["content"] = content;
                         callResult["isError"] = !ok;
-                        WriteResponse(stdoutStream, utf8NoBom, useContentLengthFraming, id, callResult);
+                        WriteResponse(stdoutStream, utf8NoBom, useContentLengthFraming, id, callResult, estCap);
                     }
                     else
                     {
@@ -328,9 +339,15 @@ namespace WinPilot
                 try { InputEngine.ReleaseAllHeldKeys(); } catch { }
                 try { ShellSessionManager.KillAllSessions(); } catch { }
                 try { router.StopRadar(); } catch { }
-                try { LiveHudOverlay.Hide(); } catch { }
+                if (PcConfig.Current.HudEnabled) { try { HideHudIfLoaded(); } catch { } }
             }
             return 0;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HideHudIfLoaded()
+        {
+            LiveHudOverlay.Hide();
         }
 
         private static void WriteFramed(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, string json)
@@ -338,7 +355,7 @@ namespace WinPilot
             byte[] payload = utf8NoBom.GetBytes(json);
             if (useContentLength)
             {
-                byte[] header = Encoding.ASCII.GetBytes("Content-Length: " + payload.Length.ToString() + "\r\n\r\n");
+                byte[] header = Encoding.ASCII.GetBytes("Content-Length: " + payload.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\r\n\r\n");
                 stdoutStream.Write(header, 0, header.Length);
                 stdoutStream.Write(payload, 0, payload.Length);
             }
@@ -352,11 +369,16 @@ namespace WinPilot
 
         private static void WriteResponse(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, object id, object result)
         {
+            WriteResponse(stdoutStream, utf8NoBom, useContentLength, id, result, 4096);
+        }
+
+        private static void WriteResponse(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, object id, object result, int initialCapacity)
+        {
             Dictionary<string, object> resp = new Dictionary<string, object>();
             resp["jsonrpc"] = "2.0";
             resp["id"] = id;
             resp["result"] = result;
-            WriteFramed(stdoutStream, utf8NoBom, useContentLength, JsonLite.Serialize(resp));
+            WriteFramed(stdoutStream, utf8NoBom, useContentLength, JsonLite.Serialize(resp, initialCapacity));
         }
 
         private static void WriteNotification(Stream stdoutStream, Encoding utf8NoBom, bool useContentLength, string method)
@@ -382,19 +404,25 @@ namespace WinPilot
         private static string BuildServerInstructions()
         {
             return "Rudex PC v6.3.0 (Windows, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state, MS Paint/editors, and live local GUI E2E verification — never replace native CLI/code/browser/image-generator/animation tools. " +
-                   "Fast loop: (1) Call desktop_observe(format:'compact') once to get short semantic refs e1, e2... (60-80% fewer tokens); " +
-                   "(2) Batch multiple actions + wait_change + expect_text/expect_element/expect_window in ONE desktop_run call using @eN refs (prefers native UIA3 patterns, <1ms lookup, returns top-3 fuzzy @eN hints on miss); " +
-                   "(3) Re-check screenshots with only_if_changed:true (plus since_hash/frame_hash) to skip redundant JPEG encoding; " +
-                   "(4) Use annotated:true (SoM e1/e2 badges), zoom_rect:[x,y,w,h], or coord_space:'norm1000'|'image' only when visual precision is required. " +
-                   "Keep background:true (default); pass background:false with hwnd/window only when an unfocused Electron/Canvas/game ignores background input.";
+                   "Fast loop: (1) Call desktop_observe(format:'compact') once to get ultra-compact lines (e1 Btn Save 420,180) with short semantic @eN refs (~25-35% fewer bytes); " +
+                   "(2) Batch multiple actions + wait <ms> + wait_change + expect_text/expect_element/expect_window in ONE desktop_run call using @eN refs (prefers native UIA3 patterns, O(1) lookup, returns top-3 fuzzy @eN hints on miss); " +
+                   "(3) Re-check screenshots with only_if_changed:true (plus since_hash/frame_hash) to skip redundant JPEG encoding, and pass inline:true to receive the image in 1 call (no extra read_file turn); " +
+                   "(4) Use annotated:true (SoM e1/e2 badges), zoom_rect:[x,y,w,h], max_width/quality, or coord_space:'norm1000'|'image' only when visual precision is required. " +
+                   "Keep background:true (default); pass background:false with hwnd/window for modifier hotkeys (Ctrl+S/C/L), drag, move, hold, or unfocused Electron/Canvas/game/mirrored phone windows that ignore background input.";
         }
 
         private static List<object> BuildToolSchemas()
         {
+            bool allowShell = PcConfig.Current.AllowHostShell;
+            lock (_schemaCacheLock)
+            {
+                if (allowShell && _cachedSchemasWithShell != null) return _cachedSchemasWithShell;
+                if (!allowShell && _cachedSchemasStandard != null) return _cachedSchemasStandard;
+            }
             List<object> tools = new List<object>();
 
             tools.Add(Tool("desktop_run",
-                "Execute a batched Windows GUI script (DSL `script` or JSON `actions`) with optional post-action verify (`after`). Background-first (UIA3 semantic patterns + Win32 PostMessage, zero cursor/focus hijack) unless `background: false`. Supports short `@eN` refs (`click @e12`, `dblclick @e12`, `rclick @e12`, `hover @e12`, `type @e12 \"text\"`, `focus @e12`, `toggle @e12`, `select @e12`, `read @e12`, `drag @e1 @e2`, `scroll @e5 -3`), adaptive `wait_change [ms]`, atomic assertions (`expect_text \"Saved\" [ms]`, `expect_element \"Submit\" [ms]`, `expect_window \"Notepad\" [ms]`), multi-space `coord_space`, and top-3 fuzzy recovery `@eN` suggestions on miss. Legacy verbs: switch, open, click_name, click_id, click_ocr, click, type, keys, hotkey, scroll, scroll_into_view, fill_dialog, goto, new_tab, explorer, select_file, media, volume, mute, clip_get, clip_set, wait, wait_ocr, wait_settle.",
+                "Execute a batched Windows GUI script (DSL `script` or JSON `actions`) with optional post-action verify (`after`). Background-first (UIA3 semantic patterns + Win32 PostMessage, zero cursor/focus hijack) unless `background: false`. Supports short `@eN` refs (`click @e12`, `dblclick @e12`, `rclick @e12`, `hover @e12`, `type @e12 \"text\"`, `focus @e12`, `toggle @e12`, `select @e12`, `read @e12`, `drag @e1 @e2`, `scroll @e5 -3`), adaptive `wait_change [ms]`, atomic assertions (`expect_text \"Saved\" [ms]`, `expect_element \"Submit\" [ms]`, `expect_window \"Notepad\" [ms]`), multi-space `coord_space`, and top-3 fuzzy recovery `@eN` suggestions on miss. Legacy verbs: switch, open, click_name, click_id, click_ocr, click, type, keys, hotkey, scroll, scroll_into_view, fill_dialog, goto, new_tab, explorer, select_file, media, volume, mute, clip_get, clip_set, wait, wait_ocr, wait_settle, wait_text_gone.",
                 Props(
                     Prop("script", "string", "Semicolon-separated DSL script, e.g. click @e3; type @e4 \"hello\" enter; wait_change 2000; expect_text \"Sent\""),
                     PropArray("actions", "object", "Optional structured JSON action batch: [{op, ref?, id?, name?, text?, x?, y?, x2?, y2?, delta_y?, timeout_ms?, coord_space?}]"),
@@ -415,25 +443,33 @@ namespace WinPilot
                     Prop("window", "string", "Window title or process substring (supports RU/EN aliases)"),
                     Prop("hwnd", "integer", "Exact window handle"),
                     Prop("mode", "string", "For uia: all | interactive_only"),
-                    Prop("format", "string", "For uia: full (default) | compact (ultra-low-token: e1 [button] \"Save\" (420,180 84x32))"),
+                    Prop("format", "string", "For uia: full (default) | compact (ultra-low-token: e1 Btn Save 420,180, no WxH/quote bloat)"),
                     Prop("filter", "string", "Optional substring filter on element Name/Type/Value"),
                     Prop("diff", "boolean", "For uia: return only changed elements since last observe"),
+                    Prop("fresh", "boolean", "For uia: bypass short 300ms UIA cache and force live tree walk (default false)"),
+                    Prop("engine", "string", "For uia: auto (default) | uia3 | win32"),
+                    Prop("auto_ocr_fallback", "boolean", "For uia: run WinRT OCR automatically when interactive_count < 4 (default true)"),
                     Prop("sample_colors", "boolean", "For uia: sample element background coarse color tag"),
                     Prop("max_elements", "integer", "Max elements to return (default 150)"),
                     Prop("lang", "string", "For ocr: ru (default) | en-US"),
+                    Prop("include_items", "boolean", "For ocr: include structured items array with rects alongside dsl (default false)"),
                     Prop("x", "integer", "Region X (for ocr/crop)"),
                     Prop("y", "integer", "Region Y (for ocr/crop)"),
                     Prop("width", "integer", "Region width (for ocr/crop)"),
                     Prop("height", "integer", "Region height (for ocr/crop)"),
                     PropArray("zoom_rect", "number", "Native full-detail region inspection [x, y, w, h] (also accepts {x,y,w,h}); returns crop + origin metadata"),
                     Prop("full_screen", "boolean", "For screenshot: capture full virtual desktop"),
+                    Prop("max_width", "integer", "For screenshot: max output width in px (default 1280)"),
+                    Prop("quality", "integer", "For screenshot: JPEG quality 20..100 (default 78)"),
                     Prop("som", "boolean", "For screenshot: overlay Set-of-Mark e1/e2 badges (default false)"),
                     Prop("annotated", "boolean", "Alias for som=true: draw collision-free numbered e1/e2 pill badges & boxes on screenshot (default false)"),
                     Prop("only_if_changed", "boolean", "For screenshot: skip JPEG encode & return {changed:false, frame_hash} when dHash Hamming distance <= 2 (default false)"),
                     Prop("since_hash", "string", "Optional previous 16-hex 64-bit dHash to compare against when only_if_changed=true"),
                     Prop("grid", "boolean", "For screenshot/crop: overlay coordinate grid (default false)"),
                     Prop("grid_step", "integer", "For crop: optional coordinate grid step in px (default 0 = off)"),
-                    Prop("inline", "boolean", "For screenshot/crop: attach base64 JPEG inline (default false)")
+                    Prop("inline", "boolean", "For screenshot/crop: attach base64 JPEG inline in 1 call (default false; skips temp disk write unless save_to_disk:true or path set)"),
+                    Prop("save_to_disk", "boolean", "For screenshot: force writing temp file even when inline:true (default: true when inline:false, false when inline:true)"),
+                    Prop("save_image", "boolean", "For clipboard: save clipboard image to deduplicated temp PNG (default true; set false for instant metadata only)")
                 ), null,
                 Annotations("Observe Desktop Window / OS", true, false, true, false)));
 
@@ -499,7 +535,7 @@ namespace WinPilot
                 ), null,
                 Annotations("Desktop Paint & Layer Compositor", false, true, false, true)));
 
-            if (PcConfig.Current.AllowHostShell)
+            if (allowShell)
             {
                 tools.Add(Tool("desktop_shell",
                     "Opt-in persistent Windows Host Shell (only exposed when allowHostShell is explicitly enabled in Rudex PC settings).",
@@ -514,6 +550,11 @@ namespace WinPilot
                     Annotations("Windows Host Shell", false, true, false, true)));
             }
 
+            lock (_schemaCacheLock)
+            {
+                if (allowShell) _cachedSchemasWithShell = tools;
+                else _cachedSchemasStandard = tools;
+            }
             return tools;
         }
 

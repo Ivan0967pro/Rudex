@@ -3859,6 +3859,8 @@
   "Visited URLs and autocomplete suggestions.": "Посещённые URL и подсказки автодополнения.",
   "Visualize a protein's 3D structure": "Визуализировать 3D-структуру белка",
   "Voice": "Голос",
+  "Voice dictation error": "Ошибка голосового ввода",
+  "Voice dictation lost connection. Check your network and try again.": "Голосовой ввод потерял соединение. Проверьте сеть и попробуйте снова.",
   "Voice dictation unavailable": "Голосовой ввод недоступен",
   "Voice engine": "Голосовой движок",
   "Voice engine address": "Адрес голосового движка",

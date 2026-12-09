@@ -368,9 +368,11 @@ function createDomTranslator(options) {
   function isExcludedForText(node) {
     let el = node.nodeType === 1 ? node : node.parentElement || node.parentNode;
     let sawInteractiveChrome = false;
-    while (el) {
+    let depth = 0;
+    while (el && depth < MAX_ANCESTOR_DEPTH) {
       if (el.nodeType === 11 && el.host) {
         el = el.host;
+        depth += 1;
         continue;
       }
       if (el.nodeType !== 1) break;
@@ -386,6 +388,7 @@ function createDomTranslator(options) {
         }
       }
       el = el.parentElement || el.parentNode;
+      depth += 1;
     }
     return false;
   }
@@ -395,10 +398,12 @@ function createDomTranslator(options) {
     let cur = el;
     let sawInteractiveChrome = false;
     let first = true;
-    while (cur) {
+    let depth = 0;
+    while (cur && depth < MAX_ANCESTOR_DEPTH) {
       if (cur.nodeType === 11 && cur.host) {
         cur = cur.host;
         first = false;
+        depth += 1;
         continue;
       }
       if (cur.nodeType !== 1) break;
@@ -415,6 +420,7 @@ function createDomTranslator(options) {
       }
       first = false;
       cur = cur.parentElement || cur.parentNode;
+      depth += 1;
     }
     return false;
   }
@@ -1450,6 +1456,8 @@ function createDomTranslator(options) {
             continue;
           }
           if (el.id === "rudex-studio-host" || el.id === "agy-ru-studio-host") continue;
+          const attrParent = getParentCrossingShadow(el);
+          if (attrParent && isInsideFastIgnoredSubtree(attrParent)) continue;
           pendingAttrElements.add(el);
         }
       } else if (m.type === "childList") {
@@ -1618,7 +1626,11 @@ function createDomTranslator(options) {
   }
 
   function setGreetingConfig(nextCfg) {
-    greetingConfig = normalizeGreetingConfig(nextCfg);
+    const nextNorm = normalizeGreetingConfig(nextCfg);
+    try {
+      if (JSON.stringify(nextNorm) === JSON.stringify(greetingConfig)) return;
+    } catch (_e) {}
+    greetingConfig = nextNorm;
     if (!greetingConfig.enabled || !greetingConfig.subtitle.trim()) {
       clearAllGreetingAttrs();
     }
@@ -1634,7 +1646,11 @@ function createDomTranslator(options) {
   }
 
   function setCustomLabels(nextList) {
-    customLabels = normalizeCustomLabels(nextList);
+    const nextNorm = normalizeCustomLabels(nextList);
+    try {
+      if (JSON.stringify(nextNorm) === JSON.stringify(customLabels)) return;
+    } catch (_e) {}
+    customLabels = nextNorm;
     rebuildCustomLabelIndexes();
     translateDocument();
   }

@@ -596,7 +596,7 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
  * Tab 1: Clean Agent Hub — Simple Auto-by-default Toggles + New-Chat Default + Inline Live Edits + Persona.
  */
 function rv5RenderAgentHubTabHtml(ctx) {
-  const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, pcControlHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
+  const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, pcControlHtml, sshFleetHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
   const openDisc = openDisclosures && typeof openDisclosures === "object" ? openDisclosures : {};
   const opt = optimization && typeof optimization === "object" ? optimization : {};
   const ap = rv5NormalizeAgentProfile(agentProfile);
@@ -898,6 +898,7 @@ function rv5RenderAgentHubTabHtml(ctx) {
   if (sub === "tools") return toolsSectionHtml;
   if (sub === "persona") return personaSectionHtml;
   if (sub === "presets") return presetsSectionHtml;
+  if (sub === "ssh-fleet") return sshFleetHtml || "";
   if (sub === "pc-control") return pcControlHtml || "";
 
   return `
@@ -1566,7 +1567,7 @@ function rv5RenderWorkshopHtml(wsState, isRu, pinnedSkills, opts) {
  * - Queue capsule auto-hides delivered items after 4 seconds (plus manual ✕ dismiss)
  */
 function rv5BuildChatDockHtml(ctx) {
-  const { agentProfile, defaultProfile, personaEnabled, canQuickEnablePersona, voiceInputMode, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted, toolsButtonVisible } = ctx;
+  const { agentProfile, defaultProfile, personaEnabled, canQuickEnablePersona, voiceInputMode, sshFleetInfo, sshPopoverOpen, liveEdits, dismissedIds, liveEditInline, popoverOpen, contextPopoverOpen, contextInfo, waitingEntry, isRu, inlineTriggerMounted, toolsButtonVisible } = ctx;
   const hasPersona = Boolean(personaEnabled);
   const ap = rv5NormalizeAgentProfile(agentProfile);
   const le = Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS, liveEditInline || {});
@@ -1582,9 +1583,170 @@ function rv5BuildChatDockHtml(ctx) {
   const dockPlacement = le.dockPlacement || "inline";
   const allowToolsBtn = toolsButtonVisible !== false && le.showChatDock !== false;
   const showFloatingChip = allowToolsBtn && !(inlineTriggerMounted && (dockPlacement === "inline" || dockPlacement === "compact-icon"));
+  const sfBar = sshFleetInfo && typeof sshFleetInfo === "object" && sshFleetInfo.enabled === true ? sshFleetInfo : null;
+  const showSshPill = Boolean(sfBar && sfBar.showComposerBar === true);
   const showCtx = le.showContextMeter === true;
   const hasWaiting = Boolean(waitingEntry && waitingEntry.chatKey);
-  if (!showFloatingChip && !showCtx && !hasWaiting && queueItems.length === 0 && !popoverOpen && !contextPopoverOpen) return "";
+  if (!showFloatingChip && !showSshPill && !showCtx && !hasWaiting && queueItems.length === 0 && !popoverOpen && !contextPopoverOpen && !sshPopoverOpen) return "";
+
+  let sshPillHtml = "";
+  let sshPopHtml = "";
+  if (showSshPill || sshPopoverOpen) {
+    const sfAll = sfBar && Array.isArray(sfBar.allHosts) ? sfBar.allHosts : (sfBar && Array.isArray(sfBar.hosts) ? sfBar.hosts : []);
+    const sfAttached = sfAll.filter((h) => h && h.attached !== false);
+    const curTarget = String((sfBar && sfBar.activeTarget) || "auto").toLowerCase();
+    const curHostObj = sfAttached.find((h) => String(h.id || "").toLowerCase() === curTarget) || null;
+    const sshTermIco = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M4.6 6.2L6.8 8 4.6 9.8M8 10h3.2"/></svg>`;
+    const sshPcIco = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.6" width="12.4" height="8.4" rx="1.6"/><path d="M5.5 13.4h5M8 11v2.4"/></svg>`;
+    const chevIco = `<svg class="rx-agent-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg>`;
+    let pillIco = sshTermIco;
+    let pillLabel = isRu ? "SSH-хост" : "SSH Host";
+    let pillActive = false;
+    let pillExtraBadges = "";
+    if (sfAttached.length > 0) {
+      if (curTarget === "local") {
+        pillIco = sshPcIco;
+        pillLabel = isRu ? "Этот компьютер" : "This computer";
+      } else if (curHostObj) {
+        pillIco = sshTermIco;
+        pillLabel = `${curHostObj.badge || curHostObj.id} · ${curHostObj.label || curHostObj.id}`;
+        pillActive = true;
+        if (curHostObj.readOnly) pillExtraBadges = `<span class="rx-ssh-pill-tag is-ro">RO</span>`;
+      } else {
+        pillIco = sshTermIco;
+        pillLabel = isRu ? `SSH · ${sfAttached.length} VPS` : `SSH · ${sfAttached.length} VPS`;
+        pillActive = true;
+        pillExtraBadges = `<span class="rx-ssh-pill-tag">${rv5EscapeHtml(sfAttached.slice(0, 3).map((h) => h.badge || h.id).join("·"))}${sfAttached.length > 3 ? `+${sfAttached.length - 3}` : ""}</span>`;
+      }
+    }
+    const pillTip = sfAttached.length > 0
+      ? (isRu
+          ? `Мульти-VPS (${sfAttached.length} в окне) · Цель чата: ${curTarget === "auto" ? "Авто (агент переключается сам)" : curTarget}. Клик — открыть список SSH-хостов`
+          : `Multi-VPS (${sfAttached.length} attached) · Chat target: ${curTarget}. Click to open SSH hosts`)
+      : (isRu ? "SSH-хост и Мульти-VPS · Клик для подключения серверов" : "SSH Host & Multi-VPS · Click to connect servers");
+
+    if (showSshPill) {
+      sshPillHtml = `
+        <button type="button" class="rx-ssh-pill${pillActive ? " is-active" : ""}${sshPopoverOpen ? " is-open" : ""}" data-action="toggle-ssh-popover" title="${rv5EscapeHtml(pillTip)}">
+          ${sfAttached.length > 0 && curTarget !== "local" ? '<span class="rx-ssh-dot" aria-hidden="true"></span>' : ""}
+          ${pillIco}
+          <span class="rx-ssh-pill-lbl">${rv5EscapeHtml(pillLabel)}</span>
+          ${pillExtraBadges}
+          ${chevIco}
+        </button>
+      `;
+    }
+
+    if (sshPopoverOpen) {
+      const searchVal = String((sfBar && sfBar.searchQuery) || "");
+      const searchLow = searchVal.trim().toLowerCase();
+      const matchQ = (hay) => !searchLow || String(hay || "").toLowerCase().includes(searchLow);
+      const recentList = sfBar && Array.isArray(sfBar.recentHosts) ? sfBar.recentHosts : [];
+      const configList = sfBar && Array.isArray(sfBar.configHosts) ? sfBar.configHosts : [];
+      const configuredSshSet = new Set(sfAll.map((h) => String(h.sshHost || "").toLowerCase()));
+      const seenDisc = new Set();
+      const quickEntries = [];
+      for (let i = 0; i < recentList.length; i += 1) {
+        const r = recentList[i];
+        const key = String((r && r.sshHost) || "").toLowerCase();
+        if (!key || seenDisc.has(key)) continue;
+        seenDisc.add(key);
+        quickEntries.push(Object.assign({}, r, { isRecent: true, alreadyConfigured: configuredSshSet.has(key) }));
+      }
+      for (let i = 0; i < configList.length; i += 1) {
+        const cItem = configList[i];
+        const key = String((cItem && cItem.sshHost) || "").toLowerCase();
+        if (!key || seenDisc.has(key)) continue;
+        seenDisc.add(key);
+        quickEntries.push(Object.assign({}, cItem, { isRecent: false, alreadyConfigured: configuredSshSet.has(key) }));
+      }
+      const clockIco = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 8a5.4 5.4 0 1 0 1.4-3.6L2.4 5.8"/><path d="M2.4 3.2v2.6H5"/><path d="M8 5.2V8l2 1.2"/></svg>`;
+      const searchIco = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><path d="M10.8 10.8L14 14"/></svg>`;
+      const extIco = `<svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5h6v6M12.5 3.5L6 10"/><path d="M10.5 10.5v2h-7v-7h2"/></svg>`;
+      const checkIco = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3 3 6.6-6.6"/></svg>`;
+      const loadingDisc = Boolean(sfBar && sfBar.discoverLoading && quickEntries.length === 0);
+
+      sshPopHtml = `
+        <div class="rx-ssh-popover" data-role="sshQuickPopover">
+          <div class="rx-ssh-pop-search-wrap">
+            ${searchIco}
+            <input type="text" class="rx-ssh-pop-search" data-role="sshPopSearch" value="${rv5EscapeHtml(searchVal)}" placeholder="${rv5EscapeHtml(isRu ? "Поиск хостов…" : "Search hosts…")}" aria-label="${rv5EscapeHtml(isRu ? "Поиск SSH-хостов" : "Search SSH hosts")}"/>
+          </div>
+          <div class="rx-ssh-pop-body">
+            ${sfAll.length > 0 ? `
+              <div class="rx-ssh-pop-sec">${rv5EscapeHtml(isRu ? `Мульти-VPS в окне (${sfAttached.length}/${sfAll.length})` : `Multi-VPS in window (${sfAttached.length}/${sfAll.length})`)}</div>
+              <button type="button" class="rx-ssh-pop-item${curTarget === "auto" ? " is-selected" : ""}" data-action="ssh-set-chat-target" data-val="auto" data-ssh-search-item="${rv5EscapeHtml("авто auto все all multi")}"${matchQ("авто auto все all multi") ? "" : ' style="display:none"'}>
+                <span class="rx-ssh-pop-item-main">
+                  ${sshTermIco}
+                  <span class="rx-ssh-pop-item-txt">${rv5EscapeHtml(isRu ? `Авто (все ${sfAttached.length} VPS)` : `Auto (all ${sfAttached.length} VPS)`)}</span>
+                </span>
+                ${curTarget === "auto" ? `<span class="rx-ssh-pop-chk">${checkIco}</span>` : ""}
+              </button>
+              <button type="button" class="rx-ssh-pop-item${curTarget === "local" ? " is-selected" : ""}" data-action="ssh-set-chat-target" data-val="local" data-ssh-search-item="${rv5EscapeHtml("этот компьютер локально local this computer")}"${matchQ("этот компьютер локально local this computer") ? "" : ' style="display:none"'}>
+                <span class="rx-ssh-pop-item-main">
+                  ${sshPcIco}
+                  <span class="rx-ssh-pop-item-txt">${isRu ? "Этот компьютер" : "This computer"}</span>
+                </span>
+                ${curTarget === "local" ? `<span class="rx-ssh-pop-chk">${checkIco}</span>` : ""}
+              </button>
+              ${sfAll.map((h) => {
+                const isAtt = h.attached !== false;
+                const isSel = isAtt && curTarget === String(h.id || "").toLowerCase();
+                const searchHay = `${h.id} ${h.label} ${h.badge} ${h.sshHost} ${(h.aliases || []).join(" ")} ${h.role || ""}`;
+                return `
+                  <div class="rx-ssh-pop-row${isSel ? " is-selected" : ""}${isAtt ? "" : " is-detached"}" data-ssh-search-item="${rv5EscapeHtml(searchHay)}"${matchQ(searchHay) ? "" : ' style="display:none"'}>
+                    <button type="button" class="rx-ssh-pop-row-btn" data-action="${isAtt ? "ssh-set-chat-target" : "ssh-toggle-host-attached"}" data-val="${rv5EscapeHtml(h.id)}" data-id="${rv5EscapeHtml(h.id)}" title="${rv5EscapeHtml(`${h.label} (${h.sshHost})${h.role ? ` — ${h.role}` : ""}`)}">
+                      <span class="rx-ssh-pop-badge">${rv5EscapeHtml(h.badge || h.id)}</span>
+                      <span class="rx-ssh-pop-row-info">
+                        <span class="rx-ssh-pop-item-txt">${rv5EscapeHtml(h.label || h.id)}</span>
+                        ${h.sshHost && h.sshHost !== h.label ? `<span class="rx-ssh-pop-sub">${rv5EscapeHtml(h.sshHost)}</span>` : ""}
+                      </span>
+                      ${h.readOnly ? '<span class="rx-ssh-pill-tag is-ro">RO</span>' : ""}
+                      ${isSel ? `<span class="rx-ssh-pop-chk">${checkIco}</span>` : ""}
+                    </button>
+                    <button type="button" class="rx-ssh-pop-act${isAtt ? " is-on" : ""}" data-action="ssh-toggle-host-attached" data-id="${rv5EscapeHtml(h.id)}" title="${rv5EscapeHtml(isAtt ? (isRu ? "Отключить из этого окна" : "Detach from window") : (isRu ? "Подключить в это окно" : "Attach to window"))}">${isAtt ? "●" : "○"}</button>
+                    <button type="button" class="rx-ssh-pop-act" data-action="ssh-open-native-window" data-host="${rv5EscapeHtml(h.sshHost)}" title="${rv5EscapeHtml(isRu ? `Открыть отдельное SSH-окно (${h.sshHost})` : `Open native SSH window (${h.sshHost})`)}">${extIco}</button>
+                  </div>
+                `;
+              }).join("")}
+            ` : ""}
+
+            ${(quickEntries.length > 0 || loadingDisc) ? `
+              ${sfAll.length > 0 ? '<div class="rx-pop-divider" style="margin:4px 0"></div>' : ""}
+              <div class="rx-ssh-pop-sec">${isRu ? "Недавние" : "Recent"}</div>
+              ${loadingDisc ? `<div class="rx-ssh-pop-empty">${isRu ? "Загрузка хостов…" : "Loading hosts…"}</div>` : quickEntries.map((q) => {
+                const hay = `${q.sshHost} ${q.hostName || ""} ${q.user || ""} ${q.suggestedBadge || ""}`;
+                return `
+                  <div class="rx-ssh-pop-row" data-ssh-search-item="${rv5EscapeHtml(hay)}"${matchQ(hay) ? "" : ' style="display:none"'}>
+                    <button type="button" class="rx-ssh-pop-row-btn" data-action="ssh-open-native-window" data-host="${rv5EscapeHtml(q.sshHost)}" title="${rv5EscapeHtml(isRu ? `Открыть SSH-окно: ${q.sshHost}` : `Open SSH window: ${q.sshHost}`)}">
+                      <span class="rx-ssh-pop-ico">${q.isRecent ? clockIco : sshTermIco}</span>
+                      <span class="rx-ssh-pop-row-info">
+                        <span class="rx-ssh-pop-item-txt">${rv5EscapeHtml(q.sshHost)}</span>
+                        ${q.hostName && q.hostName !== q.sshHost ? `<span class="rx-ssh-pop-sub">${rv5EscapeHtml((q.user ? `${q.user}@` : "") + q.hostName)}</span>` : ""}
+                      </span>
+                    </button>
+                    ${q.alreadyConfigured
+                      ? `<span class="rx-ssh-pill-tag" title="${rv5EscapeHtml(isRu ? "Уже в Мульти-VPS" : "Already in Multi-VPS")}">VPS</span>`
+                      : `<button type="button" class="rx-ssh-pop-add-mini" data-action="ssh-quick-attach" data-host="${rv5EscapeHtml(q.sshHost)}" title="${rv5EscapeHtml(isRu ? "Подключить этот сервер в Мульти-VPS этого окна" : "Attach to this window's Multi-VPS fleet")}">${isRu ? "+ В окно" : "+ Attach"}</button>`}
+                  </div>
+                `;
+              }).join("")}
+            ` : (sfAll.length === 0 ? `<div class="rx-ssh-pop-empty">${isRu ? "Нет недавних SSH-хостов" : "No recent SSH hosts"}</div>` : "")}
+          </div>
+          <div class="rx-pop-divider" style="margin:2px 0"></div>
+          <div class="rx-ssh-pop-foot">
+            <button type="button" class="rx-ssh-pop-item" data-action="ssh-open-add-modal">
+              <span class="rx-ssh-pop-item-main">
+                <span style="font-size:15px;line-height:1;width:13px;text-align:center">+</span>
+                <span class="rx-ssh-pop-item-txt">${isRu ? "Подключиться к SSH-хосту…" : "Connect to SSH host…"}</span>
+              </span>
+            </button>
+            <button type="button" class="rx-ssh-pop-act" data-action="open-ssh-tab" title="${rv5EscapeHtml(isRu ? "Открыть настройки Мульти-VPS в Rudex Studio" : "Open Multi-VPS settings in Rudex Studio")}" style="padding:0 8px;width:auto;font-size:11px">${isRu ? "Все ↗" : "All ↗"}</button>
+          </div>
+        </div>
+      `;
+    }
+  }
 
   let ctxPillHtml = "";
   let ctxPopHtml = "";
@@ -1633,7 +1795,7 @@ function rv5BuildChatDockHtml(ctx) {
           </div>
           <div class="rx-ctx-pop-track"><div class="rx-ctx-pop-fill${sevCls}" style="width:${pctClamped.toFixed(1)}%"></div></div>
           <div class="rx-ctx-pop-grid rx-ctx-pop-legend">
-            <div class="rx-ctx-pop-row"><span style="display:inline-flex;align-items:center;gap:6px"><i class="rx-ctx-pop-dot" style="background:var(--rx-theme-fg-strong, #f4f4f6)"></i>${isRu ? "Занято" : "Used"}</span><b>${rv5EscapeHtml(usedStr)} / ${rv5EscapeHtml(resolved.windowLabel)}</b></div>
+            <div class="rx-ctx-pop-row"><span style="display:inline-flex;align-items:center;gap:6px"><i class="rx-ctx-pop-dot${sevCls}" style="background:${pctClamped >= 85 ? "var(--rx-danger, #ef4444)" : (pctClamped >= 60 ? "var(--rx-warning, #f59e0b)" : "var(--rx-theme-fg-strong, #f4f4f6)")}"></i>${isRu ? "Занято" : "Used"}</span><b>${rv5EscapeHtml(usedStr)} / ${rv5EscapeHtml(resolved.windowLabel)}</b></div>
             <div class="rx-ctx-pop-row"><span style="display:inline-flex;align-items:center;gap:6px"><i class="rx-ctx-pop-dot" style="background:color-mix(in srgb, var(--rx-theme-fg-strong, #fff) 24%, transparent)"></i>${isRu ? "Свободно" : "Free"}</span><b>${rv5EscapeHtml(fmtTok(remTokens))} ${isRu ? "ток." : "tok"}</b></div>
           </div>
           <div class="rx-pop-divider" style="margin:2px 0"></div>
@@ -1726,6 +1888,45 @@ function rv5BuildChatDockHtml(ctx) {
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M8.8 2.2L4 9h4l-.8 4.8L12 7H8l.8-4.8z"/>')}<span>${isRu ? "Режим «До конца»" : "Finish Deep"}</span></span><button type="button" class="rx-pop-pill ${deepSt.cls}" data-action="quick-toggle-agent" data-key="deepMode">${deepSt.text}</button></div>
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="3.5" y="7" width="9" height="6.2" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')}<span>${isRu ? "Только чтение" : "Read-Only"}</span></span><button type="button" class="rx-pop-pill ${roSt.cls}" data-action="quick-toggle-agent" data-key="readonly">${roSt.text}</button></div>
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="6" y="2.4" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')}<span>${isRu ? "Микрофон" : "Microphone"}</span></span><button type="button" class="rx-pop-pill ${micSt.cls}" data-action="quick-cycle-voice-mode" title="${isRu ? "Переключить режим микрофона: Текст (STT) · Голосовая волна ▶ · Стандарт" : "Cycle mic mode: Text (STT) · Voice Memo Wave ▶ · Standard"}">${micSt.text}</button></div>
+          ${(() => {
+            const sf = sshFleetInfo && typeof sshFleetInfo === "object" ? sshFleetInfo : null;
+            if (!sf || sf.enabled !== true) return "";
+            const sfHosts = Array.isArray(sf.hosts) ? sf.hosts : [];
+            const curT = String(sf.activeTarget || "auto").toLowerCase();
+            if (sfHosts.length === 0) {
+              return `
+                <div class="rx-pop-divider"></div>
+                <div class="rx-pop-row">
+                  <span class="rx-pop-row-lbl">${popIco('<rect x="2.2" y="2.6" width="11.6" height="4.2" rx="1.2"/><rect x="2.2" y="9.2" width="11.6" height="4.2" rx="1.2"/><circle cx="4.6" cy="4.7" r=".6" fill="currentColor"/><circle cx="4.6" cy="11.3" r=".6" fill="currentColor"/>')}<span>${isRu ? "Серверы (VPS)" : "Servers (VPS)"}</span></span>
+                  <div class="rx-pop-row-ctrl">
+                    <button type="button" class="rx-pop-edit-btn" data-action="open-ssh-tab" title="${isRu ? "Открыть раздел Серверы (VPS)" : "Open Servers (VPS)"}">↗</button>
+                    <button type="button" class="rx-pop-pill" data-action="ssh-open-add-modal" title="${isRu ? "Добавить VPS в это окно" : "Add VPS to this window"}">${isRu ? "+ Добавить" : "+ Add"}</button>
+                  </div>
+                </div>
+              `;
+            }
+            return `
+              <div class="rx-pop-divider"></div>
+              <div style="display:flex;flex-direction:column;gap:5px;padding:3px 2px 2px">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                  <span class="rx-pop-row-lbl" style="font-size:11.5px">${popIco('<rect x="2.2" y="2.6" width="11.6" height="4.2" rx="1.2"/><rect x="2.2" y="9.2" width="11.6" height="4.2" rx="1.2"/><circle cx="4.6" cy="4.7" r=".6" fill="currentColor"/><circle cx="4.6" cy="11.3" r=".6" fill="currentColor"/>')}<span>${isRu ? `VPS (${sfHosts.length})` : `VPS (${sfHosts.length})`}</span></span>
+                  <div class="rx-pop-row-ctrl">
+                    <button type="button" class="rx-pop-edit-btn" data-action="ssh-open-add-modal" title="${isRu ? "Добавить новый VPS" : "Add new VPS"}">+</button>
+                    <button type="button" class="rx-pop-edit-btn" data-action="open-ssh-tab" title="${isRu ? "Настроить серверы (VPS)" : "Configure VPS servers"}">↗</button>
+                  </div>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:4px">
+                  <button type="button" class="rx-pop-pill${curT === "auto" ? " is-on" : ""}" style="padding:2px 7px;font-size:11px" data-action="ssh-set-chat-target" data-val="auto" title="${isRu ? "Агент сам переключается между всеми VPS по смыслу задачи" : "Agent auto-switches across all attached VPS hosts"}">${isRu ? "Авто" : "Auto"}</button>
+                  <button type="button" class="rx-pop-pill${curT === "local" ? " is-on" : ""}" style="padding:2px 7px;font-size:11px" data-action="ssh-set-chat-target" data-val="local" title="${isRu ? "Фокус на локальной машине (VPS только при явном упоминании)" : "Focus local machine unless VPS explicitly named"}">${isRu ? "Лок." : "Local"}</button>
+                  ${sfHosts.slice(0, 6).map((h) => {
+                    const sel = curT === String(h.id || "").toLowerCase();
+                    const roTag = h.readOnly ? " · RO" : "";
+                    return `<button type="button" class="rx-pop-pill${sel ? " is-on" : ""}" style="padding:2px 7px;font-size:11px" data-action="ssh-set-chat-target" data-val="${rv5EscapeHtml(h.id)}" title="${rv5EscapeHtml(`${h.label}${roTag}${h.role ? ` — ${h.role}` : ""}`)}">${rv5EscapeHtml(h.badge || h.id)}${h.readOnly ? '<span style="opacity:.65;font-size:9.5px;margin-left:2px">RO</span>' : ""}</button>`;
+                  }).join("")}
+                </div>
+              </div>
+            `;
+          })()}
         </div>
         <div class="rx-pop-divider"></div>
         <div class="rx-pop-foot-row">
@@ -1738,6 +1939,7 @@ function rv5BuildChatDockHtml(ctx) {
     ` : ""}
 
     ${ctxPopHtml}
+    ${sshPopHtml}
 
     ${(!hideDockRowForInlinePop && queueItems.length > 0) ? `
       <div class="rx-live-queue-strip">
@@ -1753,8 +1955,9 @@ function rv5BuildChatDockHtml(ctx) {
       </div>
     ` : ""}
 
-    ${(!hideDockRowForInlinePop && (showFloatingChip || showCtx || hasWaiting)) ? `
-      <div class="rx-chat-dock-row${dockPlacement === "above-right" && !showCtx && !hasWaiting ? " is-align-right" : ""}">
+    ${(!hideDockRowForInlinePop && (showFloatingChip || showSshPill || showCtx || hasWaiting)) ? `
+      <div class="rx-chat-dock-row${dockPlacement === "above-right" && !showSshPill && !showCtx && !hasWaiting ? " is-align-right" : ""}">
+        ${showSshPill ? sshPillHtml : ""}
         ${showFloatingChip ? `
           <button type="button" class="rx-agent-chip${isCustomActive ? " is-active" : ""}${dockPlacement === "compact-icon" ? " is-compact-icon" : ""}" data-action="toggle-agent-popover" title="${rv5EscapeHtml(chipLabel)}">
             <svg class="rx-agent-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h3M9.5 4.5h4M2.5 11.5h6M12.5 11.5h1"/><circle cx="7.5" cy="4.5" r="1.75"/><circle cx="10.5" cy="11.5" r="1.75"/></svg>
@@ -1974,15 +2177,18 @@ function rv5InjectNativeSettingsEntries(doc, isRu, onOpenTab) {
         return hasCoreA && hasCoreB;
       };
       // Pick the deepest / tightest matching container (avoids outer sidebar wrappers & footer profile/feedback sections)
+      const matchedNavs = [];
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (matchesNav(candidates[i])) matchedNavs.push(candidates[i]);
+      }
       let bestNav = null;
       let bestScore = Infinity;
-      for (let i = 0; i < candidates.length; i += 1) {
-        const nav = candidates[i];
-        if (!matchesNav(nav)) continue;
+      for (let i = 0; i < matchedNavs.length; i += 1) {
+        const nav = matchedNavs[i];
         // Skip if a child inside nav already matches the settings nav list
         let hasChildMatch = false;
-        for (let j = 0; j < candidates.length; j += 1) {
-          if (i !== j && candidates[j] && typeof nav.contains === "function" && nav.contains(candidates[j]) && matchesNav(candidates[j])) {
+        for (let j = 0; j < matchedNavs.length; j += 1) {
+          if (i !== j && typeof nav.contains === "function" && nav.contains(matchedNavs[j])) {
             hasChildMatch = true;
             break;
           }
@@ -2004,7 +2210,7 @@ function rv5InjectNativeSettingsEntries(doc, isRu, onOpenTab) {
         if (sampleBtn && sampleBtn.className) {
           btn.className = sampleBtn.className.replace(/\b(?:bg-|border|ring|outline)[^\s]*/g, "").replace(/\s{2,}/g, " ").trim();
         }
-        btn.style.cssText = "display:flex;align-items:center;gap:8px;width:100%;padding:7px 12px;margin-top:2px;border-radius:999px;border:none;outline:none;box-shadow:none;background:transparent;color:inherit;cursor:pointer;font-size:13px;font-weight:500;text-align:left;transition:background-color 0.13s ease;";
+        btn.style.cssText = "display:flex;align-items:center;gap:8px;width:100%;padding:7px 12px;margin-top:2px;border-radius:999px;border:none;outline:none;box-shadow:none;background:transparent;color:inherit;cursor:pointer;font-size:13px;font-weight:500;text-align:left;transition:background-color 0.13s ease;-webkit-app-region:no-drag;app-region:no-drag;";
         btn.innerHTML = `<span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:6px;background:color-mix(in srgb, currentColor 12%, transparent);border:1px solid color-mix(in srgb, currentColor 18%, transparent);color:inherit;font-size:10.5px;font-weight:650;letter-spacing:-0.02em;flex-shrink:0">R</span><span>Rudex</span>`;
         btn.addEventListener("mouseenter", () => { btn.style.background = "color-mix(in srgb, currentColor 7%, transparent)"; });
         btn.addEventListener("mouseleave", () => { btn.style.background = "transparent"; });
@@ -2032,15 +2238,21 @@ function rv5InjectNativeSettingsEntries(doc, isRu, onOpenTab) {
       const hTxt = (h.textContent || "").trim().toLowerCase();
       if (hTxt !== "кастомизация" && hTxt !== "customization" && hTxt !== "customizations") continue;
       const parent = h.parentElement;
-      if (!parent || parent.querySelector('[data-rudex-native-entry="workshop"]')) continue;
+      if (!parent) continue;
+      const wantWsTxt = isRu ? "Открыть настройки Rudex" : "Open Rudex Settings";
+      const existingWsBtn = parent.querySelector('[data-rudex-native-entry="workshop"]');
+      if (existingWsBtn) {
+        if (existingWsBtn.textContent !== wantWsTxt) existingWsBtn.textContent = wantWsTxt;
+        continue;
+      }
       const btn = doc.createElement("button");
       btn.type = "button";
       btn.setAttribute("data-rudex-native-entry", "workshop");
       btn.setAttribute("data-rudex-ignore", "1");
-      btn.style.cssText = "margin-left:12px;padding:5px 13px;border-radius:999px;border:1px solid color-mix(in srgb, currentColor 20%, transparent);background:color-mix(in srgb, currentColor 5%, transparent);color:inherit;cursor:pointer;font-size:12px;font-weight:540;transition:background-color 0.13s ease,border-color 0.13s ease;";
+      btn.style.cssText = "margin-left:12px;padding:5px 13px;border-radius:999px;border:1px solid color-mix(in srgb, currentColor 20%, transparent);background:color-mix(in srgb, currentColor 5%, transparent);color:inherit;cursor:pointer;font-size:12px;font-weight:540;transition:background-color 0.13s ease,border-color 0.13s ease;-webkit-app-region:no-drag;app-region:no-drag;";
       btn.addEventListener("mouseenter", () => { btn.style.background = "color-mix(in srgb, currentColor 10%, transparent)"; });
       btn.addEventListener("mouseleave", () => { btn.style.background = "color-mix(in srgb, currentColor 5%, transparent)"; });
-      btn.textContent = isRu ? "Открыть настройки Rudex" : "Open Rudex Settings";
+      btn.textContent = wantWsTxt;
       btn.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -2917,6 +3129,22 @@ function rv5RenderPcControlTabHtml(ctx) {
         },
       ];
 
+  const phone = typeof rv5NormalizePhoneControl === "function"
+    ? rv5NormalizePhoneControl(c.phoneControl)
+    : {
+        enabled: !(c.phoneControl && c.phoneControl.enabled === false),
+        readOnly: Boolean(c.phoneControl && c.phoneControl.readOnly === true),
+        autoInjectHint: !(c.phoneControl && c.phoneControl.autoInjectHint === false),
+      };
+  const phoneErr = phone.enabled && c.phoneStatus && c.phoneStatus.ok === false
+    ? String(c.phoneStatus.error || "UNAVAILABLE")
+    : "";
+  const phoneBadge = !phone.enabled
+    ? `<span class="nav-badge">${isRu ? "Выключено" : "Off"}</span>`
+    : (phoneErr
+        ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeHtml(isRu ? "Требует проверки · ADB" : "Check engine · ADB")}</span>`
+        : `<span class="badge-active">${isRu ? "Активно · ADB" : "Active · ADB"}</span>`);
+
   return `
     <div class="section-group">
       <div class="card">
@@ -2944,6 +3172,62 @@ function rv5RenderPcControlTabHtml(ctx) {
       </div>
     </div>
 
+    <div class="section-group">
+      <span class="section-label">${isRu ? "Android и телефон (ADB)" : "Android & Phone (ADB)"}</span>
+      <div class="card">
+        <div class="row-item">
+          <div class="row-info">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="row-title">${isRu ? "Улучшенное управление Android (ADB)" : "Enhanced Android Control (ADB)"}</span>
+              ${phoneBadge}
+            </div>
+            <span class="row-desc">${isRu
+              ? "Постоянный ADB-движок для Android-смартфонов, ТВ и эмуляторов (rudex_phone: экраны, UI-дерево, пакетные действия и передача файлов). При выключении хуки и движок останавливают работу сразу; список MCP-серверов обновится после перезапуска Antigravity."
+              : "Persistent ADB engine for Android phones, TVs, and emulators (rudex_phone: screenshots, UI tree, batched actions, and file transfers). Turning it off takes effect immediately in hooks and the engine; MCP server registration updates on reload."}</span>
+          </div>
+          <button type="button" class="switch${phone.enabled ? " is-on" : ""}" role="switch" aria-checked="${phone.enabled ? "true" : "false"}" data-action="phone-toggle-field" data-field="enabled" aria-label="${rv5EscapeHtml(isRu ? "Улучшенное управление Android (ADB)" : "Enhanced Android Control (ADB)")}"><span class="switch-thumb"></span></button>
+        </div>
+        ${phone.enabled ? `
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title">${isRu ? "Только чтение (RO)" : "Read-Only mode"}</span>
+              <span class="row-desc">${isRu
+                ? "Разрешает только просмотр устройств, экрана, UI-дерева и списка файлов без нажатий, ввода и записи."
+                : "Allows listing devices, observing the screen/UI tree, and inspecting files without taps, input, or writes."}</span>
+            </div>
+            <button type="button" class="switch${phone.readOnly ? " is-on" : ""}" role="switch" aria-checked="${phone.readOnly ? "true" : "false"}" data-action="phone-toggle-field" data-field="readOnly" aria-label="${rv5EscapeHtml(isRu ? "Режим только чтение для ADB" : "ADB read-only mode")}"><span class="switch-thumb"></span></button>
+          </div>
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title">${isRu ? "Подсказка [Rudex Phone] в новых чатах" : "Auto-inject [Rudex Phone] hint in new chats"}</span>
+              <span class="row-desc">${isRu
+                ? "Добавляет короткую системную подсказку использовать rudex_phone MCP вместо ручных команд adb."
+                : "Adds a brief session hint directing Android tasks to rudex_phone MCP instead of shell adb invocations."}</span>
+            </div>
+            <button type="button" class="switch${phone.autoInjectHint ? " is-on" : ""}" role="switch" aria-checked="${phone.autoInjectHint ? "true" : "false"}" data-action="phone-toggle-field" data-field="autoInjectHint" aria-label="${rv5EscapeHtml(isRu ? "Подсказка Rudex Phone в новых чатах" : "Auto-inject Rudex Phone hint")}"><span class="switch-thumb"></span></button>
+          </div>
+        ` : ""}
+        ${c.phoneNeedsRestartHint ? `
+          <div class="row-item" style="background:color-mix(in srgb, var(--rx-accent) 10%, transparent)">
+            <div class="row-info">
+              <span class="row-desc">${isRu
+                ? "Хуки и движок rudex_phone уже обновлены. Перезапустите Antigravity, чтобы синхронизировать регистрацию MCP-сервера."
+                : "Hooks and rudex_phone runtime are already updated. Reload Antigravity to sync MCP server registration."}</span>
+            </div>
+          </div>
+        ` : ""}
+        ${phoneErr ? `
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title" style="color:var(--rx-warning)">${isRu ? "Движок Rudex Phone (ADB) недоступен" : "Rudex Phone (ADB) engine unavailable"}</span>
+              <span class="row-desc">${rv5EscapeHtml(phoneErr)}</span>
+            </div>
+            <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="phone-refresh-status">${rv5UiIcon("refresh", 12)}<span>${isRu ? "Повторить" : "Retry"}</span></button>
+          </div>
+        ` : ""}
+      </div>
+    </div>
+
     <div class="section-group"${pc.enabled ? "" : ' style="opacity:0.58"'}>
       <span class="section-label">${isRu ? "Что позволяет эта функция" : "What This Enables"}</span>
       <div class="card">
@@ -2955,6 +3239,559 @@ function rv5RenderPcControlTabHtml(ctx) {
             </div>
           </div>
         `).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function rv5RenderSshFleetTabHtml(ctx) {
+  const c = ctx && typeof ctx === "object" ? ctx : {};
+  const isRu = c.isRu !== false;
+  const sf = typeof rv5NormalizeSshFleet === "function"
+    ? rv5NormalizeSshFleet(c.sshFleet)
+    : Object.assign({
+        enabled: false,
+        defaultHost: "auto",
+        autoInjectRoster: true,
+        strictHostKeyChecking: "accept-new",
+        blockDangerous: true,
+        readOnlyAll: false,
+        connectTimeoutSec: 8,
+        commandTimeoutMs: 30000,
+        persistentPool: true,
+        hosts: [],
+      }, c.sshFleet || {});
+  const ui = c.sshUi && typeof c.sshUi === "object" ? c.sshUi : {};
+  const st = ui.status && typeof ui.status === "object" ? ui.status : null;
+  const probes = ui.probes && typeof ui.probes === "object" ? ui.probes : {};
+  const probingIds = ui.probingIds && typeof ui.probingIds === "object" ? ui.probingIds : {};
+  const openDisc = c.openDisclosures && typeof c.openDisclosures === "object" ? c.openDisclosures : {};
+  const hosts = Array.isArray(sf.hosts) ? sf.hosts : [];
+  const attached = hosts.filter((h) => h.attached !== false);
+  const sshMissing = Boolean(st && st.ok === false);
+
+  const statusBadge = !sf.enabled
+    ? `<span class="nav-badge">${isRu ? "Выключено · 0 токенов" : "Off · 0 tokens"}</span>`
+    : (sshMissing
+        ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeHtml(isRu ? "OpenSSH не найден" : "OpenSSH missing")}</span>`
+        : (attached.length > 0
+            ? `<span class="badge-active">${rv5EscapeHtml(isRu ? `Подключено: ${attached.length} VPS` : `Attached: ${attached.length} VPS`)}</span>`
+            : `<span class="nav-badge">${isRu ? "Вкл · добавьте VPS" : "On · add a VPS"}</span>`));
+
+  const draft = ui.draft && typeof ui.draft === "object" ? ui.draft : {};
+  const isEditing = Boolean(ui.editingId);
+  const addMode = isEditing
+    ? "key"
+    : (ui.addMode === "pair" || ui.addMode === "key" ? ui.addMode : "password");
+  const isBusy = Boolean(ui.busy);
+  const busyAttr = isBusy ? " disabled" : "";
+  const pair = ui.pair && typeof ui.pair === "object" ? ui.pair : {};
+  const pairParsed = pair.parsed && typeof pair.parsed === "object" && pair.parsed.ok ? pair.parsed : null;
+  const pairTokenVal = draft.pairToken !== undefined ? String(draft.pairToken || "") : String(pair.rawToken || "");
+  const hostKeyConflict = (pair.conflict && typeof pair.conflict === "object" ? pair.conflict : null) ||
+    (ui.hostKeyConflict && typeof ui.hostKeyConflict === "object" ? ui.hostKeyConflict : null);
+  const keyMode = isEditing ? "path" : (draft.keyMode === "path" ? "path" : "paste");
+  const installKeyOn = draft.installKey !== false;
+  const advOpen = Boolean(isEditing || openDisc.sshAdvanced);
+  const statusBannerHtml = [
+    isBusy && ui.busyLabel
+      ? `<div class="rx-ssh-status is-busy" style="font-size:11.5px;padding:7px 10px;border-radius:8px;border:1px solid var(--rx-border)">${rv5EscapeHtml(ui.busyLabel)}</div>`
+      : "",
+    ui.error
+      ? `<div class="rx-ssh-status is-err" style="font-size:11.5px;padding:7px 10px;border-radius:8px;border:1px solid var(--rx-danger, #e5534b);color:var(--rx-danger, #e5534b)">${rv5EscapeHtml(ui.error)}</div>`
+      : "",
+    ui.notice
+      ? `<div class="rx-ssh-status is-ok" style="font-size:11.5px;padding:7px 10px;border-radius:8px;border:1px solid var(--rx-success, #22c55e);color:var(--rx-success, #22c55e)">${rv5EscapeHtml(ui.notice)}</div>`
+      : "",
+  ].filter(Boolean).join("");
+  const advancedFieldsHtml = `
+    <details class="rx-details" data-disc="sshAdvanced"${advOpen ? " open" : ""}>
+      <summary>${isRu ? "Дополнительно (ID, название, бейдж, прозвища, ProxyJump, RO)" : "Advanced (ID, label, badge, aliases, ProxyJump, RO)"}</summary>
+      <div class="rx-details-body" style="display:flex;flex-direction:column;gap:8px;padding-top:8px">
+        <div class="rx-ssh-grid-3" style="display:grid;grid-template-columns:1fr 1fr 90px;gap:8px">
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+            <span style="opacity:.75">${isRu ? "Короткий ID (авто)" : "Short ID (auto)"}</span>
+            <input type="text" class="text-input" data-ssh-draft="id" value="${rv5EscapeHtml(draft.id || "")}" placeholder="ru / fi / de"/>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+            <span style="opacity:.75">${isRu ? "Название" : "Display label"}</span>
+            <input type="text" class="text-input" data-ssh-draft="label" value="${rv5EscapeHtml(draft.label || "")}" placeholder="${isRu ? "Финка / RU Основной" : "Finland / RU Main"}"/>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+            <span style="opacity:.75">${isRu ? "Бейдж" : "Badge"}</span>
+            <input type="text" class="text-input" data-ssh-draft="badge" maxlength="4" value="${rv5EscapeHtml(draft.badge || "")}" placeholder="FI"/>
+          </label>
+        </div>
+        <div class="rx-ssh-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+            <span style="opacity:.75">${isRu ? "Прозвища для агента (через запятую)" : "Natural nicknames (comma-separated)"}</span>
+            <input type="text" class="text-input" data-ssh-draft="aliases" value="${rv5EscapeHtml(draft.aliases || "")}" placeholder="${isRu ? "финка, финляндия, finland" : "finland, hel, db-node"}"/>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+            <span style="opacity:.75">${isRu ? "Рабочая папка (опц.)" : "Default working dir (opt.)"}</span>
+            <input type="text" class="text-input" data-ssh-draft="defaultCwd" value="${rv5EscapeHtml(draft.defaultCwd || "")}" placeholder="/opt/bot"/>
+          </label>
+        </div>
+        <div class="rx-ssh-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+            <span style="opacity:.75">${isRu ? "Роль / подсказка для агента" : "Role / hint for agent"}</span>
+            <input type="text" class="text-input" data-ssh-draft="role" value="${rv5EscapeHtml(draft.role || "")}" placeholder="${isRu ? "Telegram-бот, nginx, PostgreSQL" : "Telegram bot, nginx, PostgreSQL"}"/>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+            <span style="opacity:.75">${isRu ? "ProxyJump (опц.)" : "ProxyJump bastion (opt.)"}</span>
+            <input type="text" class="text-input" data-ssh-draft="proxyJump" value="${rv5EscapeHtml(draft.proxyJump || "")}" placeholder="vps-ru"/>
+          </label>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;padding-top:2px">
+          <button type="button" class="switch${draft.readOnly ? " is-on" : ""}" role="switch" aria-checked="${draft.readOnly ? "true" : "false"}" data-action="ssh-draft-toggle-ro" aria-label="${rv5EscapeHtml(isRu ? "Только чтение (RO)" : "Read-Only lock")}"><span class="switch-thumb"></span></button>
+          <span>${isRu ? "Только чтение (RO — запретить правки и опасные команды)" : "Read-Only lock (block edits & mutating commands)"}</span>
+        </label>
+      </div>
+    </details>
+  `;
+  const hostPortGridHtml = (hostLabel, hostPlaceholder) => `
+    <div class="rx-ssh-grid-host" style="display:grid;grid-template-columns:2fr 1fr 84px;gap:8px">
+      <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+        <span style="opacity:.75">${rv5EscapeHtml(hostLabel)}</span>
+        <input type="text" class="text-input" data-ssh-draft="sshHost" value="${rv5EscapeHtml(draft.sshHost || "")}" placeholder="${rv5EscapeHtml(hostPlaceholder)}"/>
+      </label>
+      <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+        <span style="opacity:.75">${isRu ? "Логин" : "User"}</span>
+        <input type="text" class="text-input" data-ssh-draft="user" value="${rv5EscapeHtml(draft.user || "")}" placeholder="root"/>
+      </label>
+      <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+        <span style="opacity:.75">${isRu ? "Порт" : "Port"}</span>
+        <input type="number" class="text-input" min="1" max="65535" data-ssh-draft="port" value="${rv5EscapeHtml(draft.port ? String(draft.port) : "")}" placeholder="22"/>
+      </label>
+    </div>
+  `;
+  let modeBodyHtml = "";
+  let primaryBtnHtml = "";
+  if (addMode === "password") {
+    modeBodyHtml = `
+      ${hostPortGridHtml(isRu ? "IP-адрес или домен *" : "IP address or host *", "185.12.34.56")}
+      <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+        <span style="opacity:.75">${isRu ? "Пароль SSH *" : "SSH password *"}</span>
+        <div class="rx-ssh-pass-wrap" style="display:flex;align-items:center;gap:6px">
+          <input type="${ui.showPassword ? "text" : "password"}" class="text-input" style="flex:1" autocomplete="new-password" data-ssh-draft="password" value="${rv5EscapeHtml(draft.password || "")}" placeholder="${isRu ? "Введите пароль от VPS" : "Enter VPS password"}"/>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-toggle-show-password" aria-label="${rv5EscapeHtml(ui.showPassword ? (isRu ? "Скрыть пароль" : "Hide password") : (isRu ? "Показать пароль" : "Show password"))}">${rv5UiIcon(ui.showPassword ? "eyeOff" : "eye", 13)}</button>
+        </div>
+      </label>
+      <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer">
+        <button type="button" class="switch${installKeyOn ? " is-on" : ""}" style="flex-shrink:0;margin-top:1px" role="switch" aria-checked="${installKeyOn ? "true" : "false"}" data-action="ssh-draft-toggle-install-key" aria-label="${rv5EscapeHtml(isRu ? "Автоматически установить SSH-ключ" : "Install SSH key automatically")}"><span class="switch-thumb"></span></button>
+        <span>${isRu
+          ? "Установить SSH-ключ автоматически (рекомендуется) — пароль используется один раз через SSH_ASKPASS и никогда не сохраняется на диск."
+          : "Install an SSH key automatically (recommended) — password is used once via SSH_ASKPASS and never saved to disk."}</span>
+      </label>
+      ${advancedFieldsHtml}
+    `;
+    primaryBtnHtml = `<button type="button" class="btn btn-sm btn-primary" data-action="ssh-submit-password"${busyAttr}>${isBusy
+      ? (isRu ? "Подключение…" : "Connecting…")
+      : (installKeyOn
+          ? (isRu ? "Подключить и установить ключ" : "Connect & install key")
+          : (isRu ? "Проверить подключение" : "Verify connection"))}</button>`;
+  } else if (addMode === "pair") {
+    const pairSummaryParts = pairParsed ? [
+      (pairParsed.user ? `${pairParsed.user}@` : "") + (pairParsed.sshHost || (isRu ? "<укажите IP>" : "<enter IP>")) + (pairParsed.port && pairParsed.port !== 22 ? `:${pairParsed.port}` : ""),
+      pairParsed.os || "",
+      pairParsed.hostKeyFingerprint ? pairParsed.hostKeyFingerprint : "",
+    ].filter(Boolean) : [];
+    modeBodyHtml = `
+      <div class="rx-ssh-step" style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600">
+            <span class="rx-ssh-step-num">1</span>
+            <span>${isRu ? "Выполните команду в консоли VPS" : "Run this command in your VPS console"}</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-pair-generate"${pair.loading || isBusy ? " disabled" : ""}>${rv5UiIcon("refresh", 12)}<span>${pair.command ? (isRu ? "Обновить" : "Regenerate") : (isRu ? "Сгенерировать команду" : "Generate command")}</span></button>
+        </div>
+        <span class="row-desc" style="font-size:11px">${isRu
+          ? "Приватный Ed25519-ключ остаётся только на этом компьютере — на сервер добавляется лишь публичный ключ."
+          : "Your private Ed25519 key stays strictly on this computer — only the public key is authorized on the VPS."}</span>
+        ${(pair.keyFingerprint || pair.fingerprint) ? `<span class="row-desc" style="font-size:10.5px;font-family:monospace;opacity:.75">${rv5EscapeHtml(pair.keyFingerprint || pair.fingerprint)}</span>` : ""}
+        ${pair.error ? `<div class="rx-ssh-status is-err" style="font-size:11.5px">${rv5EscapeHtml(pair.error)}</div>` : ""}
+        ${pair.loading
+          ? `<div class="rx-ssh-status is-busy" style="font-size:11.5px">${isRu ? "Подготавливаю ключ и команду…" : "Preparing key and pairing command…"}</div>`
+          : (pair.command ? `
+              <div class="rx-ssh-code-box" style="display:flex;flex-direction:column;gap:6px">
+                <pre style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:11px;font-family:monospace;user-select:all">${rv5EscapeHtml(pair.command)}</pre>
+                <div style="display:flex;justify-content:flex-end">
+                  <button type="button" class="btn btn-sm" data-action="ssh-pair-copy">${rv5UiIcon(pair.copied ? "check" : "copy", 12)}<span>${pair.copied ? (isRu ? "Скопировано" : "Copied") : (isRu ? "Копировать команду" : "Copy command")}</span></button>
+                </div>
+              </div>
+            ` : "")}
+      </div>
+      <div class="rx-ssh-step" style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600">
+            <span class="rx-ssh-step-num">2</span>
+            <span>${isRu ? "Вставьте ответный код с VPS (RDXVPS1:…)" : "Paste the pairing token printed by your VPS (RDXVPS1:…)"}</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-pair-parse"${busyAttr}>${isRu ? "Проверить код" : "Parse token"}</button>
+        </div>
+        <textarea class="text-input rx-ssh-textarea" rows="3" data-ssh-draft="pairToken" placeholder="RDXVPS1:...">${rv5EscapeHtml(pairTokenVal)}</textarea>
+        ${pairParsed ? `
+          <div class="rx-ssh-status is-ok" style="font-size:11.5px">${rv5EscapeHtml((isRu ? "Распознано: " : "Detected: ") + pairSummaryParts.join(" · "))}</div>
+          ${pairParsed.needsHost ? `<span class="row-desc" style="color:var(--rx-warning);font-size:11.5px">${isRu ? "VPS не смог определить внешний IP автоматически — укажите адрес вручную:" : "The VPS could not detect its public IP automatically — enter the host/IP below:"}</span>` : ""}
+          ${hostPortGridHtml(pairParsed.needsHost ? (isRu ? "IP-адрес или домен *" : "IP address or host *") : (isRu ? "IP / домен (при необходимости)" : "Host / IP override (opt.)"), pairParsed.sshHost || "185.12.34.56")}
+        ` : ""}
+        ${hostKeyConflict ? `
+          <div class="rx-ssh-status is-err" style="display:flex;flex-direction:column;gap:6px;font-size:11.5px">
+            <span>${rv5EscapeHtml(hostKeyConflict.message || (isRu ? "Отпечаток ключа хоста отличается от сохранённого в known_hosts:" : "Host key fingerprint differs from your known_hosts entry:"))}</span>
+            ${hostKeyConflict.existingFingerprint ? `<code style="font-size:10.5px;word-break:break-all">${rv5EscapeHtml((isRu ? "Было: " : "Existing: ") + hostKeyConflict.existingFingerprint)}</code>` : ""}
+            ${hostKeyConflict.newFingerprint ? `<code style="font-size:10.5px;word-break:break-all">${rv5EscapeHtml((isRu ? "Стало: " : "New: ") + hostKeyConflict.newFingerprint)}</code>` : ""}
+            <div><button type="button" class="btn btn-sm" data-action="ssh-pair-complete-replace" data-replace="1"${busyAttr}>${isRu ? "Обновить ключ и подключить" : "Trust new key & connect"}</button></div>
+          </div>
+        ` : ""}
+      </div>
+      ${advancedFieldsHtml}
+    `;
+    primaryBtnHtml = `<button type="button" class="btn btn-sm btn-primary" data-action="ssh-pair-complete"${busyAttr}>${isBusy
+      ? (isRu ? "Связывание…" : "Connecting…")
+      : (isRu ? "Связать и сохранить" : "Connect & save")}</button>`;
+  } else {
+    modeBodyHtml = `
+      ${!isEditing ? `
+        <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+          <span style="opacity:.75">${isRu ? "Быстрая вставка команды SSH (опц.)" : "Quick-paste SSH command (opt.)"}</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <input type="text" class="text-input" style="flex:1;font-family:monospace;font-size:11.5px" data-ssh-draft="quickCommand" value="${rv5EscapeHtml(draft.quickCommand || "")}" placeholder="ssh root@185.12.34.56 -p 2222"/>
+            <button type="button" class="btn btn-sm" data-action="ssh-parse-quick-cmd"${busyAttr}>${isRu ? "Заполнить" : "Parse"}</button>
+          </div>
+        </label>
+      ` : ""}
+      ${hostPortGridHtml(isRu ? "SSH-хост (алиас из ~/.ssh/config или IP/домен) *" : "SSH host (~/.ssh/config alias or IP/domain) *", "vps-fi / 185.12.34.56")}
+      ${!isEditing ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span style="font-size:11.5px;opacity:.75">${isRu ? "Приватный SSH-ключ" : "Private SSH key"}</span>
+          <div class="subtab-bar is-segmented" style="margin:0">
+            <button type="button" class="subtab-btn${keyMode === "paste" ? " is-active" : ""}" data-action="ssh-set-key-mode" data-val="paste">${isRu ? "Вставить ключ" : "Paste key"}</button>
+            <button type="button" class="subtab-btn${keyMode === "path" ? " is-active" : ""}" data-action="ssh-set-key-mode" data-val="path">${isRu ? "Файл ключа" : "Key file"}</button>
+          </div>
+        </div>
+      ` : ""}
+      ${keyMode === "paste" ? `
+        <div style="display:flex;flex-direction:column;gap:3px">
+          <textarea class="text-input rx-ssh-textarea" rows="4" data-ssh-draft="privateKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----">${rv5EscapeHtml(draft.privateKey || "")}</textarea>
+          <span class="row-desc" style="font-size:11px">${isRu ? "Ключ сохранится локально в ~/.ssh/rudex/ с ограниченными правами доступа." : "Saved locally under ~/.ssh/rudex/ with restricted file permissions."}</span>
+        </div>
+      ` : `
+        <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px">
+          <span style="opacity:.75">${isRu ? "Путь к SSH-ключу IdentityFile (опц.)" : "IdentityFile path (opt.)"}</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <input type="text" class="text-input" style="flex:1" data-ssh-draft="identityFile" value="${rv5EscapeHtml(draft.identityFile || "")}" placeholder="~/.ssh/id_ed25519"/>
+            <button type="button" class="btn btn-sm" data-action="ssh-pick-key-file"${busyAttr}>${isRu ? "Выбрать…" : "Browse…"}</button>
+          </div>
+        </label>
+      `}
+      ${advancedFieldsHtml}
+    `;
+    primaryBtnHtml = `${!isEditing && ui.canSaveOffline ? `<button type="button" class="btn btn-sm" data-action="ssh-save-key-offline"${busyAttr}>${isRu ? "Сохранить без проверки" : "Save offline"}</button>` : ""}<button type="button" class="btn btn-sm btn-primary" data-action="ssh-save-host"${busyAttr}>${isBusy
+      ? (isRu ? "Проверка…" : "Saving…")
+      : (isEditing ? (isRu ? "Сохранить" : "Save") : (isRu ? "+ Подключить VPS" : "+ Attach VPS"))}</button>`;
+  }
+  const formHtml = ui.formOpen ? `
+    <div class="section-group">
+      <div class="card card-pad rx-ssh-form-card" style="display:flex;flex-direction:column;gap:10px;border-color:var(--rx-accent)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:13px">${isEditing
+            ? (isRu ? `Редактировать сервер (${rv5EscapeHtml(ui.editingId)})` : `Edit server (${rv5EscapeHtml(ui.editingId)})`)
+            : (isRu ? "Новый VPS-сервер" : "Add VPS server")}</strong>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-cancel-form">${isRu ? "Отмена" : "Cancel"}</button>
+        </div>
+        ${!isEditing ? `
+          <div class="subtab-bar is-segmented rx-ssh-mode-tabs" role="tablist" aria-label="${rv5EscapeHtml(isRu ? "Способ подключения VPS" : "VPS connection method")}">
+            <button type="button" role="tab" aria-selected="${addMode === "password" ? "true" : "false"}" class="subtab-btn${addMode === "password" ? " is-active" : ""}" data-action="ssh-set-add-mode" data-val="password">${isRu ? "Логин и пароль" : "Login & Password"}</button>
+            <button type="button" role="tab" aria-selected="${addMode === "pair" ? "true" : "false"}" class="subtab-btn${addMode === "pair" ? " is-active" : ""}" data-action="ssh-set-add-mode" data-val="pair">${isRu ? "Быстрый SSH (код)" : "Quick SSH (code)"}</button>
+            <button type="button" role="tab" aria-selected="${addMode === "key" ? "true" : "false"}" class="subtab-btn${addMode === "key" ? " is-active" : ""}" data-action="ssh-set-add-mode" data-val="key">${isRu ? "SSH-ключ" : "SSH Key"}</button>
+          </div>
+        ` : ""}
+        ${statusBannerHtml}
+        ${modeBodyHtml}
+        <div class="rx-ssh-form-foot" style="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:2px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-cancel-form">${isRu ? "Отмена" : "Cancel"}</button>
+          ${primaryBtnHtml}
+        </div>
+      </div>
+    </div>
+  ` : "";
+
+  const disc = ui.discovered && typeof ui.discovered === "object" ? ui.discovered : null;
+  const discHosts = disc && Array.isArray(disc.hosts) ? disc.hosts : [];
+  const newDiscCount = discHosts.filter((d) => !d.alreadyConfigured).length;
+  const discoverHtml = ui.discoverOpen ? `
+    <div class="section-group">
+      <div class="card card-pad" style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px">
+            <strong style="font-size:12.5px">${isRu ? "Хосты из ~/.ssh/config" : "Hosts from ~/.ssh/config"}</strong>
+            ${disc ? `<span class="nav-badge">${discHosts.length}</span>` : ""}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            ${newDiscCount > 0 ? `<button type="button" class="btn btn-sm btn-primary" data-action="ssh-import-all">${rv5EscapeHtml(isRu ? `Подключить все (${newDiscCount})` : `Import all (${newDiscCount})`)}</button>` : ""}
+            <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-close-discover">${isRu ? "Скрыть" : "Close"}</button>
+          </div>
+        </div>
+        ${ui.discoverLoading
+          ? `<span class="row-desc">${isRu ? "Сканирую ~/.ssh/config…" : "Scanning ~/.ssh/config…"}</span>`
+          : (discHosts.length === 0
+              ? `<span class="row-desc">${rv5EscapeHtml(isRu
+                  ? `Не найдено конкретных записей Host (${disc && disc.configPath ? disc.configPath : "~/.ssh/config"}). Можно добавить VPS вручную кнопкой «+ Добавить VPS».`
+                  : `No concrete Host entries found in ${disc && disc.configPath ? disc.configPath : "~/.ssh/config"}. Use "+ Add VPS" to add one manually.`)}</span>`
+              : discHosts.map((d) => `
+                  <div class="row-item" style="padding:7px 2px">
+                    <div class="row-info">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        <span class="nav-badge" style="font-weight:600">${rv5EscapeHtml(d.suggestedBadge || "VPS")}</span>
+                        <span class="row-title">${rv5EscapeHtml(d.sshHost)}</span>
+                        ${d.hostName && d.hostName !== d.sshHost ? `<span class="row-desc" style="font-family:monospace">${rv5EscapeHtml((d.user ? `${d.user}@` : "") + d.hostName + (d.port && d.port !== 22 ? `:${d.port}` : ""))}</span>` : ""}
+                        ${d.proxyJump ? `<span class="nav-badge">via ${rv5EscapeHtml(d.proxyJump)}</span>` : ""}
+                      </div>
+                      ${Array.isArray(d.suggestedAliases) && d.suggestedAliases.length > 0 ? `<span class="row-desc">${rv5EscapeHtml(isRu ? `Прозвища: ${d.suggestedAliases.join(", ")}` : `Aliases: ${d.suggestedAliases.join(", ")}`)}</span>` : ""}
+                    </div>
+                    ${d.alreadyConfigured
+                      ? `<span class="badge-active">${isRu ? "Добавлен" : "Added"}</span>`
+                      : `<button type="button" class="btn btn-sm" data-action="ssh-import-host" data-host="${rv5EscapeHtml(d.sshHost)}">${isRu ? "+ Подключить" : "+ Import"}</button>`}
+                  </div>
+                `).join(""))}
+      </div>
+    </div>
+  ` : "";
+
+  const openWinSet = new Set((disc && Array.isArray(disc.openWindows) ? disc.openWindows : []).map((w) => String(w || "").toLowerCase()));
+  const configuredSet = new Set(hosts.map((h) => String(h.sshHost || "").toLowerCase()));
+  const autoDetectedUnadded = [];
+  if (disc && !ui.discoverOpen) {
+    const seenAuto = new Set();
+    const mergedPool = (Array.isArray(disc.recentHosts) ? disc.recentHosts : []).concat(Array.isArray(disc.hosts) ? disc.hosts : []);
+    for (let ai = 0; ai < mergedPool.length; ai += 1) {
+      const it = mergedPool[ai];
+      const key = String((it && it.sshHost) || "").toLowerCase();
+      if (!key || seenAuto.has(key) || configuredSet.has(key)) continue;
+      seenAuto.add(key);
+      autoDetectedUnadded.push(it);
+    }
+  }
+  const autoDetectBannerHtml = autoDetectedUnadded.length > 0 ? `
+    <div class="card" style="margin-bottom:8px;border-color:color-mix(in srgb, var(--rx-accent) 32%, var(--rx-border))">
+      <div class="row-item" style="padding-bottom:6px">
+        <div class="row-info">
+          <span class="row-title" style="font-size:12px">${rv5EscapeHtml(isRu ? `Обнаружены SSH-хосты в Antigravity / ~/.ssh/config (${autoDetectedUnadded.length})` : `Detected SSH hosts in Antigravity / ~/.ssh/config (${autoDetectedUnadded.length})`)}</span>
+          <span class="row-desc">${isRu ? "Нажмите «+ В окно», чтобы агент в этом локальном окне мог работать с сервером вместе с остальными VPS." : "Click «+ Attach» so the agent in this local window can access this server alongside your other VPSes."}</span>
+        </div>
+      </div>
+      ${autoDetectedUnadded.slice(0, 6).map((d) => {
+        const isOpenW = Boolean(d.isOpenWindow || openWinSet.has(String(d.sshHost || "").toLowerCase()));
+        return `
+          <div class="row-item" style="padding:7px 14px">
+            <div class="row-info">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="nav-badge" style="font-weight:600">${rv5EscapeHtml(d.suggestedBadge || "VPS")}</span>
+                <span class="row-title">${rv5EscapeHtml(d.sshHost)}</span>
+                ${isOpenW ? `<span class="badge-active" style="font-size:10.5px">${isRu ? "Открыто SSH-окно" : "SSH window open"}</span>` : `<span class="nav-badge" style="font-size:10.5px">${d.source === "recent" ? (isRu ? "Недавний" : "Recent") : "~/.ssh/config"}</span>`}
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-action="ssh-quick-attach" data-host="${rv5EscapeHtml(d.sshHost)}">${isRu ? "+ В окно" : "+ Attach"}</button>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  ` : "";
+
+  const hostCardsHtml = hosts.length === 0
+    ? `${autoDetectBannerHtml}
+      <div class="card card-pad" style="display:flex;flex-direction:column;gap:6px">
+        <span class="row-title">${isRu ? "Пока нет подключённых VPS" : "No VPS servers added yet"}</span>
+        <span class="row-desc">${isRu
+          ? "Нажмите «+ Добавить VPS» или «Импорт из ~/.ssh/config». Отдельное окно «Antigravity (SSH: …)» работает только с 1 сервером и изолировано самим Antigravity (без UI Rudex) — а здесь вы подключаете сразу 2–3 VPS в одно локальное окно."
+          : "Click \"+ Add VPS\" or \"Import ~/.ssh/config\". Native \"Antigravity (SSH: …)\" windows are single-host and isolated by Antigravity itself — here you attach multiple VPS servers into one local window."}</span>
+      </div>
+    `
+    : `${autoDetectBannerHtml}<div class="card">${hosts.map((h) => {
+        const isOpenWin = openWinSet.has(String(h.sshHost || "").toLowerCase());
+        const pr = probes[h.id];
+        const isProbing = Boolean(probingIds[h.id] || ui.probingAll);
+        const effRo = Boolean(sf.readOnlyAll || h.readOnly);
+        const isDef = sf.defaultHost === h.id;
+        const connLine = [
+          h.user && !h.sshHost.includes("@") ? `${h.user}@${h.sshHost}` : h.sshHost,
+          h.port ? `:${h.port}` : "",
+          h.proxyJump ? ` (via ${h.proxyJump})` : "",
+        ].join("");
+        let probeLine = "";
+        if (isProbing) {
+          probeLine = `<span class="nav-badge">${isRu ? "Пинг…" : "Pinging…"}</span>`;
+        } else if (pr) {
+          if (pr.ok) {
+            const parts = [`${pr.latencyMs} ms`];
+            if (pr.os) parts.push(pr.os);
+            if (pr.load) parts.push(`load ${pr.load}`);
+            if (pr.memory) parts.push(`RAM ${pr.memory}`);
+            if (pr.disk) parts.push(`Disk ${pr.disk}`);
+            probeLine = `<span class="badge-active" style="font-size:10.5px">${rv5EscapeHtml(parts.join(" · "))}</span>`;
+          } else {
+            probeLine = `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning);font-size:10.5px" title="${rv5EscapeHtml(pr.error || "")}">${rv5EscapeHtml(isRu ? `Ошибка: ${(pr.error || "нет связи").slice(0, 60)}` : `Error: ${(pr.error || "unreachable").slice(0, 60)}`)}</span>`;
+          }
+        }
+        return `
+          <div class="row-item" style="align-items:flex-start;${h.attached === false ? "opacity:0.56" : ""}">
+            <div class="row-info" style="gap:4px">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="nav-badge" style="font-weight:700;letter-spacing:.3px">${rv5EscapeHtml(h.badge || h.id.toUpperCase())}</span>
+                <span class="row-title">${rv5EscapeHtml(h.label)}</span>
+                <code style="font-size:11px;opacity:.75">${rv5EscapeHtml(connLine)}</code>
+                ${effRo ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">RO</span>` : `<span class="nav-badge">RW</span>`}
+                ${isDef ? `<span class="badge-active">${isRu ? "По умолч." : "Default"}</span>` : ""}
+                ${isOpenWin ? `<span class="badge-active" style="font-size:10px">${isRu ? "Окно SSH открыто" : "SSH window open"}</span>` : ""}
+              </div>
+              ${(h.role || h.defaultCwd) ? `<span class="row-desc">${rv5EscapeHtml([h.defaultCwd ? `cwd: ${h.defaultCwd}` : "", h.role].filter(Boolean).join(" · "))}</span>` : ""}
+              ${Array.isArray(h.aliases) && h.aliases.length > 0 ? `<span class="row-desc" style="opacity:.78">${rv5EscapeHtml(isRu ? `Прозвища: ${h.aliases.join(", ")}` : `Aliases: ${h.aliases.join(", ")}`)}</span>` : ""}
+              ${probeLine ? `<div style="margin-top:2px">${probeLine}</div>` : ""}
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:4px">
+                <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-probe-host" data-id="${rv5EscapeHtml(h.id)}"${isProbing ? " disabled" : ""}>${isRu ? "Проверить" : "Ping"}</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-open-native-window" data-host="${rv5EscapeHtml(h.sshHost)}" title="${isRu ? "Открыть отдельное нативное SSH-окно Antigravity" : "Open separate native SSH window"}">${isRu ? "Окно ↗" : "Window ↗"}</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-toggle-host-ro" data-id="${rv5EscapeHtml(h.id)}" title="${isRu ? "Переключить защиту «Только чтение»" : "Toggle Read-Only protection"}">${h.readOnly ? (isRu ? "Снять RO" : "Set RW") : (isRu ? "Сделать RO" : "Set RO")}</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-set-default-host" data-id="${rv5EscapeHtml(isDef ? "auto" : h.id)}">${isDef ? (isRu ? "Сбросить в Авто" : "Reset to Auto") : (isRu ? "Основной" : "Make default")}</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-edit-host" data-id="${rv5EscapeHtml(h.id)}">${isRu ? "Изменить" : "Edit"}</button>
+                <button type="button" class="btn btn-sm btn-ghost" style="color:var(--rx-danger, #e5534b)" data-action="ssh-delete-host" data-id="${rv5EscapeHtml(h.id)}">${isRu ? "Удалить" : "Delete"}</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
+              <button type="button" class="switch${h.attached !== false ? " is-on" : ""}" role="switch" aria-checked="${h.attached !== false ? "true" : "false"}" data-action="ssh-toggle-host-attached" data-id="${rv5EscapeHtml(h.id)}" aria-label="${rv5EscapeHtml(isRu ? `Подключить сервер ${h.label}` : `Attach server ${h.label}`)}" title="${isRu ? "Подключить / отключить сервер в этом окне" : "Attach / detach server in this window"}"><span class="switch-thumb"></span></button>
+              <span style="font-size:10px;opacity:.65">${h.attached !== false ? (isRu ? "В окне" : "Active") : (isRu ? "Скрыт" : "Off")}</span>
+            </div>
+          </div>
+        `;
+      }).join("")}</div>`;
+
+  return `
+    <div class="section-group">
+      <div class="card">
+        <div class="row-item">
+          <div class="row-info">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="row-title">${isRu ? "Мульти-VPS (SSH-флот в одном окне)" : "Multi-VPS (SSH Fleet in One Window)"}</span>
+              ${statusBadge}
+            </div>
+            <span class="row-desc">${isRu
+              ? "Подключите сразу несколько VPS (например, RU, Финку и Германию) в одно окно Antigravity — по логину и паролю с автоустановкой ключа, коду быстрого сопряжения (RDXVPS1) или SSH-ключу. Работает через системный OpenSSH; пароли никогда не сохраняются на диск, а приватные ключи хранятся локально в ~/.ssh/rudex/."
+              : "Attach multiple VPS servers (e.g. RU, FI, DE) to a single Antigravity window — via login & password with automatic key setup, a quick pairing code (RDXVPS1), or an SSH key. Powered by system OpenSSH; passwords are never saved to disk and private keys remain strictly local under ~/.ssh/rudex/."}</span>
+            ${st && st.sshVersion ? `<span class="row-desc" style="opacity:.72;font-family:monospace;font-size:11px">${rv5EscapeHtml(st.sshVersion)}</span>` : ""}
+          </div>
+          <button type="button" class="switch${sf.enabled ? " is-on" : ""}" role="switch" aria-checked="${sf.enabled ? "true" : "false"}" data-action="ssh-toggle-enabled" aria-label="${rv5EscapeHtml(isRu ? "Мульти-VPS (SSH-флот)" : "Multi-VPS SSH Fleet")}"><span class="switch-thumb"></span></button>
+        </div>
+        ${ui.needsRestartHint && sf.enabled ? `
+          <div class="row-item" style="background:color-mix(in srgb, var(--rx-accent) 10%, transparent)">
+            <div class="row-info">
+              <span class="row-title" style="font-size:12px">${isRu ? "После первого включения перезапустите Antigravity" : "Restart Antigravity once after enabling"}</span>
+              <span class="row-desc">${isRu ? "Это зарегистрирует MCP-сервер rudex_ssh. Дальше добавление, удаление и переключение серверов работают мгновенно без перезапуска." : "This loads the rudex_ssh MCP server. Adding, removing, or switching servers afterwards applies live with no restart."}</span>
+            </div>
+          </div>
+        ` : ""}
+        ${sshMissing ? `
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title" style="color:var(--rx-warning)">${isRu ? "Клиент OpenSSH не найден в системе" : "OpenSSH client not found"}</span>
+              <span class="row-desc">${rv5EscapeHtml(st.error || (isRu ? "Установите встроенный клиент OpenSSH (ssh) и нажмите «Повторить»." : "Install system OpenSSH client (ssh) and retry."))}</span>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="ssh-refresh-status">${isRu ? "Повторить" : "Retry"}</button>
+          </div>
+        ` : ""}
+      </div>
+    </div>
+
+    <div class="section-group">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="section-label">${rv5EscapeHtml(isRu ? `Подключённые серверы (${attached.length}/${hosts.length})` : `Servers (${attached.length}/${hosts.length})`)}</span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm btn-primary" data-action="ssh-toggle-add-form">${isRu ? "+ Добавить VPS" : "+ Add VPS"}</button>
+          <button type="button" class="btn btn-sm" data-action="ssh-discover-config">${isRu ? "Импорт из ~/.ssh/config" : "Import ~/.ssh/config"}</button>
+          ${attached.length > 0 ? `<button type="button" class="btn btn-sm btn-ghost" data-action="ssh-probe-all"${ui.probingAll ? " disabled" : ""}>${ui.probingAll ? (isRu ? "Проверка…" : "Probing…") : (isRu ? "Проверить все" : "Ping all")}</button>` : ""}
+        </div>
+      </div>
+      ${formHtml}
+      ${discoverHtml}
+      ${hostCardsHtml}
+    </div>
+
+    <div class="section-group">
+      <details class="rx-details" data-disc="sshSecurity"${openDisc.sshSecurity ? " open" : ""}>
+        <summary>${isRu ? "Безопасность, пул соединений и контекст чата" : "Security, Connection Pool & Chat Context"}</summary>
+        <div class="rx-details-body">
+          <div class="card">
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Показывать плашку «SSH-хост» над полем ввода во всех чатах" : "Show «SSH Host» pill above composer in all chats"}</span>
+                <span class="row-desc">${isRu ? "По умолчанию выкл (переключатель и «+ Добавить» доступны внутри кнопки «Инструменты» без лишнего шума над полем ввода)." : "Off by default (quick switcher & «+ Add» live inside the «Tools» popover with zero clutter above the composer)."}</span>
+              </div>
+              <button type="button" class="switch${sf.showComposerBar === true ? " is-on" : ""}" role="switch" aria-checked="${sf.showComposerBar === true ? "true" : "false"}" data-action="ssh-toggle-field" data-field="showComposerBar" aria-label="${rv5EscapeHtml(isRu ? "Показывать плашку SSH-хост над полем ввода" : "Show SSH Host pill above composer")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Авто-передача списка VPS агенту" : "Auto-share VPS roster with agent"}</span>
+                <span class="row-desc">${isRu ? "1 раз в начале чата добавляет компактный список подключённых серверов, прозвищ и ролей (~45 токенов, кэшируется). Агент сразу понимает «на RU» и «на финке» без лишних вопросов." : "Injects a compact attached-host roster once per chat (~45 cached tokens) so the agent immediately knows aliases, paths, and roles."}</span>
+              </div>
+              <button type="button" class="switch${sf.autoInjectRoster !== false ? " is-on" : ""}" role="switch" aria-checked="${sf.autoInjectRoster !== false ? "true" : "false"}" data-action="ssh-toggle-field" data-field="autoInjectRoster" aria-label="${rv5EscapeHtml(isRu ? "Авто-передача списка VPS агенту" : "Auto-share VPS roster with agent")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Постоянный пул SSH-соединений (быстрые команды)" : "Persistent SSH worker pool (fast exec)"}</span>
+                <span class="row-desc">${isRu ? "Держит живую SSH-сессию на каждый VPS — повторные команды выполняются за миллисекунды даже на Windows (где нет ControlMaster). На macOS/Linux также включается ControlMaster." : "Keeps warm SSH workers per server for low-latency repeated commands on Windows, macOS, and Linux (plus ControlMaster on POSIX)."}</span>
+              </div>
+              <button type="button" class="switch${sf.persistentPool !== false ? " is-on" : ""}" role="switch" aria-checked="${sf.persistentPool !== false ? "true" : "false"}" data-action="ssh-toggle-field" data-field="persistentPool" aria-label="${rv5EscapeHtml(isRu ? "Постоянный пул SSH-соединений" : "Persistent SSH worker pool")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Защита от опасных команд" : "Dangerous command guard"}</span>
+                <span class="row-desc">${isRu ? "Жёстко блокирует rm -rf /, mkfs, dd по дискам и требует явного подтверждения для reboot, сброса фаервола, остановки sshd и DROP DATABASE." : "Hard-blocks catastrophic commands (rm -rf /, mkfs, raw dd) and requires explicit confirmation for reboot, firewall flush, stopping sshd, and DROP DATABASE."}</span>
+              </div>
+              <button type="button" class="switch${sf.blockDangerous !== false ? " is-on" : ""}" role="switch" aria-checked="${sf.blockDangerous !== false ? "true" : "false"}" data-action="ssh-toggle-field" data-field="blockDangerous" aria-label="${rv5EscapeHtml(isRu ? "Защита от опасных команд" : "Dangerous command guard")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Глобальный режим «Только чтение» (все VPS)" : "Global Read-Only lock (all VPS)"}</span>
+                <span class="row-desc">${isRu ? "Временно запрещает любые записи, правки и мутирующие команды на всех подключённых серверах." : "Temporarily blocks writes, edits, and mutating commands across every attached server."}</span>
+              </div>
+              <button type="button" class="switch${sf.readOnlyAll ? " is-on" : ""}" role="switch" aria-checked="${sf.readOnlyAll ? "true" : "false"}" data-action="ssh-toggle-field" data-field="readOnlyAll" aria-label="${rv5EscapeHtml(isRu ? "Глобальный режим «Только чтение»" : "Global Read-Only lock")}"><span class="switch-thumb"></span></button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Проверка ключей хоста (StrictHostKeyChecking)" : "Host key verification (StrictHostKeyChecking)"}</span>
+                <span class="row-desc">${isRu ? "«accept-new» принимает первый ключ нового сервера и блокирует подмену; «yes» требует заранее записанный ключ в known_hosts." : "\"accept-new\" trusts on first connect and blocks changes; \"yes\" requires pre-existing known_hosts entries."}</span>
+              </div>
+              <select class="select-input" style="width:auto" data-ssh-select="strictHostKeyChecking">
+                <option value="accept-new"${sf.strictHostKeyChecking !== "yes" ? " selected" : ""}>accept-new</option>
+                <option value="yes"${sf.strictHostKeyChecking === "yes" ? " selected" : ""}>yes (${isRu ? "строгий" : "strict"})</option>
+              </select>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
+                <span class="row-title">${isRu ? "Таймаут подключения (сек)" : "Connect timeout (sec)"}</span>
+              </div>
+              <select class="select-input" style="width:auto" data-ssh-select="connectTimeoutSec">
+                ${[5, 8, 12, 20, 30].map((sec) => `<option value="${sec}"${sf.connectTimeoutSec === sec ? " selected" : ""}>${sec}s</option>`).join("")}
+              </select>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="section-group">
+      <span class="section-label">${isRu ? "Примеры запросов в одном чате" : "Example Single-Chat Prompts"}</span>
+      <div class="card card-pad" style="display:flex;flex-direction:column;gap:5px;font-size:12px">
+        <span class="row-desc">${isRu
+          ? "• «Почини мне бота на RU и посмотри, что за баг с базой данных на финке»"
+          : "• \"Fix the bot on RU and check what is wrong with the database on Finland\""}</span>
+        <span class="row-desc">${isRu
+          ? "• «Сравни /etc/nginx/nginx.conf на финке и Германии и синхронизируй»"
+          : "• \"Diff /etc/nginx/nginx.conf between FI and DE and sync the fix\""}</span>
+        <span class="row-desc">${isRu
+          ? "• «Проверь на всех трёх серверах место на диске, RAM и статус docker»"
+          : "• \"Check disk space, RAM, and docker status on all three servers in parallel\""}</span>
+        <span class="row-desc">${isRu
+          ? "• «Перекинь /tmp/backup.sql с RU напрямую на Германию со сжатием»"
+          : "• \"Stream /tmp/backup.sql from RU directly to DE with compression\""}</span>
       </div>
     </div>
   `;
@@ -2972,6 +3809,7 @@ if (typeof module !== "undefined" && module.exports) {
     rv5RenderKeybindingsHtml,
     rv5RenderWorkshopHtml,
     rv5RenderPcControlTabHtml,
+    rv5RenderSshFleetTabHtml,
     rv5RenderInputHistoryHtml,
     rv5BuildChatDockHtml,
     rv5InjectImageEditTriggers,

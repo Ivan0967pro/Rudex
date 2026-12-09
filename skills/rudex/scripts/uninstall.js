@@ -99,7 +99,33 @@ function safeRemove(targetPath) {
   return false;
 }
 
-function stripRudexMcpEntries(mcpJsonPath) {
+function rewriteChromeDevtoolsLauncherEntry(entry, platformArg) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const launcherRe = /(?:^|[\\/])chrome-devtools-launcher\.mjs$/i;
+  const cmd = String(entry.command || "").trim();
+  const args = Array.isArray(entry.args) ? entry.args.map((a) => String(a)) : [];
+  let launcherArgIdx = -1;
+  if (launcherRe.test(cmd)) {
+    launcherArgIdx = -2;
+  } else {
+    launcherArgIdx = args.findIndex((a) => launcherRe.test(a.trim().replace(/^["']|["']$/g, "")));
+  }
+  if (launcherArgIdx === -1) return null;
+  const rawTail = launcherArgIdx === -2 ? args : args.slice(launcherArgIdx + 1);
+  const preservedFlags = rawTail.filter((a) => a !== "--force-npx" && a !== "--launcher-info");
+  const effPlatform = platformArg || process.platform;
+  const rewritten = Object.assign({}, entry);
+  if (effPlatform === "win32") {
+    rewritten.command = "cmd.exe";
+    rewritten.args = ["/d", "/c", "npx", "-y", "chrome-devtools-mcp@latest", ...preservedFlags];
+  } else {
+    rewritten.command = "npx";
+    rewritten.args = ["-y", "chrome-devtools-mcp@latest", ...preservedFlags];
+  }
+  return rewritten;
+}
+
+function stripRudexMcpEntries(mcpJsonPath, opts) {
   try {
     if (!mcpJsonPath || !fs.existsSync(mcpJsonPath)) return false;
     const raw = fs.readFileSync(mcpJsonPath, "utf8").replace(/^\uFEFF/, "");
@@ -107,6 +133,7 @@ function stripRudexMcpEntries(mcpJsonPath) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
     const servers = obj.mcpServers;
     if (!servers || typeof servers !== "object" || Array.isArray(servers)) return false;
+    const effPlatform = (opts && opts.platform) || process.platform;
     let dirty = false;
     for (const key of Object.keys(servers)) {
       const kLow = String(key).toLowerCase();
@@ -114,12 +141,22 @@ function stripRudexMcpEntries(mcpJsonPath) {
       const cmdStr = entry && typeof entry === "object"
         ? `${String(entry.command || "")} ${Array.isArray(entry.args) ? entry.args.join(" ") : ""}`.toLowerCase()
         : "";
+      const rewrittenCdt = rewriteChromeDevtoolsLauncherEntry(entry, effPlatform);
+      if (rewrittenCdt) {
+        servers[key] = rewrittenCdt;
+        dirty = true;
+        continue;
+      }
       if (
         kLow === "rudex_pc" ||
         kLow === "rudex-pc" ||
+        kLow === "rudex_ssh" ||
+        kLow === "rudex-ssh" ||
+        kLow === "rudex_phone" ||
+        kLow === "rudex-phone" ||
         kLow === "winpilot" ||
         kLow === "winpilot_winpilot-desktop" ||
-        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh/.test(cmdStr)
+        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)/.test(cmdStr)
       ) {
         delete servers[key];
         dirty = true;
@@ -173,7 +210,9 @@ function restoreAsarAtomic(backupPath, asarPath) {
 function runUninstall(options = {}) {
   const effEnv = options.env || process.env;
   const effPlatform = options.platform || process.platform;
-  const effHome = options.homeDir || os.homedir();
+  const effHome = options.homeDir
+    || (effEnv && (effPlatform === "win32" ? (effEnv.USERPROFILE || effEnv.HOME) : (effEnv.HOME || effEnv.USERPROFILE)))
+    || os.homedir();
   const effTmp = options.tmpDir || os.tmpdir();
   const info = options.resourcesDir
     ? (() => {
@@ -188,7 +227,10 @@ function runUninstall(options = {}) {
       })()
     : detectAntigravity({ env: effEnv, platform: effPlatform, skipPathLookup: Boolean(options.skipPathLookup) });
   const userDataDir = options.userDataDir || getUserDataDir(effEnv, effPlatform);
-  const geminiConfigDir = path.join(effHome, ".gemini", "config");
+  const envCfgDir = !options.homeDir && effEnv && typeof effEnv.RUDEX_AGY_CONFIG_DIR === "string"
+    ? effEnv.RUDEX_AGY_CONFIG_DIR.trim()
+    : "";
+  const geminiConfigDir = envCfgDir ? path.resolve(envCfgDir) : path.join(effHome, ".gemini", "config");
   const pluginsBase = path.join(geminiConfigDir, "plugins");
 
   let restored = false;
@@ -444,11 +486,25 @@ function runUninstall(options = {}) {
         }
         spawnSync("taskkill", ["/F", "/IM", "sherpa-onnx-online-websocket-server.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
         spawnSync("taskkill", ["/F", "/IM", "rudex-pc.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
+        try {
+          spawnSync(
+            "powershell",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'rudex-(ssh|phone)\\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            ],
+            { stdio: "ignore", windowsHide: true, timeout: 3000 }
+          );
+        } catch (_sk) {}
       } else {
         spawnSync("pkill", ["-f", "[r]udex-on-exit-activate"], { stdio: "ignore", timeout: 3000 });
         spawnSync("pkill", ["-f", "[r]udex-post-app-update"], { stdio: "ignore", timeout: 3000 });
         spawnSync("pkill", ["-f", "[s]herpa-onnx-online-websocket-server"], { stdio: "ignore", timeout: 4000 });
-        spawnSync("pkill", ["-f", "rudex-pc-unix\\.js"], { stdio: "ignore", timeout: 4000 });
+        spawnSync("pkill", ["-f", "[r]udex-pc-unix\\.js"], { stdio: "ignore", timeout: 4000 });
+        spawnSync("pkill", ["-f", "[r]udex-ssh\\.js"], { stdio: "ignore", timeout: 4000 });
+        spawnSync("pkill", ["-f", "[r]udex-phone\\.js"], { stdio: "ignore", timeout: 4000 });
       }
     } catch (_e) {}
   }
@@ -462,10 +518,17 @@ function runUninstall(options = {}) {
     path.join(userDataDir, "agy_studio_smart_check.flag"),
     path.join(userDataDir, "agy_studio_creative_paint.flag"),
     path.join(userDataDir, "agy_studio_perf_agent.flag"),
+    path.join(userDataDir, "agy_studio_ssh_fleet.flag"),
     path.join(userDataDir, "rudex_pc_config.json"),
+    path.join(userDataDir, "rudex_ssh_config.json"),
+    path.join(userDataDir, "rudex_ssh_chat_targets.json"),
+    path.join(userDataDir, "rudex_phone_config.json"),
+    path.join(userDataDir, "studio_phone_anchors.json"),
+    path.join(userDataDir, "studio_ssh_anchors.json"),
     path.join(userDataDir, "rudex_os_summon.json"),
     path.join(userDataDir, "rudex_os_summon_agent.json"),
     path.join(userDataDir, "rudex_auto_repatch.json"),
+    path.join(userDataDir, "rudex_repatch_state.json"),
     path.join(userDataDir, "studio_os_anchors.json"),
     path.join(userDataDir, "studio_persona_anchors.json"),
     path.join(userDataDir, "studio_agent_anchors.json"),
@@ -537,14 +600,14 @@ function runUninstall(options = {}) {
         const { spawnSync } = require("child_process");
         const plistPath = path.join(effHome, "Library", "LaunchAgents", "com.rudex.quota-notify.plist");
         if (fs.existsSync(plistPath)) {
-          try { spawnSync("launchctl", ["unload", plistPath], { stdio: "ignore" }); } catch (_e) {}
+          try { spawnSync("launchctl", ["unload", plistPath], { stdio: "ignore", timeout: 3000 }); } catch (_e) {}
           safeRemove(plistPath);
         }
       } catch (_e) {}
     } else {
       try {
         const { spawnSync } = require("child_process");
-        spawnSync("systemctl", ["--user", "stop", "rudex-quota-notify.timer", "rudex-quota-notify.service"], { stdio: "ignore" });
+        spawnSync("systemctl", ["--user", "stop", "rudex-quota-notify.timer", "rudex-quota-notify.service"], { stdio: "ignore", timeout: 3000 });
       } catch (_e) {}
     }
   }
@@ -557,8 +620,11 @@ function runUninstall(options = {}) {
     path.join(pluginsBase, "rudex", "mcp_config.json"),
     path.join(pluginsBase, "antigravity-ru", "rules", "AGENTS.md"),
     path.join(pluginsBase, "antigravity-ru", "hooks.json"),
+    path.join(pluginsBase, "antigravity-ru", "mcp_config.json"),
     path.join(geminiConfigDir, "rules", "antigravity-ru-persona.md"),
     path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_pc"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_ssh"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_phone"),
     path.join(effHome, ".gemini", "antigravity", "mcp", "winpilot_winpilot-desktop"),
   ];
   for (const r of ruleFiles) {
@@ -568,7 +634,7 @@ function runUninstall(options = {}) {
     path.join(effHome, ".gemini", "antigravity", "mcp_config.json"),
     path.join(geminiConfigDir, "mcp_config.json"),
   ]) {
-    if (stripRudexMcpEntries(mcpFile)) console.log(`Cleaned Rudex MCP entries in ${mcpFile}`);
+    if (stripRudexMcpEntries(mcpFile, { platform: effPlatform })) console.log(`Cleaned Rudex MCP entries in ${mcpFile}`);
   }
 
   const writeUninstallTombstones = (reason) => {
@@ -643,4 +709,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { runUninstall, safeRemove };
+module.exports = { runUninstall, safeRemove, stripRudexMcpEntries, rewriteChromeDevtoolsLauncherEntry };

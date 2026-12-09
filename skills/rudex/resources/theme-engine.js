@@ -931,11 +931,38 @@ function teResolveFontStack(preferredGroup, fontId, customName) {
     const clean = teSanitizeCustomFontName(customName);
     if (!clean) return "";
     return preferredGroup === "mono"
-      ? `"${clean}", "JetBrains Mono", Consolas, monospace`
-      : `"${clean}", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ? `"${clean}", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
+      : `"${clean}", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
   }
   const found = teFindFontAny(preferredGroup, fontId);
   return found && found.stack ? found.stack : "";
+}
+
+function teHasBalancedSelectorDelimiters(sel) {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote = "";
+  for (let i = 0; i < sel.length; i += 1) {
+    const ch = sel[i];
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "(") {
+      parenDepth += 1;
+    } else if (ch === ")") {
+      if (parenDepth === 0) return false;
+      parenDepth -= 1;
+    } else if (ch === "[") {
+      bracketDepth += 1;
+    } else if (ch === "]") {
+      if (bracketDepth === 0) return false;
+      bracketDepth -= 1;
+    }
+  }
+  return !quote && parenDepth === 0 && bracketDepth === 0;
 }
 
 function teNormalizeElementOverrides(raw) {
@@ -952,7 +979,7 @@ function teNormalizeElementOverrides(raw) {
     const it = raw[i];
     if (!it || typeof it !== "object") continue;
     const selector = typeof it.selector === "string" ? it.selector.trim().slice(0, 1600) : "";
-    if (!selector || /[{}<\\;]|\/\*/.test(selector) || /url\s*\(|expression\s*\(|@import/i.test(selector)) continue;
+    if (!selector || /[\r\n\f\0{}<\\;]|\/\*/.test(selector) || /url\s*\(|expression\s*\(|@import/i.test(selector) || !teHasBalancedSelectorDelimiters(selector)) continue;
     const st = it.styles && typeof it.styles === "object" ? it.styles : {};
     const validScope = it.scope === "similar" || it.scope === "group" ? it.scope : "exact";
     const validAlign = st.align === "left" || st.align === "center" || st.align === "right" ? st.align : "";
@@ -2233,10 +2260,28 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   align-items: center !important;
   box-sizing: border-box !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"])) [data-rudex-comp-mode="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:has(:where(button[data-testid="context-usage-indicator"]:not([hidden]):not(.hidden):not([data-rudex-hard-hidden="1"]))) :where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"]) {
+  margin-left: 0 !important;
+}
+html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"]) {
   margin-left: auto !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"], [data-rudex-comp-mode="1"])) [data-rudex-inline-tools="1"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has(:where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"]))) [data-rudex-comp-mode="1"] {
+  margin-left: auto !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:has(:where(button[data-testid="context-usage-indicator"]:not([hidden]):not(.hidden):not([data-rudex-hard-hidden="1"]))):not(:has(:where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"]))) [data-rudex-comp-mode="1"] {
+  margin-left: 0 !important;
+}
+html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has(:where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"]))) [data-rudex-comp-mode="1"] {
+  margin-left: auto !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has(:where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"], [data-rudex-comp-mode="1"]))) [data-rudex-inline-tools="1"] {
+  margin-left: auto !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:has(:where(button[data-testid="context-usage-indicator"]:not([hidden]):not(.hidden):not([data-rudex-hard-hidden="1"]))):not(:has(:where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"], [data-rudex-comp-mode="1"]))) [data-rudex-inline-tools="1"] {
+  margin-left: 0 !important;
+}
+html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(:has(:where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"], [data-rudex-comp-mode="1"]))) [data-rudex-inline-tools="1"] {
   margin-left: auto !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
@@ -2289,20 +2334,37 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   border-color: color-mix(in srgb, ${composerAccent} 34%, transparent) !important;
   color: ${fgCol} !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not([hidden]):not(.hidden):not([data-rudex-hard-hidden="1"]) {
   order: 19 !important;
+  margin: 0 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
   width: 28px !important;
   height: 28px !important;
   min-width: 28px !important;
   min-height: 28px !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  flex-shrink: 0 !important;
+  background-color: transparent !important;
   border-radius: 7px !important;
   border: 1px solid transparent !important;
-  color: ${toolbarIconCol} !important;
   transition: background-color 0.12s ease, color 0.12s ease;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]) {
+  color: ${toolbarIconCol} !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"] svg {
+  display: block !important;
+  flex-shrink: 0 !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:where([data-state="open"], [aria-expanded="true"]) {
   background-color: ${hoverBg} !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):hover,
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):where([data-state="open"], [aria-expanded="true"]) {
   color: ${fgCol} !important;
 }
 [data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not(#rudex-studio-host):not(#rudex-studio-host *),
@@ -2529,10 +2591,35 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   border: 1px solid transparent !important;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where([data-rudex-comp-plus="1"], [data-rudex-comp-mic="1"]:not([data-rudex-comp-mic-active="1"]), [data-rudex-comp-voice="1"]:not([data-rudex-comp-mic-active="1"]), button[data-testid="context-usage-indicator"]):hover,
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not([hidden]):not(.hidden):not([data-rudex-hard-hidden="1"]) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  flex-shrink: 0 !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"] svg {
+  display: block !important;
+  flex-shrink: 0 !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where([data-rudex-comp-plus="1"], [data-rudex-comp-mic="1"]:not([data-rudex-comp-mic-active="1"]), [data-rudex-comp-voice="1"]:not([data-rudex-comp-mic-active="1"])):hover {
+  background-color: ${pillHoverBg} !important;
+  border-color: ${hairline} !important;
+  color: ${fgCol} !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:where([data-state="open"], [aria-expanded="true"]) {
   background-color: ${pillHoverBg} !important;
   border-color: ${hairline} !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):hover,
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):where([data-state="open"], [aria-expanded="true"]) {
   color: ${fgCol} !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-attach-row="1"] :where([class*="rounded-"], button, span[class*="border"]) {
@@ -2745,19 +2832,37 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   background-color: color-mix(in srgb, ${composerAccent} ${isLight ? "10%" : "14%"}, transparent) !important;
   color: ${fgCol} !important;
 }
-[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"] {
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not([hidden]):not(.hidden):not([data-rudex-hard-hidden="1"]) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  flex-shrink: 0 !important;
   border-radius: ${customCorners ? customCorners.buttons : 4}px !important;
   border: 1px solid ${hairline} !important;
   background-color: ${isLight ? "rgba(15, 23, 42, 0.035)" : "rgba(255, 255, 255, 0.03)"} !important;
   transition: border-color 0.08s ease, background-color 0.08s ease, color 0.08s ease;
 }
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"] svg {
+  display: block !important;
+  flex-shrink: 0 !important;
+}
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:where([data-state="open"], [aria-expanded="true"]) {
   border-color: color-mix(in srgb, ${composerAccent} 60%, ${strongBrd}) !important;
   background-color: color-mix(in srgb, ${composerAccent} ${isLight ? "11%" : "15%"}, transparent) !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):hover,
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):where([data-state="open"], [aria-expanded="true"]) {
   color: ${fgCol} !important;
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"]):not([data-testid="model-selector-trigger"]):not([data-rudex-comp-send="1"]):not([role="switch"]):not([role="radio"]):not([class*="rounded-full"]) {
+[data-rudex-theme-composer="1"] :where(button, [role="button"]):not([data-testid="model-selector-trigger"]):not([data-testid="context-usage-indicator"]):not([data-rudex-comp-send="1"]):not([role="switch"]):not([role="radio"]):not([class*="rounded-full"]) {
   border-radius: ${customCorners ? customCorners.buttons : 5}px !important;
 }
 [data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-rudex-comp-mic="1"]):not([data-rudex-comp-mic-active="1"]):not(#rudex-studio-host):not(#rudex-studio-host *),
@@ -3692,7 +3797,7 @@ function teBuildCornerRadiusCss(cfg, c) {
 
   const btnPillRule = c.buttons <= 6 || isCustom
     ? `
-body :where(button[class*="rounded-full"]:not(#rudex-studio-host):not(#rudex-studio-host *):not([data-rudex-comp-send="1"]):not([role="switch"]):not([role="radio"]):not([class*="size-4"]):not([class*="size-5"]):not([class*="size-6"]):not([class*="w-4"]):not([class*="w-5"]):not([class*="w-6"]):not([data-rudex-ignore="1"])) {
+body :where(button[class*="rounded-full"]:not(#rudex-studio-host):not(#rudex-studio-host *):not([data-rudex-comp-send="1"]):not([data-testid="context-usage-indicator"]):not([role="switch"]):not([role="radio"]):not([class*="size-4"]):not([class*="size-5"]):not([class*="size-6"]):not([class*="w-4"]):not([class*="w-5"]):not([class*="w-6"]):not([data-rudex-ignore="1"])) {
   border-radius: ${c.buttons}px !important;
 }`
     : "";
@@ -3791,7 +3896,8 @@ body :where([data-slot="card"], [class*="bg-card"], details, [data-testid*="card
 
 function teBuildContextWindowCss(cfg, vars, isLight, hasThemeOverride, hasWallpaper, isGlassTheme, effectiveBorder, cRadii, hasCornersOverride, hasAccentOverride) {
   const cw = (cfg && cfg.contextWindow) || TE_DEFAULT_CONTEXT_WINDOW;
-  const hideRule = `html[data-rudex-ctx-indicator="off"] [data-testid="context-usage-indicator"] {
+  const hideRule = `html[data-rudex-ctx-indicator="off"] [data-testid="context-usage-indicator"],
+html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"]:not(#rudex-studio-host) {
   display: none !important;
 }`;
   const hasExplicitCw = teHasCustomContextWindow(cfg);
@@ -3853,28 +3959,50 @@ function teBuildContextWindowCss(cfg, vars, isLight, hasThemeOverride, hasWallpa
   rules.push(`
 /* Native Antigravity 44.9 Context Window & Usage indicator + popover */
 button[data-testid="context-usage-indicator"] {
-  ${applyThemeColors ? `color: ${cw.ringColor || popMuted} !important;` : ""}
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+button[data-testid="context-usage-indicator"] svg {
+  display: block;
+  flex-shrink: 0;
+}
+button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]) {
+  ${applyThemeColors ? `color: ${cw.ringColor || popMuted} !important;` : ""}
 }
 button[data-testid="context-usage-indicator"]:hover,
 button[data-testid="context-usage-indicator"]:where([data-state="open"], [aria-expanded="true"]) {
   background-color: ${triggerHoverBg} !important;
+}
+button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):hover,
+button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]):where([data-state="open"], [aria-expanded="true"]) {
   ${applyThemeColors && !cw.ringColor ? `color: ${popFg} !important;` : ""}
 }
 button[data-testid="context-usage-indicator"] svg circle {
   transition: stroke-dashoffset 260ms cubic-bezier(0.22, 1, 0.36, 1), stroke 150ms ease, opacity 150ms ease;
 }
-button[data-testid="context-usage-indicator"] svg circle:first-child {
-  stroke: ${cw.ringColor ? `color-mix(in srgb, ${cw.ringColor} 28%, transparent)` : "currentColor"};
-  opacity: ${cw.ringColor ? "1" : "0.24"};
+button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]) svg circle:first-child {
+  stroke: ${cw.ringColor ? `color-mix(in srgb, ${cw.ringColor} 28%, transparent)` : "currentColor"} !important;
+  opacity: ${cw.ringColor ? "1" : "0.24"} !important;
 }${cw.ringColor ? `
-button[data-testid="context-usage-indicator"] svg circle:last-child {
+button[data-testid="context-usage-indicator"]:not(.text-warning):not([class~="text-warning"]) svg circle:last-child {
   stroke: ${cw.ringColor} !important;
 }` : ""}
-button[data-testid="context-usage-indicator"]:where(.text-warning, [class~="text-warning"]) {
+button[data-testid="context-usage-indicator"].text-warning,
+button[data-testid="context-usage-indicator"][class~="text-warning"],
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"].text-warning,
+[data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] button[data-testid="context-usage-indicator"][class~="text-warning"] {
   color: ${warnCol} !important;
 }
-button[data-testid="context-usage-indicator"]:where(.text-warning, [class~="text-warning"]):hover {
+button[data-testid="context-usage-indicator"].text-warning svg circle:first-child,
+button[data-testid="context-usage-indicator"][class~="text-warning"] svg circle:first-child {
+  stroke: color-mix(in srgb, ${warnCol} 28%, transparent) !important;
+  opacity: 1 !important;
+}
+button[data-testid="context-usage-indicator"].text-warning svg circle:last-child,
+button[data-testid="context-usage-indicator"][class~="text-warning"] svg circle:last-child {
+  stroke: ${warnCol} !important;
+}
+button[data-testid="context-usage-indicator"].text-warning:hover,
+button[data-testid="context-usage-indicator"][class~="text-warning"]:hover {
   background-color: color-mix(in srgb, ${warnCol} ${isLight ? "12%" : "16%"}, transparent) !important;
 }
 [data-popover-popup]:has([data-testid="context-usage-panel"]),
@@ -3974,18 +4102,18 @@ button[data-testid="context-usage-indicator"]:where(.text-warning, [class~="text
 [data-testid="model-quota-panel"] svg circle:not([data-testid="quota-progress-circle"]) {
   stroke: color-mix(in srgb, ${popFg} ${isLight ? "14%" : "16%"}, transparent);
 }${cw.ringColor ? `
-circle[data-testid="quota-progress-circle"] {
+circle[data-testid="quota-progress-circle"]:not([class~="stroke-yellow-500"]):not([class~="stroke-amber-500"]):not([class~="stroke-red-500"]) {
   stroke: ${cw.ringColor} !important;
 }` : `
 circle[data-testid="quota-progress-circle"][class~="stroke-green-500"] {
   stroke: ${greenRing} !important;
-}
+}`}
 circle[data-testid="quota-progress-circle"][class~="stroke-yellow-500"] {
   stroke: ${yellowRing} !important;
 }
 circle[data-testid="quota-progress-circle"][class~="stroke-red-500"] {
   stroke: ${redRing} !important;
-}`}`.trim());
+}`.trim());
 
   return rules.join("\n");
 }
@@ -4577,6 +4705,11 @@ main:not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([role="to
   background-color: ${shellCanvasBg} !important;
   color: ${vars.fgColor};
 }
+html body [data-rudex-opaque-pane="1"],
+[data-rudex-opaque-pane="1"][data-rudex-opaque-pane="1"] {
+  background-color: ${vars.canvasBg} !important;
+  isolation: isolate !important;
+}
 [data-rudex-bg-fade="1"],
 [data-rudex-bg-fade="1"]::before,
 [data-rudex-bg-fade="1"]::after,
@@ -5087,6 +5220,12 @@ main:not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([role="to
 :where(div, section):where([class~="bg-background"], [class~="dark:bg-background"]):where(:not(aside, nav, header, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="button"], [role="tab"], [role="switch"], [role="dialog"], [role="dialog"] *, [role="alertdialog"], [role="alertdialog"] *, [role="menu"], [role="listbox"], [role="tooltip"], [class*="badge"], [class*="chip"], [class*="pill"], [data-slot="badge"], [data-slot="button"], [data-rudex-ignore="1"])),
 :where(div, section).bg-black:where(:not(aside, nav, header, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="button"], [role="tab"], [role="dialog"], [role="dialog"] *, [role="alertdialog"], [role="alertdialog"] *, [role="menu"], [role="listbox"], [role="tooltip"], [class*="badge"], [class*="chip"], [class*="pill"], [data-rudex-ignore="1"])) {
   background-color: transparent !important;
+}
+html body [data-rudex-opaque-pane="1"],
+[data-rudex-opaque-pane="1"][data-rudex-opaque-pane="1"] {
+  background-color: ${vars.canvasBg} !important;
+  background-image: none !important;
+  isolation: isolate !important;
 }
 [data-rudex-bg-sidebar="1"],
 aside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
@@ -5882,7 +6021,7 @@ html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
   display: flex !important;
   align-items: center !important;
 }
-.agy-composer-footer :where([data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"]):not([data-rudex-hard-hidden="1"]) {
+.agy-composer-footer :where([data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"], button[data-testid="context-usage-indicator"]):not([data-rudex-hard-hidden="1"]) {
   flex-shrink: 0 !important;
 }
 :where(.agy-send-button, [data-testid="send-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-rudex-theme-composer="1"] [data-rudex-comp-send="1"]):not([data-rudex-hard-hidden="1"]):not([hidden]) {
@@ -5928,6 +6067,7 @@ function createThemeEngine(options = {}) {
   const IGNORE_ATTR = "data-rudex-ignore";
   const SHELL_ATTRS = [
     "data-rudex-bg-shell",
+    "data-rudex-opaque-pane",
     "data-rudex-bg-sidebar",
     "data-rudex-bg-header",
     "data-rudex-bg-fade",
@@ -6683,7 +6823,7 @@ function createThemeEngine(options = {}) {
     if (!doc || typeof doc.querySelectorAll !== "function") return;
     try {
       const marked = doc.querySelectorAll(
-        "[data-rudex-bg-shell], [data-rudex-bg-sidebar], [data-rudex-bg-header], [data-rudex-bg-fade], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-theme-composer], [data-rudex-theme-accent-dot], [data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-sidebar-surface], [data-rudex-comp-wrap], [data-rudex-comp-dock], [data-rudex-comp-stack], [data-rudex-comp-top-row], [data-rudex-comp-input-row], [data-rudex-comp-editor], [data-rudex-comp-editor-wrap], [data-rudex-comp-placeholder], [data-rudex-comp-placeholder-inner], [data-rudex-comp-attach-row], [data-rudex-comp-empty-slot], [data-rudex-comp-toolbar], [data-rudex-comp-group], [data-rudex-comp-plus], [data-rudex-comp-mic], [data-rudex-comp-mic-active], [data-rudex-comp-voice], [data-rudex-comp-model], [data-rudex-comp-mode], [data-rudex-comp-send], [data-rudex-empty-response], [data-rudex-transparent-input]"
+        "[data-rudex-bg-shell], [data-rudex-opaque-pane], [data-rudex-bg-sidebar], [data-rudex-bg-header], [data-rudex-bg-fade], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-theme-composer], [data-rudex-theme-accent-dot], [data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-sidebar-surface], [data-rudex-comp-wrap], [data-rudex-comp-dock], [data-rudex-comp-stack], [data-rudex-comp-top-row], [data-rudex-comp-input-row], [data-rudex-comp-editor], [data-rudex-comp-editor-wrap], [data-rudex-comp-placeholder], [data-rudex-comp-placeholder-inner], [data-rudex-comp-attach-row], [data-rudex-comp-empty-slot], [data-rudex-comp-toolbar], [data-rudex-comp-group], [data-rudex-comp-plus], [data-rudex-comp-mic], [data-rudex-comp-mic-active], [data-rudex-comp-voice], [data-rudex-comp-model], [data-rudex-comp-mode], [data-rudex-comp-send], [data-rudex-empty-response], [data-rudex-transparent-input]"
       );
       for (let i = 0; marked && i < marked.length; i += 1) {
         if (marked[i] && marked[i].style && typeof marked[i].style.removeProperty === "function") {
@@ -8056,6 +8196,7 @@ function createThemeEngine(options = {}) {
 
     // Pass B: Point-hit scan across main chat viewport, left sidebar, top titlebar/header, and lower chat fade zone
     const hitPointEls = [];
+    const passBCenterStacks = [];
     if (typeof doc.elementsFromPoint === "function") {
       const probePoints = [
         [Math.round(vw * 0.55), Math.round(vh * 0.35)],
@@ -8080,6 +8221,7 @@ function createThemeEngine(options = {}) {
           hits = null;
         }
         if (!Array.isArray(hits)) continue;
+        if (pi <= 2 && hits.length >= 2) passBCenterStacks.push(hits);
         for (let hi = 0; hi < hits.length; hi += 1) {
           const hitEl = hits[hi];
           if (
@@ -8632,9 +8774,142 @@ function createThemeEngine(options = {}) {
       }
       return false;
     };
+    // Protect stacked full-view overlay panes (e.g. expanded Aux / Subagent Full View) from becoming transparent over the main chat underneath
+    const opaquePaneSet = new Set();
+    try {
+      const minPaneW = vw * 0.38;
+      const minPaneH = vh * 0.38;
+      const isPaneSkipped = (el) => {
+        if (!el || el.nodeType !== 1 || el === doc.body || el === doc.documentElement || el === rootTarget) return true;
+        const id = el.id || "";
+        if (id && (id === HOST_ID || id === BG_ID || id === STYLE_ID || id.startsWith("rudex-"))) return true;
+        const t = String(el.tagName || "").toUpperCase();
+        if (t === "CANVAS" || t === "SCRIPT" || t === "STYLE" || t === "LINK" || t === "META" || t === "ASIDE" || t === "NAV" || t === "HEADER") return true;
+        if (typeof el.getAttribute === "function" && (el.getAttribute("aria-hidden") === "true" || el.hasAttribute("data-browser-hole"))) return true;
+        if (isInsideProtectedOverlay(el)) return true;
+        return false;
+      };
+      const hasVisibleOverlap = (rA, rB) => {
+        if (!rA || !rB || rA.width < minPaneW || rA.height < minPaneH || rB.width < minPaneW || rB.height < minPaneH) return false;
+        const iw = Math.min(rA.right, rB.right) - Math.max(rA.left, rB.left);
+        const ih = Math.min(rA.bottom, rB.bottom) - Math.max(rA.top, rB.top);
+        if (iw <= 0 || ih <= 0) return false;
+        const minArea = Math.min(rA.width * rA.height, rB.width * rB.height);
+        return minArea > 0 && (iw * ih) >= minArea * 0.30;
+      };
+      const isVisibleBranch = (el) => {
+        if (isPaneSkipped(el)) return false;
+        const cs = win.getComputedStyle(el);
+        if (!cs || cs.display === "none" || cs.visibility === "hidden" || cs.pointerEvents === "none") return false;
+        const op = parseFloat(cs.opacity);
+        if (Number.isFinite(op) && op <= 0.05) return false;
+        return true;
+      };
+      const hasUnderlyingContent = (el) => {
+        if (!el || typeof el.querySelector !== "function") return false;
+        try {
+          if (el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-rudex-theme-composer="1"], [data-testid="conversation-view"], [data-testid="chat-container"], main, textarea, [contenteditable="true"], h1, h2, article')) {
+            return Boolean(el.textContent && String(el.textContent).trim().length > 0);
+          }
+        } catch (_e) {}
+        return false;
+      };
+      const hasForegroundContent = (el) => {
+        if (!el || typeof el.querySelector !== "function") return false;
+        try {
+          if (el.querySelector('input, textarea, [contenteditable="true"], button, a, [role="button"], [role="textbox"], iframe, webview')) return true;
+        } catch (_e) {}
+        return Boolean(el.textContent && String(el.textContent).trim().length > 0);
+      };
+      const getDirectDivergingBranches = (topEl, botEl) => {
+        const topChain = [];
+        let c = topEl;
+        while (c && c.nodeType === 1 && c !== doc.body && c !== doc.documentElement) {
+          topChain.push(c);
+          if (c === rootTarget) break;
+          c = c.parentElement;
+        }
+        const topSet = new Set(topChain);
+        let b = botEl;
+        let bPrev = null;
+        while (b && b.nodeType === 1) {
+          if (topSet.has(b)) {
+            const idx = topChain.indexOf(b);
+            if (idx > 0 && bPrev) return [topChain[idx - 1], bPrev];
+            return null;
+          }
+          bPrev = b;
+          if (b === rootTarget) break;
+          b = b.parentElement;
+        }
+        return null;
+      };
+      const markOpaqueIfStacked = (aBranch, bBranch) => {
+        if (!aBranch || !bBranch || aBranch === bBranch || opaquePaneSet.has(aBranch)) return false;
+        if (!isVisibleBranch(aBranch) || !isVisibleBranch(bBranch)) return false;
+        if (typeof aBranch.getBoundingClientRect !== "function" || typeof bBranch.getBoundingClientRect !== "function") return false;
+        if (!hasVisibleOverlap(aBranch.getBoundingClientRect(), bBranch.getBoundingClientRect())) return false;
+        if (!hasForegroundContent(aBranch) || !hasUnderlyingContent(bBranch)) return false;
+        opaquePaneSet.add(aBranch);
+        recordExtraFix(aBranch, "data-rudex-opaque-pane", "1");
+        return true;
+      };
+      if (passBCenterStacks.length > 0) {
+        for (let si = 0; si < passBCenterStacks.length; si += 1) {
+          const stack = passBCenterStacks[si];
+          let hasHoleAtPoint = false;
+          const filtered = [];
+          for (let hi = 0; hi < stack.length && filtered.length < 24; hi += 1) {
+            const node = stack[hi];
+            if (!node || node.nodeType !== 1) continue;
+            if (typeof node.hasAttribute === "function" && node.hasAttribute("data-browser-hole")) {
+              hasHoleAtPoint = true;
+              break;
+            }
+            if (isPaneSkipped(node)) continue;
+            if (rootTarget !== doc.body && typeof rootTarget.contains === "function" && !rootTarget.contains(node)) continue;
+            const ncs = win.getComputedStyle(node);
+            if (!ncs || ncs.pointerEvents === "none" || ncs.display === "none" || ncs.visibility === "hidden") continue;
+            filtered.push(node);
+          }
+          if (hasHoleAtPoint || filtered.length < 2) continue;
+          let foundForProbe = false;
+          for (let ai = 0; ai < filtered.length && !foundForProbe; ai += 1) {
+            const topEl = filtered[ai];
+            for (let bi = ai + 1; bi < filtered.length; bi += 1) {
+              const botEl = filtered[bi];
+              if (typeof topEl.contains === "function" && (topEl.contains(botEl) || botEl.contains(topEl))) continue;
+              const pair = getDirectDivergingBranches(topEl, botEl);
+              if (pair && markOpaqueIfStacked(pair[0], pair[1])) {
+                foundForProbe = true;
+                break;
+              }
+            }
+          }
+        }
+      } else if (typeof doc.elementsFromPoint !== "function") {
+        for (let pi = 0; pi < plans.length; pi += 1) {
+          const cand = plans[pi] && plans[pi].el;
+          if (!cand || plans[pi].attr !== "data-rudex-bg-shell" || !cand.parentElement || !cand.parentElement.children) continue;
+          const ccs = win.getComputedStyle(cand);
+          if (!ccs || (ccs.position !== "absolute" && ccs.position !== "fixed")) continue;
+          const sibs = cand.parentElement.children;
+          for (let si = 0; si < sibs.length; si += 1) {
+            if (sibs[si] !== cand && markOpaqueIfStacked(cand, sibs[si])) break;
+          }
+        }
+      }
+    } catch (_e) {}
+
     for (let i = 0; i < plans.length; i += 1) {
       const p = plans[i];
       if (composerEls.has(p.el) || compPartSet.has(p.el) || hasProtectedCompAttr(p.el)) continue;
+      if (opaquePaneSet.has(p.el)) {
+        if (typeof p.el.removeAttribute === "function" && typeof p.el.getAttribute === "function") {
+          if (p.el.getAttribute("data-rudex-bg-shell") !== null) p.el.removeAttribute("data-rudex-bg-shell");
+        }
+        continue;
+      }
       if (p.attr && (p.hasBg || (typeof p.el.hasAttribute === "function" && p.el.hasAttribute(p.attr)))) {
         setExclusiveShellAttr(p.el, p.attr);
       } else {
@@ -8642,8 +8917,8 @@ function createThemeEngine(options = {}) {
       }
     }
     try {
-      const managedAttrs = ["data-rudex-light-fix", "data-rudex-light-text", "data-rudex-header-btn-fix", "data-rudex-header-surface", "data-rudex-timeline-rail", "data-rudex-timeline-pill"];
-      const prevFixes = doc.querySelectorAll("[data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-timeline-rail], [data-rudex-timeline-pill]");
+      const managedAttrs = ["data-rudex-light-fix", "data-rudex-light-text", "data-rudex-header-btn-fix", "data-rudex-header-surface", "data-rudex-timeline-rail", "data-rudex-timeline-pill", "data-rudex-opaque-pane"];
+      const prevFixes = doc.querySelectorAll("[data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-opaque-pane]");
       for (let i = 0; prevFixes && i < prevFixes.length; i += 1) {
         const pf = prevFixes[i];
         if (!pf || typeof pf.removeAttribute !== "function") continue;
@@ -9399,8 +9674,12 @@ function createThemeEngine(options = {}) {
   function removeFontLinkNode() {
     if (!doc) return;
     const found = typeof doc.getElementById === "function" ? doc.getElementById(FONT_LINK_ID) : fontLinkNode;
-    if (found && found.parentNode) {
-      found.parentNode.removeChild(found);
+    if (found) {
+      try {
+        found.onerror = null;
+        found.onload = null;
+      } catch (_e) {}
+      if (found.parentNode) found.parentNode.removeChild(found);
     }
     fontLinkNode = null;
     lastFontHref = "";

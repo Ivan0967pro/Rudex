@@ -130,10 +130,11 @@ function isSafeWorkspaceRoot(workspacePath, allowedWorkspaces) {
   const resolved = resolveRealOrParent(trimmed);
   if (isUncPath(resolved)) return false;
   const parsedRoot = path.parse(resolved).root;
-  const norm = process.platform === "win32" ? resolved.toLowerCase() : resolved;
-  const normRoot = process.platform === "win32" ? parsedRoot.toLowerCase() : parsedRoot;
+  const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
+  const norm = caseInsensitiveFs ? resolved.toLowerCase() : resolved;
+  const normRoot = caseInsensitiveFs ? parsedRoot.toLowerCase() : parsedRoot;
   if (!norm || norm === normRoot) return false;
-  const homeNorm = process.platform === "win32"
+  const homeNorm = caseInsensitiveFs
     ? resolveRealOrParent(os.homedir()).toLowerCase()
     : resolveRealOrParent(os.homedir());
   if (norm === homeNorm) return false;
@@ -145,7 +146,8 @@ function isSafeWorkspaceRoot(workspacePath, allowedWorkspaces) {
       if (sysDir && (norm === sysDir || norm.startsWith(sysDir + path.sep))) return false;
     }
   } else {
-    for (const sysDir of ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/System", "/Library", "/proc", "/sys", "/dev"]) {
+    for (const rawSysDir of ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/System", "/Library", "/proc", "/sys", "/dev"]) {
+      const sysDir = caseInsensitiveFs ? rawSysDir.toLowerCase() : rawSysDir;
       if (norm === sysDir || norm.startsWith(sysDir + "/")) return false;
     }
   }
@@ -159,12 +161,13 @@ function isPathInside(candidatePath, allowedRoots) {
   if (!candidatePath || typeof candidatePath !== "string" || isUncPath(candidatePath)) return false;
   const resolved = resolveRealOrParent(candidatePath);
   if (isUncPath(resolved)) return false;
-  const normCand = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
+  const normCand = caseInsensitiveFs ? resolved.toLowerCase() : resolved;
   for (let i = 0; i < allowedRoots.length; i += 1) {
     const root = allowedRoots[i];
     if (!root) continue;
     const r = resolveRealOrParent(root);
-    const normRoot = process.platform === "win32" ? r.toLowerCase() : r;
+    const normRoot = caseInsensitiveFs ? r.toLowerCase() : r;
     const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
     if (normCand === normRoot || normCand.startsWith(prefix)) {
       return true;
@@ -192,7 +195,8 @@ const WORKSPACE_AGENT_DIRS = [".agents", ".agent", "_agents", "_agent"];
 function isAllowedRuleLocation(candidatePath, workspacePath, allowedWorkspaces) {
   if (!candidatePath || typeof candidatePath !== "string" || isUncPath(candidatePath)) return false;
   const resolved = resolveRealOrParent(candidatePath);
-  const norm = (p) => (process.platform === "win32" ? resolveRealOrParent(p).toLowerCase() : resolveRealOrParent(p));
+  const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
+  const norm = (p) => (caseInsensitiveFs ? resolveRealOrParent(p).toLowerCase() : resolveRealOrParent(p));
   const candDir = norm(path.dirname(resolved));
   const baseLow = path.basename(resolved).toLowerCase();
   if (!/\.md(?:\.disabled)?$/i.test(baseLow)) return false;
@@ -876,7 +880,7 @@ function saveSkill(payload = {}, securityOpts = {}) {
     ? slugifySkillName(payload.slug.trim())
     : slugifySkillName(payload.name || "custom-skill");
   const slug = rawSlug.slice(0, 56);
-  if (!slug || !SAFE_SLUG_RE.test(slug)) {
+  if (!slug || !SAFE_SLUG_RE.test(slug) || isWindowsReservedDeviceName(slug)) {
     return { ok: false, error: "INVALID_SKILL_SLUG" };
   }
   let baseDir = "";
@@ -1144,6 +1148,7 @@ function listSystemFonts() {
   } else if (process.platform === "darwin") {
     const macFontDirs = [
       "/System/Library/Fonts",
+      "/System/Library/Fonts/Supplemental",
       "/Library/Fonts",
       path.join(os.homedir(), "Library", "Fonts"),
     ];

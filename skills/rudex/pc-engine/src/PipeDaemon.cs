@@ -23,6 +23,7 @@ namespace WinPilot
         private const int ClientResponseTimeoutMs = 60000;
         private const int MaxPipeLineBytes = 16 * 1024 * 1024;
         private const int MaxServerInstances = 8;
+        private const int PipeBufferBytes = 65536;
 
         private const uint PIPE_ACCESS_DUPLEX = 0x00000003;
         private const uint FILE_FLAG_OVERLAPPED = 0x40000000;
@@ -38,6 +39,7 @@ namespace WinPilot
             public readonly object RouterLock = new object();
             public int StoppingFlag;
             public long LastActivityTicks;
+            public readonly ManualResetEventSlim StopEvent = new ManualResetEventSlim(false);
 
             public DaemonState(CommandRouter router)
             {
@@ -178,8 +180,8 @@ namespace WinPilot
                     openMode,
                     pipeMode,
                     (uint)MaxServerInstances,
-                    4096,
-                    4096,
+                    (uint)PipeBufferBytes,
+                    (uint)PipeBufferBytes,
                     0,
                     ref sa);
                 if (handle == null || handle.IsInvalid)
@@ -264,7 +266,7 @@ namespace WinPilot
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool CreateProcess(
             string lpApplicationName,
-            string lpCommandLine,
+            StringBuilder lpCommandLine,
             IntPtr lpProcessAttributes,
             IntPtr lpThreadAttributes,
             bool bInheritHandles,
@@ -285,7 +287,7 @@ namespace WinPilot
             si.wShowWindow = 0; // SW_HIDE
             PROCESS_INFORMATION pi;
             // CREATE_NO_WINDOW (0x08000000), bInheritHandles = false (does not inherit caller stdout/stderr pipes)
-            string cmd = "\"" + exe + "\" --daemon";
+            StringBuilder cmd = new StringBuilder("\"" + exe + "\" --daemon");
             if (CreateProcess(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref si, out pi))
             {
                 CloseHandle(pi.hThread);
@@ -346,12 +348,21 @@ namespace WinPilot
             {
                 while (Volatile.Read(ref state.StoppingFlag) == 0)
                 {
-                    Thread.Sleep(5000);
                     long last = Interlocked.Read(ref state.LastActivityTicks);
-                    if (DateTime.UtcNow - new DateTime(last, DateTimeKind.Utc) > IdleTimeout)
+                    TimeSpan remaining = IdleTimeout - (DateTime.UtcNow - new DateTime(last, DateTimeKind.Utc));
+                    if (remaining <= TimeSpan.Zero)
                     {
                         Volatile.Write(ref state.StoppingFlag, 1);
                         PokePipeToWake();
+                        break;
+                    }
+                    int waitMs = (int)Math.Min(60000.0, Math.Max(1000.0, remaining.TotalMilliseconds));
+                    try
+                    {
+                        if (state.StopEvent.Wait(waitMs)) break;
+                    }
+                    catch (ObjectDisposedException)
+                    {
                         break;
                     }
                 }
@@ -416,11 +427,14 @@ namespace WinPilot
             finally
             {
                 Volatile.Write(ref state.StoppingFlag, 1);
+                try { state.StopEvent.Set(); } catch { }
+                try { watchdog.Join(150); } catch { }
+                try { state.StopEvent.Dispose(); } catch { }
                 if (listener != null) { try { listener.Dispose(); } catch { } }
                 try { InputEngine.ReleaseAllHeldKeys(); } catch { }
                 try { ShellSessionManager.KillAllSessions(); } catch { }
                 try { router.StopRadar(); } catch { }
-                try { LiveHudOverlay.Hide(); } catch { }
+                if (PcConfig.Current.HudEnabled) { try { HideHudIfLoaded(); } catch { } }
                 if (instanceMutex != null)
                 {
                     if (createdNew) { try { instanceMutex.ReleaseMutex(); } catch { } }
@@ -430,68 +444,92 @@ namespace WinPilot
             return 0;
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HideHudIfLoaded()
+        {
+            LiveHudOverlay.Hide();
+        }
+
         private static string ReadLineWithTimeout(PipeStream stream, Encoding enc, int timeoutMs, out bool timedOut, out bool oversized)
         {
             timedOut = false;
             oversized = false;
-            byte[] chunk = new byte[4096];
-            List<byte> buf = new List<byte>(256);
-            Stopwatch sw = Stopwatch.StartNew();
-            while (true)
+            byte[] chunk = new byte[PipeBufferBytes];
+            using (MemoryStream buf = new MemoryStream(1024))
             {
-                int remaining = timeoutMs - (int)sw.ElapsedMilliseconds;
-                if (remaining <= 0)
+                Stopwatch sw = Stopwatch.StartNew();
+                while (true)
                 {
-                    timedOut = true;
-                    return null;
-                }
-                IAsyncResult ar = stream.BeginRead(chunk, 0, chunk.Length, null, null);
-                WaitHandle wh = ar.AsyncWaitHandle;
-                if (!wh.WaitOne(remaining))
-                {
-                    timedOut = true;
-                    try
+                    int remaining = timeoutMs - (int)sw.ElapsedMilliseconds;
+                    if (remaining <= 0)
                     {
-                        SafePipeHandle sph = stream.SafePipeHandle;
-                        if (sph != null && !sph.IsClosed && !sph.IsInvalid)
-                            CancelIoEx(sph, IntPtr.Zero);
+                        timedOut = true;
+                        return null;
                     }
-                    catch { }
-                    try { stream.Close(); } catch { }
-                    try
+                    IAsyncResult ar = stream.BeginRead(chunk, 0, chunk.Length, null, null);
+                    WaitHandle wh = ar.AsyncWaitHandle;
+                    if (!wh.WaitOne(remaining))
                     {
-                        if (wh.WaitOne(200))
+                        timedOut = true;
+                        try
                         {
-                            try { stream.EndRead(ar); } catch { }
+                            SafePipeHandle sph = stream.SafePipeHandle;
+                            if (sph != null && !sph.IsClosed && !sph.IsInvalid)
+                                CancelIoEx(sph, IntPtr.Zero);
+                        }
+                        catch { }
+                        try { stream.Close(); } catch { }
+                        try
+                        {
+                            if (wh.WaitOne(200))
+                            {
+                                try { stream.EndRead(ar); } catch { }
+                                try { wh.Close(); } catch { }
+                            }
+                        }
+                        catch { }
+                        return null;
+                    }
+                    int n;
+                    try { n = stream.EndRead(ar); }
+                    catch { try { wh.Close(); } catch { } return null; }
+                    try { wh.Close(); } catch { }
+                    if (n <= 0)
+                    {
+                        return buf.Length > 0 ? enc.GetString(buf.GetBuffer(), 0, (int)buf.Length) : null;
+                    }
+                    int segStart = 0;
+                    for (int i = 0; i < n; i++)
+                    {
+                        byte b = chunk[i];
+                        if (b == (byte)'\n' || b == (byte)'\r')
+                        {
+                            int segLen = i - segStart;
+                            if (segLen > 0)
+                            {
+                                if (buf.Length + segLen > MaxPipeLineBytes)
+                                {
+                                    oversized = true;
+                                    return null;
+                                }
+                                buf.Write(chunk, segStart, segLen);
+                            }
+                            if (b == (byte)'\n')
+                            {
+                                return enc.GetString(buf.GetBuffer(), 0, (int)buf.Length);
+                            }
+                            segStart = i + 1;
                         }
                     }
-                    catch { }
-                    try { wh.Close(); } catch { }
-                    return null;
-                }
-                int n;
-                try { n = stream.EndRead(ar); }
-                catch { try { wh.Close(); } catch { } return null; }
-                try { wh.Close(); } catch { }
-                if (n <= 0)
-                {
-                    return buf.Count > 0 ? enc.GetString(buf.ToArray()) : null;
-                }
-                for (int i = 0; i < n; i++)
-                {
-                    byte b = chunk[i];
-                    if (b == (byte)'\n')
+                    int tailLen = n - segStart;
+                    if (tailLen > 0)
                     {
-                        return enc.GetString(buf.ToArray());
-                    }
-                    if (b != (byte)'\r')
-                    {
-                        if (buf.Count >= MaxPipeLineBytes)
+                        if (buf.Length + tailLen > MaxPipeLineBytes)
                         {
                             oversized = true;
                             return null;
                         }
-                        buf.Add(b);
+                        buf.Write(chunk, segStart, tailLen);
                     }
                 }
             }
@@ -501,7 +539,7 @@ namespace WinPilot
         {
             UTF8Encoding utf8NoBom = new UTF8Encoding(false);
             using (server)
-            using (StreamWriter writer = new StreamWriter(server, utf8NoBom, 4096, true))
+            using (StreamWriter writer = new StreamWriter(server, utf8NoBom, PipeBufferBytes, true))
             {
                 writer.AutoFlush = true;
                 bool timedOut;
@@ -531,6 +569,7 @@ namespace WinPilot
                 if (tool == "__shutdown")
                 {
                     Volatile.Write(ref state.StoppingFlag, 1);
+                    try { state.StopEvent.Set(); } catch { }
                     Dictionary<string, object> ack = new Dictionary<string, object>();
                     ack["ok"] = true;
                     ack["stopping"] = true;
@@ -632,7 +671,7 @@ namespace WinPilot
                     if (!VerifyPipeOwnedByCurrentUser(client))
                         return false;
                     UTF8Encoding utf8NoBom = new UTF8Encoding(false);
-                    using (StreamWriter writer = new StreamWriter(client, utf8NoBom, 4096, true))
+                    using (StreamWriter writer = new StreamWriter(client, utf8NoBom, PipeBufferBytes, true))
                     {
                         writer.AutoFlush = true;
                         writer.WriteLine(payload);

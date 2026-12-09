@@ -175,9 +175,9 @@ namespace WinPilot
             // Guarantee pixel-exact virtual-desktop positioning + real WM_MOUSEMOVE hover event on multi-monitor / high-DPI apps
             SendAbsoluteMouse(x, y, 0);
             bool isTurbo = string.Equals(cursorMode, "turbo", StringComparison.OrdinalIgnoreCase);
-            if (!isTurbo)
+            if (!isTurbo && PcConfig.Current.HudEnabled)
             {
-                LiveHudOverlay.ShowClickRipple(x, y, button);
+                ShowClickRippleIfEnabled(x, y, button);
             }
 
             uint downFlag = NativeWin32.MOUSEEVENTF_LEFTDOWN;
@@ -698,24 +698,30 @@ namespace WinPilot
             }
         }
 
+        private static readonly object _vsLock = new object();
         private static int _vsVx, _vsVy, _vsVw = -1, _vsVh = -1;
         private static long _vsCachedTicks;
 
         private static NativeWin32.INPUT BuildAbsoluteMouseInput(int x, int y, uint extraFlags)
         {
+            int vx, vy, vw, vh;
             long nowTicks = DateTime.UtcNow.Ticks;
-            if (_vsVw <= 1 || (nowTicks - _vsCachedTicks) > 20000000L)
+            lock (_vsLock)
             {
-                _vsVx = NativeWin32.GetSystemMetrics(NativeWin32.SM_XVIRTUALSCREEN);
-                _vsVy = NativeWin32.GetSystemMetrics(NativeWin32.SM_YVIRTUALSCREEN);
-                _vsVw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXVIRTUALSCREEN);
-                _vsVh = NativeWin32.GetSystemMetrics(NativeWin32.SM_CYVIRTUALSCREEN);
-                if (_vsVw <= 1) _vsVw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXSCREEN);
-                if (_vsVh <= 1) _vsVh = NativeWin32.GetSystemMetrics(NativeWin32.SM_CYSCREEN);
-                _vsCachedTicks = nowTicks;
+                if (_vsVw <= 1 || (nowTicks - _vsCachedTicks) > 20000000L)
+                {
+                    _vsVx = NativeWin32.GetSystemMetrics(NativeWin32.SM_XVIRTUALSCREEN);
+                    _vsVy = NativeWin32.GetSystemMetrics(NativeWin32.SM_YVIRTUALSCREEN);
+                    _vsVw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXVIRTUALSCREEN);
+                    _vsVh = NativeWin32.GetSystemMetrics(NativeWin32.SM_CYVIRTUALSCREEN);
+                    if (_vsVw <= 1) _vsVw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXSCREEN);
+                    if (_vsVh <= 1) _vsVh = NativeWin32.GetSystemMetrics(NativeWin32.SM_CYSCREEN);
+                    _vsCachedTicks = nowTicks;
+                }
+                vx = _vsVx; vy = _vsVy; vw = _vsVw; vh = _vsVh;
             }
-            int ax = (int)Math.Round(((double)(x - _vsVx) * 65535.0) / Math.Max(1, _vsVw - 1));
-            int ay = (int)Math.Round(((double)(y - _vsVy) * 65535.0) / Math.Max(1, _vsVh - 1));
+            int ax = (int)Math.Round(((double)(x - vx) * 65535.0) / Math.Max(1, vw - 1));
+            int ay = (int)Math.Round(((double)(y - vy) * 65535.0) / Math.Max(1, vh - 1));
             if (ax < 0) ax = 0; else if (ax > 65535) ax = 65535;
             if (ay < 0) ay = 0; else if (ay > 65535) ay = 65535;
 
@@ -744,10 +750,16 @@ namespace WinPilot
             EnsureSafe(false);
             uint downFlag = NativeWin32.MOUSEEVENTF_LEFTDOWN;
             uint upFlag = NativeWin32.MOUSEEVENTF_LEFTUP;
-            if ((button ?? "left").ToLowerInvariant() == "right")
+            string btnNorm = (button ?? "left").ToLowerInvariant();
+            if (btnNorm == "right")
             {
                 downFlag = NativeWin32.MOUSEEVENTF_RIGHTDOWN;
                 upFlag = NativeWin32.MOUSEEVENTF_RIGHTUP;
+            }
+            else if (btnNorm == "middle")
+            {
+                downFlag = NativeWin32.MOUSEEVENTF_MIDDLEDOWN;
+                upFlag = NativeWin32.MOUSEEVENTF_MIDDLEUP;
             }
             if (steps < 1) steps = 1;
             if (stepDelayMs < 0) stepDelayMs = 0;
@@ -798,10 +810,16 @@ namespace WinPilot
             EnsureSafe(false);
             uint downFlag = NativeWin32.MOUSEEVENTF_LEFTDOWN;
             uint upFlag = NativeWin32.MOUSEEVENTF_LEFTUP;
-            if ((button ?? "left").ToLowerInvariant() == "right")
+            string btnNorm = (button ?? "left").ToLowerInvariant();
+            if (btnNorm == "right")
             {
                 downFlag = NativeWin32.MOUSEEVENTF_RIGHTDOWN;
                 upFlag = NativeWin32.MOUSEEVENTF_RIGHTUP;
+            }
+            else if (btnNorm == "middle")
+            {
+                downFlag = NativeWin32.MOUSEEVENTF_MIDDLEDOWN;
+                upFlag = NativeWin32.MOUSEEVENTF_MIDDLEUP;
             }
             if (stepDelayMs < 0) stepDelayMs = 0;
 
@@ -916,6 +934,7 @@ namespace WinPilot
                     {
                         int stepTick = 0;
                         int prevDx = 0, prevDy = 0;
+                        NativeWin32.INPUT[] packet = new NativeWin32.INPUT[4];
                         for (int i = 1; i < pts.Count; i++)
                         {
                             if ((i & 15) == 0) EnsureSafe(true);
@@ -939,7 +958,6 @@ namespace WinPilot
 
                             double segLen = Math.Sqrt(dx * dx + dy * dy);
                             int sub = (segLen > subdividePx) ? (int)Math.Ceiling(segLen / subdividePx) : 1;
-                            NativeWin32.INPUT[] packet = new NativeWin32.INPUT[4];
                             int pktCount = 0;
                             for (int k = 1; k <= sub; k++)
                             {
@@ -1299,9 +1317,13 @@ namespace WinPilot
             switch (k)
             {
                 case "CTRL": case "CONTROL": case "LCTRL": return 0x11;
+                case "RCTRL": return 0xA3;
                 case "ALT": case "MENU": case "LALT": return 0x12;
+                case "RALT": return 0xA5;
                 case "SHIFT": case "LSHIFT": return 0x10;
+                case "RSHIFT": return 0xA1;
                 case "WIN": case "LWIN": case "META": return 0x5B;
+                case "RWIN": return 0x5C;
                 case "ENTER": case "RETURN": return 0x0D;
                 case "TAB": return 0x09;
                 case "ESC": case "ESCAPE": return 0x1B;
@@ -1344,13 +1366,74 @@ namespace WinPilot
         // === Background Zero-Hijack Window Input (PostMessage directly to HWND — NEVER moves user's physical mouse!) ===
         private static long _lastBgRootHwnd;
         private static IntPtr _lastBgTargetHwnd = IntPtr.Zero;
+        [ThreadStatic]
+        private static string _lastBgTargetClass;
         private const uint EM_SETSEL = 0x00B1;
         private const uint WM_CLEAR = 0x0303;
+
+        public static string LastBgTargetClass
+        {
+            get { return _lastBgTargetClass ?? ""; }
+        }
+
+        private static string ReadWindowClassShort(IntPtr h)
+        {
+            if (h == IntPtr.Zero) return "";
+            try
+            {
+                System.Text.StringBuilder sb = new System.Text.StringBuilder(96);
+                NativeWin32.GetClassName(h, sb, sb.Capacity);
+                return sb.ToString();
+            }
+            catch { return ""; }
+        }
+
+        public static string GetBgInputHint(long rootHwnd, string targetCls)
+        {
+            string cls = targetCls ?? "";
+            if (cls.Length == 0 && rootHwnd != 0)
+            {
+                cls = ReadWindowClassShort(new IntPtr(rootHwnd));
+            }
+            string proc = "";
+            if (rootHwnd != 0)
+            {
+                try
+                {
+                    int pid;
+                    NativeWin32.GetWindowThreadProcessId(new IntPtr(rootHwnd), out pid);
+                    proc = (NativeWin32.FastGetProcessName(pid) ?? "").ToLowerInvariant();
+                }
+                catch { }
+            }
+            if (proc == "scrcpy" || cls.Equals("SDL_app", StringComparison.OrdinalIgnoreCase))
+                return "Target uses SDL/scrcpy (often ignores background PostMessage). Prefer rudex_phone ADB or pass background:false.";
+            if (proc == "phoneexperiencehost" || proc == "yourphone" ||
+                cls.IndexOf("InputSiteWindowClass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                cls.IndexOf("ApplicationFrameInputSink", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                cls.IndexOf("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Target uses WinUI/UWP pointer input (may ignore background PostMessage). Prefer UIA3 @eN patterns or pass background:false if unchanged.";
+            if (cls.IndexOf("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                (proc == "chrome" || proc == "msedge" || proc == "browser" || proc == "brave" || proc == "opera" || proc == "vivaldi" || proc == "discord" || proc == "code" || proc == "obsidian" || proc == "slack"))
+                return "Unfocused Chromium/Electron canvas can drop raw PostMessage; prefer chrome-devtools MCP (Chrome), UIA3 @eN patterns, or background:false if unchanged.";
+            return null;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ShowClickRippleIfEnabled(int x, int y, string button)
+        {
+            LiveHudOverlay.ShowClickRipple(x, y, button);
+        }
+        public static void SetBgKeyboardTarget(long rootHwnd, IntPtr targetHwnd)
+        {
+            _lastBgRootHwnd = rootHwnd;
+            _lastBgTargetHwnd = targetHwnd;
+        }
 
         private static IntPtr ResolveBgKeyboardTarget(long hwnd)
         {
             IntPtr root = new IntPtr(hwnd);
-            if (_lastBgRootHwnd == hwnd && _lastBgTargetHwnd != IntPtr.Zero && NativeWin32.IsWindow(_lastBgTargetHwnd))
+            if (_lastBgRootHwnd == hwnd && NativeWin32.IsSameOrDescendantWindow(root, _lastBgTargetHwnd))
             {
                 return _lastBgTargetHwnd;
             }
@@ -1379,6 +1462,7 @@ namespace WinPilot
             IntPtr target = NativeWin32.ResolveDeepChildAtScreenPoint(root, screenX, screenY, out cx, out cy);
             _lastBgRootHwnd = hwnd;
             _lastBgTargetHwnd = target != IntPtr.Zero ? target : root;
+            _lastBgTargetClass = ReadWindowClassShort(_lastBgTargetHwnd);
             IntPtr lParam = NativeWin32.MakeLParam(cx, cy);
             string b = (button ?? "left").ToLowerInvariant();
             uint downMsg = NativeWin32.WM_LBUTTONDOWN;
@@ -1398,25 +1482,33 @@ namespace WinPilot
             }
             if (clicks < 1) clicks = 1;
             _lastBgWin32Error = 0;
-            if (!PostMessageChecked(target, NativeWin32.WM_MOUSEMOVE, IntPtr.Zero, lParam))
-                return false;
-            Thread.Sleep(6);
-            for (int c = 0; c < clicks; c++)
+            NativeWin32.timeBeginPeriod(1);
+            try
             {
-                bool downOk;
-                if (c == 1 && b == "left")
-                {
-                    downOk = PostMessageChecked(target, NativeWin32.WM_LBUTTONDBLCLK, new IntPtr(mk), lParam);
-                }
-                else
-                {
-                    downOk = PostMessageChecked(target, downMsg, new IntPtr(mk), lParam);
-                }
-                if (!downOk) return false;
-                Thread.Sleep(10);
-                if (!PostMessageChecked(target, upMsg, IntPtr.Zero, lParam))
+                if (!PostMessageChecked(target, NativeWin32.WM_MOUSEMOVE, IntPtr.Zero, lParam))
                     return false;
-                if (c + 1 < clicks) Thread.Sleep(24);
+                Thread.Sleep(6);
+                for (int c = 0; c < clicks; c++)
+                {
+                    bool downOk;
+                    if (c == 1 && b == "left")
+                    {
+                        downOk = PostMessageChecked(target, NativeWin32.WM_LBUTTONDBLCLK, new IntPtr(mk), lParam);
+                    }
+                    else
+                    {
+                        downOk = PostMessageChecked(target, downMsg, new IntPtr(mk), lParam);
+                    }
+                    if (!downOk) return false;
+                    Thread.Sleep(10);
+                    if (!PostMessageChecked(target, upMsg, IntPtr.Zero, lParam))
+                        return false;
+                    if (c + 1 < clicks) Thread.Sleep(24);
+                }
+            }
+            finally
+            {
+                NativeWin32.timeEndPeriod(1);
             }
             return true;
         }
@@ -1470,14 +1562,22 @@ namespace WinPilot
             IntPtr lDown = new IntPtr(unchecked((long)downBits));
             IntPtr lUp = new IntPtr(unchecked((long)upBits));
             _lastBgWin32Error = 0;
-            for (int i = 0; i < repeat; i++)
+            NativeWin32.timeBeginPeriod(1);
+            try
             {
-                if (!PostMessageChecked(target, NativeWin32.WM_KEYDOWN, new IntPtr(vk), lDown))
-                    return false;
-                Thread.Sleep(8);
-                if (!PostMessageChecked(target, NativeWin32.WM_KEYUP, new IntPtr(vk), lUp))
-                    return false;
-                if (i + 1 < repeat) Thread.Sleep(16);
+                for (int i = 0; i < repeat; i++)
+                {
+                    if (!PostMessageChecked(target, NativeWin32.WM_KEYDOWN, new IntPtr(vk), lDown))
+                        return false;
+                    Thread.Sleep(8);
+                    if (!PostMessageChecked(target, NativeWin32.WM_KEYUP, new IntPtr(vk), lUp))
+                        return false;
+                    if (i + 1 < repeat) Thread.Sleep(16);
+                }
+            }
+            finally
+            {
+                NativeWin32.timeEndPeriod(1);
             }
             return true;
         }
@@ -1493,48 +1593,56 @@ namespace WinPilot
             IntPtr root = new IntPtr(hwnd);
             if (!NativeWin32.IsWindow(root)) return false;
             IntPtr target = ResolveBgKeyboardTarget(hwnd);
-            if (clearFirst)
+            NativeWin32.timeBeginPeriod(1);
+            try
             {
-                IntPtr smRes;
-                NativeWin32.SendMessageTimeout(target, EM_SETSEL, IntPtr.Zero, new IntPtr(-1), NativeWin32.SMTO_ABORTIFHUNG, 1000, out smRes);
-                NativeWin32.SendMessageTimeout(target, WM_CLEAR, IntPtr.Zero, IntPtr.Zero, NativeWin32.SMTO_ABORTIFHUNG, 1000, out smRes);
-                Thread.Sleep(8);
-            }
-            _lastBgWin32Error = 0;
-            if (!string.IsNullOrEmpty(text))
-            {
-                if (text.Length > 8000)
-                    throw new ArgumentException("BgTypeText exceeds safe message queue limit (8000 chars); split input or use UIA ValuePattern");
-                int posted = 0;
-                for (int i = 0; i < text.Length; i++)
+                if (clearFirst)
                 {
-                    char ch = text[i];
-                    if (ch == '\r') continue;
-                    if (ch == '\n')
+                    IntPtr smRes;
+                    NativeWin32.SendMessageTimeout(target, EM_SETSEL, IntPtr.Zero, new IntPtr(-1), NativeWin32.SMTO_ABORTIFHUNG, 1000, out smRes);
+                    NativeWin32.SendMessageTimeout(target, WM_CLEAR, IntPtr.Zero, IntPtr.Zero, NativeWin32.SMTO_ABORTIFHUNG, 1000, out smRes);
+                    Thread.Sleep(8);
+                }
+                _lastBgWin32Error = 0;
+                if (!string.IsNullOrEmpty(text))
+                {
+                    if (text.Length > 8000)
+                        throw new ArgumentException("BgTypeText exceeds safe message queue limit (8000 chars); split input or use UIA ValuePattern");
+                    int posted = 0;
+                    for (int i = 0; i < text.Length; i++)
                     {
-                        if (!PostMessageChecked(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(1L)))
-                            return false;
-                        if (!PostMessageChecked(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((long)0xC0000001UL))))
-                            return false;
-                        posted += 2;
+                        char ch = text[i];
+                        if (ch == '\r') continue;
+                        if (ch == '\n')
+                        {
+                            if (!PostMessageChecked(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(0x001C0001L)))
+                                return false;
+                            if (!PostMessageChecked(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((long)0xC01C0001UL))))
+                                return false;
+                            posted += 2;
+                        }
+                        else
+                        {
+                            if (!PostMessageChecked(target, NativeWin32.WM_CHAR, new IntPtr((int)ch), new IntPtr(1L)))
+                                return false;
+                            posted++;
+                        }
+                        if ((posted & 255) == 0) Thread.Sleep(2);
                     }
-                    else
-                    {
-                        if (!PostMessageChecked(target, NativeWin32.WM_CHAR, new IntPtr((int)ch), new IntPtr(1L)))
-                            return false;
-                        posted++;
-                    }
-                    if ((posted & 255) == 0) Thread.Sleep(2);
+                }
+                if (pressEnter)
+                {
+                    Thread.Sleep(10);
+                    if (!PostMessageChecked(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(0x001C0001L)))
+                        return false;
+                    Thread.Sleep(8);
+                    if (!PostMessageChecked(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((long)0xC01C0001UL))))
+                        return false;
                 }
             }
-            if (pressEnter)
+            finally
             {
-                Thread.Sleep(10);
-                if (!PostMessageChecked(target, NativeWin32.WM_KEYDOWN, new IntPtr(0x0D), new IntPtr(1L)))
-                    return false;
-                Thread.Sleep(8);
-                if (!PostMessageChecked(target, NativeWin32.WM_KEYUP, new IntPtr(0x0D), new IntPtr(unchecked((long)0xC0000001UL))))
-                    return false;
+                NativeWin32.timeEndPeriod(1);
             }
             return true;
         }

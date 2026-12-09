@@ -565,6 +565,10 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
       return;
     }
 
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      done(new Error(`Unsupported URL protocol: ${parsed.protocol}`));
+      return;
+    }
     const isHttp = parsed.protocol === "http:";
     const client = isHttp ? http : https;
     const req = client.request(
@@ -583,7 +587,7 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
         let total = 0;
         res.on("data", (chunk) => {
           total += chunk.length;
-          if (total > 2 * 1024 * 1024) {
+          if (total > MAX_RESPONSE_BYTES) {
             req.destroy();
             res.destroy();
             done(new Error("Translation response exceeded 2MB"));
@@ -603,6 +607,7 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
             done(new Error(`Invalid JSON from translation endpoint: ${err && err.message ? err.message : err}`));
           }
         });
+        res.on("aborted", () => done(new Error("Translation response aborted")));
         res.on("error", (err) => done(err));
       }
     );
@@ -690,6 +695,10 @@ function httpJsonPost(urlStr, payloadObj, timeoutMs = 8000) {
       return;
     }
 
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      done(new Error(`Unsupported URL protocol: ${parsed.protocol}`));
+      return;
+    }
     const bodyBuf = Buffer.from(JSON.stringify(payloadObj || {}), "utf8");
     const isHttp = parsed.protocol === "http:";
     const client = isHttp ? http : https;
@@ -710,7 +719,7 @@ function httpJsonPost(urlStr, payloadObj, timeoutMs = 8000) {
         let total = 0;
         res.on("data", (chunk) => {
           total += chunk.length;
-          if (total > 2 * 1024 * 1024) {
+          if (total > MAX_RESPONSE_BYTES) {
             req.destroy();
             res.destroy();
             done(new Error("Translation response exceeded 2MB"));
@@ -730,6 +739,7 @@ function httpJsonPost(urlStr, payloadObj, timeoutMs = 8000) {
             done(new Error(`Invalid JSON from local translator: ${err && err.message ? err.message : err}`));
           }
         });
+        res.on("aborted", () => done(new Error("Translation response aborted")));
         res.on("error", (err) => done(err));
       }
     );

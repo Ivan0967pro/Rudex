@@ -1361,6 +1361,7 @@ namespace WinPilot
             }
 
             Bitmap canvas = null;
+            Bitmap firstLayerBmp = null;
             try
             {
                 if (!string.IsNullOrEmpty(basePath))
@@ -1372,42 +1373,57 @@ namespace WinPilot
                 }
                 else
                 {
-                    string firstImg = JsonLite.GetStr(layerList[0], "image_path", JsonLite.GetStr(layerList[0], "path", ""));
+                    string firstImg = JsonLite.GetStr(layerList[0], "image_path", JsonLite.GetStr(layerList[0], "overlay_path", JsonLite.GetStr(layerList[0], "path", "")));
                     if (string.IsNullOrEmpty(firstImg))
                         throw new FileNotFoundException("Layer image_path not found: " + firstImg);
                     if (NativeWin32.IsUncOrDevicePath(firstImg) || NativeWin32.HasNtfsAlternateDataStream(firstImg))
                         throw new ArgumentException("Invalid or unsafe input image path: " + firstImg);
                     if (!File.Exists(firstImg))
                         throw new FileNotFoundException("Layer image_path not found: " + firstImg);
-                    using (Bitmap probe = LoadBitmap32(firstImg))
-                    {
-                        int cw = Math.Min(4096, Math.Max(64, JsonLite.GetInt(args, "width", probe.Width)));
-                        int ch = Math.Min(4096, Math.Max(64, JsonLite.GetInt(args, "height", probe.Height)));
-                        canvas = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
-                        string bgHex = JsonLite.GetStr(args, "background_color", "#FFFFFF");
-                        Color bgCol = Color.White;
-                        Color parsedBg;
-                        if (!string.IsNullOrEmpty(bgHex) && TryParseRichColor(bgHex, out parsedBg)) bgCol = Color.FromArgb(255, parsedBg.R, parsedBg.G, parsedBg.B);
-                        using (Graphics g0 = Graphics.FromImage(canvas)) g0.Clear(bgCol);
-                    }
+                    firstLayerBmp = LoadBitmap32(firstImg);
+                    int cw = Math.Min(4096, Math.Max(64, JsonLite.GetInt(args, "width", firstLayerBmp.Width)));
+                    int ch = Math.Min(4096, Math.Max(64, JsonLite.GetInt(args, "height", firstLayerBmp.Height)));
+                    canvas = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
+                    string bgHex = JsonLite.GetStr(args, "background_color", "#FFFFFF");
+                    Color bgCol = Color.White;
+                    Color parsedBg;
+                    if (!string.IsNullOrEmpty(bgHex) && TryParseRichColor(bgHex, out parsedBg)) bgCol = Color.FromArgb(255, parsedBg.R, parsedBg.G, parsedBg.B);
+                    using (Graphics g0 = Graphics.FromImage(canvas)) g0.Clear(bgCol);
                 }
 
                 int composited = 0;
-                for (int i = 0; i < layerList.Count; i++)
+                try
                 {
-                    Dictionary<string, object> lcfg = layerList[i];
-                    string lp = JsonLite.GetStr(lcfg, "image_path", JsonLite.GetStr(lcfg, "overlay_path", JsonLite.GetStr(lcfg, "path", "")));
-                    if (string.IsNullOrEmpty(lp))
-                        throw new FileNotFoundException("Layer image_path not found: " + lp);
-                    if (NativeWin32.IsUncOrDevicePath(lp) || NativeWin32.HasNtfsAlternateDataStream(lp))
-                        throw new ArgumentException("Invalid or unsafe input image path: " + lp);
-                    if (!File.Exists(lp))
-                        throw new FileNotFoundException("Layer image_path not found: " + lp);
-                    using (Bitmap over = LoadBitmap32(lp))
+                    for (int i = 0; i < layerList.Count; i++)
                     {
-                        CompositeOverlayBitmap(canvas, over, lcfg);
-                        composited++;
+                        Dictionary<string, object> lcfg = layerList[i];
+                        Bitmap over;
+                        if (i == 0 && firstLayerBmp != null)
+                        {
+                            over = firstLayerBmp;
+                            firstLayerBmp = null;
+                        }
+                        else
+                        {
+                            string lp = JsonLite.GetStr(lcfg, "image_path", JsonLite.GetStr(lcfg, "overlay_path", JsonLite.GetStr(lcfg, "path", "")));
+                            if (string.IsNullOrEmpty(lp))
+                                throw new FileNotFoundException("Layer image_path not found: " + lp);
+                            if (NativeWin32.IsUncOrDevicePath(lp) || NativeWin32.HasNtfsAlternateDataStream(lp))
+                                throw new ArgumentException("Invalid or unsafe input image path: " + lp);
+                            if (!File.Exists(lp))
+                                throw new FileNotFoundException("Layer image_path not found: " + lp);
+                            over = LoadBitmap32(lp);
+                        }
+                        using (over)
+                        {
+                            CompositeOverlayBitmap(canvas, over, lcfg);
+                            composited++;
+                        }
                     }
+                }
+                finally
+                {
+                    if (firstLayerBmp != null) { firstLayerBmp.Dispose(); firstLayerBmp = null; }
                 }
 
                 string rawOutDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);

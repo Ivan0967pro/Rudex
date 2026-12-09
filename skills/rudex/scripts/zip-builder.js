@@ -214,7 +214,7 @@ function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
 
 function isExecutableEntryName(entryName, explicitExec) {
   if (typeof explicitExec === "boolean") return explicitExec;
-  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-motion|install|uninstall|rudex-hook)\.js$/i.test(entryName);
+  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(entryName);
 }
 
 function toRawBuffer(data) {
@@ -551,7 +551,17 @@ function createStreamWriter(outStream) {
   function destroyAndWait() {
     if (outStream.closed || outStream.destroyed) return Promise.resolve();
     return new Promise((resolve) => {
-      outStream.once("close", resolve);
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        outStream.removeListener("close", done);
+        resolve();
+      };
+      const timer = setTimeout(done, 500);
+      if (timer && typeof timer.unref === "function") timer.unref();
+      outStream.once("close", done);
       outStream.destroy();
     });
   }
@@ -1120,7 +1130,7 @@ async function collectFilesSafe(dirPath, relPrefix, outList, stats, skipTopDirs,
     } else if (ent.isFile()) {
       if (resolvedOutPath) {
         const candPath = path.resolve(full);
-        const sameOut = process.platform === "win32"
+        const sameOut = (process.platform === "win32" || process.platform === "darwin")
           ? candPath.toLowerCase() === resolvedOutPath.toLowerCase()
           : candPath === resolvedOutPath;
         if (sameOut) continue;
@@ -1186,7 +1196,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.3.3",
+    pluginVersion = "6.4.0",
     outPath = "",
   } = options;
 
@@ -1537,6 +1547,7 @@ const REQUIRED_RELEASE_REL_PATHS = [
   "skills/rudex/scripts/electron-shell.js",
   "skills/rudex/scripts/hook-runner.cmd",
   "skills/rudex/scripts/hook-runner.sh",
+  "skills/rudex/scripts/chrome-devtools-launcher.mjs",
   "skills/rudex/scripts/i18n-main.js",
   "skills/rudex/scripts/install.js",
   "skills/rudex/scripts/perf-cache-engine.js",
@@ -1554,6 +1565,14 @@ const REQUIRED_RELEASE_REL_PATHS = [
   "skills/rudex-pc/references/paint-studio.md",
   "skills/rudex-pc/scripts/rudex-motion.js",
   "skills/rudex-pc/references/motion-studio.md",
+  "skills/rudex/ssh-engine/rudex-ssh.js",
+  "skills/rudex/ssh-engine/ssh-runner.sh",
+  "skills/rudex/ssh-engine/ssh-runner.cmd",
+  "skills/rudex-ssh/SKILL.md",
+  "skills/rudex/phone-engine/rudex-phone.js",
+  "skills/rudex/phone-engine/phone-runner.sh",
+  "skills/rudex/phone-engine/phone-runner.cmd",
+  "skills/rudex-phone/SKILL.md",
 ];
 
 function shouldSkipReleaseEntry(entryName, isDir, relPath = "", includeDevFiles = false) {
@@ -1590,7 +1609,7 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
       const isSh = /\.sh$/i.test(topFile);
       const isWinScript = /\.(?:cmd|bat|ps1)$/i.test(topFile);
       if (isSh) {
-        const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r/g, "\n"), "utf8");
+        const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n"), "utf8");
         entries.push({
           name: withPrefix(topFile),
           data: lfData,
@@ -1599,7 +1618,9 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
           executable: true,
         });
       } else if (isWinScript) {
-        const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r|\n/g, "\r\n"), "utf8");
+        const rawWin = fs.readFileSync(full, "utf8");
+        const cleanWin = /\.(?:cmd|bat)$/i.test(topFile) ? rawWin.replace(/^\uFEFF/, "") : rawWin;
+        const crlfData = Buffer.from(cleanWin.replace(/\r\n|\r|\n/g, "\r\n"), "utf8");
         entries.push({
           name: withPrefix(topFile),
           data: crlfData,
@@ -1633,7 +1654,7 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
         const isSh = /\.sh$/i.test(rel);
         const isWinScript = /\.(?:cmd|bat|ps1)$/i.test(rel);
         if (isSh) {
-          const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r/g, "\n"), "utf8");
+          const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n"), "utf8");
           entries.push({
             name: withPrefix(rel),
             data: lfData,
@@ -1642,7 +1663,9 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
             executable: true,
           });
         } else if (isWinScript) {
-          const crlfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n|\r|\n/g, "\r\n"), "utf8");
+          const rawWin = fs.readFileSync(full, "utf8");
+          const cleanWin = /\.(?:cmd|bat)$/i.test(rel) ? rawWin.replace(/^\uFEFF/, "") : rawWin;
+          const crlfData = Buffer.from(cleanWin.replace(/\r\n|\r|\n/g, "\r\n"), "utf8");
           entries.push({
             name: withPrefix(rel),
             data: crlfData,

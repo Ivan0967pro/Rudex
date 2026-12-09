@@ -194,7 +194,7 @@ namespace WinPilot
             catch { return false; }
         }
 
-        private static void TuckNewExplorerBehindUser(IntPtr prevFg, HashSet<long> beforeHwnds)
+        private static void TuckNewExplorerBehindUser(IntPtr prevFg)
         {
             if (prevFg == IntPtr.Zero || !NativeWin32.IsWindow(prevFg)) return;
             for (int attempt = 0; attempt < 6; attempt++)
@@ -297,24 +297,13 @@ namespace WinPilot
             }
 
             IntPtr prevFg = background ? NativeWin32.GetForegroundWindow() : IntPtr.Zero;
-            HashSet<long> beforeHwnds = null;
-            if (background)
-            {
-                beforeHwnds = new HashSet<long>();
-                try
-                {
-                    List<WindowInfo> existing = NativeWin32.ListWindows();
-                    for (int i = 0; i < existing.Count; i++) beforeHwnds.Add(existing[i].Hwnd);
-                }
-                catch { }
-            }
             ProcessStartInfo psi = new ProcessStartInfo(GetExplorerExePath(), "\"" + folder + "\"");
             psi.UseShellExecute = false;
             Process p = Process.Start(psi);
             if (p != null) { try { p.Dispose(); } catch { } }
             if (background)
             {
-                TuckNewExplorerBehindUser(prevFg, beforeHwnds);
+                TuckNewExplorerBehindUser(prevFg);
             }
             return true;
         }
@@ -339,17 +328,6 @@ namespace WinPilot
             if (string.IsNullOrEmpty(parent)) return false;
 
             IntPtr prevFg = background ? NativeWin32.GetForegroundWindow() : IntPtr.Zero;
-            HashSet<long> beforeHwnds = null;
-            if (background)
-            {
-                beforeHwnds = new HashSet<long>();
-                try
-                {
-                    List<WindowInfo> existing = NativeWin32.ListWindows();
-                    for (int i = 0; i < existing.Count; i++) beforeHwnds.Add(existing[i].Hwnd);
-                }
-                catch { }
-            }
 
             bool ok = false;
             Exception staErr = null;
@@ -392,7 +370,7 @@ namespace WinPilot
             }
             if (ok && background)
             {
-                TuckNewExplorerBehindUser(prevFg, beforeHwnds);
+                TuckNewExplorerBehindUser(prevFg);
             }
             return ok;
         }
@@ -576,6 +554,7 @@ namespace WinPilot
                 };
 
                 proc.Start();
+                ShellSessionManager.AssignToKillOnCloseJob(proc);
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
 
@@ -640,7 +619,9 @@ namespace WinPilot
             {
                 Dictionary<string, object> snap = BuildContextSnapshot(wins, fgWin, lastExternalHwnd, exp, uia, false, extObs);
                 Directory.CreateDirectory(ScreenCapture.TempDir);
-                string tmp = LiveContextPath + ".tmp";
+                int curPid = 0;
+                using (Process curProc = Process.GetCurrentProcess()) curPid = curProc.Id;
+                string tmp = LiveContextPath + "." + curPid.ToString(CultureInfo.InvariantCulture) + ".tmp";
                 File.WriteAllText(tmp, JsonLite.Serialize(snap), new UTF8Encoding(false));
                 if (File.Exists(LiveContextPath))
                 {

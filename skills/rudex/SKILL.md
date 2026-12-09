@@ -9,11 +9,21 @@ description: >-
 
 # Rudex for Google Antigravity
 
-## Critical Safety Rule
+## Restart Handling
 
-**NEVER kill or terminate `Antigravity.exe` during an agent turn.** Terminating the host process aborts the active conversation before you can reply.
+**Never kill `Antigravity` synchronously in the middle of work** (while installing, editing, or verifying) — doing so terminates the host process immediately and aborts the active command before the reply is sent.
 
-When `app.asar` is locked by a running Antigravity instance, `install.js` writes a standalone one-click activator script and prints `STATUS=LOCKED_NEEDS_ACTIVATOR` + `ACTIVATOR_PATH=<path>`. Give the user a 1-line command (e.g. `cmd /c "<ACTIVATOR_PATH>"`) to run in `Win+R` or PowerShell so they can restart and apply the update safely.
+Always finish all file changes, installation, and verification first:
+
+- **If the user asked to restart Antigravity (or you need a reload to finish applying updates they requested):** as the **final tool call** right before your brief closing reply (after edits, installation, and verification are done), use the built-in detached delayed relauncher (cross-platform Windows / macOS / Linux; waits 5 s by default so your reply flushes before exit):
+  ```bash
+  # Restart standalone
+  node skills/rudex/scripts/install.js --relaunch --delay 5
+  # Install + restart in one step (also handles STATUS=LOCKED_NEEDS_ACTIVATOR automatically)
+  node skills/rudex/scripts/install.js --install --relaunch --delay 5
+  ```
+- **Returning straight to the same chat (agent's discretion):** append `--resume-chat auto` (reads `ANTIGRAVITY_CONVERSATION_ID`, or pass an explicit UUID `--resume-chat <id>`) whenever reopening this active thread makes sense (for example, continuing a task or reporting results right after reload). Omit `--resume-chat` if starting on the default screen is cleaner. It writes a single-use, short-lived (2 min TTL) resume marker and automatically cancels if the user clicks or types first.
+- **If the user did NOT ask to restart:** leave the running window open and tell them how to apply the restart when ready (for `STATUS=LOCKED_NEEDS_ACTIVATOR`, print a 1-line command such as `cmd /c "<ACTIVATOR_PATH>"`).
 
 ## Quick Commands
 
@@ -48,8 +58,8 @@ Run from the Rudex plugin/repository root (or resolve `install.js` relative to t
 
 ## Output Handling
 
-- `STATUS=ACTIVATED`: Applied immediately. Tell the user to restart Antigravity once.
-- `STATUS=LOCKED_NEEDS_ACTIVATOR`: Clicking a `file://` `.cmd` link inside Antigravity opens it in the editor instead of executing it. Read `ACTIVATOR_PATH=...` and give the user a 1-line command to paste in `Win+R` or PowerShell (e.g. `cmd /c "<ACTIVATOR_PATH>"`), plus explain that closing Antigravity and running the script removes the locked stock `app.asar` and restarts into Rudex.
+- `STATUS=ACTIVATED`: Applied immediately. If the user requested a restart, trigger the detached delayed restart described above as the last tool call; otherwise tell the user to restart Antigravity once.
+- `STATUS=LOCKED_NEEDS_ACTIVATOR`: If the user requested a restart, run `cmd.exe /c "<ACTIVATOR_PATH>"` via a detached 4–6 s delayed helper as the last tool call. Otherwise note that clicking a `file://` `.cmd` link inside Antigravity opens it in the editor instead of executing it, give the user a 1-line command to paste in `Win+R` or PowerShell (e.g. `cmd /c "<ACTIVATOR_PATH>"`), and explain that closing Antigravity and running the script removes the locked stock `app.asar` and restarts into Rudex.
 - `STATUS=PLUGIN_ONLY_LEGACY_SHELL`: Legacy Antigravity shell detected without `dist/main.js`; stock `app.asar` kept untouched and only skills/hooks/MCP plugin were synced.
 - `STATUS=ERROR`: Inspect stderr and report the exact cause.
 
@@ -58,4 +68,4 @@ Run from the Rudex plugin/repository root (or resolve `install.js` relative to t
 - **Russian UI & Thinking Translator:** Instant RU/EN toggle (`Ctrl+Alt+L`), Studio panel (`Ctrl+Alt+P`), live thinking/work-log translation.
 - **Enhanced Voice Dictation:** Enables Antigravity speech-to-text (`dictation_stt`) by default with explicit RU/EN `languageCodes`, Windows WASAPI latency fix, 40 ms DSP AudioWorklet, and live recording timer (can switch to native waveform messages `voice_memo` or stock `native` anytime).
 - **Themes, Widgets, Live Edits & Workshop:** Custom themes, quota capsule, chat drafts/history, inline live edits, and AGY Workshop.
-- **Cross-Platform Background PC Control (`rudex-pc`):** Windows (`rudex-pc.exe` v6.3.0), macOS & Linux (`rudex-pc-unix.js` v6.3.0, preview/experimental) lazy MCP server (`ServerName: "rudex_pc"`: `desktop_windows`, `desktop_observe`, `desktop_run`, `desktop_paint`, plus opt-in Windows-only `desktop_shell` when `allowHostShell: true`; load `<appDataDir>/mcp/rudex_pc/<ToolName>.json` via `read_file` before calling). Enabled by default in background mode (zero mouse/focus hijack) for desktop automation and live E2E verification of local GUI apps; toggle anytime in **Rudex Studio → Агент → Управление ПК**.
+- **Cross-Platform Background PC Control (`rudex-pc`):** Windows (`rudex-pc.exe` v6.3.0), macOS & Linux (`rudex-pc-unix.js` v6.3.0, preview/experimental) lazy MCP server (`ServerName: "rudex_pc"`: `desktop_windows`, `desktop_observe`, `desktop_run`, `desktop_paint`, plus opt-in Windows-only `desktop_shell` when `allowHostShell: true`; load `<appDataDir>/mcp/rudex_pc/<ToolName>.json` via `read_file` before calling). Enabled by default in background mode (zero mouse/focus hijack) for desktop automation and live E2E verification of local GUI apps; toggle anytime in **Rudex Studio → Агент → ПК и ADB**.

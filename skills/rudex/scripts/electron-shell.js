@@ -58,69 +58,14 @@ function patchMainJs(src, stampVersion, warnings) {
         const _os = require("os");
         const { app: _app } = require("electron");
         const _resDir = process.resourcesPath || _path.resolve(__dirname, "..", "..");
-        const _verCandidates = [_path.join(_resDir, "..", "version"), _path.join(_resDir, "version")];
-        let _cur = "";
-        for (let _vi = 0; _vi < _verCandidates.length; _vi += 1) {
-            try {
-                if (_fs.existsSync(_verCandidates[_vi])) {
-                    _cur = _fs.readFileSync(_verCandidates[_vi], "utf8").trim().split(/\\s+/)[0];
-                    if (_cur) break;
-                }
-            } catch {}
-        }
-        if (!_cur && process.platform === "darwin") {
-            try {
-                const _plist = _path.join(_resDir, "..", "Info.plist");
-                if (_fs.existsSync(_plist)) {
-                    const _pt = _fs.readFileSync(_plist, "utf8");
-                    const _pm = /<key>CFBundleShortVersionString<\\/key>\\s*<string>([^<]+)<\\/string>/i.exec(_pt);
-                    if (_pm && _pm[1]) _cur = _pm[1].trim();
-                }
-            } catch {}
-        }
         const _appDir = _path.join(_resDir, "app");
-        const _asarPath = _path.join(_resDir, "app.asar");
         const _metaPath = _path.join(_appDir, "rudex-patch-meta.json");
         let _meta = null;
         if (_fs.existsSync(_metaPath)) {
             try { _meta = JSON.parse(_fs.readFileSync(_metaPath, "utf8")); } catch {}
         }
         const _STAMP = String(${safeStamp} || "").trim().split(/\\s+/)[0];
-        let _needsRepatch = false;
-        if (!(process.env && process.env.RUDEX_REPATCH_ATTEMPT === "1") && _fs.existsSync(_appDir) && _fs.existsSync(_asarPath)) {
-            if (_cur && _cur !== _STAMP) {
-                _needsRepatch = true;
-            } else if (_meta) {
-                try {
-                    const _st = _fs.statSync(_asarPath);
-                    const _curSize = _st.size || 0;
-                    const _curM = Math.floor((_st.mtimeMs || 0) / 1000);
-                    if (_meta.sourceAsarSize && _curSize !== _meta.sourceAsarSize) {
-                        _needsRepatch = true;
-                    } else if (_meta.sourceAsarMtimeSec && Math.abs(_curM - _meta.sourceAsarMtimeSec) > 1) {
-                        _needsRepatch = true;
-                    } else if (_meta.sourceAsarHash && _curSize > 0 && _curSize <= 32 * 1024 * 1024) {
-                        let _fd = null;
-                        try {
-                            const _hash = require("crypto").createHash("sha256");
-                            const _chunk = Buffer.allocUnsafe(1024 * 1024);
-                            _fd = _fs.openSync(_asarPath, "r");
-                            while (true) {
-                                const _n = _fs.readSync(_fd, _chunk, 0, _chunk.length, null);
-                                if (_n <= 0) break;
-                                _hash.update(_n === _chunk.length ? _chunk : _chunk.subarray(0, _n));
-                            }
-                            const _h = _hash.digest("hex");
-                            if (_h && _h !== _meta.sourceAsarHash) _needsRepatch = true;
-                        } finally {
-                            if (_fd !== null) {
-                                try { _fs.closeSync(_fd); } catch {}
-                            }
-                        }
-                    }
-                } catch {}
-            }
-        }
+        void _STAMP;
         const _resolveConfigDir = () => {
             const _envCfg = process.env && typeof process.env.RUDEX_AGY_CONFIG_DIR === "string" ? process.env.RUDEX_AGY_CONFIG_DIR.trim() : "";
             return _envCfg ? _path.resolve(_envCfg) : _path.join(_os.homedir(), ".gemini", "config");
@@ -133,65 +78,6 @@ function patchMainJs(src, stampVersion, warnings) {
             Boolean(_earlyUserDataDir && _fs.existsSync(_path.join(_earlyUserDataDir, "rudex_uninstalled.flag")));
         if (_hasUninstallTombstone) {
             globalThis.__RUDEX_DISABLED__ = true;
-            _needsRepatch = false;
-        }
-        if (_needsRepatch) {
-            const _installJs = _path.join(_earlyRudexDir, "skills", "rudex", "scripts", "install.js");
-            let _repatched = false;
-            let _stagedForExitActivator = false;
-            if (_fs.existsSync(_installJs)) {
-                try {
-                    const _r = require("child_process").spawnSync(process.execPath, [_installJs, "--no-sync-plugin", "--on-exit-activate"], {
-                        env: Object.assign({}, process.env || {}, { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1", ANTIGRAVITY_RESOURCES_DIR: _resDir }),
-                        encoding: "utf8",
-                        timeout: 30000,
-                        windowsHide: true,
-                    });
-                    const _out = String((_r && _r.stdout) || "");
-                    if (_r && _r.status === 0) {
-                        if (!_out.includes("LOCKED_NEEDS_ACTIVATOR")) {
-                            _repatched = true;
-                        } else {
-                            // install.js already deployed the freshly patched resources/app and armed the on-exit activator;
-                            // verify meta matches current app.asar so we NEVER rename freshly patched resources/app to .rudex-outdated-*!
-                            try {
-                                const _freshMeta = _fs.existsSync(_metaPath) ? JSON.parse(_fs.readFileSync(_metaPath, "utf8")) : null;
-                                const _curAsarSt = _fs.existsSync(_asarPath) ? _fs.statSync(_asarPath) : null;
-                                if (_freshMeta && (
-                                    (_cur && _freshMeta.stampVersion === _cur) ||
-                                    (_curAsarSt && _freshMeta.sourceAsarSize === (_curAsarSt.size || 0))
-                                )) {
-                                    _stagedForExitActivator = true;
-                                }
-                            } catch {}
-                        }
-                    }
-                } catch {}
-            }
-            if (_repatched) {
-                if (process.env) process.env.RUDEX_REPATCH_ATTEMPT = "1";
-                _app.relaunch();
-                _app.exit(0);
-                return;
-            }
-            if (_stagedForExitActivator) {
-                // Keep freshly patched resources/app intact for the armed on-exit activator;
-                // disable Rudex hooks for this single transitional process so Antigravity opens cleanly.
-                globalThis.__RUDEX_DISABLED__ = true;
-            } else {
-                try {
-                    const _safeStampName = String(_STAMP || "old").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 32) || "old";
-                    _fs.renameSync(_appDir, _appDir + ".rudex-outdated-" + _safeStampName + "-" + Date.now());
-                    if (process.env) process.env.RUDEX_REPATCH_ATTEMPT = "1";
-                    _app.relaunch();
-                    _app.exit(0);
-                    return;
-                } catch {
-                    // On Windows, if resources/app cannot be renamed while running, disable Rudex cleanly
-                    // for this launch so stock Antigravity always opens normally instead of crashing.
-                    globalThis.__RUDEX_DISABLED__ = true;
-                }
-            }
         }
 
         let _managed = true;
@@ -215,10 +101,17 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "studio_creative_paint_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_deep_stop_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_perf_agent.flag") : "",
+                    _userDataDir ? _path.join(_userDataDir, "agy_studio_ssh_fleet.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_pc_config.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_ssh_config.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_ssh_chat_targets.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_phone_config.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_phone_anchors.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_ssh_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_os_summon.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_os_summon_agent.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_auto_repatch.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_repatch_state.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_os_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_persona_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_agent_anchors.json") : "",
@@ -291,6 +184,9 @@ function patchMainJs(src, stampVersion, warnings) {
                     _backups.sort((x, y) => _cmpVer(y.version, x.version));
                 } catch {}
 
+                const _cur = (() => {
+                    try { return typeof _app.getVersion === "function" ? String(_app.getVersion() || "").trim() : ""; } catch { return ""; }
+                })();
                 const _asarCheckPath = _path.join(_resDir, "app.asar");
                 const _expectedAsarSize =
                     _meta && typeof _meta.sourceAsarSize === "number" && _meta.sourceAsarSize > 0 &&
@@ -538,56 +434,44 @@ function patchMainJs(src, stampVersion, warnings) {
     warnings
   ).text;
 
-  src = tryReplaceExact(
-    src,
-    `        (0, tray_1.createTray)([
-            {
-                id: 'running-agents',
-                label: 'No agents running',
-                enabled: false,
-            },
-            { type: 'separator' },
-            {
-                label: \`Open \${electron_1.app.getName()}\`,
-                click: () => (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)()),
-            },
-            {
-                label: 'Quit',
-                click: () => {
-                    // Triggers 'before-quit' to run graceful cleanup without confirmation.
-                    electron_1.app.quit();
-                },
-            },
-        ],`,
-    `        (0, tray_1.createTray)([
-            {
-                id: 'running-agents',
-                label: i18nMain_1.tr('Агенты не запущены', 'No agents running'),
-                enabled: false,
-            },
-            { type: 'separator' },
-            {
-                id: 'open-app',
-                label: i18nMain_1.tr(\`Открыть \${electron_1.app.getName()}\`, \`Open \${electron_1.app.getName()}\`),
-                click: () => (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)()),
-            },
-            {
-                id: 'toggle-locale',
-                label: i18nMain_1.tr('Язык: Русский (переключить на EN)', 'Language: English (switch to RU)'),
-                click: () => i18nMain_1.toggleLocale(),
-            },
-            {
-                id: 'quit-app',
-                label: i18nMain_1.tr('Выход', 'Quit'),
-                click: () => {
-                    // Triggers 'before-quit' to run graceful cleanup without confirmation.
-                    electron_1.app.quit();
-                },
-            },
-        ],`,
-    "main.js tray menu",
-    warnings
-  ).text;
+  const trayMenuRe = /^([ \t]*)\(0, tray_1\.createTray\)\(\[\r?\n\s*\{\r?\n\s*id: 'running-agents',\r?\n\s*label: 'No agents running',\r?\n\s*enabled: false,\r?\n\s*\},\r?\n\s*\{ type: 'separator' \},\r?\n\s*\{\r?\n\s*label: `Open \$\{electron_1\.app\.getName\(\)\}`,\r?\n\s*click: \(\) => \(0, utils_1\.showOrCreateWindow\)\(\(0, languageServer_1\.getLsPort\)\(\)\),\r?\n\s*\},\r?\n\s*\{\r?\n\s*label: 'Quit',\r?\n\s*click: \(\) => \{\r?\n\s*\/\/ Triggers 'before-quit' to run graceful cleanup without confirmation\.\r?\n\s*electron_1\.app\.quit\(\);\r?\n\s*\},\r?\n\s*\},\r?\n\s*\],/m;
+  if (trayMenuRe.test(src)) {
+    src = src.replace(trayMenuRe, (_m, ind) => {
+      const i1 = `${ind}    `;
+      const i2 = `${ind}        `;
+      const i3 = `${ind}            `;
+      return [
+        `${ind}(0, tray_1.createTray)([`,
+        `${i1}{`,
+        `${i2}id: 'running-agents',`,
+        `${i2}label: i18nMain_1.tr('Агенты не запущены', 'No agents running'),`,
+        `${i2}enabled: false,`,
+        `${i1}},`,
+        `${i1}{ type: 'separator' },`,
+        `${i1}{`,
+        `${i2}id: 'open-app',`,
+        `${i2}label: i18nMain_1.tr(\`Открыть \${electron_1.app.getName()}\`, \`Open \${electron_1.app.getName()}\`),`,
+        `${i2}click: () => (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)()),`,
+        `${i1}},`,
+        `${i1}{`,
+        `${i2}id: 'toggle-locale',`,
+        `${i2}label: i18nMain_1.tr('Язык: Русский (переключить на EN)', 'Language: English (switch to RU)'),`,
+        `${i2}click: () => i18nMain_1.toggleLocale(),`,
+        `${i1}},`,
+        `${i1}{`,
+        `${i2}id: 'quit-app',`,
+        `${i2}label: i18nMain_1.tr('Выход', 'Quit'),`,
+        `${i2}click: () => {`,
+        `${i3}// Triggers 'before-quit' to run graceful cleanup without confirmation.`,
+        `${i3}electron_1.app.quit();`,
+        `${i2}},`,
+        `${i1}},`,
+        `${ind}],`,
+      ].join("\n");
+    });
+  } else {
+    warnings.push("Optional patch target not found [main.js tray menu]");
+  }
 
   src = tryReplaceExact(
     src,
@@ -770,17 +654,21 @@ function __rudexTriggerCurrentUpdateAction() {
     }
 }`,
           `let __rudexQuitHooked = false;
+function __rudexEnsureQuitHook() {
+    if (__rudexQuitHooked) return;
+    __rudexQuitHooked = true;
+    try {
+        if (typeof electron_updater_1 !== 'undefined' && electron_updater_1 && electron_updater_1.autoUpdater && typeof electron_updater_1.autoUpdater.once === 'function') {
+            electron_updater_1.autoUpdater.once('before-quit-for-update', () => {
+                try { if (typeof i18nMain_1.schedulePostAppUpdateRepatch === 'function') i18nMain_1.schedulePostAppUpdateRepatch(); } catch {}
+            });
+        }
+    } catch {}
+}
 function updateMenuState(step) {
     __rudexCurrentStep = step;
-    if (step === MenuUpdateStep.RestartToUpdate && !__rudexQuitHooked) {
-        __rudexQuitHooked = true;
-        try {
-            if (typeof electron_updater_1 !== 'undefined' && electron_updater_1 && electron_updater_1.autoUpdater && typeof electron_updater_1.autoUpdater.once === 'function') {
-                electron_updater_1.autoUpdater.once('before-quit-for-update', () => {
-                    try { if (typeof i18nMain_1.schedulePostAppUpdateRepatch === 'function') i18nMain_1.schedulePostAppUpdateRepatch(); } catch {}
-                });
-            }
-        } catch {}
+    if (step === MenuUpdateStep.RestartToUpdate) {
+        __rudexEnsureQuitHook();
     }
     const menu = electron_1.Menu.getApplicationMenu();
     if (menu) {
@@ -815,6 +703,12 @@ i18nMain_1.onLocaleChange(() => updateMenuState(__rudexCurrentStep));`,
         "updater.js no updates dialog",
         warns
       ).text;
+      if (out.includes("function __rudexEnsureQuitHook()") && out.includes("electron_updater_1.autoUpdater.on('update-downloaded', (info) => {")) {
+        out = out.replace(
+          "electron_updater_1.autoUpdater.on('update-downloaded', (info) => {",
+          "electron_updater_1.autoUpdater.on('update-downloaded', (info) => {\n        __rudexEnsureQuitHook();"
+        );
+      }
       out = tryReplaceExact(
         out,
         `            const { killLanguageServer } = await Promise.resolve().then(() => __importStar(require('./languageServer')));

@@ -467,6 +467,134 @@ function transcriptHasMarkerBeforeStep(transcriptPath, marker, maxStepExclusive)
   }
 }
 
+const _checkpointScanCache = new Map();
+const _transcriptSizeCache = new Map();
+const CHECKPOINT_SCAN_MAX_DELTA = 524288;
+const CHECKPOINT_TAIL_FALLBACK = 262144;
+const CHECKPOINT_PREFIX_BYTES = 320;
+const CHECKPOINT_CHUNK_BYTES = 65536;
+
+function parseCheckpointLinePrefix(prefixBuf, prefixLen, lineOffset) {
+  if (prefixLen < 20) return null;
+  const raw = prefixBuf.subarray(0, prefixLen).toString("utf8").trimStart();
+  if (!raw || raw[0] !== "{" || !raw.includes("CHECKPOINT")) return null;
+  // Strip from "content": onward so user/tool text mentioning CHECKPOINT inside content can never false-positive
+  const cIdx = raw.search(/"content"\s*:/);
+  const metaHead = cIdx >= 0 ? raw.slice(0, cIdx) : raw;
+  if (!/"type"\s*:\s*"CHECKPOINT"/.test(metaHead)) return null;
+  const srcMatch = /"source"\s*:\s*"([^"]+)"/.exec(metaHead);
+  if (srcMatch && srcMatch[1] !== "SYSTEM" && srcMatch[1] !== "SYSTEM_SDK") return null;
+  const sm = /"step_index"\s*:\s*(\d+)/.exec(metaHead);
+  const stepIndex = sm ? Number(sm[1]) : NaN;
+  return { stepIndex, offset: lineOffset };
+}
+
+function inspectTranscriptCheckpoint(transcriptPath, startOffset) {
+  if (typeof transcriptPath !== "string" || !transcriptPath.trim()) return null;
+  const tp = transcriptPath.trim();
+  const hasStart = startOffset != null && Number.isFinite(Number(startOffset)) && Number(startOffset) >= 0;
+  const normStart = hasStart ? Math.floor(Number(startOffset)) : -1;
+  const cacheKey = `${tp}\0${normStart}`;
+  if (_checkpointScanCache.has(cacheKey)) return _checkpointScanCache.get(cacheKey);
+
+  let fd = -1;
+  try {
+    if (!fs.existsSync(tp)) {
+      _checkpointScanCache.set(cacheKey, null);
+      return null;
+    }
+    fd = fs.openSync(tp, "r");
+    const st = fs.fstatSync(fd);
+    const total = st.size || 0;
+    _transcriptSizeCache.set(tp, total);
+    if (total <= 0) {
+      const empty = { totalSize: 0, lastCheckpoint: null };
+      _checkpointScanCache.set(cacheKey, empty);
+      return empty;
+    }
+    if (normStart >= 0 && normStart === total) {
+      const unchanged = { totalSize: total, lastCheckpoint: null };
+      _checkpointScanCache.set(cacheKey, unchanged);
+      return unchanged;
+    }
+
+    let scanFrom;
+    let skipPartialFirstLine = false;
+    if (normStart >= 0 && normStart < total) {
+      if (total - normStart > CHECKPOINT_SCAN_MAX_DELTA) {
+        scanFrom = total - CHECKPOINT_SCAN_MAX_DELTA;
+        skipPartialFirstLine = true;
+      } else {
+        scanFrom = normStart;
+      }
+    } else {
+      scanFrom = Math.max(0, total - CHECKPOINT_TAIL_FALLBACK);
+      skipPartialFirstLine = scanFrom > 0;
+    }
+
+    const chunkBuf = Buffer.allocUnsafe(Math.min(CHECKPOINT_CHUNK_BYTES, total - scanFrom));
+    const prefixBuf = Buffer.allocUnsafe(CHECKPOINT_PREFIX_BYTES);
+    let prefixLen = 0;
+    let lineOffset = scanFrom;
+    let skipRestOfLine = skipPartialFirstLine;
+    let atFirstByteOfScan = normStart > 0 && scanFrom === normStart;
+    let lastCheckpoint = null;
+    let filePos = scanFrom;
+
+    while (filePos < total) {
+      const toRead = Math.min(chunkBuf.length, total - filePos);
+      const bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, filePos);
+      if (bytesRead <= 0) break;
+      let i = 0;
+      if (atFirstByteOfScan) {
+        atFirstByteOfScan = false;
+        // If incremental offset landed mid-line (not '{' or whitespace/newline), skip to next line
+        const b0 = chunkBuf[0];
+        if (b0 !== 0x7b && b0 !== 0x20 && b0 !== 0x09 && b0 !== 0x0a && b0 !== 0x0d) {
+          skipRestOfLine = true;
+        }
+      }
+      while (i < bytesRead) {
+        const rawNl = chunkBuf.indexOf(0x0a, i);
+        const nl = rawNl >= 0 && rawNl < bytesRead ? rawNl : -1;
+        const segEnd = nl >= 0 ? nl : bytesRead;
+        if (!skipRestOfLine && prefixLen < CHECKPOINT_PREFIX_BYTES && segEnd > i) {
+          const take = Math.min(CHECKPOINT_PREFIX_BYTES - prefixLen, segEnd - i);
+          chunkBuf.copy(prefixBuf, prefixLen, i, i + take);
+          prefixLen += take;
+        }
+        if (nl >= 0) {
+          if (!skipRestOfLine && prefixLen > 0) {
+            const cp = parseCheckpointLinePrefix(prefixBuf, prefixLen, lineOffset);
+            if (cp) lastCheckpoint = cp;
+          }
+          prefixLen = 0;
+          skipRestOfLine = false;
+          i = nl + 1;
+          lineOffset = filePos + i;
+        } else {
+          break;
+        }
+      }
+      filePos += bytesRead;
+    }
+    if (!skipRestOfLine && prefixLen > 0) {
+      const cp = parseCheckpointLinePrefix(prefixBuf, prefixLen, lineOffset);
+      if (cp) lastCheckpoint = cp;
+    }
+
+    const res = { totalSize: total, lastCheckpoint };
+    _checkpointScanCache.set(cacheKey, res);
+    return res;
+  } catch {
+    return null;
+  } finally {
+    if (fd >= 0) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
 function buildAnchorMeta(payload) {
   const meta = { progressedPastAnchor: false };
   const trajId = payload && typeof payload.trajectoryId === "string" ? payload.trajectoryId.trim() : "";
@@ -476,6 +604,16 @@ function buildAnchorMeta(payload) {
     const tail = inspectTranscriptRollbackTail(tp, "");
     if (tail && tail.lastUser && tail.lastUser.sig) {
       meta.userTurnSig = tail.lastUser.sig;
+    }
+    const cpInfo = inspectTranscriptCheckpoint(tp, -1);
+    if (cpInfo) {
+      meta.transcriptScanOffset = cpInfo.totalSize;
+      if (cpInfo.lastCheckpoint) {
+        meta.lastCheckpointOffset = cpInfo.lastCheckpoint.offset;
+        if (Number.isFinite(cpInfo.lastCheckpoint.stepIndex)) {
+          meta.lastCheckpointStep = cpInfo.lastCheckpoint.stepIndex;
+        }
+      }
     }
   }
   return meta;
@@ -508,6 +646,26 @@ function detectAnchorRollback(payload, prev, marker) {
     }
     return true;
   }
+  // Detect new CHECKPOINT compaction record for active anchors (skip OFF neutralization anchors)
+  if (tp && prev.enabled !== false) {
+    const hasOffset = prev.transcriptScanOffset != null && Number.isFinite(Number(prev.transcriptScanOffset)) && Number(prev.transcriptScanOffset) >= 0;
+    const cpInfo = inspectTranscriptCheckpoint(tp, hasOffset ? Number(prev.transcriptScanOffset) : -1);
+    if (cpInfo && cpInfo.lastCheckpoint) {
+      const cp = cpInfo.lastCheckpoint;
+      const prevCpOffset = prev.lastCheckpointOffset != null && Number.isFinite(Number(prev.lastCheckpointOffset))
+        ? Number(prev.lastCheckpointOffset)
+        : -1;
+      if (prevCpOffset >= 0) {
+        if (cp.offset > prevCpOffset) return true;
+      } else if (hasOffset) {
+        if (cp.offset >= Number(prev.transcriptScanOffset)) return true;
+      } else if (Number.isFinite(cp.stepIndex) && Number.isFinite(prevStep)) {
+        if (cp.stepIndex > prevStep) return true;
+      } else {
+        return true;
+      }
+    }
+  }
   if (tp && stepNum <= rollbackCeiling) {
     const tail = inspectTranscriptRollbackTail(tp, marker);
     if (tail && tail.lastUser && !tail.markerAfterLastUser) {
@@ -534,15 +692,31 @@ function detectAnchorRollback(payload, prev, marker) {
 }
 
 function maybeMarkAnchorProgressed(payload, prev) {
-  if (!prev || typeof prev !== "object" || prev.progressedPastAnchor === true) return false;
-  if (!payload || payload.initialNumSteps == null || !Number.isFinite(Number(payload.initialNumSteps))) return false;
-  const stepNum = Number(payload.initialNumSteps);
-  const prevStep = prev.stepCount != null && Number.isFinite(Number(prev.stepCount)) ? Number(prev.stepCount) : 0;
-  if (stepNum > Math.max(1, prevStep)) {
-    prev.progressedPastAnchor = true;
-    return true;
+  if (!prev || typeof prev !== "object") return false;
+  let dirty = false;
+  if (prev.progressedPastAnchor !== true && payload && payload.initialNumSteps != null && Number.isFinite(Number(payload.initialNumSteps))) {
+    const stepNum = Number(payload.initialNumSteps);
+    const prevStep = prev.stepCount != null && Number.isFinite(Number(prev.stepCount)) ? Number(prev.stepCount) : 0;
+    if (stepNum > Math.max(1, prevStep)) {
+      prev.progressedPastAnchor = true;
+      dirty = true;
+    }
   }
-  return false;
+  // Periodically advance transcriptScanOffset (every >256 KiB) without writing on every turn
+  const tp = payload && typeof payload.transcriptPath === "string" ? payload.transcriptPath.trim() : "";
+  if (tp && _transcriptSizeCache.has(tp)) {
+    const curSize = _transcriptSizeCache.get(tp);
+    const prevOff = prev.transcriptScanOffset != null && Number.isFinite(Number(prev.transcriptScanOffset))
+      ? Number(prev.transcriptScanOffset)
+      : -1;
+    if (prevOff >= 0 && curSize > prevOff + CHECKPOINT_TAIL_FALLBACK) {
+      prev.transcriptScanOffset = curSize;
+      dirty = true;
+    } else if (dirty && prevOff < 0) {
+      prev.transcriptScanOffset = curSize;
+    }
+  }
+  return dirty;
 }
 
 function getConversationAnchorKey(convId, payload) {
@@ -686,7 +860,7 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
   }
 
   let legacyGlobalPersonaStillPresent = false;
-  const legacyRulePath = path.join(os.homedir(), ".gemini", "config", "plugins", "rudex", "rules", "AGENTS.md");
+  const legacyRulePath = path.join(resolveRudexPluginDir(), "rules", "AGENTS.md");
   if (fs.existsSync(legacyRulePath)) {
     try {
       const rawRule = fs.readFileSync(legacyRulePath, "utf8");
@@ -1567,9 +1741,10 @@ function detectAntigravityResourcesFast() {
       "/snap/antigravity/current/opt/antigravity/resources"
     );
     try {
-      const w = getChildProcess().spawnSync("which", ["antigravity"], { encoding: "utf8" });
-      if (w && w.status === 0 && w.stdout && w.stdout.trim()) {
-        const realBin = fs.realpathSync(w.stdout.trim());
+      const w = getChildProcess().spawnSync("which", ["antigravity"], { encoding: "utf8", timeout: 1500 });
+      const firstLine = w && w.status === 0 && typeof w.stdout === "string" ? w.stdout.split(/\r?\n/)[0].trim() : "";
+      if (firstLine) {
+        const realBin = fs.realpathSync(firstLine);
         candidates.push(path.join(path.dirname(realBin), "resources"));
       }
     } catch {}
@@ -1599,31 +1774,155 @@ function detectAntigravityResourcesFast() {
   return null;
 }
 
-function compareAppVersionsForGuard(a, b) {
+function readVersionFromAsarFast(asarPath) {
+  let fd = null;
   try {
-    const uc = require("./updater-core.js");
-    if (uc && typeof uc.compareSemver === "function") {
-      return uc.compareSemver(a, b);
+    if (!asarPath || !fs.existsSync(asarPath)) return "";
+    const st = fs.statSync(asarPath);
+    if (!st.isFile() || st.size < 16) return "";
+    fd = fs.openSync(asarPath, "r");
+    const pre = Buffer.allocUnsafe(16);
+    if (fs.readSync(fd, pre, 0, 16, 0) < 16 || pre.readUInt32LE(0) !== 4) return "";
+    const headerSize = pre.readUInt32LE(4);
+    const jsonSize = pre.readUInt32LE(12);
+    if (!headerSize || !jsonSize || jsonSize > 16 * 1024 * 1024 || 16 + jsonSize > st.size) return "";
+    const hdrBuf = Buffer.allocUnsafe(jsonSize);
+    if (fs.readSync(fd, hdrBuf, 0, jsonSize, 16) < jsonSize) return "";
+    const hdr = JSON.parse(hdrBuf.toString("utf8"));
+    const pkgEntry = hdr && hdr.files && hdr.files["package.json"];
+    if (!pkgEntry || pkgEntry.unpacked || typeof pkgEntry.size !== "number" || pkgEntry.size <= 0 || pkgEntry.size > 1024 * 1024) return "";
+    const offset = parseInt(String(pkgEntry.offset || "0"), 10);
+    const dataOffset = 8 + headerSize;
+    if (!Number.isFinite(offset) || offset < 0 || dataOffset + offset + pkgEntry.size > st.size) return "";
+    const pkgBuf = Buffer.allocUnsafe(pkgEntry.size);
+    if (fs.readSync(fd, pkgBuf, 0, pkgEntry.size, dataOffset + offset) < pkgEntry.size) return "";
+    const pkg = JSON.parse(pkgBuf.toString("utf8"));
+    return pkg && typeof pkg.version === "string" ? pkg.version.trim() : "";
+  } catch {
+    return "";
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
     }
-  } catch {}
-  const parse = (v) =>
-    String(v || "")
-      .trim()
-      .replace(/^v/i, "")
-      .split(/[+-]/)[0]
-      .split(".")
-      .map((n) => parseInt(n, 10) || 0);
-  const pa = parse(a);
-  const pb = parse(b);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i += 1) {
-    const d = (pa[i] || 0) - (pb[i] || 0);
-    if (d !== 0) return d;
   }
-  return 0;
 }
 
-function stripRudexMcpEntriesFromFile(mcpJsonPath) {
+function readCanonicalAppVersionFast(info) {
+  const fromAsar = readVersionFromAsarFast(info && info.asarPath);
+  if (fromAsar) return fromAsar;
+  try {
+    const appPkgPath = info && info.appDir ? path.join(info.appDir, "package.json") : "";
+    if (appPkgPath && fs.existsSync(appPkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(appPkgPath, "utf8"));
+      if (pkg && typeof pkg.version === "string" && pkg.version.trim()) return pkg.version.trim();
+    }
+  } catch {}
+  if (process.platform === "darwin" && info && info.plistPath) {
+    try {
+      if (fs.existsSync(info.plistPath)) {
+        const pt = fs.readFileSync(info.plistPath, "utf8");
+        const m = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/i.exec(pt);
+        if (m && m[1]) return m[1].trim();
+      }
+    } catch {}
+  }
+  try {
+    if (info && info.versionPath && fs.existsSync(info.versionPath)) {
+      const txt = fs.readFileSync(info.versionPath, "utf8").trim();
+      if (txt) return txt.split(/\s+/)[0];
+    }
+  } catch {}
+  return "unknown";
+}
+
+function appendRepatchLogFast(userDataDir, line) {
+  try {
+    if (!userDataDir) return "";
+    const logsDir = path.join(userDataDir, "logs");
+    if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });
+    const logPath = path.join(logsDir, "rudex-repatch.log");
+    const entry = `[${new Date().toISOString()}] ${String(line || "").trim()}\n`;
+    const MAX_LOG_BYTES = 64 * 1024;
+    let prev = Buffer.alloc(0);
+    if (fs.existsSync(logPath)) {
+      try {
+        const st = fs.statSync(logPath);
+        if (st.size > MAX_LOG_BYTES - 1024) {
+          const buf = fs.readFileSync(logPath);
+          const keepFrom = Math.max(0, buf.length - (MAX_LOG_BYTES - 4096));
+          const nl = buf.indexOf(0x0a, keepFrom);
+          prev = buf.subarray(nl >= 0 ? nl + 1 : keepFrom);
+          fs.writeFileSync(logPath, Buffer.concat([prev, Buffer.from(entry, "utf8")]));
+          return logPath;
+        }
+      } catch {}
+    }
+    fs.appendFileSync(logPath, entry, "utf8");
+    return logPath;
+  } catch {
+    return "";
+  }
+}
+
+function hasFreshOnExitActivateLock(userDataDir, now) {
+  const MAX_AGE_MS = 90 * 60 * 1000;
+  try {
+    if (process.platform === "win32") {
+      const lp = path.join(os.tmpdir(), "rudex-on-exit-activate.lock");
+      if (fs.existsSync(lp)) {
+        const st = fs.statSync(lp);
+        if (now - (st.mtimeMs || 0) < MAX_AGE_MS) return true;
+      }
+      return false;
+    }
+    const wDir = userDataDir ? path.join(userDataDir, "rudex-watchers") : "";
+    if (wDir && fs.existsSync(wDir)) {
+      const unified = path.join(wDir, "rudex-on-exit-activate.lock");
+      if (fs.existsSync(unified)) {
+        const st = fs.statSync(unified);
+        if (now - (st.mtimeMs || 0) < MAX_AGE_MS) return true;
+      }
+      for (const ent of fs.readdirSync(wDir)) {
+        if (!/^rudex-on-exit-activate(?:-[0-9a-f]+)?\.lock$/i.test(ent)) continue;
+        try {
+          const st = fs.statSync(path.join(wDir, ent));
+          if (now - (st.mtimeMs || 0) < MAX_AGE_MS) return true;
+        } catch {}
+      }
+    }
+    const legacyTmp = path.join(os.tmpdir(), "rudex-on-exit-activate.lock");
+    if (fs.existsSync(legacyTmp)) {
+      const st = fs.statSync(legacyTmp);
+      if (now - (st.mtimeMs || 0) < MAX_AGE_MS) return true;
+    }
+  } catch {}
+  return false;
+}
+
+function rewriteChromeDevtoolsLauncherEntry(entry, platformArg) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const launcherRe = /(?:^|[\\/])chrome-devtools-launcher\.mjs$/i;
+  const cmd = String(entry.command || "").trim();
+  const args = Array.isArray(entry.args) ? entry.args.map((a) => String(a)) : [];
+  let launcherArgIdx = -1;
+  if (launcherRe.test(cmd)) launcherArgIdx = -2;
+  else launcherArgIdx = args.findIndex((a) => launcherRe.test(a.trim().replace(/^["']|["']$/g, "")));
+  if (launcherArgIdx === -1) return null;
+  const rawTail = launcherArgIdx === -2 ? args : args.slice(launcherArgIdx + 1);
+  const preservedFlags = rawTail.filter((a) => a !== "--force-npx" && a !== "--launcher-info");
+  const effPlatform = platformArg || process.platform;
+  const rewritten = Object.assign({}, entry);
+  if (effPlatform === "win32") {
+    rewritten.command = "cmd.exe";
+    rewritten.args = ["/d", "/c", "npx", "-y", "chrome-devtools-mcp@latest", ...preservedFlags];
+  } else {
+    rewritten.command = "npx";
+    rewritten.args = ["-y", "chrome-devtools-mcp@latest", ...preservedFlags];
+  }
+  return rewritten;
+}
+
+function stripRudexMcpEntriesFromFile(mcpJsonPath, opts) {
   try {
     if (!mcpJsonPath || !fs.existsSync(mcpJsonPath)) return;
     const raw = fs.readFileSync(mcpJsonPath, "utf8").replace(/^\uFEFF/, "");
@@ -1631,19 +1930,30 @@ function stripRudexMcpEntriesFromFile(mcpJsonPath) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
     const servers = obj.mcpServers;
     if (!servers || typeof servers !== "object" || Array.isArray(servers)) return;
+    const effPlatform = (opts && opts.platform) || process.platform;
     let dirty = false;
     for (const key of Object.keys(servers)) {
       const kLow = String(key).toLowerCase();
       const entry = servers[key];
+      const rewrittenCdt = rewriteChromeDevtoolsLauncherEntry(entry, effPlatform);
+      if (rewrittenCdt) {
+        servers[key] = rewrittenCdt;
+        dirty = true;
+        continue;
+      }
       const cmdStr = entry && typeof entry === "object"
         ? `${String(entry.command || "")} ${Array.isArray(entry.args) ? entry.args.join(" ") : ""}`.toLowerCase()
         : "";
       if (
         kLow === "rudex_pc" ||
         kLow === "rudex-pc" ||
+        kLow === "rudex_ssh" ||
+        kLow === "rudex-ssh" ||
+        kLow === "rudex_phone" ||
+        kLow === "rudex-phone" ||
         kLow === "winpilot" ||
         kLow === "winpilot_winpilot-desktop" ||
-        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh/.test(cmdStr)
+        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)/.test(cmdStr)
       ) {
         delete servers[key];
         dirty = true;
@@ -1653,123 +1963,44 @@ function stripRudexMcpEntriesFromFile(mcpJsonPath) {
   } catch {}
 }
 
-function resolveInferredGeminiRoot(rudexDir, isCustomPluginDir) {
-  try {
-    const resolved = path.resolve(rudexDir);
-    const baseName = path.basename(resolved).toLowerCase();
-    const pluginsDir = path.dirname(resolved);
-    const configDir = path.dirname(pluginsDir);
-    const geminiDir = path.dirname(configDir);
-    if (
-      baseName === "rudex" &&
-      path.basename(pluginsDir).toLowerCase() === "plugins" &&
-      path.basename(configDir).toLowerCase() === "config" &&
-      path.basename(geminiDir).toLowerCase() === ".gemini"
-    ) {
-      return geminiDir;
-    }
-  } catch {}
-  if (isCustomPluginDir) return "";
-  const effHome =
-    (process.env.USERPROFILE && process.env.USERPROFILE.trim()) ||
-    (process.env.HOME && process.env.HOME.trim()) ||
-    os.homedir();
-  return effHome ? path.join(effHome, ".gemini") : "";
-}
-
-function removePathBestEffortWithRename(targetPath) {
-  if (!targetPath || !fs.existsSync(targetPath)) return true;
-  try {
-    fs.rmSync(targetPath, { recursive: true, force: true });
-    if (!fs.existsSync(targetPath)) return true;
-  } catch {}
-  try {
-    const aside = `${targetPath}.rudex-removed-${process.pid}-${Date.now()}`;
-    fs.renameSync(targetPath, aside);
-    try { fs.rmSync(aside, { recursive: true, force: true }); } catch {}
-    return !fs.existsSync(targetPath);
-  } catch {}
-  return !fs.existsSync(targetPath);
-}
-
-function purgeOrphanedRudexPlugin(rudexDir, userDataDir, curVer, isCustomPluginDir) {
-  const payload = {
-    uninstalledAt: new Date().toISOString(),
-    reason: "orphaned-antigravity-reinstall",
-    appVersion: curVer || "unknown",
-  };
-  try {
-    if (userDataDir && fs.existsSync(userDataDir)) {
-      safeWriteJsonAtomic(path.join(userDataDir, "rudex_uninstalled.flag"), payload);
-    }
-  } catch {}
-  for (const uf of ["rudex_auto_repatch.json", "rudex_pc_config.json"]) {
-    try {
-      if (userDataDir) {
-        const fp = path.join(userDataDir, uf);
-        if (fs.existsSync(fp)) fs.unlinkSync(fp);
-      }
-    } catch {}
+function isReadOnlyLinuxBundlePath(resourcesDir) {
+  if (process.platform !== "linux" || !resourcesDir) return "";
+  const norm = String(resourcesDir).replace(/\\/g, "/");
+  if (/^\/tmp\/\.mount_/i.test(norm)) return "AppImage FUSE mount (read-only/ephemeral)";
+  if (/^\/(?:var\/lib\/snapd\/)?snap\//i.test(norm)) return "Snap squashfs package (read-only)";
+  if (/\/flatpak\/app\//i.test(norm)) {
+    try { fs.accessSync(resourcesDir, fs.constants.W_OK); } catch { return "Flatpak package (read-only)"; }
   }
-
-  const geminiDir = resolveInferredGeminiRoot(rudexDir, isCustomPluginDir);
-  if (geminiDir) {
-    stripRudexMcpEntriesFromFile(path.join(geminiDir, "antigravity", "mcp_config.json"));
-    stripRudexMcpEntriesFromFile(path.join(geminiDir, "config", "mcp_config.json"));
-  }
-
-  const isGitRepo = (() => {
-    try { return fs.existsSync(path.join(rudexDir, ".git")); } catch { return true; }
-  })();
-
-  if (!isGitRepo) {
-    for (const rel of [
-      "hooks.json",
-      "mcp_config.json",
-      path.join("rules", "AGENTS.md"),
-      path.join("rules", "rudex-pc.md"),
-    ]) {
-      try {
-        const fp = path.join(rudexDir, rel);
-        if (fs.existsSync(fp)) fs.unlinkSync(fp);
-      } catch {}
-    }
-    removePathBestEffortWithRename(rudexDir);
-    try {
-      if (fs.existsSync(rudexDir)) {
-        safeWriteJsonAtomic(path.join(rudexDir, ".rudex-uninstalled"), payload);
-      }
-    } catch {}
-  }
-
-  if (geminiDir) {
-    for (const extra of [
-      path.join(geminiDir, "antigravity", "plugin_data", "rudex"),
-      path.join(geminiDir, "antigravity", "mcp", "rudex_pc"),
-      path.join(geminiDir, "antigravity", "mcp", "winpilot_winpilot-desktop"),
-      path.join(geminiDir, "config", "plugins", "antigravity-ru"),
-      path.join(geminiDir, "config", "rules", "antigravity-ru-persona.md"),
-    ]) {
-      removePathBestEffortWithRename(extra);
-    }
-  }
+  return "";
 }
 
 function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
   if (process.env.RUDEX_SKIP_AUTO_REPATCH === "1") return;
   const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
-  // Run ONLY on SessionStart (never on every LLM PreInvocation step!)
-  if (eventName !== "SessionStart") return;
+  // Tier 1 self-heal runs on BOTH SessionStart AND resumed-chat PreInvocation.
+  // Fast-path cost when Rudex is active (resources/app.asar retired) is a single stat check (~0.05 ms).
+  if (eventName !== "SessionStart" && eventName !== "PreInvocation") return;
   if (classifyConversationRole(payload).isChildOrWorker) return;
 
+  const info = detectAntigravityResourcesFast();
+  // On Electron, if resources/app.asar exists it ALWAYS takes precedence over resources/app,
+  // meaning Rudex is currently shadowed/inactive. When absent, Rudex is already active.
+  if (!info || !fs.existsSync(info.asarPath)) return;
+
   const isCustomPluginDir = Boolean(process.env.RUDEX_PLUGIN_DIR && process.env.RUDEX_PLUGIN_DIR.trim());
+  const customAgyCfgDir = process.env.RUDEX_AGY_CONFIG_DIR && process.env.RUDEX_AGY_CONFIG_DIR.trim()
+    ? path.resolve(process.env.RUDEX_AGY_CONFIG_DIR.trim())
+    : "";
   const rudexDir = isCustomPluginDir
     ? path.resolve(process.env.RUDEX_PLUGIN_DIR.trim())
-    : path.join(os.homedir(), ".gemini", "config", "plugins", "rudex");
+    : (customAgyCfgDir
+        ? path.join(customAgyCfgDir, "plugins", "rudex")
+        : path.join(os.homedir(), ".gemini", "config", "plugins", "rudex"));
   const pluginJsonPath = path.join(rudexDir, "plugin.json");
   const hooksJsonPath = path.join(rudexDir, "hooks.json");
   const installJsPath = path.join(rudexDir, "skills", "rudex", "scripts", "install.js");
   if (!fs.existsSync(pluginJsonPath) || !fs.existsSync(hooksJsonPath) || !fs.existsSync(installJsPath)) return;
+  // ONLY explicit uninstall tombstones stop auto-repatch — NEVER auto-purge plugins/rudex or user configs!
   if (
     fs.existsSync(path.join(rudexDir, ".rudex-uninstalled")) ||
     fs.existsSync(path.join(userDataDir, "rudex_uninstalled.flag"))
@@ -1781,23 +2012,6 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
     return;
   }
 
-  const info = detectAntigravityResourcesFast();
-  // On Electron, if resources/app.asar exists it ALWAYS takes precedence over resources/app,
-  // meaning Rudex is currently shadowed/inactive — even if resources/app/rudex-patch-meta.json exists.
-  if (!info || !fs.existsSync(info.asarPath)) return;
-
-  let curVer = "unknown";
-  try {
-    if (fs.existsSync(info.versionPath)) {
-      const txt = fs.readFileSync(info.versionPath, "utf8").trim();
-      if (txt) curVer = txt.split(/\s+/)[0];
-    } else if (process.platform === "darwin" && info.plistPath && fs.existsSync(info.plistPath)) {
-      const pt = fs.readFileSync(info.plistPath, "utf8");
-      const m = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/i.exec(pt);
-      if (m && m[1]) curVer = m[1].trim();
-    }
-  } catch {}
-
   let asarSize = 0;
   let asarMtimeMs = 0;
   try {
@@ -1807,76 +2021,100 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
   } catch {}
   if (!asarSize) return;
 
+  const curVer = readCanonicalAppVersionFast(info);
   const sig = `${curVer}:${asarSize}:${Math.floor(asarMtimeMs / 1000)}`;
   const sigMs = `${curVer}:${asarSize}:${asarMtimeMs}`;
-  const cooldownPath = path.join(userDataDir, "rudex_auto_repatch.json");
-  const prev = readJsonSafe(cooldownPath);
+  const statePath = path.join(userDataDir, "rudex_repatch_state.json");
+  const prev = readJsonSafe(statePath);
   const now = Date.now();
+  const sameSig = Boolean(prev && (prev.sigMs === sigMs || prev.sig === sig));
+  const freshExitLock = hasFreshOnExitActivateLock(userDataDir, now);
+
+  if (sameSig) {
+    const stName = String(prev.status || "").toLowerCase();
+    const ageMs = now - (Number(prev.lastAt) || 0);
+    const prevAttempts = Number(prev.attempts) || 0;
+    if (stName === "staged" && (freshExitLock || ageMs < 90 * 60 * 1000)) return;
+    if (stName === "running") {
+      if (prevAttempts >= 3) return;
+      const runBackoffMs = prevAttempts <= 1 ? 2 * 60 * 1000 : 10 * 60 * 1000;
+      if (ageMs < runBackoffMs) return;
+    }
+    if (stName === "ok" && ageMs < 10 * 60 * 1000) return;
+    if (stName === "eacces" || stName === "unsupported") return;
+    if (stName === "failed") {
+      if (prevAttempts >= 3) return;
+      const backoffMs = prevAttempts <= 1 ? 2 * 60 * 1000 : 10 * 60 * 1000;
+      if (ageMs < backoffMs) return;
+    }
+  }
+
   const appMetaPath = path.join(info.resourcesDir, "app", "rudex-patch-meta.json");
   const appMeta = readJsonSafe(appMetaPath);
-
-  let hasOrigBackup = false;
-  try {
-    const resEntries = fs.readdirSync(info.resourcesDir);
-    for (let i = 0; i < resEntries.length; i += 1) {
-      if (!/^app\.asar\.orig-.+$/i.test(resEntries[i])) continue;
+  if (appMeta && appMeta.sourceAsarSig === sig && freshExitLock) {
+    let hashMismatch = false;
+    if (appMeta.sourceAsarHash && asarSize <= 32 * 1024 * 1024) {
       try {
-        const bst = fs.statSync(path.join(info.resourcesDir, resEntries[i]));
-        if (bst.isFile() && bst.size > 0) {
-          hasOrigBackup = true;
-          break;
-        }
+        const curHash = getCrypto().createHash("sha256").update(fs.readFileSync(info.asarPath)).digest("hex");
+        if (curHash && curHash !== appMeta.sourceAsarHash) hashMismatch = true;
       } catch {}
     }
-  } catch {}
-
-  // Differentiate clean Antigravity uninstall+reinstall from an in-place update:
-  // - On Windows, NSIS in-place updates keep resources/app and app.asar.orig-*; absence of BOTH means clean reinstall/wipe.
-  // - On macOS/Linux, bundle-replace upgrades may wipe resources/; allow auto-repatch ONLY on a strictly newer appVersion upgrade.
-  if (!appMeta && !hasOrigBackup) {
-    let isOrphanedReinstall = process.platform === "win32";
-    if (!isOrphanedReinstall) {
-      const recordedAppVer = String((installMeta && installMeta.appVersion) || "").trim();
-      const hasCurVer = Boolean(curVer && curVer !== "unknown");
-      const hasRecordedVer = Boolean(recordedAppVer && recordedAppVer !== "unknown");
-      isOrphanedReinstall = !hasCurVer || !hasRecordedVer || compareAppVersionsForGuard(curVer, recordedAppVer) <= 0;
-    }
-    if (isOrphanedReinstall) {
-      purgeOrphanedRudexPlugin(rudexDir, userDataDir, curVer, isCustomPluginDir);
+    if (!hashMismatch) {
+      safeWriteJsonAtomic(statePath, {
+        sig,
+        sigMs,
+        appVersion: curVer,
+        status: "staged",
+        attempts: 0,
+        lastAt: now,
+        error: "",
+      });
       return;
     }
   }
 
-  // Fast-path: check 6-hour signature cooldown BEFORE reading/hashing multi-MB app.asar on PreInvocation!
-  if (prev && (prev.sigMs === sigMs || prev.sig === sig) && now - (Number(prev.at) || 0) < 6 * 60 * 60 * 1000) {
+  // Upfront read-only / permission checks on Linux & macOS (avoid silent doomed background spawns)
+  const roReason = isReadOnlyLinuxBundlePath(info.resourcesDir);
+  if (roReason) {
+    safeWriteJsonAtomic(statePath, { sig, sigMs, appVersion: curVer, status: "unsupported", attempts: 1, lastAt: now, error: roReason });
+    appendRepatchLogFast(userDataDir, `hook(${eventName}): unsupported RO path (${roReason}) sig=${sig}`);
+    injectSteps.push({
+      systemMessage: {
+        systemMessage: `[Rudex · Восстановление после обновления Antigravity] Обнаружен read-only пакет (${roReason}, v${curVer}). Для применения патча извлеките AppImage и задайте ANTIGRAVITY_RESOURCES_DIR, либо используйте режим --plugin-only.`,
+      },
+    });
     return;
   }
-
-  let hashMismatch = false;
-  if (appMeta && appMeta.sourceAsarHash && asarSize <= 32 * 1024 * 1024) {
+  if (process.platform !== "win32") {
     try {
-      const curHash = getCrypto().createHash("sha256").update(fs.readFileSync(info.asarPath)).digest("hex");
-      if (curHash && curHash !== appMeta.sourceAsarHash) hashMismatch = true;
-    } catch {}
+      fs.accessSync(info.resourcesDir, fs.constants.W_OK);
+    } catch (accErr) {
+      const code = (accErr && accErr.code) || "EACCES";
+      const isRo = code === "EROFS";
+      safeWriteJsonAtomic(statePath, { sig, sigMs, appVersion: curVer, status: isRo ? "unsupported" : "eacces", attempts: 1, lastAt: now, error: code });
+      appendRepatchLogFast(userDataDir, `hook(${eventName}): ${code} on ${info.resourcesDir} sig=${sig}`);
+      injectSteps.push({
+        systemMessage: {
+          systemMessage: isRo
+            ? `[Rudex · Восстановление после обновления Antigravity] Каталог "${info.resourcesDir}" доступен только для чтения (${code}, v${curVer}).`
+            : `[Rudex · Восстановление после обновления Antigravity] Нет прав записи в "${info.resourcesDir}" (${code}, v${curVer}). Выполните вручную: sudo node "${installJsPath}" --no-sync-plugin`,
+        },
+      });
+      return;
+    }
   }
 
-  // If resources/app/rudex-patch-meta.json ALREADY matches this exact app.asar AND the silent on-exit
-  // activator lock is still fresh, nothing more to do until Antigravity closes once.
-  try {
-    const exitLockName = "rudex-on-exit-activate.lock";
-    const exitLockPath = path.join(os.tmpdir(), exitLockName);
-    if (!hashMismatch && appMeta && appMeta.sourceAsarSig === sig && fs.existsSync(exitLockPath)) {
-      const lSt = fs.statSync(exitLockPath);
-      if (now - (lSt.mtimeMs || 0) < 90 * 60 * 1000) {
-        safeWriteJsonAtomic(cooldownPath, { sig, sigMs, at: now, version: curVer });
-        return;
-      }
-    }
-  } catch {}
-
-  try {
-    safeWriteJsonAtomic(cooldownPath, { sig, sigMs, at: now, version: curVer });
-  } catch {}
+  const nextAttempts = sameSig ? (Number(prev.attempts) || 0) + 1 : 1;
+  const logPath = appendRepatchLogFast(userDataDir, `hook(${eventName}): spawning auto-repatch attempt=${nextAttempts} sig=${sig} res=${info.resourcesDir}`);
+  safeWriteJsonAtomic(statePath, {
+    sig,
+    sigMs,
+    appVersion: curVer,
+    status: "running",
+    attempts: nextAttempts,
+    lastAt: now,
+    error: "",
+  });
 
   try {
     let launched = false;
@@ -1884,6 +2122,11 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
       ELECTRON_RUN_AS_NODE: "1",
       ELECTRON_NO_ASAR: "1",
       ANTIGRAVITY_RESOURCES_DIR: info.resourcesDir,
+      AGY_STUDIO_USER_DATA: userDataDir,
+      RUDEX_PLUGIN_DIR: rudexDir,
+      RUDEX_REPATCH_SIG: sig,
+      RUDEX_REPATCH_SIG_MS: sigMs,
+      RUDEX_REPATCH_LOG: logPath || "",
     });
     if (process.platform === "win32") {
       try {
@@ -1894,7 +2137,16 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
             [installJsPath, "--no-sync-plugin", "--on-exit-activate"],
             {
               env: childEnv,
-              envPatch: { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1", ANTIGRAVITY_RESOURCES_DIR: info.resourcesDir },
+              envPatch: {
+                ELECTRON_RUN_AS_NODE: "1",
+                ELECTRON_NO_ASAR: "1",
+                ANTIGRAVITY_RESOURCES_DIR: info.resourcesDir,
+                AGY_STUDIO_USER_DATA: userDataDir,
+                RUDEX_PLUGIN_DIR: rudexDir,
+                RUDEX_REPATCH_SIG: sig,
+                RUDEX_REPATCH_SIG_MS: sigMs,
+                RUDEX_REPATCH_LOG: logPath || "",
+              },
             }
           );
         }
@@ -1911,10 +2163,22 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
     }
     injectSteps.push({
       systemMessage: {
-        systemMessage: "[Rudex · Восстановление после обновления Antigravity] Переустановка патча Rudex запущена автоматически в фоне (--on-exit-activate).",
+        systemMessage: `[Rudex · Восстановление после обновления Antigravity] Переустановка патча Rudex для v${curVer} запущена автоматически в фоне (--on-exit-activate). Интерфейс Rudex активируется при следующем перезапуске Antigravity.`,
       },
     });
-  } catch {}
+  } catch (spawnErr) {
+    const errMsg = spawnErr && spawnErr.message ? String(spawnErr.message).slice(0, 200) : "spawn_failed";
+    safeWriteJsonAtomic(statePath, {
+      sig,
+      sigMs,
+      appVersion: curVer,
+      status: "failed",
+      attempts: nextAttempts,
+      lastAt: Date.now(),
+      error: errMsg,
+    });
+    appendRepatchLogFast(userDataDir, `hook(${eventName}): spawn failed: ${errMsg}`);
+  }
 }
 
 function buildAgentProfileDirective(prof, pcEnabled, opts) {
@@ -2674,6 +2938,8 @@ function runPreToolUseEngine(userDataDir, payload) {
     /^mcp_(?:rudex[_-])?pc_(.+)$/i.exec(toolName) ||
     /^mcp_[a-z0-9_-]*winpilot[a-z0-9_-]*_(desktop_.+)$/i.exec(toolName) ||
     /^mcp_.*?winpilot[^_]*_(.+)$/i.exec(toolName);
+  const directSshMatch = /^mcp_(?:rudex[_-])?ssh_(.+)$/i.exec(toolName);
+  const directPhoneMatch = /^mcp_(?:rudex[_-])?phone_(.+)$/i.exec(toolName);
   const directChromeNavMatch = /^mcp_chrome[-_]devtools_(new_page|navigate_page)$/i.exec(toolName);
   const isDirectBrowserMcp = /^mcp_(?:chrome[-_]devtools|playwright|puppeteer)_/i.test(toolName);
   const isLocalPreviewUrlRe = /^(?:https?:\/\/(?:localhost\.?|[^/?#]+\.localhost\.?|127(?:\.\d{1,3}){1,3}|\[::1?\]|\[::ffff:(?:127(?:\.\d{1,3}){1,3}|7f[0-9a-f]{2}:[0-9a-f]{1,4}|0\.0\.0\.0|0:0)\]|0\.0\.0\.0)(?::\d+)?(?:\/|$)|file:\/\/)/i;
@@ -2701,22 +2967,71 @@ function runPreToolUseEngine(userDataDir, payload) {
     return false;
   };
   const isPcServerName = (s) => s === "rudex_pc" || s === "rudex-pc" || s === "pc" || s.includes("winpilot");
+  const isSshServerName = (s) => s === "rudex_ssh" || s === "rudex-ssh" || s === "ssh";
+  const isPhoneServerName = (s) => s === "rudex_phone" || s === "rudex-phone" || s === "phone";
+  const isPresentPhonePathArg = (v) => v !== undefined && v !== null && v !== false && v !== "";
+  const hasCustomPhoneSavePath = (a) => Boolean(a && typeof a === "object" && isPresentPhonePathArg(a.save_path));
+  const isReadOnlyPhoneToolCall = (mcpToolLow, mcpArgs) => {
+    if (mcpArgs && typeof mcpArgs === "object" && mcpArgs.action !== undefined && mcpArgs.action !== null && typeof mcpArgs.action !== "string") {
+      return false;
+    }
+    const act = String((mcpArgs && mcpArgs.action) || "").trim().toLowerCase();
+    if (mcpToolLow === "phone_devices") {
+      return !act || act === "list" || act === "info" || act === "mdns" || act === "adb_binaries";
+    }
+    if (mcpToolLow === "phone_observe") {
+      return !hasCustomPhoneSavePath(mcpArgs);
+    }
+    if (mcpToolLow === "phone_file") {
+      if (!act || act === "stat" || act === "ls" || act === "list") return true;
+      if (act === "pull") return !(mcpArgs && typeof mcpArgs === "object" && isPresentPhonePathArg(mcpArgs.local_path));
+      return false;
+    }
+    return false;
+  };
 
-  // 2. PC Control & Agent profile tool policies (fast-path guarded by flag file)
+  // Defense-in-depth: honor rudex_phone_config.json enabled:false even if agy_studio_tool_policy.flag is missing
+  if (directPhoneMatch || (toolName === "call_mcp_tool" && isPhoneServerName(String((toolArgs && toolArgs.ServerName) || "").toLowerCase()))) {
+    const phoneCfgDirect = loadPhoneControlConfig(userDataDir);
+    if (!phoneCfgDirect.enabled) {
+      return {
+        decision: "deny",
+        reason: "[Rudex · Управление телефоном] Управление Android-телефоном (ADB) отключено пользователем в настройках Rudex.",
+      };
+    }
+  }
+
+  // 2. PC Control, SSH Fleet, Phone Control & Agent profile tool policies (fast-path guarded by flag file)
   const policyFlagPath = path.join(userDataDir, "agy_studio_tool_policy.flag");
   if (fs.existsSync(policyFlagPath)) {
     try {
-      if (toolName === "call_mcp_tool" || directPcMatch || directChromeNavMatch) {
+      if (toolName === "call_mcp_tool" || directPcMatch || directSshMatch || directPhoneMatch || directChromeNavMatch) {
         const srvLow = toolName === "call_mcp_tool"
           ? String(toolArgs.ServerName || "").toLowerCase()
-          : (directPcMatch ? "rudex_pc" : "chrome-devtools");
+          : (directPcMatch ? "rudex_pc" : (directSshMatch ? "rudex_ssh" : (directPhoneMatch ? "rudex_phone" : "chrome-devtools")));
         const mcpToolLow = toolName === "call_mcp_tool"
           ? String(toolArgs.ToolName || "").toLowerCase()
-          : (directPcMatch ? directPcMatch[1].toLowerCase() : directChromeNavMatch[1].toLowerCase());
+          : (directPcMatch ? directPcMatch[1].toLowerCase() : (directSshMatch ? directSshMatch[1].toLowerCase() : (directPhoneMatch ? directPhoneMatch[1].toLowerCase() : directChromeNavMatch[1].toLowerCase())));
         const mcpArgs = toolName === "call_mcp_tool"
           ? (toolArgs.Arguments && typeof toolArgs.Arguments === "object" ? toolArgs.Arguments : {})
           : toolArgs;
-        if (isPcServerName(srvLow)) {
+        if (isSshServerName(srvLow)) {
+          const sshCfg = loadSshFleetConfig(userDataDir);
+          if (!sshCfg.enabled) {
+            return {
+              decision: "deny",
+              reason: "[Rudex · Серверы (VPS)] Мульти-VPS SSH-флот отключён пользователем в Rudex Studio → Агент → Серверы (VPS).",
+            };
+          }
+        } else if (isPhoneServerName(srvLow)) {
+          const phoneCfg = loadPhoneControlConfig(userDataDir);
+          if (!phoneCfg.enabled) {
+            return {
+              decision: "deny",
+              reason: "[Rudex · Управление телефоном] Управление Android-телефоном (ADB) отключено пользователем в настройках Rudex.",
+            };
+          }
+        } else if (isPcServerName(srvLow)) {
           const pcCfg = loadPcControlConfig(userDataDir);
           if (!pcCfg.enabled) {
             return {
@@ -2777,10 +3092,10 @@ function runPreToolUseEngine(userDataDir, payload) {
             if (actLow === "status" || actLow === "models") {
               isReadOnlyAllowed = true;
             }
-          } else if (toolName === "call_mcp_tool" || directPcMatch) {
-            const srvLow = directPcMatch ? "rudex_pc" : String(toolArgs.ServerName || "").toLowerCase();
-            const mcpToolLow = directPcMatch ? directPcMatch[1].toLowerCase() : String(toolArgs.ToolName || "").toLowerCase();
-            const mcpArgs = directPcMatch
+          } else if (toolName === "call_mcp_tool" || directPcMatch || directSshMatch || directPhoneMatch) {
+            const srvLow = directPcMatch ? "rudex_pc" : (directSshMatch ? "rudex_ssh" : (directPhoneMatch ? "rudex_phone" : String(toolArgs.ServerName || "").toLowerCase()));
+            const mcpToolLow = directPcMatch ? directPcMatch[1].toLowerCase() : (directSshMatch ? directSshMatch[1].toLowerCase() : (directPhoneMatch ? directPhoneMatch[1].toLowerCase() : String(toolArgs.ToolName || "").toLowerCase()));
+            const mcpArgs = (directPcMatch || directSshMatch || directPhoneMatch)
               ? toolArgs
               : (toolArgs.Arguments && typeof toolArgs.Arguments === "object" ? toolArgs.Arguments : {});
             if (isPcServerName(srvLow)) {
@@ -2789,6 +3104,15 @@ function runPreToolUseEngine(userDataDir, payload) {
               } else if (mcpToolLow === "desktop_windows") {
                 isReadOnlyAllowed = isReadOnlyDesktopWindowsArgs(mcpArgs);
               }
+            } else if (isSshServerName(srvLow)) {
+              const sshAct = String(mcpArgs.action || "").trim().toLowerCase();
+              if (mcpToolLow === "ssh_hosts") {
+                isReadOnlyAllowed = !sshAct || sshAct === "list" || sshAct === "status" || sshAct === "ping" || sshAct === "probe" || sshAct === "discover" || sshAct === "history";
+              } else if (mcpToolLow === "ssh_file") {
+                isReadOnlyAllowed = !sshAct || sshAct === "read" || sshAct === "list" || sshAct === "stat" || sshAct === "grep" || sshAct === "diff";
+              }
+            } else if (isPhoneServerName(srvLow)) {
+              isReadOnlyAllowed = isReadOnlyPhoneToolCall(mcpToolLow, mcpArgs);
             }
           } else if (isDirectMcp) {
             if (isSafeReadOnlyDirectMcpTool(toolName)) {
@@ -2855,10 +3179,10 @@ function runPreToolUseEngine(userDataDir, payload) {
               reason: `[Rudex · Осторожный режим] Требуется подтверждение пользователя перед выполнением "${toolName}".`,
             };
           }
-          if (toolName === "call_mcp_tool" || directPcMatch) {
-            const srvLow = directPcMatch ? "rudex_pc" : String(toolArgs.ServerName || "").toLowerCase();
-            const mcpToolLow = directPcMatch ? directPcMatch[1].toLowerCase() : String(toolArgs.ToolName || "").toLowerCase();
-            const mcpArgs = directPcMatch
+          if (toolName === "call_mcp_tool" || directPcMatch || directPhoneMatch) {
+            const srvLow = directPcMatch ? "rudex_pc" : (directPhoneMatch ? "rudex_phone" : String(toolArgs.ServerName || "").toLowerCase());
+            const mcpToolLow = directPcMatch ? directPcMatch[1].toLowerCase() : (directPhoneMatch ? directPhoneMatch[1].toLowerCase() : String(toolArgs.ToolName || "").toLowerCase());
+            const mcpArgs = (directPcMatch || directPhoneMatch)
               ? toolArgs
               : (toolArgs.Arguments && typeof toolArgs.Arguments === "object" ? toolArgs.Arguments : {});
             if (isPcServerName(srvLow)) {
@@ -2870,6 +3194,14 @@ function runPreToolUseEngine(userDataDir, payload) {
                 return {
                   decision: "force_ask",
                   reason: `[Rudex · Осторожный режим] Требуется подтверждение пользователя перед действием управления ПК ("${mcpToolLow}").`,
+                };
+              }
+            } else if (isPhoneServerName(srvLow)) {
+              const isMutatingPhone = !isReadOnlyPhoneToolCall(mcpToolLow, mcpArgs);
+              if (isMutatingPhone) {
+                return {
+                  decision: "force_ask",
+                  reason: `[Rudex · Осторожный режим] Требуется подтверждение пользователя перед действием управления телефоном ("${mcpToolLow}").`,
                 };
               }
             }
@@ -3185,6 +3517,270 @@ function loadPcControlConfig(userDataDir) {
   };
 }
 
+const PHONE_HINT_INJECT_MARKER = "[Rudex Phone]";
+const PHONE_HINT_OFF_MARKER = "[Rudex Phone: OFF]";
+
+function loadPhoneControlConfig(userDataDir) {
+  const raw = readJsonSafe(path.join(userDataDir, "rudex_phone_config.json"));
+  const hasRaw = Boolean(raw && typeof raw === "object" && !Array.isArray(raw));
+  const needFallback = !hasRaw ||
+    typeof raw.enabled !== "boolean" ||
+    typeof raw.readOnly !== "boolean" ||
+    typeof raw.autoInjectHint !== "boolean";
+  let fb = null;
+  if (needFallback) {
+    const settings = readJsonSafe(path.join(userDataDir, "agy_studio_settings.json"));
+    if (settings && typeof settings === "object" && settings.phoneControl && typeof settings.phoneControl === "object" && !Array.isArray(settings.phoneControl)) {
+      fb = settings.phoneControl;
+    }
+  }
+  const pickBool = (key, defVal) => {
+    if (hasRaw && typeof raw[key] === "boolean") return raw[key];
+    if (fb && typeof fb[key] === "boolean") return fb[key];
+    return defVal;
+  };
+  return {
+    enabled: pickBool("enabled", true),
+    readOnly: pickBool("readOnly", false),
+    autoInjectHint: pickBool("autoInjectHint", true),
+  };
+}
+
+function resolveRudexPluginDir() {
+  const customPlugin = process.env.RUDEX_PLUGIN_DIR && process.env.RUDEX_PLUGIN_DIR.trim();
+  const customAgyCfg = process.env.RUDEX_AGY_CONFIG_DIR && process.env.RUDEX_AGY_CONFIG_DIR.trim();
+  return customPlugin
+    ? path.resolve(customPlugin)
+    : (customAgyCfg
+      ? path.join(path.resolve(customAgyCfg), "plugins", "rudex")
+      : path.resolve(__dirname, "..", "..", ".."));
+}
+
+function resolveRudexMcpConfigPath() {
+  return path.join(resolveRudexPluginDir(), "mcp_config.json");
+}
+
+function hasRegisteredPhoneMcp() {
+  const mcpPath = resolveRudexMcpConfigPath();
+  if (!fs.existsSync(mcpPath)) return false;
+  const raw = readJsonSafe(mcpPath);
+  const servers = raw && typeof raw === "object" && raw.mcpServers && typeof raw.mcpServers === "object"
+    ? raw.mcpServers
+    : null;
+  return Boolean(servers && (
+    (servers.phone && typeof servers.phone === "object") ||
+    (servers.rudex_phone && typeof servers.rudex_phone === "object") ||
+    (servers["rudex-phone"] && typeof servers["rudex-phone"] === "object")
+  ));
+}
+
+function buildPhoneHintDirective(phoneCfg) {
+  if (!phoneCfg || !phoneCfg.enabled || phoneCfg.autoInjectHint === false) return "";
+  const modeNote = phoneCfg.readOnly ? "; read-only" : "";
+  return `${PHONE_HINT_INJECT_MARKER} Persistent Android ADB MCP is active (rudex_phone: phone_devices, phone_observe, phone_run, phone_file${modeNote}). For any Android phone, TV, or emulator task, ALWAYS use rudex_phone MCP instead of calling adb.exe via run_command (keeps the ADB daemon alive across calls, avoids shell quoting bugs, and returns downscaled inline JPEG screenshots). Prefer batched phone_run steps and deeplink URIs.`;
+}
+
+function runPhoneHintEngine(userDataDir, payload, injectSteps, phoneMcpActive) {
+  const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
+  if (eventName !== "SessionStart" && eventName !== "PreInvocation") return;
+  const role = classifyConversationRole(payload);
+  if (role.isChildOrWorker) return;
+
+  const cfg = phoneMcpActive ? loadPhoneControlConfig(userDataDir) : { enabled: false, readOnly: false, autoInjectHint: false };
+  const directive = buildPhoneHintDirective(cfg);
+  const anchorsPath = path.join(userDataDir, "studio_phone_anchors.json");
+  if (!directive && !fs.existsSync(anchorsPath)) return;
+
+  const anchorKey = role.convId || (payload.transcriptPath
+    ? "tr-" + getCrypto().createHash("sha1").update(String(payload.transcriptPath)).digest("hex").slice(0, 16)
+    : "__default_session__");
+  const stepNum = Number(payload.initialNumSteps) || 0;
+  const rawA = readJsonSafe(anchorsPath);
+  const store = rawA && typeof rawA === "object" && rawA.anchors && typeof rawA.anchors === "object"
+    ? rawA
+    : { version: 1, anchors: {} };
+  const anchors = store.anchors;
+  const prev = anchors[anchorKey] || null;
+  const now = Date.now();
+  let dirty = false;
+
+  if (directive) {
+    const curHash = getCrypto().createHash("sha1").update(directive).digest("hex").slice(0, 16);
+    const rolledBack = Boolean(prev && detectAnchorRollback(payload, prev, PHONE_HINT_INJECT_MARKER));
+    if (!prev || prev.hash !== curHash || rolledBack) {
+      injectSteps.push({ systemMessage: { systemMessage: directive } });
+      anchors[anchorKey] = Object.assign(
+        { hash: curHash, enabled: true, stepCount: stepNum, updatedAt: now },
+        buildAnchorMeta(payload)
+      );
+      dirty = true;
+    } else if (maybeMarkAnchorProgressed(payload, prev)) {
+      dirty = true;
+    }
+  } else if (prev && prev.enabled === true) {
+    injectSteps.push({
+      systemMessage: {
+        systemMessage: `${PHONE_HINT_OFF_MARKER} Rudex Phone (rudex_phone) MCP is disabled for this window.`,
+      },
+    });
+    anchors[anchorKey] = Object.assign(
+      { hash: "OFF", enabled: false, stepCount: stepNum, updatedAt: now },
+      buildAnchorMeta(payload)
+    );
+    dirty = true;
+  }
+
+  if (dirty) {
+    const keys = Object.keys(anchors);
+    if (keys.length > 300) {
+      keys.sort((a, b) => ((anchors[a] && anchors[a].updatedAt) || 0) - ((anchors[b] && anchors[b].updatedAt) || 0));
+      for (let i = 0; i < keys.length - 300; i += 1) delete anchors[keys[i]];
+    }
+    try { safeWriteJsonAtomic(anchorsPath, store); } catch {}
+  }
+}
+
+const SSH_FLEET_INJECT_MARKER = "[Rudex Multi-VPS Fleet]";
+const SSH_FLEET_OFF_MARKER = "[Rudex Multi-VPS Fleet: OFF]";
+
+function loadSshFleetConfig(userDataDir) {
+  const raw = readJsonSafe(path.join(userDataDir, "rudex_ssh_config.json"));
+  if (!raw || typeof raw !== "object") {
+    return { enabled: false, defaultHost: "auto", autoInjectRoster: true, readOnlyAll: false, hosts: [] };
+  }
+  return {
+    enabled: raw.enabled === true,
+    defaultHost: typeof raw.defaultHost === "string" && raw.defaultHost.trim() ? raw.defaultHost.trim().toLowerCase() : "auto",
+    autoInjectRoster: raw.autoInjectRoster !== false,
+    readOnlyAll: raw.readOnlyAll === true,
+    hosts: Array.isArray(raw.hosts) ? raw.hosts.filter((h) => h && typeof h === "object" && h.id) : [],
+  };
+}
+
+function resolveChatSshTarget(userDataDir, convId, parentConvId, rootConvId, isSubagent, stepNum, cfg) {
+  const store = readJsonSafe(path.join(userDataDir, "rudex_ssh_chat_targets.json"));
+  const map = store && typeof store === "object" && store.targets && typeof store.targets === "object" ? store.targets : {};
+  const validIds = new Set((cfg.hosts || []).filter((h) => h.attached !== false).map((h) => String(h.id).toLowerCase()));
+  const pick = (k) => {
+    if (!k) return "";
+    const entry = map[k] || map[`conv:${k}`];
+    const t = entry && typeof entry.target === "string" ? entry.target.trim().toLowerCase() : "";
+    if (t === "local" || validIds.has(t)) return t;
+    return "";
+  };
+  let found = pick(convId);
+  if (!found && isSubagent) found = pick(parentConvId) || pick(rootConvId);
+  if (!found && stepNum <= 1) found = pick("__new__");
+  if (found) return found;
+  const def = String(cfg.defaultHost || "auto").toLowerCase();
+  return (def === "local" || validIds.has(def)) ? def : "auto";
+}
+
+function buildSshFleetDirective(cfg, activeTarget) {
+  if (!cfg || !cfg.enabled || cfg.autoInjectRoster === false) return "";
+  const attached = (cfg.hosts || []).filter((h) => h && h.attached !== false);
+  if (attached.length === 0) return "";
+  const cleanInline = (v, maxLen) => String(v || "").replace(/[\r\n\x00-\x1f\x7f]+/g, " ").trim().slice(0, maxLen);
+  const lines = [
+    `${SSH_FLEET_INJECT_MARKER} Attached SSH servers in this window (use rudex_ssh MCP tools: ssh_hosts, ssh_exec, ssh_file, ssh_transfer). Switch freely between servers per subtask without asking, run multi-host checks in parallel (use hosts:[...] or tasks:[{host,command,delay_ms?}] inside ONE ssh_exec call — separate tool calls run sequentially; default shell is /bin/sh dash, pass shell:"bash" for pipefail), and prefix outputs with [BADGE]. Keep native local tools for local workspace files.`,
+  ];
+  for (let i = 0; i < attached.length && i < 16; i += 1) {
+    const h = attached[i];
+    const id = cleanInline(h.id, 32);
+    const label = cleanInline(h.label || h.id, 48);
+    const badge = cleanInline(h.badge || id.toUpperCase(), 6);
+    const mode = (cfg.readOnlyAll || h.readOnly) ? "ro" : "rw";
+    const cwd = cleanInline(h.defaultCwd || "", 96);
+    const role = cleanInline(h.role || "", 96);
+    const aliases = Array.isArray(h.aliases)
+      ? h.aliases.map((a) => cleanInline(a, 24)).filter(Boolean).slice(0, 6)
+      : [];
+    let row = `- ${id} [${badge}] (${label}, ${mode}${cwd ? `, cwd=${cwd}` : ""})`;
+    if (aliases.length > 0) row += ` aliases: ${aliases.join(", ")}`;
+    if (role) row += ` — ${role}`;
+    lines.push(row);
+  }
+  if (attached.length > 16) {
+    lines.push(`- (+${attached.length - 16} more; call ssh_hosts list to view all)`);
+  }
+  if (activeTarget === "local") {
+    lines.push("Active chat target: local (work locally unless the user explicitly names one of the attached VPS servers).");
+  } else if (activeTarget && activeTarget !== "auto") {
+    lines.push(`Active chat target: ${activeTarget} (default when no server is named; still switch freely to any other listed VPS when explicitly named).`);
+  } else {
+    lines.push("Active chat target: auto (route each subtask by mentioned host/alias/role; local workspace stays local unless a VPS is referenced).");
+  }
+  return lines.join("\n");
+}
+
+function runSshFleetEngine(userDataDir, payload, injectSteps) {
+  const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
+  if (eventName !== "SessionStart" && eventName !== "PreInvocation") return;
+  const flagPath = path.join(userDataDir, "agy_studio_ssh_fleet.flag");
+  if (!fs.existsSync(flagPath)) return;
+
+  const cfg = loadSshFleetConfig(userDataDir);
+  const role = classifyConversationRole(payload);
+  const convId = role.convId;
+  const anchorKey = convId || (payload.transcriptPath
+    ? "tr-" + getCrypto().createHash("sha1").update(String(payload.transcriptPath)).digest("hex").slice(0, 16)
+    : "__default_session__");
+  const stepNum = Number(payload.initialNumSteps) || 0;
+  const activeTarget = resolveChatSshTarget(userDataDir, convId, role.parentConvId, role.rootConvId, role.isChildOrWorker, stepNum, cfg);
+  const directive = buildSshFleetDirective(cfg, activeTarget);
+
+  const anchorsPath = path.join(userDataDir, "studio_ssh_anchors.json");
+  const rawA = readJsonSafe(anchorsPath);
+  const store = rawA && typeof rawA === "object" && rawA.anchors && typeof rawA.anchors === "object"
+    ? rawA
+    : { version: 1, anchors: {} };
+  const anchors = store.anchors;
+  const prev = anchors[anchorKey] || null;
+  const now = Date.now();
+  let dirty = false;
+
+  if (directive) {
+    const curHash = getCrypto().createHash("sha1").update(directive).digest("hex").slice(0, 16);
+    const rolledBack = Boolean(prev && detectAnchorRollback(payload, prev, SSH_FLEET_INJECT_MARKER));
+    if (!prev || prev.hash !== curHash || rolledBack) {
+      injectSteps.push({ systemMessage: { systemMessage: directive } });
+      anchors[anchorKey] = Object.assign(
+        { hash: curHash, enabled: true, stepCount: stepNum, updatedAt: now },
+        buildAnchorMeta(payload)
+      );
+      dirty = true;
+    } else if (maybeMarkAnchorProgressed(payload, prev)) {
+      dirty = true;
+    }
+  } else if (prev && prev.enabled === true) {
+    injectSteps.push({
+      systemMessage: {
+        systemMessage: `${SSH_FLEET_OFF_MARKER} The user disabled Multi-VPS SSH Fleet or detached all remote servers for this window.`,
+      },
+    });
+    anchors[anchorKey] = Object.assign(
+      { hash: "OFF", enabled: false, stepCount: stepNum, updatedAt: now },
+      buildAnchorMeta(payload)
+    );
+    dirty = true;
+  }
+
+  if (dirty) {
+    const keys = Object.keys(anchors);
+    if (keys.length > 300) {
+      keys.sort((a, b) => ((anchors[a] && anchors[a].updatedAt) || 0) - ((anchors[b] && anchors[b].updatedAt) || 0));
+      for (let i = 0; i < keys.length - 300; i += 1) delete anchors[keys[i]];
+    }
+    try { safeWriteJsonAtomic(anchorsPath, store); } catch {}
+  }
+  if (!directive) {
+    const anyOn = Object.values(anchors).some((a) => a && a.enabled === true);
+    if (!anyOn) {
+      try { if (fs.existsSync(flagPath)) fs.unlinkSync(flagPath); } catch {}
+    }
+  }
+}
+
 function formatOsSummonContext(summonMeta) {
   const esc = (v) => sanitizeXmlWrapperTag(v, "untrusted_window_context");
   const cleanInline = (v) => esc(String(v || "").replace(/[\r\n\u0000-\u001F\u007F]+/g, " ").trim());
@@ -3344,9 +3940,11 @@ function main() {
 
   if (eventName === "PreToolUse") {
     // Always return explicit decision ("allow" or "deny") — never {} which Antigravity treats as deny!
-    const { name: tcName } = extractToolCallFromPayload(payload);
+    const { name: tcName, args: tcArgs } = extractToolCallFromPayload(payload);
     const isSearchTool = tcName === "search_web" || tcName === "web_search";
-    if (!isSearchTool && !fs.existsSync(toolPolicyFlagPath) && !fs.existsSync(leFlagPath)) {
+    const isPhoneTool = /^mcp_(?:rudex[_-])?phone_/i.test(tcName) ||
+      (tcName === "call_mcp_tool" && /^(?:rudex[_-])?phone$/i.test(String((tcArgs && tcArgs.ServerName) || "")));
+    if (!isSearchTool && !isPhoneTool && !fs.existsSync(toolPolicyFlagPath) && !fs.existsSync(leFlagPath)) {
       outAndExit({ decision: "allow" });
     }
     const toolRes = runPreToolUseEngine(userDataDir, payload);
@@ -3387,14 +3985,20 @@ function main() {
 
   const smartCheckFlagPath = path.join(userDataDir, "agy_studio_smart_check.flag");
   const creativePaintFlagPath = path.join(userDataDir, "agy_studio_creative_paint.flag");
+  const sshFleetFlagPath = path.join(userDataDir, "agy_studio_ssh_fleet.flag");
+  const phoneMcpActive = hasRegisteredPhoneMcp();
+  const phoneAnchorsExist = !phoneMcpActive && fs.existsSync(path.join(userDataDir, "studio_phone_anchors.json"));
   if (
     injectSteps.length === 0 &&
+    !phoneMcpActive &&
+    !phoneAnchorsExist &&
     !fs.existsSync(leFlagPath) &&
     !fs.existsSync(personaFlagPath) &&
     !fs.existsSync(thinkingFlagPath) &&
     !fs.existsSync(agentFlagPath) &&
     !fs.existsSync(smartCheckFlagPath) &&
-    !fs.existsSync(creativePaintFlagPath)
+    !fs.existsSync(creativePaintFlagPath) &&
+    !fs.existsSync(sshFleetFlagPath)
   ) {
     outAndExit({});
   }
@@ -3402,6 +4006,8 @@ function main() {
   const personaMeta = runPersonaEngine(userDataDir, payload, injectSteps);
   runThinkingLanguageEngine(userDataDir, payload, injectSteps);
   runAgentProfileEngine(userDataDir, payload, injectSteps, personaMeta);
+  runSshFleetEngine(userDataDir, payload, injectSteps);
+  runPhoneHintEngine(userDataDir, payload, injectSteps, phoneMcpActive);
   runSmartSelfCheckEngine(userDataDir, payload, injectSteps);
   runCreativePaintEngine(userDataDir, payload, injectSteps);
   runLiveEditsEngine(userDataDir, payload, injectSteps);

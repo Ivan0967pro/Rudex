@@ -7,14 +7,16 @@
  * or local file) and paste/attach/send it directly into chat.
  */
 
-const RUDEX_ANNOTATOR_COLORS = [
-  "#ef4444",
-  "#d97757",
-  "#facc15",
-  "#22c55e",
-  "#38bdf8",
-  "#ffffff",
-];
+const RUDEX_ANNOTATOR_COLOR_LABELS = {
+  "#ef4444": { ru: "Красный", en: "Red" },
+  "#d97757": { ru: "Терракотовый", en: "Terracotta" },
+  "#facc15": { ru: "Жёлтый", en: "Yellow" },
+  "#22c55e": { ru: "Зелёный", en: "Green" },
+  "#38bdf8": { ru: "Голубой", en: "Sky blue" },
+  "#ffffff": { ru: "Белый", en: "White" },
+};
+
+const RUDEX_ANNOTATOR_COLORS = Object.keys(RUDEX_ANNOTATOR_COLOR_LABELS);
 
 const RUDEX_ANN_ICON_PATHS = {
   pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
@@ -113,6 +115,7 @@ function annDrawStroke(ctx, item) {
     const dx = item.x2 - item.x1;
     const dy = item.y2 - item.y1;
     const len = Math.hypot(dx, dy);
+    if (len < 1) { ctx.restore(); return; }
     const ang = Math.atan2(dy, dx);
     const headLen = Math.max(12, w * 3.8);
     const shaftPull = len > 0 ? Math.min(len, headLen * 0.65) : 0;
@@ -178,8 +181,8 @@ function annDataUrlToBlob(dataUrl) {
 function createScreenshotAnnotator(options) {
   const opts = options && typeof options === "object" ? options : {};
   const mountEl = opts.mountEl || null;
-  const doc = opts.doc || (typeof document !== "undefined" ? document : null);
-  const win = opts.win || (typeof window !== "undefined" ? window : null);
+  const doc = opts.doc || opts.document || (typeof document !== "undefined" ? document : null);
+  const win = opts.win || opts.window || (typeof window !== "undefined" ? window : null);
   const invokeIpc = typeof opts.invokeIpc === "function" ? opts.invokeIpc : () => Promise.resolve(null);
   const getLocale = typeof opts.getLocale === "function" ? opts.getLocale : () => "ru";
   const isGenerating = typeof opts.isGenerating === "function" ? opts.isGenerating : () => false;
@@ -187,6 +190,10 @@ function createScreenshotAnnotator(options) {
   const onExportedImage = typeof opts.onExportedImage === "function" ? opts.onExportedImage : null;
   const onNotify = typeof opts.onNotify === "function" ? opts.onNotify : null;
   const onVisibilityChange = typeof opts.onVisibilityChange === "function" ? opts.onVisibilityChange : null;
+  const isMac = Boolean(
+    win && win.navigator && /Mac|iPhone|iPad|iPod/i.test(String(win.navigator.platform || win.navigator.userAgent || ""))
+  );
+  const modKey = isMac ? "⌘" : "Ctrl+";
 
   const st = {
     open: false,
@@ -204,6 +211,7 @@ function createScreenshotAnnotator(options) {
     pendingTextPos: null,
     loading: false,
     attaching: false,
+    copying: false,
     captureSeq: 0,
     sourceCtx: null,
     zoom: 1,
@@ -215,12 +223,59 @@ function createScreenshotAnnotator(options) {
   let stageEl = null;
   let fileInputEl = null;
   let drawRafId = 0;
+  let fitRafId = 0;
+  let captureTimerId = null;
+  let attachTimerId = null;
+  let destroyed = false;
 
   function cancelDrawRaf() {
     if (drawRafId && win && typeof win.cancelAnimationFrame === "function") {
       try { win.cancelAnimationFrame(drawRafId); } catch (_e) {}
     }
     drawRafId = 0;
+  }
+
+  function cancelFitRaf() {
+    if (fitRafId && win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(fitRafId); } catch (_e) {}
+    }
+    fitRafId = 0;
+  }
+
+  function clearPendingTimers() {
+    if (captureTimerId !== null && win && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(captureTimerId); } catch (_e) {}
+    }
+    captureTimerId = null;
+    if (attachTimerId !== null && win && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(attachTimerId); } catch (_e) {}
+    }
+    attachTimerId = null;
+  }
+
+  function setHostAnnotatorOpenAttr(isOpenFlag) {
+    try {
+      const root = doc && doc.documentElement;
+      if (!root) return;
+      if (isOpenFlag && typeof root.setAttribute === "function") {
+        root.setAttribute("data-rudex-annotator-open", "1");
+      } else if (!isOpenFlag && typeof root.removeAttribute === "function") {
+        root.removeAttribute("data-rudex-annotator-open");
+        if (win && typeof win.dispatchEvent === "function") {
+          const EvCtor = typeof win.Event === "function" ? win.Event : (typeof Event === "function" ? Event : null);
+          if (EvCtor) win.dispatchEvent(new EvCtor("rudex:seasonal-wake"));
+        }
+      }
+    } catch (_e) {}
+  }
+
+  function syncActionButtonsDisabled() {
+    if (!mountEl || typeof mountEl.querySelector !== "function") return;
+    const hasImg = Boolean(st.baseImage);
+    const attachBtn = mountEl.querySelector('[data-ann-act="attach"]');
+    const copyBtn = mountEl.querySelector('[data-ann-act="copy"]');
+    if (attachBtn) attachBtn.disabled = !hasImg || st.attaching;
+    if (copyBtn) copyBtn.disabled = !hasImg || st.copying;
   }
 
   function scheduleRedrawCanvas() {
@@ -286,6 +341,29 @@ function createScreenshotAnnotator(options) {
     }
     const zLbl = mountEl ? mountEl.querySelector('[data-ann-role="zoomLabel"]') : null;
     if (zLbl) zLbl.textContent = `${Math.round(st.zoom * 100)}%`;
+    const zOut = mountEl ? mountEl.querySelector('[data-ann-act="zoom-out"]') : null;
+    const zIn = mountEl ? mountEl.querySelector('[data-ann-act="zoom-in"]') : null;
+    if (zOut) zOut.disabled = st.zoom <= 0.5;
+    if (zIn) zIn.disabled = st.zoom >= 4;
+  }
+
+  function applyZoom(nextZoom) {
+    if (!st.baseImage) return;
+    const clamped = Math.max(0.5, Math.min(4, Math.round(nextZoom * 100) / 100));
+    if (clamped === st.zoom) return;
+    let relX = 0.5;
+    let relY = 0.5;
+    const hasScroll = Boolean(stageEl && stageEl.scrollWidth > stageEl.clientWidth || (stageEl && stageEl.scrollHeight > stageEl.clientHeight));
+    if (stageEl && hasScroll) {
+      relX = (stageEl.scrollLeft + stageEl.clientWidth / 2) / Math.max(1, stageEl.scrollWidth);
+      relY = (stageEl.scrollTop + stageEl.clientHeight / 2) / Math.max(1, stageEl.scrollHeight);
+    }
+    st.zoom = clamped;
+    fitCanvasDisplay();
+    if (stageEl && (stageEl.scrollWidth > stageEl.clientWidth || stageEl.scrollHeight > stageEl.clientHeight)) {
+      stageEl.scrollLeft = Math.max(0, Math.round(relX * stageEl.scrollWidth - stageEl.clientWidth / 2));
+      stageEl.scrollTop = Math.max(0, Math.round(relY * stageEl.scrollHeight - stageEl.clientHeight / 2));
+    }
   }
 
   function redrawCanvas() {
@@ -403,13 +481,20 @@ function createScreenshotAnnotator(options) {
           if (res && res.ok && res.dataUrl) {
             loadImageDataUrl(res.dataUrl);
           } else {
-            st.statusMsg = isRu() ? "Снимок окна недоступен — вставьте Ctrl+V или выберите файл" : "Window capture unavailable — paste Ctrl+V or choose a file";
+            st.statusMsg = isRu() ? `Снимок окна недоступен — вставьте ${modKey}V или выберите файл` : `Window capture unavailable — paste ${modKey}V or choose a file`;
             render();
           }
         });
     };
-    if (win && typeof win.setTimeout === "function") win.setTimeout(runCap, 65);
-    else runCap();
+    clearPendingTimers();
+    if (win && typeof win.setTimeout === "function") {
+      captureTimerId = win.setTimeout(() => {
+        captureTimerId = null;
+        runCap();
+      }, 65);
+    } else {
+      runCap();
+    }
   }
 
   function loadFromClipboard() {
@@ -444,8 +529,11 @@ function createScreenshotAnnotator(options) {
   }
 
   function open(openOpts) {
+    if (destroyed) return;
     const o = openOpts && typeof openOpts === "object" ? openOpts : {};
+    clearPendingTimers();
     st.open = true;
+    setHostAnnotatorOpenAttr(true);
     try { if (onVisibilityChange) onVisibilityChange(true); } catch (_e) {}
     st.noteText = String(o.noteText || "");
     st.statusMsg = "";
@@ -486,11 +574,16 @@ function createScreenshotAnnotator(options) {
 
   function close() {
     cancelDrawRaf();
+    cancelFitRaf();
+    clearPendingTimers();
     st.captureSeq += 1;
+    const wasOpen = st.open;
     st.open = false;
+    if (wasOpen) setHostAnnotatorOpenAttr(false);
     try { if (onVisibilityChange) onVisibilityChange(false); } catch (_e) {}
     st.loading = false;
     st.attaching = false;
+    st.copying = false;
     if (mountEl) mountEl.style.visibility = "";
     st.drawing = null;
     st.pendingTextPos = null;
@@ -518,9 +611,11 @@ function createScreenshotAnnotator(options) {
     if (!canvasEl || typeof canvasEl.getBoundingClientRect !== "function") return { x: 0, y: 0 };
     const r = canvasEl.getBoundingClientRect();
     if (!r.width || !r.height) return { x: 0, y: 0 };
+    const rawX = ((e.clientX - r.left) / r.width) * canvasEl.width;
+    const rawY = ((e.clientY - r.top) / r.height) * canvasEl.height;
     return {
-      x: ((e.clientX - r.left) / r.width) * canvasEl.width,
-      y: ((e.clientY - r.top) / r.height) * canvasEl.height,
+      x: Math.max(0, Math.min(canvasEl.width, rawX)),
+      y: Math.max(0, Math.min(canvasEl.height, rawY)),
     };
   }
 
@@ -655,6 +750,7 @@ function createScreenshotAnnotator(options) {
       try { onExportedImage(dataUrl); } catch (_e) {}
     }
     st.attaching = true;
+    syncActionButtonsDisabled();
     const seq = st.captureSeq;
     const note = st.noteText.trim();
     const srcCtx = st.sourceCtx;
@@ -688,7 +784,7 @@ function createScreenshotAnnotator(options) {
             onNotify(
               okPaste
                 ? (isRu() ? (clipOk ? "Скрин с правками вставлен в чат (также в буфере)" : "Скрин с правками вставлен в чат") : "Annotated image attached to chat")
-                : (isRu() ? "Скопировано в буфер обмена — нажмите Ctrl+V" : "Copied to clipboard — press Ctrl+V")
+                : (isRu() ? `Скопировано в буфер обмена — нажмите ${modKey}V` : `Copied to clipboard — press ${modKey}V`)
             );
           }
           st.attaching = false;
@@ -696,7 +792,10 @@ function createScreenshotAnnotator(options) {
         };
         closeNativeLightboxIfAny(srcCtx);
         if (srcCtx && srcCtx.fromLightbox && win && typeof win.setTimeout === "function") {
-          win.setTimeout(finishAttach, 45);
+          attachTimerId = win.setTimeout(() => {
+            attachTimerId = null;
+            finishAttach();
+          }, 45);
         } else {
           finishAttach();
         }
@@ -714,6 +813,7 @@ function createScreenshotAnnotator(options) {
   }
 
   function handleCopyOnly() {
+    if (st.copying) return;
     flushOpenPendingTextSilent();
     const dataUrl = exportPngDataUrl();
     if (!dataUrl) {
@@ -724,13 +824,17 @@ function createScreenshotAnnotator(options) {
       if (onNotify) onNotify(errMsg);
       return;
     }
+    st.copying = true;
+    syncActionButtonsDisabled();
     const seq = st.captureSeq;
     Promise.resolve(invokeIpc("agy-studio:write-clipboard-image", { dataUrl }))
       .catch(() => ({ ok: false }))
       .then((res) => {
+        st.copying = false;
         if (!st.open || seq !== st.captureSeq) return;
+        syncActionButtonsDisabled();
         const msg = res && res.ok
-          ? (isRu() ? "Скопировано в буфер обмена — нажмите Ctrl+V" : "Copied to clipboard — press Ctrl+V")
+          ? (isRu() ? `Скопировано в буфер обмена — нажмите ${modKey}V` : `Copied to clipboard — press ${modKey}V`)
           : (isRu() ? "Ошибка копирования" : "Copy failed");
         updateStatusMsgInPlace(msg);
       });
@@ -770,6 +874,7 @@ function createScreenshotAnnotator(options) {
     if (!canUndo()) return;
     cancelDrawRaf();
     st.redoStack.push(st.strokes.slice());
+    if (st.redoStack.length > 60) st.redoStack.shift();
     if (st.undoStack.length > 0) {
       st.strokes = st.undoStack.pop();
     } else {
@@ -783,6 +888,7 @@ function createScreenshotAnnotator(options) {
     if (st.redoStack.length === 0) return;
     cancelDrawRaf();
     st.undoStack.push(st.strokes.slice());
+    if (st.undoStack.length > 60) st.undoStack.shift();
     const next = st.redoStack.pop();
     st.strokes = Array.isArray(next) ? next : st.strokes.concat([next]);
     redrawCanvas();
@@ -832,6 +938,7 @@ function createScreenshotAnnotator(options) {
       if (!st.baseImage) return;
       const pt = canvasCoordsFromEvent(e);
       if (st.tool === "text") {
+        flushOpenPendingTextSilent();
         st.pendingTextPos = pt;
         render();
         const inp = mountEl && mountEl.querySelector('[data-ann-role="textOverlayInput"]');
@@ -853,7 +960,10 @@ function createScreenshotAnnotator(options) {
       if (!st.drawing) return;
       const pt = canvasCoordsFromEvent(e);
       if (st.drawing.points) {
-        st.drawing.points.push(pt);
+        const prev = st.drawing.points[st.drawing.points.length - 1];
+        if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 0.5) {
+          st.drawing.points.push(pt);
+        }
       } else {
         st.drawing.x2 = pt.x;
         st.drawing.y2 = pt.y;
@@ -861,7 +971,14 @@ function createScreenshotAnnotator(options) {
       scheduleRedrawCanvas();
     });
 
-    const finishStroke = () => {
+    const finishStroke = (e) => {
+      if (canvasEl && e && e.pointerId !== undefined && typeof canvasEl.releasePointerCapture === "function") {
+        try {
+          if (typeof canvasEl.hasPointerCapture !== "function" || canvasEl.hasPointerCapture(e.pointerId)) {
+            canvasEl.releasePointerCapture(e.pointerId);
+          }
+        } catch (_err) {}
+      }
       if (!st.drawing) return;
       cancelDrawRaf();
       const d = st.drawing;
@@ -881,6 +998,7 @@ function createScreenshotAnnotator(options) {
   function render() {
     if (!mountEl) return;
     cancelDrawRaf();
+    cancelFitRaf();
     if (st.drawing) {
       const pendingStroke = st.drawing;
       st.drawing = null;
@@ -905,41 +1023,52 @@ function createScreenshotAnnotator(options) {
       <div class="rx-annotator-backdrop" data-ann-act="backdrop">
         <div class="rx-annotator-shell" role="dialog" aria-modal="true" aria-label="${ru ? "Правки на скриншоте" : "Screenshot Annotator"}">
           <div class="rx-ann-toolbar">
-            <div class="rx-ann-seg">
-              ${RUDEX_ANNOTATOR_TOOLS.map((tl) => `
-                <button type="button" class="rx-ann-tool-btn${st.tool === tl.id ? " is-active" : ""}" data-ann-tool="${tl.id}" title="${annEscapeHtml(ru ? tl.labelRu : tl.labelEn)}">
+            <div class="rx-ann-seg" style="flex-wrap:wrap;max-width:100%">
+              ${RUDEX_ANNOTATOR_TOOLS.map((tl, idx) => {
+                const lbl = ru ? tl.labelRu : tl.labelEn;
+                const active = st.tool === tl.id;
+                return `
+                <button type="button" class="rx-ann-tool-btn${active ? " is-active" : ""}" data-ann-tool="${tl.id}" aria-pressed="${active ? "true" : "false"}" style="white-space:nowrap;flex-shrink:0" title="${annEscapeHtml(`${lbl} (${idx + 1})`)}">
                   ${annIconSvg(tl.iconKey, 13)}
-                  <span>${annEscapeHtml(ru ? tl.labelRu : tl.labelEn)}</span>
+                  <span>${annEscapeHtml(lbl)}</span>
                 </button>
-              `).join("")}
+              `;
+              }).join("")}
             </div>
 
-            <div class="rx-ann-group">
-              ${RUDEX_ANNOTATOR_COLORS.map((col) => `
-                <button type="button" class="rx-ann-color${st.color === col ? " is-active" : ""}" data-ann-color="${col}" style="background:${col}" aria-label="${col}"></button>
-              `).join("")}
-              <span class="rx-ann-sep"></span>
+            <div class="rx-ann-group" style="flex-wrap:wrap;min-width:0;max-width:100%">
+              ${RUDEX_ANNOTATOR_COLORS.map((col) => {
+                const cMeta = RUDEX_ANNOTATOR_COLOR_LABELS[col];
+                const cLabel = cMeta ? (ru ? cMeta.ru : cMeta.en) : col;
+                const active = st.color === col;
+                return `
+                <button type="button" class="rx-ann-color${active ? " is-active" : ""}" data-ann-color="${col}" style="background:${col};flex-shrink:0" aria-label="${annEscapeHtml(cLabel)}" aria-pressed="${active ? "true" : "false"}" title="${annEscapeHtml(cLabel)}"></button>
+              `;
+              }).join("")}
+              <span class="rx-ann-sep" aria-hidden="true"></span>
               <div class="rx-ann-seg">
                 ${RUDEX_ANNOTATOR_SIZES.map((sz) => {
                   const px = sz.id === "s" ? 5 : (sz.id === "l" ? 11 : 8);
-                  return `<button type="button" class="rx-ann-tool-btn${st.sizeId === sz.id ? " is-active" : ""}" data-ann-size="${sz.id}" title="${sz.label}" style="width:28px;padding:0"><span class="rx-ann-dot-sz" style="width:${px}px;height:${px}px"></span></button>`;
+                  const active = st.sizeId === sz.id;
+                  const sTitle = ru ? `Толщина ${sz.label}` : `Stroke ${sz.label}`;
+                  return `<button type="button" class="rx-ann-tool-btn${active ? " is-active" : ""}" data-ann-size="${sz.id}" aria-label="${sTitle}" aria-pressed="${active ? "true" : "false"}" title="${sTitle}" style="width:28px;padding:0;flex-shrink:0"><span class="rx-ann-dot-sz" style="width:${px}px;height:${px}px"></span></button>`;
                 }).join("")}
               </div>
-              <span class="rx-ann-sep"></span>
+              <span class="rx-ann-sep" aria-hidden="true"></span>
               <div class="rx-ann-seg">
-                <button type="button" class="rx-ann-tool-btn" data-ann-act="undo" ${!canUndo() ? "disabled" : ""} style="width:28px;padding:0" title="Ctrl+Z">${annIconSvg("undo", 13)}</button>
-                <button type="button" class="rx-ann-tool-btn" data-ann-act="redo" ${st.redoStack.length === 0 ? "disabled" : ""} style="width:28px;padding:0" title="Ctrl+Y">${annIconSvg("redo", 13)}</button>
-                <button type="button" class="rx-ann-tool-btn" data-ann-act="clear" ${st.strokes.length === 0 ? "disabled" : ""} style="width:28px;padding:0" title="${ru ? "Очистить штрихи" : "Clear drawing"}">${annIconSvg("trash", 13)}</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="undo" ${!canUndo() ? "disabled" : ""} style="width:28px;padding:0;flex-shrink:0" aria-label="${ru ? "Отменить" : "Undo"}" title="${ru ? "Отменить" : "Undo"} (${modKey}Z)">${annIconSvg("undo", 13)}</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="redo" ${st.redoStack.length === 0 ? "disabled" : ""} style="width:28px;padding:0;flex-shrink:0" aria-label="${ru ? "Повторить" : "Redo"}" title="${ru ? "Повторить" : "Redo"} (${isMac ? "⇧⌘Z" : "Ctrl+Y"})">${annIconSvg("redo", 13)}</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="clear" ${st.strokes.length === 0 ? "disabled" : ""} style="width:28px;padding:0;flex-shrink:0" aria-label="${ru ? "Очистить штрихи" : "Clear drawing"}" title="${ru ? "Очистить штрихи" : "Clear drawing"}">${annIconSvg("trash", 13)}</button>
               </div>
             </div>
 
-            <div class="rx-ann-group">
+            <div class="rx-ann-group" style="flex-wrap:wrap;min-width:0;max-width:100%;margin-left:auto">
               ${!(st.sourceCtx && st.sourceCtx.sourceImgEl && st.baseImage) ? `
-                <button type="button" class="btn btn-sm" data-ann-act="capture" title="${ru ? "Снять текущее окно Antigravity" : "Capture window"}">${annIconSvg("camera", 13)}<span>${ru ? "Снимок" : "Capture"}</span></button>
-                <button type="button" class="btn btn-sm" data-ann-act="clipboard" title="${ru ? "Вставить картинку из буфера обмена" : "From clipboard"}">${annIconSvg("clipboard", 13)}<span>${ru ? "Буфер" : "Paste"}</span></button>
-                <button type="button" class="btn btn-sm" data-ann-act="pick-file">${annIconSvg("folder", 13)}<span>${ru ? "Файл" : "File"}</span></button>
+                <button type="button" class="btn btn-sm" style="white-space:nowrap;flex-shrink:0" data-ann-act="capture" title="${ru ? "Снять текущее окно Antigravity" : "Capture window"}">${annIconSvg("camera", 13)}<span>${ru ? "Снимок" : "Capture"}</span></button>
+                <button type="button" class="btn btn-sm" style="white-space:nowrap;flex-shrink:0" data-ann-act="clipboard" title="${ru ? `Вставить картинку из буфера обмена (${modKey}V)` : `From clipboard (${modKey}V)`}">${annIconSvg("clipboard", 13)}<span>${ru ? "Буфер" : "Paste"}</span></button>
+                <button type="button" class="btn btn-sm" style="white-space:nowrap;flex-shrink:0" data-ann-act="pick-file" title="${ru ? "Открыть изображение с диска" : "Open image file"}">${annIconSvg("folder", 13)}<span>${ru ? "Файл" : "File"}</span></button>
               ` : ""}
-              <button type="button" class="icon-btn" data-ann-act="close" title="Esc">${annIconSvg("close", 13)}</button>
+              <button type="button" class="icon-btn" style="flex-shrink:0" data-ann-act="close" aria-label="${ru ? "Закрыть" : "Close"}" title="${ru ? "Закрыть (Esc)" : "Close (Esc)"}">${annIconSvg("close", 13)}</button>
               <input type="file" accept="image/*" style="display:none" data-ann-role="fileInput"/>
             </div>
           </div>
@@ -950,8 +1079,8 @@ function createScreenshotAnnotator(options) {
                 <canvas class="rx-ann-canvas" data-ann-role="canvas"></canvas>
               </div>
             ` : `
-              <div class="rx-ann-empty">
-                <div>${st.loading ? (ru ? "Загружаю скриншот…" : "Loading screenshot…") : (ru ? "Нажмите Ctrl+V, «Снимок» или выберите файл, чтобы рисовать правки карандашом." : "Press Ctrl+V, click Capture, or pick a file to start drawing.")}</div>
+              <div class="rx-ann-empty" style="margin:auto">
+                <div>${st.loading ? (ru ? "Загружаю скриншот…" : "Loading screenshot…") : (ru ? `Нажмите ${modKey}V, «Снимок» или выберите файл, чтобы рисовать правки карандашом.` : `Press ${modKey}V, click Capture, or pick a file to start drawing.`)}</div>
               </div>
             `}
           </div>
@@ -959,25 +1088,25 @@ function createScreenshotAnnotator(options) {
           ${st.pendingTextPos ? `
             <div style="display:flex;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--rx-border);background:color-mix(in srgb, var(--rx-surface) 96%, transparent)">
               <span style="font-size:11.5px;font-weight:550;color:var(--rx-muted);flex-shrink:0;white-space:nowrap">${ru ? "Подпись на скрин:" : "Text label:"}</span>
-              <input type="text" class="text-input" style="flex:1;min-width:0;border-radius:999px;padding:6px 13px" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
+              <input type="text" maxlength="300" class="text-input" style="flex:1;min-width:0;border-radius:999px;padding:6px 13px" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
               <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-ann-act="commit-text">${ru ? "Добавить" : "Add"}</button>
-              <button type="button" class="btn btn-sm btn-ghost" style="flex-shrink:0;width:26px;height:26px;padding:0" data-ann-act="cancel-text">${annIconSvg("close", 12)}</button>
+              <button type="button" class="btn btn-sm btn-ghost" style="flex-shrink:0;width:26px;height:26px;padding:0" data-ann-act="cancel-text" aria-label="${ru ? "Отмена" : "Cancel"}" title="Esc">${annIconSvg("close", 12)}</button>
             </div>
           ` : ""}
 
           <div class="rx-ann-footer">
-            <div class="rx-ann-group">
+            <div class="rx-ann-group" style="flex-wrap:wrap;min-width:0">
               <div class="rx-ann-zoom-bar">
-                <button type="button" class="rx-ann-tool-btn" data-ann-act="zoom-out" style="width:26px;height:24px;padding:0" title="${ru ? "Уменьшить" : "Zoom out"}">−</button>
-                <button type="button" class="rx-ann-tool-btn" data-ann-act="zoom-reset" data-ann-role="zoomLabel" style="min-width:48px;height:24px;padding:0 6px;font-variant-numeric:tabular-nums" title="${ru ? "По размеру окна" : "Fit to window"}">${Math.round(st.zoom * 100)}%</button>
-                <button type="button" class="rx-ann-tool-btn" data-ann-act="zoom-in" style="width:26px;height:24px;padding:0" title="${ru ? "Увеличить" : "Zoom in"}">+</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="zoom-out" ${!st.baseImage || st.zoom <= 0.5 ? "disabled" : ""} style="width:26px;height:24px;padding:0;line-height:1;font-size:14px" aria-label="${ru ? "Уменьшить" : "Zoom out"}" title="${ru ? `Уменьшить (${modKey}−)` : `Zoom out (${modKey}−)`}">−</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="zoom-reset" data-ann-role="zoomLabel" ${st.baseImage ? "" : "disabled"} style="min-width:48px;height:24px;padding:0 6px;font-variant-numeric:tabular-nums" title="${ru ? `По размеру окна (${modKey}0)` : `Fit to window (${modKey}0)`}">${Math.round(st.zoom * 100)}%</button>
+                <button type="button" class="rx-ann-tool-btn" data-ann-act="zoom-in" ${!st.baseImage || st.zoom >= 4 ? "disabled" : ""} style="width:26px;height:24px;padding:0;line-height:1;font-size:14px" aria-label="${ru ? "Увеличить" : "Zoom in"}" title="${ru ? `Увеличить (${modKey}+)` : `Zoom in (${modKey}+)`}">+</button>
               </div>
-              ${dimText ? `<span class="rx-ann-dims">${annEscapeHtml(dimText)}</span>` : ""}
+              ${dimText ? `<span class="rx-ann-dims" style="white-space:nowrap">${annEscapeHtml(dimText)}</span>` : ""}
             </div>
             <span data-ann-role="statusMsg" style="${st.statusMsg ? "" : "display:none;"}font-size:11.5px;color:var(--rx-accent);flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${annEscapeHtml(st.statusMsg)}">${annEscapeHtml(st.statusMsg)}</span>
-            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-              <button type="button" class="btn btn-sm" data-ann-act="copy" ${st.baseImage ? "" : "disabled"}>${annIconSvg("clipboard", 12)}<span>${ru ? "Копировать" : "Copy"}</span></button>
-              <button type="button" class="btn btn-sm btn-primary" data-ann-act="attach" ${st.baseImage ? "" : "disabled"}>${annIconSvg("check", 12)}<span>${ru ? "Готово · Вставить в чат" : "Done · Attach"}</span></button>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:auto">
+              <button type="button" class="btn btn-sm" style="white-space:nowrap" data-ann-act="copy" ${st.baseImage && !st.copying ? "" : "disabled"} title="${ru ? `Копировать (${modKey}C)` : `Copy (${modKey}C)`}">${annIconSvg("clipboard", 12)}<span>${ru ? "Копировать" : "Copy"}</span></button>
+              <button type="button" class="btn btn-sm btn-primary" style="white-space:nowrap" data-ann-act="attach" ${st.baseImage && !st.attaching ? "" : "disabled"} title="${ru ? `Вставить в чат (${modKey}Enter)` : `Attach to chat (${modKey}Enter)`}">${annIconSvg("check", 12)}<span>${ru ? "Готово · Вставить в чат" : "Done · Attach"}</span></button>
             </div>
           </div>
         </div>
@@ -992,7 +1121,10 @@ function createScreenshotAnnotator(options) {
       fitCanvasDisplay();
       attachCanvasEvents();
       if (win && typeof win.requestAnimationFrame === "function") {
-        win.requestAnimationFrame(() => fitCanvasDisplay());
+        fitRafId = win.requestAnimationFrame(() => {
+          fitRafId = 0;
+          if (st.open) fitCanvasDisplay();
+        });
       }
     }
     if (stageEl && typeof stageEl.addEventListener === "function") {
@@ -1001,18 +1133,18 @@ function createScreenshotAnnotator(options) {
         if (st.zoom > 1 && !(ev.ctrlKey || ev.metaKey)) return;
         if (typeof ev.preventDefault === "function") ev.preventDefault();
         const delta = (ev.deltaY || 0) < 0 ? 0.15 : -0.15;
-        st.zoom = Math.max(0.5, Math.min(4, Math.round((st.zoom + delta) * 100) / 100));
-        fitCanvasDisplay();
+        applyZoom(st.zoom + delta);
       }, { passive: false });
     }
     if (fileInputEl) {
-      fileInputEl.addEventListener("change", () => {
-        const f = fileInputEl.files && fileInputEl.files[0];
-        fileInputEl.value = "";
-        if (!f || typeof FileReader === "undefined") return;
+      const boundInput = fileInputEl;
+      boundInput.addEventListener("change", () => {
+        const f = boundInput.files && boundInput.files[0];
+        boundInput.value = "";
+        if (!st.open || !f || typeof FileReader === "undefined") return;
         const reader = new FileReader();
         reader.onload = () => {
-          if (typeof reader.result === "string") loadImageDataUrl(reader.result);
+          if (st.open && typeof reader.result === "string") loadImageDataUrl(reader.result);
         };
         reader.onerror = () => {
           if (!st.open) return;
@@ -1028,39 +1160,52 @@ function createScreenshotAnnotator(options) {
     if (!mountEl || typeof mountEl.querySelectorAll !== "function") return false;
     const tBtns = mountEl.querySelectorAll("[data-ann-tool]");
     for (let i = 0; i < tBtns.length; i += 1) {
-      if (tBtns[i].classList) tBtns[i].classList.toggle("is-active", tBtns[i].getAttribute("data-ann-tool") === st.tool);
+      const on = tBtns[i].getAttribute("data-ann-tool") === st.tool;
+      if (tBtns[i].classList) tBtns[i].classList.toggle("is-active", on);
+      if (typeof tBtns[i].setAttribute === "function") tBtns[i].setAttribute("aria-pressed", on ? "true" : "false");
     }
     const cBtns = mountEl.querySelectorAll("[data-ann-color]");
     for (let i = 0; i < cBtns.length; i += 1) {
-      if (cBtns[i].classList) cBtns[i].classList.toggle("is-active", cBtns[i].getAttribute("data-ann-color") === st.color);
+      const on = cBtns[i].getAttribute("data-ann-color") === st.color;
+      if (cBtns[i].classList) cBtns[i].classList.toggle("is-active", on);
+      if (typeof cBtns[i].setAttribute === "function") cBtns[i].setAttribute("aria-pressed", on ? "true" : "false");
     }
     const sBtns = mountEl.querySelectorAll("[data-ann-size]");
     for (let i = 0; i < sBtns.length; i += 1) {
-      if (sBtns[i].classList) sBtns[i].classList.toggle("is-active", sBtns[i].getAttribute("data-ann-size") === st.sizeId);
+      const on = sBtns[i].getAttribute("data-ann-size") === st.sizeId;
+      if (sBtns[i].classList) sBtns[i].classList.toggle("is-active", on);
+      if (typeof sBtns[i].setAttribute === "function") sBtns[i].setAttribute("aria-pressed", on ? "true" : "false");
     }
     return tBtns.length > 0;
+  }
+
+  function selectTool(toolId) {
+    if (!toolId) return;
+    st.tool = toolId;
+    const hadPendingText = Boolean(st.pendingTextPos);
+    st.pendingTextPos = null;
+    if (hadPendingText || !syncToolbarSelectionInPlace()) render();
   }
 
   function handleClick(e) {
     if (!st.open || !e || !e.target || typeof e.target.closest !== "function") return;
     const toolBtn = e.target.closest("[data-ann-tool]");
     if (toolBtn) {
-      st.tool = toolBtn.getAttribute("data-ann-tool") || "pencil";
-      const hadPendingText = Boolean(st.pendingTextPos);
-      st.pendingTextPos = null;
-      if (hadPendingText || !syncToolbarSelectionInPlace()) render();
+      selectTool(toolBtn.getAttribute("data-ann-tool") || "pencil");
       return;
     }
     const colBtn = e.target.closest("[data-ann-color]");
     if (colBtn) {
       st.color = colBtn.getAttribute("data-ann-color") || "#ef4444";
       if (!syncToolbarSelectionInPlace()) render();
+      else if (st.pendingTextPos) redrawCanvas();
       return;
     }
     const szBtn = e.target.closest("[data-ann-size]");
     if (szBtn) {
       st.sizeId = szBtn.getAttribute("data-ann-size") || "m";
       if (!syncToolbarSelectionInPlace()) render();
+      else if (st.pendingTextPos) redrawCanvas();
       return;
     }
     const actEl = e.target.closest("[data-ann-act]");
@@ -1072,9 +1217,9 @@ function createScreenshotAnnotator(options) {
     else if (act === "undo") undo();
     else if (act === "redo") redo();
     else if (act === "clear") clearStrokes();
-    else if (act === "zoom-in") { st.zoom = Math.min(4, Math.round((st.zoom + 0.25) * 100) / 100); fitCanvasDisplay(); }
-    else if (act === "zoom-out") { st.zoom = Math.max(0.5, Math.round((st.zoom - 0.25) * 100) / 100); fitCanvasDisplay(); }
-    else if (act === "zoom-reset") { st.zoom = 1; fitCanvasDisplay(); }
+    else if (act === "zoom-in") applyZoom(st.zoom + 0.25);
+    else if (act === "zoom-out") applyZoom(st.zoom - 0.25);
+    else if (act === "zoom-reset") applyZoom(1);
     else if (act === "capture") captureCleanWindow();
     else if (act === "clipboard") loadFromClipboard();
     else if (act === "pick-file" && fileInputEl) fileInputEl.click();
@@ -1145,6 +1290,66 @@ function createScreenshotAnnotator(options) {
       redo();
       return true;
     }
+    const rawTarget = (typeof e.composedPath === "function" && e.composedPath()[0]) || e.target;
+    const rawTag = rawTarget && rawTarget.tagName ? String(rawTarget.tagName).toUpperCase() : "";
+    const inTextField = role === "noteInput" || rawTag === "INPUT" || rawTag === "TEXTAREA";
+    const isCopyKey = e.code === "KeyC" || keyLow === "c" || keyLow === "с";
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && isCopyKey && !inTextField && st.baseImage) {
+      const selStr = win && typeof win.getSelection === "function" ? String(win.getSelection() || "") : "";
+      if (!selStr) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        handleCopyOnly();
+        return true;
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "Enter" && st.baseImage) {
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+      handleAttachToChat();
+      return true;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && st.baseImage) {
+      if (e.code === "Equal" || e.code === "NumpadAdd" || e.key === "+" || e.key === "=") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        applyZoom(st.zoom + 0.25);
+        return true;
+      }
+      if (e.code === "Minus" || e.code === "NumpadSubtract" || e.key === "-") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        applyZoom(st.zoom - 0.25);
+        return true;
+      }
+      if (e.code === "Digit0" || e.code === "Numpad0") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        applyZoom(1);
+        return true;
+      }
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !inTextField) {
+      const codeToolMap = {
+        Digit1: "pencil",
+        Digit2: "arrow",
+        Digit3: "rect",
+        Digit4: "highlight",
+        Digit5: "text",
+        Digit6: "blur",
+        KeyP: "pencil",
+        KeyB: "pencil",
+        KeyA: "arrow",
+        KeyR: "rect",
+        KeyH: "highlight",
+        KeyM: "highlight",
+        KeyT: "text",
+        KeyX: "blur",
+      };
+      const mappedTool = e.code ? codeToolMap[e.code] : "";
+      if (mappedTool) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        selectTool(mappedTool);
+        return true;
+      }
+    }
     return false;
   }
 
@@ -1160,7 +1365,7 @@ function createScreenshotAnnotator(options) {
         if (blob && typeof FileReader !== "undefined") {
           const reader = new FileReader();
           reader.onload = () => {
-            if (typeof reader.result === "string") loadImageDataUrl(reader.result);
+            if (st.open && typeof reader.result === "string") loadImageDataUrl(reader.result);
           };
           reader.readAsDataURL(blob);
           if (typeof e.preventDefault === "function") e.preventDefault();
@@ -1171,6 +1376,18 @@ function createScreenshotAnnotator(options) {
     return false;
   }
 
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    close();
+    if (mountEl && typeof mountEl.removeEventListener === "function") {
+      try {
+        mountEl.removeEventListener("click", handleClick);
+        mountEl.removeEventListener("input", handleInput);
+      } catch (_e) {}
+    }
+  }
+
   if (mountEl && typeof mountEl.addEventListener === "function") {
     mountEl.addEventListener("click", handleClick);
     mountEl.addEventListener("input", handleInput);
@@ -1179,6 +1396,7 @@ function createScreenshotAnnotator(options) {
   return {
     open,
     close,
+    destroy,
     isOpen,
     undo,
     redo,

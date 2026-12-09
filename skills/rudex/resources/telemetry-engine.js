@@ -403,6 +403,7 @@ function createEmptyTelemetry() {
     isGenerating: false,
     phase: "idle",
     currentTps: 0,
+    lastActiveTps: 0,
     lastAvgTps: 0,
     peakTps: 0,
     lastDurSec: 0,
@@ -762,7 +763,7 @@ function createTelemetryEngine(options = {}) {
       }
     }
     const rawLen = readCheapTextLen(node);
-    if (cached !== undefined && cached.len === rawLen && cached.internalVer === internalDomVersion) {
+    if (cached !== undefined && rawLen >= 0 && cached.len === rawLen && cached.internalVer === internalDomVersion) {
       if (hasDomVer) cached.domVer = domVer;
       cached.checkedAt = nowMs;
       return cached.tok;

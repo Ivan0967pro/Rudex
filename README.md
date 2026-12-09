@@ -4,7 +4,7 @@
   <p><strong>Русский интерфейс, студия кастомизации, реальные лимиты, стабильный голос и фоновое управление ПК для Google Antigravity 2.0</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.3.3-d97757?style=flat-square" alt="Version 6.3.3" />
+    <img src="https://img.shields.io/badge/version-6.4.0-d97757?style=flat-square" alt="Version 6.4.0" />
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" />
     <img src="https://img.shields.io/badge/locale-RU%20%E2%86%94%20EN-788c5d?style=flat-square" alt="RU / EN" />
@@ -17,7 +17,7 @@
     <a href="#скриншоты">Скриншоты</a> ·
     <a href="#горячие-клавиши">Горячие клавиши</a> ·
     <a href="#приватность-безопасность-и-откат">Приватность и откат</a> ·
-    <a href="#что-нового-в-v633">Что нового в v6.3.3</a>
+    <a href="#что-нового-в-v640">Что нового в v6.4.0</a>
   </p>
 </div>
 
@@ -212,12 +212,25 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-## Что нового в v6.3.3
+## Что нового в v6.4.0
+
+- **Мульти-VPS SSH-флот (`rudex-ssh`) и мастер добавления серверов в 3 режимах** — параллельное выполнение команд (`hosts`/`tasks`), потоковая передача и diff файлов между серверами, плюс удобное подключение в *Studio → Агент → Серверы (VPS)*: **логин и пароль** (одноразовая установка Ed25519-ключа через временный `SSH_ASKPASS` без `sshpass` и без сохранения пароля), **быстрое SSH-сопряжение (`RDXVPS1:...`)** через одну команду на сервере и короткий ответный токен (с проверкой `known_hosts` и сохранением приватного ключа локально), а также **вставка/выбор SSH-ключа** и быстрый разбор `ssh user@host -p PORT`.
+- **Постоянное управление Android через ADB (`rudex-phone`) и переключатель в Studio** — нативный TCP smartsocket + пул постоянных shell-сессий, компактное UI-дерево, inline JPEG-скриншоты и `sync:`-передача файлов; в *Studio → Агент → ПК и ADB* добавлены полноценные тумблеры `enabled`, `readOnly` и `autoInjectHint` со сквозной синхронизацией (`rudex_phone_config.json`, `mcp_config.json`, `PreToolUse` и немедленный отказ `PHONE_DISABLED`).
+- **Надёжность голосовой диктовки и авто-возобновление при обрыве** — исправлен поиск русской кнопки микрофона (`«Записать голосовую заметку»` / `chat-composer-mic`), защита активных дорожек и HTTP-fetch потоков в `stopOrphanedDictationStreams`, поиск `sessionId` в хвосте `SendAudioChunk`, очистка устаревшего `content-length`, ограниченное авто-возобновление транзиентных обрывов (до 3 попыток без потери текста и с мгновенной отменой пользователем) и перевод баннера ошибки в `dictionary-ru.json` (4152 записи).
+- **Ускорение и чистка PC Control (`rudex-pc`, Windows C# & Unix)** — строгий парсер `JsonLite`, устранение утечек COM/GDI/bitmap, замена polling-ожиданий на `Monitor.PulseAll`/`ManualResetEventSlim`, Win32 Job Object для дочерних shell-процессов, живой Per-Monitor DPI `EnumDisplayMonitors`, IHDR-чтение PNG и устранение лишних копий на Unix; обновлён бинарник `rudex-pc.exe`.
+- **Редактор скриншотов, сезонные эффекты, Studio UI и кроссплатформенный рестарт** — адаптивный тулбар и центрирование пустого экрана аннотатора, раскладко-независимые RU/EN шорткаты, авто-пауза сезонных эффектов при открытом редакторе, исправление `versionGuard` в `electron-shell.js`, встроенный отложенный рестарт `install.js --relaunch [--delay 5] [--resume-chat auto]` с одноразовым возвратом в текущий чат, а также портативность и упаковка для Windows, macOS и Linux.
+
+<details>
+<summary><strong>История изменений v6.3.3</strong></summary>
+
+### v6.3.3
 
 - **Плавный выбор цвета в палитрах без лагов и 100% загрузки ядра** — `applyFast()` в `theme-engine.js` переведён с пересборки полного 97 КБ `<style>` на каждый кадр (`60–240 Гц`) на адаптивный throttle (`85 мс`, ~11–12 Гц от конца предыдущей перерисовки) с мгновенным первым кадром (`0 мс` задержки) и доводкой через `170 мс` после паузы или сразу по `change` (`flushFast()`).
 - **Без DOM-сканов и пересборки атласа спрайтов при перетаскивании** — во время активного движения по палитре/ползункам (`isFastDrag`) при неизменной структуре темы пропускаются `syncComposerPartsNow()`, `syncEmptyAgentResponsesNow()`, `syncHiddenElementsShield()`, `applyWallpaper()` (если параметры обоев не менялись), сброс атласа частиц `syncAutumnEngine()` / `clearSpriteCache()` и переключение `existing.disabled`, а итоговое состояние аккуратно применяется один раз на остановке/отпускании.
 - **Плавный предпросмотр Studio и отказ от спама titlebar IPC / DWM** — `syncTheme()` внутри `applyThemeFastToHost()` коалесится через `requestAnimationFrame` (нативные 60–144 FPS для самого окна Studio без лишних forced layout), а `agy-studio:sync-titlebar-overlay` и Win32 `setTitleBarOverlay` переведены на debounce `140 мс`; из сигнатуры заголовка убрано неиспользуемое поле `cardBg` (0 IPC при перетаскивании «Фон карточек», акцента и границ).
 - **Чистый DOM-апдейт в `studio-panel.js`** — `handleAppearanceFieldInput()` и `markAppearanceDirty()` больше не сканируют `.theme-card`, `.accent-dot-btn` и кнопки футера на каждый пиксель, если тема уже `custom` и dirty-состояние не менялось; отпускание `<input type="color">` / `<input type="range">` и коммит инспектора элементов сразу вызывают полную синхронизацию.
+
+</details>
 
 <details>
 <summary><strong>История изменений v6.3.2</strong></summary>

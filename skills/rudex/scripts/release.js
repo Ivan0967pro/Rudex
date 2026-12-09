@@ -36,8 +36,8 @@ function resolveGhExecutable(env = process.env) {
   for (const cand of candidates) {
     if (cand && fs.existsSync(cand)) return cand;
   }
-  const whichCmd = process.platform === "win32" ? "where" : "which";
-  const r = spawnSync(whichCmd, ["gh"], { encoding: "utf8", windowsHide: true });
+  const whichCmd = process.platform === "win32" ? "where.exe" : "which";
+  const r = spawnSync(whichCmd, ["gh"], { encoding: "utf8", timeout: 3000, windowsHide: true });
   if (r && r.status === 0 && r.stdout && r.stdout.trim()) {
     return r.stdout.trim().split(/\r?\n/)[0].trim();
   }
@@ -131,6 +131,8 @@ function validateReleaseReadiness(repoRoot = REPO_ROOT, opts = {}) {
     "uninstall.sh",
     "skills/rudex/scripts/hook-runner.sh",
     "skills/rudex/pc-engine/pc-runner.sh",
+    "skills/rudex/ssh-engine/ssh-runner.sh",
+    "skills/rudex/phone-engine/phone-runner.sh",
   ];
   for (const rel of posixScripts) {
     const full = path.join(repoRoot, rel);
@@ -146,6 +148,8 @@ function validateReleaseReadiness(repoRoot = REPO_ROOT, opts = {}) {
     "Install-Rudex.cmd",
     "Uninstall-Rudex.cmd",
     "skills/rudex/scripts/hook-runner.cmd",
+    "skills/rudex/ssh-engine/ssh-runner.cmd",
+    "skills/rudex/phone-engine/phone-runner.cmd",
     "skills/rudex/pc-engine/src/build.ps1",
   ];
   for (const rel of winScripts) {
@@ -328,10 +332,15 @@ async function buildAndVerifyReleaseArtifacts(options = {}) {
       "uninstall.sh",
       "skills/rudex/scripts/hook-runner.sh",
       "skills/rudex/pc-engine/pc-runner.sh",
+      "skills/rudex/ssh-engine/ssh-runner.sh",
+      "skills/rudex/phone-engine/phone-runner.sh",
       "skills/rudex/scripts/install.js",
       "skills/rudex/scripts/uninstall.js",
       "skills/rudex/scripts/rudex-hook.js",
+      "skills/rudex/scripts/chrome-devtools-launcher.mjs",
       "skills/rudex/pc-engine/rudex-pc-unix.js",
+      "skills/rudex/ssh-engine/rudex-ssh.js",
+      "skills/rudex/phone-engine/rudex-phone.js",
       "skills/rudex-pc/scripts/rudex-motion.js",
     ]);
 
@@ -351,6 +360,8 @@ async function buildAndVerifyReleaseArtifacts(options = {}) {
         "uninstall.sh",
         path.join("skills", "rudex", "scripts", "hook-runner.sh"),
         path.join("skills", "rudex", "pc-engine", "pc-runner.sh"),
+        path.join("skills", "rudex", "ssh-engine", "ssh-runner.sh"),
+        path.join("skills", "rudex", "phone-engine", "phone-runner.sh"),
       ]) {
         const shFull = path.join(found.sourceDir, shRel);
         if (fs.existsSync(shFull) && fs.readFileSync(shFull, "utf8").includes("\r")) {
@@ -362,6 +373,8 @@ async function buildAndVerifyReleaseArtifacts(options = {}) {
         "Install-Rudex.cmd",
         "Uninstall-Rudex.cmd",
         path.join("skills", "rudex", "scripts", "hook-runner.cmd"),
+        path.join("skills", "rudex", "ssh-engine", "ssh-runner.cmd"),
+        path.join("skills", "rudex", "phone-engine", "phone-runner.cmd"),
         path.join("skills", "rudex", "pc-engine", "src", "build.ps1"),
       ]) {
         const winFull = path.join(found.sourceDir, winRel);
@@ -484,7 +497,14 @@ async function runCli() {
 
   if (!skipTests) {
     console.log("Running Rudex test suite before building release...");
-    const testRun = spawnSync(process.execPath, ["--test", path.join(REPO_ROOT, "tests", "rudex.test.js")], {
+    const suiteFiles = [
+      "rudex.test.js",
+      "rudex-ssh.test.js",
+      "rudex-phone.test.js",
+      "rudex-pc-unix.test.js",
+      "chrome-devtools-launcher.test.js",
+    ].map((f) => path.join(REPO_ROOT, "tests", f)).filter((p) => fs.existsSync(p));
+    const testRun = spawnSync(process.execPath, ["--test", ...suiteFiles], {
       cwd: REPO_ROOT,
       stdio: "inherit",
       windowsHide: true,

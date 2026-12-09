@@ -11,6 +11,7 @@ const os = require("os");
 const path = require("path");
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const UUID_GLOBAL_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const LAYOUT_KEY_PREFIX = "antigravity-multi-conversation-layout-v3-";
 
 // NOTE: "Code Cache" is intentionally excluded — deleting V8 bytecode caches degrades Electron startup speed.
@@ -197,7 +198,7 @@ function collectKnownConversationIds(geminiDir) {
  * Analyzes app_storage.json for stale multi-conversation layout entries whose
  * conversations no longer exist on disk.
  */
-function analyzeAppStorageBloat(userDataDir, geminiDir) {
+function analyzeAppStorageBloatInternal(userDataDir, geminiDir, includeParsed) {
   const out = {
     exists: false,
     bytes: 0,
@@ -206,15 +207,25 @@ function analyzeAppStorageBloat(userDataDir, geminiDir) {
     staleLayoutKeys: [],
     estimatedReclaimBytes: 0,
   };
-  if (!userDataDir || typeof userDataDir !== "string") return out;
+  let parsedOut = null;
+  let malformed = false;
+  if (!userDataDir || typeof userDataDir !== "string") {
+    return includeParsed ? { analysis: out, parsed: null, malformed: false } : out;
+  }
   const storagePath = path.join(userDataDir, "app_storage.json");
-  if (!fs.existsSync(storagePath)) return out;
+  if (!fs.existsSync(storagePath)) {
+    return includeParsed ? { analysis: out, parsed: null, malformed: false } : out;
+  }
   try {
     const raw = fs.readFileSync(storagePath, "utf8");
     out.exists = true;
     out.bytes = Buffer.byteLength(raw, "utf8");
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return out;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      malformed = true;
+      return includeParsed ? { analysis: out, parsed: null, malformed } : out;
+    }
+    parsedOut = parsed;
     const keys = Object.keys(parsed);
     out.totalKeys = keys.length;
 
@@ -232,7 +243,7 @@ function analyzeAppStorageBloat(userDataDir, geminiDir) {
           try { liveText = JSON.stringify(liveVal); } catch {}
         }
         if (liveText) {
-          const refUuids = liveText.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || [];
+          const refUuids = liveText.match(UUID_GLOBAL_RE) || [];
           for (let r = 0; r < refUuids.length; r += 1) {
             knownIds.add(refUuids[r].toLowerCase());
           }
@@ -245,7 +256,7 @@ function analyzeAppStorageBloat(userDataDir, geminiDir) {
       out.layoutKeys += 1;
       if (!canVerify) continue;
       const tail = k.slice(LAYOUT_KEY_PREFIX.length);
-      const uuids = tail.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || [];
+      const uuids = tail.match(UUID_GLOBAL_RE) || [];
       if (uuids.length > 0 && uuids.every((u) => !knownIds.has(u.toLowerCase()))) {
         out.staleLayoutKeys.push(k);
         let valStr = "";
@@ -256,8 +267,14 @@ function analyzeAppStorageBloat(userDataDir, geminiDir) {
         out.estimatedReclaimBytes += Buffer.byteLength(k, "utf8") + Buffer.byteLength(valStr, "utf8") + 10;
       }
     }
-  } catch {}
-  return out;
+  } catch {
+    malformed = out.exists;
+  }
+  return includeParsed ? { analysis: out, parsed: parsedOut, malformed } : out;
+}
+
+function analyzeAppStorageBloat(userDataDir, geminiDir) {
+  return analyzeAppStorageBloatInternal(userDataDir, geminiDir, false);
 }
 
 /**
@@ -280,7 +297,7 @@ function pruneStaleAppStorage(options = {}) {
   }
   const storagePath = path.join(userDataDir, "app_storage.json");
 
-  const analysis = analyzeAppStorageBloat(userDataDir, geminiDir);
+  const { analysis, parsed, malformed } = analyzeAppStorageBloatInternal(userDataDir, geminiDir, true);
   if (!analysis.exists || analysis.staleLayoutKeys.length === 0) {
     return {
       ok: true,
@@ -293,9 +310,7 @@ function pruneStaleAppStorage(options = {}) {
   }
 
   try {
-    const raw = fs.readFileSync(storagePath, "utf8");
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (malformed || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return {
         ok: false,
         dryRun,
@@ -306,7 +321,7 @@ function pruneStaleAppStorage(options = {}) {
         freedBytes: 0,
       };
     }
-    const bytesBefore = Buffer.byteLength(raw, "utf8");
+    const bytesBefore = analysis.bytes;
     for (let i = 0; i < analysis.staleLayoutKeys.length; i += 1) {
       delete parsed[analysis.staleLayoutKeys[i]];
     }
@@ -506,8 +521,8 @@ function inspectCacheDiagnostics(options = {}) {
         if (!/\.tmp-/.test(top[i])) continue;
         const fp = path.join(userDataDir, top[i]);
         try {
-          const st = fs.statSync(fp);
-          if (st.isFile() && (st.mtimeMs || 0) < cutoff) {
+          const st = fs.lstatSync(fp);
+          if (!st.isSymbolicLink() && st.isFile() && (st.mtimeMs || 0) < cutoff) {
             rudexTempBytes += st.size || 0;
             rudexTempFiles += 1;
           }
@@ -518,7 +533,7 @@ function inspectCacheDiagnostics(options = {}) {
 
   const appStorage = analyzeAppStorageBloat(userDataDir, geminiDir);
   const promptCache = samplePromptCacheMetrics(geminiDir, 20);
-  const lsTuning = computeOptimalLsTuning(opt);
+  const lsTuning = computeOptimalLsTuning(opt, options.platform ? { platform: options.platform } : {});
 
   return {
     checkedAt: Date.now(),
@@ -553,10 +568,8 @@ function countFilesInDirSafe(dirPath, maxDepth = 6) {
   return count;
 }
 
-const CHROMIUM_LIVE_CACHE_FILE_RE = /^(?:index|the-real-index|LOCK|data_\d+|f_[0-9a-f]+|.+_[0-9a-f]+)$/i;
-
-function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex) {
-  if (!dirPath || !fs.existsSync(dirPath)) return;
+function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex, depth = 0, maxDepth = 32) {
+  if (!dirPath || depth > maxDepth || !fs.existsSync(dirPath)) return;
   if (preserveLivePosixIndex) {
     // On POSIX while Electron/Chromium is running, NEVER unlink cache data_*/f_* files underneath
     // a live index (corrupts active cache and leaves unlinked open inodes returning bogus freedBytes).
@@ -575,13 +588,9 @@ function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex) {
     const full = path.join(dirPath, ent.name);
     if (ent.isSymbolicLink()) continue;
     if (ent.isDirectory()) {
-      emptyDirContentsSafe(full, stats, preserveLivePosixIndex);
+      emptyDirContentsSafe(full, stats, preserveLivePosixIndex, depth + 1, maxDepth);
       try { fs.rmdirSync(full); } catch {}
     } else if (ent.isFile()) {
-      if (preserveLivePosixIndex && CHROMIUM_LIVE_CACHE_FILE_RE.test(ent.name)) {
-        stats.skippedLocked += 1;
-        continue;
-      }
       let sz = 0;
       try { sz = fs.statSync(full).size || 0; } catch {}
       try {
@@ -644,8 +653,8 @@ function cleanSafeCaches(options = {}) {
         if (!/\.tmp-/.test(top[i])) continue;
         const fp = path.join(userDataDir, top[i]);
         try {
-          const st = fs.statSync(fp);
-          if (st.isFile() && (st.mtimeMs || 0) < cutoff) {
+          const st = fs.lstatSync(fp);
+          if (!st.isSymbolicLink() && st.isFile() && (st.mtimeMs || 0) < cutoff) {
             fs.unlinkSync(fp);
             stats.freedBytes += st.size || 0;
             stats.removedFiles += 1;

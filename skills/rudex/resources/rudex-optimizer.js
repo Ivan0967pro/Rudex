@@ -1037,6 +1037,7 @@ html[data-rudex-dictating="1"] [data-rudex-comp-toolbar="1"] {
     // Preserve stock Antigravity's native red recording circle (.bg-red-500 text-white) and its 3 white animated Ftb waveform bars!
     // Only outline the mic button in red when microphone permission/hardware genuinely fails.
     lines.push(`
+html[data-rudex-mic-error="1"] button[data-testid="chat-composer-mic"],
 html[data-rudex-mic-error="1"] button[data-tooltip-id="input-send-button-record-tooltip"],
 html[data-rudex-mic-error="1"] button[aria-label="Stop recording"],
 html[data-rudex-mic-error="1"] button[aria-label="Остановить запись"] {
@@ -1105,6 +1106,14 @@ html.light #rudex-voice-badge.is-mic-error {
 #rudex-voice-badge.is-mic-error .rx-vb-dot {
   background: #ef4444;
   box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.22), 0 0 8px rgba(239, 68, 68, 0.78);
+}
+#rudex-voice-badge.is-reconnecting {
+  border-color: rgba(245, 158, 11, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(245, 158, 11, 0.26), 0 6px 20px rgba(0, 0, 0, 0.36);
+}
+#rudex-voice-badge.is-reconnecting .rx-vb-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22), 0 0 8px rgba(245, 158, 11, 0.78);
 }
 @keyframes rxVoicePulse {
   0%, 100% { transform: scale(1); opacity: 1; }
@@ -1555,11 +1564,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   const safeInit = JSON.stringify(initialConfig || {});
   const accountExtractorSrc = extractAccountIdentityFromRpcPayload.toString();
   const quotaExtractorSrc = extractQuotaFromRpcPayload.toString();
+  const cleanDictationSrc = cleanDictationText.toString();
   const patchStartSrc = patchStreamAudioStartPayload.toString();
   const patchMendelSrc = patchMendelVoiceExperimentsPayload.toString();
   const guardInterimSrc = guardInterimTranscript.toString();
   const reconcileFinalSrc = reconcileVerbatimFinalTranscript.toString();
   const dedupeTranscriptionSrc = dedupeDictationTranscription.toString();
+  const isSendActionBtnSrc = isSendActionButton.toString();
+  const findNativeDictBtnSrc = findNativeDictationButton.toString();
   return `(() => {
   "use strict";
   const _pmOrigin = (() => {
@@ -1627,6 +1639,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   }, ${safeInit});
 
   let orphanMicSweepTimer = null;
+  let activeFetchVoiceUntil = 0;
   const liveDictationStreams = new Set();
   function clearOrphanMicSweep() {
     if (orphanMicSweepTimer != null) {
@@ -1640,7 +1653,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       const now = Date.now();
       for (const st of Array.from(cloudStreamsById.values())) {
         if (!st) continue;
-        const lastAct = Math.max(Number(st.lastAudioChunkAt) || 0, Number(st.lastInterimAt) || 0, Number(st.createdAt) || 0);
+        const lastAct = Math.max(Number(st.lastActivityAt) || 0, Number(st.lastAudioChunkAt) || 0, Number(st.lastInterimAt) || 0, Number(st.createdAt) || 0);
         if (lastAct > 0 && now - lastAct > 60000) {
           cleanupCloudStream(st);
         }
@@ -1653,11 +1666,12 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       if (liveDictationStreams.size === 0) return;
       if (!forceAll) {
         sweepStaleCloudStreams();
-        if (cloudStreamsById.size > 0) return;
+        if (cloudStreamsById.size > 0 || (activeFetchVoiceUntil > 0 && Date.now() < activeFetchVoiceUntil)) return;
+        if (voiceReconnect.active || voiceReconnect.awaitingStart) return;
       }
       const docRef = typeof document !== "undefined" && document ? document : (_win && _win.document ? _win.document : null);
       if (!forceAll && docRef && typeof docRef.querySelector === "function") {
-        const activeBtn = docRef.querySelector('button[aria-label="Stop recording"], button[aria-label="Остановить запись"], button[aria-label="Cancel recording"], button[aria-label="Отменить запись"], [data-testid="voice-call-controls"]');
+        const activeBtn = docRef.querySelector('[data-rudex-comp-mic-active="1"], [data-testid="chat-composer-mic"][aria-pressed="true"], [data-testid="aux-pane-floating-composer-mic"][aria-pressed="true"], [data-testid="chat-composer-dictation-finalizing"], button[aria-label="Stop recording"], button[aria-label="Остановить запись"], button[aria-label*="stop dictat" i], button[aria-label*="останов" i][aria-label*="запис" i], button[aria-label="Cancel recording"], button[aria-label="Отменить запись"], [data-testid="voice-call-controls"]');
         if (activeBtn) return;
       }
       const now = Date.now();
@@ -1738,6 +1752,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       cfg.voiceEnabled = false;
       safeClearTimeout(orphanMicSweepTimer);
       orphanMicSweepTimer = null;
+      activeFetchVoiceUntil = 0;
+      try { cancelAutoResume(true, true); } catch (_e) {}
       safeClearTimeout(mendelProbeTimer);
       mendelProbeTimer = null;
       mendelProbeInFlight = false;
@@ -1792,11 +1808,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
   ${accountExtractorSrc}
   ${quotaExtractorSrc}
+  ${cleanDictationSrc}
   ${patchStartSrc}
   ${patchMendelSrc}
   ${guardInterimSrc}
   ${reconcileFinalSrc}
   ${dedupeTranscriptionSrc}
+  ${isSendActionBtnSrc}
+  ${findNativeDictBtnSrc}
 
   const mendelWsStreamIds = new Set();
   const mendelPollFns = new Map();
@@ -2479,23 +2498,199 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   }
 
   function cleanText(text) {
-    if (!cfg.voiceTextCleanup || typeof text !== "string" || !text) return text;
-    const lead = /^\\s/.test(text);
-    const trail = /\\s$/.test(text);
-    let out = text.replace(/[ \\t]{2,}/g, " ").trim();
-    if (!out) return lead || trail ? " " : "";
-    out = out.replace(/\\s+([.,!?;:])/g, "$1");
-    out = out
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])(?:антигра[еюи]те|анти\\s*гравити)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1Antigravity")
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])(?:ру\\s+декс|рудекс)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1Rudex")
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])(?:ги[тд]\\s*ха[бх]|ги[тд]ха)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1GitHub")
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])кишировани([еяюи]|ем|ям|ями|ях)(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1кэшировани$2")
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])пауэр\\s+шелл(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1PowerShell")
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])тайп\\s+скрипт(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1TypeScript")
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])джава\\s+скрипт(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1JavaScript")
-      .replace(/(^|[^\\p{L}\\p{M}\\p{N}_])веб\\s+сокет(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1WebSocket");
-    out = out.replace(/(^|[^\\p{L}\\p{M}\\p{N}_])([\\p{L}\\p{M}]{3,})\\s+\\2(?=$|[^\\p{L}\\p{M}\\p{N}_])/giu, "$1$2");
-    return (lead ? " " : "") + out + (trail ? " " : "");
+    return cfg.voiceTextCleanup ? cleanDictationText(text) : text;
+  }
+
+  // Bounded, user-cancellable auto-resume when Antigravity's upstream StreamAudioTranscription drops mid-session
+  const VOICE_RECONNECT_DELAYS = [600, 1500, 3000];
+  const VOICE_RECONNECT_HEALTHY_MS = 20000;
+  const VOICE_RECONNECT_START_GUARD_MS = 6000;
+  const voiceReconnect = {
+    timer: null,
+    startGuardTimer: null,
+    healthyTimer: null,
+    attempts: 0,
+    active: false,
+    awaitingStart: false,
+    dismissBannerPending: false,
+    cancelBound: false,
+  };
+  const onUserCancelReconnectClick = (ev) => {
+    if (!ev || ev.isTrusted === false) return;
+    const tgt = ev.target;
+    if (tgt && typeof tgt.closest === "function" && tgt.closest('button, [role="button"]')) {
+      cancelAutoResume(true, false);
+    }
+  };
+  const onUserCancelReconnectKey = (ev) => {
+    if (!ev || ev.isTrusted === false) return;
+    if (ev.key === "Escape" || (ev.key === "Enter" && !ev.shiftKey)) {
+      cancelAutoResume(true, false);
+    }
+  };
+  function detachReconnectCancelListeners() {
+    if (!voiceReconnect.cancelBound) return;
+    voiceReconnect.cancelBound = false;
+    try {
+      const docRef = typeof document !== "undefined" && document ? document : (_win && _win.document ? _win.document : null);
+      if (docRef && typeof docRef.removeEventListener === "function") {
+        docRef.removeEventListener("click", onUserCancelReconnectClick, true);
+        docRef.removeEventListener("keydown", onUserCancelReconnectKey, true);
+      }
+    } catch (_e) {}
+  }
+  function attachReconnectCancelListeners() {
+    if (voiceReconnect.cancelBound) return;
+    try {
+      const docRef = typeof document !== "undefined" && document ? document : (_win && _win.document ? _win.document : null);
+      if (docRef && typeof docRef.addEventListener === "function") {
+        docRef.addEventListener("click", onUserCancelReconnectClick, true);
+        docRef.addEventListener("keydown", onUserCancelReconnectKey, true);
+        voiceReconnect.cancelBound = true;
+      }
+    } catch (_e) {}
+  }
+  function clearReconnectHealthyTimer() {
+    if (voiceReconnect.healthyTimer != null) {
+      safeClearTimeout(voiceReconnect.healthyTimer);
+      voiceReconnect.healthyTimer = null;
+    }
+  }
+  function armReconnectHealthyTimer() {
+    clearReconnectHealthyTimer();
+    if (voiceReconnect.attempts <= 0 || !_setTimeout) return;
+    voiceReconnect.healthyTimer = safeSetTimeout(() => {
+      voiceReconnect.healthyTimer = null;
+      if (cloudStreamsById.size > 0) {
+        voiceReconnect.attempts = 0;
+      }
+    }, VOICE_RECONNECT_HEALTHY_MS);
+  }
+  function cancelAutoResume(resetAttempts, silent) {
+    const wasBusy = Boolean(voiceReconnect.active || voiceReconnect.awaitingStart);
+    if (voiceReconnect.timer != null) {
+      safeClearTimeout(voiceReconnect.timer);
+      voiceReconnect.timer = null;
+    }
+    if (voiceReconnect.startGuardTimer != null) {
+      safeClearTimeout(voiceReconnect.startGuardTimer);
+      voiceReconnect.startGuardTimer = null;
+    }
+    voiceReconnect.active = false;
+    voiceReconnect.awaitingStart = false;
+    detachReconnectCancelListeners();
+    if (resetAttempts) {
+      clearReconnectHealthyTimer();
+      voiceReconnect.attempts = 0;
+      voiceReconnect.dismissBannerPending = false;
+    }
+    if (wasBusy && !silent && cloudStreamsById.size === 0 && cfg.voiceInputMode === "dictation_stt") {
+      emitVoiceState(false, { mode: "cloud", reconnecting: false });
+    }
+  }
+  function isTransientDictationError(parsed, isWsClose) {
+    if (isWsClose) return true;
+    let raw = "";
+    try {
+      const errObj = parsed && (parsed.error !== undefined ? parsed.error : (parsed.payload && parsed.payload.error));
+      if (typeof errObj === "string") raw = errObj;
+      else if (errObj && typeof errObj === "object") {
+        raw = [errObj.code, errObj.status, errObj.name, errObj.message].filter((v) => v != null).join(" ");
+      }
+      if (parsed && typeof parsed.message === "string") raw += " " + parsed.message;
+      if (parsed && typeof parsed.code !== "undefined") raw += " " + String(parsed.code);
+    } catch (_e) {}
+    const txt = String(raw || "").trim();
+    if (/permission|denied|not\\s*allowed|unauthenticated|unauthorized|forbidden|invalid_?argument|resource_?exhausted|quota|unsupported|microphone|no\\s+audio/i.test(txt)) {
+      return false;
+    }
+    if (!txt) return true;
+    return /network|lost\\s+connection|disconnect|unavailable|deadline|timeout|timed\\s*out|aborted|internal|reset|eof|broken\\s+pipe|closed|transport|stream|cancel|unknown|50[0234]|\\b1[34]\\b/i.test(txt);
+  }
+  function dismissStaleDictationErrorBanner() {
+    try {
+      const docRef = typeof document !== "undefined" && document ? document : (_win && _win.document ? _win.document : null);
+      if (!docRef || typeof docRef.querySelectorAll !== "function") return;
+      const errRe = /voice dictation error|voice dictation lost connection|ошибка голосового ввода|голосовой ввод потерял соединение/i;
+      const nodes = docRef.querySelectorAll('[role="alert"], [role="status"], div');
+      for (let i = nodes.length - 1; i >= 0; i -= 1) {
+        const el = nodes[i];
+        if (!el || typeof el.closest !== "function") continue;
+        if (el.closest("#rudex-studio-host, [data-testid='agent-response'], [data-testid='user-message-content']")) continue;
+        const txt = String(el.textContent || "").trim();
+        if (!txt || txt.length > 260 || !errRe.test(txt)) continue;
+        const btns = typeof el.querySelectorAll === "function" ? el.querySelectorAll("button") : null;
+        if (!btns || btns.length === 0 || btns.length > 2) continue;
+        for (let bi = 0; bi < btns.length; bi += 1) {
+          const b = btns[bi];
+          if (!b || isSendActionButton(b)) continue;
+          const bLbl = String((b.getAttribute && (b.getAttribute("aria-label") || b.getAttribute("title"))) || b.textContent || "").trim();
+          const hasSvgOnly = !bLbl && typeof b.querySelector === "function" && Boolean(b.querySelector("svg"));
+          if (/close|dismiss|закры|×|✕/i.test(bLbl) || hasSvgOnly) {
+            if (typeof b.click === "function") b.click();
+            return;
+          }
+        }
+      }
+    } catch (_e) {}
+  }
+  function canAutoResumeStream(st, isWsClose, parsed) {
+    if (isPatchDisabled() || !isVoiceOptActive() || !_setTimeout) return false;
+    if (!st || !st.sawReady || st.endRequestedAt > 0 || st.abortedOnSend || st.cancelledByUser) return false;
+    if (voiceReconnect.active || voiceReconnect.awaitingStart) return false;
+    if (_nav && _nav.onLine === false) return false;
+    if (voiceReconnect.attempts >= VOICE_RECONNECT_DELAYS.length) return false;
+    return isTransientDictationError(parsed, isWsClose);
+  }
+  function scheduleAutoResume() {
+    const attempt = voiceReconnect.attempts + 1;
+    const delay = VOICE_RECONNECT_DELAYS[Math.min(attempt - 1, VOICE_RECONNECT_DELAYS.length - 1)];
+    clearReconnectHealthyTimer();
+    clearOrphanMicSweep();
+    voiceReconnect.attempts = attempt;
+    voiceReconnect.active = true;
+    voiceReconnect.dismissBannerPending = true;
+    attachReconnectCancelListeners();
+    emitVoiceState(true, { mode: "cloud", reconnecting: true, attempt, maxAttempts: VOICE_RECONNECT_DELAYS.length });
+    voiceReconnect.timer = safeSetTimeout(() => {
+      voiceReconnect.timer = null;
+      voiceReconnect.active = false;
+      if (isPatchDisabled() || !isVoiceOptActive() || (_nav && _nav.onLine === false)) {
+        cancelAutoResume(true, false);
+        return;
+      }
+      if (cloudStreamsById.size > 0) {
+        detachReconnectCancelListeners();
+        return;
+      }
+      const docRef = typeof document !== "undefined" && document ? document : (_win && _win.document ? _win.document : null);
+      const studioHost = docRef && typeof docRef.getElementById === "function" ? docRef.getElementById("rudex-studio-host") : null;
+      const found = findNativeDictationButton(docRef, studioHost);
+      if (!found || !found.button || typeof found.button.click !== "function") {
+        voiceReconnect.awaitingStart = false;
+        detachReconnectCancelListeners();
+        emitVoiceState(false, { mode: "cloud", reconnecting: false });
+        return;
+      }
+      if (found.active) {
+        detachReconnectCancelListeners();
+        return;
+      }
+      voiceReconnect.awaitingStart = true;
+      voiceReconnect.startGuardTimer = safeSetTimeout(() => {
+        voiceReconnect.startGuardTimer = null;
+        if (voiceReconnect.awaitingStart && cloudStreamsById.size === 0) {
+          voiceReconnect.awaitingStart = false;
+          detachReconnectCancelListeners();
+          emitVoiceState(false, { mode: "cloud", reconnecting: false });
+        }
+      }, VOICE_RECONNECT_START_GUARD_MS);
+      try {
+        found.button.click();
+      } catch (_ce) {
+        cancelAutoResume(true, false);
+      }
+    }, delay);
   }
 
   // Native Gemini Cloud StreamAudioTranscription tracking for Verbatim Anti-Rewrite, Mid-Send Deduplication & Fast-Stop Finalizer
@@ -2551,7 +2746,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     return delivered;
   }
 
-  function cleanupCloudStream(st) {
+  function cleanupCloudStream(st, opts) {
     if (!st) return;
     if (st.settleTimer) {
       safeClearInterval(st.settleTimer);
@@ -2561,8 +2756,11 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     cloudStreamsById.delete(st.streamId);
     if (st.sessionId) cloudStreamsBySession.delete(st.sessionId);
     if (cloudStreamsById.size === 0) {
-      if (cfg.voiceInputMode === "dictation_stt") emitVoiceState(false, { mode: "cloud" });
-      scheduleOrphanMicSweep();
+      clearReconnectHealthyTimer();
+      if (!(opts && opts.suppressEmit)) {
+        if (cfg.voiceInputMode === "dictation_stt") emitVoiceState(false, { mode: "cloud" });
+        scheduleOrphanMicSweep();
+      }
     }
   }
 
@@ -2639,6 +2837,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   function abortActiveVoiceStreamsOnSend(opts) {
     const silent = Boolean(opts && opts.silent);
     const now = Date.now();
+    activeFetchVoiceUntil = 0;
+    cancelAutoResume(true, silent);
     let abortedAny = false;
     if (cloudStreamsById.size > 0) {
       const list = Array.from(cloudStreamsById.values());
@@ -2679,6 +2879,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
   function markVoiceStreamsSentInPlace(sentHintText) {
     const now = Date.now();
+    cancelAutoResume(true, false);
     if (cloudStreamsById.size > 0) {
       const list = Array.from(cloudStreamsById.values());
       for (let i = 0; i < list.length; i += 1) {
@@ -2743,6 +2944,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       if (!isVoiceOptActive()) {
         safeClearTimeout(orphanMicSweepTimer);
         orphanMicSweepTimer = null;
+        activeFetchVoiceUntil = 0;
+        cancelAutoResume(true, false);
         if (cloudStreamsById.size > 0) {
           for (const st of Array.from(cloudStreamsById.values())) {
             if (st && st.settleTimer) {
@@ -2767,8 +2970,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   };
   registerWindowListener("message", onWindowMsg);
 
-  const onUnloadSweep = () => { stopOrphanedDictationStreams(true); };
+  const onUnloadSweep = () => {
+    cancelAutoResume(true, true);
+    stopOrphanedDictationStreams(true);
+  };
+  const onOfflineCancel = () => {
+    cancelAutoResume(true, false);
+  };
   try {
+    registerWindowListener("offline", onOfflineCancel);
     registerWindowListener("pagehide", onUnloadSweep);
     registerWindowListener("beforeunload", onUnloadSweep);
   } catch (_e) {}
@@ -2894,6 +3104,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           const track = tracks[0];
           const isSttMode = () => cfg.voiceInputMode === "dictation_stt";
           let muteDebounceTimer = null;
+          let initSweepTimer = null;
           let reportedMuteError = false;
           const clearMuteTimer = () => {
             if (muteDebounceTimer) {
@@ -2903,9 +3114,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           };
           const stopBadgeNow = () => {
             clearMuteTimer();
+            if (initSweepTimer) {
+              safeClearTimeout(initSweepTimer);
+              initSweepTimer = null;
+            }
             liveDictationStreams.delete(stream);
             try {
-              const anotherActive = liveDictationStreams.size > 0 || cloudStreamsById.size > 0;
+              const anotherActive = liveDictationStreams.size > 0 || cloudStreamsById.size > 0 || voiceReconnect.active || voiceReconnect.awaitingStart;
               if (reportedMuteError) {
                 reportedMuteError = false;
                 emitVoiceState(anotherActive && isSttMode(), { mode: "cloud", micStatus: "ok", micError: "" });
@@ -2916,8 +3131,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           };
           // Safety sweep if getUserMedia succeeded but worklet/WS init subsequently failed without stopping tracks
           if (!stream.__rudexVoiceMemoStream) {
-            safeSetTimeout(() => {
-              if (!isPatchDisabled() && liveDictationStreams.has(stream) && cloudStreamsById.size === 0) {
+            initSweepTimer = safeSetTimeout(() => {
+              initSweepTimer = null;
+              if (!isPatchDisabled() && liveDictationStreams.has(stream) && cloudStreamsById.size === 0 && !(activeFetchVoiceUntil > 0 && Date.now() < activeFetchVoiceUntil)) {
                 scheduleOrphanMicSweep();
               }
             }, 6000);
@@ -3061,14 +3277,22 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (!ws || ws.__rudexMsgWrapped) return;
         ws.__rudexMsgWrapped = true;
         ws.addEventListener("close", () => {
+          let shouldResume = false;
           if (cloudStreamsById.size > 0) {
             for (const st of Array.from(cloudStreamsById.values())) {
-              if (st && st.ws === ws) cleanupCloudStream(st);
+              if (st && st.ws === ws) {
+                const canRetry = !shouldResume && canAutoResumeStream(st, true, null);
+                if (canRetry) shouldResume = true;
+                cleanupCloudStream(st, { suppressEmit: canRetry || shouldResume });
+              }
             }
           }
           if (cloudStreamsById.size === 0) {
             suppressedCloudStreamIds.clear();
             abortedOnSendStreamIds.clear();
+          }
+          if (shouldResume) {
+            scheduleAutoResume();
           }
         });
       };
@@ -3090,6 +3314,16 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (!m && rawStr.length > 384) {
           const tail = rawStr.slice(-256);
           m = /"streamId"\\s*:\\s*"([^"]+)"/.exec(tail);
+        }
+        return m ? m[1] : "";
+      };
+      const extractWsSessionIdFast = (rawStr) => {
+        if (typeof rawStr !== "string" || rawStr.indexOf('"sessionId"') === -1) return "";
+        const head = rawStr.length > 512 ? rawStr.slice(0, 512) : rawStr;
+        let m = /"sessionId"\\s*:\\s*"([^"]+)"/.exec(head);
+        if (!m && rawStr.length > 512) {
+          const tail = rawStr.slice(-256);
+          m = /"sessionId"\\s*:\\s*"([^"]+)"/.exec(tail);
         }
         return m ? m[1] : "";
       };
@@ -3223,14 +3457,35 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 return finishOutcome(true, null);
               }
               if (parsed && (parsed.type === "end" || parsed.type === "error") && st) {
-                cleanupCloudStream(st);
+                const shouldResume = parsed.type === "error" && canAutoResumeStream(st, false, parsed);
+                cleanupCloudStream(st, { suppressEmit: shouldResume });
+                if (shouldResume) {
+                  scheduleAutoResume();
+                }
                 return finishOutcome(false, ev);
               }
               if (parsed && parsed.type === "data" && parsed.payload && typeof parsed.payload === "object") {
                 if (st && parsed.payload.ready && parsed.payload.ready.sessionId) {
+                  st.sawReady = true;
+                  st.lastActivityAt = Date.now();
                   st.sessionId = String(parsed.payload.ready.sessionId);
                   cloudStreamsBySession.set(st.sessionId, st);
+                  armReconnectHealthyTimer();
+                  if (voiceReconnect.dismissBannerPending) {
+                    voiceReconnect.dismissBannerPending = false;
+                    dismissStaleDictationErrorBanner();
+                  }
+                } else if (st && parsed.payload.ready) {
+                  st.sawReady = true;
+                  st.lastActivityAt = Date.now();
+                  armReconnectHealthyTimer();
+                  if (voiceReconnect.dismissBannerPending) {
+                    voiceReconnect.dismissBannerPending = false;
+                    dismissStaleDictationErrorBanner();
+                  }
                 } else if (parsed.payload.transcription && typeof parsed.payload.transcription.text === "string") {
+                  const nowTsEarly = Date.now();
+                  if (st) st.lastActivityAt = nowTsEarly;
                   if (sid) {
                     recentVoiceStreamId = String(sid);
                     recentVoiceStreamAt = Date.now();
@@ -3430,15 +3685,17 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               const sidChunk = extractWsStreamIdFast(data);
               if (sidChunk) addBoundedSet(nonQuotaWsStreamIds, sidChunk, 256);
               if (abortedOnSendSessionIds.size > 0 || (isVoiceOptActive() && cloudStreamsById.size > 0)) {
-                const headChunk = data.length > 512 ? data.slice(0, 512) : data;
-                const sm = /"sessionId"\\s*:\\s*"([^"]+)"/.exec(headChunk);
-                const sessId = sm ? sm[1] : "";
+                const sessId = extractWsSessionIdFast(data);
                 if (sessId && abortedOnSendSessionIds.has(sessId)) {
                   return;
                 }
                 if (isVoiceOptActive() && cloudStreamsById.size > 0) {
                   const st = findCloudStreamBySession(sessId);
-                  if (st) st.lastAudioChunkAt = Date.now();
+                  if (st) {
+                    const chunkNow = Date.now();
+                    st.lastAudioChunkAt = chunkNow;
+                    st.lastActivityAt = chunkNow;
+                  }
                 }
               }
               return origSend.call(this, data);
@@ -3488,6 +3745,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             }
             if (startMsg && /StreamAudioTranscription$/i.test(startMsg.procedure)) {
               postSendSuppressUntil = 0;
+              cancelAutoResume(false, true);
               if (startMsg.streamId) {
                 const newSid = String(startMsg.streamId);
                 abortedOnSendStreamIds.delete(newSid);
@@ -3500,11 +3758,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 wrapOnMessage(this);
                 ensureOnMessageWrapped(this);
                 if (startMsg.streamId) {
+                  const createdNow = Date.now();
                   cloudStreamsById.set(startMsg.streamId, {
                     ws: this,
                     streamId: startMsg.streamId,
                     sessionId: "",
-                    createdAt: Date.now(),
+                    sawReady: false,
+                    cancelledByUser: false,
+                    createdAt: createdNow,
+                    lastActivityAt: createdNow,
                     lastInterim: "",
                     peakInterim: "",
                     peakWordCount: 0,
@@ -3534,6 +3796,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 addBoundedSet(passiveVoiceStreamIds, String(startMsg.streamId), 16);
               }
             } else if (isVoiceOptActive() && ((startMsg && /EndAudioSession$/i.test(startMsg.procedure)) || (!startMsg && data.indexOf("EndAudioSession") !== -1))) {
+              cancelAutoResume(true, true);
               const msg = startMsg || JSON.parse(data);
               const sid = msg && msg.payload && msg.payload.sessionId ? String(msg.payload.sessionId) : "";
               if (sid) abortedOnSendSessionIds.delete(sid);
@@ -3554,7 +3817,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               try {
                 const msg = JSON.parse(data);
                 if (msg && msg.type === "cancel" && cloudStreamsById.has(msg.streamId)) {
-                  cleanupCloudStream(cloudStreamsById.get(msg.streamId));
+                  const stCancel = cloudStreamsById.get(msg.streamId);
+                  if (stCancel) stCancel.cancelledByUser = true;
+                  cancelAutoResume(true, true);
+                  cleanupCloudStream(stCancel);
                 }
               } catch (_c) {}
             }
@@ -3639,15 +3905,42 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 }
               }
             }
+            activeFetchVoiceUntil = Date.now() + 65000;
+            clearOrphanMicSweep();
             emitVoiceState(true, { mode: "cloud", languages: usedLangs });
             if (nextBody !== init.body) {
-              return origFetch(input, Object.assign({}, init, { body: nextBody }));
+              const nextInit = Object.assign({}, init, { body: nextBody });
+              if (init.headers) {
+                try {
+                  if (typeof Headers === "function") {
+                    const h = new Headers(init.headers);
+                    h.delete("content-length");
+                    nextInit.headers = h;
+                  } else if (Array.isArray(init.headers)) {
+                    nextInit.headers = init.headers.filter((pair) => pair && String(pair[0] || "").toLowerCase() !== "content-length");
+                  } else if (typeof init.headers === "object") {
+                    const hObj = {};
+                    for (const hk of Object.keys(init.headers)) {
+                      if (hk.toLowerCase() !== "content-length") hObj[hk] = init.headers[hk];
+                    }
+                    nextInit.headers = hObj;
+                  }
+                } catch (_chErr) {}
+              }
+              return origFetch(input, nextInit);
             }
-          } else if (isVoiceOptActive() && cloudStreamsById.size > 0 && url.indexOf("SendAudioChunk") !== -1) {
+          } else if (isVoiceOptActive() && url.indexOf("SendAudioChunk") !== -1) {
+            const chunkNow = Date.now();
+            if (activeFetchVoiceUntil > 0) activeFetchVoiceUntil = chunkNow + 65000;
             for (const st of cloudStreamsById.values()) {
-              if (st && !st.closed) st.lastAudioChunkAt = Date.now();
+              if (st && !st.closed) {
+                st.lastAudioChunkAt = chunkNow;
+                st.lastActivityAt = chunkNow;
+              }
             }
           } else if (isVoiceOptActive() && url.indexOf("EndAudioSession") !== -1) {
+            activeFetchVoiceUntil = 0;
+            cancelAutoResume(true, true);
             let sid = "";
             try {
               if (init && typeof init.body === "string" && init.body[0] === "{") {
@@ -4060,6 +4353,8 @@ function findNativeDictationButton(doc, hostEl) {
       '[role="button"][data-rudex-comp-mic-active="1"]',
       '[data-rudex-comp-mic-active="1"] button',
       '[data-rudex-comp-mic-active="1"] [role="button"]',
+      'button[data-testid="chat-composer-mic"][aria-pressed="true"]',
+      'button[data-testid="aux-pane-floating-composer-mic"][aria-pressed="true"]',
       'button[aria-label="Stop recording"]',
       'button[aria-label="Остановить запись"]',
       'button[aria-label*="stop record" i]',
@@ -4076,11 +4371,14 @@ function findNativeDictationButton(doc, hostEl) {
     }
     // 2. Idle record button
     const idleSelectors = [
+      'button[data-testid="chat-composer-mic"]',
       'button[data-tooltip-id="input-send-button-record-tooltip"]',
+      'button[data-testid="aux-pane-floating-composer-mic"]',
       'button[aria-label="Record voice memo"]',
+      'button[aria-label="Записать голосовую заметку"]',
       'button[aria-label*="record voice" i]',
       'button[aria-label*="start dictat" i]',
-      'button[aria-label*="записать голосовое" i]',
+      'button[aria-label*="записать голосов" i]',
       'button[aria-label*="диктов" i]',
       '[data-rudex-comp-mic="1"] button',
       'button[data-rudex-comp-mic="1"]',
@@ -4215,6 +4513,7 @@ function createRudexOptimizer(options = {}) {
   let dictating = false;
   let dictatingStartedAt = 0;
   let micErrorText = "";
+  let reconnectingText = "";
   let micErrorClearTimer = null;
   let mainWorldInjected = Boolean(win && win.__RUDEX_MAIN_WORLD_VOICE_BOOTED__);
   let listenersAttached = false;
@@ -4350,7 +4649,7 @@ function createRudexOptimizer(options = {}) {
     if (!badgeEl || !doc || !win) return;
     const vw = win.innerWidth || 1200;
     const vh = win.innerHeight || 800;
-    let badgeW = micErrorText ? 156 : 70;
+    let badgeW = (micErrorText || reconnectingText) ? 156 : 70;
     let badgeH = 24;
     try {
       if (typeof badgeEl.getBoundingClientRect === "function") {
@@ -4535,7 +4834,8 @@ function createRudexOptimizer(options = {}) {
   function renderVoiceBadge() {
     if (destroyed || !doc || !doc.body) return;
     const hasErr = Boolean(micErrorText);
-    if ((!dictating && !hasErr) || !isVoiceSttEnabledNow() || !settings.voiceShowBadge) {
+    const isReconn = !hasErr && Boolean(reconnectingText);
+    if ((!dictating && !hasErr && !isReconn) || !isVoiceSttEnabledNow() || !settings.voiceShowBadge) {
       disconnectBadgeResizeObs();
       cancelScheduledBadgePos();
       cachedMicBtn = null;
@@ -4574,21 +4874,23 @@ function createRudexOptimizer(options = {}) {
     }
     if (hasErr) badgeEl.classList.add("is-mic-error");
     else badgeEl.classList.remove("is-mic-error");
+    if (isReconn) badgeEl.classList.add("is-reconnecting");
+    else badgeEl.classList.remove("is-reconnecting");
     const timeEl = badgeEl.querySelector(".rx-vb-time");
     if (timeEl) {
-      timeEl.textContent = hasErr ? micErrorText : formatElapsed(Date.now() - (dictatingStartedAt || Date.now()));
+      timeEl.textContent = hasErr ? micErrorText : (isReconn ? reconnectingText : formatElapsed(Date.now() - (dictatingStartedAt || Date.now())));
     }
     positionBadge();
     if (!badgeTimer && win && typeof win.setInterval === "function") {
       let badgeTick = 0;
       badgeTimer = win.setInterval(() => {
-        if ((!dictating && !micErrorText) || !badgeEl) {
+        if ((!dictating && !micErrorText && !reconnectingText) || !badgeEl) {
           disconnectBadgeResizeObs();
           if (badgeTimer) { win.clearInterval(badgeTimer); badgeTimer = null; }
           return;
         }
         badgeTick += 1;
-        if (dictating && !micErrorText && dictatingStartedAt > 0 && (badgeTick % 4 === 0) && Date.now() - dictatingStartedAt > 1800) {
+        if (dictating && !micErrorText && !reconnectingText && dictatingStartedAt > 0 && (badgeTick % 4 === 0) && Date.now() - dictatingStartedAt > 1800) {
           const natMic = readMicInfoCached(badgeTick % 12 === 0);
           if (natMic && natMic.active === false) {
             setDictating(false);
@@ -4597,7 +4899,7 @@ function createRudexOptimizer(options = {}) {
         }
         const tEl = badgeEl.querySelector(".rx-vb-time");
         if (tEl) {
-          const nextTxt = micErrorText ? micErrorText : formatElapsed(Date.now() - (dictatingStartedAt || Date.now()));
+          const nextTxt = micErrorText ? micErrorText : (reconnectingText ? reconnectingText : formatElapsed(Date.now() - (dictatingStartedAt || Date.now())));
           if (tEl.textContent !== nextTxt) tEl.textContent = nextTxt;
         }
         if (badgeTick % 9 === 0) schedulePositionBadge();
@@ -4629,6 +4931,22 @@ function createRudexOptimizer(options = {}) {
       renderVoiceBadge();
       return;
     }
+    if (m && m.reconnecting === true) {
+      const att = Math.max(1, Number(m.attempt) || 1);
+      const maxAtt = Math.max(att, Number(m.maxAttempts) || 3);
+      reconnectingText = locale !== "en" ? `Переподкл… ${att}/${maxAtt}` : `Reconnecting… ${att}/${maxAtt}`;
+      dictating = true;
+      micErrorText = "";
+      if (doc && doc.documentElement && typeof doc.documentElement.removeAttribute === "function") {
+        doc.documentElement.removeAttribute("data-rudex-mic-error");
+      }
+      if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
+        doc.documentElement.setAttribute("data-rudex-dictating", "1");
+      }
+      renderVoiceBadge();
+      return;
+    }
+    reconnectingText = "";
     const next = Boolean(active);
     if (next && !dictating) {
       dictatingStartedAt = Date.now();
@@ -4760,6 +5078,7 @@ function createRudexOptimizer(options = {}) {
       micErrorClearTimer = null;
     }
     micErrorText = "";
+    reconnectingText = "";
     disconnectBadgeResizeObs();
     cancelScheduledBadgePos();
     cachedMicBtn = null;

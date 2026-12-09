@@ -84,6 +84,15 @@ namespace WinPilot
             AddAliases(map, new string[] { "cs2", "csgo", "кс", "кс2", "counter-strike" }, new string[] { "counter-strike 2", "counter-strike" });
             AddAliases(map, new string[] { "dota", "dota 2", "дота", "дота 2" }, new string[] { "dota 2" });
             AddAliases(map, new string[] { "roblox", "роблокс" }, new string[] { "roblox", "roblox player", "bloxstrap" });
+            AddAliases(map, new string[] { "scrcpy", "android mirror" }, new string[] { "scrcpy" });
+            AddAliases(map, new string[] { "phone link", "phonelink", "your phone", "связь с телефоном", "телефон" }, new string[] { "phone link", "phoneexperiencehost", "связь с телефоном" });
+            AddAliases(map, new string[] { "whatsapp", "ватсап", "вотсап" }, new string[] { "whatsapp" });
+            AddAliases(map, new string[] { "notion", "ноушн" }, new string[] { "notion" });
+            AddAliases(map, new string[] { "slack", "слак" }, new string[] { "slack" });
+            AddAliases(map, new string[] { "zoom", "зум" }, new string[] { "zoom", "zoom workplace" });
+            AddAliases(map, new string[] { "vlc" }, new string[] { "vlc", "vlc media player" });
+            AddAliases(map, new string[] { "teams", "тимс" }, new string[] { "microsoft teams", "teams" });
+            AddAliases(map, new string[] { "antigravity", "антигравити" }, new string[] { "antigravity" });
 
             return map;
         }
@@ -161,6 +170,10 @@ namespace WinPilot
                 }
             }
 
+            // Precompute compacted search terms once instead of inside all.Count inner loop
+            string[] termCompacts = new string[terms.Count];
+            for (int t = 0; t < terms.Count; t++) termCompacts[t] = CompactStr(terms[t]);
+
             // Also include individual meaningful tokens from query (length >= 3)
             string[] tokens = qLower.Split(new char[] { ' ', '-', '_', '.', '/' }, StringSplitOptions.RemoveEmptyEntries);
 
@@ -173,9 +186,8 @@ namespace WinPilot
                 for (int t = 0; t < terms.Count; t++)
                 {
                     string term = terms[t];
-                    string termCompact = CompactStr(term);
                     bool isPrimary = (t == 0);
-                    int s = ScoreEntry(e, term, termCompact, isPrimary);
+                    int s = ScoreEntry(e, term, termCompacts[t], isPrimary);
                     if (s > bestScore)
                     {
                         bestScore = s;
@@ -232,11 +244,19 @@ namespace WinPilot
             {
                 return matches[0];
             }
-            // Retry with fresh index once in case app was just installed
-            matches = FindApps(query, 5, true);
-            if (matches.Count > 0 && matches[0].Score >= 55)
+            // Retry with fresh index once in case app was just installed (skip if index was just built <5s ago)
+            bool recentlyIndexed;
+            lock (_cacheLock)
             {
-                return matches[0];
+                recentlyIndexed = (_cachedEntries != null && (DateTime.UtcNow - _cacheAt).TotalSeconds < 5.0);
+            }
+            if (!recentlyIndexed)
+            {
+                matches = FindApps(query, 5, true);
+                if (matches.Count > 0 && matches[0].Score >= 55)
+                {
+                    return matches[0];
+                }
             }
             return null;
         }
@@ -268,7 +288,7 @@ namespace WinPilot
         {
             lock (_cacheLock)
             {
-                if (!forceRefresh && _cachedEntries != null && (DateTime.UtcNow - _cacheAt).TotalSeconds < 60.0)
+                if (!forceRefresh && _cachedEntries != null && (DateTime.UtcNow - _cacheAt).TotalSeconds < 300.0)
                 {
                     return _cachedEntries;
                 }
@@ -496,7 +516,8 @@ namespace WinPilot
                                 if (string.IsNullOrWhiteSpace(displayName) || IsJunkName(displayName)) continue;
 
                                 string exePath = ExtractExeFromIcon(sub.GetValue("DisplayIcon") as string);
-                                if (string.IsNullOrEmpty(exePath))
+                                bool verifiedExists = !string.IsNullOrEmpty(exePath);
+                                if (!verifiedExists)
                                 {
                                     string loc = sub.GetValue("InstallLocation") as string;
                                     if (!string.IsNullOrWhiteSpace(loc))
@@ -505,10 +526,11 @@ namespace WinPilot
                                         if (Directory.Exists(loc))
                                         {
                                             exePath = FindMainExeInDir(loc, displayName);
+                                            verifiedExists = !string.IsNullOrEmpty(exePath);
                                         }
                                     }
                                 }
-                                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                                if (verifiedExists)
                                 {
                                     AddEntry(displayName, exePath, "", "registry", list, seenKeys);
                                 }

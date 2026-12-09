@@ -95,12 +95,12 @@ if ($LASTEXITCODE -ne 0) {
 try {
     Copy-Item -Path $outExe -Destination $targetExe -Force
 } catch {
-    $oldExe = Join-Path $binDir ("rudex-pc.old." + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    $oldExe = Join-Path $binDir ("rudex-pc.exe.old-" + $PID + "-" + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))
     Move-Item -Path $targetExe -Destination $oldExe -Force
     Copy-Item -Path $outExe -Destination $targetExe -Force
 }
 Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem -Path $binDir -Filter 'rudex-pc.old*' -ErrorAction SilentlyContinue | ForEach-Object {
+Get-ChildItem -Path $binDir -Filter 'rudex-pc*.old*' -ErrorAction SilentlyContinue | ForEach-Object {
     try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch { }
 }
 Write-Host "Build succeeded: $targetExe"

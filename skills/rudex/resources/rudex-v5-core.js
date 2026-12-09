@@ -183,6 +183,7 @@ const RUDEX_KEYBINDING_DEFS = [
   { id: "toggleZenUi", group: "menu", nameRu: "Скрыть / показать все элементы Rudex (Дзен)", nameEn: "Hide / show all Rudex UI (Zen)", def: "Ctrl+Alt+H" },
   { id: "toggleLocale", group: "menu", nameRu: "Переключить язык (RU ↔ EN)", nameEn: "Toggle language (RU ↔ EN)", def: "Ctrl+Alt+L" },
   { id: "openTabAgent", group: "menu", nameRu: "Открыть раздел «Агент»", nameEn: "Open Agent tab", def: "" },
+  { id: "openTabSshFleet", group: "menu", nameRu: "Открыть раздел «Серверы (VPS)»", nameEn: "Open Servers (VPS) tab", def: "" },
   { id: "openTabPcControl", group: "menu", nameRu: "Открыть раздел «Управление ПК»", nameEn: "Open PC Control tab", def: "" },
   { id: "openTabDesign", group: "menu", nameRu: "Открыть раздел «Оформление»", nameEn: "Open Appearance tab", def: "" },
   { id: "openTabLimits", group: "menu", nameRu: "Открыть раздел «Лимиты»", nameEn: "Open Limits tab", def: "" },
@@ -283,6 +284,172 @@ function rv5NormalizePcControl(raw) {
     selfHealSynonyms: src.selfHealSynonyms !== false,
     selfHealOcr: src.selfHealOcr !== false,
     globalSummonEnabled: false,
+  };
+}
+
+const RUDEX_PHONE_CONTROL_DEFAULTS = {
+  enabled: true,
+  readOnly: false,
+  autoInjectHint: true,
+};
+
+function rv5NormalizePhoneControl(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    enabled: src.enabled !== false,
+    readOnly: src.readOnly === true,
+    autoInjectHint: src.autoInjectHint !== false,
+  };
+}
+
+const RUDEX_SSH_FLEET_DEFAULTS = {
+  enabled: false,
+  showComposerBar: false,
+  defaultHost: "auto",
+  autoInjectRoster: true,
+  strictHostKeyChecking: "accept-new",
+  blockDangerous: true,
+  readOnlyAll: false,
+  connectTimeoutSec: 8,
+  commandTimeoutMs: 30000,
+  persistentPool: true,
+  hosts: [],
+};
+
+function rv5SuggestSshHostMeta(rawName) {
+  const src = String(rawName || "").trim();
+  const presets = [
+    { re: /(?:^|[-_.\s])(ru|rus|russia|msk|moscow|spb)(?:$|[-_.\s0-9])/i, badge: "RU", aliases: ["ru", "ру", "рф", "россия"] },
+    { re: /(?:^|[-_.\s])(fi|fin|finland|hel|helsinki|finka)(?:$|[-_.\s0-9])/i, badge: "FI", aliases: ["fi", "финка", "финляндия", "finland"] },
+    { re: /(?:^|[-_.\s])(de|ger|germany|fra|frankfurt|ber|berlin|hetzner)(?:$|[-_.\s0-9])/i, badge: "DE", aliases: ["de", "германия", "germany", "fra"] },
+    { re: /(?:^|[-_.\s])(nl|nld|netherlands|ams|amsterdam)(?:$|[-_.\s0-9])/i, badge: "NL", aliases: ["nl", "нидерланды", "ams"] },
+    { re: /(?:^|[-_.\s])(us|usa|nyc|lax|sfo|ash)(?:$|[-_.\s0-9])/i, badge: "US", aliases: ["us", "сша", "usa"] },
+    { re: /(?:^|[-_.\s])(uk|gb|lon|london)(?:$|[-_.\s0-9])/i, badge: "UK", aliases: ["uk", "лондон", "london"] },
+    { re: /(?:^|[-_.\s])(fr|par|paris|france)(?:$|[-_.\s0-9])/i, badge: "FR", aliases: ["fr", "франция", "paris"] },
+    { re: /(?:^|[-_.\s])(pl|waw|warsaw|poland)(?:$|[-_.\s0-9])/i, badge: "PL", aliases: ["pl", "польша", "poland"] },
+    { re: /(?:^|[-_.\s])(se|sto|stockholm|sweden)(?:$|[-_.\s0-9])/i, badge: "SE", aliases: ["se", "швеция", "sweden"] },
+    { re: /(?:^|[-_.\s])(tr|ist|istanbul|turkey)(?:$|[-_.\s0-9])/i, badge: "TR", aliases: ["tr", "турция", "turkey"] },
+    { re: /(?:^|[-_.\s])(kz|ala|almaty|astana|kazakhstan)(?:$|[-_.\s0-9])/i, badge: "KZ", aliases: ["kz", "казахстан"] },
+    { re: /(?:^|[-_.\s])(sg|sin|singapore)(?:$|[-_.\s0-9])/i, badge: "SG", aliases: ["sg", "сингапур"] },
+    { re: /(?:^|[-_.\s])(jp|tok|tokyo|japan)(?:$|[-_.\s0-9])/i, badge: "JP", aliases: ["jp", "япония", "tokyo"] },
+  ];
+  for (let i = 0; i < presets.length; i += 1) {
+    if (presets[i].re.test(src)) return { badge: presets[i].badge, aliases: presets[i].aliases.slice() };
+  }
+  if (/^(?:[^@]+@)?(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$/.test(src) || /^\[?[0-9a-fA-F:]+\]?$/.test(src)) {
+    return { badge: "VPS", aliases: [] };
+  }
+  const letters = src.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase();
+  return { badge: (letters && !/^\d+$/.test(letters)) ? letters : "VPS", aliases: [] };
+}
+
+function rv5SlugSshHostId(raw, idx) {
+  const tr = {
+    а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z",
+    и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r",
+    с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch",
+    ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+  };
+  const low = String(raw || "").trim().toLowerCase();
+  let out = "";
+  for (let i = 0; i < low.length; i += 1) {
+    const ch = low[i];
+    if (Object.prototype.hasOwnProperty.call(tr, ch)) out += tr[ch];
+    else if (/[a-z0-9_-]/.test(ch)) out += ch;
+    else out += "-";
+  }
+  out = out.replace(/-+/g, "-").replace(/^[-_]+|[-_]+$/g, "").slice(0, 32);
+  if (!out || out === "auto" || out === "local" || out === "all") return `vps-${Number(idx || 1)}`;
+  return out;
+}
+
+function rv5NormalizeSshHost(raw, idx) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const clean = (v, n) => (typeof v === "string" ? v.replace(/[\r\n\x00-\x1f\x7f]+/g, " ").trim().slice(0, n) : "");
+  const safeTok = (v, allowComma) => {
+    const s = clean(v, 255);
+    if (!s || s.startsWith("-")) return "";
+    if (allowComma) {
+      const parts = s.split(",").map((p) => p.trim());
+      return parts.length > 0 && parts.length <= 4 && parts.every((p) => p && !p.startsWith("-") && /^[A-Za-z0-9._:@\[\]-]+$/.test(p)) ? s : "";
+    }
+    return /^[A-Za-z0-9._:@\[\]-]+$/.test(s) ? s : "";
+  };
+  const sshHost = safeTok(src.sshHost || src.host || "", false);
+  const hostName = safeTok(src.hostName || "", false);
+  if (!sshHost && !hostName) return null;
+  const user = safeTok(src.user || "", false).slice(0, 64);
+  const pn = Number(src.port);
+  const port = Number.isInteger(pn) && pn >= 1 && pn <= 65535 ? pn : 0;
+  const rawIdFile = clean(src.identityFile || "", 512);
+  const identityFile = rawIdFile && !rawIdFile.startsWith("-") ? rawIdFile : "";
+  const proxyJump = safeTok(src.proxyJump || "", true);
+  const id = rv5SlugSshHostId(clean(src.id || "", 40) || sshHost || hostName, idx || 1);
+  const label = clean(src.label || "", 60) || sshHost || hostName || id.toUpperCase();
+  const sug = rv5SuggestSshHostMeta(`${id} ${label} ${sshHost}`);
+  const badgeRaw = clean(src.badge || "", 6).toUpperCase().replace(/[^A-ZА-ЯЁ0-9_-]/g, "");
+  const badge = (badgeRaw || sug.badge || "VPS").slice(0, 4);
+  const rawAliases = Array.isArray(src.aliases) ? src.aliases : (typeof src.aliases === "string" ? src.aliases.split(/[,;\n]+/) : []);
+  const seen = new Set();
+  const aliases = [];
+  for (let i = 0; i < rawAliases.length && aliases.length < 16; i += 1) {
+    const a = clean(rawAliases[i], 40).toLowerCase();
+    if (!a || a === "auto" || a === "local" || a === "all" || seen.has(a)) continue;
+    seen.add(a);
+    aliases.push(a);
+  }
+  return {
+    id,
+    label,
+    badge,
+    sshHost: sshHost || hostName,
+    hostName,
+    user,
+    port,
+    identityFile,
+    proxyJump,
+    aliases,
+    defaultCwd: clean(src.defaultCwd || "", 260),
+    role: clean(src.role || "", 180),
+    attached: src.attached !== false,
+    readOnly: src.readOnly === true,
+  };
+}
+
+function rv5NormalizeSshFleet(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const hosts = [];
+  const used = new Set();
+  const rawList = Array.isArray(src.hosts) ? src.hosts : [];
+  for (let i = 0; i < rawList.length && hosts.length < 32; i += 1) {
+    const h = rv5NormalizeSshHost(rawList[i], i + 1);
+    if (!h) continue;
+    let uid = h.id;
+    let suf = 2;
+    while (used.has(uid)) {
+      uid = `${h.id.slice(0, 28)}-${suf}`;
+      suf += 1;
+    }
+    h.id = uid;
+    used.add(uid);
+    hosts.push(h);
+  }
+  const strict = String(src.strictHostKeyChecking || "accept-new").trim().toLowerCase() === "yes" ? "yes" : "accept-new";
+  const defRaw = typeof src.defaultHost === "string" ? src.defaultHost.trim().toLowerCase().slice(0, 40) : "auto";
+  const ct = Number(src.connectTimeoutSec);
+  const cmdt = Number(src.commandTimeoutMs);
+  return {
+    enabled: src.enabled === true,
+    showComposerBar: src.showComposerBar === true,
+    defaultHost: (defRaw === "auto" || defRaw === "local" || used.has(defRaw)) ? defRaw : "auto",
+    autoInjectRoster: src.autoInjectRoster !== false,
+    strictHostKeyChecking: strict,
+    blockDangerous: src.blockDangerous !== false,
+    readOnlyAll: src.readOnlyAll === true,
+    connectTimeoutSec: Number.isFinite(ct) ? Math.max(2, Math.min(30, Math.round(ct))) : 8,
+    commandTimeoutMs: Number.isFinite(cmdt) ? Math.max(1000, Math.min(300000, Math.round(cmdt))) : 30000,
+    persistentPool: src.persistentPool !== false,
+    hosts,
   };
 }
 
@@ -617,7 +784,6 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
 
   const label5h = isRu ? "5ч" : "5h";
   const labelWk = isRu ? "Нед" : "Wk";
-  const estHint = "";
   const hasAnyValues = rows.some((r) => Number.isFinite(r.data.fiveHourRem) || Number.isFinite(r.data.weeklyRem));
   const latestQuotaTs = Math.max(Number(gem.updatedAt) || 0, Number(cl.updatedAt) || 0);
   let freshnessSuffix = "";
@@ -700,11 +866,11 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
       const show5Pill = cfg.show5h && (has5 || !hasW);
       if (showWPill) {
         const c = barCol(r.data.weeklyRem);
-        parts.push(`<span class="rx-lim-kv"${r.data.weeklyEstimated ? ` title="${estHint}"` : ""}><i class="rx-lim-dot" data-lim-dot="${r.id}-wk" style="background:${c}"></i>${labelWk} <b data-lim-val="${r.id}-wk">${fmtVal(r.data.weeklyRem, r.data.weeklyEstimated)}</b></span>`);
+        parts.push(`<span class="rx-lim-kv"><i class="rx-lim-dot" data-lim-dot="${r.id}-wk" style="background:${c}"></i>${labelWk} <b data-lim-val="${r.id}-wk">${fmtVal(r.data.weeklyRem)}</b></span>`);
       }
       if (show5Pill) {
         const c = barCol(r.data.fiveHourRem);
-        parts.push(`<span class="rx-lim-kv"${r.data.fiveHourEstimated ? ` title="${estHint}"` : ""}><i class="rx-lim-dot" data-lim-dot="${r.id}-5h" style="background:${c}"></i>${label5h} <b data-lim-val="${r.id}-5h">${fmtVal(r.data.fiveHourRem, r.data.fiveHourEstimated)}</b></span>`);
+        parts.push(`<span class="rx-lim-kv"><i class="rx-lim-dot" data-lim-dot="${r.id}-5h" style="background:${c}"></i>${label5h} <b data-lim-val="${r.id}-5h">${fmtVal(r.data.fiveHourRem)}</b></span>`);
       }
       return `<span class="rx-lim-fam"><strong>${rv5EscapeHtml(r.label)}</strong> ${parts.join(" · ")}</span>`;
     }).join('<span class="rx-lim-sep">|</span>');
@@ -757,7 +923,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
                   <span class="rx-lim-lbl">${labelWk}</span>
                   <div class="rx-lim-track"><div class="rx-lim-fill" data-lim-fill="${r.id}-wk" style="width:${barPct(d.weeklyRem)}%;background:${barCol(d.weeklyRem)}"></div></div>
                   ${rPos === "inline" && resetW ? `<span class="rx-lim-reset-inline" data-lim-reset="${r.id}-wk">${rv5EscapeHtml(resetW)}</span>` : ""}
-                  <span class="rx-lim-pct" data-lim-val="${r.id}-wk"${d.weeklyEstimated ? ` title="${estHint}"` : ""}>${fmtVal(d.weeklyRem, d.weeklyEstimated)}</span>
+                  <span class="rx-lim-pct" data-lim-val="${r.id}-wk">${fmtVal(d.weeklyRem)}</span>
                 </div>
               ` : ""}
               ${show5Row ? `
@@ -765,7 +931,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
                   <span class="rx-lim-lbl">${label5h}</span>
                   <div class="rx-lim-track"><div class="rx-lim-fill" data-lim-fill="${r.id}-5h" style="width:${barPct(d.fiveHourRem)}%;background:${barCol(d.fiveHourRem)}"></div></div>
                   ${rPos === "inline" && reset5 ? `<span class="rx-lim-reset-inline" data-lim-reset="${r.id}-5h">${rv5EscapeHtml(reset5)}</span>` : ""}
-                  <span class="rx-lim-pct" data-lim-val="${r.id}-5h"${d.fiveHourEstimated ? ` title="${estHint}"` : ""}>${fmtVal(d.fiveHourRem, d.fiveHourEstimated)}</span>
+                  <span class="rx-lim-pct" data-lim-val="${r.id}-5h">${fmtVal(d.fiveHourRem)}</span>
                 </div>
               ` : ""}
               ${rPos === "below" && combinedReset ? `<div class="rx-lim-reset-below">${clockIconSvg}<span data-lim-reset="${r.id}-comb">${rv5EscapeHtml(combinedReset)}</span></div>` : ""}
@@ -911,19 +1077,23 @@ function rv5PatchLimitsWidgetDom(mountEl, cfgRaw, quotaSummary, activeModelName,
       const nv = fmtVal(d.fiveHourRem);
       if (h5ValEl.textContent !== nv) h5ValEl.textContent = nv;
     }
+    const wkCol = barColRaw(d.weeklyRem);
+    const h5Col = barColRaw(d.fiveHourRem);
     const wkDot = box.querySelector(`[data-lim-dot="${r.id}-wk"]`);
-    if (wkDot && wkDot.style) wkDot.style.background = barColRaw(d.weeklyRem);
+    if (wkDot && wkDot.style && wkDot.style.background !== wkCol) wkDot.style.background = wkCol;
     const h5Dot = box.querySelector(`[data-lim-dot="${r.id}-5h"]`);
-    if (h5Dot && h5Dot.style) h5Dot.style.background = barColRaw(d.fiveHourRem);
+    if (h5Dot && h5Dot.style && h5Dot.style.background !== h5Col) h5Dot.style.background = h5Col;
     const wkFill = box.querySelector(`[data-lim-fill="${r.id}-wk"]`);
     if (wkFill && wkFill.style) {
-      wkFill.style.width = `${barPct(d.weeklyRem)}%`;
-      wkFill.style.background = barColRaw(d.weeklyRem);
+      const nw = `${barPct(d.weeklyRem)}%`;
+      if (wkFill.style.width !== nw) wkFill.style.width = nw;
+      if (wkFill.style.background !== wkCol) wkFill.style.background = wkCol;
     }
     const h5Fill = box.querySelector(`[data-lim-fill="${r.id}-5h"]`);
     if (h5Fill && h5Fill.style) {
-      h5Fill.style.width = `${barPct(d.fiveHourRem)}%`;
-      h5Fill.style.background = barColRaw(d.fiveHourRem);
+      const nw = `${barPct(d.fiveHourRem)}%`;
+      if (h5Fill.style.width !== nw) h5Fill.style.width = nw;
+      if (h5Fill.style.background !== h5Col) h5Fill.style.background = h5Col;
     }
     if (!isPillMode && cfg.showResetTimer) {
       const rw = d.weeklyReset ? formatResetDuration(d.weeklyReset) : "";
@@ -945,7 +1115,7 @@ function rv5PatchLimitsWidgetDom(mountEl, cfgRaw, quotaSummary, activeModelName,
  */
 function rv5BuildSmartSelector(el, scope, rootDoc) {
   if (!el || el.nodeType !== 1) return "";
-  const safeAttrVal = (v) => String(v || "").replace(/["\\;{}<>]/g, "").trim();
+  const safeAttrVal = (v) => String(v || "").replace(/["\\;{}<>\r\n]/g, "").trim();
   const ownerDoc = rootDoc || el.ownerDocument || (typeof document !== "undefined" ? document : null);
   const canVerifyUnique = Boolean(
     scope !== "similar" &&
@@ -1424,6 +1594,8 @@ function rv5BuildExtraShadowCss() {
   position: fixed;
   z-index: 41;
   pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
   user-select: none;
   max-width: calc(100vw - 24px);
   transition: opacity 0.14s ease;
@@ -1449,7 +1621,8 @@ function rv5BuildExtraShadowCss() {
 .rx-limits-mount.pos-top-left { top: 76px; left: 268px; }
 .rx-limits-mount.pos-bottom-right { bottom: 14px; right: 18px; }
 .rx-limits-mount.pos-bottom-left { bottom: 14px; left: 268px; }
-.rx-limits-mount.pos-inline-header { top: 34px; right: 204px; max-width: calc(100vw - 380px); }
+.rx-limits-mount.is-dragging { z-index: 81; }
+.rx-limits-mount.pos-inline-header { top: 34px; right: 204px; max-width: calc(100vw - 380px); z-index: 81; }
 .rx-limits-box {
   position: relative;
   box-sizing: border-box;
@@ -1520,19 +1693,6 @@ function rv5BuildExtraShadowCss() {
 .rx-limits-box.is-style-neon {
   box-shadow: 0 0 18px color-mix(in srgb, var(--rx-accent) 26%, transparent), 0 8px 22px rgba(0, 0, 0, 0.45) !important;
 }
-.rx-limits-box.is-style-island .rx-lim-btn,
-.rx-limits-box.is-style-neon .rx-lim-btn {
-  color: rgba(244, 244, 246, 0.72);
-}
-.rx-limits-box.is-style-island .rx-lim-btn:hover,
-.rx-limits-box.is-style-neon .rx-lim-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.12);
-}
-.rx-limits-box.is-style-island .rx-lim-track,
-.rx-limits-box.is-style-neon .rx-lim-track {
-  background: rgba(255, 255, 255, 0.16);
-}
 .rx-lim-bar-line.has-inline-reset {
   grid-template-columns: minmax(30px, auto) minmax(48px, 1fr) auto minmax(38px, auto);
 }
@@ -1594,7 +1754,7 @@ function rv5BuildExtraShadowCss() {
   flex-wrap: nowrap;
   white-space: nowrap;
   min-height: 26px;
-  height: 26px;
+  height: auto;
   padding: 0 6px 0 9px;
   border-radius: 7px;
   box-shadow: none;
@@ -1643,6 +1803,7 @@ function rv5BuildExtraShadowCss() {
   flex-shrink: 0;
   transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
+.rx-lim-btn svg { pointer-events: none; }
 .rx-lim-btn:hover { opacity: 1; background: var(--rx-theme-hover, var(--rx-hover)); color: var(--rx-theme-fg-strong, var(--rx-fg-strong)); }
 .studio-root[data-app-theme="light"] .rx-lim-btn { color: var(--rx-theme-muted, #60646c); }
 .studio-root[data-app-theme="light"] .rx-lim-btn:hover { background: rgba(15, 23, 42, 0.08); color: var(--rx-theme-fg-strong, #141418); }
@@ -1664,6 +1825,19 @@ function rv5BuildExtraShadowCss() {
 .rx-lim-track { height: 5px; border-radius: 999px; background: var(--rx-theme-border-strong, var(--rx-border-strong)); overflow: hidden; }
 .studio-root[data-app-theme="light"] .rx-lim-track { background: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.14)); }
 .studio-root[data-app-theme="dark"] .rx-lim-track { background: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.14)); }
+.studio-root .rx-limits-box.is-style-island .rx-lim-btn:not(.is-pinned),
+.studio-root .rx-limits-box.is-style-neon .rx-lim-btn:not(.is-pinned) {
+  color: rgba(244, 244, 246, 0.72);
+}
+.studio-root .rx-limits-box.is-style-island .rx-lim-btn:not(.is-pinned):hover,
+.studio-root .rx-limits-box.is-style-neon .rx-lim-btn:not(.is-pinned):hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+.studio-root .rx-limits-box.is-style-island .rx-lim-track,
+.studio-root .rx-limits-box.is-style-neon .rx-lim-track {
+  background: rgba(255, 255, 255, 0.16);
+}
 .rx-lim-fill { height: 100%; border-radius: 999px; transition: width 0.22s ease; }
 .rx-lim-pct { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; font-size: 0.86em; }
 .rx-lim-tip { font-size: 0.82em; opacity: 0.65; line-height: 1.35; margin-top: 2px; }
@@ -1678,7 +1852,8 @@ function rv5BuildExtraShadowCss() {
   pointer-events: none;
 }
 .rx-chat-dock:has(.rx-agent-popover),
-.rx-chat-dock:has(.rx-ctx-popover) {
+.rx-chat-dock:has(.rx-ctx-popover),
+.rx-chat-dock:has(.rx-ssh-popover) {
   z-index: 2147483140;
 }
 .rx-chat-dock-row {
@@ -1701,8 +1876,10 @@ function rv5BuildExtraShadowCss() {
   flex-shrink: 0;
   pointer-events: none;
 }
-.rx-agent-chip, .rx-dock-tool-btn, .rx-live-send-pill, .rx-ctx-pill {
+.rx-agent-chip, .rx-dock-tool-btn, .rx-live-send-pill, .rx-ctx-pill, .rx-ssh-pill {
   pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1734,27 +1911,33 @@ function rv5BuildExtraShadowCss() {
   justify-content: center;
   border-radius: 9999px;
 }
+.rx-agent-popover, .rx-ctx-popover, .rx-ssh-popover, .rx-live-queue-strip, .rx-ac-pill, .rx-usage-pop, .rx-inspector-card {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 .studio-root[data-comp-style="opencode"] .rx-agent-chip {
   border-left: 2px solid var(--rx-accent);
   letter-spacing: 0.01em;
 }
 .studio-root[data-app-theme="light"] .rx-agent-chip,
 .studio-root[data-app-theme="light"] .rx-dock-tool-btn,
-.studio-root[data-app-theme="light"] .rx-ctx-pill {
+.studio-root[data-app-theme="light"] .rx-ctx-pill,
+.studio-root[data-app-theme="light"] .rx-ssh-pill {
   border-color: var(--rx-comp-border, rgba(10, 10, 12, 0.08));
   background-color: var(--rx-comp-bg, #ffffff);
   background-image: var(--rx-comp-bg-image, linear-gradient(180deg, #ffffff 0%, #fafafa 100%));
   color: var(--rx-comp-fg, #3f3f46);
   box-shadow: var(--rx-comp-shadow, inset 0 1px 0 #ffffff, 0 8px 20px -8px rgba(16, 32, 80, 0.14), 0 1px 4px rgba(16, 32, 80, 0.05));
 }
-.rx-agent-chip:hover, .rx-dock-tool-btn:hover, .rx-ctx-pill:hover {
+.rx-agent-chip:hover, .rx-dock-tool-btn:hover, .rx-ctx-pill:hover, .rx-ssh-pill:hover {
   opacity: 1;
   color: var(--rx-comp-fg, var(--rx-theme-fg-strong, var(--rx-fg-strong)));
   border-color: rgba(255, 255, 255, 0.15);
 }
 .studio-root[data-app-theme="light"] .rx-agent-chip:hover,
 .studio-root[data-app-theme="light"] .rx-dock-tool-btn:hover,
-.studio-root[data-app-theme="light"] .rx-ctx-pill:hover {
+.studio-root[data-app-theme="light"] .rx-ctx-pill:hover,
+.studio-root[data-app-theme="light"] .rx-ssh-pill:hover {
   border-color: rgba(10, 10, 12, 0.16);
 }
 .rx-agent-chip.is-active {
@@ -1809,6 +1992,16 @@ function rv5BuildExtraShadowCss() {
   border-color: color-mix(in srgb, var(--rx-danger, #ef4444) 65%, var(--rx-theme-border-strong, var(--rx-border-strong)));
   background: color-mix(in srgb, var(--rx-danger, #ef4444) 14%, var(--rx-theme-surface, var(--rx-surface)));
 }
+.studio-root[data-app-theme="light"] .rx-ctx-pill.is-warn {
+  border-color: color-mix(in srgb, var(--rx-warning, #d97706) 58%, rgba(10, 10, 12, 0.12));
+  background-color: color-mix(in srgb, var(--rx-warning, #f59e0b) 10%, #ffffff);
+  background-image: none;
+}
+.studio-root[data-app-theme="light"] .rx-ctx-pill.is-crit {
+  border-color: color-mix(in srgb, var(--rx-danger, #dc2626) 65%, rgba(10, 10, 12, 0.12));
+  background-color: color-mix(in srgb, var(--rx-danger, #ef4444) 12%, #ffffff);
+  background-image: none;
+}
 .rx-ctx-bar {
   width: 34px;
   height: 5px;
@@ -1818,6 +2011,7 @@ function rv5BuildExtraShadowCss() {
   flex-shrink: 0;
 }
 .rx-ctx-fill {
+  display: block;
   height: 100%;
   border-radius: 999px;
   background: var(--rx-success, #22c55e);
@@ -1843,6 +2037,9 @@ function rv5BuildExtraShadowCss() {
 }
 .rx-ctx-pill.is-warn .rx-ctx-pct { color: var(--rx-warning, #f59e0b); }
 .rx-ctx-pill.is-crit .rx-ctx-pct { color: var(--rx-danger, #ef4444); }
+.studio-root[data-app-theme="light"] .rx-ctx-pct { color: #15803d; }
+.studio-root[data-app-theme="light"] .rx-ctx-pill.is-warn .rx-ctx-pct { color: #b45309; }
+.studio-root[data-app-theme="light"] .rx-ctx-pill.is-crit .rx-ctx-pct { color: #b91c1c; }
 .rx-ctx-popover {
   pointer-events: auto;
   align-self: flex-end;
@@ -2084,6 +2281,280 @@ function rv5BuildExtraShadowCss() {
 }
 .rx-agent-popover.is-align-right {
   align-self: flex-end;
+}
+.rx-ssh-pill {
+  gap: 6px;
+  padding: 0 9px;
+  flex-shrink: 0;
+}
+.rx-ssh-pill.is-active, .rx-ssh-pill.is-open {
+  color: var(--rx-comp-fg, var(--rx-theme-fg-strong, var(--rx-fg-strong)));
+  border-color: color-mix(in srgb, var(--rx-accent) 42%, transparent);
+}
+.rx-ssh-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--rx-success, #3fb950);
+  flex-shrink: 0;
+}
+.rx-ssh-pill-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+.rx-ssh-pill-tag {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--rx-theme-muted, #a1a1aa);
+  flex-shrink: 0;
+}
+.rx-ssh-pill-tag.is-ro {
+  color: var(--rx-warning, #f59e0b);
+  background: rgba(245, 158, 11, 0.14);
+}
+.studio-root[data-app-theme="light"] .rx-ssh-pill-tag {
+  background: rgba(15, 23, 42, 0.07);
+  color: #52525b;
+}
+.rx-ssh-popover {
+  pointer-events: auto;
+  align-self: flex-start;
+  width: 312px;
+  max-width: min(100%, 92vw);
+  max-height: var(--rx-pop-max-h, min(72vh, 460px));
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(20, 20, 24, 0.96);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 22px 54px -12px rgba(0, 0, 0, 0.78), 0 4px 14px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: var(--rx-theme-fg, #e4e4e7);
+  animation: rxPopIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.studio-root[data-app-theme="light"] .rx-ssh-popover {
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(15, 23, 42, 0.11);
+  box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.22), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  color: #18181b;
+}
+.rx-ssh-pop-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  color: var(--rx-theme-muted, #8e8e98);
+  flex-shrink: 0;
+}
+.studio-root[data-app-theme="light"] .rx-ssh-pop-search-wrap {
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+  color: #71717a;
+}
+.rx-ssh-pop-search {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.rx-ssh-pop-search:focus {
+  color: var(--rx-theme-fg-strong, #ffffff);
+}
+.studio-root[data-app-theme="light"] .rx-ssh-pop-search:focus {
+  color: #09090b;
+}
+.rx-ssh-pop-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+  min-height: 0;
+}
+.rx-ssh-pop-sec {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--rx-theme-muted, #8e8e98);
+  padding: 4px 9px 2px;
+}
+.rx-ssh-pop-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+.rx-ssh-pop-item:hover, .rx-ssh-pop-row:hover {
+  background: rgba(255, 255, 255, 0.075);
+}
+.studio-root[data-app-theme="light"] .rx-ssh-pop-item:hover,
+.studio-root[data-app-theme="light"] .rx-ssh-pop-row:hover {
+  background: rgba(15, 23, 42, 0.06);
+}
+.rx-ssh-pop-item.is-selected, .rx-ssh-pop-row.is-selected {
+  background: color-mix(in srgb, var(--rx-accent) 14%, transparent);
+}
+.rx-ssh-pop-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.rx-ssh-pop-item-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 480;
+}
+.rx-ssh-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px 2px 2px;
+  border-radius: 9px;
+  transition: background-color 0.1s ease;
+}
+.rx-ssh-pop-row.is-detached {
+  opacity: 0.56;
+}
+.rx-ssh-pop-row-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rx-ssh-pop-row-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.rx-ssh-pop-sub {
+  font-size: 10.5px;
+  font-family: monospace;
+  color: var(--rx-theme-muted, #8e8e98);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rx-ssh-pop-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--rx-theme-muted, #9a9aa6);
+  flex-shrink: 0;
+}
+.rx-ssh-pop-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  min-width: 26px;
+  text-align: center;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.09);
+  flex-shrink: 0;
+}
+.studio-root[data-app-theme="light"] .rx-ssh-pop-badge {
+  background: rgba(15, 23, 42, 0.08);
+}
+.rx-ssh-pop-chk {
+  color: var(--rx-accent);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.rx-ssh-pop-act {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rx-theme-muted, #9a9aa6);
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.rx-ssh-pop-act.is-on {
+  color: var(--rx-success, #3fb950);
+}
+.rx-ssh-pop-act:hover {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--rx-theme-fg-strong, #fff);
+}
+.studio-root[data-app-theme="light"] .rx-ssh-pop-act:hover {
+  background: rgba(15, 23, 42, 0.09);
+  color: #09090b;
+}
+.rx-ssh-pop-add-mini {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.rx-ssh-pop-add-mini:hover {
+  border-color: var(--rx-accent);
+  color: var(--rx-accent);
+}
+.studio-root[data-app-theme="light"] .rx-ssh-pop-add-mini {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: rgba(15, 23, 42, 0.04);
+}
+.rx-ssh-pop-empty {
+  padding: 10px 10px;
+  font-size: 12px;
+  color: var(--rx-theme-muted, #8e8e98);
+}
+.rx-ssh-pop-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-top: 2px;
+  flex-shrink: 0;
 }
 .rx-pop-head {
   display: flex;
@@ -2339,8 +2810,18 @@ function rv5BuildExtraShadowCss() {
   animation: rxPopIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .studio-root[data-app-theme="light"] .rx-usage-pop {
+  --rx-bg: var(--rx-theme-bg, #f4f5f7);
+  --rx-surface: var(--rx-theme-surface, #ffffff);
+  --rx-surface-2: var(--rx-theme-surface-2, #eceef2);
+  --rx-fg: var(--rx-theme-fg, #262730);
+  --rx-fg-strong: var(--rx-theme-fg-strong, #141418);
+  --rx-muted: var(--rx-theme-muted, #60646c);
+  --rx-border: var(--rx-theme-border, rgba(15, 23, 42, 0.075));
+  --rx-border-strong: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.13));
+  --rx-hover: rgba(15, 23, 42, 0.05);
   background: color-mix(in srgb, var(--rx-theme-surface, #ffffff) 96%, transparent);
-  border-color: rgba(15, 23, 42, 0.13);
+  color: var(--rx-fg);
+  border-color: var(--rx-border-strong);
   box-shadow: 0 18px 46px -10px rgba(15, 23, 42, 0.18), 0 2px 8px -2px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 .rx-usage-head {
@@ -2406,15 +2887,18 @@ function rv5BuildExtraShadowCss() {
   gap: 7px;
   flex-shrink: 0;
   font-size: 12px;
+  line-height: 1;
   font-weight: 520;
   color: var(--rx-theme-muted, var(--rx-muted));
   font-variant-numeric: tabular-nums;
 }
 .rx-usage-ring {
+  display: block;
   width: 16px;
   height: 16px;
   flex-shrink: 0;
   transform: rotate(-90deg);
+  transform-origin: 50% 50%;
 }
 .rx-usage-foot {
   display: flex;
@@ -2436,6 +2920,8 @@ function rv5BuildExtraShadowCss() {
   font-family: inherit;
   font-size: 11px;
   font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
@@ -2953,6 +3439,8 @@ function rv5BuildExtraShadowCss() {
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease;
 }
@@ -3032,6 +3520,8 @@ function rv5BuildExtraShadowCss() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .rx-ann-seg {
   display: inline-flex;
@@ -3041,6 +3531,8 @@ function rv5BuildExtraShadowCss() {
   border-radius: 999px;
   background: var(--rx-bg);
   border: 1px solid var(--rx-border);
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .rx-ann-sep {
   width: 1px;
@@ -3062,6 +3554,8 @@ function rv5BuildExtraShadowCss() {
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
@@ -3136,6 +3630,7 @@ function rv5BuildExtraShadowCss() {
   font-size: 13px;
   text-align: center;
   max-width: 380px;
+  margin: auto;
 }
 .rx-ann-footer {
   display: flex;
@@ -3436,9 +3931,16 @@ if (typeof module !== "undefined" && module.exports) {
     RUDEX_KEYBINDINGS_DEFAULTS,
     RUDEX_LIVE_EDIT_DEFAULTS,
     RUDEX_PC_CONTROL_DEFAULTS,
+    RUDEX_PHONE_CONTROL_DEFAULTS,
+    RUDEX_SSH_FLEET_DEFAULTS,
     RUDEX_QUOTA_AUTOMATION_DEFAULTS,
     RUDEX_AGENT_PROFILE_DEFAULTS,
     rv5NormalizePcControl,
+    rv5NormalizePhoneControl,
+    rv5SuggestSshHostMeta,
+    rv5SlugSshHostId,
+    rv5NormalizeSshHost,
+    rv5NormalizeSshFleet,
     rv5NormalizeQuotaAutomation,
     rv5FormatContextTokens,
     rv5ResolveModelContextWindow,

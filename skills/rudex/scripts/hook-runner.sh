@@ -1,10 +1,22 @@
 #!/bin/sh
 # =============================================================================
-# Rudex v6.3.0 -- POSIX Hook Runner for macOS & Linux
-# Finds Node.js (including GUI-hidden Homebrew/nvm/volta/mise/asdf/fnm) or falls
-# back to Antigravity's bundled Electron runtime with ELECTRON_RUN_AS_NODE=1.
+# Rudex -- POSIX Hook Runner for macOS & Linux
+# Finds Node.js >= 18 (including GUI-hidden Homebrew/nvm/volta/mise/asdf/fnm)
+# or falls back to Antigravity's bundled Electron runtime with ELECTRON_RUN_AS_NODE=1.
 # =============================================================================
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
+_script_path="$0"
+_link_depth=0
+while [ -L "$_script_path" ] && [ "$_link_depth" -lt 40 ]; do
+  _link_dir="$(CDPATH= cd -- "$(dirname -- "$_script_path")" && pwd -P)" || break
+  _link_target="$(readlink "$_script_path" 2>/dev/null || true)"
+  [ -n "$_link_target" ] || break
+  case "$_link_target" in
+    /*) _script_path="$_link_target" ;;
+    *) _script_path="$_link_dir/$_link_target" ;;
+  esac
+  _link_depth=$((_link_depth + 1))
+done
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$_script_path")" && pwd -P)"
 HOOK_JS="$SCRIPT_DIR/rudex-hook.js"
 
 FALLBACK_JSON='{}'
@@ -36,53 +48,70 @@ if [ ! -f "$HOOK_JS" ]; then
   exit 0
 fi
 
+is_usable_node() {
+  [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
+}
+
 find_node_bin() {
   if command -v node >/dev/null 2>&1; then
-    command -v node
-    return 0
+    path_node="$(command -v node)"
+    if is_usable_node "$path_node"; then
+      printf '%s\n' "$path_node"
+      return 0
+    fi
   fi
   for cand in \
     "/opt/homebrew/bin/node" \
     "/usr/local/bin/node" \
+    "/opt/local/bin/node" \
+    "/home/linuxbrew/.linuxbrew/bin/node" \
     "/usr/bin/node" \
     "$HOME/.volta/bin/node" \
-    "$HOME/.asdf/shims/node" \
+    "$HOME/.local/share/mise/shims/node" \
     "$HOME/.mise/shims/node" \
+    "$HOME/.asdf/shims/node" \
     "$HOME/.local/share/fnm/aliases/default/bin/node" \
+    "$HOME/Library/Application Support/fnm/aliases/default/bin/node" \
     "$HOME/.fnm/aliases/default/bin/node" \
     "$HOME/.local/bin/node"; do
-    if [ -x "$cand" ]; then
+    if is_usable_node "$cand"; then
       printf '%s\n' "$cand"
       return 0
     fi
   done
   latest_nvm=""
-  fallback_nvm=""
   best_maj=-1
   best_min=-1
   best_pat=-1
-  for cand in "$HOME"/.nvm/versions/node/*/bin/node; do
+  nvm_root="${NVM_DIR:-$HOME/.nvm}"
+  for cand in "$nvm_root"/versions/node/*/bin/node; do
     if [ -x "$cand" ]; then
-      fallback_nvm="$cand"
-      ver="${cand#"$HOME"/.nvm/versions/node/}"
-      ver="${ver%%/bin/node}"
-      ver="${ver#v}"
-      old_ifs="$IFS"
-      set -f
-      IFS=.
-      set -- $ver
-      set +f
-      IFS="$old_ifs"
-      maj="${1:-}"
-      min="${2:-0}"
-      pat="${3:-0}"
-      pat="${pat%%-*}"
-      case "$maj:$min:$pat" in
-        ""|:*|*:*:|*[!0-9:]*) continue ;;
-      esac
-      if [ "$maj" -gt "$best_maj" ] || \
+      ver_dir="$(basename -- "$(dirname -- "$(dirname -- "$cand")")")"
+      ver_clean="${ver_dir#v}"
+      maj="${ver_clean%%.*}"
+      rest="${ver_clean#*.}"
+      if [ "$rest" = "$ver_clean" ]; then
+        min=0
+        pat=0
+      else
+        min="${rest%%.*}"
+        pat_raw="${rest#*.}"
+        if [ "$pat_raw" = "$rest" ]; then
+          pat=0
+        else
+          pat="${pat_raw%%[-+]*}"
+        fi
+      fi
+      case "$maj" in ''|*[!0-9]*) maj=0 ;; esac
+      case "$min" in ''|*[!0-9]*) min=0 ;; esac
+      case "$pat" in ''|*[!0-9]*) pat=0 ;; esac
+      if [ "$maj" -lt 18 ]; then
+        continue
+      fi
+      if { [ "$maj" -gt "$best_maj" ] || \
          { [ "$maj" -eq "$best_maj" ] && [ "$min" -gt "$best_min" ]; } || \
-         { [ "$maj" -eq "$best_maj" ] && [ "$min" -eq "$best_min" ] && [ "$pat" -ge "$best_pat" ]; }; then
+         { [ "$maj" -eq "$best_maj" ] && [ "$min" -eq "$best_min" ] && [ "$pat" -gt "$best_pat" ]; }; } && \
+         is_usable_node "$cand"; then
         best_maj="$maj"
         best_min="$min"
         best_pat="$pat"
@@ -90,9 +119,6 @@ find_node_bin() {
       fi
     fi
   done
-  if [ -z "$latest_nvm" ]; then
-    latest_nvm="$fallback_nvm"
-  fi
   if [ -n "$latest_nvm" ]; then
     printf '%s\n' "$latest_nvm"
     return 0
@@ -102,7 +128,12 @@ find_node_bin() {
 
 NODE_BIN="$(find_node_bin || true)"
 if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
-  exec "$NODE_BIN" "$HOOK_JS" "$@"
+  "$NODE_BIN" "$HOOK_JS" "$@"
+  _rc=$?
+  if [ "$_rc" -ne 0 ]; then
+    printf '%s\n' "$FALLBACK_JSON"
+  fi
+  exit 0
 fi
 
 AGY_BIN=""
@@ -118,29 +149,69 @@ if [ "$(uname -s)" = "Darwin" ]; then
     fi
   done
 else
-  if command -v antigravity >/dev/null 2>&1; then
-    AGY_BIN="$(command -v antigravity)"
+  _xdg_data=""
+  if [ -n "${XDG_DATA_HOME:-}" ]; then
+    _xdg_data="${XDG_DATA_HOME%/}"
   fi
-  if [ -z "$AGY_BIN" ] || [ ! -x "$AGY_BIN" ]; then
-    for cand in \
-      "/usr/bin/antigravity" \
-      "/usr/bin/Antigravity" \
-      "/usr/local/bin/antigravity" \
-      "/opt/antigravity/antigravity" \
-      "/opt/Antigravity/Antigravity" \
-      "/opt/google/antigravity/antigravity" \
-      "$HOME/.local/share/antigravity/antigravity" \
-      "$HOME/.local/share/Antigravity/Antigravity"; do
-      if [ -x "$cand" ]; then
-        AGY_BIN="$cand"
-        break
-      fi
-    done
+  for cand in \
+    "${APPIMAGE:-}" \
+    "/opt/google/antigravity/antigravity" \
+    "/opt/antigravity/antigravity" \
+    "/opt/Antigravity/Antigravity" \
+    "/usr/share/antigravity/antigravity" \
+    "/usr/lib/antigravity/antigravity" \
+    "/usr/lib64/antigravity/antigravity" \
+    "${_xdg_data:+$_xdg_data/antigravity/antigravity}" \
+    "${_xdg_data:+$_xdg_data/Antigravity/Antigravity}" \
+    "$HOME/.local/share/antigravity/antigravity" \
+    "$HOME/.local/share/Antigravity/Antigravity" \
+    "$HOME/.local/opt/antigravity/antigravity" \
+    "$HOME/Applications/antigravity/antigravity" \
+    "$HOME/Applications/Antigravity/Antigravity" \
+    "${_xdg_data:+$_xdg_data/flatpak/app/com.google.antigravity/current/active/files/antigravity/antigravity}" \
+    "$HOME/.local/share/flatpak/app/com.google.antigravity/current/active/files/antigravity/antigravity" \
+    "/var/lib/flatpak/app/com.google.antigravity/current/active/files/antigravity/antigravity" \
+    "/snap/antigravity/current/antigravity" \
+    "/snap/antigravity/current/opt/antigravity/antigravity" \
+    "/var/lib/snapd/snap/antigravity/current/antigravity" \
+    "/var/lib/snapd/snap/antigravity/current/opt/antigravity/antigravity" \
+    "/snap/bin/antigravity" \
+    "/usr/local/bin/antigravity" \
+    "/usr/bin/antigravity" \
+    "/usr/bin/Antigravity"; do
+    if [ -n "$cand" ] && [ -x "$cand" ]; then
+      case "$cand" in
+        /snap/bin/*)
+          resolved="$cand"
+          ;;
+        *)
+          if command -v readlink >/dev/null 2>&1; then
+            resolved="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+            [ -n "$resolved" ] || resolved="$cand"
+            if [ "$(basename -- "$resolved")" = "snap" ]; then
+              resolved="$cand"
+            fi
+          else
+            resolved="$cand"
+          fi
+          ;;
+      esac
+      AGY_BIN="$resolved"
+      break
+    fi
+  done
+  if { [ -z "$AGY_BIN" ] || [ ! -x "$AGY_BIN" ]; } && command -v antigravity >/dev/null 2>&1; then
+    AGY_BIN="$(command -v antigravity)"
   fi
 fi
 
 if [ -n "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
-  ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 exec "$AGY_BIN" "$HOOK_JS" "$@"
+  ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$AGY_BIN" "$HOOK_JS" "$@"
+  _rc=$?
+  if [ "$_rc" -ne 0 ]; then
+    printf '%s\n' "$FALLBACK_JSON"
+  fi
+  exit 0
 fi
 
 printf '%s\n' "$FALLBACK_JSON"

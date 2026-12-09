@@ -561,6 +561,7 @@ function httpDownloadToFile(targetUrl, destPath, opts = {}, redirectCount = 0, p
 
     const client = parsed.protocol === "http:" ? http : https;
     const headers = Object.assign({ "User-Agent": "Rudex-Updater" }, opts.headers || {});
+    if (opts.accept && !headers.Accept && !headers.accept) headers.Accept = opts.accept;
     const req = client.request(parsed, { method: "GET", headers }, (res) => {
       const status = res.statusCode || 0;
       const loc = res.headers && res.headers.location;
@@ -1030,6 +1031,10 @@ function findPluginRootInDir(rootDir, maxDepth = 2) {
               fs.existsSync(path.join(cur.dir, "skills", "rudex", "pc-engine", "rudex-pc-unix.js")) ||
               fs.existsSync(path.join(cur.dir, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe")),
             hasRudexPcSkill: fs.existsSync(path.join(cur.dir, "skills", "rudex-pc", "SKILL.md")),
+            hasSshEngine: fs.existsSync(path.join(cur.dir, "skills", "rudex", "ssh-engine", "rudex-ssh.js")),
+            hasRudexSshSkill: fs.existsSync(path.join(cur.dir, "skills", "rudex-ssh", "SKILL.md")),
+            hasPhoneEngine: fs.existsSync(path.join(cur.dir, "skills", "rudex", "phone-engine", "rudex-phone.js")),
+            hasRudexPhoneSkill: fs.existsSync(path.join(cur.dir, "skills", "rudex-phone", "SKILL.md")),
           };
         }
       } catch (_e) {}
@@ -1248,7 +1253,7 @@ function extractZipPureNode(zipPath, destDir) {
     const needsExecPerm =
       (unixMode & 0o111) !== 0 ||
       /\.sh$/i.test(normName) ||
-      /(?:^|\/)(?:rudex-pc-unix|rudex-motion|install|uninstall|rudex-hook)\.js$/i.test(normName);
+      /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(normName);
     if (process.platform !== "win32" && needsExecPerm) {
       try { fs.chmodSync(target, 0o755); } catch (_e) {}
     }

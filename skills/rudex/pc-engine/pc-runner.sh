@@ -12,6 +12,36 @@ if [ ! -f "$SERVER_JS" ]; then
   exit 1
 fi
 
+# GUI-launched Electron/IDE apps (especially macOS launchd) inherit minimal PATH=/usr/bin:/bin:/usr/sbin:/sbin.
+# Export standard Homebrew/MacPorts/Linuxbrew/user tool directories so node and helper CLIs
+# (cliclick, tesseract, ffmpeg, magick, python3, etc.) are discoverable inside rudex-pc-unix.js.
+append_path_if_dir() {
+  if [ -n "$1" ] && [ -d "$1" ]; then
+    case ":${PATH:-}:" in
+      *":$1:"*) ;;
+      *) PATH="${PATH:+$PATH:}$1" ;;
+    esac
+  fi
+}
+prepend_path_if_dir() {
+  if [ -n "$1" ] && [ -d "$1" ]; then
+    case ":${PATH:-}:" in
+      *":$1:"*) ;;
+      *) PATH="$1${PATH:+:$PATH}" ;;
+    esac
+  fi
+}
+if [ "$(uname -s)" = "Darwin" ]; then
+  prepend_path_if_dir "/opt/local/bin"
+  prepend_path_if_dir "/usr/local/bin"
+  prepend_path_if_dir "/opt/homebrew/bin"
+else
+  append_path_if_dir "/home/linuxbrew/.linuxbrew/bin"
+  append_path_if_dir "/usr/local/bin"
+fi
+append_path_if_dir "$HOME/.local/bin"
+export PATH
+
 is_usable_node() {
   [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
 }
@@ -117,15 +147,29 @@ else
     "/usr/lib64/antigravity/antigravity" \
     "$HOME/.local/share/antigravity/antigravity" \
     "$HOME/.local/share/Antigravity/Antigravity" \
+    "/snap/bin/antigravity" \
     "/usr/local/bin/antigravity" \
     "/usr/bin/antigravity" \
-    "/usr/bin/Antigravity"; do
+    "/usr/bin/Antigravity" \
+    "${APPIMAGE:-}"; do
     if [ -x "$cand" ]; then
-      if command -v readlink >/dev/null 2>&1; then
-        resolved="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
-      else
-        resolved="$cand"
-      fi
+      # Never dereference Snap launcher wrappers (/snap/bin/<app> -> /usr/bin/snap),
+      # because snap dispatches by argv[0] and fails if exec'd directly as /usr/bin/snap.
+      case "$cand" in
+        /snap/bin/*|/var/lib/snapd/snap/bin/*)
+          resolved="$cand"
+          ;;
+        *)
+          if command -v readlink >/dev/null 2>&1; then
+            resolved="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+            case "$(basename -- "$resolved")" in
+              snap) resolved="$cand" ;;
+            esac
+          else
+            resolved="$cand"
+          fi
+          ;;
+      esac
       AGY_BIN="$resolved"
       break
     fi

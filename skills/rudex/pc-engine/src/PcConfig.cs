@@ -60,8 +60,10 @@ namespace WinPilot
                             _cached = defState;
                             _lastFileMtimeUtc = DateTime.MinValue;
                         }
-                        LiveHudOverlay.HudEnabled = defState.Enabled && defState.HudEnabled;
-                        LiveHudOverlay.SyncConfig(defState);
+                        if (defState.HudEnabled)
+                        {
+                            SyncHudIfEnabled(defState);
+                        }
                         return defState;
                     }
 
@@ -91,8 +93,10 @@ namespace WinPilot
                         next.GlobalSummonEnabled = false;
                     }
 
-                    LiveHudOverlay.HudEnabled = next.Enabled && next.HudEnabled;
-                    LiveHudOverlay.SyncConfig(next);
+                    if (next.HudEnabled)
+                    {
+                        SyncHudIfEnabled(next);
+                    }
                     lock (_lock)
                     {
                         _cached = next;
@@ -105,6 +109,13 @@ namespace WinPilot
                     return _cached;
                 }
             }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void SyncHudIfEnabled(PcConfigState state)
+        {
+            LiveHudOverlay.HudEnabled = state.Enabled && state.HudEnabled;
+            LiveHudOverlay.SyncConfig(state);
         }
     }
 }
