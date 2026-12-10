@@ -2204,7 +2204,7 @@ function createAutumnLeavesEngine(opts) {
   const isCoveredByModal = (rect, outer) => {
     if (!doc || !rect || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const dialogs = doc.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-rudex-modal-open="1"]');
+      const dialogs = doc.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-rudex-modal-open="1"], [data-rudex-opaque-pane="1"]');
       for (let i = 0; dialogs && i < dialogs.length; i += 1) {
         const d = dialogs[i];
         if (!d || typeof d.getBoundingClientRect !== "function") continue;
@@ -2230,14 +2230,20 @@ function createAutumnLeavesEngine(opts) {
             (typeof d.querySelector === "function" && Boolean(d.querySelector('[data-testid="context-usage-panel"], [data-testid="model-quota-panel"]')));
           if (isPopoverPopup) continue;
         }
+        const isOpaquePane = typeof d.getAttribute === "function" && d.getAttribute("data-rudex-opaque-pane") === "1" && !dRole && d.getAttribute("data-rudex-modal-open") !== "1";
         const dcs = safeComputedStyle(d);
         if (dcs) {
           const dOp = dcs.opacity;
           const zeroOp = dOp !== undefined && dOp !== null && dOp !== "" && Number(dOp) === 0;
-          if (dcs.display === "none" || dcs.visibility === "hidden" || zeroOp || dcs.pointerEvents === "none") continue;
+          if (dcs.display === "none" || dcs.visibility === "hidden" || zeroOp || (!isOpaquePane && dcs.pointerEvents === "none")) continue;
         }
         const dr = d.getBoundingClientRect();
         if (!dr || dr.width < 120 || dr.height < 80) continue;
+        if (isOpaquePane) {
+          const vw = Math.max(1, Number(win && win.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1280);
+          const vh = Math.max(1, Number(win && win.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 720);
+          if (dr.width < vw * 0.6 || dr.height < vh * 0.55) continue;
+        }
         const fallTopOffset = getFallTopOffset();
         const overlaps =
           dr.left < rect.right &&
@@ -3673,10 +3679,33 @@ function createAutumnLeavesEngine(opts) {
   };
 
   const triggerTypingGust = (entry, ev) => {
+    if (destroyed || !active || isHostModalPaused()) return;
     const inpType = ev && typeof ev.inputType === "string" ? ev.inputType : "";
     const isLineBreak = inpType === "insertLineBreak" || inpType === "insertParagraph";
-    updateCornerFade(entry, false, false, isLineBreak || Boolean(ev && ev.repeat));
-    if (!config.typingGust || reducedMotion || !active) return;
+    const wantsThrottle = isLineBreak || Boolean(ev && ev.repeat);
+    entry.cornerFadeDirty = true;
+    if (wantsThrottle) entry.pendingCornerThrottle = true;
+    if (reducedMotion) {
+      if (entry.cornerFadeTimer === null) {
+        if (win && typeof win.setTimeout === "function") {
+          entry.cornerFadeTimer = win.setTimeout(() => {
+            entry.cornerFadeTimer = null;
+            if (destroyed || !active || !targets.has(entry.outer) || isHostModalPaused()) return;
+            const thr = Boolean(entry.pendingCornerThrottle);
+            entry.cornerFadeDirty = false;
+            entry.pendingCornerThrottle = false;
+            updateCornerFade(entry, false, false, thr);
+          }, 100);
+        } else {
+          entry.cornerFadeDirty = false;
+          entry.pendingCornerThrottle = false;
+          updateCornerFade(entry, false, false, wantsThrottle);
+        }
+      }
+      return;
+    }
+    ensureRafRunning();
+    if (!config.typingGust) return;
     const t = nowMs();
     boostUntilMs = Math.max(boostUntilMs, t + 950);
     const gustCooldown = isLineBreak ? 380 : 140;
@@ -4484,6 +4513,13 @@ function createAutumnLeavesEngine(opts) {
       if (entry.fixedHidden) return;
     }
     if (config.cornerGlow && entry.cornerEl) {
+      if (entry.cornerFadeDirty && ((!staticOnly && (simTime - entry.lastCornerSimTime) >= 0.045) || (staticOnly && (!win || typeof win.requestAnimationFrame !== "function")))) {
+        const thr = Boolean(entry.pendingCornerThrottle);
+        entry.cornerFadeDirty = false;
+        entry.pendingCornerThrottle = false;
+        entry.lastCornerSimTime = simTime;
+        updateCornerFade(entry, false, false, thr);
+      }
       stepCornerFade(entry, dt, staticOnly, frameNow);
     }
 
@@ -5458,6 +5494,10 @@ function createAutumnLeavesEngine(opts) {
       cachedEd: null,
       lastInputCheckAt: 0,
       rapidInputStreak: 0,
+      cornerFadeDirty: false,
+      pendingCornerThrottle: false,
+      lastCornerSimTime: -1,
+      cornerFadeTimer: null,
       lastRoOuterW: 0,
       lastRoOuterH: 0,
       lastRoCardW: 0,
@@ -5566,6 +5606,10 @@ function createAutumnLeavesEngine(opts) {
     if (!entry) return;
     targets.delete(outer);
 
+    if (entry.cornerFadeTimer !== null && win && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(entry.cornerFadeTimer); } catch (_e) {}
+    }
+    entry.cornerFadeTimer = null;
     if (outer && typeof outer.removeEventListener === "function") {
       if (entry.inputHandler) {
         try { outer.removeEventListener("input", entry.inputHandler); } catch (_e) {}
@@ -5829,7 +5873,7 @@ function createAutumnLeavesEngine(opts) {
           if (sawDetached && active && !destroyed) {
             scheduleSyncAnchors(40);
           }
-          if (anyVis && active && !reducedMotion && !docHidden && !windowBlurred) {
+          if (anyVis && active && !reducedMotion && !docHidden && !isBlurPaused()) {
             ensureRafRunning();
           }
         }, { rootMargin: "120px" });

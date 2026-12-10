@@ -432,17 +432,30 @@ function buildStudioStyles() {
     .widget-wrap.is-docked-ui .med-card {
       box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.14);
     }
+    .widget-wrap.is-gliding .mini-pill,
+    .widget-wrap.is-gliding .med-card,
+    .widget-wrap[data-rx-gliding="1"] .mini-pill,
+    .widget-wrap[data-rx-gliding="1"] .med-card {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
     .widget-wrap.dock-inline-header .mini-pill {
       height: 27px;
       padding: 0 6px 0 10px;
       gap: 6px;
-      border-radius: 999px;
+      border-radius: var(--rx-widget-radius, 999px);
       box-shadow: inset 0 1px 0 color-mix(in srgb, var(--rx-card-sheen) 55%, transparent);
-      background-color: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 86%, transparent);
+      background-color: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) calc(var(--rx-widget-opacity, 0.94) * 91.5%), transparent);
       background-image: none;
+      backdrop-filter: blur(12px) saturate(135%);
+      -webkit-backdrop-filter: blur(12px) saturate(135%);
       border-color: color-mix(in srgb, var(--rx-theme-border-strong, var(--rx-border-strong)) 75%, transparent);
       font-variant-numeric: tabular-nums;
       animation: none;
+    }
+    :host-context(html[data-rudex-dictating="1"]) .widget-wrap.dock-inline-header .mini-pill {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
     }
     .widget-wrap.dock-inline-header .mini-pill:hover {
       background-color: var(--rx-theme-surface, var(--rx-surface));
@@ -741,7 +754,7 @@ function buildStudioStyles() {
     .studio-root[data-app-theme="light"] .widget-wrap .med-quota-card,
     .studio-root[data-app-theme="light"] .widget-wrap .med-model-tag,
     .studio-root[data-app-theme="light"] .widget-wrap .med-peak-pill,
-    .studio-root[data-app-theme="light"] .widget-wrap .med-tps-unit,
+    .studio-root[data-app-theme="light"] .widget-wrap:not([data-widget-theme="claude"]) .med-tps-unit,
     .studio-root[data-app-theme="light"] .widget-wrap .icon-btn,
     .studio-root[data-app-theme="light"] .widget-wrap .metric-chip.is-muted { color: var(--rx-theme-muted, #6e6f78); }
     .studio-root[data-app-theme="light"] .widget-wrap .med-tps-num,
@@ -756,7 +769,7 @@ function buildStudioStyles() {
     .studio-root[data-app-theme="light"] .widget-wrap .status-chip,
     .studio-root[data-app-theme="light"] .widget-wrap .metric-chip,
     .studio-root[data-app-theme="light"] .widget-wrap .metric-chip b { color: var(--rx-theme-fg-strong, #111114); }
-    .studio-root[data-app-theme="light"] .widget-wrap .med-quota-val { color: var(--rx-theme-fg-strong, #111114) !important; }
+    .studio-root[data-app-theme="light"] .widget-wrap:not([data-widget-theme="island"]):not([data-widget-theme="neon"]) .med-quota-val { color: var(--rx-theme-fg-strong, #111114) !important; }
     .studio-root[data-app-theme="light"] .widget-wrap .med-card.is-live .med-tps-unit,
     .studio-root[data-app-theme="dark"] .widget-wrap .med-card.is-live .med-tps-unit { color: var(--rx-accent); }
     .studio-root[data-app-theme="light"] .widget-wrap .icon-btn.is-pinned,
@@ -778,7 +791,7 @@ function buildStudioStyles() {
     .studio-root[data-app-theme="dark"] .widget-wrap .med-stat-label,
     .studio-root[data-app-theme="dark"] .widget-wrap .med-model-tag,
     .studio-root[data-app-theme="dark"] .widget-wrap .med-peak-pill,
-    .studio-root[data-app-theme="dark"] .widget-wrap .med-tps-unit,
+    .studio-root[data-app-theme="dark"] .widget-wrap:not([data-widget-theme="claude"]) .med-tps-unit,
     .studio-root[data-app-theme="dark"] .widget-wrap .icon-btn,
     .studio-root[data-app-theme="dark"] .widget-wrap .metric-chip.is-muted { color: var(--rx-theme-muted, #87888f); }
     .studio-root[data-app-theme="dark"] .widget-wrap .pill-sep { background: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.10)); }
@@ -786,7 +799,7 @@ function buildStudioStyles() {
     /* Dynamic Island (always dark high-contrast surface even on light app themes) */
     [data-widget-theme="island"] .mini-pill,
     [data-widget-theme="island"] .med-card {
-      background: #08080a !important;
+      background: color-mix(in srgb, #08080a calc(var(--rx-widget-opacity, 1) * 100%), transparent) !important;
       border-color: rgba(255, 255, 255, 0.14) !important;
       color: #e5e7ef !important;
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.64);
@@ -804,6 +817,7 @@ function buildStudioStyles() {
     [data-widget-theme="island"] .pill-sep { background: rgba(255, 255, 255, 0.16) !important; }
     [data-widget-theme="island"] .metric-chip,
     [data-widget-theme="island"] .metric-chip b,
+    .studio-root[data-app-theme="light"] .widget-wrap[data-widget-theme="island"] .med-quota-val,
     [data-widget-theme="island"] .med-quota-val { color: #f4f5f8 !important; }
     [data-widget-theme="island"] .metric-chip.is-muted,
     [data-widget-theme="island"] .med-stat-label,
@@ -846,6 +860,7 @@ function buildStudioStyles() {
     [data-widget-theme="neon"] .status-chip,
     [data-widget-theme="neon"] .med-persona-pill,
     [data-widget-theme="neon"] .med-peak-pill b,
+    .studio-root[data-app-theme="light"] .widget-wrap[data-widget-theme="neon"] .med-quota-val,
     [data-widget-theme="neon"] .med-quota-val,
     [data-widget-theme="neon"] .icon-btn:hover { color: #ffffff !important; }
     [data-widget-theme="neon"] .pill-sep { background: rgba(255, 255, 255, 0.16) !important; }
@@ -874,7 +889,7 @@ function buildStudioStyles() {
     /* Minimal */
     [data-widget-theme="minimal"] .mini-pill,
     [data-widget-theme="minimal"] .med-card {
-      background: color-mix(in srgb, var(--rx-theme-bg, var(--rx-bg)) 82%, transparent);
+      background: color-mix(in srgb, var(--rx-theme-bg, var(--rx-bg)) calc(var(--rx-widget-opacity, 0.94) * 87%), transparent);
       border-color: var(--rx-theme-border-strong, var(--rx-border));
       color: var(--rx-theme-fg, var(--rx-fg));
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);

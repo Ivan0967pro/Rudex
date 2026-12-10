@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.4.0");
+  assert.equal(pkg.version, "6.4.1");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -7545,11 +7545,18 @@ test("Voice Dictation Pro & GPU Animation Optimizer: language hints, DSP AudioWo
   assert.equal(def.chromiumCacheCapMb, 0);
   assert.equal(def.gpuAccel, false);
   assert.equal(def.voiceChunkMs, 40);
-  assert.equal(def.voiceInputMode, "dictation_stt");
+  assert.equal(def.voiceInputMode, "native");
   assert.equal(def.voiceSchemaV2, true);
+  assert.equal(def.voiceSchemaV3, true);
+  assert.equal(def.voiceExplicitLang, false);
+  assert.equal(def.voiceDspFilter, false);
+  assert.equal(def.voiceDisableWinIsolation, false);
+  assert.equal(def.voiceAutoGain, false);
   assert.equal(def.voiceVerbatimMode, false);
   assert.equal(def.voiceFastFinalize, false);
+  assert.equal(def.voicePauseHeavyUi, true);
   assert.equal(def.voiceTextCleanup, false);
+  assert.equal(def.voiceShowBadge, true);
 
   assert.deepEqual(opt.resolveVoiceLanguageCodes({ voiceLangPreset: "auto" }, "ru"), ["ru-RU", "en-US"]);
   assert.deepEqual(opt.resolveVoiceLanguageCodes({ voiceLangPreset: "auto" }, "en"), ["en-US", "ru-RU"]);
@@ -7644,12 +7651,14 @@ test("Voice Dictation Pro & GPU Animation Optimizer: language hints, DSP AudioWo
   assert.deepEqual(outObj.languageCodes, ["en-US", "ru-RU"]);
   assert.equal(outObj.languageCodesExplicit, true);
 
-  // 6) Animation Polish CSS across modes (safe default native mode + green/red voice badge)
+  // 6) Animation Polish CSS across modes (empty default native+native; opt-in dictation_stt green/red voice badge)
   const defaultCss = opt.buildAnimationPolishCss(def);
-  assert.ok(defaultCss.includes('[data-rudex-dictating="1"]'), "Must pause heavy composer blur during dictation");
-  assert.ok(defaultCss.includes("#22c55e") && defaultCss.includes(".is-mic-error") && defaultCss.includes("#ef4444"), "Voice indicator CSS must be green by default and red only on mic error");
-  assert.equal(defaultCss.includes("contain: layout style"), false, "Default CSS must NOT inject risky contain: layout style");
-  assert.equal(defaultCss.includes(".transition-all"), false, "Default CSS must NOT override Antigravity .transition-all");
+  assert.equal(defaultCss, "", "Default native voice + native anim must inject ZERO animation/voice CSS");
+  const sttDefaultCss = opt.buildAnimationPolishCss(Object.assign({}, def, { voiceInputMode: "dictation_stt" }));
+  assert.ok(sttDefaultCss.includes('[data-rudex-dictating="1"]'), "Opt-in dictation_stt must pause heavy composer blur during dictation");
+  assert.ok(sttDefaultCss.includes("#22c55e") && sttDefaultCss.includes(".is-mic-error") && sttDefaultCss.includes("#ef4444"), "Voice indicator CSS must be green by default and red only on mic error");
+  assert.equal(sttDefaultCss.includes("contain: layout style"), false, "Default CSS must NOT inject risky contain: layout style");
+  assert.equal(sttDefaultCss.includes(".transition-all"), false, "Default CSS must NOT override Antigravity .transition-all");
 
   const smoothCss = opt.buildAnimationPolishCss({ animMode: "smooth", animFreezeHidden: true });
   assert.ok(smoothCss.includes("--sdk-transition-fast: 115ms"), "Smooth mode must upgrade Jetbox transitions");
@@ -7675,6 +7684,8 @@ test("Voice Dictation Pro & GPU Animation Optimizer: language hints, DSP AudioWo
     assert.ok(doc.getElementById("rudex-anim-polish"), "Optimizer must mount animation CSS style tag");
     ctrl.setDictating(true);
     assert.equal(doc.documentElement.getAttribute("data-rudex-dictating"), "1");
+    assert.equal(doc.getElementById("rudex-voice-badge"), null, "Default native mode must NOT render #rudex-voice-badge");
+    ctrl.apply(Object.assign({}, def, { voiceInputMode: "dictation_stt" }), "ru");
     const badge = doc.getElementById("rudex-voice-badge");
     assert.ok(badge && /0:0\d/.test(badge.textContent), "Inline voice timer pill must display elapsed timer");
     assert.equal(badge.querySelector("button"), null, "Inline voice pill must NOT render any extra clickable button");
@@ -8001,10 +8012,10 @@ test("Studio Panel Optimization & Voice subtab, toggleDictation hotkey, backend 
       assert.ok(modalMount.innerHTML.includes("Анимации интерфейса"), "Settings -> System subtab must render safe CSS Animations section");
       panel.setOpen(true, { tab: "settings", subTab: "optimization" });
 
-      // Toggle voiceDspFilter & switch animMode to snappy
+      // Toggle voiceDspFilter (opt-in default false -> true) & switch animMode to snappy
       dispatchClick({ action: "toggle-opt", key: "voiceDspFilter" });
       dispatchClick({ action: "set-opt-val", key: "animMode", val: "snappy" });
-      assert.ok(ipcCalls.some((c) => c.ch === "agy-studio:save-settings" && c.arg.optimization && c.arg.optimization.voiceDspFilter === false));
+      assert.ok(ipcCalls.some((c) => c.ch === "agy-studio:save-settings" && c.arg.optimization && c.arg.optimization.voiceDspFilter === true));
       assert.ok(ipcCalls.some((c) => c.ch === "agy-studio:save-settings" && c.arg.optimization && c.arg.optimization.animMode === "snappy"));
 
       // Hotkey toggleDictation clicks native mic button (dispatched via preload.js -> panel.handleHotkeyAction)
@@ -8121,7 +8132,7 @@ test("Native Gemini Voice Dictation (v5.6.0): Verbatim Anti-Rewrite Guard, Fast-
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   const ctx = vm.createContext(sandbox);
-  const initPayload = opt.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceVerbatimMode: true, voiceFastFinalize: true, voiceTextCleanup: false }, "ru");
+  const initPayload = opt.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceInputMode: "dictation_stt", voiceExplicitLang: true, voiceVerbatimMode: true, voiceFastFinalize: true, voiceTextCleanup: false }, "ru");
   vm.runInContext(opt.buildMainWorldVoicePatchScript(initPayload), ctx);
 
   const ws = new ctx.WebSocket("wss://127.0.0.1:4242/connect-websocket");
@@ -8176,10 +8187,13 @@ test("Native Gemini Voice Dictation (v5.6.0): Verbatim Anti-Rewrite Guard, Fast-
   redMicBtn.getBoundingClientRect = () => micRect;
   bDoc.body.appendChild(redMicBtn);
   let roCb = null;
+  const bRafQueue = [];
+  bWin.requestAnimationFrame = (fn) => { bRafQueue.push(fn); return bRafQueue.length; };
+  bWin.cancelAnimationFrame = () => {};
   bWin.ResizeObserver = class { constructor(cb) { roCb = cb; } observe() {} disconnect() { roCb = null; } };
   const badgeCtrl = opt.createRudexOptimizer({ document: bDoc, window: bWin });
   try {
-    badgeCtrl.apply(opt.DEFAULT_OPTIMIZATION_SETTINGS, "ru");
+    badgeCtrl.apply(Object.assign({}, opt.DEFAULT_OPTIMIZATION_SETTINGS, { voiceInputMode: "dictation_stt" }), "ru");
     badgeCtrl.setDictating(true);
     const bEl = bDoc.getElementById("rudex-voice-badge");
     assert.ok(bEl, "Voice dictation badge pill must render");
@@ -8192,6 +8206,7 @@ test("Native Gemini Voice Dictation (v5.6.0): Verbatim Anti-Rewrite Guard, Fast-
     micRect = { left: 336, right: 368, top: 840, bottom: 872, width: 32, height: 32 };
     assert.equal(typeof roCb, "function", "Optimizer must attach ResizeObserver to composer");
     roCb();
+    while (bRafQueue.length) bRafQueue.shift()();
     assert.equal(bEl.style.left, "376px", "Pill stays locked 8px right of red recording circle");
     assert.equal(bEl.style.top, "856px", "Pill tracks updated vertical center of red recording circle (840 + 16)");
   } finally {
@@ -8452,7 +8467,13 @@ test("Live Voice Mode isolation (zero AudioWorklet/getUserMedia/WS interference)
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   const ctx = vm.createContext(sandbox);
-  const initPayload = opt.buildVoiceMainWorldPayload({ voiceEnabled: true }, "ru");
+  const initPayload = opt.buildVoiceMainWorldPayload({
+    voiceEnabled: true,
+    voiceInputMode: "dictation_stt",
+    voiceDspFilter: true,
+    voiceDisableWinIsolation: true,
+    voiceAutoGain: true,
+  }, "ru");
   vm.runInContext(opt.buildMainWorldVoicePatchScript(initPayload), ctx);
 
   // 3a) Voice Mode inline data: worklet passes through 100% untouched; Dictation /audio_processor.js IS upgraded
@@ -8688,8 +8709,10 @@ test("Composer UI Style 0-frame anti-flash: synchronous MutationObserver re-tagg
     return id;
   };
   win.clearTimeout = () => {};
-  win.requestAnimationFrame = () => 1;
+  const rafQueue = [];
+  win.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
   win.cancelAnimationFrame = () => {};
+  const flushRaf = () => { while (rafQueue.length) rafQueue.shift()(); };
   win.getComputedStyle = (el) => {
     // Simulate compSel stripping background/border off <form data-testid="composer"> before JS runs!
     const isPh = el && typeof el.className === "string" && el.className.includes("pointer-events-none");
@@ -8775,6 +8798,7 @@ test("Composer UI Style 0-frame anti-flash: synchronous MutationObserver re-tagg
     const c1 = buildComposer();
     main.appendChild(c1.form);
     moCallback([{ type: "childList", target: main, addedNodes: [c1.form] }]);
+    flushRaf();
 
     assert.equal(c1.form.getAttribute("data-rudex-theme-composer"), "1", "Newly mounted composer must be tagged synchronously on chat switch (0ms flash)");
     assert.equal(c1.inputRow.getAttribute("data-rudex-comp-input-row"), "1", "inputRow must be tagged synchronously before paint");
@@ -8802,6 +8826,7 @@ test("Composer UI Style 0-frame anti-flash: synchronous MutationObserver re-tagg
       { type: "childList", target: c1.toolbar, addedNodes: [sendBtn] },
       { type: "childList", target: c1.editorWrap, addedNodes: [ph2] },
     ]);
+    flushRaf();
 
     assert.equal(sendBtn.getAttribute("data-rudex-comp-send"), "1", "Send button must be tagged synchronously on typing/sending (0ms flash)");
     assert.equal(ph2.getAttribute("data-rudex-comp-placeholder"), "wrap", "Re-mounted placeholder after send must be tagged synchronously");
@@ -10853,7 +10878,7 @@ test("Element Picker v5.0.5: zero neighbor CSS leaks, marquee region multi-windo
     clickAction("inspector-toggle-drag-move");
     assert.ok(pickerMount.innerHTML.includes("Перетаскивание активно"), "Drag-move toggle must activate live mouse dragging state");
     emitDoc("pointerdown", { button: 0, clientX: 200, clientY: 200, target: winLeft });
-    emitDoc("mousemove", { clientX: 320, clientY: 140, target: winLeft });
+    emitDoc("pointermove", { clientX: 320, clientY: 140, target: winLeft });
     emitDoc("pointerup", { button: 0, clientX: 320, clientY: 140, target: winLeft });
     themeStyle = doc.getElementById("rudex-studio-theme");
     assert.ok(themeStyle.textContent.includes("translate: 136px -44px !important;"), "Live mouse drag must update offsetX/offsetY smoothly to 136px, -44px");
@@ -11474,7 +11499,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.4.0", "plugin.json must be bumped to 6.4.0");
+  assert.equal(pkg.version, "6.4.1", "plugin.json must be bumped to 6.4.1");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -11772,6 +11797,7 @@ test("v5.5.1 fixes: deferred startup wallpaper (no full-screen boot flash), zero
     vm.runInContext("this.window = this;", vmCtx);
     const scriptSrc = buildMainWorldVoicePatchScript({
       voiceEnabled: true,
+      voiceInputMode: "dictation_stt",
       voiceVerbatimMode: true,
       voiceFastFinalize: true,
       voiceTextCleanup: false,
@@ -12180,22 +12206,30 @@ test("v5.5.2 fixes: short bubble width ('ку'), typing flicker/seam guard, hidd
     const streamEvt = posted.find((m) => m.__rudexVoice === "quota-rpc" && m.payload && m.payload.gemini && m.payload.gemini.fiveHourRem === 31);
     assert.ok(streamEvt, "Streaming application/connect+json fetch must emit quota-rpc immediately on chunk arrival without waiting for EOF");
 
-    // Binary Connect frame over WebSocket must also emit quota-rpc
+    // Allowlisted JSON Connect-WS quota stream emits quota-rpc; untracked streamIds and binary frames are ignored for zero hot-path overhead
     const ws = new ctx.WebSocket("ws://127.0.0.1:4242/connect-websocket");
     ws.addEventListener("message", () => {});
-    const quotaJson2 = JSON.stringify({
+    const quotaPayload2 = {
       clientModelConfigs: [
         { label: "Gemini 4 Neon", quotaInfo: { remainingFraction: 0.29, resetTime: new Date(now + 1.8 * 3600000).toISOString() } },
       ],
-    });
-    const enc2 = new TextEncoder().encode(quotaJson2);
+    };
+    const enc2 = new TextEncoder().encode(JSON.stringify(quotaPayload2));
     const frame2 = new Uint8Array(5 + enc2.byteLength);
     frame2[0] = 0;
     new DataView(frame2.buffer).setUint32(1, enc2.byteLength, false);
     frame2.set(enc2, 5);
     ws.emit("message", { data: frame2.buffer });
-    const wsBinEvt = posted.find((m) => m.__rudexVoice === "quota-rpc" && m.payload && m.payload.gemini && m.payload.gemini.fiveHourRem === 29);
-    assert.ok(wsBinEvt, "Binary Connect WebSocket frame on connect-websocket must emit quota-rpc");
+    ws.emit("message", { data: JSON.stringify({ streamId: "untracked-ws-1", type: "data", payload: quotaPayload2 }) });
+    assert.equal(
+      posted.some((m) => m.__rudexVoice === "quota-rpc" && m.payload && m.payload.gemini && m.payload.gemini.fiveHourRem === 29),
+      false,
+      "Binary and untracked Connect-WS frames must be ignored by strict quota allowlist"
+    );
+    ws.send(JSON.stringify({ streamId: "quota-ws-1", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/GetUserStatus", payload: {} }));
+    ws.emit("message", { data: JSON.stringify({ streamId: "quota-ws-1", type: "data", payload: quotaPayload2 }) });
+    const wsJsonEvt = posted.find((m) => m.__rudexVoice === "quota-rpc" && m.payload && m.payload.gemini && m.payload.gemini.fiveHourRem === 29);
+    assert.ok(wsJsonEvt, "Allowlisted JSON Connect-WS quota stream on connect-websocket must emit quota-rpc");
 
     // Limits widget exposes 1-click refresh button alongside live auto-sync and freshness tooltip
     const qsSample = { families: { gemini: { fiveHourRem: 33, weeklyRem: 58, fiveHourReset: "2 ч 58 мин", updatedAt: now - 120000 } } };
@@ -13040,7 +13074,7 @@ test("Rudex v5.7.0: exact QuotaSummary & instant account switch, green/red mic i
     const { doc, win } = createMockDom();
     const ctrl = opt.createRudexOptimizer({ document: doc, window: win });
     try {
-      ctrl.apply(opt.DEFAULT_OPTIMIZATION_SETTINGS, "ru");
+      ctrl.apply(Object.assign({}, opt.DEFAULT_OPTIMIZATION_SETTINGS, { voiceInputMode: "dictation_stt" }), "ru");
       ctrl.setDictating(true, { micStatus: "ok" });
       assert.equal(doc.documentElement.getAttribute("data-rudex-dictating"), "1");
       assert.equal(doc.documentElement.getAttribute("data-rudex-mic-error"), null, "Healthy mic recording must NOT set data-rudex-mic-error");
@@ -13631,7 +13665,7 @@ test("Rudex v5.8.0 live-reported bugs: voice badge avoids Send button, composer 
     doc.body.appendChild(outerComp);
 
     const ctrl = opt.createRudexOptimizer({ document: doc, window: win });
-    ctrl.apply({ voiceEnabled: true, voiceShowBadge: true }, "ru");
+    ctrl.apply({ voiceEnabled: true, voiceInputMode: "dictation_stt", voiceShowBadge: true }, "ru");
     ctrl.setDictating(true);
     ctrl.positionBadge();
     const badge = doc.getElementById("rudex-voice-badge");
@@ -14666,7 +14700,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.4.0", "plugin.json must be bumped to 6.4.0");
+  assert.equal(pluginManifest.version, "6.4.1", "plugin.json must be bumped to 6.4.1");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15300,11 +15334,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.1"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -15826,16 +15860,44 @@ test("Rudex v6.0.1: Turbo-styled inline Tools button, Antigravity Onyx widget ma
   assert.equal(ccOnNativeCss.includes("opacity: 0.18 !important;"), false, "Holiday snow must NOT be dimmed to 0.18 by collapsed empty wrapper divs inside agent-input-box");
   assert.ok(ccOnNativeCss.includes('[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]'), "Claude Code external toolbar must include borderless inline Tools styling");
 
-  // 3) Voice Input Mode V2 default ("dictation_stt"), legacy "voice_message" -> "dictation_stt" migration, zero green badge in native mode, 0ms track.stop() clear in dictation_stt mode
-  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceInputMode, "dictation_stt", "Default voiceInputMode must be enhanced speech-to-text dictation_stt");
+  // 3) Voice Input Mode V3 default ("native"), legacy V1/V2 -> "native" migration, zero green badge in native mode, 0ms track.stop() clear in dictation_stt mode
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceSchemaV3, true, "voiceSchemaV3 must be true in defaults");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceInputMode, "native", "Default voiceInputMode must be stock pass-through native");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceExplicitLang, false, "voiceExplicitLang must default to false (opt-in)");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceDspFilter, false, "voiceDspFilter must default to false (opt-in)");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceDisableWinIsolation, false, "voiceDisableWinIsolation must default to false (opt-in)");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceAutoGain, false, "voiceAutoGain must default to false (opt-in)");
   assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceVerbatimMode, false, "voiceVerbatimMode must default to false so Gemini punctuation/tail is preserved");
   assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceFastFinalize, false, "voiceFastFinalize must default to false so speech tails are never cut off");
-  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceShowBadge, true, "voiceShowBadge must remain true by default for dictation_stt mode");
+  assert.equal(opt.DEFAULT_OPTIMIZATION_SETTINGS.voiceShowBadge, true, "voiceShowBadge must remain true by default for opt-in dictation_stt mode");
   assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "native" }).voiceInputMode, "native");
   assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "dictation_stt" }).voiceInputMode, "dictation_stt");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "dictation_stt", voiceVerbatimMode: true }).voiceVerbatimMode, true, "Partial object without voiceSchemaV2/V3 must stay honored");
   assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "audio_clip" }).voiceInputMode, "audio_clip");
-  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "voice_message" }).voiceInputMode, "dictation_stt", "Legacy voice_message must migrate to dictation_stt");
-  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "invalid" }).voiceInputMode, "dictation_stt");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "voice_message" }).voiceInputMode, "native", "Legacy V1 voice_message must migrate to native");
+  assert.equal(opt.sanitizeOptimizationSettings({ voiceInputMode: "invalid" }).voiceInputMode, "native");
+  const migratedV2 = opt.sanitizeOptimizationSettings({
+    voiceSchemaV2: true,
+    voiceInputMode: "dictation_stt",
+    voiceExplicitLang: true,
+    voiceDspFilter: true,
+    voiceDisableWinIsolation: true,
+    voiceAutoGain: true,
+    voiceVerbatimMode: true,
+    voiceFastFinalize: true,
+    voiceChunkMs: 80,
+    voiceShowBadge: false,
+  });
+  assert.equal(migratedV2.voiceSchemaV3, true);
+  assert.equal(migratedV2.voiceInputMode, "native", "Legacy V2 profile must migrate to native");
+  assert.equal(migratedV2.voiceExplicitLang, false);
+  assert.equal(migratedV2.voiceDspFilter, false);
+  assert.equal(migratedV2.voiceDisableWinIsolation, false);
+  assert.equal(migratedV2.voiceAutoGain, false);
+  assert.equal(migratedV2.voiceVerbatimMode, false);
+  assert.equal(migratedV2.voiceFastFinalize, false);
+  assert.equal(migratedV2.voiceChunkMs, 40);
+  assert.equal(migratedV2.voiceShowBadge, false);
 
   const runGumScenario = async (mode) => {
     const posted = [];
@@ -15999,7 +16061,7 @@ test("Rudex v6.0.1: Turbo-styled inline Tools button, Antigravity Onyx widget ma
     const sttRaw = JSON.parse(lsStore.get("jetski.developer.customFlagOverrides") || "{}");
     assert.equal(sttRaw["enable-audio-transcription"], true, "dictation_stt must enable boolean enable-audio-transcription in customFlagOverrides");
     assert.equal(lsStore.get("rudex.voiceSttFlagOwned"), "1");
-    assert.ok(flagEvents.length >= 1, "Must dispatch agy-flag-overrides-write event");
+    assert.equal(flagEvents.length, 0, "Must NOT dispatch dead legacy agy-flag-overrides-write event");
 
     panel.syncHostVoiceInputModeFlag("native");
     assert.equal(lsStore.has("jetski.developer.customFlagOverrides"), false, "Switching back to native must cleanly clear Rudex enable-audio-transcription override");
@@ -16538,7 +16600,7 @@ test("Rudex v6.0.2: native div sidebar dock audit, flush snow/single border/hide
     assert.equal(panel.isLocalVoiceMemoActive(), false);
 
     // Switch to audio_clip mode: mic click records local voice clip & stops mic track cleanly
-    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "audio_clip" } } });
+    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "audio_clip" } } });
     let micPrevented = false;
     emitDoc({
       type: "click",
@@ -16562,7 +16624,7 @@ test("Rudex v6.0.2: native div sidebar dock audit, flush snow/single border/hide
     assert.equal(card.querySelector('[data-rudex-voice-memo-bar="1"]'), null, "Recording bar must unmount cleanly on stop");
 
     // Switch to dictation_stt mode: mic click must pass straight through to native STT!
-    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt" } } });
+    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "dictation_stt" } } });
     let sttMicPrevented = false;
     emitDoc({
       type: "click",
@@ -16699,7 +16761,8 @@ test("Rudex v6.0.3 Zero-Overlap CSS Geometry (↵ vs Scrollbar), Scoped Rules, E
     voiceFastFinalize: true,
   });
   assert.equal(migratedV1.voiceSchemaV2, true);
-  assert.equal(migratedV1.voiceInputMode, "dictation_stt");
+  assert.equal(migratedV1.voiceSchemaV3, true);
+  assert.equal(migratedV1.voiceInputMode, "native");
   assert.equal(migratedV1.voiceVerbatimMode, false);
   assert.equal(migratedV1.voiceFastFinalize, false);
 
@@ -16715,7 +16778,10 @@ test("Rudex v6.0.3 Zero-Overlap CSS Geometry (↵ vs Scrollbar), Scoped Rules, E
   };
   opt.patchStreamAudioStartPayload(stockStartPayload, ["ru-RU", "en-US"], opt.DEFAULT_OPTIMIZATION_SETTINGS);
   assert.deepEqual(stockStartPayload.languageCodes, ["ru-RU", "en-US"]);
-  assert.equal(stockStartPayload.languageCodesExplicit, true);
+  assert.equal(stockStartPayload.languageCodesExplicit, false, "Default V3 voiceExplicitLang must remain false");
+  const explicitStartPayload = { languageCodes: ["en-US"], languageCodesExplicit: false };
+  opt.patchStreamAudioStartPayload(explicitStartPayload, ["ru-RU", "en-US"], Object.assign({}, opt.DEFAULT_OPTIMIZATION_SETTINGS, { voiceExplicitLang: true }));
+  assert.equal(explicitStartPayload.languageCodesExplicit, true, "Opt-in voiceExplicitLang must set languageCodesExplicit: true");
   assert.equal(stockStartPayload.postCursorText, " existing draft after cursor", "Default V2 voice must NOT wipe postCursorText (prevents clobbering existing chat input)");
   assert.equal(stockStartPayload.context.length, 2, "Default V2 voice must preserve dialogue_history context");
 });
@@ -18298,7 +18364,7 @@ test("UI Polish & Clean Opt-Out: no duplicate S/M buttons, Widgets right-drawer,
       viewMode: "mini",
       limitsWidget: { enabled: true, position: "top-right", layout: "pill" },
       liveEditInline: { enabled: true, sendKey: "enter" },
-      optimization: { voiceEnabled: true, voiceInputMode: "dictation_stt", animMode: "native" },
+      optimization: { voiceEnabled: true, animMode: "native" },
     },
   };
   const panel = createStudioPanel({
@@ -18374,12 +18440,12 @@ test("UI Polish & Clean Opt-Out: no duplicate S/M buttons, Widgets right-drawer,
     fireClick({ action: "toggle-appearance-dock" });
     assert.equal(modalMount.innerHTML.includes("is-appearance-live"), false, "Second click restores centered Widgets modal");
 
-    // 1c) Duplicate mic selector removed from Widgets -> Composer; canonical home Settings -> Voice (optimization) defaults to dictation_stt
+    // 1c) Duplicate mic selector removed from Widgets -> Composer; canonical home Settings -> Voice (optimization) defaults to native
     panel.setOpen(true, { tab: "widgets", widgetSub: "composer" });
     assert.equal(modalMount.innerHTML.includes('data-key="voiceInputMode"'), false, "Widgets -> Composer must not duplicate voiceInputMode selector");
     panel.setOpen(true, { tab: "settings", subTab: "optimization" });
     const voiceSubHtml = modalMount.innerHTML;
-    assert.ok(voiceSubHtml.includes('class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt"'), "Settings -> Voice mic selector must mark dictation_stt active by default");
+    assert.ok(voiceSubHtml.includes('class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="native"'), "Settings -> Voice mic selector must mark native active by default");
 
     // 1d) Toggling voiceEnabled OFF clears Rudex's enable-audio-transcription flag cleanly
     panel.syncHostVoiceInputModeFlag("dictation_stt");
@@ -18518,8 +18584,10 @@ test("UI Polish & Clean Opt-Out: no duplicate S/M buttons, Widgets right-drawer,
     assert.ok(oDoc.getElementById("rudex-voice-badge"), "Badge renders in dictation_stt mode");
     optCtrl.apply({ voiceEnabled: true, voiceInputMode: "native", animMode: "native" }, "ru");
     assert.equal(oDoc.getElementById("rudex-voice-badge"), null, "Switching to native mode must immediately tear down #rudex-voice-badge");
-    assert.equal(oDoc.documentElement.getAttribute("data-rudex-dictating"), null, "Switching to native mode must remove data-rudex-dictating");
+    assert.equal(oDoc.documentElement.getAttribute("data-rudex-dictating"), "1", "Passive data-rudex-dictating stays set in native mode while voicePauseHeavyUi is enabled");
     assert.equal(oDoc.getElementById("rudex-anim-polish").textContent, "", "Switching to native mode + native anim must empty injected stylesheet");
+    optCtrl.apply({ voiceEnabled: true, voiceInputMode: "native", voicePauseHeavyUi: false, animMode: "native" }, "ru");
+    assert.equal(oDoc.documentElement.getAttribute("data-rudex-dictating"), null, "Disabling voicePauseHeavyUi in native mode must clear data-rudex-dictating");
   } finally {
     optCtrl.destroy();
   }
@@ -19010,7 +19078,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.4.0");
+  assert.equal(readiness.version, "6.4.1");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19018,7 +19086,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.4.0.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.4.1.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -19066,21 +19134,26 @@ test("Rudex v6.0.2: deterministic /GetMendelFlags voice lock (dictation_stt vs v
   const sttFlag = sttRes.payload.experimentConfig.experiments.find((e) => e.keyString === "enable-audio-transcription");
   assert.equal(sttFlag.disabled, false, "dictation_stt must inject/enable enable-audio-transcription (disabled: false)");
 
-  // native or dictation_stt with voiceEnabled: false -> zero mutation!
+  // native, voiceEnabled: false, or empty cold-boot Mendel snapshot -> zero mutation!
   const nativeCopy = JSON.parse(JSON.stringify(remoteMendelSttOn));
   assert.equal(optMod.patchMendelVoiceExperimentsPayload(nativeCopy, "native", true).patched, false);
   assert.deepEqual(nativeCopy, remoteMendelSttOn);
   assert.equal(optMod.patchMendelVoiceExperimentsPayload(nativeCopy, "dictation_stt", false).patched, false);
+  assert.equal(optMod.patchMendelVoiceExperimentsPayload({}, "dictation_stt", true).patched, false, "Empty Mendel payload must NOT fabricate entries");
+  assert.equal(optMod.patchMendelVoiceExperimentsPayload({ experimentConfig: {} }, "dictation_stt", true).patched, false, "Missing experiments array must NOT fabricate entries");
+  const emptyExps = { experimentConfig: { experiments: [] } };
+  assert.equal(optMod.patchMendelVoiceExperimentsPayload(emptyExps, "dictation_stt", true).patched, false, "Empty experiments array must NOT fabricate entries");
+  assert.equal(emptyExps.experimentConfig.experiments.length, 0);
 
-  // 2) Main-World fetch + setInterval live Mendel refresh on mode change
+  // 2) Main-World fetch Mendel rewrite respects opt-config updates without wrapping window.setInterval
   let mendelFetchCalls = 0;
+  let timerInvocations = 0;
+  const origFakeSetInterval = () => 1;
   const msgListeners = [];
   const fakeWin = {
     location: { href: "https://jetski/index.html" },
     navigator: {},
-    setInterval() {
-      return 1;
-    },
+    setInterval: origFakeSetInterval,
     clearInterval() {},
     setTimeout(fn) {
       if (typeof fn === "function") fn();
@@ -19119,20 +19192,14 @@ test("Rudex v6.0.2: deterministic /GetMendelFlags voice lock (dictation_stt vs v
   const vmWin = vm.runInContext("window", fakeWin);
   vm.runInContext(mwScript, fakeWin);
 
-  // Register Antigravity's 5-minute Mendel poll callback
-  let polledFlagDisabled = null;
-  fakeWin.setInterval(async () => {
-    const r = await fakeWin.fetch("https://127.0.0.1:9999/exa.language_server_pb.LanguageServerService/GetMendelFlags", { method: "POST" });
-    const data = await r.json();
-    const f = data.experimentConfig.experiments.find((x) => x.keyString === "enable-audio-transcription");
-    polledFlagDisabled = f ? Boolean(f.disabled) : null;
-  }, 300000);
+  assert.equal(fakeWin.setInterval, origFakeSetInterval, "Main-World script must NOT wrap window.setInterval to probe 300000ms timers");
+  fakeWin.setInterval(() => { timerInvocations += 1; }, 300000);
 
   const initialMendelRes = await fakeWin.fetch("https://127.0.0.1:9999/exa.language_server_pb.LanguageServerService/GetMendelFlags", { method: "POST" });
   const initialData = await initialMendelRes.json();
   assert.equal(initialData.experimentConfig.experiments[0].disabled, true, "Fetch /GetMendelFlags must lock voice_memo to disabled: true");
 
-  // Live switch from voice_memo -> dictation_stt via __rudexVoice: "opt-config" triggers immediate Mendel poll refresh!
+  // Live switch from voice_memo -> dictation_stt via __rudexVoice: "opt-config" updates subsequent /GetMendelFlags responses without blindly firing 300s timers
   assert.ok(msgListeners.length > 0, "Main-World script must attach message listener");
   const prevCalls = mendelFetchCalls;
   for (const fn of msgListeners) {
@@ -19145,8 +19212,12 @@ test("Rudex v6.0.2: deterministic /GetMendelFlags voice lock (dictation_stt vs v
     });
   }
   await new Promise((r) => setTimeout(r, 25));
-  assert.ok(mendelFetchCalls > prevCalls, "Switching voiceInputMode must trigger immediate live Mendel refresh");
-  assert.equal(polledFlagDisabled, false, "Live switch to dictation_stt must flip enable-audio-transcription to active");
+  assert.equal(timerInvocations, 0, "Switching voiceInputMode must NOT invoke unrelated 300000ms interval callbacks");
+  assert.equal(mendelFetchCalls, prevCalls, "Switching voiceInputMode must NOT issue speculative interval-probed Mendel fetches");
+  const updatedMendelRes = await fakeWin.fetch("https://127.0.0.1:9999/exa.language_server_pb.LanguageServerService/GetMendelFlags", { method: "POST" });
+  const updatedData = await updatedMendelRes.json();
+  const updatedFlag = updatedData.experimentConfig.experiments.find((x) => x.keyString === "enable-audio-transcription");
+  assert.equal(Boolean(updatedFlag && updatedFlag.disabled), false, "Subsequent GetMendelFlags fetch after switch to dictation_stt must enable audio transcription");
 
   // 3) Quick Tools popover 1-click microphone mode switcher
   Object.assign(globalThis, require(path.join(RES_DIR, "rudex-v5-core.js")));
@@ -20825,7 +20896,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok(readmeRaw.includes("## Что нового в v6.4.0") && readmeRaw.includes("version-6.4.0"), "README.md must include v6.4.0 badge and changelog");
+  assert.ok(readmeRaw.includes("## Что нового в v6.4.1") && readmeRaw.includes("version-6.4.1"), "README.md must include v6.4.1 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -20836,7 +20907,7 @@ test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached 
   const uninstaller = require(path.join(SCRIPTS_DIR, "uninstall.js"));
   Object.assign(globalThis, v5Core, v5Ui);
 
-  // 1) patchMendelVoiceExperimentsPayload locks enable-dictation-rework:true in dictation_stt & 0% mutation in native
+  // 1) patchMendelVoiceExperimentsPayload preserves enable-dictation-rework in dictation_stt, skips empty snapshots & does 0% mutation in native
   const sttPatched = optMod.patchMendelVoiceExperimentsPayload({
     experimentConfig: {
       experiments: [
@@ -20848,7 +20919,12 @@ test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached 
   assert.equal(sttPatched.patched, true);
   const sttExps = sttPatched.payload.experimentConfig.experiments;
   assert.equal(sttExps.find((e) => e.keyString === "enable-audio-transcription").disabled, false);
-  assert.equal(sttExps.find((e) => e.keyString === "enable-dictation-rework").disabled, true, "dictation_stt must disable enable-dictation-rework to stop silent fallback to Voice Memo");
+  assert.equal(sttExps.find((e) => e.keyString === "enable-dictation-rework").disabled, false, "dictation_stt must preserve enable-dictation-rework so reworked continuous dictation stays active");
+  assert.equal(
+    optMod.patchMendelVoiceExperimentsPayload({ experimentConfig: { experiments: [] } }, "dictation_stt", true).patched,
+    false,
+    "dictation_stt must return patched: false on empty Mendel experiment snapshots"
+  );
 
   const nativePatched = optMod.patchMendelVoiceExperimentsPayload({
     experimentConfig: { experiments: [{ keyString: "enable-audio-transcription", disabled: true }] },
@@ -20943,7 +21019,7 @@ test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached 
   assert.equal(capturedWsMessages.length, 1);
   const wsExps = capturedWsMessages[0].payload.experimentConfig.experiments;
   assert.equal(wsExps.find((e) => e.keyString === "enable-audio-transcription").disabled, false, "Pre-attached WS.onmessage must retroactively patch GetMendelFlags");
-  assert.equal(wsExps.find((e) => e.keyString === "enable-dictation-rework").disabled, true);
+  assert.equal(wsExps.find((e) => e.keyString === "enable-dictation-rework").disabled, false, "Pre-attached WS GetMendelFlags patch must preserve enable-dictation-rework");
 
   // 2b) 5-byte gRPC-Web framed /GetMendelFlags HTTP response patched cleanly with 0x80 trailer preserved & stale content-length removed
   const grpcRes = await fakeWin.fetch("https://127.0.0.1:9999/exa.language_server_pb.LanguageServerService/GetMendelFlags", { method: "POST" });
@@ -26728,8 +26804,11 @@ test("143) v6.3.2 idle chats with historical subagents, static progressbars, voi
     ipcRenderer: mockIpc,
     telemetryEngine: createTelemetryEngine(),
     webFrame: {
-      executeJavaScript: (script) => {
-        if (typeof script === "string" && script.includes("__reactFiber$")) capturedProbeScript = script;
+      executeJavaScript: (script, userGesture) => {
+        if (typeof script === "string" && script.includes("__reactFiber$")) {
+          capturedProbeScript = script;
+          win.__rudexTestProbeUserGesture = userGesture;
+        }
         return Promise.resolve(false);
       },
     },
@@ -26833,11 +26912,22 @@ test("143) v6.3.2 idle chats with historical subagents, static progressbars, voi
     assert.equal(panel.isAgentRunningNow(), true);
     doc.body.removeChild(resp);
 
-    // 4) Main-World React fiber probe ignores voice isStreaming:true & isolates Split View
+    // 4) Main-World React fiber probe skips idle draft polls, fires with userGesture=false after running transition, ignores voice isStreaming:true & isolates Split View
+    capturedProbeScript = "";
     editable.textContent = "Draft text";
     await new Promise((r) => setTimeout(r, 630));
     panel.pollStream();
-    assert.ok(capturedProbeScript.includes("__reactFiber$"));
+    assert.equal(capturedProbeScript, "", "Idle draft pollStream() must NOT invoke Main-World React fiber probe");
+
+    editable.textContent = "";
+    doc.body.appendChild(resp);
+    await new Promise((r) => setTimeout(r, 630));
+    panel.pollStream();
+    doc.body.removeChild(resp);
+    editable.textContent = "Draft text";
+    panel.pollStream();
+    assert.ok(capturedProbeScript.includes("__reactFiber$"), "Main-World fiber probe must run when draft remains right after an active generating state");
+    assert.equal(win.__rudexTestProbeUserGesture, false, "Main-World fiber probe must run with userGesture=false");
 
     const voiceBtn = {
       __reactFiber$test: {
@@ -26846,15 +26936,16 @@ test("143) v6.3.2 idle chats with historical subagents, static progressbars, voi
       },
       parentElement: null,
     };
-    assert.equal(vm.runInNewContext(capturedProbeScript, { document: { activeElement: null, querySelector: (s) => (s.includes("send-button") ? voiceBtn : null) } }), false);
+    assert.equal(vm.runInNewContext(capturedProbeScript, { window: {}, document: { activeElement: null, querySelector: (s) => (s.includes("send-button") ? voiceBtn : null) } }), false);
 
     const runningBtn = { __reactFiber$test: { memoizedProps: { isRunning: true }, return: null }, parentElement: null };
-    assert.equal(vm.runInNewContext(capturedProbeScript, { document: { activeElement: null, querySelector: (s) => (s.includes("send-button") ? runningBtn : null) } }), true);
+    assert.equal(vm.runInNewContext(capturedProbeScript, { window: {}, document: { activeElement: null, querySelector: (s) => (s.includes("send-button") ? runningBtn : null) } }), true);
 
     const idleFocusedBtn = { __reactFiber$test: { memoizedProps: { isRunning: false }, return: null }, parentElement: null };
     const focusedComposerBox = { querySelector: (s) => (s.includes("send-button") ? idleFocusedBtn : null), parentElement: null };
     assert.equal(
       vm.runInNewContext(capturedProbeScript, {
+        window: {},
         document: {
           activeElement: { closest: () => focusedComposerBox },
           querySelector: (s) => (s.includes("send-button") ? runningBtn : null),
@@ -28115,7 +28206,11 @@ test("v6.4.0 2-tier update survival: canonical appVersion, PreInvocation backoff
     assert.ok(instSrc.includes("isCurrentNodeMajorAtLeast(18)"), "install.js must guard embedded Windows process.execPath with Node >= 18");
     assert.ok(instSrc.includes("rudex-watchers") && hookSrc.includes("rudex-watchers"), "POSIX exit-lock must be unified under <userData>/rudex-watchers/rudex-on-exit-activate.lock");
     assert.equal(hookSrc.includes("purgeOrphanedRudexPlugin"), false, "Heuristic auto-nuke purgeOrphanedRudexPlugin must remain completely removed");
-    assert.ok(hookSrc.includes("rewriteChromeDevtoolsLauncherEntry"), "rudex-hook.js must maintain chrome-devtools-launcher.mjs rewrite parity");
+    const i18nMainSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "i18n-main.js"), "utf8");
+    const electronShellSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "electron-shell.js"), "utf8");
+    assert.equal(hookSrc.includes("rewriteChromeDevtoolsLauncherEntry"), false, "Dead rewriteChromeDevtoolsLauncherEntry duplicate must stay removed from rudex-hook.js");
+    assert.ok(i18nMainSrc.includes("rewriteChromeDevtoolsLauncherEntry"), "i18n-main.js must maintain chrome-devtools-launcher.mjs rewrite parity");
+    assert.ok(electronShellSrc.includes("chrome-devtools-launcher"), "electron-shell.js must maintain chrome-devtools-launcher.mjs cleanup parity");
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -28696,10 +28791,10 @@ test("v6.3.3 Live-edit composer clear prefers discrete Lexical root.clear and gu
   // Source contracts for voice abort window, normLeSubmitKey consistency, MutationObserver guard, pre-bubble race, and destroy cleanup
   assert.ok(panelSrc.includes("voiceAbortedOnSendUntil = Math.max(voiceAbortedOnSendUntil, Date.now() + 2200);"), "stopActiveVoiceDictationIfAny must extend voiceAbortedOnSendUntil to >= 2200 ms");
   const leIdx = panelSrc.indexOf("const leClearRev = ++draftClientRev;");
-  const leSlice = panelSrc.slice(leIdx, leIdx + 520);
+  const leSlice = panelSrc.slice(leIdx, leIdx + 560);
   assert.ok(leSlice.includes("lastSavedDraftByChat.delete(normLeSubmitKey);"));
   assert.ok(leSlice.includes("draftTextCacheByChat.delete(normLeSubmitKey);"));
-  assert.ok(leSlice.includes("lastKnownComposerSnapByChat.set(normLeSubmitKey,"));
+  assert.ok(leSlice.includes("setCappedMapEntry(lastKnownComposerSnapByChat, normLeSubmitKey,"));
   assert.ok(leSlice.includes("setCappedMapEntry(lastClearedDraftByChat, normLeSubmitKey,"));
   const sendIdx = panelSrc.indexOf("async function sendInlineLiveEditFromComposer(");
   const sendSlice = panelSrc.slice(sendIdx, panelSrc.indexOf('invokeIpc("agy-studio:send-live-edit",', sendIdx));
@@ -28924,4 +29019,298 @@ test("v6.3.4 Startup & focus responsiveness: lightweight/skipQuota IPCs, __new__
   assert.ok(seasonalSrc.includes("let visibilitySyncRafId = 0;"), "rudex-seasonal visibilityHandler must coalesce syncAnchors via rAF");
   assert.ok(i18nSrc.includes("function findExecutableInPathSync(names)") && i18nSrc.includes("agy_studio_transcript_cache.json") && i18nSrc.includes("const transcriptPathToKey = new Map();"), "i18n-main must resolve node via PATH scan and persist deduplicated transcript cache");
 });
+
+test("Digital Diagnostic Snapshot: schema, nested diffs, geometry passthrough, strict privacy redaction & UI/IPC wiring", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-diag-snap-"));
+  const userDataDir = path.join(tmpDir, "userData");
+  fs.mkdirSync(userDataDir, { recursive: true });
+  const Module = require("module");
+  const origLoad = Module._load;
+  const origDisabled = globalThis.__RUDEX_DISABLED__;
+  const fakeElectron = {
+    app: { getPath: () => userDataDir, getVersion: () => "2.39.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {}, once: () => {} },
+    BrowserWindow: { getAllWindows: () => [] },
+    webContents: { getAllWebContents: () => [] },
+    ipcMain: { handle: () => {}, on: () => {} },
+    Menu: {}, dialog: {}, shell: {}, protocol: { handle: () => {} }, clipboard: {}, nativeImage: {}, session: {},
+  };
+
+  try {
+    globalThis.__RUDEX_DISABLED__ = false;
+    Module._load = function (req) {
+      return req === "electron" ? fakeElectron : origLoad.apply(this, arguments);
+    };
+    const mainPath = path.join(SCRIPTS_DIR, "i18n-main.js");
+    delete require.cache[require.resolve(mainPath)];
+    const i18nMain = require(mainPath);
+    assert.equal(typeof i18nMain.buildDiagnosticSnapshot, "function", "buildDiagnosticSnapshot must be exported");
+
+    const sampleB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const manyRepatch = Array.from({ length: 20 }, (_, i) => `line-${i} host=198.51.100.42 loop=127.0.0.1 path=C:\\Users\\secretuser\\app\\file${i}.js`);
+    const manyErrors = Array.from({ length: 25 }, (_, i) => ({
+      ts: `2026-12-09T22:00:${String(i).padStart(2, "0")}Z`,
+      source: "diag:test",
+      message: `err-${i} user alice.secret@example.com Authorization: Bearer superSecretBearer999 sk-proj-abcd1234567890efgh ghp_SecretToken1234567890123456 /home/secretuser/work/repo ssh -p 2222 deploy@prod.internal.example`,
+    }));
+
+    const snap = i18nMain.buildDiagnosticSnapshot({
+      locale: "ru",
+      version: "6.4.0",
+      commitShort: "abc1234",
+      patchMeta: {
+        version: "6.4.0",
+        commitShort: "abc1234",
+        appVersion: "2.39.0",
+        electronVersion: "35.0.0",
+        patchedAt: "2026-12-09T20:00:00Z",
+        managedByPlugin: true,
+        patchedFiles: ["a.js", "b.js"],
+        warnings: ["warn at C:\\Users\\secretuser\\file.js from 198.51.100.42"],
+      },
+      windowInfo: { width: 1440, height: 900, x: 10, y: 20, maximized: false, fullScreen: false, scaleFactor: 1.25, zoomFactor: 1, nativeDark: true },
+      storageInfo: {
+        sidebarWidth: 268,
+        collapsedSections: ["a", "b", "c"],
+        collapsedHeaders: { h1: true },
+        authToken: "should-never-appear-auth-token",
+        userEmail: "hidden-storage@example.com",
+        customFlagOverrides: JSON.stringify({
+          rudexVoiceEnabled: true,
+          secretApiToken: "leak-me-not",
+          someEmailFlag: "nope@example.com",
+        }),
+      },
+      defaults: {},
+      settings: {
+        dockPosition: "top-right",
+        thinkingInRussian: true,
+        thinkingTranslatorUrl: "http://user:pass@127.0.0.1:5000/translate?key=secret",
+        studioUi: { appScale: 110 },
+        greeting: {
+          enabled: true,
+          mode: "custom",
+          title: "TopSecretGreetingTitle",
+          subtitle: "PrivateSubtitlePhrase",
+          displayName: "SecretOwnerName",
+          placeholder: "PrivatePlaceholderText",
+        },
+        customLabels: [
+          { id: "l1", matchType: "exact", match: "PrivateOriginalLabel", label: "PrivateRenamedLabel", enabled: true },
+        ],
+        appearance: {
+          presetId: "obsidian",
+          glassBlur: 18,
+          corners: { mode: "custom", all: 12, buttons: 6 },
+          wallpaper: {
+            type: "image",
+            mediaUrl: `data:image/png;base64,${sampleB64}`,
+            mediaMime: "image/png",
+            opacity: 62,
+            blur: 4,
+          },
+          elementOverrides: [
+            { id: "ov1", name: "Send btn", selector: 'button[data-testid="send-button"]', scope: "exact", enabled: true, styles: { borderRadius: 16 } },
+          ],
+        },
+        sshFleet: {
+          enabled: true,
+          hosts: [
+            { id: "h1", alias: "prod-eu-secret", host: "198.51.100.77", port: 2222, user: "root", keyPath: "C:\\Users\\secretuser\\.ssh\\id_ed25519" },
+            { id: "h2", alias: "db-staging-secret", host: "db.private.corp", port: 22, user: "admin" },
+          ],
+        },
+        pcControl: { enabled: true, readOnly: true, autoInjectHint: false },
+        phoneControl: { enabled: false, readOnly: false, autoInjectHint: true },
+      },
+      rendererSnapshot: {
+        viewport: { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1.25 },
+        hostMetrics: { vw: 1440, vh: 900, sidebarRight: 268, headerBottom: 44 },
+        widgets: { tpsWidget: { mounted: true, visible: true, rect: { left: 1180, top: 8, width: 220, height: 28 } } },
+        note: "loopback 127.0.0.1 ok, remote 198.51.100.42 masked, ipv6 2001:db8:85a3::8a2e:370:7334 masked",
+        rendererErrors: manyErrors,
+      },
+      repatchLogTail: manyRepatch,
+      homeDir: "C:\\Users\\secretuser",
+    });
+
+    assert.equal(snap.schemaVersion, 1);
+    assert.equal(snap.kind, "rudex-diagnostic-snapshot");
+    assert.ok(/^\d{4}-\d{2}-\d{2}T/.test(snap.generatedAt), "generatedAt must be ISO timestamp");
+    assert.equal(snap.rudex.patchMeta.patchedFilesCount, 2);
+
+    // Nested diffs detected & sorted lexicographically
+    const diffPaths = snap.changedFromDefaults.map((d) => d.path);
+    const sortedPaths = diffPaths.slice().sort();
+    assert.deepEqual(diffPaths, sortedPaths, "changedFromDefaults must be sorted by path");
+    assert.ok(diffPaths.includes("appearance.glassBlur"), "should record appearance.glassBlur diff");
+    assert.ok(diffPaths.includes("appearance.corners.buttons"), "should record nested appearance.corners.buttons diff");
+    assert.ok(diffPaths.includes("appearance.wallpaper.opacity"), "should record nested appearance.wallpaper.opacity diff");
+    assert.ok(diffPaths.includes("dockPosition"), "should record dockPosition diff");
+    assert.ok(diffPaths.includes("studioUi.appScale"), "should record studioUi.appScale diff");
+    assert.ok(diffPaths.includes("thinkingInRussian"), "should record thinkingInRussian diff");
+
+    // Overrides & renderer geometry preserved
+    assert.equal(snap.settings.appearance.elementOverrides.length, 1);
+    assert.equal(snap.settings.appearance.elementOverrides[0].selector, 'button[data-testid="send-button"]');
+    assert.equal(snap.runtime.hostMetrics.sidebarRight, 268);
+    assert.equal(snap.runtime.widgets.tpsWidget.rect.left, 1180);
+
+    // Wallpaper metadata kept, raw data URL redacted
+    assert.equal(snap.settings.appearance.wallpaper.hasMediaFile, true);
+    assert.equal(snap.settings.appearance.wallpaper.ext, ".png");
+    assert.match(snap.settings.appearance.wallpaper.mediaUrl, /^<data-url redacted \d+ bytes>$/);
+
+    // Safe summaries for engines, greeting, customLabels, storageFlags, translator URL, logs
+    assert.deepEqual(snap.settings.engines.sshFleet, { enabled: true, hostCount: 2 });
+    assert.equal(snap.settings.greeting.hasCustomTitle, true);
+    assert.equal(snap.settings.greeting.hasCustomPlaceholder, true);
+    assert.equal(snap.settings.customLabels.count, 1);
+    assert.equal(snap.settings.customLabels.entries[0].matchLen, "PrivateOriginalLabel".length);
+    assert.equal(snap.settings.thinkingTranslatorUrl, "http://127.0.0.1:5000");
+    assert.equal(snap.storageFlags.sidebarWidth, 268);
+    assert.equal(snap.storageFlags.collapsedSectionsCount, 3);
+    assert.equal(snap.storageFlags.collapsedHeadersCount, 1);
+    assert.equal(snap.storageFlags.customFlagOverrides.flags.rudexVoiceEnabled, true);
+    assert.equal(snap.logs.repatchLogTail.length, 15);
+    assert.equal(snap.logs.rendererErrors.length, 20);
+
+    // Strict privacy assertions on entire serialized JSON
+    const serialized = JSON.stringify(snap);
+    for (const secret of [
+      "198.51.100.42",
+      "198.51.100.77",
+      "2001:db8:85a3",
+      "prod-eu-secret",
+      "db-staging-secret",
+      "db.private.corp",
+      "id_ed25519",
+      "alice.secret@example.com",
+      "hidden-storage@example.com",
+      "superSecretBearer999",
+      "sk-proj-abcd1234567890efgh",
+      "ghp_SecretToken1234567890123456",
+      "deploy@prod.internal.example",
+      "secretuser",
+      sampleB64,
+      "TopSecretGreetingTitle",
+      "PrivateSubtitlePhrase",
+      "SecretOwnerName",
+      "PrivatePlaceholderText",
+      "PrivateOriginalLabel",
+      "PrivateRenamedLabel",
+      "should-never-appear-auth-token",
+      "leak-me-not",
+      "user:pass",
+      "?key=secret",
+    ]) {
+      assert.equal(serialized.includes(secret), false, `Diagnostic snapshot leaked sensitive token: ${secret}`);
+    }
+    assert.ok(serialized.includes("127.0.0.1"), "Loopback 127.0.0.1 must remain intact");
+
+    // UI button data-actions, handlers, and IPC channel parity
+    const panelSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "..", "resources", "studio-panel.js"), "utf8");
+    const i18nSrc = fs.readFileSync(mainPath, "utf8");
+    for (const act of ["export-diagnostic-snapshot", "copy-diagnostic-snapshot"]) {
+      assert.ok(panelSrc.includes(`data-action="${act}"`), `Missing button data-action="${act}"`);
+      assert.ok(panelSrc.includes(`action === "${act}"`), `Missing click handler for "${act}"`);
+    }
+    for (const ch of ["agy-studio:build-diagnostic-snapshot", "agy-studio:export-diagnostic-snapshot"]) {
+      assert.ok(panelSrc.includes(`"${ch}"`), `studio-panel.js missing IPC invoke for "${ch}"`);
+      assert.ok(i18nSrc.includes(`handleTrustedStudioIpc("${ch}"`), `i18n-main.js missing IPC handler for "${ch}"`);
+    }
+
+    delete require.cache[require.resolve(mainPath)];
+  } finally {
+    Module._load = origLoad;
+    globalThis.__RUDEX_DISABLED__ = origDisabled;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v6.4.1 Cross-OS fast uninstall (win32/darwin/linux), SKILL.md 1-step directive & Split View inline-header gap", () => {
+  const { runUninstall } = require(path.join(SCRIPTS_DIR, "uninstall.js"));
+  for (const plat of ["win32", "darwin", "linux"]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `rudex-v641-uninst-${plat}-`));
+    try {
+      const resDir = path.join(root, "resources");
+      const appDir = path.join(resDir, "app");
+      const homeDir = path.join(root, "home");
+      const userDataDir = path.join(root, "userData");
+      const tmpDir = path.join(root, "tmp");
+      const plugDir = path.join(homeDir, ".gemini", "config", "plugins", "rudex");
+      const plugData = path.join(homeDir, ".gemini", "antigravity", "plugin_data", "rudex");
+      const mcpDir = path.join(homeDir, ".gemini", "config");
+      fs.mkdirSync(appDir, { recursive: true });
+      fs.mkdirSync(plugDir, { recursive: true });
+      fs.mkdirSync(plugData, { recursive: true });
+      fs.mkdirSync(userDataDir, { recursive: true });
+      fs.mkdirSync(tmpDir, { recursive: true });
+      fs.writeFileSync(path.join(resDir, "app.asar.orig-2.39.0"), "STOCK-ASAR-PAYLOAD-V641", "utf8");
+      fs.writeFileSync(path.join(appDir, "rudex-patch-meta.json"), JSON.stringify({ version: "6.4.1", backupAsarName: "app.asar.orig-2.39.0" }), "utf8");
+      fs.writeFileSync(path.join(plugDir, "plugin.json"), '{"name":"rudex","version":"6.4.1"}', "utf8");
+      fs.writeFileSync(path.join(userDataDir, "app_storage.json"), JSON.stringify({
+        "jetski.developer.customFlagOverrides": JSON.stringify({
+          "enable-audio-transcription": true,
+          "enable-dictation-rework": false,
+          "__rudexVoiceStt": true,
+          "streamingAudioFeature": true,
+          "unrelated-user-flag": "keep-me",
+        }),
+      }), "utf8");
+      fs.writeFileSync(path.join(mcpDir, "mcp_config.json"), JSON.stringify({
+        mcpServers: {
+          rudex_pc: { command: "rudex-pc.exe" },
+          rudex_ssh: { command: "node", args: ["rudex-ssh.js"] },
+          rudex_phone: { command: "node", args: ["rudex-phone.js"] },
+          "chrome-devtools": { command: "node", args: ["/x/chrome-devtools-launcher.mjs", "--autoConnect"] },
+          "user-custom": { command: "npx", args: ["-y", "custom-mcp"] },
+        },
+      }), "utf8");
+
+      const out = runUninstall({
+        platform: plat,
+        resourcesDir: resDir,
+        homeDir,
+        userDataDir,
+        tmpDir,
+        skipProcessKill: true,
+      });
+      assert.equal(out.ok, true, `${plat}: uninstall must succeed`);
+      assert.equal(fs.existsSync(path.join(resDir, "app.asar")), true, `${plat}: stock app.asar restored`);
+      assert.equal(fs.existsSync(appDir), false, `${plat}: patched resources/app removed`);
+      assert.equal(fs.existsSync(plugDir), false, `${plat}: plugins/rudex removed`);
+      assert.equal(fs.existsSync(plugData), false, `${plat}: plugin_data/rudex removed`);
+      assert.equal(fs.existsSync(path.join(userDataDir, "rudex_uninstalled.flag")), true, `${plat}: tombstone written`);
+      const flagsAfter = JSON.parse(JSON.parse(fs.readFileSync(path.join(userDataDir, "app_storage.json"), "utf8"))["jetski.developer.customFlagOverrides"]);
+      assert.deepEqual(flagsAfter, { "unrelated-user-flag": "keep-me" }, `${plat}: all Rudex voice flags removed cleanly`);
+      const mcpAfter = JSON.parse(fs.readFileSync(path.join(mcpDir, "mcp_config.json"), "utf8")).mcpServers;
+      assert.equal(mcpAfter.rudex_pc, undefined);
+      assert.equal(mcpAfter.rudex_ssh, undefined);
+      assert.equal(mcpAfter.rudex_phone, undefined);
+      assert.ok(mcpAfter["user-custom"], `${plat}: unrelated MCP server preserved`);
+      assert.equal(mcpAfter["chrome-devtools"].command, plat === "win32" ? "cmd.exe" : "npx", `${plat}: chrome-devtools launcher restored`);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  const uninstSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "uninstall.js"), "utf8");
+  assert.ok(uninstSrc.includes("scheduleDetachedRelaunch") && uninstSrc.includes('args.has("--relaunch")'), "uninstall.js must support --relaunch from preloaded install.js");
+
+  const skillMd = fs.readFileSync(path.join(SCRIPTS_DIR, "..", "SKILL.md"), "utf8");
+  assert.ok(skillMd.includes("Fast Uninstall (1-Step)"), "SKILL.md must expose Fast Uninstall (1-Step)");
+  assert.ok(skillMd.includes('$env:USERPROFILE\\.gemini\\config\\plugins\\rudex\\skills\\rudex\\scripts\\uninstall.js'), "SKILL.md must include canonical Windows uninstall command");
+  assert.ok(skillMd.includes('$HOME/.gemini/config/plugins/rudex/skills/rudex/scripts/uninstall.js'), "SKILL.md must include canonical macOS/Linux uninstall command");
+
+  const panelSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "..", "resources", "studio-panel.js"), "utf8");
+  const gapMatch = panelSrc.match(/function findWidestHeaderGap[\s\S]*?\n  \}\n/);
+  assert.ok(gapMatch, "findWidestHeaderGap helper must exist in studio-panel.js");
+  const gapCtx = vm.createContext({});
+  vm.runInContext(gapMatch[0], gapCtx);
+  // 2560px Split View with 1 short README.md tab on the right [1120..1295]
+  assert.deepEqual({ ...gapCtx.findWidestHeaderGap([[270, 605], [1035, 1060], [1070, 1095], [1120, 1295]], 260, 1114) }, { bestL: 605, bestR: 1035, width: 410 });
+  assert.equal(gapCtx.findWidestHeaderGap([[270, 720], [740, 795]], 260, 794).width, 0);
+  assert.ok(panelSrc.includes("hasAsymmetricRightPane") && panelSrc.includes("dodgeOpts.headerLeftBound") && panelSrc.includes("placeInlineHeaderFallbackSlot()"), "Split View inline-header must stay inside chat header or invoke Tier 2 fallback");
+});
+
 

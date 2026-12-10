@@ -127,6 +127,72 @@ function patchMainJs(src, stampVersion, warnings) {
                     if (!_fp) continue;
                     try { if (_fs.existsSync(_fp)) _fs.unlinkSync(_fp); } catch {}
                 }
+                const _mcpFiles = [
+                    _path.join(_os.homedir(), ".gemini", "antigravity", "mcp_config.json"),
+                    _path.join(_cfgDir, "mcp_config.json"),
+                ];
+                const _launcherRe = /(?:^|[\\\\/])chrome-devtools-launcher\\.mjs$/i;
+                const _rudexMcpCmdRe = /rudex-pc\\.exe|rudex-pc-unix\\.js|pc-engine[\\\\/]pc-runner\\.sh|rudex-ssh\\.js|ssh-engine[\\\\/]ssh-runner\\.(?:sh|cmd)|rudex-phone\\.js|phone-engine[\\\\/]phone-runner\\.(?:sh|cmd)/;
+                for (let _mi = 0; _mi < _mcpFiles.length; _mi += 1) {
+                    const _mp = _mcpFiles[_mi];
+                    try {
+                        if (!_mp || !_fs.existsSync(_mp)) continue;
+                        const _rawMcp = _fs.readFileSync(_mp, "utf8").replace(/^\\uFEFF/, "");
+                        const _objMcp = JSON.parse(_rawMcp);
+                        const _srvs = _objMcp && typeof _objMcp === "object" && !Array.isArray(_objMcp) && _objMcp.mcpServers && typeof _objMcp.mcpServers === "object" && !Array.isArray(_objMcp.mcpServers) ? _objMcp.mcpServers : null;
+                        if (!_srvs) continue;
+                        let _mcpDirty = false;
+                        const _sKeys = Object.keys(_srvs);
+                        for (let _ki = 0; _ki < _sKeys.length; _ki += 1) {
+                            const _sk = _sKeys[_ki];
+                            const _skLow = String(_sk).toLowerCase();
+                            const _ent = _srvs[_sk];
+                            if (_ent && typeof _ent === "object" && !Array.isArray(_ent)) {
+                                const _cmd = String(_ent.command || "").trim();
+                                const _args = Array.isArray(_ent.args) ? _ent.args.map((a) => String(a)) : [];
+                                const _lIdx = _launcherRe.test(_cmd) ? -2 : _args.findIndex((a) => _launcherRe.test(a.trim().replace(/^["']|["']$/g, "")));
+                                if (_lIdx !== -1) {
+                                    const _tail = (_lIdx === -2 ? _args : _args.slice(_lIdx + 1)).filter((a) => a !== "--force-npx" && a !== "--launcher-info");
+                                    const _rew = Object.assign({}, _ent);
+                                    if (process.platform === "win32") {
+                                        _rew.command = "cmd.exe";
+                                        _rew.args = ["/d", "/c", "npx", "-y", "chrome-devtools-mcp@latest"].concat(_tail);
+                                    } else {
+                                        _rew.command = "npx";
+                                        _rew.args = ["-y", "chrome-devtools-mcp@latest"].concat(_tail);
+                                    }
+                                    _srvs[_sk] = _rew;
+                                    _mcpDirty = true;
+                                    continue;
+                                }
+                            }
+                            const _cmdStr = _ent && typeof _ent === "object"
+                                ? (String(_ent.command || "") + " " + (Array.isArray(_ent.args) ? _ent.args.join(" ") : "")).toLowerCase()
+                                : "";
+                            if (
+                                _skLow === "rudex_pc" || _skLow === "rudex-pc" ||
+                                _skLow === "rudex_ssh" || _skLow === "rudex-ssh" ||
+                                _skLow === "rudex_phone" || _skLow === "rudex-phone" ||
+                                _skLow === "winpilot" || _skLow === "winpilot_winpilot-desktop" ||
+                                _rudexMcpCmdRe.test(_cmdStr)
+                            ) {
+                                delete _srvs[_sk];
+                                _mcpDirty = true;
+                            }
+                        }
+                        if (_mcpDirty) {
+                            const _tmpMcp = _mp + ".rudex-tmp-" + process.pid + "-" + Date.now();
+                            const _serMcp = JSON.stringify(_objMcp, null, 2) + "\\n";
+                            try {
+                                _fs.writeFileSync(_tmpMcp, _serMcp, "utf8");
+                                _fs.renameSync(_tmpMcp, _mp);
+                            } catch {
+                                try { if (_fs.existsSync(_tmpMcp)) _fs.unlinkSync(_tmpMcp); } catch {}
+                                _fs.writeFileSync(_mp, _serMcp, "utf8");
+                            }
+                        }
+                    } catch {}
+                }
 
                 const _cmpVer = (a, b) => {
                     const _parse = (v) => {
@@ -1149,7 +1215,11 @@ function patchIpcHandlersJs(src, warnings) {
                 }
             }
         });`,
-        `        notification.on('click', () => {
+        `        const __rxReleaseNotif = typeof i18nMain_1.trackDesktopNotification === 'function'
+            ? i18nMain_1.trackDesktopNotification(notification)
+            : null;
+        notification.on('click', () => {
+            try { if (__rxReleaseNotif) __rxReleaseNotif(); } catch {}
             const win = remote
                 ? windowForSender(event?.sender)
                 : (0, utils_1.getLocalHubWindows)()[0];
@@ -1167,7 +1237,10 @@ function patchIpcHandlersJs(src, warnings) {
                 ? ((win && !win.isDestroyed()) ? win : null)
                 : ((win && !win.isDestroyed()) ? win : ((0, utils_1.getLocalHubWindows)()[0] || null));
             if (targetWin && options?.payload) {
-                try { targetWin.webContents.send('notification:clicked', options.payload); } catch {}
+                const targetWc = (!remote && typeof utils_1.getHubWebContents === 'function' ? (0, utils_1.getHubWebContents)(targetWin) : null) || targetWin.webContents;
+                if (targetWc && !targetWc.isDestroyed()) {
+                    try { targetWc.send('notification:clicked', options.payload); } catch {}
+                }
             }
         });`,
         "ipcHandlers.js clickable notification focus",

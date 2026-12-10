@@ -9,6 +9,23 @@ description: >-
 
 # Rudex for Google Antigravity
 
+## Fast Uninstall (1-Step)
+
+When the user asks to **remove / uninstall Rudex** (or the Rudex skill / Russian UI) from Antigravity, do **NOT** search the filesystem, read plugin files, inspect `resources/app`, manually edit `mcp_config.json` / `hooks.json`, delete folders by hand, or kill `Antigravity` synchronously. Run **one** command immediately using the canonical absolute path (`uninstall.js` already restores stock `app.asar`, cleans runtime/voice flags, rewrites `chrome-devtools` in `mcp_config.json`, removes `rudex_pc`/`rudex_ssh`/`rudex_phone` entries and cached schemas, stops Rudex helper processes safely, removes `plugins/rudex` + `plugin_data/rudex`, and writes uninstall tombstones):
+
+- **Windows (PowerShell):**
+  ```powershell
+  node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\uninstall.js"
+  ```
+- **macOS / Linux:**
+  ```bash
+  node "$HOME/.gemini/config/plugins/rudex/skills/rudex/scripts/uninstall.js"
+  ```
+- Optional flags (append only when the user asks):
+  - `--keep-plugin` — revert UI/patches to English while keeping the plugin files.
+  - `--relaunch --delay 5` — schedule a safe detached restart **from memory** right after removal finishes (use only as the final tool call if the user asked to restart Antigravity too).
+- Once stdout reports `STATUS=RESTORED_ENGLISH` (or `STATUS=RESOURCES_RESTORED`), **stop immediately** with no extra follow-up verification commands and tell the user in 1–2 sentences that Rudex is removed (and to restart Antigravity once if `--relaunch` was not requested). Investigate further only if `STATUS=ERROR` or the file path does not exist.
+
 ## Restart Handling
 
 **Never kill `Antigravity` synchronously in the middle of work** (while installing, editing, or verifying) — doing so terminates the host process immediately and aborts the active command before the reply is sent.
@@ -66,6 +83,6 @@ Run from the Rudex plugin/repository root (or resolve `install.js` relative to t
 ## Key Features Included
 
 - **Russian UI & Thinking Translator:** Instant RU/EN toggle (`Ctrl+Alt+L`), Studio panel (`Ctrl+Alt+P`), live thinking/work-log translation.
-- **Enhanced Voice Dictation:** Enables Antigravity speech-to-text (`dictation_stt`) by default with explicit RU/EN `languageCodes`, Windows WASAPI latency fix, 40 ms DSP AudioWorklet, and live recording timer (can switch to native waveform messages `voice_memo` or stock `native` anytime).
-- **Themes, Widgets, Live Edits & Workshop:** Custom themes, quota capsule, chat drafts/history, inline live edits, and AGY Workshop.
-- **Cross-Platform Background PC Control (`rudex-pc`):** Windows (`rudex-pc.exe` v6.3.0), macOS & Linux (`rudex-pc-unix.js` v6.3.0, preview/experimental) lazy MCP server (`ServerName: "rudex_pc"`: `desktop_windows`, `desktop_observe`, `desktop_run`, `desktop_paint`, plus opt-in Windows-only `desktop_shell` when `allowHostShell: true`; load `<appDataDir>/mcp/rudex_pc/<ToolName>.json` via `read_file` before calling). Enabled by default in background mode (zero mouse/focus hijack) for desktop automation and live E2E verification of local GUI apps; toggle anytime in **Rudex Studio → Агент → ПК и ADB**.
+- **Enhanced Voice Dictation:** Uses stock Antigravity `native` dictation by default (`voiceSchemaV3`) with zero latency/rewrite interference; opt-in `dictation_stt`, RU/EN `languageCodes`, 40 ms DSP AudioWorklet, `voiceVerbatimMode`, and native `voice_memo` modes remain available in Rudex Studio.
+- **Themes, Widgets, Live Edits & Diagnostic Snapshot:** 19 themes, Claude/Codex/OpenCode UI styles, wallpapers, Element Inspector («Прицел»), Split View-aware HUD widgets for TPS and quotas, chat drafts/history, inline Live Edits, AGY Workshop, and 1-click sanitized JSON diagnostic snapshot export/copy in **Settings → Language & System**.
+- **Cross-Platform Optional MCP Bridges:** Background PC Control (`rudex_pc`), persistent Android ADB control (`rudex_phone`, toggleable under **ПК и ADB**), and multi-VPS SSH fleet management (`rudex_ssh`, with password/askpass, `RDXVPS1:` pairing, and SSH key onboarding). Load `<appDataDir>/mcp/<server>/<ToolName>.json` via `read_file` before calling.

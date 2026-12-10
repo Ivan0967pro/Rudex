@@ -648,7 +648,7 @@ function Invoke-RudexUninstallAction([string]$UninstallJsPath, [bool]$ShouldRemo
   }
 }
 
-Write-Host "Rudex v6.4.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.4.1 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-RudexPath $LocalRepoRoot @("skills", "rudex", "scripts", "install.js")

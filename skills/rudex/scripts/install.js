@@ -614,7 +614,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.4.0";
+  const versionStr = pkg.version || "6.4.1";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -1728,7 +1728,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.4.0";
+    let pkgVer = "6.4.1";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -2510,11 +2510,11 @@ function scheduleDetachedRelaunch(opts = {}) {
       `var delayMs = ${delaySec * 1000};`,
       `var agyExe = "${escapeJScriptString(exePath)}";`,
       `var actCmd = "${escapeJScriptString(activatorPath)}";`,
-      "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\\\\\.\\\\root\\\\cimv2'); return wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--%' AND CommandLine LIKE '%Antigravity.exe%'))\").Count; } catch (e) { return 0; } }",
+      "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\\\\\.\\\\root\\\\cimv2'); return wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND NOT CommandLine LIKE '%sidecar_sdk%' AND NOT CommandLine LIKE '%--import=%' AND NOT CommandLine LIKE '%install.js%' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR NOT CommandLine LIKE '%--type=%')\").Count; } catch (e) { return 0; } }",
       "try {",
       "  WScript.Sleep(delayMs);",
       "  if (actCmd && fso.FileExists(actCmd)) {",
-      "    sh.Run('cmd.exe /c \"' + actCmd + '\"', 0, false);",
+      "    sh.Run('cmd.exe /d /s /c \"\"' + actCmd + '\"\"', 0, false);",
       "  } else {",
       "    try { sh.Run('taskkill /IM Antigravity.exe', 0, true); } catch (e) {}",
       "    for (var w = 0; w < 8; w++) { if (countAgy() === 0) break; WScript.Sleep(500); }",
@@ -2681,6 +2681,23 @@ function writeOnExitActivateWsh(info, opts = {}) {
     "  try { rc = sh.Run(runner + ' \"' + installJs + '\" --no-sync-plugin', 0, true); } catch (er) { logLine('run error: ' + er.message); }",
     "  logLine('re-layer install.js rc=' + rc);",
     "}",
+    "function refreshExpectedFromLock() {",
+    "  try {",
+    "    if (!lockFile || !fso.FileExists(lockFile)) return;",
+    "    var ts = fso.OpenTextFile(lockFile, 1, false);",
+    "    var raw = ts.AtEndOfStream ? '' : String(ts.ReadAll()).replace(/[\\r\\n\\s]+/g, '');",
+    "    ts.Close();",
+    "    var bar = raw.indexOf('|');",
+    "    if (bar < 0) return;",
+    "    var parts = raw.slice(bar + 1).split(':');",
+    "    if (parts.length >= 2) {",
+    "      var ns = parseInt(parts[0], 10);",
+    "      var nm = parseInt(parts[1], 10);",
+    "      if (!isNaN(ns) && ns >= 0) expectedSize = ns;",
+    "      if (!isNaN(nm) && nm >= 0) expectedMtimeSec = nm;",
+    "    }",
+    "  } catch (e) {}",
+    "}",
     "function countUiProcs() {",
     "  return countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND NOT CommandLine LIKE '%sidecar_sdk%' AND NOT CommandLine LIKE '%--import=%' AND NOT CommandLine LIKE '%install.js%' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR NOT CommandLine LIKE '%--type=%')\");",
     "}",
@@ -2697,6 +2714,7 @@ function writeOnExitActivateWsh(info, opts = {}) {
     "        WScript.Sleep(350);",
     "        if (countUiProcs() !== 0 || isInstallerRunning()) continue;",
     "        if (hasTombstone() || !fso.FileExists(asarPath)) break;",
+    "        refreshExpectedFromLock();",
     "        var curChanged = false;",
     "        if (expectedSize > 0) {",
     "          try {",
@@ -3086,14 +3104,20 @@ function syncPerfFlagAndLightMaintenance(options = {}) {
         const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
         if (parsed && typeof parsed === "object" && parsed.optimization && typeof parsed.optimization === "object") {
           const opt = parsed.optimization;
-          if (!opt.voiceSchemaV2) {
-            const isLegacyV1 = opt.voiceInputMode === "voice_message";
-            if (isLegacyV1) {
-              opt.voiceInputMode = "dictation_stt";
+          if (!opt.voiceSchemaV3) {
+            const isLegacyV1 = !opt.voiceSchemaV2 && opt.voiceInputMode === "voice_message";
+            const isLegacyV2 = opt.voiceSchemaV2 === true;
+            if (isLegacyV1 || isLegacyV2) {
+              opt.voiceInputMode = "native";
+              opt.voiceExplicitLang = false;
+              opt.voiceDspFilter = false;
+              opt.voiceDisableWinIsolation = false;
+              opt.voiceAutoGain = false;
               opt.voiceVerbatimMode = false;
               opt.voiceFastFinalize = false;
             }
             opt.voiceSchemaV2 = true;
+            opt.voiceSchemaV3 = true;
             const tmpSt = `${settingsPath}.tmp-${process.pid}`;
             try {
               fs.writeFileSync(tmpSt, JSON.stringify(parsed, null, 2) + "\n", "utf8");
@@ -3326,12 +3350,27 @@ function runInstall(options = {}) {
     staleMs: typeof options.lockStaleMs === "number" ? options.lockStaleMs : 5 * 60 * 1000,
   });
 
+  const effHomeDir = (options.env && (effPlatform === "win32" ? (options.env.USERPROFILE || options.env.HOME) : (options.env.HOME || options.env.USERPROFILE))) || os.homedir();
+  const envCfgDir = effEnv && typeof effEnv.RUDEX_AGY_CONFIG_DIR === "string" ? effEnv.RUDEX_AGY_CONFIG_DIR.trim() : "";
+  const envPlugDir = effEnv && typeof effEnv.RUDEX_PLUGIN_DIR === "string" ? effEnv.RUDEX_PLUGIN_DIR.trim() : "";
+  const defaultPluginDir = envPlugDir
+    ? path.resolve(envPlugDir)
+    : (envCfgDir ? path.join(path.resolve(envCfgDir), "plugins", "rudex") : path.join(effHomeDir, ".gemini", "config", "plugins", "rudex"));
+
   const pluginMeta = readPluginMeta();
   const stagingDir = path.join(info.resourcesDir, `.rudex-staging-${process.pid}-${Date.now()}`);
 
   let retiredBackupPath = "";
   let retiredLiveAsar = false;
   try {
+    if (options.syncPlugin === false) {
+      const pluginTomb = path.join(defaultPluginDir, ".rudex-uninstalled");
+      const udTomb = effUserDataDir ? path.join(effUserDataDir, "rudex_uninstalled.flag") : "";
+      if (fs.existsSync(pluginTomb) || (udTomb && fs.existsSync(udTomb))) {
+        console.log("STATUS=SKIPPED_UNINSTALLED");
+        return { status: "SKIPPED_UNINSTALLED", exePath: info.exePath || "", appBundlePath: info.appBundlePath || "", activatorPath: "" };
+      }
+    }
     const preloadSnippet = buildPreloadSnippet(RESOURCES_SRC_DIR, pluginMeta);
     let staged;
     try {
@@ -3445,12 +3484,6 @@ function runInstall(options = {}) {
 
     // Clear uninstall tombstones and sync plugin ONLY on explicit full install
     // (NEVER clear tombstones when --no-sync-plugin is passed by background auto-repatch!).
-    const effHomeDir = (options.env && (effPlatform === "win32" ? (options.env.USERPROFILE || options.env.HOME) : (options.env.HOME || options.env.USERPROFILE))) || os.homedir();
-    const envCfgDir = effEnv && typeof effEnv.RUDEX_AGY_CONFIG_DIR === "string" ? effEnv.RUDEX_AGY_CONFIG_DIR.trim() : "";
-    const envPlugDir = effEnv && typeof effEnv.RUDEX_PLUGIN_DIR === "string" ? effEnv.RUDEX_PLUGIN_DIR.trim() : "";
-    const defaultPluginDir = envPlugDir
-      ? path.resolve(envPlugDir)
-      : (envCfgDir ? path.join(path.resolve(envCfgDir), "plugins", "rudex") : path.join(effHomeDir, ".gemini", "config", "plugins", "rudex"));
     const fpFields = {
       version: pluginMeta.version || "",
       appVersion: info.appVersion || "",
@@ -3530,7 +3563,7 @@ function runInstall(options = {}) {
         }
       }
       let activatorCmdPath = "";
-      if (!options.onExitActivate || options.writeRestartCmd) {
+      if (!options.onExitActivate || options.writeRestartCmd || options.relaunch) {
         const activatorOutPath = options.writeRestartCmd
           ? path.join(os.homedir(), "Desktop", "Rudex-Apply-Restart.cmd")
           : path.join(os.tmpdir(), `rudex-activate-${Date.now()}.cmd`);
@@ -3728,6 +3761,7 @@ function main() {
       syncPlugin: !args.has("--no-sync-plugin"),
       onExitActivate: args.has("--on-exit-activate"),
       writeRestartCmd: args.has("--write-restart-cmd"),
+      relaunch: wantRelaunch,
       force: args.has("--force") || args.has("-f"),
     });
   }

@@ -1317,7 +1317,7 @@ function formatSupplementInstruction(matched, opts) {
   ].join("\n");
 }
 
-const QUEUE_CLAIM_OR_PROMOTE_RE = /^(.+\.json)\.(?:claim|claim-expire|promote)-\d+-[a-z0-9]+$/i;
+const QUEUE_CLAIM_OR_PROMOTE_RE = /^(.+\.json)\.(?:claim|claim-expire|claim-cancel|claim-edit|promote)-\d+-[a-z0-9]+$/i;
 
 function isActiveQueueEntry(name) {
   if (typeof name !== "string" || !name || name.includes(".tmp-")) return false;
@@ -1740,36 +1740,43 @@ function detectAntigravityResourcesFast() {
       "/snap/antigravity/current/resources",
       "/snap/antigravity/current/opt/antigravity/resources"
     );
+  }
+  const seen = new Set();
+  const probeCandidates = (list) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const raw = list[i];
+      if (!raw) continue;
+      const resolved = path.resolve(raw);
+      if (seen.has(resolved)) continue;
+      seen.add(resolved);
+      if (!fs.existsSync(resolved)) continue;
+      const asarPath = path.join(resolved, "app.asar");
+      const appDir = path.join(resolved, "app");
+      if (!fs.existsSync(asarPath) && !fs.existsSync(appDir)) continue;
+      const rootDir = path.dirname(resolved);
+      const v1 = path.join(rootDir, "version");
+      const v2 = path.join(resolved, "version");
+      return {
+        resourcesDir: resolved,
+        asarPath,
+        appDir,
+        versionPath: fs.existsSync(v1) ? v1 : (fs.existsSync(v2) ? v2 : v1),
+        plistPath: path.join(rootDir, "Info.plist"),
+      };
+    }
+    return null;
+  };
+  const found = probeCandidates(candidates);
+  if (found) return found;
+  if (process.platform !== "win32" && process.platform !== "darwin") {
     try {
       const w = getChildProcess().spawnSync("which", ["antigravity"], { encoding: "utf8", timeout: 1500 });
       const firstLine = w && w.status === 0 && typeof w.stdout === "string" ? w.stdout.split(/\r?\n/)[0].trim() : "";
       if (firstLine) {
         const realBin = fs.realpathSync(firstLine);
-        candidates.push(path.join(path.dirname(realBin), "resources"));
+        return probeCandidates([path.join(path.dirname(realBin), "resources")]);
       }
     } catch {}
-  }
-  const seen = new Set();
-  for (let i = 0; i < candidates.length; i += 1) {
-    const raw = candidates[i];
-    if (!raw) continue;
-    const resolved = path.resolve(raw);
-    if (seen.has(resolved)) continue;
-    seen.add(resolved);
-    if (!fs.existsSync(resolved)) continue;
-    const asarPath = path.join(resolved, "app.asar");
-    const appDir = path.join(resolved, "app");
-    if (!fs.existsSync(asarPath) && !fs.existsSync(appDir)) continue;
-    const rootDir = path.dirname(resolved);
-    const v1 = path.join(rootDir, "version");
-    const v2 = path.join(resolved, "version");
-    return {
-      resourcesDir: resolved,
-      asarPath,
-      appDir,
-      versionPath: fs.existsSync(v1) ? v1 : (fs.existsSync(v2) ? v2 : v1),
-      plistPath: path.join(rootDir, "Info.plist"),
-    };
   }
   return null;
 }
@@ -1897,70 +1904,6 @@ function hasFreshOnExitActivateLock(userDataDir, now) {
     }
   } catch {}
   return false;
-}
-
-function rewriteChromeDevtoolsLauncherEntry(entry, platformArg) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
-  const launcherRe = /(?:^|[\\/])chrome-devtools-launcher\.mjs$/i;
-  const cmd = String(entry.command || "").trim();
-  const args = Array.isArray(entry.args) ? entry.args.map((a) => String(a)) : [];
-  let launcherArgIdx = -1;
-  if (launcherRe.test(cmd)) launcherArgIdx = -2;
-  else launcherArgIdx = args.findIndex((a) => launcherRe.test(a.trim().replace(/^["']|["']$/g, "")));
-  if (launcherArgIdx === -1) return null;
-  const rawTail = launcherArgIdx === -2 ? args : args.slice(launcherArgIdx + 1);
-  const preservedFlags = rawTail.filter((a) => a !== "--force-npx" && a !== "--launcher-info");
-  const effPlatform = platformArg || process.platform;
-  const rewritten = Object.assign({}, entry);
-  if (effPlatform === "win32") {
-    rewritten.command = "cmd.exe";
-    rewritten.args = ["/d", "/c", "npx", "-y", "chrome-devtools-mcp@latest", ...preservedFlags];
-  } else {
-    rewritten.command = "npx";
-    rewritten.args = ["-y", "chrome-devtools-mcp@latest", ...preservedFlags];
-  }
-  return rewritten;
-}
-
-function stripRudexMcpEntriesFromFile(mcpJsonPath, opts) {
-  try {
-    if (!mcpJsonPath || !fs.existsSync(mcpJsonPath)) return;
-    const raw = fs.readFileSync(mcpJsonPath, "utf8").replace(/^\uFEFF/, "");
-    const obj = JSON.parse(raw);
-    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
-    const servers = obj.mcpServers;
-    if (!servers || typeof servers !== "object" || Array.isArray(servers)) return;
-    const effPlatform = (opts && opts.platform) || process.platform;
-    let dirty = false;
-    for (const key of Object.keys(servers)) {
-      const kLow = String(key).toLowerCase();
-      const entry = servers[key];
-      const rewrittenCdt = rewriteChromeDevtoolsLauncherEntry(entry, effPlatform);
-      if (rewrittenCdt) {
-        servers[key] = rewrittenCdt;
-        dirty = true;
-        continue;
-      }
-      const cmdStr = entry && typeof entry === "object"
-        ? `${String(entry.command || "")} ${Array.isArray(entry.args) ? entry.args.join(" ") : ""}`.toLowerCase()
-        : "";
-      if (
-        kLow === "rudex_pc" ||
-        kLow === "rudex-pc" ||
-        kLow === "rudex_ssh" ||
-        kLow === "rudex-ssh" ||
-        kLow === "rudex_phone" ||
-        kLow === "rudex-phone" ||
-        kLow === "winpilot" ||
-        kLow === "winpilot_winpilot-desktop" ||
-        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)/.test(cmdStr)
-      ) {
-        delete servers[key];
-        dirty = true;
-      }
-    }
-    if (dirty) safeWriteJsonAtomic(mcpJsonPath, obj);
-  } catch {}
 }
 
 function isReadOnlyLinuxBundlePath(resourcesDir) {
@@ -3986,8 +3929,9 @@ function main() {
   const smartCheckFlagPath = path.join(userDataDir, "agy_studio_smart_check.flag");
   const creativePaintFlagPath = path.join(userDataDir, "agy_studio_creative_paint.flag");
   const sshFleetFlagPath = path.join(userDataDir, "agy_studio_ssh_fleet.flag");
-  const phoneMcpActive = hasRegisteredPhoneMcp();
-  const phoneAnchorsExist = !phoneMcpActive && fs.existsSync(path.join(userDataDir, "studio_phone_anchors.json"));
+  const isChildOrWorker = classifyConversationRole(payload).isChildOrWorker;
+  const phoneMcpActive = isChildOrWorker ? false : hasRegisteredPhoneMcp();
+  const phoneAnchorsExist = !isChildOrWorker && !phoneMcpActive && fs.existsSync(path.join(userDataDir, "studio_phone_anchors.json"));
   if (
     injectSteps.length === 0 &&
     !phoneMcpActive &&

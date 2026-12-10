@@ -156,7 +156,7 @@ function createDomTranslator(options) {
   ]);
 
   const TRANSLATABLE_ATTRS = ["placeholder", "data-placeholder", "title", "aria-label", "alt", "data-tooltip"];
-  const COMPOSER_PLACEHOLDER_RE = /^Ask anything(?:,\s*@ to mention(?:,\s*\/ for (?:actions|workflows))?)?$/i;
+  const COMPOSER_PLACEHOLDER_RE = /^Ask anything(?:\.\.\.|…|,\s*@ to mention(?:,\s*\/ for (?:actions|workflows))?)?$/i;
 
   // User-defined custom UI element label overrides (highest priority over dictionary, React-safe)
   let customLabels = [];
@@ -919,6 +919,33 @@ function createDomTranslator(options) {
     return true;
   }
 
+  const BARE_ASK_ANYTHING_RE = /^Ask anything(?:\.\.\.|…)?$/i;
+  const PILL_OVERLAY_STOP_TAGS = new Set(["BODY", "HTML", "MAIN", "SECTION", "ASIDE", "NAV"]);
+  function isInsideFloatingComposerPill(el) {
+    let cur = el;
+    let sawPlaceholderOverlay = false;
+    for (let depth = 0; cur && cur.nodeType === 1 && depth < 8; depth += 1) {
+      if (getAttrSafe(cur, "data-testid") === "aux-pane-floating-composer" || hasClassSafe(cur, "agy-floating-composer-pill")) {
+        return true;
+      }
+      if (depth <= 2) {
+        const tag = cur.tagName ? cur.tagName.toUpperCase() : "";
+        if (!PILL_OVERLAY_STOP_TAGS.has(tag)) {
+          if (hasClassSafe(cur, "pointer-events-none") || getAttrSafe(cur, "aria-hidden") === "true" || getAttrSafe(cur, "data-placeholder") !== null) {
+            sawPlaceholderOverlay = true;
+          }
+          if (sawPlaceholderOverlay && typeof cur.querySelector === "function") {
+            try {
+              if (cur.querySelector('[contenteditable="true"], textarea, input')) return true;
+            } catch (_e) {}
+          }
+        }
+      }
+      cur = getParentCrossingShadow(cur);
+    }
+    return false;
+  }
+
   function processTextNode(node) {
     if (!node || node.nodeType !== 3) return;
 
@@ -957,12 +984,23 @@ function createDomTranslator(options) {
       return;
     }
 
+    const isFloatingAskPlaceholder = BARE_ASK_ANYTHING_RE.test(core) && isInsideFloatingComposerPill(parent);
+    if (isFloatingAskPlaceholder && greetingConfig.enabled && greetingConfig.placeholder.trim()) {
+      applyTextNodeValue(node, wrapWhitespace(orig, greetingConfig.placeholder.trim()));
+      return;
+    }
+
     if (currentLocale === "en") {
       applyTextNodeValue(node, orig);
       return;
     }
     if (core === "Free" && isInsideContextUsagePanel(parent)) {
       applyTextNodeValue(node, wrapWhitespace(orig, "Свободно"));
+      return;
+    }
+    if (isFloatingAskPlaceholder) {
+      const suffix = core.slice("Ask anything".length);
+      applyTextNodeValue(node, wrapWhitespace(orig, "Спросите что угодно" + suffix));
       return;
     }
     const nextVal = translatePreservingWhitespace(orig, preRu);
@@ -1039,7 +1077,10 @@ function createDomTranslator(options) {
           el.setAttribute(attr, orig);
         }
       } else {
-        const nextVal = translatePreservingWhitespace(orig, preRuAttr);
+        let nextVal = translatePreservingWhitespace(orig, preRuAttr);
+        if (nextVal === null && (attr === "placeholder" || attr === "data-placeholder") && BARE_ASK_ANYTHING_RE.test(origTrim)) {
+          nextVal = wrapWhitespace(orig, "Спросите что угодно" + origTrim.slice("Ask anything".length));
+        }
         if (nextVal !== null) {
           if (cur !== nextVal && canWriteNode(el)) {
             lastMap.set(attr, nextVal);
@@ -1203,6 +1244,7 @@ function createDomTranslator(options) {
 
   function registerIframeElement(iframeEl) {
     if (destroyed || isDestroying || !iframeEl || iframeEl.nodeType !== 1) return;
+    if (iframeLoadListeners.size > 0) pruneDetachedExtraRoots();
     if (!iframeLoadListeners.has(iframeEl) && !observedIframes.has(iframeEl) && typeof iframeEl.addEventListener === "function") {
       observedIframes.add(iframeEl);
       const onLoad = () => {
@@ -1274,15 +1316,23 @@ function createDomTranslator(options) {
   let lastCheckedDocTitle = null;
   let observer = null;
   let burstCooldownTimer = null;
+  let flushDelayTimer = null;
   let burstCooldownUntil = 0;
   let flushBurstCount = 0;
   let flushBurstWindowStart = 0;
 
+  function isDocDictating() {
+    return Boolean(doc && doc.documentElement && getAttrSafe(doc.documentElement, "data-rudex-dictating") === "1");
+  }
+
   const CHROME_INSIDE_CONTENT_QUERY =
     'button, [role="button"], [role="menuitem"], [role="tooltip"], a[href^="sidecar://"], a[href^="SIDECAR://"], [data-testid="user-message-actions"], [data-testid="markdown-table-menu"], [data-testid="code-block-preview-button"], [data-testid="code-block-raw-button"]';
 
-  function isInsideMarkdownProse(node) {
+  // Single-pass ancestor classification: 0 = normal UI, 1 = fast-ignored subtree, 2 = markdown prose outside chrome
+  function classifyMutationNode(node, stopOnProse) {
     let cur = node && node.nodeType === 1 ? node : getParentCrossingShadow(node);
+    let sawInteractiveChrome = false;
+    let inMarkdownProse = false;
     let depth = 0;
     while (cur && depth < MAX_ANCESTOR_DEPTH) {
       if (cur.nodeType === 11 && cur.host) {
@@ -1291,36 +1341,34 @@ function createDomTranslator(options) {
         continue;
       }
       if (cur.nodeType !== 1) break;
-      if (isChromeInsideContent(cur) || getAttrSafe(cur, "role") === "button") return false;
-      if (isContentContainer(cur)) return true;
+      if (isHardExcludedElement(cur, false)) return 1;
+      const cid = cur.id || "";
+      if (cid === "rudex-voice-badge") return 1;
+      const tid = getAttrSafe(cur, "data-testid");
+      if (tid === "live-transcript") return 1;
+      if (getAttrSafe(cur, "data-rudex-comp-mic-active") === "1") return 1;
+      const tag = cur.tagName ? cur.tagName.toUpperCase() : "";
+      if (tag === "CANVAS") return 1;
+      if (!inMarkdownProse) {
+        if (isChromeInsideContent(cur) || getAttrSafe(cur, "role") === "button") {
+          sawInteractiveChrome = true;
+        } else if (!sawInteractiveChrome && isContentContainer(cur)) {
+          if (stopOnProse) return 2;
+          inMarkdownProse = true;
+        }
+      }
       cur = getParentCrossingShadow(cur);
       depth += 1;
     }
-    return false;
+    return inMarkdownProse ? 2 : 0;
+  }
+
+  function isInsideMarkdownProse(node) {
+    return classifyMutationNode(node, true) === 2;
   }
 
   function isInsideFastIgnoredSubtree(node) {
-    let cur = node && node.nodeType === 1 ? node : getParentCrossingShadow(node);
-    let depth = 0;
-    while (cur && depth < MAX_ANCESTOR_DEPTH) {
-      if (cur.nodeType === 11 && cur.host) {
-        cur = cur.host;
-        depth += 1;
-        continue;
-      }
-      if (cur.nodeType !== 1) break;
-      if (isHardExcludedElement(cur, false)) return true;
-      const cid = cur.id || "";
-      if (cid === "rudex-voice-badge") return true;
-      const tid = getAttrSafe(cur, "data-testid");
-      if (tid === "live-transcript") return true;
-      if (getAttrSafe(cur, "data-rudex-comp-mic-active") === "1") return true;
-      const tag = cur.tagName ? cur.tagName.toUpperCase() : "";
-      if (tag === "CANVAS") return true;
-      cur = getParentCrossingShadow(cur);
-      depth += 1;
-    }
-    return false;
+    return classifyMutationNode(node, false) === 1;
   }
 
   const dirtyExtraDocs = new Set();
@@ -1403,6 +1451,21 @@ function createDomTranslator(options) {
     }
     flushScheduled = true;
     const gen = lifecycleGen;
+    const inBurst = (now - flushBurstWindowStart) < FLUSH_BURST_WINDOW_MS && flushBurstCount >= 8;
+    if (inBurst || isDocDictating()) {
+      const setT = (win && typeof win.setTimeout === "function" && win.setTimeout.bind(win)) || (typeof setTimeout === "function" ? setTimeout : null);
+      if (setT) {
+        flushDelayTimer = setT(() => {
+          flushDelayTimer = null;
+          flushPending(gen);
+        }, 40);
+        return;
+      }
+      if (win && typeof win.requestAnimationFrame === "function") {
+        win.requestAnimationFrame(() => flushPending(gen));
+        return;
+      }
+    }
     if (typeof queueMicrotask === "function") {
       queueMicrotask(() => flushPending(gen));
     } else {
@@ -1430,7 +1493,7 @@ function createDomTranslator(options) {
             selfCollapsePrevVal.delete(t);
             textOriginals.set(t, "");
             textLastWritten.delete(t);
-            if (!isInsideFastIgnoredSubtree(t) && !isInsideMarkdownProse(t)) {
+            if (classifyMutationNode(t, true) === 0) {
               const p = t.parentElement || t.parentNode;
               if (p && p.nodeType === 1 && splitTranslatedParents.has(p)) {
                 pendingNodes.add(p);
@@ -1444,7 +1507,7 @@ function createDomTranslator(options) {
             consumeSelfCollapsePrevVal(t, m.oldValue);
             continue;
           }
-          if (isInsideFastIgnoredSubtree(t) || isInsideMarkdownProse(t)) continue;
+          if (classifyMutationNode(t, true) !== 0) continue;
           pendingNodes.add(t);
         }
       } else if (m.type === "attributes") {
@@ -1456,6 +1519,7 @@ function createDomTranslator(options) {
             continue;
           }
           if (el.id === "rudex-studio-host" || el.id === "agy-ru-studio-host") continue;
+          if (isDocDictating() && doc && doc.activeElement === el && isHardExcludedElement(el, false)) continue;
           const attrParent = getParentCrossingShadow(el);
           if (attrParent && isInsideFastIgnoredSubtree(attrParent)) continue;
           pendingAttrElements.add(el);
@@ -1470,8 +1534,9 @@ function createDomTranslator(options) {
           scheduleFlush();
           continue;
         }
-        if (isInsideFastIgnoredSubtree(m.target)) continue;
-        const targetInMarkdown = isInsideMarkdownProse(m.target);
+        const targetClass = classifyMutationNode(m.target, false);
+        if (targetClass === 1) continue;
+        const targetInMarkdown = targetClass === 2;
         const targetWasSplit = Boolean(m.target && m.target.nodeType === 1 && (splitTranslatedParents.has(m.target) || hasCollapsedTextChild(m.target)));
         let addedTextNode = false;
         let hadAddedNodes = false;
@@ -1710,9 +1775,17 @@ function createDomTranslator(options) {
     lifecycleGen += 1;
     flushScheduled = false;
     titleDirty = false;
+    lastCheckedDocTitle = null;
     pendingNodes.clear();
     pendingAttrElements.clear();
     dirtyExtraDocs.clear();
+    if (flushDelayTimer) {
+      try {
+        const clearT = (win && typeof win.clearTimeout === "function" && win.clearTimeout.bind(win)) || (typeof clearTimeout === "function" ? clearTimeout : null);
+        if (clearT) clearT(flushDelayTimer);
+      } catch (_e) {}
+      flushDelayTimer = null;
+    }
     if (burstCooldownTimer) {
       try {
         const clearT = (win && typeof win.clearTimeout === "function" && win.clearTimeout.bind(win)) || (typeof clearTimeout === "function" ? clearTimeout : null);

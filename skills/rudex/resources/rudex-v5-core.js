@@ -1324,11 +1324,71 @@ function rv5IsRenameSafeElement(el) {
 /**
  * Find the native Antigravity chat composer container and editable element.
  */
+let _rv5ComposerCacheDoc = null;
+let _rv5ComposerCacheActiveEl = null;
+let _rv5ComposerCacheAt = 0;
+let _rv5ComposerCacheVal = null;
+const RV5_COMPOSER_CACHE_TTL_MS = 80;
+const RV5_BLOCK_TEXT_TAGS = new Set(["P", "DIV", "LI", "BLOCKQUOTE", "PRE", "H1", "H2", "H3", "H4", "H5", "H6", "TR"]);
+
+function rv5IsNativeComposerContainer(cont) {
+  if (!cont || (cont.nodeType !== 1 && typeof cont.tagName !== "string")) return false;
+  if (cont.id === "antigravity.agentSidePanelInputBox") return true;
+  if (cont.classList && (cont.classList.contains("surface-composer") || cont.classList.contains("composer-container"))) return true;
+  if (typeof cont.getAttribute === "function") {
+    if (cont.getAttribute("data-rudex-theme-composer") === "1") return true;
+    const tid = cont.getAttribute("data-testid");
+    if (tid === "composer" || tid === "agent-input-box") return true;
+  }
+  if (typeof cont.closest === "function") {
+    try {
+      if (cont.closest('#antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-testid="composer"], [data-testid="agent-input-box"], .composer-container')) {
+        return true;
+      }
+    } catch (_e) {}
+  }
+  if (typeof cont.querySelector === "function") {
+    try {
+      return Boolean(cont.querySelector(
+        '.agy-send-button, [data-testid="send-button"], [data-testid="input-send-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="model-selector-trigger"], [data-testid="chat-composer-mic"], [data-rudex-comp-mic="1"], [data-rudex-comp-voice="1"], [data-rudex-inline-tools="1"], .agy-composer-footer'
+      ));
+    } catch (_e) {}
+  }
+  return false;
+}
+
 function rv5FindNativeComposer(doc) {
   if (!doc || typeof doc.querySelector !== "function") return { container: null, editable: null };
+  const activeEl = doc.activeElement;
+  const nowMs = Date.now();
+  if (
+    _rv5ComposerCacheDoc === doc &&
+    _rv5ComposerCacheActiveEl === activeEl &&
+    _rv5ComposerCacheVal &&
+    _rv5ComposerCacheVal.container &&
+    _rv5ComposerCacheVal.editable &&
+    _rv5ComposerCacheVal.container.isConnected === true &&
+    _rv5ComposerCacheVal.editable.isConnected === true &&
+    (nowMs - _rv5ComposerCacheAt) < RV5_COMPOSER_CACHE_TTL_MS
+  ) {
+    const cEd = _rv5ComposerCacheVal.editable;
+    const edHidden = typeof cEd.hasAttribute === "function" && (cEd.hasAttribute("hidden") || cEd.getAttribute("aria-hidden") === "true");
+    if (!edHidden) return _rv5ComposerCacheVal;
+  }
+  const rememberComposer = (res) => {
+    if (res && res.container && res.editable && res.container.isConnected === true && res.editable.isConnected === true) {
+      _rv5ComposerCacheDoc = doc;
+      _rv5ComposerCacheActiveEl = activeEl;
+      _rv5ComposerCacheAt = nowMs;
+      _rv5ComposerCacheVal = res;
+    } else if (_rv5ComposerCacheDoc === doc) {
+      _rv5ComposerCacheVal = null;
+    }
+    return res;
+  };
   const isSkippedEditable = (c) => {
     if (!c) return true;
-    if (typeof c.closest === "function" && c.closest('#rudex-studio-host, [data-testid="user-message-content"], [data-testid="agent-response"], .monaco-editor, [role="dialog"], [role="alertdialog"]')) return true;
+    if (typeof c.closest === "function" && c.closest('#rudex-studio-host, [data-testid="user-message-content"], [data-testid="agent-response"], .monaco-editor, [role="dialog"], [role="alertdialog"], [data-testid*="automation" i], [data-testid*="plugin" i], [data-testid*="marketplace" i]')) return true;
     const cls = typeof c.className === "string" ? c.className : "";
     if (/\b(?:inputarea|ime-text-area)\b/.test(cls)) return true;
     return false;
@@ -1401,13 +1461,14 @@ function rv5FindNativeComposer(doc) {
     return best;
   };
 
-  // 1) Prefer the composer that currently holds focus (including buttons like [data-rudex-inline-tools="1"] inside it!)
-  const activeEl = doc.activeElement;
+  // 1) Prefer the composer that currently holds focus (only when anchored to a real composer container so main-pane Automation/Plugin textboxes are never hijacked)
   if (activeEl && typeof activeEl.closest === "function") {
     const activeEd = activeEl.closest('textarea, [contenteditable="true"], [role="textbox"]');
     if (activeEd && !isSkippedEditable(activeEd)) {
       const activeCont = walkToComposerContainer(activeEd);
-      if (activeCont && isVisibleRect(activeCont)) return { container: activeCont, editable: activeEd };
+      if (activeCont && rv5IsNativeComposerContainer(activeCont) && isVisibleRect(activeCont)) {
+        return rememberComposer({ container: activeCont, editable: activeEd });
+      }
     }
     let activeComp = null;
     try {
@@ -1418,7 +1479,7 @@ function rv5FindNativeComposer(doc) {
     if (activeComp && isVisibleRect(activeComp) && typeof activeComp.querySelector === "function") {
       const edInside = activeComp.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
       if (edInside && !isSkippedEditable(edInside)) {
-        return { container: activeComp, editable: edInside };
+        return rememberComposer({ container: activeComp, editable: edInside });
       }
     }
   }
@@ -1511,7 +1572,40 @@ function rv5FindNativeComposer(doc) {
       container = fallbackUn.container;
     }
   }
-  return { container, editable };
+  return rememberComposer({ container, editable });
+}
+
+function rv5CollectEditableTextLayoutFree(node, state) {
+  if (!node) return;
+  if (node.nodeType === 3) {
+    const val = node.nodeValue;
+    if (val) {
+      state.parts.push(val);
+      state.lastChar = val.charCodeAt(val.length - 1);
+    }
+    return;
+  }
+  const isEl = node.nodeType === 1 || (node.nodeType == null && typeof node.tagName === "string");
+  if (!isEl && node.nodeType !== 11) return;
+  const tag = isEl ? String(node.tagName || "").toUpperCase() : "";
+  if (tag === "BR") {
+    state.parts.push("\n");
+    state.lastChar = 10;
+    return;
+  }
+  if (tag && RV5_BLOCK_TEXT_TAGS.has(tag) && state.parts.length > 0 && state.lastChar !== 10) {
+    state.parts.push("\n");
+    state.lastChar = 10;
+  }
+  const children = node.childNodes;
+  if (children && typeof children.length === "number" && children.length > 0) {
+    for (let i = 0; i < children.length; i += 1) {
+      rv5CollectEditableTextLayoutFree(children[i], state);
+    }
+  } else if (typeof node.textContent === "string" && node.textContent) {
+    state.parts.push(node.textContent);
+    state.lastChar = node.textContent.charCodeAt(node.textContent.length - 1);
+  }
 }
 
 function rv5ReadEditableText(editable) {
@@ -1519,7 +1613,24 @@ function rv5ReadEditableText(editable) {
   if (editable.tagName === "TEXTAREA" || editable.tagName === "INPUT") {
     return String(editable.value || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   }
-  return String(editable.innerText || editable.textContent || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  const children = editable.childNodes;
+  if (children && typeof children.length === "number" && children.length > 0) {
+    if (children.length === 1 && children[0] && children[0].nodeType === 3) {
+      return String(children[0].nodeValue || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+    }
+    const acc = { parts: [], lastChar: 0 };
+    for (let i = 0; i < children.length; i += 1) {
+      rv5CollectEditableTextLayoutFree(children[i], acc);
+    }
+    return acc.parts.join("").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  }
+  if (typeof editable.textContent === "string") {
+    return editable.textContent.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  }
+  // Plain-object unit-test stubs without childNodes/textContent (never reached on real DOM Nodes)
+  return typeof editable.innerText === "string"
+    ? editable.innerText.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
+    : "";
 }
 
 function rv5ClearEditableText(editable, win, opts) {

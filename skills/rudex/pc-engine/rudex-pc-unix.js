@@ -5657,13 +5657,17 @@ function startStdioMcpServer() {
   if (process.stdout && typeof process.stdout.on === "function") {
     process.stdout.on("error", (err) => {
       stdoutClosed = true;
-      if (err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED")) {
+      if (err && (err.code === "EPIPE" || err.code === "EOF" || err.code === "ERR_STREAM_DESTROYED")) {
         process.exit(0);
       }
     });
   }
   if (process.stdin && typeof process.stdin.on === "function") {
-    process.stdin.on("error", () => {});
+    process.stdin.on("error", (err) => {
+      if (err && (err.code === "EPIPE" || err.code === "EOF" || err.code === "ERR_STREAM_DESTROYED")) {
+        process.exit(0);
+      }
+    });
   }
   process.on("SIGTERM", () => process.exit(0));
   process.on("SIGINT", () => process.exit(0));

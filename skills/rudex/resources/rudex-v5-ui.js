@@ -273,8 +273,9 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
   };
   const st = existing.styles || {};
   const cmp = sel.computed && typeof sel.computed === "object" ? sel.computed : {};
-  const existingLabel = sel.renameable && sel.origText
-    ? (customLabels || []).find((l) => l.match.toLowerCase() === sel.origText.toLowerCase())
+  const origTrimLow = sel.renameable && sel.origText ? String(sel.origText).trim().toLowerCase() : "";
+  const existingLabel = origTrimLow
+    ? (customLabels || []).find((l) => l && typeof l.match === "string" && l.match.trim().toLowerCase() === origTrimLow)
     : null;
 
   const isCustomNum = (prop, allowZero, allowNeg) => {
@@ -325,7 +326,7 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
   const curColor = st.color || cmp.color || "#faf9f5";
   const curBg = st.bgColor || cmp.bgColor || "#262624";
   const curBorder = st.borderColor || cmp.borderColor || "#d97757";
-  const hasCustomBgOp = st.bgOpacity === 0 || (Number.isFinite(Number(st.bgOpacity)) && Number(st.bgOpacity) < 100);
+  const hasCustomBgOp = st.bgOpacity === 0 || (st.bgOpacity !== "" && st.bgOpacity !== null && st.bgOpacity !== undefined && Number.isFinite(Number(st.bgOpacity)) && Number(st.bgOpacity) < 100);
   const curBgOp = (st.bgColor || hasCustomBgOp) && Number.isFinite(Number(st.bgOpacity))
     ? Math.round(Number(st.bgOpacity))
     : (Number.isFinite(Number(cmp.bgOpacity)) ? Math.round(Number(cmp.bgOpacity)) : 100);
@@ -465,7 +466,10 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
           <div class="rx-insp-slider-item${st.bgColor || hasCustomBgOp ? " is-custom" : ""}" data-insp-wrap="bgOpacity">
             <div class="rx-insp-slider-head">
               <span>${isRu ? "Прозрачность фона (без иконок)" : "Background Opacity (keep icons)"}</span>
-              <span class="rx-insp-hex" data-insp-badge="bgOpacity">${curBgOp}%</span>
+              <div style="display:flex;align-items:center;gap:4px">
+                <span class="rx-insp-hex" data-insp-badge="bgOpacity">${curBgOp}%</span>
+                ${hasCustomBgOp ? `<button type="button" class="btn btn-sm btn-ghost rx-insp-reset-btn" data-action="inspector-clear-style" data-prop="bgOpacity" title="${isRu ? "Сбросить прозрачность фона" : "Reset background opacity"}">↺</button>` : ""}
+              </div>
             </div>
             <div class="rx-insp-slider-row">
               <input type="range" class="range-input" min="0" max="100" step="1" data-insp-range="bgOpacity" value="${curBgOp}"/>
@@ -1838,7 +1842,7 @@ function rv5BuildChatDockHtml(ctx) {
   const verSt = boolLabel(ap.autoVerify);
   const deepSt = boolLabel(ap.deepMode);
   const roSt = ap.enabled && ap.safetyMode === "readonly" ? { text: isRu ? "Вкл" : "On", cls: "is-on" } : { text: isRu ? "Выкл" : "Off", cls: "is-muted-off" };
-  const rawVm = voiceInputMode || "dictation_stt";
+  const rawVm = voiceInputMode || "native";
   const micSt = rawVm === "voice_memo"
     ? { text: isRu ? "Волна ▶" : "Wave ▶", cls: "is-on" }
     : (rawVm === "native"
@@ -1887,7 +1891,7 @@ function rv5BuildChatDockHtml(ctx) {
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M3.2 8.4l3 3 6.6-6.6"/>')}<span>${isRu ? "Автопроверка тестами" : "Auto-Tests"}</span></span><button type="button" class="rx-pop-pill ${verSt.cls}" data-action="quick-toggle-agent" data-key="autoVerify">${verSt.text}</button></div>
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M8.8 2.2L4 9h4l-.8 4.8L12 7H8l.8-4.8z"/>')}<span>${isRu ? "Режим «До конца»" : "Finish Deep"}</span></span><button type="button" class="rx-pop-pill ${deepSt.cls}" data-action="quick-toggle-agent" data-key="deepMode">${deepSt.text}</button></div>
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="3.5" y="7" width="9" height="6.2" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')}<span>${isRu ? "Только чтение" : "Read-Only"}</span></span><button type="button" class="rx-pop-pill ${roSt.cls}" data-action="quick-toggle-agent" data-key="readonly">${roSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="6" y="2.4" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')}<span>${isRu ? "Микрофон" : "Microphone"}</span></span><button type="button" class="rx-pop-pill ${micSt.cls}" data-action="quick-cycle-voice-mode" title="${isRu ? "Переключить режим микрофона: Текст (STT) · Голосовая волна ▶ · Стандарт" : "Cycle mic mode: Text (STT) · Voice Memo Wave ▶ · Standard"}">${micSt.text}</button></div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="6" y="2.4" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')}<span>${isRu ? "Микрофон" : "Microphone"}</span></span><button type="button" class="rx-pop-pill ${micSt.cls}" data-action="quick-cycle-voice-mode" title="${isRu ? "Переключить режим микрофона: Стандарт · Текст (STT) · Голосовая волна ▶" : "Cycle mic mode: Standard · Text (STT) · Voice Memo Wave ▶"}">${micSt.text}</button></div>
           ${(() => {
             const sf = sshFleetInfo && typeof sshFleetInfo === "object" ? sshFleetInfo : null;
             if (!sf || sf.enabled !== true) return "";

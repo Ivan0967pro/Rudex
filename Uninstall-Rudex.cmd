@@ -23,7 +23,7 @@ set "PASS_ARGS="
 call :parse_args %*
 
 echo ========================================================
-echo   Rudex v6.4.0 -- Uninstaller (Restore English UI)
+echo   Rudex v6.4.1 -- Uninstaller (Restore English UI)
 echo ========================================================
 echo.
 

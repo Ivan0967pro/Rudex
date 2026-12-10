@@ -4355,6 +4355,21 @@ function startStdioMcpServer(engineOpts = {}) {
     });
   }
 
+  let stdoutClosed = false;
+  const isPipeCloseErr = (err) => Boolean(err && (err.code === "EPIPE" || err.code === "EOF" || err.code === "ERR_STREAM_DESTROYED"));
+  if (process.stdout && typeof process.stdout.on === "function") {
+    process.stdout.on("error", (err) => {
+      stdoutClosed = true;
+      if (isPipeCloseErr(err)) shutdownAndExit(0);
+    });
+  }
+  if (process.stdin && typeof process.stdin.on === "function") {
+    process.stdin.on("error", (err) => {
+      stdinEnded = true;
+      if (isPipeCloseErr(err)) shutdownAndExit(0);
+    });
+  }
+
   function maybeExit() {
     if (stdinEnded && inFlight === 0) {
       shutdownAndExit(0);
@@ -4362,12 +4377,18 @@ function startStdioMcpServer(engineOpts = {}) {
   }
 
   function writeMsg(obj) {
+    if (stdoutClosed) return;
     const json = JSON.stringify(obj);
-    if (useContentLengthFraming) {
-      const len = Buffer.byteLength(json, "utf8");
-      process.stdout.write(`Content-Length: ${len}\r\n\r\n${json}`, "utf8");
-    } else {
-      process.stdout.write(json + "\n", "utf8");
+    try {
+      if (useContentLengthFraming) {
+        const len = Buffer.byteLength(json, "utf8");
+        process.stdout.write(`Content-Length: ${len}\r\n\r\n${json}`, "utf8");
+      } else {
+        process.stdout.write(json + "\n", "utf8");
+      }
+    } catch (err) {
+      stdoutClosed = true;
+      if (isPipeCloseErr(err)) shutdownAndExit(0);
     }
   }
 

@@ -182,6 +182,7 @@ const ICON_PATHS = {
   refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
   edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
   spark: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
 };
 
 const TEXT = {
@@ -1433,6 +1434,7 @@ function spNormalizeHiddenElements(raw) {
 function spNormalizeContextWindow(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const clamp = (v, min, max, fb) => {
+    if (v === null || v === undefined || v === "") return fb;
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fb;
   };
@@ -1512,13 +1514,15 @@ function widgetZoomToBucket(z) {
 function spNormalizeStudioUi(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const clampInt = (v, min, max, fb) => {
+    if (v === null || v === undefined || v === "") return fb;
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fb;
   };
   const winThemes = STUDIO_WINDOW_THEMES.map((x) => x.id);
   const winLayouts = STUDIO_WINDOW_LAYOUTS.map((x) => x.id);
   const widThemes = WIDGET_DESIGN_THEMES.map((x) => x.id);
-  const rawWrad = Number(src.widgetRadius);
+  const hasWrad = src.widgetRadius !== null && src.widgetRadius !== undefined && src.widgetRadius !== "";
+  const rawWrad = hasWrad ? Number(src.widgetRadius) : NaN;
   const widgetRadius = Number.isFinite(rawWrad) && rawWrad < 50 ? clampInt(rawWrad, 4, 24, 999) : 999;
   const legacyScale = src.widgetScale === "sm" || src.widgetScale === "lg" ? src.widgetScale : "md";
   const hasExplicitZoom = src.widgetZoom !== undefined && src.widgetZoom !== null && Number.isFinite(Number(src.widgetZoom));
@@ -2021,9 +2025,15 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.4.0", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.4.1", dictEntries: 4152, dynamicRulesCount: 512 };
 
-  const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine() : null);
+  let domMutationVersion = 0;
+  let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
+  let idleFallbackRunCache = { at: 0, domVer: -1, chatKey: "", scope: null, isRunning: false };
+  let prevCompHadContentForMw = false;
+  let mwRunningProbeInstalled = false;
+  const imageElDataUrlCache = typeof WeakMap === "function" ? new WeakMap() : null;
+  const telemetryEngine = opts.telemetryEngine || (typeof createTelemetryEngine === "function" ? createTelemetryEngine({ getDomVersion: () => (domObserver ? domMutationVersion : undefined) }) : null);
 
   const mediaBlobCache = new Map();
   const mediaLoadInflight = new Set();
@@ -2187,6 +2197,11 @@ function createStudioPanel(options) {
     lastCancelClickAt: 0,
     mwAgentRunning: null,
     mwAgentRunningAt: 0,
+    lastEmptyComposerCancelAt: 0,
+    lastEmptyComposerCancelKey: "",
+    lastEmptyComposerCancelScope: null,
+    lastAutoFallbackSlotId: "",
+    lastInlineHeaderParked: false,
     lastPromotedPersona: null,
     lastTempKey: "",
     lastTempKeyAt: 0,
@@ -2241,7 +2256,7 @@ function createStudioPanel(options) {
       agentProfileDefault: typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false },
       customAgentPresets: [],
       quotaAutomation: typeof RUDEX_QUOTA_AUTOMATION_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_QUOTA_AUTOMATION_DEFAULTS) : { notifyOnReset: true, notifyWhenClosed: false, notifySound: true, autoContinueEnabled: false, autoContinueScope: "all", autoContinueChatKeys: [], autoContinueCurrentKey: "", autoContinuePrompt: "", autoContinueRetryFirst: true },
-      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: true, voiceChunkMs: 40, voiceDspFilter: true, voiceDisableWinIsolation: true, voiceAutoGain: true, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false, smartSelfCheck: false, protectPersonalChrome: false, creativePaintMode: false },
+      optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "native", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: false, voiceChunkMs: 40, voiceDspFilter: false, voiceDisableWinIsolation: false, voiceAutoGain: false, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false, smartSelfCheck: false, protectPersonalChrome: false, creativePaintMode: false },
       pcControl: typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false },
       phoneControl: typeof RUDEX_PHONE_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PHONE_CONTROL_DEFAULTS) : { enabled: true, readOnly: false, autoInjectHint: true },
       sshFleet: typeof RUDEX_SSH_FLEET_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_SSH_FLEET_DEFAULTS, { hosts: [] }) : { enabled: false, defaultHost: "auto", autoInjectRoster: true, strictHostKeyChecking: "accept-new", blockDangerous: true, readOnlyAll: false, connectTimeoutSec: 8, commandTimeoutMs: 30000, persistentPool: true, hosts: [] },
@@ -2369,6 +2384,7 @@ function createStudioPanel(options) {
     exportJustDone: false,
     exportResult: null,
     exportError: "",
+    diagSnapshotBusy: false,
     lastOverlayDodgeSig: "",
     lastOverlayCheckAt: 0,
     draftPersonaText: "",
@@ -2434,6 +2450,576 @@ function createStudioPanel(options) {
   let visPollRafId = 0;
   let resizeRafId = 0;
   let earlyThemeHadHead = false;
+  const recentRudexErrors = [];
+  function recordRudexError(source, err) {
+    try {
+      const msg = err && typeof err === "object" && typeof err.message === "string"
+        ? err.message
+        : String(err == null ? "" : err);
+      recentRudexErrors.push({
+        ts: new Date().toISOString(),
+        source: String(source || "rudex").slice(0, 48),
+        message: msg.slice(0, 300),
+      });
+      if (recentRudexErrors.length > 20) recentRudexErrors.shift();
+    } catch (_e) {}
+  }
+
+  function collectRendererDiagnosticSnapshot() {
+    const rNum = (n) => (typeof n === "number" && Number.isFinite(n) ? Math.round(n * 10) / 10 : null);
+    const roundRect = (rect) => {
+      if (!rect) return null;
+      return {
+        left: rNum(rect.left),
+        top: rNum(rect.top),
+        right: rNum(rect.right),
+        bottom: rNum(rect.bottom),
+        width: rNum(rect.width),
+        height: rNum(rect.height),
+      };
+    };
+    const getCs = (el) => {
+      if (!el || !win || typeof win.getComputedStyle !== "function") return null;
+      try { return win.getComputedStyle(el); } catch (_e) { return null; }
+    };
+    const isBoxVisible = (rect, cs) => {
+      if (!rect || (rect.width <= 0 && rect.height <= 0)) return false;
+      if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0")) return false;
+      return true;
+    };
+    const probeBox = (el) => {
+      if (!el) return { mounted: false, visible: false, rect: null, classFlags: null, inlineStyle: null, computed: null };
+      const mounted = el.isConnected !== false;
+      let rect = null;
+      try { rect = typeof el.getBoundingClientRect === "function" ? roundRect(el.getBoundingClientRect()) : null; } catch (_e) {}
+      const cs = getCs(el);
+      const cls = typeof el.className === "string" ? el.className : "";
+      const st = el.style || {};
+      const hasCls = (c) => (el.classList && typeof el.classList.contains === "function" ? el.classList.contains(c) : cls.split(/\s+/).indexOf(c) >= 0);
+      return {
+        mounted,
+        visible: mounted && isBoxVisible(rect, cs),
+        rect,
+        classFlags: {
+          isHidden: hasCls("is-hidden"),
+          isOpen: hasCls("is-open"),
+          isPinned: hasCls("is-pinned"),
+          isDockedRight: hasCls("is-docked-right") || hasCls("docked-right"),
+          className: cls.slice(0, 240),
+        },
+        inlineStyle: {
+          position: String(st.position || ""),
+          left: String(st.left || ""),
+          top: String(st.top || ""),
+          right: String(st.right || ""),
+          bottom: String(st.bottom || ""),
+          maxWidth: String(st.maxWidth || ""),
+          display: String(st.display || ""),
+          visibility: String(st.visibility || ""),
+          opacity: String(st.opacity || ""),
+          zIndex: String(st.zIndex || ""),
+          transform: String(st.transform || ""),
+        },
+        computed: cs ? {
+          position: String(cs.position || ""),
+          left: String(cs.left || ""),
+          top: String(cs.top || ""),
+          right: String(cs.right || ""),
+          bottom: String(cs.bottom || ""),
+          maxWidth: String(cs.maxWidth || ""),
+          opacity: String(cs.opacity || ""),
+          visibility: String(cs.visibility || ""),
+          display: String(cs.display || ""),
+          zIndex: String(cs.zIndex || ""),
+          backdropFilter: String(cs.backdropFilter || cs.webkitBackdropFilter || ""),
+          transform: String(cs.transform || ""),
+        } : null,
+      };
+    };
+    const safeTestId = (el) => {
+      if (!el || typeof el.getAttribute !== "function") return "";
+      const tid = String(el.getAttribute("data-testid") || "").trim();
+      if (!tid || /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(tid)) return "";
+      return tid.slice(0, 96);
+    };
+    const describePane = (el, includeComposerStyle) => {
+      if (!el || el.nodeType !== 1) return null;
+      let rect = null;
+      try { rect = typeof el.getBoundingClientRect === "function" ? roundRect(el.getBoundingClientRect()) : null; } catch (_e) {}
+      const cs = getCs(el);
+      const out = {
+        tag: String(el.tagName || "").toLowerCase(),
+        testid: safeTestId(el),
+        role: typeof el.getAttribute === "function" ? String(el.getAttribute("role") || "").slice(0, 48) : "",
+        rect,
+        position: cs ? String(cs.position || "") : "",
+        zIndex: cs ? String(cs.zIndex || "") : "",
+        bg: cs ? String(cs.backgroundColor || "") : "",
+        opacity: cs ? String(cs.opacity || "") : "",
+        pointerEvents: cs ? String(cs.pointerEvents || "") : "",
+      };
+      if (includeComposerStyle && cs) {
+        out.border = String(cs.border || "").slice(0, 120);
+        out.borderRadius = String(cs.borderRadius || "").slice(0, 64);
+        out.backdropFilter = String(cs.backdropFilter || cs.webkitBackdropFilter || "").slice(0, 120);
+      }
+      return out;
+    };
+
+    const de = doc && doc.documentElement ? doc.documentElement : null;
+    const rootCs = getCs(de);
+    const viewport = {
+      innerWidth: win ? rNum(Number(win.innerWidth)) : null,
+      innerHeight: win ? rNum(Number(win.innerHeight)) : null,
+      devicePixelRatio: win ? rNum(Number(win.devicePixelRatio)) : null,
+      scrollX: win ? rNum(Number(win.scrollX)) : null,
+      scrollY: win ? rNum(Number(win.scrollY)) : null,
+      cssVars: {
+        "--rx-app-zoom": rootCs ? String(rootCs.getPropertyValue("--rx-app-zoom") || "").trim() : "",
+        "--rx-studio-zoom": rootCs ? String(rootCs.getPropertyValue("--rx-studio-zoom") || "").trim() : "",
+        "--rx-widget-zoom": rootCs ? String(rootCs.getPropertyValue("--rx-widget-zoom") || "").trim() : "",
+      },
+    };
+
+    const htmlAttrs = {};
+    if (de && de.attributes) {
+      for (let i = 0; i < de.attributes.length; i += 1) {
+        const a = de.attributes[i];
+        if (!a || !a.name) continue;
+        if (a.name.indexOf("data-rudex-") === 0 || a.name === "data-theme" || a.name === "data-app-theme") {
+          htmlAttrs[a.name] = String(a.value || "").slice(0, 120);
+        }
+      }
+    }
+    const studioRootNode = rootEl || (shadowRoot && typeof shadowRoot.querySelector === "function" ? shadowRoot.querySelector(".studio-root") : null);
+    const studioRootAttrs = {};
+    if (studioRootNode && typeof studioRootNode.getAttribute === "function") {
+      const srNames = ["data-app-theme", "data-window-theme", "data-window-layout", "data-widget-theme"];
+      for (let i = 0; i < srNames.length; i += 1) {
+        const v = studioRootNode.getAttribute(srNames[i]);
+        if (v !== null) studioRootAttrs[srNames[i]] = String(v).slice(0, 80);
+      }
+    }
+    const rootAttrs = {
+      className: de && typeof de.className === "string" ? de.className.slice(0, 400) : "",
+      attrs: htmlAttrs,
+      studioRoot: studioRootAttrs,
+    };
+
+    let hmRaw = null;
+    try {
+      hmRaw = measureHostUiMetrics({ force: true });
+    } catch (err) {
+      recordRudexError("diag:hostMetrics", err);
+    }
+    const vw = (hmRaw && hmRaw.vw) || (viewport.innerWidth || 0);
+    const vh = (hmRaw && hmRaw.vh) || (viewport.innerHeight || 0);
+    let hasRightAuxPane = false;
+    let isSplitView = false;
+    const queryList = (sel) => {
+      if (!doc || typeof doc.querySelectorAll !== "function") return [];
+      try { return Array.prototype.slice.call(doc.querySelectorAll(sel)); } catch (_e) { return []; }
+    };
+    const opaqueEls = queryList('[data-rudex-opaque-pane="1"]');
+    const holeEls = queryList("[data-browser-hole]");
+    const auxCandidates = opaqueEls.concat(holeEls, queryList('[data-testid*="side-panel"], [data-testid*="right-panel"]'));
+    for (let i = 0; i < auxCandidates.length && i < 20; i += 1) {
+      const el = auxCandidates[i];
+      if (!el || typeof el.getBoundingClientRect !== "function") continue;
+      const r = el.getBoundingClientRect();
+      if (r && r.width >= 180 && r.height >= vh * 0.35 && r.right >= vw - 48 && r.left >= 48) {
+        hasRightAuxPane = true;
+        if (hmRaw && hmRaw.composerRight > 0 && hmRaw.composerRight <= r.left + 24) {
+          isSplitView = true;
+        }
+        break;
+      }
+    }
+    if (!isSplitView && holeEls.length > 0 && hasRightAuxPane) isSplitView = true;
+
+    const hostMetrics = hmRaw ? {
+      vw: rNum(hmRaw.vw),
+      vh: rNum(hmRaw.vh),
+      sidebarRight: rNum(hmRaw.sidebarRight),
+      headerTop: rNum(hmRaw.headerTop),
+      headerBottom: rNum(hmRaw.headerBottom),
+      headerLeftOccupied: rNum(hmRaw.headerLeftOccupied),
+      headerRightClear: rNum(hmRaw.headerRightClear),
+      headerFreeWidth: rNum(hmRaw.headerFreeWidth),
+      composerLeft: rNum(hmRaw.composerLeft),
+      composerTop: rNum(hmRaw.composerTop),
+      composerRight: rNum(hmRaw.composerRight),
+      composerBottom: rNum(hmRaw.composerBottom),
+      composerTrayTop: rNum(hmRaw.composerTrayTop),
+      drawerRightReserve: rNum(hmRaw.drawerRightReserve),
+      isSplitView,
+      hasRightAuxPane,
+    } : null;
+
+    const s = state.settings || {};
+    const lw = s.limitsWidget || {};
+    const le = s.liveEditInline || {};
+    const modalShellEl = modalMountEl && typeof modalMountEl.querySelector === "function"
+      ? modalMountEl.querySelector(".modal-shell")
+      : null;
+    const widgets = {
+      tpsWidget: Object.assign(probeBox(widgetMountEl), {
+        dockPosition: normalizeDockPosition(s.dockPosition),
+        lastAutoFallbackSlotId: String(state.lastAutoFallbackSlotId || ""),
+        widgetMode: normalizeViewMode(s.viewMode),
+        layoutMode: String(s.layoutMode || "floating"),
+        pinned: s.pinned !== false,
+      }),
+      limitsWidget: Object.assign(probeBox(limitsMountEl), {
+        enabled: Boolean(lw.enabled),
+        position: String(lw.position || ""),
+        layout: String(lw.layout || ""),
+      }),
+      chatDock: Object.assign(probeBox(chatDockMountEl), {
+        dockPlacement: String(le.dockPlacement || "inline"),
+        showChatDock: le.showChatDock !== false,
+      }),
+      voiceBadge: probeBox(doc && typeof doc.getElementById === "function" ? doc.getElementById("rudex-voice-badge") : null),
+      studioDrawer: {
+        isOpen: Boolean(state.isOpen),
+        dockedRight: Boolean(isRightDrawerOpenNow()),
+        activeTab: String(state.activeTab || ""),
+        settingsSubTab: String(state.settingsSubTab || ""),
+        appearanceSubTab: normalizeAppearanceSubTab(state.appearanceSubTab),
+        appearanceDirty: Boolean(state.appearanceDirty),
+        appearanceLivePreview: Boolean(state.appearanceLivePreview),
+        rect: modalShellEl && typeof modalShellEl.getBoundingClientRect === "function"
+          ? roundRect(modalShellEl.getBoundingClientRect())
+          : null,
+      },
+    };
+
+    const bgEl = doc && typeof doc.getElementById === "function" ? doc.getElementById("rudex-bg") : null;
+    let wallpaperDom = { mounted: false, mediaTag: null, backgroundColor: "", opacity: "", filter: "" };
+    if (bgEl) {
+      const mediaEl = (typeof bgEl.querySelector === "function" ? bgEl.querySelector("video, img") : null) || bgEl;
+      const bgCs = getCs(mediaEl) || getCs(bgEl);
+      const tag = String(mediaEl.tagName || "DIV").toUpperCase();
+      wallpaperDom = {
+        mounted: bgEl.isConnected !== false,
+        mediaTag: tag,
+        backgroundColor: bgCs ? String(bgCs.backgroundColor || "") : "",
+        opacity: bgCs ? String(bgCs.opacity || "") : "",
+        filter: bgCs ? String(bgCs.filter || "") : "",
+      };
+      if (tag === "IMG") {
+        wallpaperDom.complete = Boolean(mediaEl.complete);
+        wallpaperDom.naturalWidth = rNum(Number(mediaEl.naturalWidth));
+        wallpaperDom.naturalHeight = rNum(Number(mediaEl.naturalHeight));
+      } else if (tag === "VIDEO") {
+        wallpaperDom.readyState = typeof mediaEl.readyState === "number" ? mediaEl.readyState : null;
+        wallpaperDom.paused = Boolean(mediaEl.paused);
+        wallpaperDom.videoWidth = rNum(Number(mediaEl.videoWidth));
+        wallpaperDom.videoHeight = rNum(Number(mediaEl.videoHeight));
+        wallpaperDom.playbackRate = rNum(Number(mediaEl.playbackRate));
+        wallpaperDom.hasError = Boolean(mediaEl.error);
+      }
+    }
+
+    const bgShellEls = queryList('[data-rudex-bg-shell="1"]');
+    const bgShellDescs = bgShellEls
+      .map((el) => describePane(el, false))
+      .filter(Boolean)
+      .sort((a, b) => {
+        const aa = a.rect ? (a.rect.width || 0) * (a.rect.height || 0) : 0;
+        const ba = b.rect ? (b.rect.width || 0) * (b.rect.height || 0) : 0;
+        return ba - aa;
+      })
+      .slice(0, 12);
+    const bgSidebarEls = queryList('[data-rudex-bg-sidebar="1"]');
+    const bgHeaderEls = queryList('[data-rudex-bg-header="1"]');
+    const composerEls = queryList('[data-rudex-theme-composer="1"]');
+    let nativeOverlays = [];
+    try {
+      const ovs = collectNativeOverlayRects(vw, vh);
+      if (Array.isArray(ovs)) {
+        nativeOverlays = ovs.slice(0, 10).map((o) => ({
+          left: rNum(o.left),
+          top: rNum(o.top),
+          right: rNum(o.right),
+          bottom: rNum(o.bottom),
+          width: rNum(typeof o.width === "number" ? o.width : (o.right - o.left)),
+          height: rNum(typeof o.height === "number" ? o.height : (o.bottom - o.top)),
+          kind: typeof o.kind === "string" ? o.kind.slice(0, 40) : (o.isModal ? "modal" : "overlay"),
+        }));
+      }
+    } catch (err) {
+      recordRudexError("diag:nativeOverlays", err);
+    }
+
+    const shellsAndPanes = {
+      opaquePanes: { count: opaqueEls.length, items: opaqueEls.slice(0, 10).map((el) => describePane(el, false)).filter(Boolean) },
+      bgShells: { count: bgShellEls.length, items: bgShellDescs },
+      bgSidebars: { count: bgSidebarEls.length, items: bgSidebarEls.slice(0, 4).map((el) => describePane(el, false)).filter(Boolean) },
+      bgHeaders: { count: bgHeaderEls.length, items: bgHeaderEls.slice(0, 4).map((el) => describePane(el, false)).filter(Boolean) },
+      themeComposers: { count: composerEls.length, items: composerEls.slice(0, 4).map((el) => describePane(el, true)).filter(Boolean) },
+      browserHoles: { count: holeEls.length, items: holeEls.slice(0, 6).map((el) => describePane(el, false)).filter(Boolean) },
+      nativeOverlays,
+    };
+
+    const sidebarEl = bgSidebarEls[0] || (doc && typeof doc.querySelector === "function" ? doc.querySelector('aside, [data-testid="sidebar"], nav') : null);
+    let sidebarNavCheck = { found: false, rect: null, display: "", visibility: "", opacity: "", color: "", backgroundColor: "", buttonCount: 0, navProbes: [] };
+    if (sidebarEl) {
+      const scs = getCs(sidebarEl);
+      const navAllowRe = /^(?:automations?|plugins?|new-conversation|new-chat|settings?|inbox|workspaces?|knowledge|browser|mcp|skills?|rules?|agents?|history|search|sidebar|toggle-sidebar|collapse-sidebar)/i;
+      const tidEls = typeof sidebarEl.querySelectorAll === "function" ? sidebarEl.querySelectorAll("[data-testid]") : [];
+      const navProbes = [];
+      for (let i = 0; i < tidEls.length && navProbes.length < 20; i += 1) {
+        const el = tidEls[i];
+        const tid = safeTestId(el);
+        if (!tid || !navAllowRe.test(tid)) continue;
+        const ecs = getCs(el);
+        navProbes.push({
+          key: tid,
+          testid: tid,
+          tag: String(el.tagName || "").toLowerCase(),
+          rect: typeof el.getBoundingClientRect === "function" ? roundRect(el.getBoundingClientRect()) : null,
+          display: ecs ? String(ecs.display || "") : "",
+          visibility: ecs ? String(ecs.visibility || "") : "",
+          opacity: ecs ? String(ecs.opacity || "") : "",
+          color: ecs ? String(ecs.color || "") : "",
+          backgroundColor: ecs ? String(ecs.backgroundColor || "") : "",
+        });
+      }
+      const btnCount = typeof sidebarEl.querySelectorAll === "function"
+        ? sidebarEl.querySelectorAll('button, a, [role="button"]').length
+        : 0;
+      sidebarNavCheck = {
+        found: true,
+        rect: typeof sidebarEl.getBoundingClientRect === "function" ? roundRect(sidebarEl.getBoundingClientRect()) : null,
+        display: scs ? String(scs.display || "") : "",
+        visibility: scs ? String(scs.visibility || "") : "",
+        opacity: scs ? String(scs.opacity || "") : "",
+        color: scs ? String(scs.color || "") : "",
+        backgroundColor: scs ? String(scs.backgroundColor || "") : "",
+        buttonCount: btnCount,
+        navProbes,
+      };
+    }
+
+    const auditOverrideList = (list, sourceTag) => {
+      if (!Array.isArray(list)) return [];
+      const items = [];
+      for (let i = 0; i < list.length && items.length < 60; i += 1) {
+        const ov = list[i];
+        if (!ov || typeof ov !== "object") continue;
+        const selector = typeof ov.selector === "string" ? ov.selector : "";
+        const stObj = ov.styles && typeof ov.styles === "object" ? ov.styles : {};
+        const styleKeys = Object.keys(stObj).filter((k) => stObj[k] !== "" && stObj[k] !== null && stObj[k] !== undefined && stObj[k] !== false);
+        const rec = {
+          source: sourceTag,
+          selector,
+          enabled: ov.enabled !== false,
+          styleKeys,
+        };
+        if (!selector || !doc || typeof doc.querySelectorAll !== "function") {
+          rec.matchCount = 0;
+          rec.firstRect = null;
+          rec.firstComputed = null;
+        } else {
+          try {
+            const matched = doc.querySelectorAll(selector);
+            rec.matchCount = matched ? matched.length : 0;
+            const first = matched && matched.length > 0 ? matched[0] : null;
+            if (first) {
+              rec.firstRect = typeof first.getBoundingClientRect === "function" ? roundRect(first.getBoundingClientRect()) : null;
+              const fcs = getCs(first);
+              rec.firstComputed = fcs ? {
+                display: String(fcs.display || ""),
+                visibility: String(fcs.visibility || ""),
+                opacity: String(fcs.opacity || ""),
+                position: String(fcs.position || ""),
+                color: String(fcs.color || ""),
+                backgroundColor: String(fcs.backgroundColor || ""),
+                borderColor: String(fcs.borderColor || ""),
+                borderRadius: String(fcs.borderRadius || ""),
+                fontSize: String(fcs.fontSize || ""),
+                zIndex: String(fcs.zIndex || ""),
+                transform: String(fcs.transform || ""),
+              } : null;
+            } else {
+              rec.firstRect = null;
+              rec.firstComputed = null;
+            }
+          } catch (_e) {
+            rec.invalidSelector = true;
+            rec.matchCount = 0;
+            rec.firstRect = null;
+            rec.firstComputed = null;
+          }
+        }
+        items.push(rec);
+      }
+      return items;
+    };
+    const savedOverrides = s.appearance && Array.isArray(s.appearance.elementOverrides) ? s.appearance.elementOverrides : [];
+    const elementOverridesAudit = auditOverrideList(savedOverrides, "saved");
+    if (state.appearanceDirty && state.appearanceDraft && Array.isArray(state.appearanceDraft.elementOverrides)) {
+      const draftItems = auditOverrideList(state.appearanceDraft.elementOverrides, "draft");
+      for (let i = 0; i < draftItems.length; i += 1) elementOverridesAudit.push(draftItems[i]);
+    }
+
+    const tokenNames = ["--background", "--foreground", "--primary", "--primary-foreground", "--card", "--border", "--sidebar", "--sidebar-foreground", "--ring", "--link"];
+    const cssTokens = {};
+    for (let i = 0; i < tokenNames.length; i += 1) {
+      const tn = tokenNames[i];
+      cssTokens[tn] = rootCs ? String(rootCs.getPropertyValue(tn) || "").trim() : "";
+    }
+
+    const injectedStyles = [];
+    if (doc && doc.head && typeof doc.head.querySelectorAll === "function") {
+      const headStyles = doc.head.querySelectorAll('style[id^="rudex-"]');
+      for (let i = 0; i < headStyles.length && injectedStyles.length < 40; i += 1) {
+        const el = headStyles[i];
+        injectedStyles.push({ id: String(el.id || ""), inShadow: false, bytes: utf8ByteLength(el.textContent || "") });
+      }
+    }
+    if (shadowRoot && typeof shadowRoot.querySelectorAll === "function") {
+      const shStyles = shadowRoot.querySelectorAll("style");
+      for (let i = 0; i < shStyles.length && injectedStyles.length < 60; i += 1) {
+        const el = shStyles[i];
+        const sid = String(el.id || "");
+        if (sid && sid.indexOf("rudex-") !== 0) continue;
+        injectedStyles.push({ id: sid || "(shadow-root)", inShadow: true, bytes: utf8ByteLength(el.textContent || "") });
+      }
+    }
+
+    let draftDiffCount = 0;
+    const draftDiffersFromSaved = Boolean(state.appearanceDirty);
+    if (draftDiffersFromSaved && state.appearanceDraft && s.appearance) {
+      const countLeafDiffs = (a, b, depth) => {
+        if (a === b || depth > 5) return 0;
+        if (Array.isArray(a) || Array.isArray(b)) return safeJsonSig(a) === safeJsonSig(b) ? 0 : 1;
+        if (a && b && typeof a === "object" && typeof b === "object") {
+          const keys = Object.keys(a).concat(Object.keys(b));
+          const seen = {};
+          let c = 0;
+          for (let i = 0; i < keys.length; i += 1) {
+            const k = keys[i];
+            if (seen[k]) continue;
+            seen[k] = true;
+            c += countLeafDiffs(a[k], b[k], depth + 1);
+          }
+          return c;
+        }
+        return 1;
+      };
+      draftDiffCount = countLeafDiffs(state.appearanceDraft, s.appearance, 0);
+    }
+
+    const runtimeFlags = {
+      hasUnappliedDraft: draftDiffersFromSaved,
+      appearanceDirty: Boolean(state.appearanceDirty),
+      appearanceLivePreview: Boolean(state.appearanceLivePreview),
+      pickerActive: Boolean(state.pickerActive),
+      dictating: Boolean(
+        state._domDictatingSync ||
+        (rudexOptimizer && typeof rudexOptimizer.isDictating === "function" && rudexOptimizer.isDictating()) ||
+        (de && typeof de.getAttribute === "function" && de.getAttribute("data-rudex-dictating") === "1")
+      ),
+      mainWorldVoiceBooted: win && typeof win.__RUDEX_MAIN_WORLD_VOICE_BOOTED__ === "boolean"
+        ? win.__RUDEX_MAIN_WORLD_VOICE_BOOTED__
+        : null,
+      hasSeasonalEl: Boolean(doc && typeof doc.querySelector === "function" && doc.querySelector("[data-rudex-seasonal]")),
+      mounted: Boolean(state.mounted),
+    };
+
+    const snap = {
+      viewport,
+      rootAttrs,
+      hostMetrics,
+      widgets,
+      wallpaperDom,
+      shellsAndPanes,
+      sidebarNavCheck,
+      elementOverridesAudit,
+      cssTokens,
+      injectedStyles,
+      runtimeFlags,
+      draftDiffersFromSaved,
+      rendererErrors: recentRudexErrors.slice(),
+    };
+    if (draftDiffersFromSaved) snap.draftDiffCount = draftDiffCount;
+    return snap;
+  }
+
+  function setDiagSnapshotBusy(busy) {
+    state.diagSnapshotBusy = Boolean(busy);
+    if (modalMountEl && typeof modalMountEl.querySelectorAll === "function") {
+      const btns = modalMountEl.querySelectorAll('[data-action="export-diagnostic-snapshot"], [data-action="copy-diagnostic-snapshot"]');
+      for (let i = 0; i < btns.length; i += 1) {
+        btns[i].disabled = state.diagSnapshotBusy;
+      }
+    }
+  }
+
+  function writeTextToClipboardWithFallback(text) {
+    const nav = win && win.navigator ? win.navigator : (typeof navigator !== "undefined" ? navigator : null);
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+      return Promise.resolve()
+        .then(() => nav.clipboard.writeText(text))
+        .then(() => ({ ok: true }))
+        .catch(() => invokeIpc("agy-studio:copy-history-text", { text }));
+    }
+    return invokeIpc("agy-studio:copy-history-text", { text });
+  }
+
+  function runDiagnosticSnapshotAction(mode) {
+    if (state.diagSnapshotBusy) return;
+    const isRu = state.locale !== "en";
+    setDiagSnapshotBusy(true);
+    let rendererSnapshot = null;
+    try {
+      rendererSnapshot = collectRendererDiagnosticSnapshot();
+    } catch (err) {
+      recordRudexError("diag:collect", err);
+    }
+    const channel = mode === "copy" ? "agy-studio:build-diagnostic-snapshot" : "agy-studio:export-diagnostic-snapshot";
+    invokeIpc(channel, { rendererSnapshot })
+      .then((res) => {
+        if (state.destroyed) return;
+        if (!res || !res.ok) {
+          const msg = (res && res.error) || (isRu ? "Не удалось собрать слепок" : "Failed to build snapshot");
+          recordRudexError("diag:" + mode, msg);
+          setToast(msg, true);
+          return;
+        }
+        const kb = Math.max(0.1, Math.round(((Number(res.byteSize) || 0) / 1024) * 10) / 10);
+        const changed = Number(res.changedCount) || 0;
+        if (mode === "copy") {
+          return writeTextToClipboardWithFallback(String(res.json || "")).then((cRes) => {
+            if (state.destroyed) return;
+            if (cRes && cRes.ok) {
+              setToast(isRu
+                ? `JSON слепка скопирован (${kb} КБ · отличий: ${changed})`
+                : `Snapshot JSON copied (${kb} KB · ${changed} changed)`, false);
+            } else {
+              const errMsg = (cRes && cRes.error) || (isRu ? "Не удалось скопировать в буфер обмена" : "Failed to copy to clipboard");
+              recordRudexError("diag:clipboard", errMsg);
+              setToast(errMsg, true);
+            }
+          });
+        }
+        if (!res.canceled) {
+          setToast(isRu
+            ? `Слепок сохранён: ${res.fileName} (${kb} КБ · отличий: ${changed})`
+            : `Snapshot saved: ${res.fileName} (${kb} KB · ${changed} changed)`, false);
+        }
+      })
+      .catch((err) => {
+        if (state.destroyed) return;
+        recordRudexError("diag:" + mode, err);
+        setToast((err && err.message) || (isRu ? "Ошибка создания слепка" : "Diagnostic snapshot error"), true);
+      })
+      .finally(() => {
+        if (!state.destroyed) setDiagSnapshotBusy(false);
+      });
+  }
   let lastAppliedAppearanceSig = "";
   let lastAppliedOptSig = "";
   function safeJsonSig(val) {
@@ -2449,8 +3035,10 @@ function createStudioPanel(options) {
   }
   function applyOptimizerIfChanged(optCtrl, effOpt, loc, force) {
     if (!optCtrl || typeof optCtrl.apply !== "function") return;
+    const styleMissing = Boolean(doc && doc.head && typeof doc.getElementById === "function" && !doc.getElementById("rudex-anim-polish"));
+    const needsVoiceBootRetry = Boolean(win && win.__RUDEX_MAIN_WORLD_VOICE_BOOTED__ === false);
     const sig = safeJsonSig({ o: effOpt, l: loc });
-    if (!force && sig && sig === lastAppliedOptSig) return;
+    if (!force && !styleMissing && !needsVoiceBootRetry && sig && sig === lastAppliedOptSig) return;
     lastAppliedOptSig = sig;
     optCtrl.apply(effOpt, loc);
   }
@@ -2499,6 +3087,19 @@ function createStudioPanel(options) {
   let titleBarFastTimer = null;
   let pendingTitleBarCfg = null;
   let syncThemeRafId = 0;
+  let docComposerFocusHandler = null;
+  let dockComposerRafId = 0;
+  let widgetResizeRafId = 0;
+  let cachedHostMetrics = null;
+  let cachedHostMetricsAt = 0;
+  let cachedHostMetricsDrawerOpen = false;
+  let lastDetectedSidebarEl = null;
+  const HOST_METRICS_CACHE_TTL_MS = 80;
+  function invalidateHostMetricsCache() {
+    cachedHostMetrics = null;
+    cachedHostMetricsAt = 0;
+    cachedHostMetricsDrawerOpen = false;
+  }
   let lastDirtyUiSig = "";
   const TITLEBAR_FAST_DEBOUNCE_MS = 140;
   let quotaScrapeTimers = [];
@@ -3416,7 +4017,29 @@ function createStudioPanel(options) {
       !Object.prototype.hasOwnProperty.call(patch, "activeSettingsPresetId") &&
       PRESET_SNAPSHOT_KEYS.some((k) => Object.prototype.hasOwnProperty.call(patch, k))
     );
-    const outPatch = shouldClearActivePreset ? Object.assign({}, patch, { activeSettingsPresetId: "" }) : patch;
+    let outPatch = shouldClearActivePreset ? Object.assign({}, patch, { activeSettingsPresetId: "" }) : (patch && typeof patch === "object" ? Object.assign({}, patch) : patch);
+    if (patch && typeof patch === "object") {
+      if (patch.appearance) {
+        cancelDebouncedSettingsSave("appearanceSnow");
+        cancelDebouncedSettingsSave("appearanceAutumn");
+        cancelDebouncedSettingsSave("appearanceCtxWin");
+      }
+      if (patch.studioUi && typeof patch.studioUi === "object") {
+        const pendingUi = debouncedSavePending.studioUi && debouncedSavePending.studioUi.studioUi;
+        if (pendingUi && typeof pendingUi === "object") {
+          outPatch.studioUi = Object.assign({}, pendingUi, patch.studioUi);
+        }
+        cancelDebouncedSettingsSave("studioUi");
+      }
+      if (patch.limitsWidget) cancelDebouncedSettingsSave("limits");
+      if (patch.quotaAutomation) cancelDebouncedSettingsSave("quotaAuto");
+      if (patch.optimization && Object.prototype.hasOwnProperty.call(patch.optimization, "voiceCustomLangs")) {
+        cancelDebouncedSettingsSave("optVoiceLangs");
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, "thinkingTranslatorUrl")) {
+        cancelDebouncedSettingsSave("thinkingTranslatorUrl");
+      }
+    }
     Object.assign(state.settings, outPatch);
     if (patch.miniFields) {
       state.settings.miniFields = normalizeMiniFields(patch.miniFields);
@@ -3559,6 +4182,27 @@ function createStudioPanel(options) {
   const debouncedSaveTimers = Object.create(null);
   const debouncedSavePending = Object.create(null);
 
+  function mergeDebouncedPatch(prev, next) {
+    if (!prev || typeof prev !== "object" || Array.isArray(prev)) return next;
+    if (!next || typeof next !== "object" || Array.isArray(next)) return prev;
+    const out = Object.assign({}, prev);
+    const keys = Object.keys(next);
+    for (let i = 0; i < keys.length; i += 1) {
+      const k = keys[i];
+      const pv = prev[k];
+      const nv = next[k];
+      if (
+        pv && typeof pv === "object" && !Array.isArray(pv) &&
+        nv && typeof nv === "object" && !Array.isArray(nv)
+      ) {
+        out[k] = Object.assign({}, pv, nv);
+      } else {
+        out[k] = nv;
+      }
+    }
+    return out;
+  }
+
   function cancelDebouncedSettingsSave(kind) {
     if (debouncedSaveTimers[kind] && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(debouncedSaveTimers[kind]);
@@ -3569,7 +4213,7 @@ function createStudioPanel(options) {
 
   function flushDebouncedSettingsSave(kind, patch) {
     const now = Date.now();
-    const effectivePatch = patch || debouncedSavePending[kind];
+    const effectivePatch = patch ? mergeDebouncedPatch(debouncedSavePending[kind], patch) : debouncedSavePending[kind];
     if (debouncedSaveTimers[kind] && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(debouncedSaveTimers[kind]);
     }
@@ -3591,8 +4235,18 @@ function createStudioPanel(options) {
       appearanceLiveEditUntil = now + 420;
     }
     if (!effectivePatch) return Promise.resolve({ ok: true });
+    const shouldClearActivePreset = Boolean(
+      state.settings.activeSettingsPresetId &&
+      typeof effectivePatch === "object" &&
+      !Object.prototype.hasOwnProperty.call(effectivePatch, "activeSettingsPresetId") &&
+      PRESET_SNAPSHOT_KEYS.some((k) => Object.prototype.hasOwnProperty.call(effectivePatch, k))
+    );
+    const outPatch = shouldClearActivePreset
+      ? Object.assign({}, effectivePatch, { activeSettingsPresetId: "" })
+      : effectivePatch;
+    if (shouldClearActivePreset) state.settings.activeSettingsPresetId = "";
     const seq = ++state.settingsSaveSeq;
-    return invokeIpc("agy-studio:save-settings", effectivePatch).then((res) => {
+    return invokeIpc("agy-studio:save-settings", outPatch).then((res) => {
       if (state.destroyed || seq !== state.settingsSaveSeq) return res;
       if (res && res.settings) {
         const sig = computeSettingsStateSig(res);
@@ -3619,7 +4273,7 @@ function createStudioPanel(options) {
       appearanceLiveEditUntil = now + Math.max(850, wait + 600);
     }
 
-    debouncedSavePending[kind] = patch;
+    debouncedSavePending[kind] = mergeDebouncedPatch(debouncedSavePending[kind], patch);
     if (debouncedSaveTimers[kind] && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(debouncedSaveTimers[kind]);
     }
@@ -3668,13 +4322,12 @@ function createStudioPanel(options) {
     if (!remote || typeof remote !== "object") return;
     const sig = computeSettingsStateSig(remote);
     if (!forceRender && sig && sig === state.lastRemoteStateSig) return;
-    if (sig) state.lastRemoteStateSig = sig;
 
     const editingLimits = !forceRender && isLimitsLiveEditingNow();
     const editingStudioUi = !forceRender && isStudioUiLiveEditingNow();
     const editingQuotaAuto = !forceRender && isQuotaAutoLiveEditingNow();
     const editingAppearanceLive = !forceRender && isAppearanceLiveEditingNow();
-    const editingInspector = isInspectorControlActive();
+    const editingInspector = !forceRender && isInspectorControlActive();
     const prevThinkRu = Boolean(state.settings.thinkingInRussian);
     const prevWorkLogRu = Boolean(state.settings.workLogInRussian);
     if (typeof remote.appZoomSupported === "boolean") {
@@ -3684,6 +4337,15 @@ function createStudioPanel(options) {
       state.locale = remote.locale;
     }
     const rawSettings = remote.settings && typeof remote.settings === "object" ? remote.settings : remote;
+    const skippedAnyRemoteSection = Boolean(
+      rawSettings && typeof rawSettings === "object" && (
+        (rawSettings.appearance && typeof rawSettings.appearance === "object" && (editingInspector || editingAppearanceLive)) ||
+        (rawSettings.studioUi && typeof rawSettings.studioUi === "object" && editingStudioUi) ||
+        (rawSettings.limitsWidget && typeof rawSettings.limitsWidget === "object" && editingLimits) ||
+        (rawSettings.quotaAutomation && typeof rawSettings.quotaAutomation === "object" && editingQuotaAuto)
+      )
+    );
+    if (sig && !skippedAnyRemoteSection) state.lastRemoteStateSig = sig;
     if (rawSettings && typeof rawSettings === "object") {
       if (typeof rawSettings.panelEnabled === "boolean") state.settings.panelEnabled = rawSettings.panelEnabled;
       if (typeof rawSettings.pinned === "boolean") state.settings.pinned = rawSettings.pinned;
@@ -3722,7 +4384,7 @@ function createStudioPanel(options) {
         if (!state.appearanceDirty) {
           state.appearanceDraft = spCloneAppearance(state.settings.appearance);
         }
-        if (!state.appearanceLivePreview) {
+        if (!state.appearanceLivePreview || !state.appearanceDirty) {
           const nextAppSig = safeJsonSig(state.settings.appearance);
           if (!earlyThemeHadHead || !nextAppSig || nextAppSig !== lastAppliedAppearanceSig) {
             applyThemeToHost(state.settings.appearance);
@@ -3795,13 +4457,23 @@ function createStudioPanel(options) {
         } else {
           const srcOpt = rawSettings.optimization;
           const isLegacyV1 = !srcOpt.voiceSchemaV2 && srcOpt.voiceInputMode === "voice_message";
-          const rawMode = srcOpt.voiceInputMode === "voice_message" ? "dictation_stt" : srcOpt.voiceInputMode;
-          const nextMode = rawMode === "native" || rawMode === "voice_memo" || rawMode === "audio_clip" ? rawMode : "dictation_stt";
+          const isLegacyV2 = srcOpt.voiceSchemaV2 === true && srcOpt.voiceSchemaV3 !== true;
+          const migrateVoice = isLegacyV1 || isLegacyV2;
+          const rawMode = srcOpt.voiceInputMode === "voice_message" ? "native" : srcOpt.voiceInputMode;
+          const nextMode = migrateVoice
+            ? "native"
+            : (rawMode === "dictation_stt" || rawMode === "voice_memo" || rawMode === "audio_clip" ? rawMode : "native");
           state.settings.optimization = Object.assign({}, state.settings.optimization, srcOpt, {
             voiceSchemaV2: true,
+            voiceSchemaV3: true,
             voiceInputMode: nextMode,
-            voiceVerbatimMode: isLegacyV1 ? false : srcOpt.voiceVerbatimMode === true,
-            voiceFastFinalize: isLegacyV1 ? false : srcOpt.voiceFastFinalize === true,
+            voiceExplicitLang: migrateVoice ? false : srcOpt.voiceExplicitLang === true,
+            voiceDspFilter: migrateVoice ? false : srcOpt.voiceDspFilter === true,
+            voiceDisableWinIsolation: migrateVoice ? false : srcOpt.voiceDisableWinIsolation === true,
+            voiceAutoGain: migrateVoice ? false : srcOpt.voiceAutoGain === true,
+            voiceVerbatimMode: migrateVoice ? false : srcOpt.voiceVerbatimMode === true,
+            voiceFastFinalize: migrateVoice ? false : srcOpt.voiceFastFinalize === true,
+            voicePauseHeavyUi: srcOpt.voicePauseHeavyUi !== false,
             voiceShowBadge: srcOpt.voiceShowBadge !== false,
           });
         }
@@ -3815,7 +4487,7 @@ function createStudioPanel(options) {
         if (state.settings.optimization.voiceInputMode !== "audio_clip" && (voiceMemoRecState.active || voiceMemoRecState.starting)) {
           stopLocalVoiceMemoRecording({ cancel: true });
         }
-        if (effVoiceMode !== "dictation_stt" && optCtrl && typeof optCtrl.setDictating === "function" && optCtrl.isDictating()) {
+        if (state.settings.optimization.voicePauseHeavyUi === false && optCtrl && typeof optCtrl.setDictating === "function" && optCtrl.isDictating()) {
           state._domDictatingSync = false;
           optCtrl.setDictating(false);
         }
@@ -4436,149 +5108,95 @@ function createStudioPanel(options) {
       const userMsgCount = userMsgs.length;
       const lastResp = respCount > 0 ? responses[respCount - 1] : null;
 
-      let hasCancelBtn = false;
-      if (typeof queryRoot.querySelectorAll === "function") {
-        const cancelEls = queryRoot.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"]');
-        for (let i = 0; cancelEls && i < cancelEls.length; i += 1) {
-          const cb = cancelEls[i];
-          if (!cb || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(cb))) continue;
-          if (!isHiddenAncestor(cb, doc.body)) {
-            hasCancelBtn = true;
-            break;
-          }
-        }
-      }
-      let isGenerating = hasCancelBtn;
-      if (!isGenerating && typeof queryRoot.querySelectorAll === "function") {
-        const pendingBtns = queryRoot.querySelectorAll('[data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"]');
-        for (let i = 0; pendingBtns && i < pendingBtns.length; i += 1) {
-          const pb = pendingBtns[i];
-          if (!pb || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(pb))) continue;
-          if (!isHiddenAncestor(pb, doc.body)) {
-            isGenerating = true;
-            break;
-          }
-        }
-      }
-      let isThinking = false;
-      const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:выполня(?:ет(?:ся)?|ют(?:ся)?)\s+[1-9]\d*\s+задач\S*|running\s+[1-9]\d*\s+(?:background\s+)?tasks?|waiting\s+on\s+[1-9]\d*\s+(?:background\s+)?(?:tasks?|subagents?|agents?|workers?|commands?))(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|background\s+tasks?|agents?\s+working|subagents?\s+running|(?:background\s+)?tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+(?:subagents?|(?:background\s+)?tasks?)|starting\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|commands|timer|timers|browser|tool|tasks?|background)|waiting\s+on\s+(?:[1-9]\d*\s+)?(?:background\s+)?(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|commands|timer|timers|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполняют|выполнение\s+команды|пишет|запускает\S*\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ|задач)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|started\s+\d+\s+subagents?|invoked\s+subagent:|запущен[оаы]?\s+(?:\d+\s+)?субагент\S*|show\s+\d+\s+more\s+subagents?|показать\s+ещ[её]\s+\d+\s+субагент\S*|subagent\s+ended|субагент\S*\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
-      if (lastResp) {
-        const statusEls = typeof lastResp.querySelectorAll === "function"
-          ? lastResp.querySelectorAll('h6, [role="status"], [data-testid*="status"]')
-          : (typeof lastResp.querySelector === "function" && lastResp.querySelector("h6") ? [lastResp.querySelector("h6")] : []);
-        for (let i = 0; statusEls && i < statusEls.length; i += 1) {
-          const el = statusEls[i];
-          if (!el || hasMarkdownRootAncestor(el, lastResp) || isHiddenAncestor(el, doc.body)) continue;
-          const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-          if (!txt || txt.length > 120) continue;
-          if (HAS_ACTIVE_COUNT_RE.test(txt)) {
-            isGenerating = true;
-            break;
-          }
-          if (IDLE_OR_USER_WAIT_RE.test(txt)) continue;
-          if (ACTIVE_STATUS_RE.test(txt)) {
-            isGenerating = true;
-            if (/thinking|думает/i.test(txt)) isThinking = true;
-            break;
-          }
-        }
-        if (!isGenerating && typeof lastResp.querySelectorAll === "function") {
-          const busyNodes = lastResp.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin, [role="progressbar"], [data-testid*="spinner"]');
-          for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
-            const bn = busyNodes[i];
-            if (!bn || hasMarkdownRootAncestor(bn, lastResp) || isHiddenAncestor(bn, doc.body)) continue;
-            if (typeof bn.getAttribute === "function" && bn.getAttribute("role") === "progressbar") {
-              const vNow = bn.getAttribute("aria-valuenow");
-              if (vNow !== null && vNow !== "" && bn.getAttribute("data-state") !== "indeterminate") continue;
-            }
-            isGenerating = true;
-            break;
-          }
-        }
-      }
+      const latchPreCheck = hasActiveCancelLatch(activeScope);
+      const wasGenPreCheck = Boolean(state.telemetry && state.telemetry.wasGenerating);
+      const domRun = detectLiveDomAgentRunningState({
+        activeScope,
+        queryRoot,
+        prefilteredLastResp: lastResp,
+        includeSendPending: true,
+        detectThinking: true,
+        allowIdleFallbackCache: Boolean(!prevCompHadContentForMw && !latchPreCheck && !wasGenPreCheck),
+      });
+      const hasCancelBtn = domRun.hasCancelBtn;
+      let isGenerating = domRun.isRunning;
+      const isThinking = domRun.isThinking;
+      const nativeComp = domRun.nativeComp;
       if (!isGenerating) {
-        const composerBtnSet = new Set();
-        const composerBtns = queryRoot.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title], button[data-testid="input-cancel-button"]');
-        for (let i = 0; composerBtns && i < composerBtns.length; i += 1) composerBtnSet.add(composerBtns[i]);
-        const nativeComp = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(queryRoot) : null;
-        if (nativeComp && nativeComp.container && typeof nativeComp.container.querySelectorAll === "function") {
-          const ncBtns = nativeComp.container.querySelectorAll("button[aria-label], button[title], button[data-testid]");
-          for (let i = 0; ncBtns && i < ncBtns.length; i += 1) composerBtnSet.add(ncBtns[i]);
-        }
-        for (const b of composerBtnSet) {
-          if (!b || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(b))) continue;
-          if (isHiddenAncestor(b, doc.body)) continue;
-          const lbl = typeof b.getAttribute === "function" ? ((b.getAttribute("aria-label") || b.getAttribute("title") || "").replace(/\s+/g, " ").trim()) : "";
-          const tid = typeof b.getAttribute === "function" ? String(b.getAttribute("data-testid") || "").toLowerCase() : "";
-          if (/voice|mic|dictat|record|голос|диктов|запис/i.test(lbl)) continue;
-          if (
-            tid === "queue-message-button" ||
-            tid === "send-button-queue" ||
-            tid === "input-queue-button" ||
-            /^(?:stop(?:\s*\(|$|\s+(?:all|generat|respond|stream|agent|exec|task|swarm|subagent))|cancel(?:\s*\(|$|\s+(?:all|invoc|generat|request|task|swarm|subagent))|queue(?:\s+message)?(?:\s*\(|$|\s+until)|остановить(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|агент|работ|рой|субагент))|прервать(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|работ))|отмен(?:а|ить)(?:\s*\(|$|\s+(?:генерац|запрос|работ))|отправить\s+в\s+очередь|(?:добавить|поставить(?:\s+сообщение)?)\s+в\s+очередь|в\s+очередь(?:\s*\(|\s+до\s+завершения|$))/i.test(lbl)
-          ) {
-            isGenerating = true;
-            break;
-          }
-        }
-        if (!isGenerating && nativeComp) {
-          const scope = nativeComp.container && nativeComp.container.parentElement ? nativeComp.container.parentElement : nativeComp.container;
-          if (scope && typeof scope.querySelectorAll === "function") {
-            const qEls = scope.querySelectorAll("span, div, p, button");
-            for (let qi = 0; qEls && qi < qEls.length && qi < 48; qi += 1) {
-              const qe = qEls[qi];
-              if (!qe || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(qe))) continue;
-              if (nativeComp.editable && (qe === nativeComp.editable || (typeof nativeComp.editable.contains === "function" && nativeComp.editable.contains(qe)))) continue;
-              if (isHiddenAncestor(qe, doc.body)) continue;
-              const qt = String(qe.textContent || "").replace(/\s+/g, " ").trim();
-              if (qt.length >= 6 && qt.length <= 120 && (HAS_ACTIVE_COUNT_RE.test(qt) || (!IDLE_OR_USER_WAIT_RE.test(qt) && /(?:сообщения\s+в\s+очереди|отправится\s+после\s+завершения|queued\s+messages|will\s+send\s+after\s+agent|waiting\s+for\s+(?:subagents?|agents?|workers?|swarm|messages?)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени)|жд[её]т\s+(?:сообщени|агент)|[1-9]\d*\s+tasks?\s+running|[1-9]\d*\s+задач\S*\s+выполняет)/i.test(qt)))) {
-                isGenerating = true;
-                break;
-              }
-            }
-          }
-        }
-        if (!isGenerating && hasActiveSwarmOrSubagentsInDom()) {
+        // When an audio pill / attachment or typed text is in the composer, Antigravity's DFd unmounts [data-testid="input-cancel-button"]
+        // and renders [data-testid="send-button"] even while the agent is STILL running! Consult our Main-World React fiber mirror & cancel latch.
+        const mwFresh = state.mwAgentRunningAt > 0 && (Date.now() - state.mwAgentRunningAt) < 2500;
+        if (mwFresh && state.mwAgentRunning === true) {
           isGenerating = true;
         }
-        // When an audio pill / attachment or typed text is in the composer, Antigravity's DFd unmounts [data-testid="input-cancel-button"]
-        // and renders [data-testid="send-button"] even while the agent is STILL running! Consult our Main-World React fiber mirror.
-        if (!isGenerating) {
-          const mwFresh = state.mwAgentRunningAt > 0 && (Date.now() - state.mwAgentRunningAt) < 2500;
-          if (mwFresh && state.mwAgentRunning === true) {
+        const hasCompContent = getComposerHasContent(nativeComp);
+        const transitionedToNonEmpty = hasCompContent && !prevCompHadContentForMw;
+        prevCompHadContentForMw = hasCompContent;
+        const latchActive = hasActiveCancelLatch(activeScope);
+        if (!isGenerating && hasCompContent && latchActive && state.mwAgentRunning !== false) {
+          isGenerating = true;
+        }
+        if ((transitionedToNonEmpty || !mwFresh) && (latchActive || wasGenPreCheck)) {
+          refreshMainWorldRunningState();
+          // Brief bridge while the Main-World fiber probe resolves right after content hides input-cancel-button
+          if (
+            !isGenerating &&
+            hasCompContent &&
+            webFrame && typeof webFrame.executeJavaScript === "function" &&
+            wasGenPreCheck &&
+            state.mwAgentRunning !== false &&
+            (!state.lastCancelClickAt || (nowHiRes() - state.lastCancelClickAt) > 2500)
+          ) {
             isGenerating = true;
           }
-          const hasCompContent = Boolean(
-            nativeComp && nativeComp.container && (
-              (nativeComp.editable && typeof rv5ReadEditableText === "function" && rv5ReadEditableText(nativeComp.editable)) ||
-              hasComposerAttachments(nativeComp.container, nativeComp.editable)
-            )
-          );
-          if (hasCompContent || (state.telemetry && state.telemetry.wasGenerating)) {
-            refreshMainWorldRunningState();
-            // Brief bridge while the 2ms Main-World fiber probe resolves right after an attachment hides input-cancel-button
-            if (
-              !isGenerating &&
-              hasCompContent &&
-              webFrame && typeof webFrame.executeJavaScript === "function" &&
-              state.telemetry && state.telemetry.wasGenerating &&
-              state.mwAgentRunning !== false &&
-              (!state.lastCancelClickAt || (nowHiRes() - state.lastCancelClickAt) > 2500)
-            ) {
-              isGenerating = true;
-            }
-          }
         }
+      } else {
+        prevCompHadContentForMw = false;
       }
 
-      const visibleRespText = lastResp
-        ? (typeof extractVisibleResponseText === "function" ? extractVisibleResponseText(lastResp) : (lastResp.textContent || ""))
-        : "";
-      const respFloatTok = spTokenEstFloat(visibleRespText);
-      const respTokens = respFloatTok > 0 ? Math.max(1, Math.round(respFloatTok)) : 0;
-      const thinkingSec = lastResp && typeof extractThinkingSeconds === "function" ? extractThinkingSeconds(lastResp) : 0;
+      let visibleRespText = "";
+      let respFloatTok = 0;
+      let respTokens = 0;
+      let thinkingSec = 0;
+      if (lastResp) {
+        const cn = lastResp.childNodes;
+        const cLen = cn && typeof cn.length === "number" ? cn.length : -1;
+        const cFirst = lastResp.firstChild !== undefined ? lastResp.firstChild : (cn && cLen > 0 ? cn[0] : null);
+        const cLast = lastResp.lastChild !== undefined ? lastResp.lastChild : (cn && cLen > 0 ? cn[cLen - 1] : null);
+        const canTrustDomVer = Boolean(domObserver && lastRespExtractCache.domVer === domMutationVersion);
+        const sameNodeAndShape = lastRespExtractCache.node === lastResp &&
+          lastRespExtractCache.childLen === cLen &&
+          lastRespExtractCache.first === cFirst &&
+          lastRespExtractCache.last === cLast;
+        let hitRespCache = Boolean(sameNodeAndShape && canTrustDomVer);
+        let rawLen = -1;
+        if (!hitRespCache && sameNodeAndShape) {
+          if (cLen === 1 && cFirst && cFirst.nodeType === 3 && typeof cFirst.length === "number") rawLen = cFirst.length;
+          else rawLen = typeof lastResp.textContent === "string" ? lastResp.textContent.length : -1;
+          if (rawLen >= 0 && rawLen === lastRespExtractCache.rawLen) {
+            lastRespExtractCache.domVer = domMutationVersion;
+            hitRespCache = true;
+          }
+        }
+        if (hitRespCache) {
+          visibleRespText = lastRespExtractCache.visibleText;
+          respFloatTok = lastRespExtractCache.floatTok;
+          respTokens = lastRespExtractCache.respTokens;
+          thinkingSec = lastRespExtractCache.thinkingSec;
+        } else {
+          if (rawLen < 0) {
+            if (cLen === 1 && cFirst && cFirst.nodeType === 3 && typeof cFirst.length === "number") rawLen = cFirst.length;
+            else rawLen = typeof lastResp.textContent === "string" ? lastResp.textContent.length : -1;
+          }
+          visibleRespText = typeof extractVisibleResponseText === "function" ? extractVisibleResponseText(lastResp) : (lastResp.textContent || "");
+          respFloatTok = spTokenEstFloat(visibleRespText);
+          respTokens = respFloatTok > 0 ? Math.max(1, Math.round(respFloatTok)) : 0;
+          thinkingSec = typeof extractThinkingSeconds === "function" ? extractThinkingSeconds(lastResp) : 0;
+          lastRespExtractCache = { node: lastResp, domVer: domMutationVersion, childLen: cLen, first: cFirst, last: cLast, rawLen, visibleText: visibleRespText, floatTok: respFloatTok, respTokens, thinkingSec };
+        }
+      } else if (lastRespExtractCache.node !== null) {
+        lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
+      }
       const chatTokens = telemetryEngine && typeof telemetryEngine.countChatTokens === "function"
         ? telemetryEngine.countChatTokens(userMsgs, responses, lastResp, respTokens)
         : respTokens;
@@ -4750,6 +5368,11 @@ function createStudioPanel(options) {
       state.lastPromotedPersona = null;
       state.mwAgentRunning = null;
       state.mwAgentRunningAt = 0;
+      state.lastEmptyComposerCancelAt = 0;
+      state.lastEmptyComposerCancelKey = "";
+      state.lastEmptyComposerCancelScope = null;
+      prevCompHadContentForMw = false;
+      idleFallbackRunCache.at = 0;
       if (wasActivated && ((UUID_RE.test(prevKey) && UUID_RE.test(detected.key) && prevKey !== detected.key) || (prevKey !== "__new__" && detected.isNew))) {
         state.agentPopoverOpen = false;
         state.contextPopoverOpen = false;
@@ -4957,7 +5580,7 @@ function createStudioPanel(options) {
       const prevNewTxt = String(draftTextCacheByChat.get("__new__") || "").trim();
       const promoClearRev = ++draftClientRev;
       lastSavedDraftByChat.delete("__new__");
-      lastKnownComposerSnapByChat.set("__new__", { text: "", items: [], cleared: true });
+      setCappedMapEntry(lastKnownComposerSnapByChat, "__new__", { text: "", items: [], cleared: true }, 16);
       draftTextCacheByChat.delete("__new__");
       setCappedMapEntry(lastClearedDraftByChat, "__new__", { rev: promoClearRev, atMs: Date.now(), text: prevNewTxt }, MAX_DRAFT_CACHE_ENTRIES);
       lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
@@ -5080,9 +5703,17 @@ function createStudioPanel(options) {
     }
   }
 
+  function isVoiceHeavyUiPausedNow() {
+    const wantPause = !state.settings || !state.settings.optimization || state.settings.optimization.voicePauseHeavyUi !== false;
+    if (!wantPause) return false;
+    return isVoiceDictationActive();
+  }
+
   function scheduleStreamSample() {
     if (state.destroyed || !state.mounted) return;
+    domMutationVersion += 1;
     state.lastDomMutationAt = Date.now();
+    if ((doc && doc.hidden) || isVoiceHeavyUiPausedNow()) return;
     if (!win || typeof win.setTimeout !== "function") {
       sampleStreamTick();
       scheduleRepaint();
@@ -5092,6 +5723,7 @@ function createStudioPanel(options) {
     streamSampleTimer = win.setTimeout(() => {
       streamSampleTimer = null;
       if (state.destroyed || !state.mounted) return;
+      if ((doc && doc.hidden) || isVoiceHeavyUiPausedNow()) return;
       sampleStreamTick();
       scheduleRepaint();
     }, 95);
@@ -5118,9 +5750,37 @@ function createStudioPanel(options) {
   function syncHostTitleBarOverlay(appCfg, force) {
     const cfg = spNormalizeAppearance(appCfg || (state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance));
     const preset = spFindThemePreset(cfg.presetId);
-    const hasWp = Boolean(cfg.wallpaper && cfg.wallpaper.type && cfg.wallpaper.type !== "none");
+    const hasWp = Boolean(
+      cfg.wallpaper &&
+      cfg.wallpaper.type &&
+      cfg.wallpaper.type !== "none" &&
+      (cfg.wallpaper.type === "gradient" || Boolean(cfg.wallpaper.mediaUrl || cfg.wallpaper.mediaFile))
+    );
     const isGlassPreset = cfg.presetId === "liquid-glass" || cfg.presetId === "obsidian-glass" || cfg.presetId === "midnight-neon";
-    const sig = `${cfg.presetId}|${cfg.presetId === "custom" ? cfg.canvasBg : ""}|${cfg.customSidebarBg ? cfg.sidebarBg : ""}|${hasWp ? "wp" : "no"}`;
+    const detectNativeHostIsLight = () => {
+      try {
+        const htmlEl = doc && doc.documentElement;
+        const bodyEl = doc && doc.body;
+        if (htmlEl && ((htmlEl.classList && htmlEl.classList.contains("light")) || (typeof htmlEl.getAttribute === "function" && htmlEl.getAttribute("data-theme") === "light"))) {
+          return true;
+        }
+        if (bodyEl && bodyEl.classList && (bodyEl.classList.contains("light") || bodyEl.classList.contains("vscode-light"))) {
+          return true;
+        }
+        if (htmlEl && ((htmlEl.classList && htmlEl.classList.contains("dark")) || (typeof htmlEl.getAttribute === "function" && htmlEl.getAttribute("data-theme") === "dark"))) {
+          return false;
+        }
+        if (bodyEl && bodyEl.classList && (bodyEl.classList.contains("dark") || bodyEl.classList.contains("vscode-dark"))) {
+          return false;
+        }
+        if (win && typeof win.matchMedia === "function" && win.matchMedia("(prefers-color-scheme: light)").matches) {
+          return true;
+        }
+      } catch (_e) {}
+      return false;
+    };
+    const nativeIsLight = cfg.presetId === "native" && !(cfg.customSidebarBg && cfg.sidebarBg) ? detectNativeHostIsLight() : false;
+    const sig = `${cfg.presetId}|${cfg.presetId === "custom" ? cfg.canvasBg : (cfg.presetId === "native" ? (nativeIsLight ? "nl" : "nd") : "")}|${cfg.customSidebarBg ? cfg.sidebarBg : ""}|${hasWp ? "wp" : "no"}`;
     if (!force && sig === lastTitleBarOverlaySig) return;
     lastTitleBarOverlaySig = sig;
     try {
@@ -5128,8 +5788,8 @@ function createStudioPanel(options) {
     } catch (_e) {}
     try {
       if (win && win.electronNativeAPI && typeof win.electronNativeAPI.setTitleBarOverlay === "function") {
-        let color = "#0d0d11";
-        let symbolColor = "#ececef";
+        let color = nativeIsLight ? "#f3f4f6" : "#0d0d11";
+        let symbolColor = nativeIsLight ? "#18181b" : "#ececef";
         if (cfg.presetId === "custom") {
           color = (cfg.customSidebarBg && cfg.sidebarBg) ? cfg.sidebarBg : (cfg.canvasBg || "#09090b");
           const l = parseColorLightness(color);
@@ -5565,7 +6225,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.0";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.1";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -5603,6 +6263,22 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.4.1": {
+      ru: [
+        { icon: "sparkles", title: "Чистая диктовка без лагов", desc: "По умолчанию включён нативный режим Antigravity (voiceSchemaV3) без вмешательства в потоковый текст и вкладки Plugins / Автоматизация." },
+        { icon: "layout", title: "Виджет TPS в Split View", desc: "Исправлено исчезновение inline-header при 1–2 коротких вкладках справа — пилюля паркуется прямо в шапке колонки чата." },
+        { icon: "sliders", title: "Диагностический слепок настроек", desc: "Экспорт и копирование очищенного JSON-слепка в «Система и язык» для мгновенного разбора визуальных багов." },
+        { icon: "monitor", title: "Исправления кастомизации и обоев", desc: "Улучшены слои Full View, контраст светлой темы и круглых кнопок композера, 0px-углы, «Прицел» и undo." },
+        { icon: "bolt", title: "Скорость, черновики и удаление", desc: "Убраны лишние reflow/canvas при вводе, сохранены скриншоты в черновиках и ускорено удаление в 1 шаг (--relaunch)." },
+      ],
+      en: [
+        { icon: "sparkles", title: "Lag-Free Native Dictation", desc: "Defaults to stock Antigravity native dictation (voiceSchemaV3) without rewriting speech or hiding Plugins / Automation tabs." },
+        { icon: "layout", title: "Split View TPS Widget Fix", desc: "Stops inline-header from hiding with 1–2 short tabs on the right; parks cleanly inside the chat column header." },
+        { icon: "sliders", title: "Diagnostic Settings Snapshot", desc: "Export or copy a privacy-redacted JSON snapshot under Language & System for instant visual bug diagnosis." },
+        { icon: "monitor", title: "Customization & Wallpaper Fixes", desc: "Fixes Full View opaque panes, light-theme contrast, composer buttons, 0px corners, Element Inspector, and undo." },
+        { icon: "bolt", title: "Performance, Drafts & Uninstall", desc: "Removes heavy input reflow/canvas work, preserves draft screenshots across reloads, and adds fast 1-step uninstall (--relaunch)." },
+      ],
+    },
     "6.4.0": {
       ru: [
         { icon: "bolt", title: "Мульти-VPS и 3 режима подключения", desc: "Добавление сервера по логину/паролю (автоустановка ключа без sshpass), короткому SSH-коду RDXVPS1 или ключу." },
@@ -5686,7 +6362,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.4.0").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.4.1").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -5728,9 +6404,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.4.0" },
+          installed: realU.installed || { version: pluginMeta.version || "6.4.1" },
           remote: {
-            version: pluginMeta.version || "6.4.0",
+            version: pluginMeta.version || "6.4.1",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -5742,7 +6418,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.0").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.1").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -6700,6 +7376,11 @@ function createStudioPanel(options) {
 
   function scanThinkingBlocks(immediate) {
     if (state.destroyed || !doc) return;
+    if (trackedThinkingNodes.size > 0) {
+      trackedThinkingNodes.forEach((tn) => {
+        if (!tn || tn.isConnected === false) trackedThinkingNodes.delete(tn);
+      });
+    }
     const wantThinking = Boolean(state.settings.thinkingInRussian);
     const wantWorkLog = Boolean(state.settings.workLogInRussian);
     if (!wantThinking && !wantWorkLog) {
@@ -6985,9 +7666,9 @@ function createStudioPanel(options) {
     const now = Date.now();
     const domMicActive = Boolean(findActiveVoiceDictationButton());
     const optCtrl = rudexOptimizer;
-    const isSttMode = Boolean(state.settings && state.settings.optimization && state.settings.optimization.voiceEnabled !== false && state.settings.optimization.voiceInputMode === "dictation_stt");
+    const wantVoicePause = !state.settings || !state.settings.optimization || state.settings.optimization.voicePauseHeavyUi !== false;
     if (optCtrl && typeof optCtrl.setDictating === "function") {
-      if (isSttMode) {
+      if (wantVoicePause) {
         if (domMicActive && !optCtrl.isDictating()) {
           if (now >= voiceAbortedOnSendUntil) {
             state._domDictatingSync = true;
@@ -7002,8 +7683,14 @@ function createStudioPanel(options) {
         optCtrl.setDictating(false);
       }
     }
-    const dictatingNow = domMicActive || Boolean(optCtrl && optCtrl.isDictating());
-    const pauseForVoice = Boolean(dictatingNow && isSttMode && (!state.settings.optimization || state.settings.optimization.voicePauseHeavyUi !== false));
+    const dictatingNow = domMicActive || Boolean(optCtrl && typeof optCtrl.isDictating === "function" && optCtrl.isDictating());
+    const pauseForVoice = Boolean(dictatingNow && wantVoicePause);
+    if (doc && doc.documentElement) {
+      try {
+        if (pauseForVoice) doc.documentElement.setAttribute("data-rudex-dictating", "1");
+        else if (!dictatingNow) doc.documentElement.removeAttribute("data-rudex-dictating");
+      } catch (_e) {}
+    }
     if (pauseForVoice) {
       if (now - state.lastPollAt < 500) return;
       state.lastPollAt = now;
@@ -7032,9 +7719,10 @@ function createStudioPanel(options) {
       }
       if (!dictNow && isAnyWidgetVisibleForDodge() && nowRef - (state.lastHostMetricsAt || 0) > 1200) {
         state.lastHostMetricsAt = nowRef;
-        const hm = measureHostUiMetrics();
+        const hm = measureHostUiMetrics({ allowCache: true });
         const q2 = (n) => Math.round((Number(n) || 0) / 2);
-        const mSig = `${q2(hm.vw)}|${q2(hm.vh)}|${q2(hm.drawerRightReserve)}|${q2(hm.sidebarRight)}|${q2(hm.headerTop)}|${q2(hm.headerBottom)}|${q2(hm.headerRightClear)}|${q2(hm.composerLeft)}|${q2(hm.composerRight)}|${q2(hm.composerTop)}|${q2(hm.composerBottom)}`;
+        const skipCompVert = normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header" && state.lastInlineHeaderParked;
+        const mSig = `${q2(hm.vw)}|${q2(hm.vh)}|${q2(hm.drawerRightReserve)}|${q2(hm.sidebarRight)}|${q2(hm.headerTop)}|${q2(hm.headerBottom)}|${q2(hm.headerRightClear)}|${q2(hm.headerLeftOccupied)}|${q2(hm.composerLeft)}|${q2(hm.composerRight)}|${skipCompVert ? "x|x|x" : `${q2(hm.composerTop)}|${q2(hm.composerBottom)}|${q2(hm.composerTrayTop)}`}`;
         if (mSig !== state.lastHostMetricsSig) {
           state.lastHostMetricsSig = mSig;
           syncNativeOverlayDodgeIfChanged(hm);
@@ -7061,7 +7749,6 @@ function createStudioPanel(options) {
     if (!dictatingNow) scrapeDomQuotaSnapshot(false);
     pollQuotaSummaryIfDue(now);
     checkAutoContinueMonitoring(now);
-    if (!deferSecondaryBoot && (state.settings.thinkingInRussian || state.settings.workLogInRussian) && !dictatingNow) scanThinkingBlocks(false);
     updateLiveDom();
     syncChatDockLiveState();
     if (!dictatingNow && countPendingLiveEdits() > 0 && !liveEditIdleFlushTimer && !isAgentRunningNow()) {
@@ -7169,7 +7856,7 @@ function createStudioPanel(options) {
             return;
           }
         }
-        if (!pushedRoute && targetRoute && attempts >= 10 && win.history && typeof win.history.pushState === "function") {
+        if (!clicked && !pushedRoute && targetRoute && attempts >= 10 && win.history && typeof win.history.pushState === "function") {
           pushedRoute = true;
           try {
             win.history.pushState(null, "", targetRoute);
@@ -7551,12 +8238,49 @@ function createStudioPanel(options) {
     `;
   }
 
+  function isWallpaperMediaCompatible(wpType, mediaMime, mediaFile) {
+    if (wpType !== "image" && wpType !== "video") return true;
+    const mime = String(mediaMime || "").trim().toLowerCase();
+    if (mime.startsWith("video/")) return wpType === "video";
+    if (mime.startsWith("image/")) return wpType === "image";
+    const fn = String(mediaFile || "").trim().toLowerCase();
+    if (/\.(mp4|webm)(?:$|[?#])/.test(fn)) return wpType === "video";
+    if (/\.(png|jpe?g|webp|gif|avif)(?:$|[?#])/.test(fn)) return wpType === "image";
+    return true;
+  }
+
+  function serializeMediaLibrarySig(items) {
+    if (!Array.isArray(items) || items.length === 0) return "";
+    return items.map((it) => `${(it && it.fileName) || ""}|${(it && it.kind) || ""}|${(it && it.mtimeMs) || 0}|${(it && it.sizeBytes) || 0}`).join("\n");
+  }
+
   function refreshMediaLibrary() {
     return invokeIpc("agy-studio:list-media").then((res) => {
       if (state.destroyed) return;
       if (res && res.ok && Array.isArray(res.items)) {
-        state.mediaLibrary = res.items.slice(0, 20);
-        if (state.isOpen && state.activeTab === "appearance" && state.appearanceSubTab === "wallpaper") {
+        const hasMtime = res.items.some((it) => it && typeof it.mtimeMs === "number" && it.mtimeMs > 0);
+        const ordered = hasMtime
+          ? res.items.slice().sort((a, b) => ((Number(b && b.mtimeMs) || 0) - (Number(a && a.mtimeMs) || 0)) || String((b && b.fileName) || "").localeCompare(String((a && a.fileName) || "")))
+          : res.items.slice();
+        const capped = [];
+        let imgCount = 0;
+        let vidCount = 0;
+        for (let i = 0; i < ordered.length; i += 1) {
+          const it = ordered[i];
+          if (!it) continue;
+          if (it.kind === "video") {
+            if (vidCount >= 20) continue;
+            vidCount += 1;
+          } else {
+            if (imgCount >= 20) continue;
+            imgCount += 1;
+          }
+          capped.push(it);
+        }
+        const prevSig = serializeMediaLibrarySig(state.mediaLibrary);
+        const nextSig = serializeMediaLibrarySig(capped);
+        state.mediaLibrary = capped;
+        if (prevSig !== nextSig && state.isOpen && state.activeTab === "appearance" && state.appearanceSubTab === "wallpaper") {
           renderStructure();
         }
       }
@@ -7576,6 +8300,13 @@ function createStudioPanel(options) {
         ? profiles[i].appearance.wallpaper.mediaFile
         : "";
       if (pf) protectedFiles.add(pf);
+    }
+    const sPresets = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
+    for (let i = 0; i < sPresets.length; i += 1) {
+      const sf = sPresets[i] && sPresets[i].snapshot && sPresets[i].snapshot.appearance && sPresets[i].snapshot.appearance.wallpaper
+        ? sPresets[i].snapshot.appearance.wallpaper.mediaFile
+        : "";
+      if (sf) protectedFiles.add(sf);
     }
     const list = state.tempUploadedMediaFiles.slice();
     state.tempUploadedMediaFiles = [];
@@ -8885,7 +9616,9 @@ function createStudioPanel(options) {
       `;
     } else {
       const isVid = wp.type === "video";
-      const resolvedUrl = wp.mediaUrl ? resolveStudioMediaUrl(wp.mediaFile, wp.mediaUrl) : "";
+      const mediaMatchesKind = isWallpaperMediaCompatible(wp.type, wp.mediaMime, wp.mediaFile || wp.mediaUrl);
+      const resolvedUrl = wp.mediaUrl && mediaMatchesKind ? resolveStudioMediaUrl(wp.mediaFile, wp.mediaUrl) : "";
+      const shownMediaFile = mediaMatchesKind ? wp.mediaFile : "";
       const filterCss = spBuildWallpaperFilterCss(wp);
       const transformCss = spBuildWallpaperTransformCss(wp);
       const posStr = `${wp.posX}% ${wp.posY}%`;
@@ -8916,9 +9649,9 @@ function createStudioPanel(options) {
         <div class="media-file-bar">
           <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
             <button type="button" class="btn btn-sm btn-primary" data-action="pick-media" data-kind="${isVid ? "video" : "image"}">${iconSvg("upload", 12)}${escHtml(isVid ? tr.appWpPickVideo : tr.appWpPickImage)}</button>
-            <span style="font-size:11px;color:${wp.mediaFile ? "var(--rx-fg-strong)" : "var(--rx-muted)"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(wp.mediaFile || tr.appWpNoFileHint)}</span>
+            <span style="font-size:11px;color:${shownMediaFile ? "var(--rx-fg-strong)" : "var(--rx-muted)"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(shownMediaFile || tr.appWpNoFileHint)}</span>
           </div>
-          ${wp.mediaUrl ? `<button type="button" class="btn btn-sm" data-action="clear-wallpaper-media">${escHtml(tr.appWpClearMedia)}</button>` : ""}
+          ${resolvedUrl ? `<button type="button" class="btn btn-sm" data-action="clear-wallpaper-media">${escHtml(tr.appWpClearMedia)}</button>` : ""}
         </div>
 
         ${resolvedUrl ? `
@@ -9578,32 +10311,40 @@ function createStudioPanel(options) {
       { id: "custom", label: isRu ? "Свои" : "Custom" },
     ];
 
-    const rawVoiceMode = opt.voiceInputMode === "voice_message" ? "dictation_stt" : (opt.voiceInputMode || "dictation_stt");
-    const voiceMode = rawVoiceMode === "native" || rawVoiceMode === "voice_memo" || rawVoiceMode === "audio_clip" ? rawVoiceMode : "dictation_stt";
+    const rawVoiceMode = opt.voiceInputMode === "voice_message" ? "native" : (opt.voiceInputMode || "native");
+    const voiceMode = rawVoiceMode === "dictation_stt" || rawVoiceMode === "voice_memo" || rawVoiceMode === "audio_clip" ? rawVoiceMode : "native";
     const isSttVoiceMode = voiceMode === "dictation_stt";
     const isMemoVoiceMode = voiceMode === "voice_memo";
     const isClipVoiceMode = voiceMode === "audio_clip";
+    const effChunkMs = Number(opt.voiceChunkMs) || 40;
+    const hasCustomWorklet = Boolean(opt.voiceDspFilter === true || effChunkMs !== 40);
+    const sttActiveDescRu = opt.voiceEnabled === false
+      ? "Улучшенный голосовой ввод выключен — фактически используется чистый «Стандарт Antigravity» без фиксации STT-флага."
+      : `Доп. режим: фиксирует живой ввод речью в текст${hasCustomWorklet ? ` (${effChunkMs} мс${opt.voiceDspFilter === true ? " + DSP-фильтр" : ""})` : " (штатный аудиотракт 40 мс без DSP-подмены)"}${opt.voiceShowBadge !== false ? ", индикатор записи" : ""} и опции языка ниже.`;
+    const sttActiveDescEn = opt.voiceEnabled === false
+      ? "Enhanced voice capture is off — effectively falling back to pure Antigravity Standard without locking the STT flag."
+      : `Opt-in override: locks speech-to-text dictation${hasCustomWorklet ? ` (${effChunkMs} ms${opt.voiceDspFilter === true ? " + DSP filter" : ""})` : " (stock 40 ms audio path, no DSP swap)"}${opt.voiceShowBadge !== false ? ", recording pill" : ""}, and language controls below.`;
     const voiceModeDesc = isRu
-      ? (isSttVoiceMode
-          ? "По умолчанию: живой ввод речью в текст (без случайных скачков в волну) — быстрый старт микрофона, 40 мс DSP, приоритет языка и зелёный таймер записи."
-          : isMemoVoiceMode
-            ? "Нативные голосовые сообщения Antigravity с дорожкой волны (▶ 0:00 / 0:04 ×) без перескоков обратно в текст; полная поддержка тем, черновиков, истории и дополнений на лету."
-            : isClipVoiceMode
-              ? "Локальная запись в аудиофайл без облачного STT (прикрепляется клипом в чат и Дополнения)."
-              : "Чистый штатный ввод Antigravity — все голосовые патчи Rudex (DSP, WASAPI, языки, таймер и фиксация флага) полностью отключены.")
-      : (isSttVoiceMode
-          ? "Default: deterministic speech-to-text dictation (never randomly jumps to waveform) — fast mic startup, 40 ms DSP, language priority, and green recording timer."
-          : isMemoVoiceMode
-            ? "Native Antigravity waveform voice memos (▶ 0:00 / 0:04 ×) locked without jumping back to text; full theme, drafts, history, and Live Edits support."
-            : isClipVoiceMode
-              ? "Local audio file recording with zero cloud STT dependency (attaches clip in chat & Live Edits)."
-              : "Pure stock Antigravity voice input — all Rudex voice patches (DSP, WASAPI, language override, timer, Mendel lock) are completely bypassed.");
+      ? (voiceMode === "native"
+          ? "По умолчанию: чистый штатный ввод Antigravity с нулевой нагрузкой — все голосовые патчи и подмены флагов Rudex отключены (тяжёлая анимация всё равно ставится на паузу во время записи)."
+          : isSttVoiceMode
+            ? sttActiveDescRu
+            : isMemoVoiceMode
+              ? "Нативные голосовые сообщения Antigravity с дорожкой волны (▶ 0:00 / 0:04 ×) без перескоков обратно в текст; полная поддержка тем, черновиков, истории и дополнений на лету."
+              : "Локальная запись в аудиофайл без облачного STT (прикрепляется клипом в чат и Дополнения).")
+      : (voiceMode === "native"
+          ? "Default: pure stock zero-overhead Antigravity voice input — all Rudex voice patches and flag overrides are bypassed (heavy UI animations still pause while recording)."
+          : isSttVoiceMode
+            ? sttActiveDescEn
+            : isMemoVoiceMode
+              ? "Native Antigravity waveform voice memos (▶ 0:00 / 0:04 ×) locked without jumping back to text; full theme, drafts, history, and Live Edits support."
+              : "Local audio file recording with zero cloud STT dependency (attaches clip in chat & Live Edits).");
     const voiceEnhDisabled = !isSttVoiceMode;
     const voiceSubDisabled = !opt.voiceEnabled || !isSttVoiceMode;
     const voiceDisabledHint = !isSttVoiceMode
-      ? (isRu ? "Параметры диктовки ниже доступны в режиме «Диктовка текстом (рек.)»." : "Dictation options below apply in «Text Dictation (rec.)» mode.")
+      ? (isRu ? "Параметры диктовки ниже доступны в доп. режиме «Диктовка текстом»." : "Dictation options below apply in opt-in «Text Dictation» mode.")
       : (!opt.voiceEnabled
-          ? (isRu ? "Включите «Улучшенный голосовой ввод Gemini», чтобы настроить параметры диктовки ниже." : "Enable «Enhanced Gemini Voice Capture» to configure dictation options below.")
+          ? (isRu ? "Выключено: сейчас действует штатный «Стандарт Antigravity». Включите переключатель выше, чтобы активировать STT-фиксацию и параметры ниже." : "Off: stock «Antigravity Standard» is currently active. Enable the switch above to activate STT flag lock and options below.")
           : "");
     return `
       <div class="section-group" data-opt-sec="opt-sec-voice">
@@ -9618,15 +10359,15 @@ function createStudioPanel(options) {
               <span class="row-desc">${escHtml(voiceModeDesc)}</span>
             </div>
             <div class="subtab-bar is-segmented">
-              <button type="button" class="subtab-btn${isSttVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt">${escHtml(isRu ? "Диктовка текстом (рек.)" : "Text Dictation (rec.)")}</button>
+              <button type="button" class="subtab-btn${voiceMode === "native" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="native">${escHtml(isRu ? "Стандарт Antigravity (рек.)" : "Antigravity Standard (rec.)")}</button>
+              <button type="button" class="subtab-btn${isSttVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt">${escHtml(isRu ? "Диктовка текстом (доп.)" : "Text Dictation (opt-in)")}</button>
               <button type="button" class="subtab-btn${isMemoVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="voice_memo">${escHtml(isRu ? "Голосовая волна ▶" : "Voice Memo ▶")}</button>
-              <button type="button" class="subtab-btn${voiceMode === "native" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="native">${escHtml(isRu ? "Стандарт Antigravity" : "Antigravity Standard")}</button>
               ${isClipVoiceMode ? `<button type="button" class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>` : ""}
             </div>
           </div>
           ${!isSttVoiceMode && voiceDisabledHint ? `<div class="rx-disabled-hint">${escHtml(voiceDisabledHint)}</div>` : ""}
           <div class="rx-disabled-group${voiceEnhDisabled ? " is-disabled" : ""}"${voiceEnhDisabled ? ' aria-disabled="true" inert' : ""}>
-            ${optToggle("voiceEnabled", isRu ? "Улучшенный голосовой ввод Gemini" : "Enhanced Gemini Voice Capture", isRu ? `Быстрый запуск микрофона без задержки Windows и чистый звук (${kbDict})` : `Fast mic startup and clean audio capture (${kbDict})`, voiceEnhDisabled)}
+            ${optToggle("voiceEnabled", isRu ? "Включить STT-надстройки Rudex" : "Enable Rudex STT Overrides", isRu ? `Активирует фиксацию STT-флага и параметры диктовки ниже; при выключении возвращается штатный «Стандарт Antigravity» (${kbDict})` : `Activates STT flag lock and dictation options below; turning off falls back to stock Antigravity Standard (${kbDict})`, voiceEnhDisabled)}
           </div>
           ${isSttVoiceMode && !opt.voiceEnabled && voiceDisabledHint ? `<div class="rx-disabled-hint">${escHtml(voiceDisabledHint)}</div>` : ""}
           <div class="rx-disabled-group${voiceSubDisabled ? " is-disabled" : ""}"${voiceSubDisabled ? ' aria-disabled="true" inert' : ""}>
@@ -9715,7 +10456,10 @@ function createStudioPanel(options) {
     const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
     const found = list.find((p) => p && p.id === presetId);
     if (!found || !found.snapshot || typeof found.snapshot !== "object") return false;
-    cleanupTempUploadedMedia();
+    if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(inspSaveTimer);
+      inspSaveTimer = null;
+    }
     state.pendingDirtyNav = null;
     const snap = found.snapshot;
     const nextApp = spCloneAppearance(snap.appearance);
@@ -9728,6 +10472,7 @@ function createStudioPanel(options) {
     state.appearanceLivePreview = false;
     state.appearanceUndoStack = [];
     state.appearanceRedoStack = [];
+    cleanupTempUploadedMedia();
     const patch = {
       activeSettingsPresetId: found.id,
       appearance: nextApp,
@@ -9766,7 +10511,7 @@ function createStudioPanel(options) {
     const presetOptCtrl = ensureRudexOptimizer();
     if (presetOptCtrl) presetOptCtrl.apply(Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), (snap.locale === "ru" || snap.locale === "en") ? snap.locale : state.locale);
     const presetOpt = state.settings.optimization || {};
-    syncHostVoiceInputModeFlag(presetOpt.voiceEnabled !== false ? (presetOpt.voiceInputMode || "dictation_stt") : "native");
+    syncHostVoiceInputModeFlag(presetOpt.voiceEnabled !== false ? (presetOpt.voiceInputMode || "native") : "native");
     if (translator && typeof translator.setCustomLabels === "function") {
       try { translator.setCustomLabels(patch.customLabels); } catch (_e) {}
     }
@@ -10533,7 +11278,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.4.0";
+    const ver = inst.version || pluginMeta.version || "6.4.1";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -10655,6 +11400,24 @@ function createStudioPanel(options) {
       </div>
 
       <div class="section-group">
+        <span class="section-label">${escHtml(isRu ? "Диагностика" : "Diagnostics")}</span>
+        <div class="card">
+          <div class="row-item opt-row-stack">
+            <div class="row-info">
+              <span class="row-title">${escHtml(isRu ? "Диагностический слепок Rudex (JSON)" : "Rudex Diagnostic Snapshot (JSON)")}</span>
+              <span class="row-desc">${escHtml(isRu
+                ? "Сохраняет тему и метаданные обоев, отличия от стандарта, геометрию виджетов и оверлеев, проверку сайдбара, переопределений и последние логи — без текстов и названий чатов, SSH-хостов/IP, ключей, email и паролей."
+                : "Captures active theme & wallpaper metadata, diffs from defaults, widget & overlay positions, sidebar & override checks, and recent logs — without chat text, titles, SSH hosts/IPs, keys, emails, or passwords.")}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm btn-primary" ${state.diagSnapshotBusy ? "disabled" : ""} data-action="export-diagnostic-snapshot">${iconSvg("download", 12)}${escHtml(isRu ? "Скачать слепок" : "Download snapshot")}</button>
+              <button type="button" class="btn btn-sm" ${state.diagSnapshotBusy ? "disabled" : ""} data-action="copy-diagnostic-snapshot">${iconSvg("copy", 12)}${escHtml(isRu ? "Копировать JSON" : "Copy JSON")}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-group">
         <span class="section-label">${escHtml(tr.pluginInfoTitle)}</span>
         <div class="card">
           <div class="row-item">
@@ -10732,7 +11495,7 @@ function createStudioPanel(options) {
       { k: "мастерская скилл skill skills", label: isRu ? "Мастерская: Скиллы (Skills)" : "Workshop: Skills", path: isRu ? "Мастерская → Скиллы" : "Workshop → Skills", tab: "workshop", wsSub: "skills" },
       { k: "мастерская mcp сервер server", label: isRu ? "Мастерская: MCP-серверы" : "Workshop: MCP Servers", path: isRu ? "Мастерская → MCP" : "Workshop → MCP", tab: "workshop", wsSub: "mcp" },
       { k: "мастерская хук hook плагин plugin", label: isRu ? "Мастерская: Плагины и Хуки" : "Workshop: Plugins & Hooks", path: isRu ? "Мастерская → Плагины и Хуки" : "Workshop → Plugins & Hooks", tab: "workshop", wsSub: "hooks" },
-      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик libretranslate google translate офлайн offline масштаб scale zoom анимац плавност обновл версия github sha-256 сброс опасная зона system language update version translator worklog animation motion reset danger", label: isRu ? "Язык, переводчик, масштаб, анимации, обновления и сброс" : "Language, Translator, Scale, Animations, Updates & Reset", path: isRu ? "Настройки → Система и язык" : "Settings → System & Language", tab: "settings", setSub: "system" },
+      { k: "язык перевод мысл рабочий лог действия шаги работал локальн переводчик libretranslate google translate офлайн offline масштаб scale zoom анимац плавност обновл версия github sha-256 сброс опасная зона диагностик слепок баг репорт json system language update version translator worklog animation motion reset danger diagnostic snapshot bug report", label: isRu ? "Язык, переводчик, масштаб, анимации, диагностика, обновления и сброс" : "Language, Translator, Scale, Animations, Diagnostics, Updates & Reset", path: isRu ? "Настройки → Система и язык" : "Settings → System & Language", tab: "settings", setSub: "system" },
       { k: "голос диктовк волна микрофон аудио gemini stt wasapi дословн редактур задержк voice dictation memo waveform mic audio verbatim latency", label: isRu ? "Голосовой ввод Gemini (STT / WASAPI / волна)" : "Gemini Voice Input (STT / WASAPI / Memo)", path: isRu ? "Настройки → Голос" : "Settings → Voice", tab: "settings", setSub: "optimization" },
       { k: "пресет сохранен профиль настроек переключ один клик шаблон экспорт импорт json бекап backup preset profile settings save switch export import", label: isRu ? "Пресеты настроек Rudex и бекап JSON (в 1 клик)" : "Saved Rudex Settings Presets & JSON Backup", path: isRu ? "Настройки → Пресеты и JSON" : "Settings → Presets & JSON", tab: "settings", setSub: "presets" },
       { k: "окно rudex studio макет сайдбар тема дизайн масштаб window layout sidebar rail topbar scale", label: isRu ? "Дизайн, макет и масштаб окна Rudex" : "Rudex Window Design, Layout & Scale", path: isRu ? "Настройки → Окно Rudex" : "Settings → Rudex Window", tab: "settings", setSub: "studio" },
@@ -11046,7 +11809,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.0")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.1")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -11168,18 +11931,202 @@ function createStudioPanel(options) {
     `;
   }
 
-  function measureHostUiMetrics() {
+  function measureAboveComposerTrayTop(container, rect, vh) {
+    let anchorTop = rect ? rect.top : 0;
+    let hasAboveCard = false;
+    if (!container || !rect) return { anchorTop, hasAboveCard };
+    try {
+      const inputBoxRoot = (typeof container.closest === "function" && container.closest('[data-testid="agent-input-box"]')) || container.parentElement;
+      const trayCandidates = [];
+      const pushUnique = (el) => {
+        if (!el || el === container || el === hostEl) return;
+        if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(el)) return;
+        if (trayCandidates.indexOf(el) === -1) trayCandidates.push(el);
+      };
+      if (inputBoxRoot && inputBoxRoot.children) {
+        for (let ci = 0; ci < inputBoxRoot.children.length; ci += 1) {
+          const ch = inputBoxRoot.children[ci];
+          if (ch === container || (typeof ch.contains === "function" && ch.contains(container))) break;
+          pushUnique(ch);
+        }
+      }
+      const addPrevSibs = (node) => {
+        if (!node) return;
+        let cur = node.previousElementSibling;
+        let steps = 0;
+        while (cur && steps < 3) {
+          pushUnique(cur);
+          cur = cur.previousElementSibling;
+          steps += 1;
+        }
+        if (!node.previousElementSibling) {
+          const p = node.parentElement;
+          if (p && p.children && p.children.length > 1) {
+            for (let ci = 0; ci < p.children.length; ci += 1) {
+              if (p.children[ci] === node) {
+                if (ci > 0) pushUnique(p.children[ci - 1]);
+                break;
+              }
+            }
+          }
+        }
+      };
+      addPrevSibs(container);
+      if (container.parentElement && container.parentElement !== inputBoxRoot) addPrevSibs(container.parentElement);
+      for (let ti = 0; ti < trayCandidates.length; ti += 1) {
+        const sib = trayCandidates[ti];
+        if (!sib || typeof sib.getBoundingClientRect !== "function" || isHiddenAncestor(sib, doc.body)) continue;
+        const sr = sib.getBoundingClientRect();
+        if (!sr || sr.height < 20 || sr.height > Math.round(vh * 0.78) || sr.width < 120) continue;
+        const gapToComp = anchorTop - sr.bottom;
+        const horizOverlap = Math.min(rect.right, sr.right) - Math.max(rect.left, sr.left);
+        if (gapToComp >= -6 && gapToComp <= 36 && horizOverlap >= Math.min(rect.width, sr.width) * 0.45) {
+          const isChatFeed = typeof sib.querySelector === "function" && Boolean(sib.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"]'));
+          if (!isChatFeed) {
+            anchorTop = Math.min(anchorTop, sr.top);
+            hasAboveCard = true;
+          }
+        }
+      }
+    } catch (_e) {}
+    return { anchorTop: Math.round(anchorTop), hasAboveCard };
+  }
+
+  function findDetectedLeftSidebarEl(vwArg, vhArg) {
+    if (!doc || typeof doc.querySelectorAll !== "function") return { el: null, right: 0 };
+    const vw = vwArg || (win && Number(win.innerWidth)) || 1280;
+    const vh = vhArg || (win && Number(win.innerHeight)) || 800;
+    let bestEl = null;
+    let bestRight = 0;
+    const isSkip = (el) => {
+      if (!el || el.nodeType !== 1) return true;
+      if (hostEl && (el === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(el)))) return true;
+      const id = el.id || "";
+      if (id === "rudex-studio-host" || id === "rudex-bg" || id === "rudex-voice-badge") return true;
+      const role = typeof el.getAttribute === "function" ? (el.getAttribute("role") || "") : "";
+      return role === "dialog" || role === "alertdialog" || role === "menu" || role === "listbox";
+    };
+    const hasChat = (el) => {
+      if (!el || typeof el.querySelector !== "function") return false;
+      try {
+        return Boolean(el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], #antigravity\\.agentSidePanelInputBox, .surface-composer'));
+      } catch (_e) {
+        return false;
+      }
+    };
+    const isVis = (el) => {
+      if (!el || isSkip(el)) return false;
+      if (win && typeof win.getComputedStyle === "function") {
+        const cs = win.getComputedStyle(el);
+        if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) <= 0.02)) return false;
+      }
+      return true;
+    };
+    try {
+      const sides = doc.querySelectorAll('aside, nav, [data-rudex-bg-sidebar="1"], [data-testid="sidebar"]');
+      for (let i = 0; sides && i < sides.length; i += 1) {
+        const el = sides[i];
+        if (!isVis(el) || typeof el.getBoundingClientRect !== "function") continue;
+        const r = el.getBoundingClientRect();
+        if (r && r.width > 80 && r.height > 200 && r.left < 60 && r.right < vw * 0.45 && !hasChat(el)) {
+          if (r.right > bestRight) {
+            bestRight = Math.round(r.right);
+            bestEl = el;
+          }
+        }
+      }
+      if (bestRight === 0) {
+        const layoutRoot = (typeof doc.querySelector === "function" && doc.querySelector("#root, #app")) || doc.body;
+        if (layoutRoot && layoutRoot.children) {
+          const q = [{ el: layoutRoot, depth: 0 }];
+          let qh = 0;
+          let scanned = 0;
+          const maxSideW = Math.min(440, Math.round(vw * 0.45));
+          const minSideH = Math.max(200, Math.round(vh * 0.55));
+          while (qh < q.length && scanned < 140) {
+            const cur = q[qh++];
+            const el = cur.el;
+            if (!el || el.nodeType !== 1 || isSkip(el)) continue;
+            scanned += 1;
+            if (cur.depth > 0 && typeof el.getBoundingClientRect === "function") {
+              const r = el.getBoundingClientRect();
+              if (r && r.width >= 150 && r.width <= maxSideW && r.height >= minSideH && r.left <= 16 && r.right < vw * 0.45) {
+                if (isVis(el) && !hasChat(el) && r.right > bestRight) {
+                  bestRight = Math.round(r.right);
+                  bestEl = el;
+                }
+              }
+            }
+            if (cur.depth < 7 && el.children) {
+              for (let ci = 0; ci < el.children.length && ci < 24; ci += 1) {
+                q.push({ el: el.children[ci], depth: cur.depth + 1 });
+              }
+            }
+          }
+        }
+      }
+      if (bestRight === 0) {
+        const leftAnchorRe = /(?:^|\s)(?:новый чат|new chat|настройки|settings|автоматизации|automations|плагины|plugins)(?:$|\s)/i;
+        const navBtns = doc.querySelectorAll('button, [role="button"], a');
+        const maxSideW = Math.min(440, Math.round(vw * 0.45));
+        const minSideH = Math.max(200, Math.round(vh * 0.55));
+        for (let i = 0; navBtns && i < navBtns.length && i < 160; i += 1) {
+          const nb = navBtns[i];
+          if (!isVis(nb) || typeof nb.getBoundingClientRect !== "function") continue;
+          const br = nb.getBoundingClientRect();
+          if (!br || br.left < 0 || br.left > 48 || br.right > 380 || br.width < 40 || br.height < 18) continue;
+          const nTxt = String(nb.textContent || "").replace(/\s+/g, " ").trim();
+          if (!nTxt || nTxt.length > 48 || !leftAnchorRe.test(nTxt)) continue;
+          let anc = nb.parentElement;
+          for (let hop = 0; anc && hop < 6 && anc !== doc.body; hop += 1) {
+            if (!isSkip(anc) && typeof anc.getBoundingClientRect === "function") {
+              const ar = anc.getBoundingClientRect();
+              if (ar && ar.left <= 16 && ar.width >= 150 && ar.width <= maxSideW && ar.height >= minSideH && !hasChat(anc)) {
+                if (ar.right > bestRight) {
+                  bestRight = Math.round(ar.right);
+                  bestEl = anc;
+                }
+                break;
+              }
+            }
+            anc = anc.parentElement;
+          }
+          if (bestRight > 0) break;
+        }
+      }
+    } catch (_e) {}
+    if (bestEl) lastDetectedSidebarEl = bestEl;
+    else if (lastDetectedSidebarEl && lastDetectedSidebarEl.isConnected === false) lastDetectedSidebarEl = null;
+    return { el: bestEl, right: bestRight };
+  }
+
+  function measureHostUiMetrics(opts) {
     const vw = (win && Number(win.innerWidth)) || 1280;
     const vh = (win && Number(win.innerHeight)) || 800;
+    const drawerOpenNow = isRightDrawerOpenNow();
+    if (
+      opts && opts.allowCache && !opts.force &&
+      cachedHostMetrics &&
+      (Date.now() - cachedHostMetricsAt) < HOST_METRICS_CACHE_TTL_MS &&
+      cachedHostMetrics.vw === vw &&
+      cachedHostMetrics.vh === vh &&
+      cachedHostMetricsDrawerOpen === drawerOpenNow
+    ) {
+      return cachedHostMetrics;
+    }
     let sidebarRight = 0;
+    let detectedSidebarEl = null;
     let headerTop = 0;
     let headerBottom = 0;
     let headerRightClear = 188;
     let headerLeftOccupied = 0;
+    const hdrOccupiedSpans = [];
+    const rightTabStarts = [];
     let composerLeft = 0;
     let composerRight = 0;
     let composerTop = 0;
     let composerBottom = 0;
+    let composerTrayTop = 0;
     try {
       if (doc && typeof doc.querySelectorAll === "function") {
         const isSkippedLayoutEl = (el) => {
@@ -11207,75 +12154,11 @@ function createStudioPanel(options) {
           }
           return true;
         };
-        // 1. Measure real visible left sidebar so left-side widgets NEVER overlap chats, "+ Новый чат" or Settings (works on native theme too!)
-        const sides = doc.querySelectorAll('aside, nav, [data-rudex-bg-sidebar="1"], [data-testid="sidebar"]');
-        for (let i = 0; sides && i < sides.length; i += 1) {
-          const el = sides[i];
-          if (!isVisibleLayoutEl(el)) continue;
-          if (typeof el.getBoundingClientRect !== "function") continue;
-          const r = el.getBoundingClientRect();
-          if (r && r.width > 80 && r.height > 200 && r.left < 60 && r.right < vw * 0.45 && !hasChatOrComposerInside(el)) {
-            if (r.right > sidebarRight) sidebarRight = Math.round(r.right);
-          }
-        }
-        // 1a. Native Antigravity 44.9+ renders the left sidebar as a <div> without <aside> or data-rudex-bg-sidebar on native theme.
-        // Fast shallow BFS + left sidebar button anchor fallback catches it reliably on every theme!
-        if (sidebarRight === 0) {
-          const layoutRoot = (typeof doc.querySelector === "function" && doc.querySelector("#root, #app")) || doc.body;
-          if (layoutRoot && layoutRoot.children) {
-            const q = [{ el: layoutRoot, depth: 0 }];
-            let qh = 0;
-            let scanned = 0;
-            const maxSideW = Math.min(440, Math.round(vw * 0.45));
-            const minSideH = Math.max(200, Math.round(vh * 0.55));
-            while (qh < q.length && scanned < 140) {
-              const cur = q[qh++];
-              const el = cur.el;
-              if (!el || el.nodeType !== 1 || isSkippedLayoutEl(el)) continue;
-              scanned += 1;
-              if (cur.depth > 0 && typeof el.getBoundingClientRect === "function") {
-                const r = el.getBoundingClientRect();
-                if (r && r.width >= 150 && r.width <= maxSideW && r.height >= minSideH && r.left <= 16 && r.right < vw * 0.45) {
-                  if (isVisibleLayoutEl(el) && !hasChatOrComposerInside(el)) {
-                    if (r.right > sidebarRight) sidebarRight = Math.round(r.right);
-                  }
-                }
-              }
-              if (cur.depth < 7 && el.children) {
-                for (let ci = 0; ci < el.children.length && ci < 24; ci += 1) {
-                  q.push({ el: el.children[ci], depth: cur.depth + 1 });
-                }
-              }
-            }
-          }
-        }
-        if (sidebarRight === 0) {
-          const leftAnchorRe = /(?:^|\s)(?:новый чат|new chat|настройки|settings|автоматизации|automations|плагины|plugins)(?:$|\s)/i;
-          const navBtns = doc.querySelectorAll('button, [role="button"], a');
-          const maxSideW = Math.min(440, Math.round(vw * 0.45));
-          const minSideH = Math.max(200, Math.round(vh * 0.55));
-          for (let i = 0; navBtns && i < navBtns.length && i < 160; i += 1) {
-            const nb = navBtns[i];
-            if (!isVisibleLayoutEl(nb) || typeof nb.getBoundingClientRect !== "function") continue;
-            const br = nb.getBoundingClientRect();
-            if (!br || br.left < 0 || br.left > 48 || br.right > 380 || br.width < 40 || br.height < 18) continue;
-            const nTxt = String(nb.textContent || "").replace(/\s+/g, " ").trim();
-            if (!nTxt || nTxt.length > 48 || !leftAnchorRe.test(nTxt)) continue;
-            let anc = nb.parentElement;
-            for (let hop = 0; anc && hop < 6 && anc !== doc.body; hop += 1) {
-              if (!isSkippedLayoutEl(anc) && typeof anc.getBoundingClientRect === "function") {
-                const ar = anc.getBoundingClientRect();
-                if (ar && ar.left <= 16 && ar.width >= 150 && ar.width <= maxSideW && ar.height >= minSideH && !hasChatOrComposerInside(anc)) {
-                  if (ar.right > sidebarRight) sidebarRight = Math.round(ar.right);
-                  break;
-                }
-              }
-              anc = anc.parentElement;
-            }
-            if (sidebarRight > 0) break;
-          }
-        }
-        // 1b. Measure chat composer unconditionally (even on narrow/short/non-fullscreen windows!) so widgets NEVER cover input or Send button
+        // 1. Measure real visible left sidebar via shared detector (works for <aside> and plain-<div> native Antigravity sidebars)
+        const sideInfo = findDetectedLeftSidebarEl(vw, vh);
+        detectedSidebarEl = sideInfo.el;
+        sidebarRight = sideInfo.right;
+        // 1b. Measure chat composer unconditionally (even on narrow/short/non-fullscreen windows!) so widgets NEVER cover input, queue bar or Send button
         let compEl = typeof doc.querySelector === "function"
           ? doc.querySelector('#antigravity\\.agentSidePanelInputBox, .surface-composer, [data-testid="agent-input-box"], [data-rudex-theme-composer="1"]')
           : null;
@@ -11290,6 +12173,8 @@ function createStudioPanel(options) {
             composerRight = Math.round(cr.right);
             composerTop = Math.round(cr.top);
             composerBottom = Math.round(cr.bottom);
+            const trayInfo = measureAboveComposerTrayTop(compEl, cr, vh);
+            composerTrayTop = trayInfo.anchorTop > 0 ? Math.min(composerTop, trayInfo.anchorTop) : composerTop;
           }
         }
         // 2. Measure real top chat header bar (below Electron titlebar if present — works on native theme <div> headers too!)
@@ -11345,7 +12230,11 @@ function createStudioPanel(options) {
           if (!el || el.nodeType !== 1) return true;
           if (typeof el.closest === "function") {
             try {
-              if (el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="conversation-view"], [data-testid="chat-messages"], [data-markdown-root], .markdown-body, .prose, #antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-rudex-live-slot], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) {
+              const inPaneTopBand = Boolean(elRect && headerBottom > 0 && elRect.top >= 0 && elRect.bottom <= headerBottom + 4);
+              const skipSel = inPaneTopBand
+                ? '[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="chat-messages"], [data-markdown-root], .markdown-body, .prose, #antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-rudex-live-slot], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+                : '[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="conversation-view"], [data-testid="chat-messages"], [data-markdown-root], .markdown-body, .prose, #antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-rudex-live-slot], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+              if (el.closest(skipSel)) {
                 return true;
               }
             } catch (_e) {}
@@ -11394,6 +12283,15 @@ function createStudioPanel(options) {
           if (isInsideChatOrScrollContent(b, r)) continue;
           if (detectedHeaderEl && headerBottom >= 52 && typeof detectedHeaderEl.contains === "function" && !detectedHeaderEl.contains(b) && r.top >= headerBottom - 2 && r.right <= vw - 260) continue;
           if (sidebarRight > 0 && r.right <= sidebarRight + 8 && r.top >= Math.max(36, bandTop)) continue;
+          const bTag = String(b.tagName || "").toUpperCase();
+          const bRole = typeof b.getAttribute === "function" ? String(b.getAttribute("role") || "") : "";
+          const isLeafOrCtrl = bTag === "BUTTON" || bTag === "A" || bTag === "INPUT" || bRole === "button" || bRole === "tab" || !b.children || b.children.length === 0;
+          if (isLeafOrCtrl && r.top >= bandTop - 2 && r.bottom <= bandBottom + 4 && r.width <= vw * 0.45) {
+            hdrOccupiedSpans.push([Math.round(r.left), Math.round(r.right)]);
+          }
+          if ((bRole === "tab" || bRole === "tablist") && r.top >= bandTop - 2 && r.bottom <= bandBottom + 6 && composerRight > 0 && r.left >= composerRight - 16) {
+            rightTabStarts.push(Math.round(r.left));
+          }
           const txt = String(b.textContent || "").trim().toLowerCase();
           const role = typeof b.getAttribute === "function" ? (b.getAttribute("role") || "") : "";
           const isIdeBtn = txt.includes("открыть ide") || txt.includes("open ide") || txt.includes("открыть в vs code") || txt.includes("open in vs code");
@@ -11456,8 +12354,126 @@ function createStudioPanel(options) {
         headerLeftOccupied = Math.max(headerLeftOccupied, 86);
       }
     }
-    const headerFreeWidth = Math.max(0, vw - headerRightClear - headerLeftOccupied - 16);
-    return { vw, vh, sidebarRight, headerTop, headerBottom, headerRightClear, headerLeftOccupied, headerFreeWidth, composerLeft, composerRight, composerTop, composerBottom, drawerRightReserve };
+    let headerFreeWidth = Math.max(0, vw - headerRightClear - headerLeftOccupied - 16);
+    const hasSplitComposerGeometry = composerRight > composerLeft + 180 && composerRight < vw - 200;
+    const compLeftMargin = hasSplitComposerGeometry ? Math.max(0, composerLeft - sidebarRight) : 0;
+    const compRightMargin = hasSplitComposerGeometry ? Math.max(0, vw - composerRight) : 0;
+    const hasAsymmetricRightPane = hasSplitComposerGeometry && (rightTabStarts.length > 0 || compRightMargin > compLeftMargin + 180);
+    const headerSpans = Array.isArray(hdrOccupiedSpans) ? hdrOccupiedSpans.slice() : [];
+    // In Split View (either many right tabs squeeze global headerFreeWidth < 180px, or 1-2 short right-pane tabs
+    // leave empty bar space on top of the right split pane), measure the active chat column's own top header spans
+    // so inline-header parks in the chat header instead of landing on the right pane and getting overlay-hidden.
+    if ((headerFreeWidth < 180 && hasSplitComposerGeometry) || hasAsymmetricRightPane) {
+      const colMinX = sidebarRight > 0 ? sidebarRight + 10 : Math.max(10, composerLeft - 120);
+      let colMaxX = vw - 156;
+      if (rightTabStarts.length > 0) {
+        colMaxX = Math.min(colMaxX, Math.min(...rightTabStarts) - 6);
+      } else {
+        colMaxX = Math.min(colMaxX, composerRight + 140);
+      }
+      const scanMaxX = Math.max(colMaxX, vw - 12);
+      if (scanMaxX - colMinX >= 90) {
+        // Reserve visible non-button chat title text across <header>, detectedHeaderEl (plain <div> header), and active pane top band via Range/leaf rects
+        if (doc && typeof doc.querySelectorAll === "function") {
+          try {
+            const textNodesSet = new Set();
+            const addFrom = (root, sel, cap) => {
+              if (!root || typeof root.querySelectorAll !== "function") return;
+              const list = root.querySelectorAll(sel);
+              for (let ti = 0; list && ti < list.length && textNodesSet.size < cap; ti += 1) {
+                textNodesSet.add(list[ti]);
+              }
+            };
+            addFrom(doc, 'header h1, header h2, header h3, header span, header a, [data-rudex-bg-header="1"] h1, [data-rudex-bg-header="1"] h2, [data-rudex-bg-header="1"] span, [data-rudex-bg-header="1"] a', 120);
+            if (detectedHeaderEl) {
+              addFrom(detectedHeaderEl, "h1, h2, h3, span, a, p, div", 160);
+            }
+            const activePane = (typeof resolveActiveConversationScope === "function" && resolveActiveConversationScope())
+              || (typeof doc.querySelector === "function" ? doc.querySelector('[data-testid="conversation-view"]') : null);
+            if (activePane) {
+              addFrom(activePane, "h1, h2, h3, span, a, button", 200);
+            }
+            const bandLo = Math.max(0, headerTop - 6);
+            const bandHi = headerBottom + 6;
+            const maxLeafSpanW = Math.max(240, (colMaxX - colMinX) * 0.92);
+            const pushSpan = (l, r, fromRange) => {
+              const a = Math.max(colMinX, Math.round(l));
+              const b = Math.min(scanMaxX, Math.round(r));
+              if (b > a && (fromRange || b - a < maxLeafSpanW)) {
+                headerSpans.push([a, b]);
+              }
+            };
+            for (const ht of textNodesSet) {
+              if (!ht || isSkippedLayoutEl(ht)) continue;
+              const rawTxt = ht.textContent ? String(ht.textContent).trim() : "";
+              if (!rawTxt) continue;
+              const er = typeof ht.getBoundingClientRect === "function" ? ht.getBoundingClientRect() : null;
+              if (!er || er.width < 4 || er.height < 8 || er.top < bandLo || er.bottom > bandHi) continue;
+              let measuredViaRange = false;
+              if (typeof doc.createRange === "function" && ht.childNodes && ht.childNodes.length > 0) {
+                for (let ni = 0; ni < ht.childNodes.length; ni += 1) {
+                  const cn = ht.childNodes[ni];
+                  if (!cn || cn.nodeType !== 3 || !cn.nodeValue || !cn.nodeValue.trim()) continue;
+                  try {
+                    const rng = doc.createRange();
+                    rng.selectNodeContents(cn);
+                    const rr = typeof rng.getBoundingClientRect === "function" ? rng.getBoundingClientRect() : null;
+                    if (rr && rr.width >= 4 && rr.height >= 6 && rr.top >= bandLo - 2 && rr.bottom <= bandHi + 2) {
+                      pushSpan(rr.left, rr.right, true);
+                      measuredViaRange = true;
+                    }
+                  } catch (_re) {}
+                }
+              }
+              if (!measuredViaRange && (!ht.children || ht.children.length === 0)) {
+                pushSpan(er.left, er.right, false);
+              }
+            }
+          } catch (_e) {}
+        }
+        const chatGap = findWidestHeaderGap(headerSpans, colMinX, colMaxX);
+        const globalGapInRightSplit = rightTabStarts.length > 0 && (headerLeftOccupied >= colMaxX - 16 || vw - headerRightClear > colMaxX + 8);
+        if (chatGap.width >= 74 && (chatGap.width > headerFreeWidth || globalGapInRightSplit)) {
+          headerLeftOccupied = Math.round(chatGap.bestL + 8);
+          headerRightClear = Math.max(12, Math.round(vw - chatGap.bestR + 12));
+          headerFreeWidth = chatGap.width;
+        }
+      }
+    }
+    const result = { vw, vh, sidebarRight, headerTop, headerBottom, headerRightClear, headerLeftOccupied, headerFreeWidth, headerSpans, composerLeft, composerRight, composerTop, composerBottom, composerTrayTop, drawerRightReserve };
+    if (detectedSidebarEl) lastDetectedSidebarEl = detectedSidebarEl;
+    cachedHostMetrics = result;
+    cachedHostMetricsAt = Date.now();
+    cachedHostMetricsDrawerOpen = drawerOpenNow;
+    return result;
+  }
+
+  function findWidestHeaderGap(spans, minX, maxX) {
+    if (!Array.isArray(spans) || maxX - minX < 90) {
+      return { bestL: minX, bestR: minX, width: 0 };
+    }
+    const clipped = [];
+    for (let si = 0; si < spans.length; si += 1) {
+      const a = Math.max(minX, spans[si][0]);
+      const b = Math.min(maxX, spans[si][1]);
+      if (b > a) clipped.push([a, b]);
+    }
+    clipped.sort((x, y) => x[0] - y[0]);
+    let cursor = minX;
+    let bestL = minX;
+    let bestR = minX;
+    for (let ci = 0; ci < clipped.length; ci += 1) {
+      if (clipped[ci][0] - cursor > bestR - bestL) {
+        bestL = cursor;
+        bestR = clipped[ci][0];
+      }
+      if (clipped[ci][1] > cursor) cursor = clipped[ci][1];
+    }
+    if (maxX - cursor > bestR - bestL) {
+      bestL = cursor;
+      bestR = maxX;
+    }
+    return { bestL, bestR, width: Math.max(0, Math.round(bestR - bestL - 20)) };
   }
 
   function rectsOverlapWithPad(a, b, pad) {
@@ -11502,7 +12518,10 @@ function createStudioPanel(options) {
     if (!prev || !next) return true;
     if (prev.modalFlag !== next.modalFlag) return true;
     if (prev.ov.length !== next.ov.length) return true;
-    const keys = ["sidebarRight", "headerTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerTop", "composerBottom", "composerRight"];
+    const skipCompVert = normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header" && state.lastInlineHeaderParked;
+    const keys = skipCompVert
+      ? ["sidebarRight", "headerTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerRight"]
+      : ["sidebarRight", "headerTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerTop", "composerBottom", "composerTrayTop", "composerRight"];
     for (let i = 0; i < keys.length; i += 1) {
       if (Math.abs((prev.hm[keys[i]] || 0) - (next.hm[keys[i]] || 0)) >= 2) return true;
     }
@@ -11528,11 +12547,11 @@ function createStudioPanel(options) {
       if (hostEl && (el === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(el)))) return true;
       return false;
     };
-    const containsChatOrComposer = (el) => {
+    const containsChatOrComposer = (el, allowOpaquePane) => {
       if (!el || el.nodeType !== 1) return true;
       const tag = String(el.tagName || "").toUpperCase();
       if (tag === "MAIN" || tag === "BODY" || tag === "HTML" || tag === "HEADER" || tag === "ASIDE" || el.id === "root" || el.id === "app") return true;
-      if (typeof el.getAttribute === "function" && el.getAttribute("data-rudex-opaque-pane") === "1") return true;
+      if (!allowOpaquePane && typeof el.getAttribute === "function" && el.getAttribute("data-rudex-opaque-pane") === "1") return true;
       if (typeof el.closest === "function") {
         try {
           if (el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-rudex-theme-composer="1"]')) {
@@ -11549,8 +12568,8 @@ function createStudioPanel(options) {
       }
       return false;
     };
-    const pushBoundedPopover = (el, maxW, maxH) => {
-      if (!el || seen.has(el) || isSelfOrBg(el) || containsChatOrComposer(el)) return;
+    const pushBoundedPopover = (el, maxW, maxH, allowOpaquePane) => {
+      if (!el || seen.has(el) || isSelfOrBg(el) || containsChatOrComposer(el, allowOpaquePane)) return;
       seen.add(el);
       if (isHiddenAncestor(el, doc.body)) return;
       if (typeof el.getBoundingClientRect !== "function") return;
@@ -11597,15 +12616,18 @@ function createStudioPanel(options) {
           pushBoundedPopover(target, 540, 760);
         }
 
-        // 1b. Right-docked native Side Panel (Artifacts / Files / Review Changes / Terminal / Browser / Swarm)
-        const sidePanels = doc.querySelectorAll('[data-testid*="side-panel"], [data-testid*="right-panel"], [data-testid*="artifact-panel"], [data-testid*="browser-panel"], iframe, webview');
-        for (let i = 0; sidePanels && i < sidePanels.length && i < 16; i += 1) {
+        // 1b. Right-docked or maximized native Side Panel (Artifacts / Files / Review Changes / Terminal / Browser / Swarm / opaque overlay pane)
+        const sidePanels = doc.querySelectorAll('[data-testid*="side-panel"], [data-testid*="right-panel"], [data-testid*="artifact-panel"], [data-testid*="browser-panel"], [data-rudex-opaque-pane="1"], iframe, webview');
+        const maxRightPaneW = Math.min(vw - 48, Math.round(vw * 0.92));
+        for (let i = 0; sidePanels && i < sidePanels.length && i < 20; i += 1) {
           const sp = sidePanels[i];
-          if (!sp || isSelfOrBg(sp) || containsChatOrComposer(sp)) continue;
+          const isOpaqueOverlay = Boolean(sp && typeof sp.getAttribute === "function" && sp.getAttribute("data-rudex-opaque-pane") === "1");
+          if (!sp || isSelfOrBg(sp) || containsChatOrComposer(sp, isOpaqueOverlay)) continue;
           if (typeof sp.getBoundingClientRect !== "function") continue;
           const r = sp.getBoundingClientRect();
-          if (r && r.width >= 200 && r.width <= Math.round(vw * 0.72) && r.height >= Math.round(vh * 0.4) && r.left >= Math.max(240, Math.round(vw * 0.25)) && r.right >= vw - 36) {
-            pushBoundedPopover(sp, Math.round(vw * 0.74), vh);
+          const minLeft = isOpaqueOverlay ? 48 : Math.max(48, Math.min(240, Math.round(vw * 0.08)));
+          if (r && r.width >= 200 && r.width <= maxRightPaneW && r.height >= Math.round(vh * 0.4) && r.left >= minLeft && r.right >= vw - 36) {
+            pushBoundedPopover(sp, Math.min(vw - 40, Math.round(vw * 0.94)), vh, isOpaqueOverlay);
           }
         }
       }
@@ -11681,15 +12703,17 @@ function createStudioPanel(options) {
               let up = 0;
               while (cur && cur.nodeType === 1 && up < 14) {
                 if (isSelfOrBg(cur) || cur === doc.body || cur === doc.documentElement) break;
-                if (!containsChatOrComposer(cur) && typeof cur.getBoundingClientRect === "function") {
+                const isOpaqueSide = Boolean(typeof cur.getAttribute === "function" && cur.getAttribute("data-rudex-opaque-pane") === "1");
+                if (!containsChatOrComposer(cur, isOpaqueSide) && typeof cur.getBoundingClientRect === "function") {
                   const sr = cur.getBoundingClientRect();
-                  if (sr && sr.left >= compRightBound - 18 && sr.right >= vw - 24 && sr.width >= 200 && sr.width <= Math.round(vw * 0.74) && sr.height >= Math.round(vh * 0.4)) {
-                    // Require a real panel border or opaque background so empty chat canvas margin never matches
+                  const leftOk = isOpaqueSide ? sr.left >= 48 : sr.left >= compRightBound - 18;
+                  if (sr && leftOk && sr.right >= vw - 24 && sr.width >= 200 && sr.width <= Math.min(vw - 48, Math.round(vw * 0.92)) && sr.height >= Math.round(vh * 0.4)) {
+                    // Require a real panel border or opaque background (or opaque overlay tag) so empty chat canvas margin never matches
                     const cs = typeof win.getComputedStyle === "function" ? win.getComputedStyle(cur) : null;
                     const bg = cs ? String(cs.backgroundColor || "") : "";
                     const blw = cs ? parseFloat(cs.borderLeftWidth || "0") : 0;
                     const hasOpaqueBg = bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)";
-                    if (blw >= 0.5 || hasOpaqueBg) {
+                    if (isOpaqueSide || blw >= 0.5 || hasOpaqueBg) {
                       bestSide = cur;
                     }
                   }
@@ -11699,7 +12723,10 @@ function createStudioPanel(options) {
               }
             }
           }
-          if (bestSide) pushBoundedPopover(bestSide, Math.round(vw * 0.76), vh);
+          if (bestSide) {
+            const bestIsOpaque = Boolean(typeof bestSide.getAttribute === "function" && bestSide.getAttribute("data-rudex-opaque-pane") === "1");
+            pushBoundedPopover(bestSide, Math.min(vw - 40, Math.round(vw * 0.94)), vh, bestIsOpaque);
+          }
         }
       }
     } catch (_e) {}
@@ -11716,8 +12743,9 @@ function createStudioPanel(options) {
     const overlays = Array.isArray(opts.overlays) ? opts.overlays : [];
     const avoidExtra = Array.isArray(opts.avoidExtra) ? opts.avoidExtra.filter(Boolean) : [];
     const hm = opts.hm;
-    const compBox = hm.composerRight > hm.composerLeft && hm.composerBottom > hm.composerTop
-      ? { left: hm.composerLeft, top: hm.composerTop, right: hm.composerRight, bottom: hm.composerBottom }
+    const effCompTop = hm.composerTrayTop > 0 && hm.composerTop > 0 ? Math.min(hm.composerTop, hm.composerTrayTop) : hm.composerTop;
+    const compBox = hm.composerRight > hm.composerLeft && hm.composerBottom > effCompTop
+      ? { left: hm.composerLeft, top: effCompTop, right: hm.composerRight, bottom: hm.composerBottom }
       : null;
     const isBottomSlot = mode === "bottom-right" || mode === "bottom-left" || mode === "floating";
     if (overlays.length === 0 && avoidExtra.length === 0 && !(isBottomSlot && compBox)) return;
@@ -11768,10 +12796,12 @@ function createStudioPanel(options) {
       } catch (_e) {}
     }
 
-    // Strategy 1: Shift cleanly to the LEFT of right-anchored native popovers/side panels (ONLY if it doesn't land on top of composer or sibling widget!)
+    // Strategy 1: Shift cleanly to the LEFT of right-anchored native popovers/side panels (clamp inline-header >= headerLeftOccupied + 8!)
     if (hits.length > 0) {
       const candLeft = Math.round(minOvLeft - w - 12);
-      if (candLeft >= safeLeft) {
+      const hdrLeftMin = typeof opts.headerLeftBound === "number" ? opts.headerLeftBound : (hm.headerLeftOccupied || 0) + 8;
+      const minLeftBound = mode === "inline-header" ? Math.max(safeLeft, hdrLeftMin) : safeLeft;
+      if (candLeft >= minLeftBound) {
         const shiftedRect = { left: candLeft, top, right: candLeft + w, bottom: top + h };
         if (!overlapsAnyForbidden(shiftedRect, 6)) {
           if (mode === "top-right" || mode === "bottom-right" || mode === "inline-header" || mode === "middle-right") {
@@ -11953,6 +12983,9 @@ function createStudioPanel(options) {
       try { win.clearTimeout(el.__rudexGlideTimer); } catch (_e) {}
       el.__rudexGlideTimer = null;
     }
+    if (typeof el.removeAttribute === "function") {
+      try { el.removeAttribute("data-rx-gliding"); } catch (_e) {}
+    }
     if (el.style) {
       el.style.transition = "";
       el.style.willChange = "";
@@ -12043,6 +13076,9 @@ function createStudioPanel(options) {
         win.clearTimeout(el.__rudexGlideTimer);
         el.__rudexGlideTimer = null;
       }
+      if (typeof el.removeAttribute === "function") {
+        try { el.removeAttribute("data-rx-gliding"); } catch (_e) {}
+      }
       if (el.style && !String(el.className || "").includes("is-dragging")) {
         el.style.transition = "";
         el.style.willChange = "";
@@ -12050,6 +13086,38 @@ function createStudioPanel(options) {
         el.style.transform = getWidgetRestTransform(el);
       }
     };
+    const isCrossRegionSwap = Number.isFinite(dy) && Math.abs(dy) > 220;
+    if (typeof el.setAttribute === "function") {
+      try { el.setAttribute("data-rx-gliding", "1"); } catch (_e) {}
+    }
+    // Cross-region slot jumps (e.g. above-composer <-> top subheader): quick in-place opacity cross-fade instead of flying across content
+    if (isCrossRegionSwap) {
+      if (typeof el.animate === "function") {
+        try {
+          if (el.style) el.style.willChange = "opacity";
+          const fadeAnim = el.animate(
+            [{ opacity: 0.35 }, { opacity: 1 }],
+            { duration: 110, easing: "ease-out", fill: "none" }
+          );
+          el.__rudexGlideAnim = fadeAnim;
+          const onFadeDone = () => {
+            if (el.__rudexGlideSeq !== mySeq) return;
+            if (el.__rudexGlideAnim === fadeAnim) el.__rudexGlideAnim = null;
+            clearGlideStyle();
+          };
+          if (fadeAnim && typeof fadeAnim.addEventListener === "function") {
+            fadeAnim.addEventListener("finish", onFadeDone);
+            fadeAnim.addEventListener("cancel", onFadeDone);
+          }
+          if (win && typeof win.setTimeout === "function") {
+            el.__rudexGlideTimer = win.setTimeout(onFadeDone, 160);
+          }
+          return;
+        } catch (_e) {}
+      }
+      clearGlideStyle();
+      return;
+    }
     // Prefer GPU compositor WAAPI FLIP (continuous mid-flight retargeting via live getBoundingClientRect before cancel)
     if (typeof el.animate === "function") {
       try {
@@ -12133,12 +13201,18 @@ function createStudioPanel(options) {
     const textRects = [];
     if (!doc || typeof doc.querySelectorAll !== "function") return textRects;
     try {
-      const nodes = doc.querySelectorAll('main p, main pre, main li, main h1, main h2, main h3, [data-testid*="message"], .prose');
-      for (let i = 0; nodes && i < nodes.length && i < 160; i += 1) {
+      const innerBlockSel = "p, pre, code, li, td, th, h1, h2, h3, h4, blockquote";
+      const nodes = doc.querySelectorAll('main p, main pre, main li, main td, main th, main h1, main h2, main h3, main h4, main blockquote, [data-markdown-root] p, [data-markdown-root] pre, [data-markdown-root] li, [data-testid="agent-response"] h6, [data-testid="user-message-content"] p, [data-testid*="message"], .prose');
+      const seen = new Set();
+      for (let i = (nodes ? nodes.length : 0) - 1; i >= 0 && textRects.length < 120; i -= 1) {
         const n = nodes[i];
-        if (!n || (n.closest && n.closest("#rudex-studio-host")) || typeof n.getBoundingClientRect !== "function") continue;
+        if (!n || seen.has(n) || (n.closest && n.closest("#rudex-studio-host")) || typeof n.getBoundingClientRect !== "function") continue;
+        seen.add(n);
         const r = n.getBoundingClientRect();
         if (!r || r.width < 20 || r.height < 8 || r.bottom < hm.headerBottom || r.top > hm.vh) continue;
+        const tid = typeof n.getAttribute === "function" ? String(n.getAttribute("data-testid") || "") : "";
+        const isOuterWrap = (n.classList && n.classList.contains("prose")) || tid.includes("message");
+        if (isOuterWrap && typeof n.querySelector === "function" && n.querySelector(innerBlockSel)) continue;
         textRects.push({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) });
       }
     } catch (_e) {}
@@ -12150,52 +13224,77 @@ function createStudioPanel(options) {
     const vh = Math.max(240, hm.vh || 640);
     const safeLeft = hm.sidebarRight > 0 ? hm.sidebarRight + 12 : 12;
     const safeTop = Math.max(12, hm.headerBottom + 8);
-    const compBox = hm.composerRight > hm.composerLeft && hm.composerBottom > hm.composerTop
-      ? { left: hm.composerLeft, top: hm.composerTop, right: hm.composerRight, bottom: hm.composerBottom }
+    let effCompTop = hm.composerTrayTop > 0 && hm.composerTop > 0 ? Math.min(hm.composerTop, hm.composerTrayTop) : hm.composerTop;
+    if (effCompTop > 0 && chatDockMountEl && chatDockMountEl.style && chatDockMountEl.style.display !== "none" && typeof chatDockMountEl.getBoundingClientRect === "function") {
+      try {
+        const dr = chatDockMountEl.getBoundingClientRect();
+        if (dr && dr.width > 30 && dr.height > 12 && dr.top < effCompTop && effCompTop - dr.bottom <= 48) {
+          effCompTop = Math.round(dr.top);
+        }
+      } catch (_e) {}
+    }
+    const compBox = hm.composerRight > hm.composerLeft && hm.composerBottom > effCompTop
+      ? { left: hm.composerLeft, top: effCompTop, right: hm.composerRight, bottom: hm.composerBottom }
       : null;
     const overlays = Array.isArray(resolvedOverlays) ? resolvedOverlays : [];
     const siblings = Array.isArray(avoidExtra) ? avoidExtra : [];
     const textRects = collectReadableObstacleRects(hm);
 
-    // Determine right edge of chat column (respecting open right artifact/preview panel)
-    let chatColRight = vw - 14;
+    // Determine right edge of chat column (respecting open right artifact/preview panel + vertical scrollbar clearance)
+    let chatColRight = vw - 22;
     for (let i = 0; i < overlays.length; i += 1) {
       const ov = overlays[i];
       if (ov && ov.right >= vw - 36 && ov.height >= Math.round(vh * 0.35) && ov.left > safeLeft + 80) {
-        chatColRight = Math.min(chatColRight, Math.round(ov.left - 10));
+        chatColRight = Math.min(chatColRight, Math.round(ov.left - 18));
       }
     }
 
     const candidates = [];
-    // 1. Sidebar footer above Settings/Account row (zero chat occlusion!)
+    // 1. Sidebar footer above Settings/Account row (only preferred if genuinely empty; scan bottom-up across plain-<div> sidebars too)
     if (hm.sidebarRight >= wW + 18 && vh >= 300) {
       let sideFootTop = vh - wH - 54;
-      if (doc && typeof doc.querySelector === "function") {
+      const sideEl = (lastDetectedSidebarEl && lastDetectedSidebarEl.isConnected !== false ? lastDetectedSidebarEl : null)
+        || (doc && typeof doc.querySelector === "function" ? doc.querySelector('aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]') : null);
+      if (sideEl && typeof sideEl.querySelectorAll === "function") {
         try {
-          const sideEl = doc.querySelector('aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]');
-          if (sideEl && typeof sideEl.querySelectorAll === "function") {
-            const btns = sideEl.querySelectorAll("button, a");
-            for (let bi = btns.length - 1; bi >= 0; bi -= 1) {
-              const br = btns[bi] && typeof btns[bi].getBoundingClientRect === "function" ? btns[bi].getBoundingClientRect() : null;
-              if (br && br.width > 40 && br.top > vh - 110 && br.bottom <= vh) {
-                sideFootTop = Math.min(sideFootTop, Math.round(br.top - wH - 8));
-              }
+          const btns = sideEl.querySelectorAll('button, a, div[role="button"]');
+          for (let bi = btns.length - 1; bi >= 0; bi -= 1) {
+            const br = btns[bi] && typeof btns[bi].getBoundingClientRect === "function" ? btns[bi].getBoundingClientRect() : null;
+            if (br && br.width > 40 && br.top > vh - 110 && br.bottom <= vh) {
+              sideFootTop = Math.min(sideFootTop, Math.round(br.top - wH - 8));
             }
           }
         } catch (_e) {}
       }
       if (sideFootTop >= safeTop + 20) {
-        candidates.push({ id: "sidebar-footer-above-account", left: 10, top: sideFootTop, bias: 2 });
+        let sideBias = 60;
+        if (sideEl && typeof sideEl.querySelectorAll === "function") {
+          try {
+            const sideRows = sideEl.querySelectorAll('div[role="button"], [data-testid*="conversation"], a, button, li');
+            const footRect = { left: 10, top: sideFootTop, right: 10 + wW, bottom: sideFootTop + wH };
+            for (let ri = (sideRows ? sideRows.length : 0) - 1, checked = 0; ri >= 0 && checked < 220; ri -= 1) {
+              const row = sideRows[ri];
+              if (!row) continue;
+              checked += 1;
+              const rr = typeof row.getBoundingClientRect === "function" ? row.getBoundingClientRect() : null;
+              if (rr && rr.width > 30 && rr.height > 10 && rectOverlapArea(footRect, rr, 2) > 0) {
+                sideBias += 250000;
+                break;
+              }
+            }
+          } catch (_e) {}
+        }
+        candidates.push({ id: "sidebar-footer-above-account", left: 10, top: sideFootTop, bias: sideBias });
       }
     }
-    // 2. Above composer right/left gutters
+    // 2. Top-right gutter inside chat column (stays near inline-header instead of disappearing into bottom-left sidebar!)
+    candidates.push({ id: "top-right-gutter", left: Math.max(safeLeft, chatColRight - wW), top: safeTop, bias: 2 });
+    // 3. Above composer right/left gutters
     if (compBox && compBox.top - wH - 12 >= safeTop) {
       const yAbove = Math.round(compBox.top - wH - 12);
       candidates.push({ id: "above-composer-right-gutter", left: Math.max(safeLeft, Math.min(chatColRight - wW, compBox.right - wW)), top: yAbove, bias: 4 });
       candidates.push({ id: "above-composer-left-gutter", left: Math.max(safeLeft, compBox.left), top: yAbove, bias: 6 });
     }
-    // 3. Top-right gutter inside chat column
-    candidates.push({ id: "top-right-gutter", left: Math.max(safeLeft, chatColRight - wW), top: safeTop, bias: 8 });
     // 4. Bottom-right margin
     candidates.push({ id: "bottom-right-margin", left: Math.max(safeLeft, chatColRight - wW), top: Math.max(safeTop, vh - wH - 12), bias: 10 });
     // 5. Header center compact
@@ -12207,6 +13306,8 @@ function createStudioPanel(options) {
 
     let best = null;
     let bestCost = Infinity;
+    let prevSlotCand = null;
+    const prevSlotId = state.lastAutoFallbackSlotId || "";
     for (let ci = 0; ci < candidates.length; ci += 1) {
       const c = candidates[ci];
       const left = Math.max(8, Math.min(Math.max(8, vw - wW - 8), Math.round(c.left)));
@@ -12225,41 +13326,57 @@ function createStudioPanel(options) {
       if (compBox) {
         cost += rectOverlapArea(r, compBox, 4) * 30;
       }
+      const entry = { id: c.id, left, top, cost };
+      if (prevSlotId && c.id === prevSlotId) prevSlotCand = entry;
       if (cost < bestCost) {
         bestCost = cost;
-        best = { id: c.id, left, top, cost };
+        best = entry;
       }
     }
-    return best || { id: "top-right-gutter", left: Math.max(safeLeft, chatColRight - wW), top: safeTop, cost: 0 };
+    // ~18% hysteresis prevents ping-pong hopping between comparable fallback slots on minor scroll/layout deltas
+    let chosen = best;
+    if (prevSlotCand && best && prevSlotCand.id !== best.id && prevSlotCand.cost < 200000) {
+      if (prevSlotCand.cost <= 0 || best.cost >= prevSlotCand.cost * 0.82) {
+        chosen = prevSlotCand;
+      }
+    }
+    const finalSlot = chosen || { id: "top-right-gutter", left: Math.max(safeLeft, chatColRight - wW), top: safeTop, cost: 0 };
+    state.lastAutoFallbackSlotId = finalSlot.id;
+    return finalSlot;
   }
 
   function buildOverlayDodgeSig(hm, overlays) {
     const ovStr = (Array.isArray(overlays) ? overlays : []).map((o) => `${o.left},${o.top},${o.right},${o.bottom}`).join(";");
     const modalFlag = hasVisibleNativeModal() ? 1 : 0;
-    return `${ovStr}|s:${hm.sidebarRight}|h:${hm.headerTop},${hm.headerBottom},${hm.headerRightClear},${hm.headerLeftOccupied}|d:${hm.drawerRightReserve}|v:${hm.vw},${hm.vh}|c:${hm.composerLeft},${hm.composerTop},${hm.composerBottom},${hm.composerRight}|m:${modalFlag}`;
+    const skipCompVert = normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header" && state.lastInlineHeaderParked;
+    const compPart = skipCompVert
+      ? `${hm.composerLeft},x,x,x,${hm.composerRight}`
+      : `${hm.composerLeft},${hm.composerTop},${hm.composerBottom},${hm.composerTrayTop},${hm.composerRight}`;
+    return `${ovStr}|s:${hm.sidebarRight}|h:${hm.headerTop},${hm.headerBottom},${hm.headerRightClear},${hm.headerLeftOccupied}|d:${hm.drawerRightReserve}|v:${hm.vw},${hm.vh}|c:${compPart}|m:${modalFlag}`;
   }
 
   function layoutWidgetsPaired(hmArg, overlaysArg, includeLimits, preCaptured) {
-    const canGlideW = Boolean(widgetMountEl && !dragState && !widgetResizeState);
-    const canGlideL = Boolean(includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState);
+    const noGlide = Boolean(preCaptured && preCaptured.noGlide);
+    const canGlideW = Boolean(!noGlide && widgetMountEl && !dragState && !widgetResizeState);
+    const canGlideL = Boolean(!noGlide && includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState);
     const prevW = preCaptured && preCaptured.prevW !== undefined ? preCaptured.prevW : (canGlideW ? captureWidgetVisualRect(widgetMountEl) : null);
     const prevL = preCaptured && preCaptured.prevL !== undefined ? preCaptured.prevL : (canGlideL ? captureWidgetVisualRect(limitsMountEl) : null);
-    if (canGlideW) cancelWidgetGlide(widgetMountEl);
-    if (canGlideL) cancelWidgetGlide(limitsMountEl);
-    const hm = hmArg || measureHostUiMetrics();
+    if (widgetMountEl && !dragState && !widgetResizeState) cancelWidgetGlide(widgetMountEl);
+    if (includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState) cancelWidgetGlide(limitsMountEl);
+    const hm = hmArg || measureHostUiMetrics({ allowCache: true });
     const overlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
-    applyWidgetPosition(hm, overlays, { deferGlide: true });
+    applyWidgetPosition(hm, overlays, { deferGlide: true, noGlide });
     if (includeLimits !== false) {
-      renderLimitsWidgetMount(hm, overlays, { deferGlide: true });
+      renderLimitsWidgetMount(hm, overlays, { deferGlide: true, noGlide });
     }
-    if (prevW) animateWidgetGlide(widgetMountEl, prevW);
-    if (prevL) animateWidgetGlide(limitsMountEl, prevL);
+    if (!noGlide && prevW) animateWidgetGlide(widgetMountEl, prevW);
+    if (!noGlide && prevL) animateWidgetGlide(limitsMountEl, prevL);
   }
 
-  function syncNativeOverlayDodgeIfChanged(hmPre) {
+  function syncNativeOverlayDodgeIfChanged(hmPre, syncOpts) {
     if (state.destroyed || !state.mounted || limitsDragState || limitsResizeState || dragState || widgetResizeState) return;
     if (!isAnyWidgetVisibleForDodge()) return;
-    const hm = hmPre || measureHostUiMetrics();
+    const hm = hmPre || measureHostUiMetrics({ allowCache: true });
     const overlays = collectNativeOverlayRects(hm.vw, hm.vh);
     const modalFlag = hasVisibleNativeModal() ? 1 : 0;
     const nextSnap = { hm, ov: overlays, modalFlag };
@@ -12268,10 +13385,10 @@ function createStudioPanel(options) {
     if (!isOverlayDodgeDeltaSignificant(state.lastOverlayDodgeSnap, nextSnap)) return;
     state.lastOverlayDodgeSig = sig;
     state.lastOverlayDodgeSnap = nextSnap;
-    layoutWidgetsPaired(hm, overlays, true);
+    layoutWidgetsPaired(hm, overlays, true, syncOpts && syncOpts.noGlide ? { noGlide: true } : undefined);
   }
 
-  function scheduleOverlayDodgeSync(delayMs) {
+  function scheduleOverlayDodgeSync(delayMs, syncOpts) {
     if (state.destroyed || !state.mounted || !isAnyWidgetVisibleForDodge()) return;
     if (overlayDodgeTimer && win && typeof win.clearTimeout === "function") {
       win.clearTimeout(overlayDodgeTimer);
@@ -12281,28 +13398,30 @@ function createStudioPanel(options) {
       if (!overlayDodgeRafId) {
         overlayDodgeRafId = win.requestAnimationFrame(() => {
           overlayDodgeRafId = 0;
-          syncNativeOverlayDodgeIfChanged();
+          syncNativeOverlayDodgeIfChanged(null, syncOpts);
         });
       }
       return;
     }
     if (!win || typeof win.setTimeout !== "function") {
-      syncNativeOverlayDodgeIfChanged();
+      syncNativeOverlayDodgeIfChanged(null, syncOpts);
       return;
     }
-    // 80ms dwell hysteresis prevents brief mouse hover sweeps from triggering ping-pong jumping
+    // Dwell hysteresis prevents brief mouse hover sweeps & minor outside-bubble mutations from triggering ping-pong jumping
     overlayDodgeTimer = win.setTimeout(() => {
       overlayDodgeTimer = null;
-      syncNativeOverlayDodgeIfChanged();
+      syncNativeOverlayDodgeIfChanged(null, syncOpts);
     }, typeof delayMs === "number" ? Math.max(delayMs, 80) : 80);
   }
 
   function applyWidgetPosition(hmArg, overlaysArg, layoutOpts) {
     if (!widgetMountEl) return;
     const deferGlide = Boolean(layoutOpts && layoutOpts.deferGlide);
-    const canGlide = !dragState && !widgetResizeState;
+    const noGlide = Boolean(layoutOpts && layoutOpts.noGlide);
+    const allowDodge = !dragState && !widgetResizeState;
+    const canGlide = allowDodge && !noGlide;
     const prevVisualRect = canGlide && !deferGlide ? captureWidgetVisualRect(widgetMountEl) : null;
-    if (canGlide && !deferGlide) cancelWidgetGlide(widgetMountEl);
+    if (allowDodge && !deferGlide) cancelWidgetGlide(widgetMountEl);
     const s = state.settings;
     const sui = spNormalizeStudioUi(s.studioUi);
     const dock = normalizeDockPosition(s.dockPosition);
@@ -12323,7 +13442,7 @@ function createStudioPanel(options) {
       return;
     }
 
-    const hm = hmArg || measureHostUiMetrics();
+    const hm = hmArg || measureHostUiMetrics({ allowCache: true });
     const drawerTop = hm.drawerRightReserve > 0 ? syncDrawerTopOffsetVar(hm) : 0;
     const preRect = measureWidgetBoxRect();
     const estW = preRect && preRect.width > 30 ? Math.round(preRect.width) : (s.viewMode === "medium" ? 276 : 220);
@@ -12351,6 +13470,7 @@ function createStudioPanel(options) {
     widgetMountEl.style.right = "";
     widgetMountEl.style.bottom = "";
     widgetMountEl.style.transform = "";
+    widgetMountEl.style.maxWidth = "";
 
     const wRect = wasCompact ? measureWidgetBoxRect() : preRect;
     const wW = wRect && wRect.width > 30 ? Math.round(wRect.width) : estW;
@@ -12362,6 +13482,9 @@ function createStudioPanel(options) {
     const resolvedOverlays = drawerOverlayRect ? baseOverlays.concat([drawerOverlayRect]) : baseOverlays;
     state.lastOverlayDodgeSig = buildOverlayDodgeSig(hm, baseOverlays);
     state.lastOverlayDodgeSnap = { hm, ov: baseOverlays, modalFlag: hasVisibleNativeModal() ? 1 : 0 };
+    let rightSplitPaneLeft = 0;
+    let inlineHeaderPlacedInBar = false;
+    let placeInlineHeaderFallbackSlot = null;
     // Bidirectional HUD collision avoidance: collect live Limits widget rect so TPS never overlaps Limits!
     const avoidExtra = [];
     if (limitsMountEl && limitsMountEl.className && !limitsMountEl.className.includes("rx-zen-hidden") && !limitsMountEl.className.includes("is-overlay-hidden")) {
@@ -12372,28 +13495,89 @@ function createStudioPanel(options) {
       }
     }
     const dodgeOpts = { hm, overlays: resolvedOverlays, avoidExtra, width: wW, height: wH, mode: isFloatingPos ? "floating" : dock };
+    state.lastInlineHeaderParked = false;
+    widgetMountEl.style.maxWidth = "";
     if (isFloatingPos) {
       const fx = Math.max(8, Math.round(s.floatX));
       const fy = Math.max(8, Math.round(s.floatY));
       widgetMountEl.style.left = `${fx}px`;
       widgetMountEl.style.top = `${fy}px`;
-      clampWidgetToViewport();
+      clampWidgetToViewport(hm);
       dodgeOpts.left = parseInt(widgetMountEl.style.left, 10) || fx;
       dodgeOpts.top = parseInt(widgetMountEl.style.top, 10) || fy;
     } else {
       widgetMountEl.className = `widget-wrap dock-${dock}${lockedCls}${uiModeCls}`;
       const safeLeft = hm.sidebarRight > 0 ? hm.sidebarRight + 16 : 16;
       const safeTop = hm.headerBottom + 12;
-      const effHeaderRightClear = keepVisibleForWidgetsDrawer && s.viewMode === "medium" ? Math.max(hm.headerRightClear, hm.drawerRightReserve + 10) : hm.headerRightClear;
-      const effHeaderFreeW = hm.headerFreeWidth;
+      rightSplitPaneLeft = hm.vw > 0 ? hm.vw : 0;
+      for (let oi = 0; oi < resolvedOverlays.length; oi += 1) {
+        const ov = resolvedOverlays[oi];
+        if (ov && !ov.__isDrawer && ov.right >= hm.vw - 36 && ov.height >= Math.round(hm.vh * 0.4) && ov.top < hm.headerBottom - 2 && ov.left > safeLeft + 80) {
+          rightSplitPaneLeft = Math.min(rightSplitPaneLeft, Math.round(ov.left));
+        }
+      }
+      let effHeaderRightClear = keepVisibleForWidgetsDrawer && s.viewMode === "medium" ? Math.max(hm.headerRightClear, hm.drawerRightReserve + 10) : hm.headerRightClear;
+      let effHeaderFreeW = hm.headerFreeWidth;
+      if (dock === "inline-header" && s.viewMode !== "medium" && rightSplitPaneLeft > 0 && rightSplitPaneLeft < hm.vw && (hm.vw - effHeaderRightClear > rightSplitPaneLeft - 6 || hm.headerLeftOccupied >= rightSplitPaneLeft - 16)) {
+        const splitMinX = hm.sidebarRight > 0 ? hm.sidebarRight + 10 : Math.max(10, hm.composerLeft > 0 ? hm.composerLeft - 120 : 10);
+        const splitGap = findWidestHeaderGap(hm.headerSpans, splitMinX, rightSplitPaneLeft - 6);
+        if (splitGap.width >= 74) {
+          effHeaderRightClear = Math.max(12, Math.round(hm.vw - splitGap.bestR + 12));
+          effHeaderFreeW = splitGap.width;
+          dodgeOpts.headerLeftBound = Math.round(splitGap.bestL + 8);
+        } else {
+          effHeaderFreeW = 0;
+        }
+      }
+      placeInlineHeaderFallbackSlot = () => {
+        // Tier 2: candidate-slot obstacle-scoring placer (never covers readable chat message text!)
+        let chatColRightEst = hm.vw - 22;
+        for (let oi = 0; oi < resolvedOverlays.length; oi += 1) {
+          const ov = resolvedOverlays[oi];
+          if (ov && ov.right >= hm.vw - 36 && ov.height >= Math.round(hm.vh * 0.35) && ov.left > safeLeft + 80) {
+            chatColRightEst = Math.min(chatColRightEst, Math.round(ov.left - 18));
+          }
+        }
+        const chatColWidth = Math.max(0, chatColRightEst - safeLeft);
+        const useCompactSlot = (hm.vw > 0 && hm.vw < 1080) || (chatColWidth > 0 && chatColWidth < 760);
+        const slotW = useCompactSlot ? Math.min(wW, 112) : wW;
+        if (useCompactSlot) {
+          widgetMountEl.className = `widget-wrap dock-${dock} is-compact-auto${lockedCls}${uiModeCls}`;
+        } else {
+          widgetMountEl.className = `widget-wrap dock-${dock}${lockedCls}${uiModeCls}`;
+        }
+        const pickedSlot = pickSmartAutoFallbackSlot(hm, slotW, wH, resolvedOverlays, avoidExtra);
+        widgetMountEl.style.top = `${pickedSlot.top}px`;
+        widgetMountEl.style.left = `${pickedSlot.left}px`;
+        widgetMountEl.style.right = "";
+        if (useCompactSlot) {
+          const maxExpandW = Math.max(slotW, Math.min(360, hm.vw - Math.max(8, pickedSlot.left) - 8));
+          widgetMountEl.style.maxWidth = `${maxExpandW}px`;
+        } else {
+          widgetMountEl.style.maxWidth = "";
+        }
+        dodgeOpts.mode = pickedSlot.id === "header-center-compact"
+          ? "inline-header"
+          : (pickedSlot.id === "bottom-right-margin" || pickedSlot.id === "above-composer-right-gutter"
+              ? "bottom-right"
+              : (pickedSlot.id === "above-composer-left-gutter" ? "bottom-left" : "top-left"));
+        dodgeOpts.width = slotW;
+        dodgeOpts.top = pickedSlot.top;
+        dodgeOpts.left = pickedSlot.left;
+        delete dodgeOpts.right;
+      };
+      inlineHeaderPlacedInBar = false;
       if (dock === "inline-header") {
         // Native header integration:
         // - Full flush pill when wW fits inside headerFreeWidth
-        // - Tier 1: Ultra-compact pill (.is-compact-auto: dot + XX TPS, ~68px) when 74px <= headerFreeWidth < wW
+        // - Tier 1: Ultra-compact pill (.is-compact-auto: up to 112px CSS max-width) when 74px <= headerFreeWidth < wW
         // - Tier 2: Obstacle-scoring zero-overlap fallback slot when even compact pill cannot fit in header
         const headerCanFitFull = s.viewMode !== "medium" && (hm.vw <= 0 || wW <= effHeaderFreeW);
         const headerCanFitCompact = s.viewMode !== "medium" && !headerCanFitFull && effHeaderFreeW >= 74;
         if (headerCanFitFull || headerCanFitCompact) {
+          inlineHeaderPlacedInBar = true;
+          state.lastInlineHeaderParked = true;
+          state.lastAutoFallbackSlotId = "";
           const hdrH = Math.max(28, hm.headerBottom - hm.headerTop);
           const vpFac = typeof state.viewportWidgetScale === "number" && Number.isFinite(state.viewportWidgetScale) ? state.viewportWidgetScale : 1;
           const zScale = Math.max(0.55, Math.min(1.6, ((Number(sui.widgetZoom) || 100) / 100) * vpFac / getEffectiveAppFactor()));
@@ -12401,20 +13585,33 @@ function createStudioPanel(options) {
             ? Math.round(26 * zScale)
             : (wRect && wRect.height >= 18 && wRect.height <= 64 ? Math.round(wRect.height) : Math.round(27 * zScale));
           const topVal = Math.max(4, Math.round(hm.headerTop + (hdrH - pillH) / 2));
+          let placedW = wW;
           if (headerCanFitCompact) {
             widgetMountEl.className = `widget-wrap dock-${dock} is-compact-auto${lockedCls}${uiModeCls}`;
-            dodgeOpts.width = Math.min(wW, 74);
+            placedW = Math.min(wW, Math.max(74, Math.min(112, effHeaderFreeW)));
+            dodgeOpts.width = placedW;
           }
+          const minRightBound = Math.max(8, Math.round(effHeaderRightClear));
+          const maxRightBound = Math.max(8, hm.vw - placedW - Math.max(8, hm.sidebarRight + 8));
+          const clampedRight = hm.vw > 0 ? Math.min(maxRightBound, minRightBound) : minRightBound;
+          widgetMountEl.style.left = "";
           widgetMountEl.style.top = `${topVal}px`;
-          widgetMountEl.style.right = `${effHeaderRightClear}px`;
+          widgetMountEl.style.right = `${clampedRight}px`;
+          if (headerCanFitCompact) {
+            const availHover = Math.max(placedW, Math.min(360, hm.vw - clampedRight - Math.max(8, hm.sidebarRight + 8)));
+            widgetMountEl.style.maxWidth = `${availHover}px`;
+          } else {
+            widgetMountEl.style.maxWidth = "";
+          }
           dodgeOpts.top = topVal;
-          dodgeOpts.right = effHeaderRightClear;
+          dodgeOpts.right = clampedRight;
         } else if (s.viewMode === "medium") {
           const popTop = hm.headerBottom + 6;
           const popRight = Math.max(14, effHeaderRightClear);
           widgetMountEl.className = `widget-wrap dock-${dock} is-header-popover${lockedCls}${uiModeCls}`;
           widgetMountEl.style.top = `${popTop}px`;
           widgetMountEl.style.right = `${popRight}px`;
+          widgetMountEl.style.maxWidth = "";
           dodgeOpts.mode = "top-right";
           dodgeOpts.top = popTop;
           dodgeOpts.right = popRight;
@@ -12422,20 +13619,7 @@ function createStudioPanel(options) {
           hideWidgetForDrawer();
           return;
         } else {
-          // Tier 2: candidate-slot obstacle-scoring placer (never covers readable chat message text!)
-          const useCompactSlot = hm.vw > 0 && hm.vw < 1080;
-          const slotW = useCompactSlot ? Math.min(wW, 92) : wW;
-          if (useCompactSlot) {
-            widgetMountEl.className = `widget-wrap dock-${dock} is-compact-auto${lockedCls}${uiModeCls}`;
-          }
-          const pickedSlot = pickSmartAutoFallbackSlot(hm, slotW, wH, resolvedOverlays, avoidExtra);
-          widgetMountEl.style.top = `${pickedSlot.top}px`;
-          widgetMountEl.style.left = `${pickedSlot.left}px`;
-          widgetMountEl.style.right = "";
-          dodgeOpts.mode = pickedSlot.id === "header-center-compact" ? "inline-header" : "top-left";
-          dodgeOpts.width = slotW;
-          dodgeOpts.top = pickedSlot.top;
-          dodgeOpts.left = pickedSlot.left;
+          placeInlineHeaderFallbackSlot();
         }
       } else if (dock === "top-right") {
         widgetMountEl.style.top = `${safeTop}px`;
@@ -12483,9 +13667,21 @@ function createStudioPanel(options) {
         dodgeOpts.right = 18;
       }
     }
-    if (canGlide) {
+    if (allowDodge) {
       applyOverlayDodgeToElement(widgetMountEl, dodgeOpts);
-      if (!deferGlide && prevVisualRect) animateWidgetGlide(widgetMountEl, prevVisualRect);
+      if (
+        inlineHeaderPlacedInBar &&
+        placeInlineHeaderFallbackSlot &&
+        rightSplitPaneLeft > 0 &&
+        rightSplitPaneLeft < hm.vw &&
+        widgetMountEl.classList &&
+        typeof widgetMountEl.classList.contains === "function" &&
+        widgetMountEl.classList.contains("is-overlay-hidden")
+      ) {
+        placeInlineHeaderFallbackSlot();
+        applyOverlayDodgeToElement(widgetMountEl, dodgeOpts);
+      }
+      if (canGlide && !deferGlide && prevVisualRect) animateWidgetGlide(widgetMountEl, prevVisualRect);
     }
   }
 
@@ -12496,7 +13692,7 @@ function createStudioPanel(options) {
     return typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect() : null;
   }
 
-  function clampWidgetToViewport() {
+  function clampWidgetToViewport(hmArg) {
     if (!widgetMountEl || !win || state.settings.layoutMode !== "floating") return;
     try {
       const vw = Number(win.innerWidth) || 0;
@@ -12511,14 +13707,15 @@ function createStudioPanel(options) {
       const curY = typeof state.settings.floatY === "number" ? state.settings.floatY : 18;
       const nextX = Math.min(maxX, Math.max(8, Math.round(curX)));
       let nextY = Math.min(maxY, Math.max(8, Math.round(curY)));
-      // Protect composer & Send button from being covered on window shrink
-      const hm = measureHostUiMetrics();
-      if (hm.composerRight > hm.composerLeft && hm.composerBottom > hm.composerTop) {
+      // Protect composer, native queue/approval tray & Send button from being covered on window shrink
+      const hm = hmArg || measureHostUiMetrics({ allowCache: true });
+      const effCompTop = hm.composerTrayTop > 0 && hm.composerTop > 0 ? Math.min(hm.composerTop, hm.composerTrayTop) : hm.composerTop;
+      if (hm.composerRight > hm.composerLeft && hm.composerBottom > effCompTop) {
         const wBox = { left: nextX, top: nextY, right: nextX + w, bottom: nextY + h };
-        const compBox = { left: hm.composerLeft, top: hm.composerTop, right: hm.composerRight, bottom: hm.composerBottom };
+        const compBox = { left: hm.composerLeft, top: effCompTop, right: hm.composerRight, bottom: hm.composerBottom };
         if (rectsOverlapWithPad(wBox, compBox, 6)) {
-          const liftedY = Math.max(Math.max(8, hm.headerBottom + 8), Math.round(hm.composerTop - h - 12));
-          if (liftedY + h <= hm.composerTop - 4) nextY = liftedY;
+          const liftedY = Math.max(Math.max(8, hm.headerBottom + 8), Math.round(effCompTop - h - 12));
+          if (liftedY + h <= effCompTop - 4) nextY = liftedY;
         }
       }
       widgetMountEl.style.left = `${nextX}px`;
@@ -12781,6 +13978,13 @@ function createStudioPanel(options) {
           const role = activeEl.getAttribute("data-role");
           const gf = activeEl.getAttribute("data-greet-field");
           const af = activeEl.getAttribute("data-app-field");
+          const ahf = activeEl.getAttribute("data-app-hex-field");
+          const cwc = activeEl.getAttribute("data-ctx-win-color");
+          const cwh = activeEl.getAttribute("data-ctx-win-hex");
+          const cwr = activeEl.getAttribute("data-ctx-win-range");
+          const snr = activeEl.getAttribute("data-snow-range");
+          const aur = activeEl.getAttribute("data-autumn-range");
+          const lir = activeEl.getAttribute("data-live-inline-range");
           const optF = activeEl.getAttribute("data-opt-field");
           const sysF = activeEl.getAttribute("data-sys-field");
           const limF = activeEl.getAttribute("data-limits-field");
@@ -12790,6 +13994,13 @@ function createStudioPanel(options) {
           if (role) focusedSel = `[data-role="${role}"]`;
           else if (gf) focusedSel = `[data-greet-field="${gf}"]`;
           else if (af) focusedSel = `[data-app-field="${af}"]`;
+          else if (ahf) focusedSel = `[data-app-hex-field="${ahf}"]`;
+          else if (cwc) focusedSel = `[data-ctx-win-color="${cwc}"]`;
+          else if (cwh) focusedSel = `[data-ctx-win-hex="${cwh}"]`;
+          else if (cwr) focusedSel = `[data-ctx-win-range="${cwr}"]`;
+          else if (snr) focusedSel = `[data-snow-range="${snr}"]`;
+          else if (aur) focusedSel = `[data-autumn-range="${aur}"]`;
+          else if (lir) focusedSel = `[data-live-inline-range="${lir}"]`;
           else if (optF) focusedSel = `[data-opt-field="${optF}"]`;
           else if (sysF) focusedSel = `[data-sys-field="${sysF}"]`;
           else if (limF) focusedSel = `[data-limits-field="${limF}"]`;
@@ -12831,6 +14042,15 @@ function createStudioPanel(options) {
       if (state.isOpen) {
         const newBody = modalMountEl.querySelector(".modal-body");
         if (newBody) newBody.scrollTop = navChanged ? 0 : prevScrollTop;
+        if (state.activeTab === "appearance" && typeof modalMountEl.querySelector === "function") {
+          const wpVid = modalMountEl.querySelector('video[data-wp-role="media"]');
+          if (wpVid) {
+            const wpRate = Number(state.appearanceDraft && state.appearanceDraft.wallpaper && state.appearanceDraft.wallpaper.playbackRate);
+            if (Number.isFinite(wpRate) && wpRate >= 0.25 && wpRate <= 2) {
+              try { wpVid.playbackRate = wpRate; } catch (_e) {}
+            }
+          }
+        }
       }
       if (state.isOpen && focusedSel) {
         let restored = null;
@@ -13577,24 +14797,56 @@ function createStudioPanel(options) {
     return JSON.stringify({
       appearance: spCloneAppearance(state.appearanceDraft),
       greeting: spCloneGreeting(state.greetingDraft),
+      customLabels: Array.isArray(state.settings.customLabels) ? state.settings.customLabels.map((l) => Object.assign({}, l)) : [],
     });
   }
 
   function applyAppearanceUndoSnapshot(rawJson) {
     const parsed = JSON.parse(rawJson);
+    let restoredLabels = null;
     if (parsed && typeof parsed === "object" && parsed.appearance) {
       state.appearanceDraft = spCloneAppearance(parsed.appearance);
       if (parsed.greeting && typeof parsed.greeting === "object") {
         state.greetingDraft = spCloneGreeting(parsed.greeting);
       }
+      if (Array.isArray(parsed.customLabels)) {
+        restoredLabels = parsed.customLabels.slice(0, 120).map((l) => Object.assign({}, l));
+      }
     } else {
       state.appearanceDraft = spCloneAppearance(parsed);
     }
+    if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(inspSaveTimer);
+      inspSaveTimer = null;
+    }
+    inspectorDragUndoCaptured = false;
     state.appearanceLivePreview = true;
+    const savedApp = spCloneAppearance(state.settings.appearance);
+    const nextOvs = Array.isArray(state.appearanceDraft.elementOverrides) ? state.appearanceDraft.elementOverrides : [];
+    const nextPaused = Boolean(state.appearanceDraft.overridesPaused);
+    const ovChanged =
+      JSON.stringify(savedApp.elementOverrides || []) !== JSON.stringify(nextOvs) ||
+      Boolean(savedApp.overridesPaused) !== nextPaused;
+    const labelsChanged = restoredLabels !== null &&
+      JSON.stringify(state.settings.customLabels || []) !== JSON.stringify(restoredLabels);
+    if (ovChanged || labelsChanged) {
+      const syncPatch = {};
+      if (ovChanged) {
+        savedApp.elementOverrides = nextOvs.map((o) => Object.assign({}, o));
+        savedApp.overridesPaused = nextPaused;
+        syncPatch.appearance = savedApp;
+      }
+      if (labelsChanged) {
+        syncPatch.customLabels = restoredLabels;
+      }
+      saveSettingsPatch(syncPatch, { preserveAppearanceDraft: true });
+    } else {
+      applyThemeToHost(state.appearanceDraft);
+    }
     state.appearanceDirty = recomputeAppearanceDirty();
     if (!state.appearanceDirty) state.pendingDirtyNav = null;
-    applyThemeFastToHost(state.appearanceDraft);
     syncTranslatorGreeting(state.greetingDraft);
+    if (state.pickerSelected) renderPickerMount();
   }
 
   function pushAppearanceUndo() {
@@ -13664,7 +14916,7 @@ function createStudioPanel(options) {
 
   function renderLimitsWidgetMount(hmArg, overlaysArg, layoutOpts) {
     if (!limitsMountEl) return;
-    const deferGlide = Boolean(layoutOpts && layoutOpts.deferGlide);
+    const deferGlide = Boolean(layoutOpts && (layoutOpts.deferGlide || layoutOpts.noGlide));
     const canGlide = !limitsDragState && !limitsResizeState;
     const prevVisualRect = canGlide && !deferGlide ? captureWidgetVisualRect(limitsMountEl) : null;
     if (canGlide && !deferGlide) cancelWidgetGlide(limitsMountEl);
@@ -13684,7 +14936,7 @@ function createStudioPanel(options) {
       ? "floating"
       : (lw.position === "inline-header" || lw.layout === "inline-header" ? "inline-header" : (lw.position || "top-right"));
     const posCls = effPos === "floating" ? "" : `pos-${effPos}`;
-    const hm = hmArg || measureHostUiMetrics();
+    const hm = hmArg || measureHostUiMetrics({ allowCache: true });
     const drawerTop = hm.drawerRightReserve > 0 ? syncDrawerTopOffsetVar(hm) : 0;
     const prevLimBox = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector(".rx-limits-box") : null;
     const prevLimRect = prevLimBox && typeof prevLimBox.getBoundingClientRect === "function" ? prevLimBox.getBoundingClientRect() : null;
@@ -13975,10 +15227,11 @@ function createStudioPanel(options) {
       const swarmCandidates = doc.querySelectorAll(
         '.swarm-tabbar, #swarm-pane header, #swarm-roster, [data-testid*="swarm"], [data-testid*="subagent"], [id*="swarm"], [class*="swarm"]'
       );
-      for (let i = 0; swarmCandidates && i < swarmCandidates.length && i < 48; i += 1) {
+      for (let i = (swarmCandidates ? swarmCandidates.length : 0) - 1, checked = 0; i >= 0 && checked < 64; i -= 1) {
         const el = swarmCandidates[i];
         if (!el || isUiOverlayNode(el) || isOtherPaneNode(el) || isHiddenAncestor(el, doc.body)) continue;
         if (typeof el.closest === "function" && el.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-markdown-root], [data-testid="user-message-content"], [data-testid="worked-for-collapsible"], .monaco-editor, code, pre')) continue;
+        checked += 1;
         const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
         if (!txt) continue;
         const elTid = typeof el.getAttribute === "function" ? String(el.getAttribute("data-testid") || "") : "";
@@ -14037,73 +15290,107 @@ function createStudioPanel(options) {
   function buildMainWorldIsRunningProbeScript() {
     return `(() => {
       try {
-        const focusedRoots = [];
-        const fallbackRoots = [];
-        const pushUnique = (arr, el) => { if (el && arr.indexOf(el) === -1) arr.push(el); };
-        const ae = document.activeElement;
-        if (ae && typeof ae.closest === "function") {
-          const aeBox = ae.closest('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer, form');
-          if (aeBox) {
-            pushUnique(focusedRoots, aeBox.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
-            pushUnique(focusedRoots, aeBox);
-          }
-        }
-        pushUnique(fallbackRoots, document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
-        pushUnique(fallbackRoots, document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer'));
-        const boolKeys = ["isRunning", "isGenerating", "isStreaming", "isAgentRunning", "isInvocationRunning", "canCancel", "isExecuting", "hasActiveSubagents", "isSwarmActive"];
-        const isVoiceAudioProps = (p) => Boolean(
-          p && ("audioPhase" in p || "hasMicrophone" in p || "isAudioStreamingAvailable" in p || "isSubmittingAudio" in p || "isFinalizing" in p)
-        );
-        const probeRoots = (roots) => {
-          let sawFalse = false;
-          for (let r = 0; r < roots.length; r += 1) {
-            let curEl = roots[r];
-            for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
-              const keys = Object.keys(curEl);
-              let fiber = null;
-              for (let ki = 0; ki < keys.length; ki += 1) {
-                if (keys[ki].startsWith("__reactFiber$") || keys[ki].startsWith("__reactInternalInstance$")) {
-                  fiber = curEl[keys[ki]];
-                  break;
+        if (typeof window.__rudexProbeAgentRunning !== "function") {
+          const probeFn = () => {
+            try {
+              const focusedRoots = [];
+              const fallbackRoots = [];
+              const pushUnique = (arr, el) => { if (el && arr.indexOf(el) === -1) arr.push(el); };
+              const ae = document.activeElement;
+              if (ae && typeof ae.closest === "function") {
+                const aeBox = ae.closest('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer, form');
+                if (aeBox) {
+                  pushUnique(focusedRoots, aeBox.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+                  pushUnique(focusedRoots, aeBox);
                 }
               }
-              let f = fiber;
-              for (let hop = 0; f && hop < 18; hop += 1) {
-                const p = f.memoizedProps || f.pendingProps;
-                if (p && typeof p === "object") {
-                  for (let bi = 0; bi < boolKeys.length; bi += 1) {
-                    const bk = boolKeys[bi];
-                    if (bk === "isStreaming" && isVoiceAudioProps(p)) continue;
-                    if (typeof p[bk] === "boolean") {
-                      if (p[bk] === true) return true;
-                      sawFalse = true;
+              pushUnique(fallbackRoots, document.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"]'));
+              pushUnique(fallbackRoots, document.querySelector('[data-testid="agent-input-box"], [data-rudex-theme-composer="1"], .surface-composer'));
+              const boolKeys = ["isRunning", "isGenerating", "isStreaming", "isAgentRunning", "isInvocationRunning", "canCancel", "isExecuting", "hasActiveSubagents", "isSwarmActive"];
+              const isVoiceAudioProps = (p) => Boolean(
+                p && ("audioPhase" in p || "hasMicrophone" in p || "isAudioStreamingAvailable" in p || "isSubmittingAudio" in p || "isFinalizing" in p)
+              );
+              const probeRoots = (roots) => {
+                let sawFalse = false;
+                for (let r = 0; r < roots.length; r += 1) {
+                  let curEl = roots[r];
+                  for (let elHop = 0; curEl && elHop < 5; elHop += 1) {
+                    const keys = Object.keys(curEl);
+                    let fiber = null;
+                    for (let ki = 0; ki < keys.length; ki += 1) {
+                      if (keys[ki].startsWith("__reactFiber$") || keys[ki].startsWith("__reactInternalInstance$")) {
+                        fiber = curEl[keys[ki]];
+                        break;
+                      }
                     }
+                    let f = fiber;
+                    for (let hop = 0; f && hop < 18; hop += 1) {
+                      const p = f.memoizedProps || f.pendingProps;
+                      if (p && typeof p === "object") {
+                        for (let bi = 0; bi < boolKeys.length; bi += 1) {
+                          const bk = boolKeys[bi];
+                          if (bk === "isStreaming" && isVoiceAudioProps(p)) continue;
+                          if (typeof p[bk] === "boolean") {
+                            if (p[bk] === true) return true;
+                            sawFalse = true;
+                          }
+                        }
+                      }
+                      f = f.return;
+                    }
+                    curEl = curEl.parentElement;
                   }
                 }
-                f = f.return;
+                return sawFalse ? false : null;
+              };
+              if (focusedRoots.length > 0) {
+                const focusedRes = probeRoots(focusedRoots);
+                if (typeof focusedRes === "boolean") return focusedRes;
               }
-              curEl = curEl.parentElement;
-            }
-          }
-          return sawFalse ? false : null;
-        };
-        if (focusedRoots.length > 0) {
-          const focusedRes = probeRoots(focusedRoots);
-          if (typeof focusedRes === "boolean") return focusedRes;
+              return probeRoots(fallbackRoots);
+            } catch (_e) {}
+            return null;
+          };
+          Object.defineProperty(window, "__rudexProbeAgentRunning", {
+            value: probeFn,
+            configurable: true,
+            enumerable: false,
+            writable: true,
+          });
         }
-        return probeRoots(fallbackRoots);
+        return window.__rudexProbeAgentRunning();
       } catch (_e) {}
       return null;
     })()`;
   }
 
-  function refreshMainWorldRunningState() {
+  function invokeMainWorldIsRunningProbe() {
+    if (state.destroyed || !webFrame || typeof webFrame.executeJavaScript !== "function") {
+      return Promise.resolve(null);
+    }
+    const callCode = mwRunningProbeInstalled
+      ? `(typeof window.__rudexProbeAgentRunning === "function" ? window.__rudexProbeAgentRunning() : "__RUDEX_NO_PROBE__")`
+      : buildMainWorldIsRunningProbeScript();
+    return Promise.resolve(webFrame.executeJavaScript(callCode, false)).then((res) => {
+      if (res === "__RUDEX_NO_PROBE__") {
+        mwRunningProbeInstalled = false;
+        return Promise.resolve(webFrame.executeJavaScript(buildMainWorldIsRunningProbeScript(), false)).then((r2) => {
+          mwRunningProbeInstalled = true;
+          return r2;
+        });
+      }
+      mwRunningProbeInstalled = true;
+      return res;
+    });
+  }
+
+  function refreshMainWorldRunningState(force) {
     if (state.destroyed || !webFrame || typeof webFrame.executeJavaScript !== "function") return;
     const now = Date.now();
-    if (mwRunningProbeInFlight || (now - mwRunningProbeLastAt) < 180) return;
+    if (mwRunningProbeInFlight || (!force && (now - mwRunningProbeLastAt) < 180)) return;
     mwRunningProbeInFlight = true;
     mwRunningProbeLastAt = now;
-    Promise.resolve(webFrame.executeJavaScript(buildMainWorldIsRunningProbeScript(), true))
+    invokeMainWorldIsRunningProbe()
       .then((res) => {
         if (state.destroyed) return;
         if (typeof res === "boolean") {
@@ -14298,11 +15585,46 @@ function createStudioPanel(options) {
     return null;
   }
 
-  function hasIdleNativeSendButtonNow() {
+  function getComposerHasContent(nativeComp) {
+    return Boolean(
+      nativeComp && nativeComp.container && (
+        (nativeComp.editable && typeof rv5ReadEditableText === "function" && rv5ReadEditableText(nativeComp.editable)) ||
+        hasComposerAttachments(nativeComp.container, nativeComp.editable)
+      )
+    );
+  }
+
+  function getCurrentCancelLatchKey() {
+    return String(state.activeChatKey || "__new__").trim().toLowerCase() || "__new__";
+  }
+
+  function recordEmptyComposerCancelLatch(activeScope) {
+    state.lastEmptyComposerCancelAt = Date.now();
+    state.lastEmptyComposerCancelKey = getCurrentCancelLatchKey();
+    state.lastEmptyComposerCancelScope = activeScope || null;
+  }
+
+  function clearEmptyComposerCancelLatch() {
+    state.lastEmptyComposerCancelAt = 0;
+    state.lastEmptyComposerCancelKey = "";
+    state.lastEmptyComposerCancelScope = null;
+  }
+
+  function hasActiveCancelLatch(activeScope) {
+    if (state.lastCancelClickAt > 0 && (nowHiRes() - state.lastCancelClickAt) < 4000) return false;
+    if (!state.lastEmptyComposerCancelAt) return false;
+    if (state.lastEmptyComposerCancelKey !== getCurrentCancelLatchKey()) return false;
+    if ((activeScope || null) !== (state.lastEmptyComposerCancelScope || null)) return false;
+    return (Date.now() - state.lastEmptyComposerCancelAt) < 180000;
+  }
+
+  function hasIdleNativeSendButtonNow(opts) {
     if (!doc || typeof doc.querySelectorAll !== "function") return false;
     try {
-      const rootScope = resolveActiveConversationScope() || doc;
+      const activeScope = (opts && "activeScope" in opts) ? opts.activeScope : resolveActiveConversationScope();
+      const rootScope = activeScope || doc;
       const sendBtns = rootScope.querySelectorAll('[data-testid="send-button"], [data-testid="input-send-button"], button.agy-send-button');
+      let foundIdleBtn = false;
       for (let i = 0; sendBtns && i < sendBtns.length; i += 1) {
         const b = sendBtns[i];
         if (!b) continue;
@@ -14312,18 +15634,214 @@ function createStudioPanel(options) {
         if (getA("aria-busy") === "true") continue;
         const probe = `${getA("data-testid")} ${getA("aria-label")} ${getA("title")} ${String(b.textContent || "")}`.replace(/\s+/g, " ").trim();
         if (/queue|enqueue|cancel|stop|abort|loading|pending|очеред|останов|отмен|прерв/i.test(probe)) continue;
-        return true;
+        foundIdleBtn = true;
+        break;
+      }
+      if (!foundIdleBtn) return false;
+      const nativeComp = (opts && "nativeComp" in opts)
+        ? opts.nativeComp
+        : (typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(rootScope) : null);
+      const hasCompContent = getComposerHasContent(nativeComp);
+      const mwFresh = state.mwAgentRunning === true && state.mwAgentRunningAt > 0 && (Date.now() - state.mwAgentRunningAt) < 2500;
+      const latchActive = hasActiveCancelLatch(activeScope);
+      // While the composer holds text or attachments, Antigravity swaps input-cancel-button for send-button even mid-run.
+      if (hasCompContent && ((latchActive && state.mwAgentRunning !== false) || Boolean(state.telemetry && state.telemetry.isGenerating) || mwFresh)) {
+        return false;
+      }
+      if (!hasCompContent && !(opts && opts.preserveLatch)) {
+        clearEmptyComposerCancelLatch();
+      }
+      return true;
+    } catch (_e) {}
+    return false;
+  }
+
+  function isActiveChatInSidebarRunningSection() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return false;
+    const activeKey = typeof state.activeChatKey === "string" ? state.activeChatKey.trim().toLowerCase() : "";
+    const rawTitle = typeof state.activeChatTitle === "string" ? state.activeChatTitle.replace(/\s+/g, " ").trim().toLowerCase() : "";
+    const activeTitle = rawTitle.replace(/(?:\.\.\.|…)+$/, "").trim();
+    if ((!activeKey || activeKey === "__new__") && activeTitle.length < 6) return false;
+    const activeIsUuid = typeof isUuidLike === "function" && isUuidLike(activeKey);
+    try {
+      const sidebars = [];
+      const pushSb = (el) => {
+        if (!el || sidebars.indexOf(el) !== -1) return;
+        if (hostEl && (el === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(el)))) return;
+        if (isHiddenAncestor(el, doc.body) || typeof el.querySelectorAll !== "function") return;
+        if (typeof el.getBoundingClientRect === "function") {
+          const sr = el.getBoundingClientRect();
+          if (sr && sr.width > 0 && sr.left > 140) return; // skip right-hand aux/subagent sidebar
+        }
+        sidebars.push(el);
+      };
+      const queried = doc.querySelectorAll('aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]');
+      for (let si = 0; queried && si < queried.length && sidebars.length < 4; si += 1) pushSb(queried[si]);
+      if (lastDetectedSidebarEl && lastDetectedSidebarEl.isConnected !== false) pushSb(lastDetectedSidebarEl);
+      if (sidebars.length === 0) {
+        const det = findDetectedLeftSidebarEl();
+        if (det && det.el) pushSb(det.el);
+      }
+      const RUNNING_HDR_RE = /^(?:running|in\s+progress|active|выполняется|выполняются|в\s+работе|активные)(?:\s*\(\d+\)|\s+\d+)?$/i;
+      const NON_RUNNING_HDR_RE = /^(?:waiting|idle|recent|inbox|completed|done|history|pinned|archived|projects?|workspaces?|all\s+chats|conversations|plugins?|automations?|ожидание|недавние|история|заверш[её]нные|готовые|проекты|все\s+чаты|чаты|плагины|автоматизации)(?:\s*\(\d+\)|\s+\d+)?$/i;
+      const ACTIVE_CLS_RE = /(?:^|\s)(?:is-active|active-chat|bg-sidebar-accent)(?=\s|$)/;
+      const ROW_ID_ATTRS = ["data-conversation-id", "data-cascade-id", "data-session-id", "data-chat-id", "href"];
+      const readUuidAttr = (node) => {
+        if (!node || typeof node.getAttribute !== "function") return "";
+        for (let ai = 0; ai < ROW_ID_ATTRS.length; ai += 1) {
+          const av = node.getAttribute(ROW_ID_ATTRS[ai]);
+          if (!av) continue;
+          const extracted = typeof extractConversationUuidFromUrl === "function" ? extractConversationUuidFromUrl(av) : "";
+          if (extracted) return extracted.toLowerCase();
+        }
+        return "";
+      };
+      for (let si = 0; si < sidebars.length; si += 1) {
+        const sb = sidebars[si];
+        let inRunning = false;
+        let sawRunning = false;
+        const nodes = sb.querySelectorAll("div, span, p, h2, h3, h4, h5, h6, button, a, li");
+        for (let ni = 0; nodes && ni < nodes.length && ni < 1200; ni += 1) {
+          const el = nodes[ni];
+          if (!el || isHiddenAncestor(el, sb)) continue;
+          const tag = String(el.tagName || "").toUpperCase();
+          const hasFewChildren = !el.children || el.children.length <= 1;
+          const rowUuid = readUuidAttr(el);
+          if (!rowUuid && hasFewChildren && tag !== "A") {
+            const ht = String(el.textContent || "").replace(/\s+/g, " ").trim();
+            if (ht.length >= 4 && ht.length <= 36) {
+              if (RUNNING_HDR_RE.test(ht)) { inRunning = true; sawRunning = true; continue; }
+              if (NON_RUNNING_HDR_RE.test(ht)) {
+                inRunning = false;
+                if (sawRunning) break;
+                continue;
+              }
+            }
+          }
+          if (!inRunning) continue;
+          if (activeIsUuid && rowUuid) {
+            if (rowUuid === activeKey) return true;
+            continue;
+          }
+          const ownRow = typeof el.closest === "function" ? el.closest("[data-conversation-id], [data-cascade-id], [data-session-id], [data-chat-id], a[href]") : null;
+          const ownUuid = ownRow ? readUuidAttr(ownRow) : "";
+          const hasConflictingUuid = Boolean(activeIsUuid && ownUuid && ownUuid !== activeKey);
+          if (hasConflictingUuid) continue;
+          const matchesActiveTitle = (node) => {
+            if (activeTitle.length < 6 || !node) return false;
+            const rawRowTxt = String(node.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+            const rowTxt = rawRowTxt.replace(/(?:\.\.\.|…)+$/, "").trim();
+            const isTrunc = rawRowTxt !== rowTxt;
+            return Boolean(rowTxt && (rowTxt === activeTitle || (isTrunc && rowTxt.length >= 10 && activeTitle.startsWith(rowTxt)) || (rawTitle !== activeTitle && activeTitle.length >= 10 && rowTxt.startsWith(activeTitle))));
+          };
+          if (typeof el.getAttribute === "function") {
+            const elRole = String(el.getAttribute("role") || "").toLowerCase();
+            const isRowEl = tag === "A" || tag === "BUTTON" || tag === "LI" || elRole === "listitem" || elRole === "treeitem" || elRole === "button" || elRole === "link" || elRole === "option" || Boolean(rowUuid);
+            const clsStr = typeof el.className === "string" ? el.className : "";
+            const isCurrent = isRowEl && (
+              el.getAttribute("aria-current") === "page" ||
+              el.getAttribute("aria-selected") === "true" ||
+              el.getAttribute("aria-pressed") === "true" ||
+              el.getAttribute("data-active") === "true" ||
+              el.getAttribute("data-selected") === "true" ||
+              el.getAttribute("data-state") === "active" ||
+              ACTIVE_CLS_RE.test(clsStr)
+            );
+            if (isCurrent) {
+              if (!activeIsUuid || ownUuid === activeKey || matchesActiveTitle(el)) return true;
+              if (activeTitle.length >= 6) {
+                const subLeaves = typeof el.querySelectorAll === "function" ? el.querySelectorAll("span, div, p") : null;
+                for (let li = 0; subLeaves && li < subLeaves.length && li < 12; li += 1) {
+                  if (subLeaves[li] && (!subLeaves[li].children || subLeaves[li].children.length <= 1) && matchesActiveTitle(subLeaves[li])) {
+                    return true;
+                  }
+                }
+              }
+            }
+          }
+          if (hasFewChildren && (tag === "SPAN" || tag === "DIV" || tag === "P" || tag === "A" || tag === "BUTTON") && matchesActiveTitle(el)) {
+            return true;
+          }
+        }
       }
     } catch (_e) {}
     return false;
   }
 
-  function hasLiveDomAgentRunningSignal() {
-    if (!doc || typeof doc.querySelectorAll !== "function") return false;
+  const RUDEX_HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:выполня(?:ет(?:ся)?|ют(?:ся)?)\s+[1-9]\d*\s+задач\S*|running\s+[1-9]\d*\s+(?:background\s+)?tasks?|waiting\s+on\s+[1-9]\d*\s+(?:background\s+)?(?:tasks?|subagents?|agents?|workers?|commands?))(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|background\s+tasks?|agents?\s+working|subagents?\s+running|(?:background\s+)?tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
+  const RUDEX_IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|started\s+\d+\s+subagents?|invoked\s+subagent:|запущен[оаы]?\s+(?:\d+\s+)?субагент\S*|show\s+\d+\s+more\s+subagents?|показать\s+ещ[её]\s+\d+\s+субагент\S*|subagent\s+ended|субагент\S*\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
+  const RUDEX_ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+(?:subagents?|(?:background\s+)?tasks?)|starting\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|commands|timer|timers|browser|tool|tasks?|background)|waiting\s+on\s+(?:[1-9]\d*\s+)?(?:background\s+)?(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|commands|timer|timers|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполняют|выполнение\s+команды|пишет|запускает\S*\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ|задач)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
+  const RUDEX_TIMER_OR_WAIT_FOOTER_RE = /^(?:ожидание|waiting)\s*:\s*\S+|\btimer\b[^.\n]{0,40}\bleft\b|таймер\S*[^.\n]{0,40}остал\S*/i;
+  const RUDEX_QUEUE_OR_BG_BAR_RE = /(?:сообщени[ея]\s+в\s+очереди|отправится\s+после\s+завершения|queued\s+messages?|will\s+send\s+after\s+agent|waiting\s+(?:for|on)\s+(?:[1-9]\d*\s+)?(?:background\s+)?(?:subagents?|agents?|workers?|swarm|messages?|tasks?|commands?|timers?)|(?:ожидание|waiting)\s*:\s*\d|\btimer\b[^.\n]{0,40}\bleft\b|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|задач|фонов|команд|таймер)|жд[её]т\s+(?:сообщени|агент|задач|таймер)|[1-9]\d*\s+(?:background\s+)?tasks?\s+running|[1-9]\d*\s+background\s+tasks?|выполня(?:ет(?:ся)?|ют(?:ся)?)\s+[1-9]\d*\s+задач\S*|[1-9]\d*\s+задач\S*\s+выполняет)/i;
+  const RUDEX_STOP_OR_QUEUE_LABEL_RE = /^(?:stop(?:\s*\(|$|\s+(?:all|generat|respond|stream|agent|exec|task|swarm|subagent))|cancel(?:\s*\(|$|\s+(?:all|invoc|generat|request|task|swarm|subagent))|queue(?:\s+message)?(?:\s*\(|$|\s+until)|остановить(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|агент|работ|рой|субагент))|прервать(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|работ))|отмен(?:а|ить)(?:\s*\(|$|\s+(?:генерац|запрос|работ))|отправить\s+в\s+очередь|(?:добавить|поставить(?:\s+сообщение)?)\s+в\s+очередь|в\s+очередь(?:\s*\(|\s+до\s+завершения|$))/i;
+
+  function wrapperHasRunningFooterLeaf(wrapper) {
+    if (!wrapper || isHiddenAncestor(wrapper, doc.body) || (hostEl && (wrapper === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(wrapper))))) {
+      return false;
+    }
+    if (typeof wrapper.querySelector === "function" && wrapper.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"]')) {
+      return false;
+    }
+    const whole = String(wrapper.textContent || "").replace(/\s+/g, " ").trim();
+    if (whole.length >= 6 && whole.length <= 100 && !hasMarkdownRootAncestor(wrapper, doc.body)) {
+      if ((RUDEX_HAS_ACTIVE_COUNT_RE.test(whole) || RUDEX_TIMER_OR_WAIT_FOOTER_RE.test(whole)) && !RUDEX_IDLE_OR_USER_WAIT_RE.test(whole)) {
+        return true;
+      }
+    }
+    if (typeof wrapper.querySelectorAll === "function") {
+      const leaves = wrapper.querySelectorAll("span, div, p, button");
+      for (let i = (leaves ? leaves.length : 0) - 1, checked = 0; i >= 0 && checked < 40; i -= 1) {
+        const lf = leaves[i];
+        if (!lf || (lf.children && lf.children.length > 1) || hasMarkdownRootAncestor(lf, wrapper) || isHiddenAncestor(lf, doc.body)) continue;
+        checked += 1;
+        const lt = String(lf.textContent || "").replace(/\s+/g, " ").trim();
+        if (lt.length >= 6 && lt.length <= 100 && (RUDEX_HAS_ACTIVE_COUNT_RE.test(lt) || RUDEX_TIMER_OR_WAIT_FOOTER_RE.test(lt)) && !RUDEX_IDLE_OR_USER_WAIT_RE.test(lt)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function detectLiveDomAgentRunningState(opts) {
+    const out = { isRunning: false, hasCancelBtn: false, isThinking: false, nativeComp: null };
+    if (!doc || typeof doc.querySelectorAll !== "function") return out;
     try {
-      const activeScope = resolveActiveConversationScope();
-      const queryRoot = activeScope || doc;
-      const busyBtns = queryRoot.querySelectorAll('[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]');
+      const activeScope = (opts && "activeScope" in opts) ? opts.activeScope : resolveActiveConversationScope();
+      const queryRoot = (opts && opts.queryRoot) || activeScope || doc;
+      const includeSendPending = Boolean(opts && opts.includeSendPending);
+      const detectThinking = Boolean(opts && opts.detectThinking);
+
+      let lastR = (opts && "prefilteredLastResp" in opts) ? opts.prefilteredLastResp : null;
+      if (!(opts && "prefilteredLastResp" in opts)) {
+        const resps = queryRoot.querySelectorAll('[data-testid="agent-response"]');
+        for (let i = (resps ? resps.length : 0) - 1; i >= 0; i -= 1) {
+          const r = resps[i];
+          if (!r || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(r))) continue;
+          if (!isHiddenAncestor(r, doc.body)) {
+            lastR = r;
+            break;
+          }
+        }
+      }
+
+      if (detectThinking && lastR && typeof lastR.querySelectorAll === "function") {
+        const tEls = lastR.querySelectorAll('h6, [role="status"], [data-testid*="status"]');
+        for (let i = 0; tEls && i < tEls.length; i += 1) {
+          const el = tEls[i];
+          if (!el || hasMarkdownRootAncestor(el, lastR) || isHiddenAncestor(el, doc.body)) continue;
+          const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+          if (txt && txt.length <= 120 && !RUDEX_IDLE_OR_USER_WAIT_RE.test(txt) && RUDEX_ACTIVE_STATUS_RE.test(txt) && /thinking|думает/i.test(txt)) {
+            out.isThinking = true;
+            break;
+          }
+        }
+      }
+
+      const busySel = includeSendPending
+        ? '[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="send-button-loading"], [data-testid="send-button-pending"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]'
+        : '[data-testid="input-cancel-button"], [data-testid="cancel-invocation-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="queue-message-button"], [data-testid="send-button-queue"], [data-testid="input-queue-button"], [data-testid="cancel-subagent-button"], [data-testid="stop-subagent-button"], [data-testid="agent-loading"]';
+      const busyBtns = queryRoot.querySelectorAll(busySel);
       for (let i = 0; busyBtns && i < busyBtns.length; i += 1) {
         const b = busyBtns[i];
         if (!b) continue;
@@ -14333,14 +15851,39 @@ function createStudioPanel(options) {
           if (b.closest('aside, nav, [role="dialog"], [role="alertdialog"], [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]')) continue;
           if (!b.closest('[data-rudex-theme-composer="1"], [data-testid="composer"], .composer-container, .surface-composer, [data-testid="agent-input-box"], [data-testid="chat-container"], [data-testid="conversation-view"], main')) continue;
         }
-        if (!isHiddenAncestor(b, doc.body)) return true;
+        if (!isHiddenAncestor(b, doc.body)) {
+          if (bTid === "input-cancel-button" || bTid === "cancel-invocation-button") {
+            out.hasCancelBtn = true;
+            recordEmptyComposerCancelLatch(activeScope);
+          }
+          out.isRunning = true;
+          if (out.hasCancelBtn || !detectThinking) return out;
+        }
       }
-      if (hasActiveSwarmOrSubagentsInDom()) return true;
-      // Also check composer stop/cancel/queue buttons by aria-label/title (covers active subagent & div composer states!)
+      if (out.isRunning) return out;
+      const nowScanMs = Date.now();
+      const scanChatKey = String(state.activeChatKey || "__new__").toLowerCase();
+      const useIdleCache = Boolean(
+        opts && opts.allowIdleFallbackCache === true &&
+        idleFallbackRunCache.at > 0 &&
+        (nowScanMs - idleFallbackRunCache.at) < 1000 &&
+        idleFallbackRunCache.chatKey === scanChatKey &&
+        idleFallbackRunCache.scope === (activeScope || null) &&
+        (!domObserver || idleFallbackRunCache.domVer === domMutationVersion)
+      );
+      if (useIdleCache) {
+        if (idleFallbackRunCache.isRunning) { out.isRunning = true; return out; }
+      } else {
+        const heavyRunning = Boolean(hasActiveSwarmOrSubagentsInDom() || isActiveChatInSidebarRunningSection());
+        idleFallbackRunCache = { at: nowScanMs, domVer: domMutationVersion, chatKey: scanChatKey, scope: activeScope || null, isRunning: heavyRunning };
+        if (heavyRunning) { out.isRunning = true; return out; }
+      }
+
       const compBtnSet = new Set();
       const labeledBtns = queryRoot.querySelectorAll('form button[aria-label], [data-testid="composer"] button[aria-label], .composer-container button[aria-label], [data-rudex-theme-composer="1"] button[aria-label], [data-rudex-theme-composer="1"] button[title]');
       for (let i = 0; labeledBtns && i < labeledBtns.length; i += 1) compBtnSet.add(labeledBtns[i]);
-      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(activeScope || doc) : null;
+      const nc = typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(queryRoot) : null;
+      out.nativeComp = nc;
       if (nc && nc.container && typeof nc.container.querySelectorAll === "function") {
         const ncBtns = nc.container.querySelectorAll("button[aria-label], button[title], button[data-testid]");
         for (let i = 0; ncBtns && i < ncBtns.length; i += 1) compBtnSet.add(ncBtns[i]);
@@ -14351,62 +15894,79 @@ function createStudioPanel(options) {
         const lbl = typeof b.getAttribute === "function" ? ((b.getAttribute("aria-label") || b.getAttribute("title") || "").replace(/\s+/g, " ").trim()) : "";
         const tid = typeof b.getAttribute === "function" ? String(b.getAttribute("data-testid") || "").toLowerCase() : "";
         if (/voice|mic|dictat|record|голос|диктов|запис/i.test(lbl)) continue;
-        if (
-          tid === "queue-message-button" ||
-          tid === "send-button-queue" ||
-          tid === "input-queue-button" ||
-          (lbl && /^(?:stop(?:\s*\(|$|\s+(?:all|generat|respond|stream|agent|exec|task|swarm|subagent))|cancel(?:\s*\(|$|\s+(?:all|invoc|generat|request|task|swarm|subagent))|queue(?:\s+message)?(?:\s*\(|$|\s+until)|остановить(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|агент|работ|рой|субагент))|прервать(?:\s*\(|$|\s+(?:вс[её]х?|генерац|ответ|работ))|отмен(?:а|ить)(?:\s*\(|$|\s+(?:генерац|запрос|работ))|отправить\s+в\s+очередь|(?:добавить|поставить(?:\s+сообщение)?)\s+в\s+очередь|в\s+очередь(?:\s*\(|\s+до\s+завершения|$))/i.test(lbl))
-        ) {
-          return true;
+        if (tid === "queue-message-button" || tid === "send-button-queue" || tid === "input-queue-button" || (lbl && RUDEX_STOP_OR_QUEUE_LABEL_RE.test(lbl))) {
+          out.isRunning = true;
+          return out;
         }
       }
-      const HAS_ACTIVE_COUNT_RE = /(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:active|working|running|активно|активных|в\s+работе|работает|работают)\s*[:·]?\s*[1-9]\d*(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:выполня(?:ет(?:ся)?|ют(?:ся)?)\s+[1-9]\d*\s+задач\S*|running\s+[1-9]\d*\s+(?:background\s+)?tasks?|waiting\s+on\s+[1-9]\d*\s+(?:background\s+)?(?:tasks?|subagents?|agents?|workers?|commands?))(?![a-zA-Zа-яА-ЯёЁ0-9_])|(?<![a-zA-Zа-яА-ЯёЁ0-9_])[1-9]\d*\s+(?:active|working|running|background\s+tasks?|agents?\s+working|subagents?\s+running|(?:background\s+)?tasks?\s+running|активн\S*|работа\S*|в\s+работе|агент\S*\s+работа\S*|субагент\S*\s+работа\S*|задач\S*\s+выполняет\S*)(?![a-zA-Zа-яА-ЯёЁ0-9_])/i;
-      const IDLE_OR_USER_WAIT_RE = /waiting\s+for\s+(?:user|your|you)\b|waiting\s+for\s+(?:command\s+)?(?:approval|permission|confirmation)\b|ожидан\S*\s+(?:ввода|вашего|подтверждени\S*|разрешени\S*|завершения\s+входа)|started\s+\d+\s+subagents?|invoked\s+subagent:|запущен[оаы]?\s+(?:\d+\s+)?субагент\S*|show\s+\d+\s+more\s+subagents?|показать\s+ещ[её]\s+\d+\s+субагент\S*|subagent\s+ended|субагент\S*\s+завершил|\b(?:completed|finished|done)\b|завершено|выполнено|готово/i;
-      const ACTIVE_STATUS_RE = /agent\s+working|агент\s+работает|(?<![a-zA-Zа-яА-ЯёЁ0-9_])(?:working|generating|thinking|streaming|swarm\s+running)(?![a-zA-Zа-яА-ЯёЁ0-9_])|\brunning(?:\.{3}|\b)|\btasks?\s+running\b|running\s+[1-9]\d*\s+(?:subagents?|(?:background\s+)?tasks?)|starting\s+[1-9]\d*\s+subagents?|waiting\s+for\s+(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|commands|timer|timers|browser|tool|tasks?|background)|waiting\s+on\s+(?:[1-9]\d*\s+)?(?:background\s+)?(?:subagent|response|subagents|agents?|workers?|swarm|messages?|command|commands|timer|timers|browser|tool|tasks?|background)|waiting\s+on\s+the\s+board|using\s+browser|работает|работают|думает|генерац|выполняет|выполняют|выполнение\s+команды|пишет|запускает\S*\s+(?:[1-9]\d*\s+)?субагент|спит\s+на\s+доске|жд[её]т\s+(?:сообщени|агент|воркер|субагент|ответ|задач)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|ответ|завершени|таймер|браузер|задач|фонов|команд)/i;
-      // Check visible streaming / waiting-for-subagent status inside the latest agent response if pollStream hasn't ticked yet
-      const resps = queryRoot.querySelectorAll('[data-testid="agent-response"]');
-      if (resps && resps.length > 0) {
-        const lastR = resps[resps.length - 1];
-        if (lastR && !isHiddenAncestor(lastR, doc.body) && typeof lastR.querySelectorAll === "function") {
-          const statusEls = lastR.querySelectorAll('h6, [role="status"], [data-testid*="status"]');
-          for (let i = 0; statusEls && i < statusEls.length; i += 1) {
-            if (!statusEls[i] || hasMarkdownRootAncestor(statusEls[i], lastR) || isHiddenAncestor(statusEls[i], doc.body)) continue;
-            const t = (statusEls[i].textContent || "").replace(/\s+/g, " ").trim();
-            if (t && t.length <= 120 && (HAS_ACTIVE_COUNT_RE.test(t) || (!IDLE_OR_USER_WAIT_RE.test(t) && ACTIVE_STATUS_RE.test(t)))) {
-              return true;
-            }
-          }
-          // Footer active-task / active-subagent line in Antigravity 2.39+ (e.g. "Выполняется 1 задача", "6 subagents running") rendered as plain span/div/button outside markdown
-          const tailEls = lastR.querySelectorAll("span, div, p, button");
-          const tailStart = Math.max(0, (tailEls ? tailEls.length : 0) - 60);
-          for (let i = (tailEls ? tailEls.length : 0) - 1; i >= tailStart; i -= 1) {
-            const te = tailEls[i];
-            if (!te || (te.children && te.children.length > 1) || hasMarkdownRootAncestor(te, lastR) || isHiddenAncestor(te, doc.body)) continue;
-            const tt = (te.textContent || "").replace(/\s+/g, " ").trim();
-            if (tt.length >= 6 && tt.length <= 80 && HAS_ACTIVE_COUNT_RE.test(tt) && !IDLE_OR_USER_WAIT_RE.test(tt)) {
-              return true;
-            }
-          }
-          const afterR = lastR.nextElementSibling;
-          if (afterR && !isHiddenAncestor(afterR, doc.body) && (!hostEl || !hostEl.contains(afterR))) {
-            const at = (afterR.textContent || "").replace(/\s+/g, " ").trim();
-            if (at.length >= 6 && at.length <= 80 && HAS_ACTIVE_COUNT_RE.test(at) && !IDLE_OR_USER_WAIT_RE.test(at)) {
-              return true;
-            }
-          }
-          const busyNodes = lastR.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin, [role="progressbar"], [data-testid*="spinner"]');
-          for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
-            const bn = busyNodes[i];
-            if (!bn || hasMarkdownRootAncestor(bn, lastR) || isHiddenAncestor(bn, doc.body)) continue;
-            if (typeof bn.getAttribute === "function" && bn.getAttribute("role") === "progressbar") {
-              const vNow = bn.getAttribute("aria-valuenow");
-              if (vNow !== null && vNow !== "" && bn.getAttribute("data-state") !== "indeterminate") continue;
-            }
-            return true;
+
+      if (lastR && !isHiddenAncestor(lastR, doc.body) && typeof lastR.querySelectorAll === "function") {
+        const statusEls = lastR.querySelectorAll('h6, [role="status"], [data-testid*="status"]');
+        for (let i = 0; statusEls && i < statusEls.length; i += 1) {
+          if (!statusEls[i] || hasMarkdownRootAncestor(statusEls[i], lastR) || isHiddenAncestor(statusEls[i], doc.body)) continue;
+          const t = (statusEls[i].textContent || "").replace(/\s+/g, " ").trim();
+          if (t && t.length <= 120 && (RUDEX_HAS_ACTIVE_COUNT_RE.test(t) || (!RUDEX_IDLE_OR_USER_WAIT_RE.test(t) && (RUDEX_ACTIVE_STATUS_RE.test(t) || RUDEX_TIMER_OR_WAIT_FOOTER_RE.test(t))))) {
+            out.isRunning = true;
+            if (/thinking|думает/i.test(t)) out.isThinking = true;
+            return out;
           }
         }
+        // Bounded reverse traversal of trailing non-markdown children (avoids materializing querySelectorAll over large responses)
+        if (lastR.children && lastR.children.length > 0) {
+          const stack = [];
+          const rootKids = lastR.children;
+          for (let ki = Math.max(0, rootKids.length - 12); ki < rootKids.length; ki += 1) {
+            stack.push(rootKids[ki]);
+          }
+          let checkedTail = 0;
+          while (stack.length > 0 && checkedTail < 60) {
+            const te = stack.pop();
+            if (!te || te.nodeType !== 1 && typeof te.tagName !== "string") continue;
+            if (typeof te.hasAttribute === "function" && te.hasAttribute("data-markdown-root")) continue;
+            if (isHiddenAncestor(te, lastR)) continue;
+            const tTag = String(te.tagName || "").toUpperCase();
+            const tKids = te.children;
+            if ((!tKids || tKids.length <= 1) && (tTag === "SPAN" || tTag === "DIV" || tTag === "P" || tTag === "BUTTON")) {
+              checkedTail += 1;
+              const tt = (te.textContent || "").replace(/\s+/g, " ").trim();
+              if (tt.length >= 6 && tt.length <= 100 && (RUDEX_HAS_ACTIVE_COUNT_RE.test(tt) || RUDEX_TIMER_OR_WAIT_FOOTER_RE.test(tt)) && !RUDEX_IDLE_OR_USER_WAIT_RE.test(tt)) {
+                out.isRunning = true;
+                return out;
+              }
+            }
+            if (tKids && tKids.length > 0) {
+              for (let ci = Math.max(0, tKids.length - 16); ci < tKids.length; ci += 1) {
+                stack.push(tKids[ci]);
+              }
+            }
+          }
+        }
+        const sibRoots = [lastR, lastR.parentElement];
+        for (let sri = 0; sri < sibRoots.length; sri += 1) {
+          const base = sibRoots[sri];
+          if (!base || base === doc.body || base === queryRoot) continue;
+          let afterR = base.nextElementSibling;
+          for (let ah = 0; afterR && ah < 3; ah += 1, afterR = afterR.nextElementSibling) {
+            if (wrapperHasRunningFooterLeaf(afterR)) {
+              out.isRunning = true;
+              return out;
+            }
+          }
+        }
+        const busyNodes = lastR.querySelectorAll('[aria-busy="true"], svg.animate-spin, .animate-spin, [role="progressbar"], [data-testid*="spinner"]');
+        for (let i = 0; busyNodes && i < busyNodes.length; i += 1) {
+          const bn = busyNodes[i];
+          if (!bn || hasMarkdownRootAncestor(bn, lastR) || isHiddenAncestor(bn, doc.body)) continue;
+          if (typeof bn.getAttribute === "function" && bn.getAttribute("role") === "progressbar") {
+            const vNow = bn.getAttribute("aria-valuenow");
+            if (vNow !== null && vNow !== "" && bn.getAttribute("data-state") !== "indeterminate") continue;
+          }
+          out.isRunning = true;
+          return out;
+        }
       }
-      // If Antigravity's native "Queued message(s) / Сообщение(я) в очереди" or active subagent/background-task bar is visible above the composer, the agent is running
+
+      // Tail-first scan of composer surroundings for native "Сообщение(я) в очереди" / "Waiting on N subagents" / background-task bars
       if (nc && nc.container) {
         let scope = nc.container;
         for (let hop = 0; hop < 3 && scope.parentElement; hop += 1) {
@@ -14417,37 +15977,48 @@ function createStudioPanel(options) {
           if (typeof par.querySelector === "function" && par.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"]')) break;
           scope = par;
         }
-        const QUEUE_OR_BG_BAR_RE = /(?:сообщени[ея]\s+в\s+очереди|отправится\s+после\s+завершения|queued\s+messages?|will\s+send\s+after\s+agent|waiting\s+(?:for|on)\s+(?:[1-9]\d*\s+)?(?:background\s+)?(?:subagents?|agents?|workers?|swarm|messages?|tasks?|commands?|timers?)|ожидан\S*\s+(?:субагент|агент|воркер|роя|сообщени|задач|фонов|команд)|жд[её]т\s+(?:сообщени|агент|задач)|[1-9]\d*\s+(?:background\s+)?tasks?\s+running|[1-9]\d*\s+background\s+tasks?|выполня(?:ет(?:ся)?|ют(?:ся)?)\s+[1-9]\d*\s+задач\S*|[1-9]\d*\s+задач\S*\s+выполняет)/i;
         if (scope && typeof scope.querySelectorAll === "function") {
           const qEls = scope.querySelectorAll("span, div, p, button");
-          for (let qi = 0; qEls && qi < qEls.length && qi < 72; qi += 1) {
+          for (let qi = (qEls ? qEls.length : 0) - 1, checked = 0; qi >= 0 && checked < 72; qi -= 1) {
             const qe = qEls[qi];
             if (!qe || (hostEl && typeof hostEl.contains === "function" && hostEl.contains(qe))) continue;
             if (nc.editable && (qe === nc.editable || (typeof nc.editable.contains === "function" && nc.editable.contains(qe)))) continue;
             if (isHiddenAncestor(qe, doc.body)) continue;
+            checked += 1;
             const qt = String(qe.textContent || "").replace(/\s+/g, " ").trim();
             if (qt.length >= 6 && qt.length <= 180) {
-              const explicitQueueOrBg = QUEUE_OR_BG_BAR_RE.test(qt);
-              if (explicitQueueOrBg || (HAS_ACTIVE_COUNT_RE.test(qt) && !IDLE_OR_USER_WAIT_RE.test(qt))) {
-                return true;
+              if (RUDEX_QUEUE_OR_BG_BAR_RE.test(qt) || (RUDEX_HAS_ACTIVE_COUNT_RE.test(qt) && !RUDEX_IDLE_OR_USER_WAIT_RE.test(qt))) {
+                out.isRunning = true;
+                return out;
               }
             }
           }
         }
       }
     } catch (_e) {}
-    return false;
+    return out;
+  }
+
+  function hasLiveDomAgentRunningSignal() {
+    return detectLiveDomAgentRunningState({ includeSendPending: false, detectThinking: false }).isRunning;
   }
 
   function isAgentRunningNow() {
-    if (hasLiveDomAgentRunningSignal()) return true;
+    const activeScope = resolveActiveConversationScope();
+    const domRun = detectLiveDomAgentRunningState({ activeScope, includeSendPending: false, detectThinking: false });
+    if (domRun.isRunning) return true;
     const mwFresh = state.mwAgentRunning === true && state.mwAgentRunningAt > 0;
     const mwAge = mwFresh ? (Date.now() - state.mwAgentRunningAt) : Infinity;
-    // When Stop is gone and the normal native Send button is visible with zero DOM busy signals,
-    // ignore post-token telemetry.isGenerating grace lag and stale >450ms mwAgentRunning so messages
-    // sent right after the agent finishes go straight to chat instead of sticking as Live Edits.
-    if (hasIdleNativeSendButtonNow()) {
+    const nativeComp = domRun.nativeComp || (typeof rv5FindNativeComposer === "function" ? rv5FindNativeComposer(activeScope || doc) : null);
+    const hasCompContent = getComposerHasContent(nativeComp);
+    const latchActive = hasActiveCancelLatch(activeScope);
+    // When composer is genuinely empty and only the idle native Send button is visible with zero DOM busy signals,
+    // clear the cancel latch and ignore stale post-token telemetry.isGenerating lag.
+    if (hasIdleNativeSendButtonNow({ activeScope, nativeComp })) {
       return mwFresh && mwAge < 450;
+    }
+    if (latchActive && hasCompContent && state.mwAgentRunning !== false) {
+      return true;
     }
     return Boolean(state.telemetry && state.telemetry.isGenerating) || (mwFresh && mwAge < 900);
   }
@@ -14479,12 +16050,22 @@ function createStudioPanel(options) {
       scheduleOrphanLiveEditFlush(1200);
       return false;
     }
-    if (hasLiveDomAgentRunningSignal() || isAgentRunningNow() || isSendPendingNow()) {
+    if (isAgentRunningNow() || isSendPendingNow()) {
       scheduleOrphanLiveEditFlush(2000);
       return false;
     }
-    const rawCurKey = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
-    const curKey = UUID_RE.test(String(rawCurKey)) ? String(rawCurKey).toLowerCase() : String(rawCurKey);
+    const readNormCurKey = () => {
+      const rk = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
+      return UUID_RE.test(String(rk)) ? String(rk).toLowerCase() : String(rk);
+    };
+    const curKey = readNormCurKey();
+    const isSameChatAndQuiet = () => (
+      !state.destroyed &&
+      state.mounted &&
+      !isVoiceDictationActive() &&
+      !(voiceMemoRecState && voiceMemoRecState.active) &&
+      readNormCurKey() === curKey
+    );
     const activeFallback = UUID_RE.test(String(state.activeChatKey || "")) ? String(state.activeChatKey).toLowerCase() : String(state.activeChatKey || "__new__");
     const candidates = (state.liveEdits || [])
       .filter((x) => {
@@ -14508,87 +16089,88 @@ function createStudioPanel(options) {
     }
     if (ageMs > 600000) return false;
 
-    // Fresh Main-World fiber probe when available so we never flush while React still reports running
-    if (webFrame && typeof webFrame.executeJavaScript === "function") {
-      try {
-        const mwRes = await Promise.resolve(webFrame.executeJavaScript(buildMainWorldIsRunningProbeScript(), true));
-        if (state.destroyed) return false;
-        if (mwRes === true) {
-          state.mwAgentRunning = true;
-          state.mwAgentRunningAt = Date.now();
-          scheduleOrphanLiveEditFlush(2000);
-          return false;
-        }
-        if (mwRes === false) {
-          state.mwAgentRunning = false;
-          state.mwAgentRunningAt = Date.now();
-        }
-      } catch (_e) {}
-    }
-    if (state.destroyed || !state.mounted || liveEditSendInFlight || hasLiveDomAgentRunningSignal() || isAgentRunningNow() || isSendPendingNow()) {
-      return false;
-    }
-    if (!doc || typeof rv5FindNativeComposer !== "function") return false;
-    const { container, editable } = rv5FindNativeComposer(resolveActiveConversationScope() || doc);
-    if (!editable) return false;
-    const curText = typeof rv5ReadEditableText === "function" ? String(rv5ReadEditableText(editable) || "").trim() : String(editable.textContent || "").trim();
-    if (curText) {
-      scheduleOrphanLiveEditFlush(2500);
-      return false;
-    }
-    if (container && typeof container.querySelectorAll === "function") {
-      try {
-        const existingImgs = container.querySelectorAll("img[src]");
-        for (let i = 0; existingImgs && i < existingImgs.length; i += 1) {
-          const imEl = existingImgs[i];
-          if (!imEl || isHiddenAncestor(imEl, doc.body)) continue;
-          const src = String((imEl.getAttribute && imEl.getAttribute("src")) || imEl.src || "");
-          if (src.startsWith("data:") || src.startsWith("blob:")) {
+    orphanLiveEditFlushInFlight = true;
+    try {
+      // Fresh Main-World fiber probe when available so we never flush while React still reports running
+      if (webFrame && typeof webFrame.executeJavaScript === "function") {
+        try {
+          const mwRes = await invokeMainWorldIsRunningProbe();
+          if (state.destroyed) return false;
+          if (mwRes === true) {
+            state.mwAgentRunning = true;
+            state.mwAgentRunningAt = Date.now();
+            scheduleOrphanLiveEditFlush(2000);
+            return false;
+          }
+          if (mwRes === false) {
+            state.mwAgentRunning = false;
+            state.mwAgentRunningAt = Date.now();
+          }
+        } catch (_e) {}
+      }
+      if (!isSameChatAndQuiet() || liveEditSendInFlight || isAgentRunningNow() || isSendPendingNow()) {
+        return false;
+      }
+      if (!doc || typeof rv5FindNativeComposer !== "function") return false;
+      const { container, editable } = rv5FindNativeComposer(resolveActiveConversationScope() || doc);
+      if (!editable) return false;
+      const curText = typeof rv5ReadEditableText === "function" ? String(rv5ReadEditableText(editable) || "").trim() : String(editable.textContent || "").trim();
+      if (curText) {
+        scheduleOrphanLiveEditFlush(2500);
+        return false;
+      }
+      if (container && typeof container.querySelectorAll === "function") {
+        try {
+          const existingImgs = container.querySelectorAll("img[src]");
+          for (let i = 0; existingImgs && i < existingImgs.length; i += 1) {
+            const imEl = existingImgs[i];
+            if (!imEl || isHiddenAncestor(imEl, doc.body)) continue;
+            const src = String((imEl.getAttribute && imEl.getAttribute("src")) || imEl.src || "");
+            if (src.startsWith("data:") || src.startsWith("blob:")) {
+              scheduleOrphanLiveEditFlush(2500);
+              return false;
+            }
+          }
+          if (typeof findComposerAudioClips === "function" && findComposerAudioClips(container).length > 0) {
             scheduleOrphanLiveEditFlush(2500);
             return false;
           }
-        }
-        if (typeof findComposerAudioClips === "function" && findComposerAudioClips(container).length > 0) {
-          scheduleOrphanLiveEditFlush(2500);
-          return false;
-        }
-      } catch (_e) {}
-    }
+        } catch (_e) {}
+      }
 
-    // Recover attachments strictly as data: URLs; never flush if any attachment would be lost
-    const cachedMeta = liveEditLocalPreviews.get(item.id) || null;
-    const recoveredAtts = [];
-    const itemImgs = Array.isArray(item.images) ? item.images : [];
-    for (let i = 0; i < itemImgs.length; i += 1) {
-      const im = itemImgs[i] || {};
-      const cim = cachedMeta && Array.isArray(cachedMeta.images) ? cachedMeta.images[i] : null;
-      const dUrl = String(im.dataUrl || im.previewDataUrl || (cim && (cim.dataUrl || cim.previewDataUrl)) || "");
-      if (!dUrl.startsWith("data:")) return false;
-      recoveredAtts.push({
-        name: im.name || (cim && cim.name) || `screenshot-${i + 1}.png`,
-        mime: im.mime || "image/png",
-        isImage: true,
-        dataUrl: dUrl,
-      });
-    }
-    const itemFiles = Array.isArray(item.files) ? item.files : [];
-    for (let i = 0; i < itemFiles.length; i += 1) {
-      const fl = itemFiles[i] || {};
-      const cfl = cachedMeta && Array.isArray(cachedMeta.files) ? cachedMeta.files[i] : null;
-      const dUrl = String(fl.dataUrl || fl.previewDataUrl || (cfl && (cfl.dataUrl || cfl.previewDataUrl)) || "");
-      if (!dUrl.startsWith("data:")) return false;
-      recoveredAtts.push({
-        name: fl.name || (cfl && cfl.name) || `file-${i + 1}.bin`,
-        mime: fl.mime || (cfl && cfl.mime) || "application/octet-stream",
-        isImage: false,
-        dataUrl: dUrl,
-      });
-    }
-    const sendText = String(item.text || "").trim();
-    if (!sendText && recoveredAtts.length === 0) return false;
+      // Recover attachments strictly as data: URLs; never flush if any attachment would be lost
+      const cachedMeta = liveEditLocalPreviews.get(item.id) || null;
+      const recoveredAtts = [];
+      const itemImgs = Array.isArray(item.images) ? item.images : [];
+      for (let i = 0; i < itemImgs.length; i += 1) {
+        const im = itemImgs[i] || {};
+        const cim = cachedMeta && Array.isArray(cachedMeta.images) ? cachedMeta.images[i] : null;
+        const dUrl = String(im.dataUrl || im.previewDataUrl || (cim && (cim.dataUrl || cim.previewDataUrl)) || "");
+        if (!dUrl.startsWith("data:")) return false;
+        recoveredAtts.push({
+          name: im.name || (cim && cim.name) || `screenshot-${i + 1}.png`,
+          mime: im.mime || "image/png",
+          isImage: true,
+          dataUrl: dUrl,
+        });
+      }
+      const itemFiles = Array.isArray(item.files) ? item.files : [];
+      for (let i = 0; i < itemFiles.length; i += 1) {
+        const fl = itemFiles[i] || {};
+        const cfl = cachedMeta && Array.isArray(cachedMeta.files) ? cachedMeta.files[i] : null;
+        const dUrl = String(fl.dataUrl || fl.previewDataUrl || (cfl && (cfl.dataUrl || cfl.previewDataUrl)) || "");
+        if (!dUrl.startsWith("data:")) return false;
+        recoveredAtts.push({
+          name: fl.name || (cfl && cfl.name) || `file-${i + 1}.bin`,
+          mime: fl.mime || (cfl && cfl.mime) || "application/octet-stream",
+          isImage: false,
+          dataUrl: dUrl,
+        });
+      }
+      const sendText = String(item.text || "").trim();
+      if (!sendText && recoveredAtts.length === 0) return false;
+      if (!isSameChatAndQuiet()) return false;
 
-    orphanLiveEditFlushInFlight = true;
-    try {
       const cancelRes = await invokeIpc("agy-studio:cancel-live-edit", { id: item.id, chatKey: item.chatKey || curKey });
       if (state.destroyed) return false;
       if (!cancelRes || !cancelRes.ok || cancelRes.removed !== true) {
@@ -14606,13 +16188,14 @@ function createStudioPanel(options) {
       liveEditLocalPreviews.delete(item.id);
       applyLiveEditsPayload(cancelRes);
       renderChatDockMount();
+      if (!isSameChatAndQuiet()) return false;
       state.mwAgentRunning = false;
       state.mwAgentRunningAt = Date.now();
       if (state.telemetry) state.telemetry.isGenerating = false;
 
       if (recoveredAtts.length > 0 && typeof insertAttachmentsIntoNativeComposer === "function") {
         await insertAttachmentsIntoNativeComposer(recoveredAtts, container, editable);
-        if (state.destroyed) return false;
+        if (!isSameChatAndQuiet()) return false;
       }
       const sent = await submitTextToNativeComposer(sendText);
       if (state.destroyed) return false;
@@ -14649,6 +16232,12 @@ function createStudioPanel(options) {
         const w = Number(imgEl.naturalWidth) || Number(imgEl.width) || 0;
         const h = Number(imgEl.naturalHeight) || Number(imgEl.height) || 0;
         if (w > 0 && h > 0) {
+          if (imageElDataUrlCache && typeof imgEl === "object") {
+            const cached = imageElDataUrlCache.get(imgEl);
+            if (cached && cached.src === src && cached.w === w && cached.h === h && cached.dataUrl) {
+              return cached.dataUrl;
+            }
+          }
           const maxDim = 3840;
           const scale = Math.min(1, maxDim / Math.max(w, h));
           const c = doc.createElement("canvas");
@@ -14659,7 +16248,12 @@ function createStudioPanel(options) {
             if (ctx && typeof ctx.drawImage === "function") {
               ctx.drawImage(imgEl, 0, 0, c.width, c.height);
               const png = typeof c.toDataURL === "function" ? c.toDataURL("image/png") : "";
-              if (png && png.startsWith("data:image/")) return png;
+              if (png && png.startsWith("data:image/")) {
+                if (imageElDataUrlCache && typeof imgEl === "object") {
+                  imageElDataUrlCache.set(imgEl, { src, w, h, dataUrl: png });
+                }
+                return png;
+              }
             }
           } finally {
             c.width = 0;
@@ -15459,7 +17053,20 @@ function createStudioPanel(options) {
     if (!dockComposerObserver) {
       try {
         dockComposerObserver = new win.ResizeObserver(() => {
-          if (!state.destroyed) positionChatDock();
+          if (state.destroyed) return;
+          if (typeof win.requestAnimationFrame === "function") {
+            if (dockComposerRafId) return;
+            dockComposerRafId = win.requestAnimationFrame(() => {
+              dockComposerRafId = 0;
+              if (!state.destroyed) {
+                invalidateHostMetricsCache();
+                positionChatDock();
+              }
+            });
+          } else {
+            invalidateHostMetricsCache();
+            positionChatDock();
+          }
         });
       } catch (_e) {
         dockComposerObserver = null;
@@ -15553,10 +17160,8 @@ function createStudioPanel(options) {
         .then((res) => {
           if (state.destroyed) return;
           const hasMerged = Boolean(res && res.ok && typeof res.serialized === "string");
-          const merged = hasMerged ? res.serialized : fallbackSerialized;
-          const shouldPush = forcePush || Boolean(hasMerged && res.changed);
-          if (shouldPush && typeof merged === "string") {
-            invokeIpc("storage:update-items", { [key]: merged });
+          if (hasMerged && (forcePush || Boolean(res.changed))) {
+            invokeIpc("storage:update-items", { [key]: res.serialized });
           }
         });
     };
@@ -15568,11 +17173,6 @@ function createStudioPanel(options) {
         if (win && win.localStorage && typeof win.localStorage.setItem === "function") {
           win.localStorage.setItem(key, serialized);
           win.localStorage.setItem(ownKey, "1");
-        }
-      } catch (_e) {}
-      try {
-        if (win && typeof win.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
-          win.dispatchEvent(new win.CustomEvent("agy-flag-overrides-write"));
         }
       } catch (_e) {}
       pushMergedToHostStorage(mode, serialized, true);
@@ -15593,11 +17193,6 @@ function createStudioPanel(options) {
           if (typeof win.localStorage.removeItem === "function") {
             win.localStorage.removeItem(ownKey);
           }
-        }
-      } catch (_e) {}
-      try {
-        if (win && typeof win.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
-          win.dispatchEvent(new win.CustomEvent("agy-flag-overrides-write"));
         }
       } catch (_e) {}
       pushMergedToHostStorage("native", serialized, true);
@@ -15685,9 +17280,13 @@ function createStudioPanel(options) {
         } else {
           applyThemeFastToHost(activeApp);
         }
+        cancelDebouncedSettingsSave("appearanceAutumn");
+        cancelDebouncedSettingsSave("appearanceCtxWin");
         scheduleDebouncedSettingsSave("appearanceSnow", { appearance: spCloneAppearance(state.settings.appearance) }, 160);
       } else {
         applyThemeToHost(activeApp);
+        cancelDebouncedSettingsSave("appearanceAutumn");
+        cancelDebouncedSettingsSave("appearanceCtxWin");
         flushDebouncedSettingsSave("appearanceSnow", { appearance: spCloneAppearance(state.settings.appearance) });
       }
       if (switchedToRudex && effNow === "snow") {
@@ -15788,9 +17387,13 @@ function createStudioPanel(options) {
       } else {
         applyThemeFastToHost(activeApp);
       }
+      cancelDebouncedSettingsSave("appearanceSnow");
+      cancelDebouncedSettingsSave("appearanceCtxWin");
       scheduleDebouncedSettingsSave("appearanceAutumn", { appearance: spCloneAppearance(state.settings.appearance) }, 160);
     } else if (liveMode === "commit") {
       applyThemeToHost(activeApp);
+      cancelDebouncedSettingsSave("appearanceSnow");
+      cancelDebouncedSettingsSave("appearanceCtxWin");
       flushDebouncedSettingsSave("appearanceAutumn", { appearance: spCloneAppearance(state.settings.appearance) });
     } else {
       cancelDebouncedSettingsSave("appearanceAutumn");
@@ -15813,9 +17416,13 @@ function createStudioPanel(options) {
     const activeApp = state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance;
     if (liveMode === true) {
       applyThemeFastToHost(activeApp);
+      cancelDebouncedSettingsSave("appearanceSnow");
+      cancelDebouncedSettingsSave("appearanceAutumn");
       scheduleDebouncedSettingsSave("appearanceCtxWin", { appearance: spCloneAppearance(state.settings.appearance) }, 160);
     } else if (liveMode === "commit") {
       applyThemeToHost(activeApp);
+      cancelDebouncedSettingsSave("appearanceSnow");
+      cancelDebouncedSettingsSave("appearanceAutumn");
       flushDebouncedSettingsSave("appearanceCtxWin", { appearance: spCloneAppearance(state.settings.appearance) });
     } else {
       cancelDebouncedSettingsSave("appearanceCtxWin");
@@ -16897,9 +18504,17 @@ button[data-rudex-local-rec-mic="1"] svg {
     return true;
   }
 
-  function positionChatDock() {
+  function positionChatDock(hmArg) {
     if (!chatDockMountEl || !doc || typeof rv5FindNativeComposer !== "function") return;
     if (state.settings.zenMode || hasVisibleNativeModal()) {
+      hideChatDockIfVisible();
+      return;
+    }
+    const le = Object.assign({}, typeof RUDEX_LIVE_EDIT_DEFAULTS !== "undefined" ? RUDEX_LIVE_EDIT_DEFAULTS : {}, state.settings.liveEditInline || {});
+    const placement = le.dockPlacement || "inline";
+    const anyDockPopoverOpen = Boolean(state.agentPopoverOpen || state.contextPopoverOpen || state.sshPopoverOpen);
+    const hasDockContent = Boolean(chatDockMountEl.firstElementChild || (chatDockMountEl.innerHTML && String(chatDockMountEl.innerHTML).trim()));
+    if ((placement === "inline" || placement === "compact-icon") && !anyDockPopoverOpen && le.showContextMeter !== true && le.showQueueStrip !== true && !hasDockContent) {
       hideChatDockIfVisible();
       return;
     }
@@ -16916,8 +18531,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     const vw = (win && win.innerWidth) || 1280;
     const vh = (win && win.innerHeight) || 800;
-    const hm = measureHostUiMetrics();
-    const le = Object.assign({}, typeof RUDEX_LIVE_EDIT_DEFAULTS !== "undefined" ? RUDEX_LIVE_EDIT_DEFAULTS : {}, state.settings.liveEditInline || {});
+    const hm = hmArg || measureHostUiMetrics({ allowCache: true });
 
     // If Agent popover is opened from our inline composer button, anchor cleanly above that button inside the chat column (never over right sidebars!)
     const popRightLimit = hm.drawerRightReserve > 0
@@ -16969,63 +18583,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
     }
 
-    let anchorTop = rect.top;
-    let hasAboveCard = false;
-    // Lift floating dock cleanly above ANY visible native card/tray above composer (including ask_question cards that contain [data-markdown-root] and can be > 260px tall!)
-    try {
-      const inputBoxRoot = (typeof container.closest === "function" && container.closest('[data-testid="agent-input-box"]')) || container.parentElement;
-      const trayCandidates = [];
-      const pushUnique = (el) => {
-        if (!el || el === container || el === hostEl) return;
-        if (hostEl && typeof hostEl.contains === "function" && hostEl.contains(el)) return;
-        if (trayCandidates.indexOf(el) === -1) trayCandidates.push(el);
-      };
-      if (inputBoxRoot && inputBoxRoot.children) {
-        for (let ci = 0; ci < inputBoxRoot.children.length; ci += 1) {
-          const ch = inputBoxRoot.children[ci];
-          if (ch === container || (typeof ch.contains === "function" && ch.contains(container))) break;
-          pushUnique(ch);
-        }
-      }
-      const addPrevSibs = (node) => {
-        if (!node) return;
-        let cur = node.previousElementSibling;
-        let steps = 0;
-        while (cur && steps < 3) {
-          pushUnique(cur);
-          cur = cur.previousElementSibling;
-          steps += 1;
-        }
-        if (!node.previousElementSibling) {
-          const p = node.parentElement;
-          if (p && p.children && p.children.length > 1) {
-            for (let ci = 0; ci < p.children.length; ci += 1) {
-              if (p.children[ci] === node) {
-                if (ci > 0) pushUnique(p.children[ci - 1]);
-                break;
-              }
-            }
-          }
-        }
-      };
-      addPrevSibs(container);
-      if (container.parentElement && container.parentElement !== inputBoxRoot) addPrevSibs(container.parentElement);
-      for (let ti = 0; ti < trayCandidates.length; ti += 1) {
-        const sib = trayCandidates[ti];
-        if (!sib || typeof sib.getBoundingClientRect !== "function" || isHiddenAncestor(sib, doc.body)) continue;
-        const sr = sib.getBoundingClientRect();
-        if (!sr || sr.height < 20 || sr.height > Math.round(vh * 0.78) || sr.width < 120) continue;
-        const gapToComp = anchorTop - sr.bottom;
-        const horizOverlap = Math.min(rect.right, sr.right) - Math.max(rect.left, sr.left);
-        if (gapToComp >= -6 && gapToComp <= 36 && horizOverlap >= Math.min(rect.width, sr.width) * 0.45) {
-          const isChatFeed = typeof sib.querySelector === "function" && Boolean(sib.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"]'));
-          if (!isChatFeed) {
-            anchorTop = Math.min(anchorTop, sr.top);
-            hasAboveCard = true;
-          }
-        }
-      }
-    } catch (_e) {}
+    // Lift floating dock cleanly above ANY visible native card/tray above composer via shared helper
+    const trayMeas = measureAboveComposerTrayTop(container, rect, vh);
+    let anchorTop = trayMeas.anchorTop;
+    let hasAboveCard = trayMeas.hasAboveCard;
 
     // Clearance for Antigravity's native Holiday Snow ridge (+12px) and "Hide snow ×" button (104px right) when visible
     let snowClearY = 0;
@@ -17123,7 +18684,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     );
     const curOpt = state.settings.optimization || {};
     const effDockVoiceMode = curOpt.voiceEnabled !== false
-      ? (curOpt.voiceInputMode === "native" || curOpt.voiceInputMode === "voice_memo" || curOpt.voiceInputMode === "audio_clip" ? curOpt.voiceInputMode : "dictation_stt")
+      ? (curOpt.voiceInputMode === "dictation_stt" || curOpt.voiceInputMode === "voice_memo" || curOpt.voiceInputMode === "audio_clip" ? curOpt.voiceInputMode : "native")
       : "native";
     const curAppForDock = state.appearanceLivePreview ? state.appearanceDraft : (state.settings && state.settings.appearance);
     const heToolsHidden = Boolean(curAppForDock && curAppForDock.hiddenElements && curAppForDock.hiddenElements.toolsButton);
@@ -17532,11 +19093,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           const snap = imgCnt === 0 && chipCnt === 0
             ? { text: curTxt, items: [], cleared: false }
             : Object.assign(collectComposerSnapshotSync(container, editable), { cleared: false });
-          lastKnownComposerSnapByChat.set(curKey, snap);
-          if (lastKnownComposerSnapByChat.size > 16) {
-            const oldest = lastKnownComposerSnapByChat.keys().next().value;
-            lastKnownComposerSnapByChat.delete(oldest);
-          }
+          setCappedMapEntry(lastKnownComposerSnapByChat, curKey, snap, 16);
           scheduleComposerDraftSave(260);
         } else if (hadPrev && state.userEditedComposerInChat) {
           // Only record cleared tombstone & erase disk draft when the user ACTUALLY edited/cleared the composer in this chat
@@ -17642,6 +19199,32 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
     } catch (_e) {}
     return { count: cnt, lastText, lastStepIndex };
+  }
+
+  function isChatUserListLikelyVirtualized(msgSnap) {
+    const cnt = msgSnap && typeof msgSnap.count === "number" ? msgSnap.count : 0;
+    if (cnt <= 0) return false;
+    const prevPeak = state.telemetry && typeof state.telemetry.prevUserCount === "number" ? state.telemetry.prevUserCount : 0;
+    if (prevPeak > cnt + 1) return true;
+    const stepIdx = msgSnap && typeof msgSnap.lastStepIndex === "number" ? msgSnap.lastStepIndex : -1;
+    if (stepIdx >= 0 && stepIdx > cnt * 4 + 4) return true;
+    try {
+      const sampleEl = doc && typeof doc.querySelector === "function"
+        ? doc.querySelector('[data-testid="user-message"], [data-testid="user-message-bubble"], [data-testid="user-message-content"]')
+        : null;
+      let sc = sampleEl && sampleEl.parentElement;
+      for (let hop = 0; sc && hop < 8 && sc !== doc.body; hop += 1) {
+        const sh = Number(sc.scrollHeight) || 0;
+        const ch = Number(sc.clientHeight) || 0;
+        const st = Number(sc.scrollTop) || 0;
+        if (ch > 80 && sh > ch + 200) {
+          if (sh - st - ch > 160) return true;
+          break;
+        }
+        sc = sc.parentElement;
+      }
+    } catch (_e) {}
+    return false;
   }
 
   function buildMainWorldComposerClearScript() {
@@ -18281,7 +19864,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         lastSavedDraftByChat.delete("__new__");
         draftTextCacheByChat.delete("__new__");
       }
-      lastKnownComposerSnapByChat.set(normLeSubmitKey, { text: "", items: [], cleared: true });
+      setCappedMapEntry(lastKnownComposerSnapByChat, normLeSubmitKey, { text: "", items: [], cleared: true }, 16);
       setCappedMapEntry(lastClearedDraftByChat, normLeSubmitKey, { rev: leClearRev, atMs: sendNowMs, text: String(text || "").trim() }, MAX_DRAFT_CACHE_ENTRIES);
       if (submitKey !== normLeSubmitKey) {
         lastSavedDraftByChat.delete(submitKey);
@@ -19033,7 +20616,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const mime = a.mime || "application/octet-stream";
       const fname = a.name || (a.isImage ? `screenshot-${i + 1}.png` : `file-${i + 1}.bin`);
       const sig = draftSigForDataUrl(a.dataUrl);
-      if (a.fileName && sig) draftDataUrlToFileName.set(sig, a.fileName);
+      if (a.fileName && sig) setCappedMapEntry(draftDataUrlToFileName, sig, a.fileName, 64);
       if (a.isImage || mime.startsWith("image/")) {
         cacheOriginalImageDataUrl(a.dataUrl, fname, mime);
       } else {
@@ -19123,7 +20706,8 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
   }
 
-  function collectComposerSnapshotSync(container, editable) {
+  function collectComposerSnapshotSync(container, editable, snapOpts) {
+    const skipCanvasEncode = Boolean(snapOpts && snapOpts.skipCanvasEncode);
     const text = editable && typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(editable) : "";
     const scope = getComposerAttachmentScope(container);
     const items = [];
@@ -19136,9 +20720,25 @@ button[data-rudex-local-rec-mic="1"] svg {
         const im = imgs[i];
         if (!isComposerAttachmentImg(im)) continue;
         domImgCount += 1;
-        let dataUrl = findFullResForThumbnail(im, usedOrig, { allowSameRes: true });
-        if (!dataUrl || !dataUrl.startsWith("data:image/")) dataUrl = imageElToDataUrl(im);
-        const rawSrc = (!dataUrl || !dataUrl.startsWith("data:image/")) ? String((im.getAttribute && im.getAttribute("src")) || im.src || "") : "";
+        const attrSrc = String((im.getAttribute && im.getAttribute("src")) || im.src || "");
+        let dataUrl = "";
+        if (skipCanvasEncode) {
+          if (attrSrc.startsWith("data:image/")) {
+            dataUrl = attrSrc;
+          } else if (imageElDataUrlCache && typeof im === "object") {
+            const cachedImg = imageElDataUrlCache.get(im);
+            if (cachedImg && cachedImg.src === attrSrc && cachedImg.dataUrl) dataUrl = cachedImg.dataUrl;
+          }
+          if (!dataUrl && attrSrc && thumbSrcToOrigSig.has(attrSrc)) {
+            const knownSig = thumbSrcToOrigSig.get(attrSrc);
+            const origMatch = knownSig ? composerOrigImages.find((c) => c && c.sig === knownSig && c.dataUrl) : null;
+            if (origMatch) dataUrl = origMatch.dataUrl;
+          }
+        } else {
+          dataUrl = findFullResForThumbnail(im, usedOrig, { allowSameRes: true });
+          if (!dataUrl || !dataUrl.startsWith("data:image/")) dataUrl = imageElToDataUrl(im);
+        }
+        const rawSrc = (!dataUrl || !dataUrl.startsWith("data:image/")) ? attrSrc : "";
         const sig = dataUrl ? draftSigForDataUrl(dataUrl) : "";
         if (sig) seenImageSigs.add(sig);
         const cachedFileName = sig ? (draftDataUrlToFileName.get(sig) || "") : "";
@@ -19281,7 +20881,8 @@ button[data-rudex-local-rec-mic="1"] svg {
       fileName: a.fileName || undefined,
       dataUrl: a.fileName ? undefined : a.dataUrl,
     }));
-    const isEmptyPayload = !String(snap.text || "").trim() && payloadAtts.length === 0;
+    const hasUnresolvedAtts = snap.items.length > 0 && payloadAtts.length < snap.items.length;
+    const isEmptyPayload = !String(snap.text || "").trim() && payloadAtts.length === 0 && snap.items.length === 0;
     if (isEmptyPayload) {
       const prevSnap = lastKnownComposerSnapByChat.get(key);
       if (!state.userEditedComposerInChat && !(prevSnap && prevSnap.cleared)) {
@@ -19292,7 +20893,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const emptyRev = ++draftClientRev;
       lastSavedDraftByChat.delete(key);
       draftTextCacheByChat.delete(key);
-      lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+      setCappedMapEntry(lastKnownComposerSnapByChat, key, { text: "", items: [], cleared: true }, 16);
       setCappedMapEntry(lastClearedDraftByChat, key, { rev: emptyRev, atMs: Date.now(), text: prevTxt }, MAX_DRAFT_CACHE_ENTRIES);
       await invokeIpc("agy-studio:save-composer-draft", {
         chatKey: key,
@@ -19305,14 +20906,19 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     const reqRev = ++draftClientRev;
-    const res = await invokeIpc("agy-studio:save-composer-draft", {
+    const savePayload = {
       chatKey: key,
       title,
       text: snap.text,
       attachments: payloadAtts,
       rev: reqRev,
       clientTs: Date.now(),
-    });
+    };
+    if (hasUnresolvedAtts) {
+      savePayload.hasUnresolvedAttachments = true;
+      savePayload.totalAttachments = snap.items.length;
+    }
+    const res = await invokeIpc("agy-studio:save-composer-draft", savePayload);
     const clearedAfter = lastClearedDraftByChat.get(key);
     if (clearedAfter && clearedAfter.rev > reqRev) return;
     if (!state.destroyed && saveSeq === draftSaveSeq && res && res.ok) {
@@ -19328,28 +20934,28 @@ button[data-rudex-local-rec-mic="1"] svg {
           const saved = res.draft.attachments[i];
           const src = resolvedAtts[i];
           if (saved && saved.fileName && src && src._sig) {
-            draftDataUrlToFileName.set(src._sig, saved.fileName);
+            setCappedMapEntry(draftDataUrlToFileName, src._sig, saved.fileName, 64);
           }
         }
         setCappedMapEntry(lastSavedDraftByChat, key, res.draft, MAX_DRAFT_CACHE_ENTRIES);
         if (String(snap.text || "").trim()) setCappedMapEntry(draftTextCacheByChat, key, snap.text, MAX_DRAFT_CACHE_ENTRIES);
         else draftTextCacheByChat.delete(key);
-        lastKnownComposerSnapByChat.set(key, {
+        setCappedMapEntry(lastKnownComposerSnapByChat, key, {
           text: snap.text,
           items: res.draft.attachments.map((a, idx) => ({
             name: a.name || (resolvedAtts[idx] && resolvedAtts[idx].name) || `file-${idx + 1}`,
             mime: a.mime || (resolvedAtts[idx] && resolvedAtts[idx].mime) || "application/octet-stream",
             isImage: Boolean(a.isImage),
             fileName: a.fileName || "",
-            dataUrl: (resolvedAtts[idx] && resolvedAtts[idx].dataUrl) || "",
+            dataUrl: a.fileName ? "" : ((resolvedAtts[idx] && resolvedAtts[idx].dataUrl) || ""),
           })),
           cleared: false,
-        });
+        }, 16);
       } else {
         // Tombstone lastKnownComposerSnapByChat too so switching away or beforeunload can NEVER resurrect deleted text!
         lastSavedDraftByChat.delete(key);
         draftTextCacheByChat.delete(key);
-        lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+        setCappedMapEntry(lastKnownComposerSnapByChat, key, { text: "", items: [], cleared: true }, 16);
       }
     }
   }
@@ -19390,7 +20996,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         if ((cached && cached.cleared) || state.userEditedComposerInChat) {
           lastSavedDraftByChat.delete(key);
           draftTextCacheByChat.delete(key);
-          lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+          setCappedMapEntry(lastKnownComposerSnapByChat, key, { text: "", items: [], cleared: true }, 16);
           snap = { text: "", items: [] };
         } else {
           // NEVER resurrect stale cached text over a visibly empty composer and NEVER wipe untouched disk draft on unload!
@@ -19411,11 +21017,16 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     const syncRev = ++draftClientRev;
     const syncTs = Date.now();
+    const syncPayload = { chatKey: key, title, text: snap.text, attachments: atts, rev: syncRev, clientTs: syncTs };
+    if (snap.items.length > 0 && atts.length < snap.items.length) {
+      syncPayload.hasUnresolvedAttachments = true;
+      syncPayload.totalAttachments = snap.items.length;
+    }
     try {
       if (typeof ipc.sendSync === "function" && !isChatSwitch) {
-        ipc.sendSync("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: snap.text, attachments: atts, rev: syncRev, clientTs: syncTs });
+        ipc.sendSync("agy-studio:save-composer-draft-sync", syncPayload);
       } else {
-        ipc.send("agy-studio:save-composer-draft-sync", { chatKey: key, title, text: snap.text, attachments: atts, rev: syncRev, clientTs: syncTs });
+        ipc.send("agy-studio:save-composer-draft-sync", syncPayload);
       }
     } catch (_e) {}
   }
@@ -19429,8 +21040,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     const now = Date.now();
-    // During continuous typing without pauses, guarantee a disk save at least every 1100ms so force-kill (taskkill /F) never loses typed text!
-    if (lastDraftDiskSaveAt > 0 && now - lastDraftDiskSaveAt >= 1100 && !withAttachmentFollowup) {
+    const waitMs = typeof delayMs === "number" ? delayMs : 180;
+    const forceFlushIntervalMs = isVoiceDictationActive() ? Math.max(1100, waitMs * 2) : 1100;
+    // During continuous typing without pauses, guarantee a disk save periodically (without defeating the dictation debounce).
+    if (lastDraftDiskSaveAt > 0 && now - lastDraftDiskSaveAt >= forceFlushIntervalMs && !withAttachmentFollowup) {
       lastDraftDiskSaveAt = now;
       if (draftSaveTimer && typeof win.clearTimeout === "function") {
         win.clearTimeout(draftSaveTimer);
@@ -19445,7 +21058,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     draftSaveTimer = win.setTimeout(() => {
       draftSaveTimer = null;
       saveComposerDraftNow();
-    }, typeof delayMs === "number" ? delayMs : 180);
+    }, waitMs);
     // Attachment chips/thumbnails can take 300-700ms for React to mount after paste/drop/upload — schedule a clean follow-up capture!
     if (withAttachmentFollowup) {
       if (draftFollowupTimer && typeof win.clearTimeout === "function") win.clearTimeout(draftFollowupTimer);
@@ -19495,7 +21108,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const prevTxt = String(draftTextCacheByChat.get(key) || (prevSnap && prevSnap.text) || "").trim();
     lastSavedDraftByChat.delete(key);
     draftTextCacheByChat.delete(key);
-    lastKnownComposerSnapByChat.set(key, { text: "", items: [], cleared: true });
+    setCappedMapEntry(lastKnownComposerSnapByChat, key, { text: "", items: [], cleared: true }, 16);
     setCappedMapEntry(lastClearedDraftByChat, key, { rev: clearRev, atMs: Date.now(), text: prevTxt }, MAX_DRAFT_CACHE_ENTRIES);
     lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
     invokeIpc("agy-studio:clear-composer-draft", { chatKey: key, rev: clearRev, clientTs: Date.now() });
@@ -19646,9 +21259,9 @@ button[data-rudex-local-rec-mic="1"] svg {
           } else if (attachmentRetryCount < 1) {
             const editableRemounted = Boolean(attachmentsDispatchedEditable && foundNow.editable !== attachmentsDispatchedEditable);
             const elapsedSinceInject = Date.now() - attachmentsDispatchedAt;
-            // Only re-inject attachments if they actually rendered and were wiped by React hydration,
-            // OR the composer editable genuinely remounted after a safe grace window — NEVER while slow PNG decoding is still in flight!
-            if (attachmentsObservedInDom || (editableRemounted && elapsedSinceInject >= 350)) {
+            // Re-inject at most once if attachments rendered and were wiped by React hydration,
+            // the composer editable remounted (>=350ms), OR the initial 0ms cold-boot paste fired before React attached listeners (>=850ms).
+            if (attachmentsObservedInDom || (editableRemounted && elapsedSinceInject >= 350) || elapsedSinceInject >= 850) {
               needAtts = true;
             }
           }
@@ -19747,9 +21360,11 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         const existingTxt = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(found.editable) : "";
         const existingAtt = hasComposerAttachments(found.container, found.editable);
-        if ((existingTxt.length > 0 && !earlyInjectedText) || (!hasText && existingAtt)) {
+        const existingMatchesDraftText = hasText && existingTxt.trim() === String(draft.text || "").trim();
+        const needMissingAttsOnly = hasAtts && !existingAtt && (existingTxt.length === 0 || existingMatchesDraftText);
+        if (((existingTxt.length > 0 && !earlyInjectedText) && !needMissingAttsOnly) || (!hasText && existingAtt)) {
           if (!isCarriedOverDraftFromPrevChat(chatKey, existingTxt, existingAtt) && !isRecentlyClearedGhostText(chatKey, existingTxt)) {
-            lastKnownComposerSnapByChat.set(chatKey, collectComposerSnapshotSync(found.container, found.editable));
+            setCappedMapEntry(lastKnownComposerSnapByChat, chatKey, collectComposerSnapshotSync(found.container, found.editable, { skipCanvasEncode: true }), 16);
           }
           releaseIfCurrent();
           return;
@@ -19785,7 +21400,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           }
           if (isRestoreStale()) return;
           setCappedMapEntry(lastSavedDraftByChat, chatKey, draft, MAX_DRAFT_CACHE_ENTRIES);
-          lastKnownComposerSnapByChat.set(chatKey, {
+          setCappedMapEntry(lastKnownComposerSnapByChat, chatKey, {
             text: draft.text || "",
             items: Array.isArray(draft.attachments)
               ? draft.attachments.map((a) => ({
@@ -19793,11 +21408,11 @@ button[data-rudex-local-rec-mic="1"] svg {
                   mime: a.mime,
                   isImage: Boolean(a.isImage),
                   fileName: a.fileName || "",
-                  dataUrl: a.dataUrl || "",
+                  dataUrl: a.fileName ? "" : (a.dataUrl || ""),
                 }))
               : [],
             cleared: false,
-          });
+          }, 16);
           scheduleStickinessCheck(found.container, found.editable);
         } finally {
           if (win && typeof win.setTimeout === "function") win.setTimeout(releaseIfCurrent, hasAtts ? 1100 : 360);
@@ -19889,7 +21504,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       lastSavedDraftByChat.delete("__new__");
       draftTextCacheByChat.delete("__new__");
     }
-    lastKnownComposerSnapByChat.set(normSubKey, { text: "", items: [], cleared: true });
+    setCappedMapEntry(lastKnownComposerSnapByChat, normSubKey, { text: "", items: [], cleared: true }, 16);
     setCappedMapEntry(lastClearedDraftByChat, normSubKey, { rev: submitClearRev, atMs: normalSubmitAtMs, text: String(sentText || "").trim() }, MAX_DRAFT_CACHE_ENTRIES);
     lastDraftObsSig = "";
     lastAttInjectedInfo = { editable: null, chatKey: "", atMs: 0, count: 0 };
@@ -19946,18 +21561,29 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     // Clear any orphaned pending live edits (and supersede aborted-turn delivered bubbles if user cancelled & re-sent!)
     const hadOrphanPending = (state.liveEdits || []).some((it) => it && it.status === "pending");
+    const isVirtSubmit = isChatUserListLikelyVirtualized(prevMsgSnap);
+    const nextTurnSlot = (prevMsgSnap && typeof prevMsgSnap.count === "number" ? prevMsgSnap.count : 0) + 1;
+    const hasRolledBackDelivered = !isVirtSubmit && (state.liveEdits || []).some((it) => it && it.status === "delivered" && typeof it.anchorUserCount === "number" && it.anchorUserCount >= nextTurnSlot);
     const recentlyCancelled = state.lastCancelClickAt > 0 && (nowHiRes() - state.lastCancelClickAt) < 120000;
-    if (source === "chat" && (hadOrphanPending || recentlyCancelled)) {
+    if (source === "chat" && (hadOrphanPending || recentlyCancelled || hasRolledBackDelivered)) {
       const normSentAnchor = String(sentText || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
+      const supersededIds = [];
       state.liveEdits = (state.liveEdits || []).filter((it) => {
         if (!it) return false;
         if (it.status === "pending") {
           addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
           return false;
         }
+        const isRolledBackSlot = !isVirtSubmit && typeof it.anchorUserCount === "number" && it.anchorUserCount >= nextTurnSlot;
+        if (isRolledBackSlot) {
+          supersededIds.push(it.id);
+          addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
+          return false;
+        }
         if (recentlyCancelled && normSentAnchor) {
           const itAnc = String(it.anchorUserText || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
           if (itAnc && (itAnc === normSentAnchor || (Math.min(itAnc.length, normSentAnchor.length) >= 16 && (itAnc.startsWith(normSentAnchor) || normSentAnchor.startsWith(itAnc))))) {
+            supersededIds.push(it.id);
             addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
             return false;
           }
@@ -19970,7 +21596,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         reason: recentlyCancelled ? "turn-cancelled" : "new-turn",
         cancelPending: Boolean(hadOrphanPending),
         anchorUserText: recentlyCancelled ? sentText : "",
-        supersedeRecentDelivered: Boolean(recentlyCancelled && sentText.trim()),
+        cancelIds: supersededIds,
+        minSupersededAnchorCount: isVirtSubmit ? undefined : nextTurnSlot,
+        supersedeRecentDelivered: Boolean((recentlyCancelled && sentText.trim()) || hasRolledBackDelivered || supersededIds.length > 0),
       }).then((res) => {
         if (!state.destroyed && res && res.ok) {
           applyLiveEditsPayload(res);
@@ -20072,7 +21700,12 @@ button[data-rudex-local-rec-mic="1"] svg {
   let inspectorDragMoveDownHandler = null;
   let inspectorDragMoveMoveHandler = null;
   let inspectorDragMoveUpHandler = null;
+  let inspectorDragMoveCancelHandler = null;
+  let inspectorDragMoveBlurHandler = null;
+  let inspectorDragMoveClickHandler = null;
   let inspectorDragMoveKeyHandler = null;
+  let suppressNextDragMoveClickUntil = 0;
+  let appHexUndoCaptured = false;
 
   let pickerHoverEl = null;
   let pickerHoverChildStack = [];
@@ -20615,14 +22248,25 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function stopInspectorDragMove(skipRender) {
     const wasActive = Boolean(state.inspectorDragMoveActive);
+    const prevSt = inspectorDragMoveState;
     state.inspectorDragMoveActive = false;
     inspectorDragMoveState = null;
     inspectorDragUndoCaptured = false;
+    suppressNextDragMoveClickUntil = 0;
+    if (prevSt && prevSt.targetEl && prevSt.pointerId !== undefined) {
+      safeReleasePointerCapture(prevSt.targetEl, prevSt.pointerId);
+    }
     if (doc && typeof doc.removeEventListener === "function") {
       if (inspectorDragMoveDownHandler) { doc.removeEventListener("pointerdown", inspectorDragMoveDownHandler, true); inspectorDragMoveDownHandler = null; }
-      if (inspectorDragMoveMoveHandler) { doc.removeEventListener("mousemove", inspectorDragMoveMoveHandler, true); inspectorDragMoveMoveHandler = null; }
+      if (inspectorDragMoveMoveHandler) { doc.removeEventListener("pointermove", inspectorDragMoveMoveHandler, true); inspectorDragMoveMoveHandler = null; }
       if (inspectorDragMoveUpHandler) { doc.removeEventListener("pointerup", inspectorDragMoveUpHandler, true); inspectorDragMoveUpHandler = null; }
+      if (inspectorDragMoveCancelHandler) { doc.removeEventListener("pointercancel", inspectorDragMoveCancelHandler, true); inspectorDragMoveCancelHandler = null; }
+      if (inspectorDragMoveClickHandler) { doc.removeEventListener("click", inspectorDragMoveClickHandler, true); inspectorDragMoveClickHandler = null; }
       if (inspectorDragMoveKeyHandler) { doc.removeEventListener("keydown", inspectorDragMoveKeyHandler, true); inspectorDragMoveKeyHandler = null; }
+    }
+    if (win && typeof win.removeEventListener === "function" && inspectorDragMoveBlurHandler) {
+      win.removeEventListener("blur", inspectorDragMoveBlurHandler);
+      inspectorDragMoveBlurHandler = null;
     }
     if (!state.pickerActive) setPickerCursorStyle(false);
     if (wasActive && !skipRender) renderPickerMount();
@@ -20636,6 +22280,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (state.pickerActive) stopElementPicker();
     state.inspectorDragMoveActive = true;
+    suppressNextDragMoveClickUntil = 0;
     setPickerCursorStyle(true, "move");
     inspectorDragMoveDownHandler = (e) => {
       if (!state.inspectorDragMoveActive || !state.pickerSelected || !e) return;
@@ -20647,23 +22292,26 @@ button[data-rudex-local-rec-mic="1"] svg {
       const st = ov && ov.styles ? ov.styles : {};
       const baseX = Number.isFinite(Number(st.offsetX)) ? Math.round(Number(st.offsetX)) : 0;
       const baseY = Number.isFinite(Number(st.offsetY)) ? Math.round(Number(st.offsetY)) : 0;
+      if (e.target && e.pointerId !== undefined) {
+        safeSetPointerCapture(e.target, e.pointerId);
+      }
       inspectorDragMoveState = {
         startX: Number(e.clientX) || 0,
         startY: Number(e.clientY) || 0,
         baseX,
         baseY,
+        targetEl: e.target || null,
+        pointerId: e.pointerId,
+        moved: false,
       };
     };
     inspectorDragMoveMoveHandler = (e) => {
       if (!state.inspectorDragMoveActive || !inspectorDragMoveState || !state.pickerSelected || !e) return;
       const dx = Math.round((Number(e.clientX) || 0) - inspectorDragMoveState.startX);
       const dy = Math.round((Number(e.clientY) || 0) - inspectorDragMoveState.startY);
-      const vw = (win && Number(win.innerWidth)) || 1280;
-      const vh = (win && Number(win.innerHeight)) || 800;
-      const clampX = Math.max(240, Math.round(vw * 0.48));
-      const clampY = Math.max(200, Math.round(vh * 0.48));
-      const nextX = Math.max(-clampX, Math.min(clampX, inspectorDragMoveState.baseX + dx));
-      const nextY = Math.max(-clampY, Math.min(clampY, inspectorDragMoveState.baseY + dy));
+      if (Math.abs(dx) >= 2 || Math.abs(dy) >= 2) inspectorDragMoveState.moved = true;
+      const nextX = Math.max(-800, Math.min(800, inspectorDragMoveState.baseX + dx));
+      const nextY = Math.max(-800, Math.min(800, inspectorDragMoveState.baseY + dy));
       upsertSelectedElementStyle("offsetX", nextX, { preserveDom: true, liveOnly: true, skipUndo: true });
       upsertSelectedElementStyle("offsetY", nextY, { preserveDom: true, liveOnly: true, skipUndo: true });
       if (pickerMountEl && typeof pickerMountEl.querySelector === "function") {
@@ -20677,13 +22325,32 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (ny) ny.value = String(nextY);
       }
     };
-    inspectorDragMoveUpHandler = () => {
+    const finishInspectorDragMove = () => {
       if (!inspectorDragMoveState) return;
+      const st = inspectorDragMoveState;
       inspectorDragMoveState = null;
       inspectorDragUndoCaptured = false;
+      if (st.targetEl && st.pointerId !== undefined) {
+        safeReleasePointerCapture(st.targetEl, st.pointerId);
+      }
+      if (st.moved) {
+        suppressNextDragMoveClickUntil = Date.now() + 300;
+      }
       applyThemeToHost(state.appearanceDraft);
       flushInspectorPersist();
       updateInspectorMatchBoxesFast();
+    };
+    inspectorDragMoveUpHandler = finishInspectorDragMove;
+    inspectorDragMoveCancelHandler = finishInspectorDragMove;
+    inspectorDragMoveBlurHandler = finishInspectorDragMove;
+    inspectorDragMoveClickHandler = (e) => {
+      if (!e || (e.target && isIgnoredPickerTarget(e.target))) return;
+      if (suppressNextDragMoveClickUntil && Date.now() < suppressNextDragMoveClickUntil) {
+        suppressNextDragMoveClickUntil = 0;
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      }
     };
     inspectorDragMoveKeyHandler = (e) => {
       if (!state.inspectorDragMoveActive || !e) return;
@@ -20695,9 +22362,14 @@ button[data-rudex-local-rec-mic="1"] svg {
     };
     if (doc && typeof doc.addEventListener === "function") {
       doc.addEventListener("pointerdown", inspectorDragMoveDownHandler, true);
-      doc.addEventListener("mousemove", inspectorDragMoveMoveHandler, true);
+      doc.addEventListener("pointermove", inspectorDragMoveMoveHandler, true);
       doc.addEventListener("pointerup", inspectorDragMoveUpHandler, true);
+      doc.addEventListener("pointercancel", inspectorDragMoveCancelHandler, true);
+      doc.addEventListener("click", inspectorDragMoveClickHandler, true);
       doc.addEventListener("keydown", inspectorDragMoveKeyHandler, true);
+    }
+    if (win && typeof win.addEventListener === "function") {
+      win.addEventListener("blur", inspectorDragMoveBlurHandler);
     }
     renderPickerMount();
   }
@@ -21419,7 +23091,20 @@ button[data-rudex-local-rec-mic="1"] svg {
     };
     sel.overrideId = item.id;
     if (prop === "bgOpacity" && !item.styles.bgColor && rawVal > 0 && rawVal < 100) {
-      item.styles.bgColor = (sel.computed && sel.computed.bgColor) || (detectAppTheme() === "light" ? "#fbfaf6" : "#262624");
+      let seededBg = "";
+      try {
+        const liveTarget = (state.pickerSelectedEl && state.pickerSelectedEl.nodeType === 1)
+          ? state.pickerSelectedEl
+          : (querySelectedElements(sel.selector)[0] || null);
+        if (liveTarget && win && typeof win.getComputedStyle === "function") {
+          const cs = win.getComputedStyle(liveTarget);
+          const parsedBg = cs && cs.backgroundColor ? parseCssColorToHex(cs.backgroundColor, "") : null;
+          if (parsedBg && parsedBg.alphaPct > 0 && parsedBg.hex) {
+            seededBg = parsedBg.hex;
+          }
+        }
+      } catch (_e) {}
+      item.styles.bgColor = seededBg || (sel.computed && sel.computed.bgColor) || (detectAppTheme() === "light" ? "#fbfaf6" : "#262624");
     }
     item.styles[prop] = rawVal;
     if (idx >= 0) list[idx] = item;
@@ -21430,12 +23115,21 @@ button[data-rudex-local-rec-mic="1"] svg {
       applyThemeFastToHost(state.appearanceDraft);
       scheduleInspectorPersist();
     } else {
+      inspectorDragUndoCaptured = false;
       applyThemeToHost(state.appearanceDraft);
       if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
         win.clearTimeout(inspSaveTimer);
         inspSaveTimer = null;
       }
-      saveSettingsPatch({ appearance: spCloneAppearance(state.appearanceDraft) });
+      const savedCopy = spCloneAppearance(state.settings.appearance);
+      savedCopy.elementOverrides = list.map((o) => Object.assign({}, o));
+      savedCopy.overridesPaused = Boolean(state.appearanceDraft.overridesPaused);
+      const keepDirtyDraft = Boolean(state.appearanceDirty);
+      saveSettingsPatch({ appearance: savedCopy }, { preserveAppearanceDraft: keepDirtyDraft });
+      if (keepDirtyDraft) {
+        state.appearanceDirty = recomputeAppearanceDirty();
+        if (!state.appearanceDirty) state.pendingDirtyNav = null;
+      }
     }
     if (!o.preserveDom) {
       renderPickerMount();
@@ -22019,6 +23713,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dirty-nav-save") {
       const nav = state.pendingDirtyNav;
       state.pendingDirtyNav = null;
+      if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(inspSaveTimer);
+        inspSaveTimer = null;
+      }
       const newSavedFile = state.appearanceDraft.wallpaper && state.appearanceDraft.wallpaper.mediaFile;
       state.tempUploadedMediaFiles = (state.tempUploadedMediaFiles || []).filter((f) => f && f !== newSavedFile);
       state.appearanceDirty = false;
@@ -22035,12 +23733,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dirty-nav-discard") {
       const nav = state.pendingDirtyNav;
       state.pendingDirtyNav = null;
-      cleanupTempUploadedMedia();
       state.appearanceDraft = spCloneAppearance(state.settings.appearance);
       state.greetingDraft = spCloneGreeting(state.settings.greeting);
       state.appearanceDirty = false;
       state.appearanceUndoStack = [];
       state.appearanceRedoStack = [];
+      cleanupTempUploadedMedia();
       applyThemeToHost(state.settings.appearance);
       syncTranslatorGreeting(state.settings.greeting);
       if (nav) executePendingDirtyNav(nav);
@@ -22172,7 +23870,12 @@ button[data-rudex-local-rec-mic="1"] svg {
       flushInspectorPersist();
       state.pickerSelected = null;
       inspectorDragUndoCaptured = false;
-      if (!state.isOpen && !state.pickerActive) state.appearanceLivePreview = false;
+      if (!state.isOpen && !state.pickerActive && state.appearanceLivePreview) {
+        state.appearanceLivePreview = false;
+        if (state.appearanceDirty) {
+          applyThemeToHost(state.settings.appearance);
+        }
+      }
       renderPickerMount();
       return;
     }
@@ -22559,6 +24262,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "unhide-element-override") {
+      pushAppearanceUndo();
       const ovId = String(actionEl.getAttribute("data-id") || "");
       const unhideIn = (list) => (Array.isArray(list) ? list : []).map((ov) => (
         ov && ov.id === ovId && ov.styles ? Object.assign({}, ov, { styles: Object.assign({}, ov.styles, { hidden: false }) }) : ov
@@ -22913,21 +24617,14 @@ button[data-rudex-local-rec-mic="1"] svg {
       const curOpt = Object.assign({}, state.settings.optimization || {});
       const curMode = curOpt.voiceEnabled === false
         ? "native"
-        : (curOpt.voiceInputMode === "native" || curOpt.voiceInputMode === "voice_memo" ? curOpt.voiceInputMode : "dictation_stt");
-      const nextMode = curMode === "dictation_stt"
-        ? "voice_memo"
-        : (curMode === "voice_memo" ? "native" : "dictation_stt");
+        : (curOpt.voiceInputMode === "dictation_stt" || curOpt.voiceInputMode === "voice_memo" ? curOpt.voiceInputMode : "native");
+      const nextMode = curMode === "native"
+        ? "dictation_stt"
+        : (curMode === "dictation_stt" ? "voice_memo" : "native");
       const nextOpt = Object.assign({}, curOpt, { voiceEnabled: true, voiceInputMode: nextMode });
       state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(nextOpt) : nextOpt;
-      const optCtrl = ensureRudexOptimizer();
-      if (optCtrl) applyOptimizerIfChanged(optCtrl, Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale, true);
-      syncHostVoiceInputModeFlag(nextMode);
       if (nextMode !== "audio_clip" && (voiceMemoRecState.active || voiceMemoRecState.starting)) {
         stopLocalVoiceMemoRecording({ cancel: true });
-      }
-      if (nextMode !== "dictation_stt" && optCtrl && typeof optCtrl.setDictating === "function") {
-        state._domDictatingSync = false;
-        optCtrl.setDictating(false);
       }
       saveSettingsPatch({ optimization: { voiceEnabled: true, voiceInputMode: nextMode } });
       const modeLbl = state.locale !== "en"
@@ -23210,6 +24907,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (isCurrentlyDocked) {
         lw.pinned = false;
         lw.position = "floating";
+        if (lw.layout === "inline-header") lw.layout = "bars";
         const r = limitsMountEl && typeof limitsMountEl.getBoundingClientRect === "function" ? limitsMountEl.getBoundingClientRect() : null;
         if (r && r.width > 20) {
           lw.floatX = Math.max(8, Math.round(r.left));
@@ -24029,6 +25727,14 @@ button[data-rudex-local-rec-mic="1"] svg {
       });
       return;
     }
+    if (action === "export-diagnostic-snapshot") {
+      runDiagnosticSnapshotAction("export");
+      return;
+    }
+    if (action === "copy-diagnostic-snapshot") {
+      runDiagnosticSnapshotAction("copy");
+      return;
+    }
     if (action === "import-config-json") {
       invokeIpc("agy-studio:import-config-json").then((res) => {
         if (state.destroyed) return;
@@ -24088,12 +25794,12 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.activeTab = tab;
       if (rawTab === "pc-control" || rawTab === "ssh-fleet") state.agentSubTab = rawTab;
       if (prevTab === "appearance" && tab !== "appearance") {
-        cleanupTempUploadedMedia();
         state.appearanceLivePreview = false;
         if (!isDockableTab(tab)) state.appearanceDockedRight = false;
         state.appearanceDraft = spCloneAppearance(state.settings.appearance);
         state.greetingDraft = spCloneGreeting(state.settings.greeting);
         state.appearanceDirty = false;
+        cleanupTempUploadedMedia();
         applyThemeToHost(state.settings.appearance);
         syncTranslatorGreeting(state.settings.greeting);
         if (state.pickerSelected) renderPickerMount();
@@ -24223,7 +25929,14 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "confirm-reset-all-settings") {
       state.confirmResetAll = false;
-      cleanupTempUploadedMedia();
+      stopInspectorDragMove(true);
+      if (state.pickerActive) stopElementPicker();
+      state.pickerSelected = null;
+      if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(inspSaveTimer);
+        inspSaveTimer = null;
+      }
+      if (typeof renderPickerMount === "function") renderPickerMount();
       const defApp = spCloneAppearance(spDefaultAppearance());
       const defGreet = spCloneGreeting(null);
       const defStudio = Object.assign({}, DEFAULT_STUDIO_UI);
@@ -24232,7 +25945,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const defKb = typeof RUDEX_KEYBINDINGS_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_KEYBINDINGS_DEFAULTS) : {};
       const defLe = typeof RUDEX_LIVE_EDIT_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_LIVE_EDIT_DEFAULTS) : { enabled: true, sendKey: "enter", urgentIntercept: false };
       const defAp = typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false };
-      const defOpt = typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceEnabled: true, voiceInputMode: "dictation_stt", voiceVerbatimMode: false, voiceFastFinalize: false, voiceShowBadge: true, voiceTextCleanup: false, webSearchFreshness: false, animMode: "native", animFreezeHidden: false };
+      const defOpt = typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "native", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: false, voiceChunkMs: 40, voiceDspFilter: false, voiceDisableWinIsolation: false, voiceAutoGain: false, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFreezeHidden: false };
       const defPc = typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false };
       const defPhone = normalizePhoneControlLocal(typeof RUDEX_PHONE_CONTROL_DEFAULTS !== "undefined" ? RUDEX_PHONE_CONTROL_DEFAULTS : null);
       state.appearanceDraft = spCloneAppearance(defApp);
@@ -24240,6 +25953,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.appearanceDirty = false;
       state.appearanceUndoStack = [];
       state.appearanceRedoStack = [];
+      cleanupTempUploadedMedia();
       state.recordingKeybindingId = "";
       state.renamingSettingsPresetId = "";
       state.renameSettingsPresetDraft = "";
@@ -24639,7 +26353,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.0").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.1").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -25037,6 +26751,10 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (!state.appearanceDraft.typography) state.appearanceDraft.typography = spDefaultAppearance().typography;
         state.appearanceDraft.typography.uiFont = found.uiFont;
         state.appearanceDraft.typography.monoFont = found.monoFont;
+        state.appearanceDraft.typography.inputFont = "inherit";
+        state.appearanceDraft.typography.userMsgFont = "inherit";
+        state.appearanceDraft.typography.agentFont = "inherit";
+        state.appearanceDraft.typography.thinkingFont = "inherit";
         markAppearanceDirty();
         applyThemeToHost(state.appearanceDraft);
         renderStructure();
@@ -25112,6 +26830,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "select-theme-preset") {
       const pid = actionEl.getAttribute("data-id") || "native";
       const pr = spFindThemePreset(pid);
+      const prevPresetId = state.appearanceDraft.presetId;
+      const glassPresetDefaults = {
+        "liquid-glass": { glassOpacity: 58, glassBlur: 22, messageStyle: "glass" },
+        "obsidian-glass": { glassOpacity: 62, glassBlur: 20, messageStyle: "glass" },
+        "midnight-neon": { glassOpacity: 66, glassBlur: 18, messageStyle: "glass" },
+      };
       pushAppearanceUndo();
       state.appearanceDraft.presetId = pr.id;
       if (pr.id !== "custom" && pr.vars) {
@@ -25126,18 +26850,23 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         state.appearanceDraft.canvasBg = pr.vars.canvasBg;
         state.appearanceDraft.cardBg = pr.vars.cardBg;
-        if (pr.id === "liquid-glass") {
-          state.appearanceDraft.glassOpacity = 58;
-          state.appearanceDraft.glassBlur = 22;
-          state.appearanceDraft.messageStyle = "glass";
-        } else if (pr.id === "obsidian-glass") {
-          state.appearanceDraft.glassOpacity = 62;
-          state.appearanceDraft.glassBlur = 20;
-          state.appearanceDraft.messageStyle = "glass";
-        } else if (pr.id === "midnight-neon") {
-          state.appearanceDraft.glassOpacity = 66;
-          state.appearanceDraft.glassBlur = 18;
-          state.appearanceDraft.messageStyle = "glass";
+        const nextGlass = glassPresetDefaults[pr.id] || null;
+        const prevGlass = glassPresetDefaults[prevPresetId] || null;
+        if (nextGlass) {
+          state.appearanceDraft.glassOpacity = nextGlass.glassOpacity;
+          state.appearanceDraft.glassBlur = nextGlass.glassBlur;
+          state.appearanceDraft.messageStyle = nextGlass.messageStyle;
+        } else if (prevGlass) {
+          const defApp = spDefaultAppearance();
+          if (state.appearanceDraft.glassOpacity === prevGlass.glassOpacity) {
+            state.appearanceDraft.glassOpacity = defApp.glassOpacity;
+          }
+          if (state.appearanceDraft.glassBlur === prevGlass.glassBlur) {
+            state.appearanceDraft.glassBlur = defApp.glassBlur;
+          }
+          if (state.appearanceDraft.messageStyle === prevGlass.messageStyle) {
+            state.appearanceDraft.messageStyle = defApp.messageStyle;
+          }
         }
       }
       markAppearanceDirty();
@@ -25191,26 +26920,37 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "toggle-appearance-polish") {
+      pushAppearanceUndo();
       state.appearanceDraft.uiPolish = !state.appearanceDraft.uiPolish;
       markAppearanceDirty();
       renderStructure();
       return;
     }
     if (action === "toggle-appearance-contrast") {
+      pushAppearanceUndo();
       state.appearanceDraft.highContrastText = state.appearanceDraft.highContrastText === false;
       markAppearanceDirty();
       renderStructure();
       return;
     }
     if (action === "set-wallpaper-type") {
+      pushAppearanceUndo();
       const val = actionEl.getAttribute("data-val");
-      state.appearanceDraft.wallpaper.type = val === "gradient" || val === "image" || val === "video" ? val : "none";
-      if (val === "image" || val === "video") refreshMediaLibrary();
+      const nextType = val === "gradient" || val === "image" || val === "video" ? val : "none";
+      const wp = state.appearanceDraft.wallpaper;
+      wp.type = nextType;
+      if ((nextType === "image" || nextType === "video") && (wp.mediaUrl || wp.mediaFile) && !isWallpaperMediaCompatible(nextType, wp.mediaMime, wp.mediaFile || wp.mediaUrl)) {
+        wp.mediaFile = "";
+        wp.mediaUrl = "";
+        wp.mediaMime = "";
+      }
+      if (nextType === "image" || nextType === "video") refreshMediaLibrary();
       markAppearanceDirty();
       renderStructure();
       return;
     }
     if (action === "set-wallpaper-grad-style") {
+      pushAppearanceUndo();
       const val = actionEl.getAttribute("data-val");
       state.appearanceDraft.wallpaper.gradStyle = val === "radial" || val === "mesh" ? val : "linear";
       markAppearanceDirty();
@@ -25223,6 +26963,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "set-wp-fit") {
+      pushAppearanceUndo();
       const val = actionEl.getAttribute("data-val");
       state.appearanceDraft.wallpaper.fit = val === "contain" || val === "fill" ? val : "cover";
       markAppearanceDirty();
@@ -25242,6 +26983,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "wp-rotate-step") {
+      pushAppearanceUndo();
       const delta = Number(actionEl.getAttribute("data-delta")) || 0;
       let nextRot = (Number(state.appearanceDraft.wallpaper.rotate) || 0) + delta;
       if (nextRot > 180) nextRot -= 360;
@@ -25252,6 +26994,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "wp-toggle-flip") {
+      pushAppearanceUndo();
       const axis = actionEl.getAttribute("data-axis");
       if (axis === "y") state.appearanceDraft.wallpaper.flipY = !state.appearanceDraft.wallpaper.flipY;
       else state.appearanceDraft.wallpaper.flipX = !state.appearanceDraft.wallpaper.flipX;
@@ -25260,6 +27003,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "wp-reset-transform") {
+      pushAppearanceUndo();
       const wp = state.appearanceDraft.wallpaper;
       wp.fit = "cover";
       wp.posX = 50;
@@ -25311,6 +27055,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const mime = actionEl.getAttribute("data-mime") || "";
       const kind = actionEl.getAttribute("data-kind") === "video" ? "video" : "image";
       if (url) {
+        pushAppearanceUndo();
         state.appearanceDraft.wallpaper.type = kind;
         state.appearanceDraft.wallpaper.mediaFile = fn;
         state.appearanceDraft.wallpaper.mediaUrl = url;
@@ -25549,14 +27294,18 @@ button[data-rudex-local-rec-mic="1"] svg {
       const pid = actionEl.getAttribute("data-id");
       const prof = (state.settings.appearanceProfiles || []).find((p) => p.id === pid);
       if (prof && prof.appearance) {
-        state.appearanceDraft = spCloneAppearance(prof.appearance);
-        const nextPatch = { appearance: spCloneAppearance(prof.appearance) };
+        pushAppearanceUndo();
+        const nextApp = spCloneAppearance(prof.appearance);
+        state.appearanceDraft = spCloneAppearance(nextApp);
+        const nextPatch = { appearance: nextApp };
         if (prof.greeting && typeof prof.greeting === "object") {
           state.greetingDraft = spCloneGreeting(prof.greeting);
           nextPatch.greeting = spCloneGreeting(prof.greeting);
         }
         state.appearanceDirty = false;
         saveSettingsPatch(nextPatch);
+        cleanupTempUploadedMedia();
+        syncHostSeasonalSnowStorage(wantsNativeHostSnow(nextApp));
       }
       return;
     }
@@ -25588,6 +27337,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "apply-appearance") {
       state.pendingDirtyNav = null;
+      if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(inspSaveTimer);
+        inspSaveTimer = null;
+      }
       const newSavedFile = state.appearanceDraft.wallpaper && state.appearanceDraft.wallpaper.mediaFile;
       state.tempUploadedMediaFiles = (state.tempUploadedMediaFiles || []).filter((f) => f && f !== newSavedFile);
       state.appearanceDirty = false;
@@ -25603,14 +27356,14 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "discard-appearance") {
       state.pendingDirtyNav = null;
-      cleanupTempUploadedMedia();
       state.appearanceDraft = spCloneAppearance(state.settings.appearance);
       state.greetingDraft = spCloneGreeting(state.settings.greeting);
       state.appearanceDirty = false;
       state.appearanceUndoStack = [];
       state.appearanceRedoStack = [];
+      cleanupTempUploadedMedia();
       state.appearanceLivePreview = state.isOpen && state.activeTab === "appearance";
-      applyThemeFastToHost(state.settings.appearance);
+      applyThemeToHost(state.settings.appearance);
       syncTranslatorGreeting(state.settings.greeting);
       renderStructure();
       return;
@@ -25678,8 +27431,9 @@ button[data-rudex-local-rec-mic="1"] svg {
           Object.assign(targetObj, spCloneAppearance(defApp));
         }
       };
+      let shouldCleanupMedia = false;
       if (sub === "wallpaper") {
-        cleanupTempUploadedMedia();
+        shouldCleanupMedia = true;
         toastText = isRuReset ? "Обои и эффекты сброшены по умолчанию" : "Wallpaper & effects reset to defaults";
       } else if (sub === "theme") {
         toastText = isRuReset ? "Тема и цвета сброшены по умолчанию" : "Theme & colors reset to defaults";
@@ -25695,7 +27449,11 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (typeof renderPickerMount === "function") renderPickerMount();
         toastText = isRuReset ? "Правки и скрытие элементов сброшены" : "Element overrides & hidden flags reset";
       } else {
-        cleanupTempUploadedMedia();
+        shouldCleanupMedia = true;
+      }
+      if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(inspSaveTimer);
+        inspSaveTimer = null;
       }
       applySlice(savedCopy);
       applySlice(nextDraft);
@@ -25704,6 +27462,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       state.appearanceDraft = spCloneAppearance(nextDraft);
       state.settings.appearance = spCloneAppearance(savedCopy);
+      if (shouldCleanupMedia) cleanupTempUploadedMedia();
       const stillDirty = recomputeAppearanceDirty();
       state.appearanceDirty = stillDirty;
       if (!stillDirty) state.pendingDirtyNav = null;
@@ -25779,11 +27538,6 @@ button[data-rudex-local-rec-mic="1"] svg {
         const optCtrl = ensureRudexOptimizer();
         if (optCtrl) applyOptimizerIfChanged(optCtrl, Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale, false);
         if (key === "voiceEnabled") {
-          syncHostVoiceInputModeFlag(nextVal ? state.settings.optimization.voiceInputMode : "native");
-          if (!nextVal && optCtrl && typeof optCtrl.setDictating === "function") {
-            state._domDictatingSync = false;
-            optCtrl.setDictating(false);
-          }
           renderChatDockMount();
         }
         saveSettingsPatch({ optimization: { [key]: nextVal } });
@@ -25807,14 +27561,8 @@ button[data-rudex-local-rec-mic="1"] svg {
         const optCtrl = ensureRudexOptimizer();
         if (optCtrl) applyOptimizerIfChanged(optCtrl, Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale, false);
         if (key === "voiceInputMode") {
-          const effVoiceMode = state.settings.optimization.voiceEnabled !== false ? state.settings.optimization.voiceInputMode : "native";
-          syncHostVoiceInputModeFlag(effVoiceMode);
           if (state.settings.optimization.voiceInputMode !== "audio_clip" && (voiceMemoRecState.active || voiceMemoRecState.starting)) {
             stopLocalVoiceMemoRecording({ cancel: true });
-          }
-          if (effVoiceMode !== "dictation_stt" && optCtrl && typeof optCtrl.setDictating === "function") {
-            state._domDictatingSync = false;
-            optCtrl.setDictating(false);
           }
           renderChatDockMount();
         }
@@ -26045,6 +27793,21 @@ button[data-rudex-local-rec-mic="1"] svg {
       const sub = field.split(".")[1];
       draft.typography[sub] = String(rawVal || "").slice(0, 64);
       markAppearanceDirty();
+      if (modalMountEl && (sub === "uiFontCustom" || sub === "monoFontCustom")) {
+        const isMono = sub === "monoFontCustom";
+        const stack = (typeof teResolveFontStack === "function"
+          ? teResolveFontStack(isMono ? "mono" : "ui", isMono ? draft.typography.monoFont : draft.typography.uiFont, draft.typography[sub])
+          : "") || (isMono ? "var(--rx-font-mono)" : "var(--rx-font-ui)");
+        if (isMono) {
+          const pc = modalMountEl.querySelector('[data-live="typoPreviewCode"]');
+          if (pc && pc.style) pc.style.fontFamily = stack;
+        } else {
+          const ph = modalMountEl.querySelector('[data-live="typoPreviewHead"]');
+          const pb = modalMountEl.querySelector('[data-live="typoPreviewBody"]');
+          if (ph && ph.style) ph.style.fontFamily = stack;
+          if (pb && pb.style) pb.style.fontFamily = stack;
+        }
+      }
       return true;
     } else if (
       field === "typography.uiFontSize" ||
@@ -26293,15 +28056,27 @@ button[data-rudex-local-rec-mic="1"] svg {
       const nextBucket = widgetZoomToBucket(nextZoom);
       st.currentZoom = nextZoom;
       state.settings.studioUi = spNormalizeStudioUi(Object.assign({}, state.settings.studioUi, { widgetZoom: nextZoom, widgetScale: nextBucket }));
-      syncTheme();
-      clampWidgetToViewport();
-      renderLimitsWidgetMount();
-      const hud = typeof widgetMountEl.querySelector === "function" ? widgetMountEl.querySelector('[data-role="widgetResizeHud"]') : null;
-      if (hud) hud.textContent = `${nextZoom}%`;
-      if (modalMountEl) {
-        setLiveSlot(modalMountEl, '[data-live-app-val="studioUi.widgetZoom"]', `${nextZoom}%`, false);
-        const inp = modalMountEl.querySelector('[data-app-field="studioUi.widgetZoom"]');
-        if (inp) inp.value = String(nextZoom);
+      const flushWidgetResize = () => {
+        widgetResizeRafId = 0;
+        if (state.destroyed || !widgetMountEl) return;
+        const zVal = widgetResizeState ? widgetResizeState.currentZoom : nextZoom;
+        invalidateHostMetricsCache();
+        const hmNow = measureHostUiMetrics({ force: true });
+        syncTheme();
+        clampWidgetToViewport(hmNow);
+        renderLimitsWidgetMount(hmNow, null, { noGlide: true });
+        const hud = typeof widgetMountEl.querySelector === "function" ? widgetMountEl.querySelector('[data-role="widgetResizeHud"]') : null;
+        if (hud) hud.textContent = `${zVal}%`;
+        if (modalMountEl) {
+          setLiveSlot(modalMountEl, '[data-live-app-val="studioUi.widgetZoom"]', `${zVal}%`, false);
+          const inp = modalMountEl.querySelector('[data-app-field="studioUi.widgetZoom"]');
+          if (inp) inp.value = String(zVal);
+        }
+      };
+      if (win && typeof win.requestAnimationFrame === "function") {
+        if (!widgetResizeRafId) widgetResizeRafId = win.requestAnimationFrame(flushWidgetResize);
+      } else {
+        flushWidgetResize();
       }
       return;
     }
@@ -26895,6 +28670,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (appHexField === "accentColor" || appHexField === "canvasBg" || appHexField === "cardBg" || appHexField === "sidebarBg" || appHexField === "borderColor") {
         const parsedHex = parseUserHexInput(target.value);
         if (parsedHex) {
+          if (!appHexUndoCaptured) {
+            pushAppearanceUndo();
+            appHexUndoCaptured = true;
+          }
           const pickerEl = modalMountEl ? modalMountEl.querySelector(`[data-app-field="${appHexField}"]`) : null;
           if (pickerEl) pickerEl.value = parsedHex.hex;
           if (appHexField === "accentColor") {
@@ -27340,8 +29119,10 @@ button[data-rudex-local-rec-mic="1"] svg {
         const prop = target.getAttribute("data-insp-range") || target.getAttribute("data-insp-num");
         const rawStr = String(target.value || "").trim();
         const negOneProps = new Set(["borderWidth", "borderRadius", "backdropBlur", "padding", "paddingY", "paddingX", "opacity"]);
+        const commitOpts = inspectorDragUndoCaptured ? { skipUndo: true } : undefined;
         if (rawStr === "") {
-          upsertSelectedElementStyle(prop, negOneProps.has(prop) ? -1 : 0);
+          const emptyVal = prop === "bgOpacity" ? 100 : (negOneProps.has(prop) ? -1 : 0);
+          upsertSelectedElementStyle(prop, emptyVal, commitOpts);
         } else {
           const rawMin = target.getAttribute("min");
           const rawMax = target.getAttribute("max");
@@ -27351,27 +29132,31 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (Number.isFinite(val)) {
             if (Number.isFinite(minAttr)) val = Math.max(minAttr, val);
             if (Number.isFinite(maxAttr)) val = Math.min(maxAttr, val);
-            upsertSelectedElementStyle(prop, val);
+            upsertSelectedElementStyle(prop, val, commitOpts);
           }
         }
       } else if (target.type === "color" && target.getAttribute("data-insp-style")) {
-        upsertSelectedElementStyle(target.getAttribute("data-insp-style"), target.value || "");
+        upsertSelectedElementStyle(target.getAttribute("data-insp-style"), target.value || "", inspectorDragUndoCaptured ? { skipUndo: true } : undefined);
       } else if (target.getAttribute("data-insp-hex-input")) {
         const prop = target.getAttribute("data-insp-hex-input");
         const parsedHex = parseUserHexInput(target.value);
+        const commitOpts = inspectorDragUndoCaptured ? { skipUndo: true } : undefined;
         if (parsedHex) {
           target.value = parsedHex.hex;
           if (prop === "bgColor" && parsedHex.alphaPct !== null) {
-            upsertSelectedElementStyle("bgOpacity", parsedHex.alphaPct, { preserveDom: true, liveOnly: true });
+            upsertSelectedElementStyle("bgOpacity", parsedHex.alphaPct, { preserveDom: true, liveOnly: true, skipUndo: true });
           }
-          upsertSelectedElementStyle(prop, parsedHex.hex);
+          upsertSelectedElementStyle(prop, parsedHex.hex, inspectorDragUndoCaptured ? { skipUndo: true } : commitOpts);
         } else if (String(target.value || "").trim() === "") {
-          upsertSelectedElementStyle(prop, "");
+          upsertSelectedElementStyle(prop, "", commitOpts);
         }
       } else if (target.getAttribute("data-app-hex-field")) {
         const appF = target.getAttribute("data-app-hex-field");
+        const hadHexUndo = appHexUndoCaptured;
+        appHexUndoCaptured = false;
         const parsedHex = parseUserHexInput(target.value);
         if (parsedHex) {
+          if (!hadHexUndo) pushAppearanceUndo();
           target.value = parsedHex.hex;
           const pickerEl = modalMountEl ? modalMountEl.querySelector(`[data-app-field="${appF}"]`) : null;
           if (pickerEl) pickerEl.value = parsedHex.hex;
@@ -27393,7 +29178,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           renderStructure();
         }
       } else if (target.getAttribute("data-insp-live-text") === "1" && target.getAttribute("data-insp-style")) {
-        upsertSelectedElementStyle(target.getAttribute("data-insp-style"), target.value || "");
+        upsertSelectedElementStyle(target.getAttribute("data-insp-style"), target.value || "", inspectorDragUndoCaptured ? { skipUndo: true } : undefined);
       } else if (target.getAttribute("data-limits-live-text") === "1" && target.getAttribute("data-limits-field")) {
         const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : Object.assign({}, state.settings.limitsWidget);
         lw[target.getAttribute("data-limits-field")] = target.value || "";
@@ -27456,11 +29241,13 @@ button[data-rudex-local-rec-mic="1"] svg {
 
       const runResizeLayout = () => {
         if (state.destroyed) return;
+        invalidateHostMetricsCache();
         syncTheme();
-        clampWidgetToViewport();
-        layoutWidgetsPaired(null, null, true);
+        const hmResize = measureHostUiMetrics({ force: true });
+        clampWidgetToViewport(hmResize);
+        layoutWidgetsPaired(hmResize, null, true, { noGlide: true });
         positionPopover();
-        positionChatDock();
+        positionChatDock(hmResize);
         renderUpdateToast();
         if (state.usagePopOpen) renderModelUsagePopover();
         if (annotatorCtrl && typeof annotatorCtrl.isOpen === "function" && annotatorCtrl.isOpen() && typeof annotatorCtrl.fitCanvasDisplay === "function") {
@@ -27883,6 +29670,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             cancelDraftRestoreForUserEdit();
             setDraftRestoreSuppressedUntil(state.activeChatKey, Date.now() + 2600);
             state.lastCancelClickAt = nowHiRes();
+            clearEmptyComposerCancelLatch();
             if (state.activeChatKey && UUID_RE.test(state.activeChatKey)) {
               state.cancelledEmptyChatUuid = String(state.activeChatKey).toLowerCase();
             }
@@ -27899,6 +29687,13 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         // 2.35 Any genuine user edit keystroke inside the composer (Backspace, Delete, Cut, Paste, typing) IMMEDIATELY cancels draft restore/stickiness
         // so deleting a restored draft in New Chat (or any chat) NEVER gets re-inserted back by stickiness timers!
+        let cachedKeydownEd = undefined;
+        const getKeydownEditable = () => {
+          if (cachedKeydownEd === undefined) {
+            cachedKeydownEd = rv5FindNativeComposer(doc).editable || null;
+          }
+          return cachedKeydownEd;
+        };
         if (e.isTrusted !== false && typeof rv5FindNativeComposer === "function") {
           const kLow = String(e.key || "").toLowerCase();
           const isEditKey =
@@ -27909,9 +29704,12 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (isEditKey) {
             state.lastUserTypingAt = Date.now();
             if (quotaSilentSyncInflight) setSilentQuotaSyncCloak(false);
-            const { editable: edEdit } = rv5FindNativeComposer(doc);
+            const edEdit = getKeydownEditable();
             if (edEdit && (e.target === edEdit || (typeof edEdit.contains === "function" && edEdit.contains(e.target)))) {
               cancelDraftRestoreForUserEdit();
+              if (!prevCompHadContentForMw && (hasActiveCancelLatch(resolveActiveConversationScope()) || Boolean(state.telemetry && state.telemetry.wasGenerating))) {
+                refreshMainWorldRunningState();
+              }
             }
           }
         }
@@ -27919,7 +29717,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (e.isTrusted !== false && e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const isPunctOrSpace = /^[\s.,!?;:…\-]$/.test(e.key);
           if (!isPunctOrSpace && !isVoiceDictationActive() && typeof rv5FindNativeComposer === "function") {
-            const { editable: edCheck } = rv5FindNativeComposer(doc);
+            const edCheck = getKeydownEditable();
             if (edCheck && (e.target === edCheck || (typeof edCheck.contains === "function" && edCheck.contains(e.target)))) {
               const nowKeyMs = Date.now();
               if (!userTypedAfterLiveEdit && nowKeyMs - liveEditSentAtMs > 220) {
@@ -27986,12 +29784,18 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (!targetInEditable) {
             const probeNode = targetEl && typeof targetEl.closest === "function" ? targetEl : (activeEl && typeof activeEl.closest === "function" ? activeEl : null);
             const directEd = probeNode ? probeNode.closest('textarea, [contenteditable="true"], [role="textbox"]') : null;
-            if (directEd && !isSubagentOrSideComposer(directEd) && !directEd.closest('#rudex-studio-host, [data-testid="user-message-content"], [data-testid="agent-response"], .monaco-editor, [role="dialog"], [role="alertdialog"]')) {
+            if (directEd && !isSubagentOrSideComposer(directEd) && !directEd.closest('#rudex-studio-host, [data-testid="user-message-content"], [data-testid="agent-response"], .monaco-editor, [role="dialog"], [role="alertdialog"], [data-testid*="automation" i], [data-testid*="plugin" i], [data-testid*="marketplace" i]')) {
               const cls = typeof directEd.className === "string" ? directEd.className : "";
               if (!/\b(?:inputarea|ime-text-area)\b/.test(cls)) {
-                editable = directEd;
-                container = directEd.closest('[data-rudex-theme-composer="1"], form, [data-testid="composer"], .composer-container') || directEd.parentElement;
-                targetInEditable = true;
+                const directCont = directEd.closest('#antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-testid="composer"], [data-testid="agent-input-box"], .composer-container, form') || directEd.parentElement;
+                const isRealComp = typeof rv5IsNativeComposerContainer === "function"
+                  ? rv5IsNativeComposerContainer(directCont)
+                  : Boolean(directCont && typeof directCont.querySelector === "function" && directCont.querySelector('.agy-send-button, [data-testid="send-button"], [data-testid="input-send-button"], [data-testid="input-cancel-button"], [data-testid="model-selector-trigger"], [data-testid="chat-composer-mic"]'));
+                if (isRealComp) {
+                  editable = directEd;
+                  container = directCont;
+                  targetInEditable = true;
+                }
               }
             }
           }
@@ -28250,6 +30054,8 @@ button[data-rudex-local-rec-mic="1"] svg {
           const effCancelKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null));
           setDraftRestoreSuppressedUntil(effCancelKey, Date.now() + 2600);
           state.lastCancelClickAt = nowHiRes();
+          clearEmptyComposerCancelLatch();
+          const cancelWallMs = Date.now();
           state.mwAgentRunning = false;
           state.mwAgentRunningAt = Date.now();
           if (state.telemetry) state.telemetry.isGenerating = false;
@@ -28266,24 +30072,43 @@ button[data-rudex-local-rec-mic="1"] svg {
               clearActiveDraftImmediately(effCancelKey);
             }
           }
+          const cancelStamp = state.lastCancelClickAt;
           const curMsgs = countHostUserMessages();
+          const curMsgCount = curMsgs && typeof curMsgs.count === "number" ? curMsgs.count : 0;
+          const isVirtCancel = isChatUserListLikelyVirtualized(curMsgs);
           const latestUserText = curMsgs && curMsgs.lastText ? String(curMsgs.lastText).trim() : "";
           const normLatest = latestUserText.replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
+          const minAnchorOnCancel = Math.max(1, curMsgCount);
+          const pendingRestoreTexts = [];
+          const deliveredRestoreTexts = [];
+          const cancelledIds = [];
           let hadMatchingLiveEdits = false;
           const nextLiveEdits = (state.liveEdits || []).filter((it) => {
             if (!it) return false;
             if (it.status === "pending") {
               hadMatchingLiveEdits = true;
+              cancelledIds.push(it.id);
+              const pt = typeof it.text === "string" ? it.text.trim() : "";
+              if (pt) pendingRestoreTexts.push(pt);
               addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
               return false;
             }
+            const itAncCount = typeof it.anchorUserCount === "number" && Number.isFinite(it.anchorUserCount) ? it.anchorUserCount : -1;
+            const slotMatches = !isVirtCancel && itAncCount >= minAnchorOnCancel && (curMsgCount === 0 || itAncCount > curMsgCount || itAncCount === curMsgCount);
+            let textMatches = false;
             if (normLatest) {
               const itAnc = String(it.anchorUserText || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
               if (itAnc && (itAnc === normLatest || (Math.min(itAnc.length, normLatest.length) >= 16 && (itAnc.startsWith(normLatest) || normLatest.startsWith(itAnc))))) {
-                hadMatchingLiveEdits = true;
-                addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
-                return false;
+                textMatches = true;
               }
+            }
+            if (textMatches || (!isVirtCancel && itAncCount > curMsgCount) || (slotMatches && !it.anchorUserText)) {
+              hadMatchingLiveEdits = true;
+              cancelledIds.push(it.id);
+              const dt = typeof it.text === "string" ? it.text.trim() : "";
+              if (dt) deliveredRestoreTexts.push(dt);
+              addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
+              return false;
             }
             return true;
           });
@@ -28294,7 +30119,9 @@ button[data-rudex-local-rec-mic="1"] svg {
               chatKey: state.activeChatKey || "__new__",
               reason: "turn-cancelled",
               anchorUserText: latestUserText,
-              supersedeRecentDelivered: Boolean(latestUserText),
+              cancelIds: cancelledIds,
+              minSupersededAnchorCount: isVirtCancel ? undefined : (curMsgCount === 0 ? 1 : (curMsgCount + 1)),
+              supersedeRecentDelivered: Boolean(!isVirtCancel || deliveredRestoreTexts.length > 0 || latestUserText),
             }).then((res) => {
               if (!state.destroyed && res && res.ok) {
                 applyLiveEditsPayload(res);
@@ -28302,9 +30129,79 @@ button[data-rudex-local-rec-mic="1"] svg {
               }
             });
           }
+          // Return cancelled undelivered pending live edits (plus delivered ones whose user message was rolled back by Antigravity) into the composer so text is never silently dropped.
+          if ((pendingRestoreTexts.length > 0 || deliveredRestoreTexts.length > 0) && win && typeof win.setTimeout === "function" && typeof rv5FindNativeComposer === "function") {
+            win.setTimeout(async () => {
+              try {
+                if (state.destroyed || !state.mounted || state.lastCancelClickAt !== cancelStamp) return;
+                const nowKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null));
+                if (nowKey !== effCancelKey) return;
+                const afterMsgs = countHostUserMessages();
+                const afterCount = afterMsgs && typeof afterMsgs.count === "number" ? afterMsgs.count : 0;
+                const turnRolledBack = afterCount < curMsgCount || curMsgCount === 0;
+                const pool = turnRolledBack ? pendingRestoreTexts.concat(deliveredRestoreTexts) : pendingRestoreTexts;
+                if (pool.length === 0) return;
+                const fNow = rv5FindNativeComposer(doc);
+                const ed = fNow && fNow.editable;
+                if (!ed || ed.isConnected === false) return;
+                const curTxt = typeof rv5ReadEditableText === "function" ? String(rv5ReadEditableText(ed) || "") : "";
+                const curNorm = curTxt.replace(/\s+/g, " ").trim().toLowerCase();
+                const missing = [];
+                for (let ri = 0; ri < pool.length; ri += 1) {
+                  const seg = pool[ri];
+                  const segNorm = seg.replace(/\s+/g, " ").trim().toLowerCase();
+                  if (!segNorm) continue;
+                  if (curNorm && curNorm.includes(segNorm)) continue;
+                  if (missing.some((m) => m.replace(/\s+/g, " ").trim().toLowerCase() === segNorm)) continue;
+                  missing.push(seg);
+                }
+                if (missing.length === 0) return;
+                const isSameRestoreChat = () => Boolean(!state.destroyed && state.mounted && normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null)) === effCancelKey);
+                const shouldAbort = () => Boolean(
+                  !isSameRestoreChat() ||
+                  state.lastCancelClickAt !== cancelStamp ||
+                  (state.lastUserTypingAt || 0) > cancelWallMs ||
+                  isVoiceDictationActive() ||
+                  Boolean(voiceMemoRecState && voiceMemoRecState.active)
+                );
+                if (shouldAbort()) return;
+                const appendStr = missing.join("\n\n");
+                let restored = false;
+                if (!curTxt.trim()) {
+                  restored = await insertTextIntoNativeComposerRich(ed, appendStr, shouldAbort);
+                } else {
+                  const combined = `${curTxt.replace(/\s+$/, "")}\n\n${appendStr}`;
+                  await clearEditableRobust(ed, curTxt, { allowRaw: true, forceKeystroke: false, resetComposition: false });
+                  const afterClear = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(ed).trim() : "";
+                  if (!afterClear && isSameRestoreChat()) {
+                    restored = !shouldAbort()
+                      ? await insertTextIntoNativeComposerRich(ed, combined, shouldAbort)
+                      : false;
+                    if (!restored && isSameRestoreChat() && typeof rv5ReadEditableText === "function" && !rv5ReadEditableText(ed).trim()) {
+                      await insertTextIntoNativeComposerRich(ed, curTxt, () => !isSameRestoreChat());
+                    }
+                  }
+                }
+                if (restored && !shouldAbort()) {
+                  state.userEditedComposerInChat = true;
+                  scheduleComposerDraftSave(120);
+                }
+              } catch (_re) {}
+            }, 240);
+          }
         }
       };
       doc.addEventListener("click", cancelClickHandler, true);
+      docComposerFocusHandler = (e) => {
+        if (state.destroyed || !e || !e.target || typeof rv5FindNativeComposer !== "function") return;
+        const focusScope = resolveActiveConversationScope();
+        if (!hasActiveCancelLatch(focusScope) && !(state.telemetry && state.telemetry.wasGenerating)) return;
+        const { editable } = rv5FindNativeComposer(focusScope || doc);
+        if (editable && (e.target === editable || (typeof editable.contains === "function" && editable.contains(e.target)))) {
+          refreshMainWorldRunningState();
+        }
+      };
+      doc.addEventListener("focusin", docComposerFocusHandler, true);
 
       const isSyntheticAttachActive = () => {
         const nowTs = Date.now();
@@ -28349,7 +30246,15 @@ button[data-rudex-local-rec-mic="1"] svg {
           }
         }
         // Electron native clipboard fallback: if browser clipboardData didn't expose the image file, grab full-res PNG via main process IPC
-        if (!sawImage && ipc && typeof rv5FindNativeComposer === "function") {
+        const cbData = e && e.clipboardData;
+        const cbTypes = cbData && cbData.types ? Array.from(cbData.types).map((x) => String(x || "").toLowerCase()) : [];
+        const cbHasImageType = cbTypes.some((tp) => tp.startsWith("image/") || tp === "files");
+        const cbHasPlainText = Boolean(
+          cbData && typeof cbData.getData === "function" &&
+          (cbData.getData("text/plain") || cbData.getData("text/html"))
+        );
+        const isPlainTextOnlyPaste = Boolean(!sawFile && cbHasPlainText && !cbHasImageType);
+        if (!sawImage && !isPlainTextOnlyPaste && ipc && typeof rv5FindNativeComposer === "function") {
           const rawT = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
           const actEl = doc && doc.activeElement ? doc.activeElement : null;
           const { container, editable } = rv5FindNativeComposer(doc);
@@ -28423,7 +30328,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           const { container, editable } = rv5FindNativeComposer(doc);
           if (editable && (tEl === editable || (typeof editable.contains === "function" && editable.contains(tEl)))) {
             const curKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(container, editable));
-            const snap = collectComposerSnapshotSync(container, editable);
+            const snap = collectComposerSnapshotSync(container, editable, { skipCanvasEncode: true });
             const hasContent = Boolean(String(snap.text || "").trim() || (snap.items && snap.items.length > 0));
             if (!hasContent && isTrustedUserInput) {
               // User erased everything -> clear disk & memory draft IMMEDIATELY (0ms!), even inside post-submit guard window!
@@ -28461,7 +30366,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             } else {
               draftTextCacheByChat.delete(curKey);
             }
-            lastKnownComposerSnapByChat.set(curKey, Object.assign(snap, { cleared: false }));
+            setCappedMapEntry(lastKnownComposerSnapByChat, curKey, Object.assign(snap, { cleared: false }), 16);
             scheduleComposerDraftSave(isVoiceDictationActive() ? 1200 : 180);
           }
         }
@@ -28974,7 +30879,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const bootOpt = ensureRudexOptimizer();
     if (bootOpt) applyOptimizerIfChanged(bootOpt, Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale, false);
     const presetOpt = state.settings.optimization || {};
-    syncHostVoiceInputModeFlag(presetOpt.voiceEnabled !== false ? (presetOpt.voiceInputMode || "dictation_stt") : "native");
+    syncHostVoiceInputModeFlag(presetOpt.voiceEnabled !== false ? (presetOpt.voiceInputMode || "native") : "native");
     renderStructure();
     refreshLiveEdits();
     pollStream({ initialMount: true });
@@ -29021,6 +30926,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             }
             if (!hasExternal) return;
           }
+          domMutationVersion += 1;
           const obsUrlSig = win && win.location ? `${win.location.pathname || ""}${win.location.search || ""}${win.location.hash || ""}` : "";
           if (obsUrlSig && obsUrlSig !== state.lastObservedUrlSig) {
             state.lastObservedUrlSig = obsUrlSig;
@@ -29031,14 +30937,38 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (state.settings.thinkingInRussian || state.settings.workLogInRussian) scheduleThinkingScan(160);
           if (Array.isArray(muts)) {
             let sawOverlayChange = false;
+            let sawRealOverlayNode = false;
             let sawSettingsDialog = false;
             let sawDialogClosed = false;
             let hitOverlay = false;
+            const REAL_OVERLAY_SEL = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-popover-popup], [data-slot*="popover"], [data-slot*="dropdown"], [data-slot*="sheet"], [data-slot*="drawer"], .animate-overview-panel, [data-testid*="overview"], [data-testid*="side-panel"], [data-testid*="right-panel"], [data-testid*="artifact-panel"], [data-testid*="browser-panel"], [data-rudex-opaque-pane="1"], iframe, webview';
+            const isRealOverlayEl = (node) => {
+              if (!node || node.nodeType !== 1) return false;
+              const role = typeof node.getAttribute === "function" ? String(node.getAttribute("role") || "") : "";
+              if (role === "tooltip") return false;
+              const tag = String(node.tagName || "").toUpperCase();
+              if (tag === "ASIDE" || tag === "HEADER" || tag === "IFRAME" || tag === "WEBVIEW") return true;
+              if (role === "dialog" || role === "alertdialog" || role === "menu" || role === "listbox") return true;
+              if (typeof node.matches === "function") {
+                try { if (node.matches(REAL_OVERLAY_SEL)) return true; } catch (_e) {}
+              }
+              if (typeof node.querySelector === "function") {
+                try { if (node.querySelector(REAL_OVERLAY_SEL)) return true; } catch (_e) {}
+              }
+              return false;
+            };
+            const isIgnoredMinorMutNode = (node) => {
+              if (!node || node.nodeType !== 1 || typeof node.getAttribute !== "function") return false;
+              const role = String(node.getAttribute("role") || "");
+              if (role === "tooltip") return true;
+              const tid = String(node.getAttribute("data-testid") || "");
+              return tid.includes("snow") || tid.includes("frost");
+            };
             const isChatOnlyMutTarget = (node) => {
               const el = node && node.nodeType === 1 ? node : (node && node.parentElement);
               if (!el || typeof el.closest !== "function") return false;
               try {
-                return Boolean(el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"]'));
+                return Boolean(el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [contenteditable="true"], [role="textbox"], [role="tooltip"], [data-testid*="holiday-snow"]'));
               } catch (_e) { return false; }
             };
             for (let mi = 0; mi < muts.length; mi += 1) {
@@ -29047,10 +30977,11 @@ button[data-rudex-local-rec-mic="1"] svg {
               const added = m && m.addedNodes;
               const removed = m && m.removedNodes;
               if (!mChatOnly && removed && removed.length) {
-                sawOverlayChange = true;
                 for (let ri = 0; ri < removed.length; ri += 1) {
                   const rn = removed[ri];
-                  if (!rn || rn.nodeType !== 1) continue;
+                  if (!rn || rn.nodeType !== 1 || isIgnoredMinorMutNode(rn)) continue;
+                  sawOverlayChange = true;
+                  if (isRealOverlayEl(rn)) sawRealOverlayNode = true;
                   const rRole = typeof rn.getAttribute === "function" ? (rn.getAttribute("role") || "") : "";
                   if (rRole === "dialog" || (typeof rn.querySelector === "function" && rn.querySelector('[role="dialog"]'))) {
                     sawDialogClosed = true;
@@ -29061,23 +30992,29 @@ button[data-rudex-local-rec-mic="1"] svg {
               if (!added || !added.length) continue;
               for (let ai = 0; ai < added.length; ai += 1) {
                 const an = added[ai];
-                if (!an || an.nodeType !== 1) continue;
+                if (!an || an.nodeType !== 1 || isIgnoredMinorMutNode(an)) continue;
                 if (hostEl && (an === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(an)))) continue;
                 const role = typeof an.getAttribute === "function" ? (an.getAttribute("role") || "") : "";
                 const tag = String(an.tagName || "").toUpperCase();
                 const isDlgOrNav = role === "dialog" || role === "tablist" || tag === "NAV" || tag === "ASIDE" || (typeof an.querySelector === "function" && Boolean(an.querySelector('[role="dialog"], nav, [role="tablist"]')));
                 if (isDlgOrNav) sawSettingsDialog = true;
-                if (!mChatOnly) sawOverlayChange = true;
+                sawOverlayChange = true;
+                if (isRealOverlayEl(an)) sawRealOverlayNode = true;
                 if (role === "dialog" || role === "menu" || role === "listbox" || (typeof an.hasAttribute === "function" && an.hasAttribute("data-radix-popper-content-wrapper")) || (typeof an.querySelector === "function" && an.querySelector('[data-testid="quota-progress-circle"], [data-radix-popper-content-wrapper], [role="dialog"]'))) {
                   hitOverlay = true;
-                  sawOverlayChange = true;
+                  sawRealOverlayNode = true;
                 }
               }
             }
             if (sawDialogClosed) scheduleHostContextIndicatorRefresh(250);
             if (sawSettingsDialog) injectNativeSettingsEntriesNow();
             if (hitOverlay) scheduleQuotaDomScrapeBurst();
-            if (sawOverlayChange) scheduleOverlayDodgeSync(0);
+            if (sawRealOverlayNode) {
+              invalidateHostMetricsCache();
+              scheduleOverlayDodgeSync(0);
+            } else if (sawOverlayChange) {
+              scheduleOverlayDodgeSync(120);
+            }
           }
         });
         domObserver.observe(doc.body, { childList: true, subtree: true, characterData: true });
@@ -29087,7 +31024,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (typeof win !== "undefined" && typeof win.ResizeObserver === "function" && doc && doc.body) {
       try {
         layoutResizeObs = new win.ResizeObserver(() => {
-          if (!state.destroyed && state.mounted) scheduleOverlayDodgeSync(0);
+          if (!state.destroyed && state.mounted) {
+            invalidateHostMetricsCache();
+            scheduleOverlayDodgeSync(0, { noGlide: true });
+          }
         });
         const mainEl = typeof doc.querySelector === "function" ? doc.querySelector("main") : null;
         layoutResizeObs.observe(mainEl || doc.body);
@@ -29119,8 +31059,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       } catch (_e) {}
     }
 
+    const bootStateSaveSeq = state.settingsSaveSeq;
     invokeIpc("agy-studio:get-state", { chatKey: state.activeChatKey || "__new__", lightweightQuota: !needsFullQuotaTableNow() }).then((remote) => {
-      if (remote) applyRemoteState(remote, true);
+      if (!state.destroyed && remote) applyRemoteState(remote, state.settingsSaveSeq === bootStateSaveSeq);
     });
     refreshHostContextIndicator();
     invokeIpc("agy-studio:get-update-state").then((upd) => {
@@ -29432,7 +31373,6 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (typeof opts.dockedRight === "boolean") state.appearanceDockedRight = opts.dockedRight;
     }
     if (next && prevTab === "appearance" && state.activeTab !== "appearance" && state.appearanceLivePreview) {
-      cleanupTempUploadedMedia();
       state.appearanceLivePreview = false;
       if (!isDockableTab(state.activeTab) && !(opts && typeof opts.dockedRight === "boolean")) {
         state.appearanceDockedRight = false;
@@ -29442,6 +31382,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.appearanceDirty = false;
       state.appearanceUndoStack = [];
       state.appearanceRedoStack = [];
+      cleanupTempUploadedMedia();
       applyThemeToHost(state.settings.appearance);
       syncTranslatorGreeting(state.settings.greeting);
     } else if (next && !isDockableTab(state.activeTab)) {
@@ -29473,7 +31414,6 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
     }
     if (!next && (state.appearanceLivePreview || state.activeTab === "appearance")) {
-      cleanupTempUploadedMedia();
       state.appearanceLivePreview = false;
       state.appearanceDockedRight = false;
       state.appearanceDraft = spCloneAppearance(state.settings.appearance);
@@ -29481,6 +31421,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       state.appearanceDirty = false;
       state.appearanceUndoStack = [];
       state.appearanceRedoStack = [];
+      cleanupTempUploadedMedia();
       applyThemeToHost(state.settings.appearance);
       syncTranslatorGreeting(state.settings.greeting);
       if (state.pickerSelected) renderPickerMount();
@@ -29638,6 +31579,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     overlaySettleTimers = [];
     settleTimer = repaintTimer = streamSampleTimer = turnSyncTimer = toastTimer = thinkingScanTimer = draftSaveTimer = draftFollowupTimer = draftChipRecheckTimer = draftRestoreTimer = draftEarlyTextTimer = titleBarBootTimer = inspSaveTimer = limitsSaveTimer = studioUiSaveTimer = quotaAutoSaveTimer = silentQuotaSyncTimer = silentQuotaFollowupTimer = silentQuotaCloakTimer = exportDoneTimer = overlayDodgeTimer = pendingConfirmTimer = liveEditIdleFlushTimer = wcvPortalReassertTimer = focusSyncTimer = initialMountScanTimer = sshPairCopyTimer = sshPairParseTimer = null;
     clearSensitiveSshDraft();
+    recentRudexErrors.length = 0;
     earlyThemeHadHead = false;
     lastAppliedAppearanceSig = "";
     lastAppliedOptSig = "";
@@ -29766,6 +31708,18 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (composerSendPointerHandler) doc.removeEventListener("pointerdown", composerSendPointerHandler, true);
       if (composerSendClickHandler) doc.removeEventListener("click", composerSendClickHandler, true);
       if (cancelClickHandler) doc.removeEventListener("click", cancelClickHandler, true);
+      if (docComposerFocusHandler) doc.removeEventListener("focusin", docComposerFocusHandler, true);
+      docComposerFocusHandler = null;
+      if (dockComposerRafId && win && typeof win.cancelAnimationFrame === "function") {
+        try { win.cancelAnimationFrame(dockComposerRafId); } catch (_e) {}
+      }
+      dockComposerRafId = 0;
+      if (widgetResizeRafId && win && typeof win.cancelAnimationFrame === "function") {
+        try { win.cancelAnimationFrame(widgetResizeRafId); } catch (_e) {}
+      }
+      widgetResizeRafId = 0;
+      invalidateHostMetricsCache();
+      lastDetectedSidebarEl = null;
       if (sidebarNavClickHandler) doc.removeEventListener("click", sidebarNavClickHandler, true);
       if (docPasteHandler) doc.removeEventListener("paste", docPasteHandler, true);
       if (docDropHandler) doc.removeEventListener("drop", docDropHandler, true);
@@ -29788,8 +31742,15 @@ button[data-rudex-local-rec-mic="1"] svg {
     setPickerCursorStyle(false);
     setUsagePopTooltipGuard(false);
     setSilentQuotaSyncCloak(false);
-    if (annotatorCtrl && typeof annotatorCtrl.close === "function") annotatorCtrl.close();
+    if (annotatorCtrl) {
+      if (typeof annotatorCtrl.destroy === "function") annotatorCtrl.destroy();
+      else if (typeof annotatorCtrl.close === "function") annotatorCtrl.close();
+    }
     annotatorCtrl = null;
+    prevCompHadContentForMw = false;
+    mwRunningProbeInstalled = false;
+    idleFallbackRunCache = { at: 0, domVer: -1, chatKey: "", scope: null, isRunning: false };
+    lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
     clearHostContextIndicatorRefreshTimers();
     removeAllLiveChatBubbleSlots();
     removeInlineComposerToolsTrigger();

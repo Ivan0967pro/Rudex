@@ -14,6 +14,7 @@ const {
   hasValidAsarHeader,
   acquireInstallLock,
   releaseInstallLock,
+  scheduleDetachedRelaunch,
 } = require("./install.js");
 
 const STALE_RESOURCE_ARTIFACT_RE = /^(?:app\.(rudex|ru)-(outdated|prev|removed)-|\.rudex-staging-|app\.asar(?:\.[^\\/]+)?\.rudex-(?:tmp|restore))/;
@@ -42,6 +43,8 @@ const WATCHER_FILE_PATTERNS = [
   /^rudex-on-exit-activate(?:-[^\\/]+)?\.(?:sh|lock|cmd|log|js|vbs)$/i,
   /^rudex-activate-[^\\/]+\.cmd$/i,
   /^rudex-update-restart-[^\\/]+\.(?:cmd|js)$/i,
+  /^rudex-restart-[^\\/]+\.js$/i,
+  /^rudex-bg-[^\\/]+\.js$/i,
 ];
 
 function cleanWatcherArtifactsInDir(dirPath) {
@@ -467,7 +470,7 @@ function runUninstall(options = {}) {
     try {
       const { spawnSync } = require("child_process");
       if (effPlatform === "win32") {
-        // Terminate lingering WSH watcher processes targeting rudex-on-exit-activate / rudex-post-app-update
+        // Terminate lingering WSH watcher processes & Rudex SSH/Phone Node MCP helpers in one PowerShell call (faster uninstall)
         try {
           spawnSync(
             "powershell",
@@ -475,7 +478,7 @@ function runUninstall(options = {}) {
               "-NoProfile",
               "-NonInteractive",
               "-Command",
-              "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='cscript.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'rudex-(on-exit-activate|post-app-update)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+              "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='cscript.exe' OR Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { ($_.Name -ne 'node.exe' -and $_.CommandLine -match 'rudex-(on-exit-activate|post-app-update)') -or ($_.Name -eq 'node.exe' -and $_.CommandLine -match 'rudex-(ssh|phone)\\.js') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
             ],
             { stdio: "ignore", windowsHide: true, timeout: 4000 }
           );
@@ -486,18 +489,6 @@ function runUninstall(options = {}) {
         }
         spawnSync("taskkill", ["/F", "/IM", "sherpa-onnx-online-websocket-server.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
         spawnSync("taskkill", ["/F", "/IM", "rudex-pc.exe"], { stdio: "ignore", windowsHide: true, timeout: 4000 });
-        try {
-          spawnSync(
-            "powershell",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'rudex-(ssh|phone)\\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-            ],
-            { stdio: "ignore", windowsHide: true, timeout: 3000 }
-          );
-        } catch (_sk) {}
       } else {
         spawnSync("pkill", ["-f", "[r]udex-on-exit-activate"], { stdio: "ignore", timeout: 3000 });
         spawnSync("pkill", ["-f", "[r]udex-post-app-update"], { stdio: "ignore", timeout: 3000 });
@@ -554,7 +545,7 @@ function runUninstall(options = {}) {
         const parsedFlags = JSON.parse(storageObj[key]);
         if (parsedFlags && typeof parsedFlags === "object" && !Array.isArray(parsedFlags)) {
           let dirty = false;
-          for (const k of ["enable-audio-transcription", "__rudexVoiceStt", "streamingAudioFeature"]) {
+          for (const k of ["enable-audio-transcription", "enable-dictation-rework", "__rudexVoiceStt", "streamingAudioFeature"]) {
             if (Object.prototype.hasOwnProperty.call(parsedFlags, k)) {
               delete parsedFlags[k];
               dirty = true;
@@ -695,8 +686,12 @@ function runUninstall(options = {}) {
 }
 
 if (require.main === module) {
-  const args = new Set(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const args = new Set(argv);
   const keepPlugin = args.has("--keep-plugin");
+  const wantRelaunch = args.has("--relaunch");
+  const delayIdx = argv.indexOf("--delay");
+  const delaySec = delayIdx !== -1 && argv[delayIdx + 1] ? Number(argv[delayIdx + 1]) : 5;
   // --remove-plugin is accepted as a backwards-compatible no-op alias (full removal is now the default)
   const removePlugin = !keepPlugin;
   const res = runUninstall({
@@ -706,6 +701,14 @@ if (require.main === module) {
   });
   if (res && res.ok === false) {
     process.exit(1);
+  }
+  if (wantRelaunch && typeof scheduleDetachedRelaunch === "function") {
+    const rel = scheduleDetachedRelaunch({ delaySec });
+    if (rel && rel.ok) {
+      console.log(`RELAUNCH_SCHEDULED=1 DELAY_SEC=${rel.delaySec || delaySec}`);
+    } else {
+      console.warn(`RELAUNCH_SCHEDULED=0 ERROR=${(rel && rel.error) || "UNKNOWN"}`);
+    }
   }
 }
 

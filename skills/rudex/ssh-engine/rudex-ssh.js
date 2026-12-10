@@ -6151,23 +6151,50 @@ function startStdioMcpServer(opts = {}) {
   let discardingOversizedLine = false;
   let inflight = 0;
   let stdinEnded = false;
+  let stdoutClosed = false;
   let warmupTimer = null;
+
+  const isPipeCloseErr = (err) => Boolean(err && (err.code === "EPIPE" || err.code === "EOF" || err.code === "ERR_STREAM_DESTROYED"));
+  const shutdownClean = () => {
+    if (warmupTimer) { clearTimeout(warmupTimer); warmupTimer = null; }
+    try { engine.destroy(); } catch {}
+    process.exit(0);
+  };
+  if (process.stdout && typeof process.stdout.on === "function") {
+    process.stdout.on("error", (err) => {
+      stdoutClosed = true;
+      if (isPipeCloseErr(err)) shutdownClean();
+    });
+  }
+  if (process.stdin && typeof process.stdin.on === "function") {
+    process.stdin.on("error", (err) => {
+      stdinEnded = true;
+      if (isPipeCloseErr(err)) shutdownClean();
+    });
+  }
 
   const maybeExit = () => {
     if (stdinEnded && inflight === 0) {
       if (warmupTimer) { clearTimeout(warmupTimer); warmupTimer = null; }
       engine.destroy();
-      process.stdout.write("", () => process.exit(0));
+      if (stdoutClosed) process.exit(0);
+      else process.stdout.write("", () => process.exit(0));
     }
   };
 
   const writeMsg = (obj) => {
+    if (stdoutClosed) return;
     const json = JSON.stringify(obj);
-    if (useContentLengthFraming) {
-      const len = Buffer.byteLength(json, "utf8");
-      process.stdout.write(`Content-Length: ${len}\r\n\r\n${json}`);
-    } else {
-      process.stdout.write(`${json}\n`);
+    try {
+      if (useContentLengthFraming) {
+        const len = Buffer.byteLength(json, "utf8");
+        process.stdout.write(`Content-Length: ${len}\r\n\r\n${json}`);
+      } else {
+        process.stdout.write(`${json}\n`);
+      }
+    } catch (err) {
+      stdoutClosed = true;
+      if (isPipeCloseErr(err)) shutdownClean();
     }
   };
 

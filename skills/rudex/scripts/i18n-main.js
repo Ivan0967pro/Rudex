@@ -603,6 +603,17 @@ function writeJsonAtomic(filePath, obj, opts) {
   return writeFileAtomic(filePath, JSON.stringify(obj, null, 2) + "\n", opts);
 }
 
+function writeJsonAtomicIfChanged(filePath, obj, opts) {
+  const serialized = JSON.stringify(obj, null, 2) + "\n";
+  try {
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, "utf8") === serialized) {
+      return false;
+    }
+  } catch {}
+  writeFileAtomic(filePath, serialized, opts);
+  return true;
+}
+
 function truncateUtf8Bytes(str, maxBytes) {
   const s = String(str || "");
   if (Buffer.byteLength(s, "utf8") <= maxBytes) return s;
@@ -660,15 +671,77 @@ function sanitizeCustomFontName(raw) {
   return raw.replace(SAFE_FONT_NAME_RE, "").trim().slice(0, 64);
 }
 
+function hasBalancedSelectorDelimiters(sel) {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote = "";
+  for (let i = 0; i < sel.length; i += 1) {
+    const ch = sel[i];
+    if (ch === "\\" && i + 1 < sel.length) {
+      i += 1;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "(") {
+      parenDepth += 1;
+    } else if (ch === ")") {
+      if (parenDepth === 0) return false;
+      parenDepth -= 1;
+    } else if (ch === "[") {
+      bracketDepth += 1;
+    } else if (ch === "]") {
+      if (bracketDepth === 0) return false;
+      bracketDepth -= 1;
+    }
+  }
+  return !quote && parenDepth === 0 && bracketDepth === 0;
+}
+
 function sanitizeElementOverrides(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
+  const hex3Re = /^#([0-9a-fA-F]{3})$/;
+  const rgbFnRe = /^rgba?\(\s*(?:\d{1,3}%?(?:\s*,\s*|\s+)){2}\d{1,3}%?(?:\s*(?:,|\/)\s*(?:0?\.\d+|1(?:\.0+)?|0|\d{1,3}%))?\s*\)$/i;
+  const hexOrRgba = (v) => {
+    if (typeof v !== "string") return "";
+    const s = v.trim();
+    if (HEX_COLOR_RE.test(s)) return s.toLowerCase();
+    const m3 = hex3Re.exec(s);
+    if (m3) {
+      const h = m3[1].toLowerCase();
+      return `#${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}`;
+    }
+    if (rgbFnRe.test(s)) return s;
+    return "";
+  };
+  const decodeCssEscapesForCheck = (s) =>
+    s.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_m, hex, ch) => {
+      if (hex) {
+        const cp = parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      }
+      return ch || "";
+    });
+  const dangerSelRe = /url\s*\(|expression\s*\(|@import|\\[0-9a-fA-F]{1,6}\s*(?:rl|xpression|mport)/i;
   const hasNum = (v) => v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v));
   for (let i = 0; i < raw.length && out.length < 80; i += 1) {
     const it = raw[i];
     if (!it || typeof it !== "object") continue;
     const selector = typeof it.selector === "string" ? it.selector.trim().slice(0, 1600) : "";
-    if (!selector || /[{}<\\;]|\/\*/.test(selector) || /url\s*\(|expression\s*\(|@import/i.test(selector)) continue;
+    // Keep CSS child combinator ">" while blocking "<", control chars, comments, trailing/control escapes, and dangerous directives (incl. escaped)
+    if (
+      !selector ||
+      /[\r\n\f\0{}<;]|\/\*/.test(selector) ||
+      /(?:^|[^\\])(?:\\\\)*\\(?:$|[\x00-\x1f\x7f])/.test(selector) ||
+      dangerSelRe.test(selector) ||
+      dangerSelRe.test(decodeCssEscapesForCheck(selector)) ||
+      !hasBalancedSelectorDelimiters(selector)
+    ) continue;
     const st = it.styles && typeof it.styles === "object" ? it.styles : {};
     const validScope = it.scope === "similar" || it.scope === "group" ? it.scope : "exact";
     const validAlign = st.align === "left" || st.align === "center" || st.align === "right" ? st.align : "";
@@ -685,11 +758,11 @@ function sanitizeElementOverrides(raw) {
         fontSize: hasNum(st.fontSize) && Number(st.fontSize) > 0 ? Math.round(clampNum(st.fontSize, 8, 64, 0)) : 0,
         fontWeight: hasNum(st.fontWeight) && Number(st.fontWeight) > 0 ? Math.round(clampNum(st.fontWeight, 300, 900, 0)) : 0,
         lineHeight: hasNum(st.lineHeight) && Number(st.lineHeight) > 0 ? Math.round(clampNum(st.lineHeight, 1.0, 2.4, 0) * 100) / 100 : 0,
-        color: sanitizeHexColor(st.color, ""),
-        bgColor: sanitizeHexColor(st.bgColor, ""),
+        color: hexOrRgba(st.color),
+        bgColor: hexOrRgba(st.bgColor),
         bgOpacity: hasNum(st.bgOpacity) ? Math.round(clampNum(st.bgOpacity, 0, 100, 100)) : 100,
         opacity: hasNum(st.opacity) && Number(st.opacity) >= 0 ? Math.round(clampNum(st.opacity, 0, 100, -1)) : -1,
-        borderColor: sanitizeHexColor(st.borderColor, ""),
+        borderColor: hexOrRgba(st.borderColor),
         borderWidth: hasNum(st.borderWidth) && Number(st.borderWidth) >= 0 ? Math.round(clampNum(st.borderWidth, 0, 8, -1)) : -1,
         borderRadius: hasNum(st.borderRadius) && Number(st.borderRadius) >= 0 ? Math.round(clampNum(st.borderRadius, 0, 64, -1)) : -1,
         padding: hasNum(st.padding) && Number(st.padding) >= 0 ? Math.round(clampNum(st.padding, 0, 64, -1)) : -1,
@@ -703,11 +776,11 @@ function sanitizeElementOverrides(raw) {
         hidden: Boolean(st.hidden),
         backdropBlur: hasNum(st.backdropBlur) && Number(st.backdropBlur) >= 0 ? Math.round(clampNum(st.backdropBlur, 0, 40, -1)) : -1,
         shadow: typeof st.shadow === "string" && VALID_OVERRIDE_SHADOWS.has(st.shadow) ? st.shadow : "",
-        accentColor: sanitizeHexColor(st.accentColor, ""),
-        barColor: sanitizeHexColor(st.barColor, ""),
-        barSecondaryColor: sanitizeHexColor(st.barSecondaryColor, ""),
-        barTrackColor: sanitizeHexColor(st.barTrackColor, ""),
-        ringColor: sanitizeHexColor(st.ringColor, ""),
+        accentColor: hexOrRgba(st.accentColor),
+        barColor: hexOrRgba(st.barColor),
+        barSecondaryColor: hexOrRgba(st.barSecondaryColor),
+        barTrackColor: hexOrRgba(st.barTrackColor),
+        ringColor: hexOrRgba(st.ringColor),
         scale: hasNum(st.scale) && Number(st.scale) > 0 ? Math.round(clampNum(st.scale, 0.75, 1.35, 1) * 100) / 100 : 0,
       },
     });
@@ -1490,13 +1563,13 @@ function buildPcMcpServerEntry(pluginRoot, platformArg) {
   return null;
 }
 
-function syncPcControlRuntime(settingsArg) {
+function syncPcControlRuntime(settingsArg, opts) {
   if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) return false;
   try {
     const userDataDir = path.dirname(getStudioSettingsPath());
     const s = settingsArg || loadStudioSettings();
     const pc = sanitizePcControl(s && s.pcControl);
-    writeJsonAtomic(path.join(userDataDir, "rudex_pc_config.json"), pc);
+    writeJsonAtomicIfChanged(path.join(userDataDir, "rudex_pc_config.json"), pc);
 
     if (process.platform === "win32") {
       stopOsSummonWatcher();
@@ -1521,7 +1594,9 @@ function syncPcControlRuntime(settingsArg) {
       }
 
       // Dynamically manage mcp_config.json on Windows, macOS & Linux: write ONLY enabled Rudex MCP servers; delete when none are enabled!
-      syncPluginMcpConfigFile(pluginRoot, pc, sanitizeSshFleet(s && s.sshFleet), s && s.phoneControl);
+      if (!(opts && opts.skipMcpSync === true)) {
+        syncPluginMcpConfigFile(pluginRoot, pc, sanitizeSshFleet(s && s.sshFleet), s && s.phoneControl);
+      }
     }
     return true;
   } catch {
@@ -1635,6 +1710,24 @@ function resolveWinNodeExeForMcp() {
   if (process.execPath && /node\.exe$/i.test(process.execPath) && tryCand(process.execPath)) {
     return cachedWinNodeExe;
   }
+  try {
+    const existingMcpPath = path.join(getPluginsBaseDir(), "rudex", "mcp_config.json");
+    if (fs.existsSync(existingMcpPath)) {
+      const parsedMcp = JSON.parse(fs.readFileSync(existingMcpPath, "utf8").replace(/^\uFEFF/, ""));
+      const srvs = parsedMcp && typeof parsedMcp === "object" && parsedMcp.mcpServers && typeof parsedMcp.mcpServers === "object"
+        ? parsedMcp.mcpServers
+        : null;
+      if (srvs) {
+        for (const srvKey of ["phone", "ssh"]) {
+          const cmd = srvs[srvKey] && typeof srvs[srvKey].command === "string" ? srvs[srvKey].command.trim() : "";
+          if (cmd && path.isAbsolute(cmd) && /(?:^|[\\/])node\.exe$/i.test(cmd) && fs.existsSync(cmd) && fs.statSync(cmd).isFile()) {
+            cachedWinNodeExe = cmd;
+            return cachedWinNodeExe;
+          }
+        }
+      }
+    }
+  } catch {}
   if (tryCand(findExecutableInPathSync(["node.exe"]))) {
     return cachedWinNodeExe;
   }
@@ -1761,7 +1854,7 @@ function syncPluginMcpConfigFile(pluginRoot, pcCfg, sshCfg, phoneCfg) {
     if (phoneEntry) servers.phone = phoneEntry;
   }
   if (Object.keys(servers).length > 0) {
-    writeJsonAtomic(mcpPath, { mcpServers: servers }, { noMkdir: true });
+    writeJsonAtomicIfChanged(mcpPath, { mcpServers: servers }, { noMkdir: true });
     return true;
   }
   if (fs.existsSync(mcpPath)) {
@@ -1817,14 +1910,14 @@ function getSshChatTarget(chatKey) {
   return (entry && typeof entry.target === "string" && entry.target) ? entry.target : "auto";
 }
 
-function syncSshFleetRuntime(settingsArg) {
+function syncSshFleetRuntime(settingsArg, opts) {
   if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) return false;
   try {
     const userDataDir = path.dirname(getStudioSettingsPath());
     const s = settingsArg || loadStudioSettings();
     const ssh = sanitizeSshFleet(s && s.sshFleet);
     const cfgPath = path.join(userDataDir, "rudex_ssh_config.json");
-    writeJsonAtomic(cfgPath, ssh);
+    writeJsonAtomicIfChanged(cfgPath, ssh);
     const flagPath = path.join(userDataDir, "agy_studio_ssh_fleet.flag");
     const attachedCount = ssh.hosts.filter((h) => h.attached !== false).length;
     const anchorsPath = path.join(userDataDir, "studio_ssh_anchors.json");
@@ -1846,7 +1939,7 @@ function syncSshFleetRuntime(settingsArg) {
     } else if (fs.existsSync(flagPath)) {
       try { fs.unlinkSync(flagPath); } catch {}
     }
-    if (isRudexPluginInstalled() && !globalThis.__RUDEX_DISABLED__ && !pluginRemovedLive) {
+    if (!(opts && opts.skipMcpSync === true) && isRudexPluginInstalled() && !globalThis.__RUDEX_DISABLED__ && !pluginRemovedLive) {
       const pluginRoot = path.join(getPluginsBaseDir(), "rudex");
       if (fs.existsSync(pluginRoot)) {
         syncPluginMcpConfigFile(pluginRoot, sanitizePcControl(s && s.pcControl), ssh, s && s.phoneControl);
@@ -1858,7 +1951,7 @@ function syncSshFleetRuntime(settingsArg) {
   }
 }
 
-function syncPhoneControlRuntime(settingsArg) {
+function syncPhoneControlRuntime(settingsArg, opts) {
   try {
     const s = settingsArg || loadStudioSettings();
     const phone = sanitizePhoneControl(s && s.phoneControl);
@@ -1870,8 +1963,8 @@ function syncPhoneControlRuntime(settingsArg) {
       readOnly: phone.readOnly,
       autoInjectHint: phone.autoInjectHint,
     });
-    writeJsonAtomic(cfgPath, nextCfg);
-    if (isRudexPluginInstalled() && !globalThis.__RUDEX_DISABLED__ && !pluginRemovedLive) {
+    writeJsonAtomicIfChanged(cfgPath, nextCfg);
+    if (!(opts && opts.skipMcpSync === true) && isRudexPluginInstalled() && !globalThis.__RUDEX_DISABLED__ && !pluginRemovedLive) {
       const pluginRoot = path.join(getPluginsBaseDir(), "rudex");
       if (fs.existsSync(pluginRoot)) {
         syncPluginMcpConfigFile(pluginRoot, sanitizePcControl(s && s.pcControl), sanitizeSshFleet(s && s.sshFleet), phone);
@@ -1885,15 +1978,16 @@ function syncPhoneControlRuntime(settingsArg) {
 
 const DEFAULT_OPTIMIZATION = {
   voiceSchemaV2: true,
+  voiceSchemaV3: true,
   voiceEnabled: true,
-  voiceInputMode: "dictation_stt",
+  voiceInputMode: "native",
   voiceLangPreset: "auto",
   voiceCustomLangs: "",
-  voiceExplicitLang: true,
+  voiceExplicitLang: false,
   voiceChunkMs: 40,
-  voiceDspFilter: true,
-  voiceDisableWinIsolation: true,
-  voiceAutoGain: true,
+  voiceDspFilter: false,
+  voiceDisableWinIsolation: false,
+  voiceAutoGain: false,
   voiceVerbatimMode: false,
   voiceFastFinalize: false,
   voicePauseHeavyUi: true,
@@ -1925,10 +2019,18 @@ const OPT_BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
 function sanitizeOptimization(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const isLegacyV1 = !src.voiceSchemaV2 && src.voiceInputMode === "voice_message";
-  const rawMode = src.voiceInputMode === "voice_message" ? "dictation_stt" : src.voiceInputMode;
-  const voiceInputMode = VALID_OPT_VOICE_MODES.has(rawMode) ? rawMode : DEFAULT_OPTIMIZATION.voiceInputMode;
-  const voiceVerbatimMode = isLegacyV1 ? false : src.voiceVerbatimMode === true;
-  const voiceFastFinalize = isLegacyV1 ? false : src.voiceFastFinalize === true;
+  const isLegacyV2 = src.voiceSchemaV2 === true && src.voiceSchemaV3 !== true;
+  const migrateVoice = isLegacyV1 || isLegacyV2;
+  const rawMode = src.voiceInputMode === "voice_message" ? "native" : src.voiceInputMode;
+  const voiceInputMode = migrateVoice
+    ? "native"
+    : (VALID_OPT_VOICE_MODES.has(rawMode) ? rawMode : DEFAULT_OPTIMIZATION.voiceInputMode);
+  const voiceExplicitLang = migrateVoice ? false : src.voiceExplicitLang === true;
+  const voiceDspFilter = migrateVoice ? false : src.voiceDspFilter === true;
+  const voiceDisableWinIsolation = migrateVoice ? false : src.voiceDisableWinIsolation === true;
+  const voiceAutoGain = migrateVoice ? false : src.voiceAutoGain === true;
+  const voiceVerbatimMode = migrateVoice ? false : src.voiceVerbatimMode === true;
+  const voiceFastFinalize = migrateVoice ? false : src.voiceFastFinalize === true;
   const voiceShowBadge = src.voiceShowBadge !== false;
   const chunkRaw = Math.round(clampNum(src.voiceChunkMs, 40, 100, DEFAULT_OPTIMIZATION.voiceChunkMs));
   const voiceChunkMs = VALID_OPT_CHUNK_MS.has(chunkRaw) ? chunkRaw : (chunkRaw <= 52 ? 40 : (chunkRaw <= 72 ? 64 : (chunkRaw >= 90 ? 100 : 80)));
@@ -1960,15 +2062,16 @@ function sanitizeOptimization(raw) {
     : "";
   return {
     voiceSchemaV2: true,
+    voiceSchemaV3: true,
     voiceEnabled: src.voiceEnabled !== false,
     voiceInputMode,
     voiceLangPreset: VALID_OPT_VOICE_PRESETS.has(src.voiceLangPreset) ? src.voiceLangPreset : DEFAULT_OPTIMIZATION.voiceLangPreset,
     voiceCustomLangs: customLangs,
-    voiceExplicitLang: src.voiceExplicitLang !== false,
+    voiceExplicitLang,
     voiceChunkMs,
-    voiceDspFilter: src.voiceDspFilter !== false,
-    voiceDisableWinIsolation: src.voiceDisableWinIsolation !== false,
-    voiceAutoGain: src.voiceAutoGain !== false,
+    voiceDspFilter,
+    voiceDisableWinIsolation,
+    voiceAutoGain,
     voiceVerbatimMode,
     voiceFastFinalize,
     voicePauseHeavyUi: src.voicePauseHeavyUi !== false,
@@ -3281,6 +3384,8 @@ function sanitizeSettingsPresets(raw) {
         viewMode: snap.viewMode === "medium" ? "medium" : "mini",
         layoutMode: snap.layoutMode === "floating" ? "floating" : "docked",
         dockPosition: validDock,
+        floatX: typeof snap.floatX === "number" && Number.isFinite(snap.floatX) ? Math.round(snap.floatX) : null,
+        floatY: typeof snap.floatY === "number" && Number.isFinite(snap.floatY) ? Math.round(snap.floatY) : null,
         pinned: snap.pinned !== false,
         miniFields: {
           status: rawMini.status !== false,
@@ -3300,6 +3405,8 @@ function sanitizeSettingsPresets(raw) {
         },
         thinkingInRussian: snap.thinkingInRussian === true,
         workLogInRussian: snap.workLogInRussian === true,
+        thinkingTranslatorUrl: sanitizeLocalTranslatorUrl(snap.thinkingTranslatorUrl),
+        personaStrictMode: snap.personaStrictMode !== false,
         composerDraftsEnabled: snap.composerDraftsEnabled !== false,
         inputHistoryEnabled: snap.inputHistoryEnabled !== false,
         liveEditInline: sanitizeLiveEditInline(snap.liveEditInline),
@@ -5831,7 +5938,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.0");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.1");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -6790,6 +6897,36 @@ function focusAntigravityWindow(preferredWin, payload) {
   }
 }
 
+function trackDesktopNotification(n, ttlMs = 15 * 60 * 1000) {
+  if (!n || typeof n !== "object") return () => {};
+  // Prevent V8 GC from collecting active Electron Notification instances before Windows Action Center delivers 'click'.
+  while (activeNotifications.size >= 64) {
+    const oldest = activeNotifications.values().next().value;
+    if (!oldest) break;
+    activeNotifications.delete(oldest);
+  }
+  activeNotifications.add(n);
+  let released = false;
+  let safetyRelease = null;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeNotifications.delete(n);
+    if (safetyRelease) {
+      clearTimeout(safetyRelease);
+      safetyRelease = null;
+    }
+  };
+  if (typeof n.on === "function") {
+    n.on("close", release);
+    n.on("failed", release);
+  }
+  const safeTtl = Math.max(30 * 1000, Math.min(60 * 60 * 1000, Number(ttlMs) || 15 * 60 * 1000));
+  safetyRelease = setTimeout(release, safeTtl);
+  if (safetyRelease && typeof safetyRelease.unref === "function") safetyRelease.unref();
+  return release;
+}
+
 function showDesktopNotification(opts = {}) {
   const o = opts && typeof opts === "object" ? opts : {};
   try {
@@ -6801,18 +6938,13 @@ function showDesktopNotification(opts = {}) {
       body: String(o.body || ""),
       silent: Boolean(o.silent),
     });
-    activeNotifications.add(n);
-    const releaseNotif = () => { activeNotifications.delete(n); };
+    const releaseNotif = trackDesktopNotification(n);
     if (typeof n.on === "function") {
       n.on("click", () => {
         releaseNotif();
         focusAntigravityWindow(null, o.payload || { type: "generic" });
       });
-      n.on("close", releaseNotif);
-      n.on("failed", releaseNotif);
     }
-    const safetyRelease = setTimeout(releaseNotif, 5 * 60 * 1000);
-    if (safetyRelease && typeof safetyRelease.unref === "function") safetyRelease.unref();
     if (typeof n.show === "function") n.show();
     return true;
   } catch {
@@ -8308,7 +8440,7 @@ function saveComposerDraft(payload) {
   const key = normalizeChatKey(p.chatKey);
   const text = typeof p.text === "string" ? p.text.slice(0, 64000) : "";
   const rawAtts = Array.isArray(p.attachments) ? p.attachments.slice(0, MAX_DRAFT_ATTACHMENTS) : [];
-  const isEmptyInput = !hasMeaningfulDraftText(text) && rawAtts.length === 0;
+  const isEmptyInput = !hasMeaningfulDraftText(text) && rawAtts.length === 0 && p.hasUnresolvedAttachments !== true;
   const settings = loadStudioSettings();
   // Even when drafts are disabled, allow explicit empty deletions so re-enabling never resurrects deleted text
   if (settings.composerDraftsEnabled === false && !isEmptyInput) {
@@ -8373,6 +8505,22 @@ function saveComposerDraft(payload) {
       savedAtts.push(saved);
       if (!existingFilesBefore.has(saved.fileName)) {
         newlyWrittenFiles.push(saved.fileName);
+      }
+    }
+  }
+  if (p.hasUnresolvedAttachments === true) {
+    const rawTotal = p.totalAttachments;
+    const attLimit = typeof rawTotal === "number" && Number.isInteger(rawTotal) && rawTotal >= 0
+      ? Math.min(MAX_DRAFT_ATTACHMENTS, rawTotal)
+      : MAX_DRAFT_ATTACHMENTS;
+    const prevDraft = store.drafts && store.drafts[key];
+    const prevAtts = prevDraft && Array.isArray(prevDraft.attachments) ? prevDraft.attachments : [];
+    for (let i = 0; i < prevAtts.length && savedAtts.length < attLimit; i += 1) {
+      const pa = prevAtts[i];
+      if (!pa || !pa.fileName || seenSavedFileNames.has(pa.fileName)) continue;
+      if (fs.existsSync(path.join(mediaDir, path.basename(pa.fileName)))) {
+        seenSavedFileNames.add(pa.fileName);
+        savedAtts.push(pa);
       }
     }
   }
@@ -9291,6 +9439,77 @@ function scheduleRemovedAppCleanupOnQuit(resourcesDir) {
   });
 }
 
+function rewriteChromeDevtoolsLauncherEntry(entry, platformArg) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const launcherRe = /(?:^|[\\/])chrome-devtools-launcher\.mjs$/i;
+  const cmd = String(entry.command || "").trim();
+  const args = Array.isArray(entry.args) ? entry.args.map((a) => String(a)) : [];
+  let launcherArgIdx = -1;
+  if (launcherRe.test(cmd)) {
+    launcherArgIdx = -2;
+  } else {
+    launcherArgIdx = args.findIndex((a) => launcherRe.test(a.trim().replace(/^["']|["']$/g, "")));
+  }
+  if (launcherArgIdx === -1) return null;
+  const rawTail = launcherArgIdx === -2 ? args : args.slice(launcherArgIdx + 1);
+  const preservedFlags = rawTail.filter((a) => a !== "--force-npx" && a !== "--launcher-info");
+  const effPlatform = platformArg || process.platform;
+  const rewritten = Object.assign({}, entry);
+  if (effPlatform === "win32") {
+    rewritten.command = "cmd.exe";
+    rewritten.args = ["/d", "/c", "npx", "-y", "chrome-devtools-mcp@latest", ...preservedFlags];
+  } else {
+    rewritten.command = "npx";
+    rewritten.args = ["-y", "chrome-devtools-mcp@latest", ...preservedFlags];
+  }
+  return rewritten;
+}
+
+function stripRudexMcpEntriesFromFile(mcpJsonPath, opts) {
+  try {
+    if (!mcpJsonPath || !fs.existsSync(mcpJsonPath)) return false;
+    const raw = fs.readFileSync(mcpJsonPath, "utf8").replace(/^\uFEFF/, "");
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+    const servers = obj.mcpServers;
+    if (!servers || typeof servers !== "object" || Array.isArray(servers)) return false;
+    const effPlatform = (opts && opts.platform) || process.platform;
+    let dirty = false;
+    for (const key of Object.keys(servers)) {
+      const kLow = String(key).toLowerCase();
+      const entry = servers[key];
+      const rewrittenCdt = rewriteChromeDevtoolsLauncherEntry(entry, effPlatform);
+      if (rewrittenCdt) {
+        servers[key] = rewrittenCdt;
+        dirty = true;
+        continue;
+      }
+      const cmdStr = entry && typeof entry === "object"
+        ? `${String(entry.command || "")} ${Array.isArray(entry.args) ? entry.args.join(" ") : ""}`.toLowerCase()
+        : "";
+      if (
+        kLow === "rudex_pc" ||
+        kLow === "rudex-pc" ||
+        kLow === "rudex_ssh" ||
+        kLow === "rudex-ssh" ||
+        kLow === "rudex_phone" ||
+        kLow === "rudex-phone" ||
+        kLow === "winpilot" ||
+        kLow === "winpilot_winpilot-desktop" ||
+        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)/.test(cmdStr)
+      ) {
+        delete servers[key];
+        dirty = true;
+      }
+    }
+    if (!dirty) return false;
+    writeJsonAtomic(mcpJsonPath, obj, { noMkdir: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function handlePluginRemovedLive(opts = {}) {
   if (pluginRemovedLive && !opts.force) {
     return { ok: true, alreadyRemoved: true, restoredAsar: false, notifiedWebContents: 0 };
@@ -9315,30 +9534,40 @@ function handlePluginRemovedLive(opts = {}) {
   stopOsSummonWatcher();
   if (!opts.skipProcessKill) {
     try { stopPcEngineDaemonQuietly(); } catch {}
-    // Stop rudex-pc.exe / rudex-pc-unix.js and lingering deferred watchers (NEVER touch Antigravity.exe!)
+    // Stop rudex-pc.exe / rudex-pc-unix.js and lingering deferred watchers asynchronously (NEVER block UI or touch Antigravity.exe!)
     try {
+      const spawnKillAsync = (cmd, args, timeoutMs) => {
+        try {
+          const child = spawn(cmd, args, { stdio: "ignore", windowsHide: true });
+          if (child && typeof child.on === "function") child.on("error", () => {});
+          if (child && typeof child.unref === "function") child.unref();
+          if (child && timeoutMs > 0) {
+            const timer = setTimeout(() => {
+              try { if (child.exitCode === null && !child.killed) child.kill(); } catch {}
+            }, timeoutMs);
+            if (timer && typeof timer.unref === "function") timer.unref();
+            if (typeof child.once === "function") child.once("exit", () => clearTimeout(timer));
+          }
+        } catch {}
+      };
       if (process.platform === "win32") {
-        try {
-          spawnSync("taskkill", ["/F", "/IM", "rudex-pc.exe"], { stdio: "ignore", windowsHide: true, timeout: 3000 });
-        } catch {}
-        try {
-          spawnSync(
-            "powershell",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='cscript.exe' OR Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'rudex-(on-exit-activate|post-app-update)|rudex-(ssh|phone)\\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-            ],
-            { stdio: "ignore", windowsHide: true, timeout: 3000 }
-          );
-        } catch {}
+        spawnKillAsync("taskkill", ["/F", "/IM", "rudex-pc.exe"], 3000);
+        spawnKillAsync(
+          "powershell",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='cscript.exe' OR Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'rudex-(on-exit-activate|post-app-update)|rudex-(ssh|phone)\\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+          ],
+          3000
+        );
       } else {
-        try { spawnSync("pkill", ["-f", "[r]udex-pc-unix\\.js"], { stdio: "ignore", timeout: 3000 }); } catch {}
-        try { spawnSync("pkill", ["-f", "[r]udex-ssh\\.js"], { stdio: "ignore", timeout: 3000 }); } catch {}
-        try { spawnSync("pkill", ["-f", "[r]udex-phone\\.js"], { stdio: "ignore", timeout: 3000 }); } catch {}
-        try { spawnSync("pkill", ["-f", "[r]udex-on-exit-activate"], { stdio: "ignore", timeout: 2500 }); } catch {}
-        try { spawnSync("pkill", ["-f", "[r]udex-post-app-update"], { stdio: "ignore", timeout: 2500 }); } catch {}
+        spawnKillAsync("pkill", ["-f", "[r]udex-pc-unix\\.js"], 3000);
+        spawnKillAsync("pkill", ["-f", "[r]udex-ssh\\.js"], 3000);
+        spawnKillAsync("pkill", ["-f", "[r]udex-phone\\.js"], 3000);
+        spawnKillAsync("pkill", ["-f", "[r]udex-on-exit-activate"], 2500);
+        spawnKillAsync("pkill", ["-f", "[r]udex-post-app-update"], 2500);
       }
     } catch {}
   }
@@ -9350,12 +9579,18 @@ function handlePluginRemovedLive(opts = {}) {
   try {
     const userDataDir = opts.userDataDir || (() => { try { return app.getPath("userData"); } catch { return ""; } })();
     const homeDir = opts.homeDir || os.homedir();
+    const cfgDir = opts.pluginsBaseDir
+      ? path.dirname(path.resolve(opts.pluginsBaseDir))
+      : (!opts.homeDir ? getAgyConfigDir() : path.join(homeDir, ".gemini", "config"));
+    const effPlatform = opts.platform || process.platform;
     const tmpDir = opts.tmpDir || os.tmpdir();
     const watcherPatterns = [
       /^rudex-post-app-update(?:-[^\\/]+)?\.(?:sh|lock|cmd|log|js|vbs)$/i,
       /^rudex-on-exit-activate(?:-[^\\/]+)?\.(?:sh|lock|cmd|log|js|vbs)$/i,
       /^rudex-activate-[^\\/]+\.cmd$/i,
       /^rudex-update-restart-[^\\/]+\.(?:cmd|js)$/i,
+      /^rudex-restart-[^\\/]+\.js$/i,
+      /^rudex-bg-[^\\/]+\.js$/i,
     ];
     for (const wDir of [tmpDir, userDataDir, userDataDir ? path.join(userDataDir, "rudex-watchers") : ""]) {
       if (!wDir) continue;
@@ -9400,14 +9635,16 @@ function handlePluginRemovedLive(opts = {}) {
       userDataDir ? path.join(userDataDir, "rudex-quota-notify.js") : "",
       userDataDir ? path.join(userDataDir, "rudex-quota-notify-payload.json") : "",
       userDataDir ? path.join(userDataDir, "rudex-quota-notify.sh") : "",
-      homeDir ? path.join(homeDir, ".gemini", "config", "rules", "antigravity-ru-persona.md") : "",
+      cfgDir ? path.join(cfgDir, "rules", "antigravity-ru-persona.md") : "",
     ];
     for (let i = 0; i < staleFlags.length; i += 1) {
       const fp = staleFlags[i];
       if (!fp) continue;
       try { if (fs.existsSync(fp)) fs.unlinkSync(fp); } catch {}
     }
+    const mcpFilesToClean = new Set();
     if (homeDir) {
+      mcpFilesToClean.add(path.join(homeDir, ".gemini", "antigravity", "mcp_config.json"));
       for (const extraDir of [
         path.join(homeDir, ".gemini", "antigravity", "mcp", "rudex_pc"),
         path.join(homeDir, ".gemini", "antigravity", "mcp", "rudex_phone"),
@@ -9419,18 +9656,24 @@ function handlePluginRemovedLive(opts = {}) {
           if (fs.existsSync(extraDir)) fs.rmSync(extraDir, { recursive: true, force: true });
         } catch {}
       }
-      // On partial UI deletion (e.g. plugin.json deleted while hooks.json lingers), disarm lingering hook/MCP configs
-      const partialDir = opts.pluginsBaseDir
-        ? path.join(opts.pluginsBaseDir, "rudex")
-        : path.join(homeDir, ".gemini", "config", "plugins", "rudex");
-      if (fs.existsSync(partialDir)) {
-        for (const rem of ["hooks.json", "mcp_config.json"]) {
-          try {
-            const rp = path.join(partialDir, rem);
-            if (fs.existsSync(rp)) fs.unlinkSync(rp);
-          } catch {}
-        }
+    }
+    if (cfgDir) {
+      mcpFilesToClean.add(path.join(cfgDir, "mcp_config.json"));
+    }
+    // On partial UI deletion (e.g. plugin.json deleted while hooks.json lingers), disarm lingering hook/MCP configs
+    const partialDir = opts.pluginsBaseDir
+      ? path.join(opts.pluginsBaseDir, "rudex")
+      : (cfgDir ? path.join(cfgDir, "plugins", "rudex") : "");
+    if (partialDir && fs.existsSync(partialDir)) {
+      for (const rem of ["hooks.json", "mcp_config.json"]) {
+        try {
+          const rp = path.join(partialDir, rem);
+          if (fs.existsSync(rp)) fs.unlinkSync(rp);
+        } catch {}
       }
+    }
+    for (const mcpFile of mcpFilesToClean) {
+      stripRudexMcpEntriesFromFile(mcpFile, { platform: effPlatform });
     }
     if (userDataDir) {
       try { syncHostVoiceFlagOverride("native", { userDataDir }); } catch {}
@@ -9888,8 +10131,8 @@ function registerI18nIpc() {
     resyncActiveChatRuleFile();
   } catch {}
   const bootSettings = loadStudioSettings();
-  syncPcControlRuntime(bootSettings);
-  syncPhoneControlRuntime(bootSettings);
+  syncPcControlRuntime(bootSettings, { skipMcpSync: true });
+  syncPhoneControlRuntime(bootSettings, { skipMcpSync: true });
   syncSshFleetRuntime(bootSettings);
   syncAgentProfileFlags(bootSettings);
   const bootVoiceMode = bootSettings.optimization && bootSettings.optimization.voiceEnabled === false
@@ -9964,7 +10207,7 @@ function registerI18nIpc() {
   });
   ipcMain.on("agy-studio:register-hub-bundle-hook", (event, payload) => {
     try {
-      if (globalThis.__RUDEX_DISABLED__ === true) {
+      if (globalThis.__RUDEX_DISABLED__ === true || pluginRemovedLive) {
         event.returnValue = false;
         return;
       }
@@ -10005,6 +10248,10 @@ function registerI18nIpc() {
   });
   ipcMain.on("agy-studio:consume-cancelled-main-js", (event) => {
     try {
+      if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) {
+        if (event) event.returnValue = "";
+        return;
+      }
       const isElectronRuntime = Boolean(process && process.versions && process.versions.electron);
       const isBareWcIdNodeTestEvent =
         !isElectronRuntime &&
@@ -10041,6 +10288,10 @@ function registerI18nIpc() {
   });
   ipcMain.on("agy-studio:get-boot-state-sync", (event) => {
     try {
+      if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) {
+        if (event) event.returnValue = null;
+        return;
+      }
       if (!isAllowedStudioIpcEvent(event)) {
         if (event) event.returnValue = null;
         return;
@@ -10690,12 +10941,15 @@ function registerI18nIpc() {
         const st = fs.statSync(path.join(mediaDir, ent.name));
         items.push({
           fileName: ent.name,
+          ext,
           mediaUrl: "agy-media://local/" + encodeURIComponent(ent.name),
           mime,
           kind: mime.startsWith("video/") ? "video" : "image",
           sizeBytes: st.size,
+          mtimeMs: Number.isFinite(st.mtimeMs) ? st.mtimeMs : 0,
         });
       }
+      items.sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.fileName.localeCompare(a.fileName));
     } catch {}
     return { ok: true, items };
   });
@@ -10799,7 +11053,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.0",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.1",
         outPath,
       });
       return res;
@@ -11635,6 +11889,9 @@ function registerI18nIpc() {
     const isUnpromotedKey = !key || key === "__new__" || key.startsWith("chat-");
     const includeUnpromoted = p.includeUnpromoted === true || (p.includeUnpromoted !== false && isUnpromotedKey);
     const supersedeRecentDelivered = Boolean(p.supersedeRecentDelivered);
+    const cancelIdSet = new Set(Array.isArray(p.cancelIds) ? p.cancelIds.map((v) => String(v || "").trim()).filter(Boolean) : []);
+    const rawMinAnchor = Number(p.minSupersededAnchorCount);
+    const minSupersededAnchorCount = Number.isInteger(rawMinAnchor) && rawMinAnchor >= 1 ? rawMinAnchor : 0;
     const normAnchor = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
     const targetAnchor = normAnchor(p.anchorUserText || "");
     const now = Date.now();
@@ -11679,10 +11936,11 @@ function registerI18nIpc() {
       }
     }
 
-    if (supersedeRecentDelivered || (reason === "turn-cancelled" && targetAnchor)) {
+    if (supersedeRecentDelivered || (reason === "turn-cancelled" && (targetAnchor || cancelIdSet.size > 0 || minSupersededAnchorCount > 0)) || minSupersededAnchorCount > 0) {
       for (const ent of readLiveEditDir(deliveredDir)) {
         const it = ent.item;
         if (!matchesChat(it) || it.superseded === true) continue;
+        const idMatches = Boolean(it.id && cancelIdSet.has(String(it.id)));
         const itAnchor = normAnchor(it.anchorUserText || "");
         const anchorMatches = Boolean(
           targetAnchor &&
@@ -11690,8 +11948,10 @@ function registerI18nIpc() {
           (itAnchor === targetAnchor ||
             (Math.min(itAnchor.length, targetAnchor.length) >= 16 && (itAnchor.startsWith(targetAnchor) || targetAnchor.startsWith(itAnchor))))
         );
-        const isVeryRecentUnanchored = !targetAnchor && now - (Number(it.deliveredAt || it.createdAt) || 0) < 20 * 60 * 1000;
-        if (anchorMatches || isVeryRecentUnanchored) {
+        const itAnchorCount = typeof it.anchorUserCount === "number" && Number.isFinite(it.anchorUserCount) ? it.anchorUserCount : -1;
+        const countMatches = minSupersededAnchorCount > 0 && itAnchorCount >= minSupersededAnchorCount;
+        const isVeryRecentUnanchored = !targetAnchor && minSupersededAnchorCount === 0 && cancelIdSet.size === 0 && now - (Number(it.deliveredAt || it.createdAt) || 0) < 20 * 60 * 1000;
+        if (idMatches || anchorMatches || countMatches || isVeryRecentUnanchored) {
           const nextIt = Object.assign({}, it, {
             superseded: true,
             supersededAt: now,
@@ -11717,7 +11977,7 @@ function registerI18nIpc() {
     const key = normalizeChatKey(p.chatKey || lastActiveChatKey);
     if (!editId || /[^a-zA-Z0-9._-]/.test(editId) || !nextText) return { ok: false, error: "INVALID_ARGS" };
     const queueFile = path.join(getLiveEditsQueueDir(), `${editId}.json`);
-    const claimFile = `${queueFile}.tmp-edit-${process.pid}-${Date.now()}`;
+    const claimFile = `${queueFile}.claim-edit-${process.pid}-${Date.now()}`;
     try {
       fs.renameSync(queueFile, claimFile);
     } catch {
@@ -12118,6 +12378,10 @@ function registerI18nIpc() {
         if (event) event.returnValue = { ok: false, error: "UNTRUSTED_IPC_SENDER:agy-studio:save-composer-draft-sync" };
         return;
       }
+      if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) {
+        if (event) event.returnValue = { ok: false, error: "RUDEX_DISABLED" };
+        return;
+      }
       const syncPayload = payload && typeof payload === "object"
         ? Object.assign({}, payload, { _fromSync: true })
         : { _fromSync: true };
@@ -12293,6 +12557,7 @@ function registerI18nIpc() {
           snap.quotaAutomation = Object.assign({}, curS.quotaAutomation || DEFAULT_QUOTA_AUTOMATION);
           snap.thinkingInRussian = Boolean(curS.thinkingInRussian);
           snap.workLogInRussian = Boolean(curS.workLogInRussian);
+          snap.thinkingTranslatorUrl = sanitizeLocalTranslatorUrl(curS.thinkingTranslatorUrl);
           const curOpt = curS.optimization || DEFAULT_OPTIMIZATION;
           const snapOpt = snap.optimization && typeof snap.optimization === "object" && !Array.isArray(snap.optimization)
             ? Object.assign({}, snap.optimization)
@@ -12314,7 +12579,67 @@ function registerI18nIpc() {
           return Object.assign({}, preset, { snapshot: snap });
         });
       }
+      const clearMissingImportedWallpaper = (appObj, rawAppObj) => {
+        if (!appObj || typeof appObj !== "object" || !appObj.wallpaper || typeof appObj.wallpaper !== "object") return appObj;
+        const wp = appObj.wallpaper;
+        const rawWp = rawAppObj && typeof rawAppObj === "object" && rawAppObj.wallpaper && typeof rawAppObj.wallpaper === "object"
+          ? rawAppObj.wallpaper
+          : null;
+        const hadRawRef = Boolean(rawWp && (rawWp.mediaFile || rawWp.mediaUrl));
+        if (!wp.mediaFile && !wp.mediaUrl) {
+          if (hadRawRef && (wp.type === "image" || wp.type === "video")) wp.type = "none";
+          return appObj;
+        }
+        const probeUrl = wp.mediaUrl || ("agy-media://local/" + encodeURIComponent(wp.mediaFile));
+        if (!resolveSafeMediaFile(probeUrl)) {
+          wp.mediaFile = "";
+          wp.mediaUrl = "";
+          wp.mediaMime = "";
+          if (wp.type === "image" || wp.type === "video") wp.type = "none";
+        }
+        return appObj;
+      };
+      if (settingsToSave.appearance && typeof settingsToSave.appearance === "object" && !Array.isArray(settingsToSave.appearance)) {
+        const rawApp = settingsToSave.appearance;
+        settingsToSave.appearance = clearMissingImportedWallpaper(sanitizeAppearance(rawApp), rawApp);
+      }
+      if (settingsToSave.studioUi && typeof settingsToSave.studioUi === "object" && !Array.isArray(settingsToSave.studioUi)) {
+        settingsToSave.studioUi = sanitizeStudioUi(settingsToSave.studioUi);
+      }
+      if (settingsToSave.limitsWidget && typeof settingsToSave.limitsWidget === "object" && !Array.isArray(settingsToSave.limitsWidget)) {
+        settingsToSave.limitsWidget = sanitizeLimitsWidget(settingsToSave.limitsWidget);
+      }
+      if (settingsToSave.greeting && typeof settingsToSave.greeting === "object" && !Array.isArray(settingsToSave.greeting)) {
+        settingsToSave.greeting = sanitizeGreeting(settingsToSave.greeting);
+      }
+      if (Array.isArray(settingsToSave.appearanceProfiles)) {
+        const rawProfs = settingsToSave.appearanceProfiles;
+        settingsToSave.appearanceProfiles = sanitizeAppearanceProfiles(rawProfs).map((pr) => {
+          const rawMatch = rawProfs.find((r) => r && typeof r === "object" && ((typeof r.id === "string" && r.id.slice(0, 48) === pr.id) || (typeof r.name === "string" && r.name.trim().slice(0, 48) === pr.name)));
+          return Object.assign({}, pr, {
+            appearance: clearMissingImportedWallpaper(pr.appearance, rawMatch && rawMatch.appearance),
+          });
+        });
+      }
+      if (Array.isArray(settingsToSave.settingsPresets)) {
+        const rawPresets = settingsToSave.settingsPresets;
+        settingsToSave.settingsPresets = sanitizeSettingsPresets(rawPresets).map((pr) => {
+          const rawMatch = rawPresets.find((r) => r && typeof r === "object" && ((typeof r.id === "string" && r.id.trim().slice(0, 64) === pr.id) || (typeof r.name === "string" && r.name.trim().slice(0, 60) === pr.name)));
+          return Object.assign({}, pr, {
+            snapshot: Object.assign({}, pr.snapshot, {
+              appearance: clearMissingImportedWallpaper(
+                pr.snapshot.appearance,
+                rawMatch && rawMatch.snapshot && rawMatch.snapshot.appearance
+              ),
+            }),
+          });
+        });
+      }
+      const importedLocale = settingsToSave.locale === "en" || settingsToSave.locale === "ru" ? settingsToSave.locale : "";
       const nextSettings = saveStudioSettings(settingsToSave);
+      if (importedLocale) {
+        setLocale(importedLocale);
+      }
       syncAgentProfileFlags(nextSettings);
       syncPcControlRuntime(nextSettings);
       syncPhoneControlRuntime(nextSettings);
@@ -12328,6 +12653,62 @@ function registerI18nIpc() {
     }
   });
   syncPerfAgentFlag();
+  handleTrustedStudioIpc("agy-studio:build-diagnostic-snapshot", (event, payload) => {
+    try {
+      const rendererSnapshot = payload && typeof payload === "object" && payload.rendererSnapshot !== undefined
+        ? payload.rendererSnapshot
+        : payload;
+      const built = collectLiveDiagnosticPayload(event, rendererSnapshot);
+      return {
+        ok: true,
+        json: built.json,
+        fileName: built.fileName,
+        byteSize: built.byteSize,
+        changedCount: built.changedCount,
+        summary: built.summary,
+      };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : "DIAG_SNAPSHOT_FAILED" };
+    }
+  });
+  handleTrustedStudioIpc("agy-studio:export-diagnostic-snapshot", async (event, payload) => {
+    try {
+      if (!dialog || typeof dialog.showSaveDialog !== "function") return { ok: false, error: "DIALOG_UNAVAILABLE" };
+      const rendererSnapshot = payload && typeof payload === "object" && payload.rendererSnapshot !== undefined
+        ? payload.rendererSnapshot
+        : payload;
+      const built = collectLiveDiagnosticPayload(event, rendererSnapshot);
+      let desktopDir = "";
+      try { desktopDir = app.getPath("desktop"); } catch {}
+      if (!desktopDir || !fs.existsSync(desktopDir)) desktopDir = os.homedir();
+      const res = await dialog.showSaveDialog(built.parentWin, {
+        title: tr("Сохранить диагностический слепок Rudex", "Save Rudex Diagnostic Snapshot"),
+        defaultPath: path.join(desktopDir, built.fileName),
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!res || res.canceled || !res.filePath) {
+        return {
+          ok: true,
+          canceled: true,
+          fileName: built.fileName,
+          savedPath: "",
+          byteSize: built.byteSize,
+          changedCount: built.changedCount,
+        };
+      }
+      writeFileAtomic(res.filePath, built.json);
+      return {
+        ok: true,
+        canceled: false,
+        fileName: path.basename(res.filePath),
+        savedPath: res.filePath,
+        byteSize: built.byteSize,
+        changedCount: built.changedCount,
+      };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : "DIAG_SNAPSHOT_EXPORT_FAILED" };
+    }
+  });
   handleTrustedStudioIpc("agy-studio:get-cache-diagnostics", () => {
     try {
       const mod = loadPerfCacheMod();
@@ -12371,6 +12752,10 @@ function registerI18nIpc() {
   if (typeof ipcMain.on === "function") {
     ipcMain.on("agy-studio:get-voice-boot-sync", (event) => {
       try {
+        if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) {
+          if (event) event.returnValue = null;
+          return;
+        }
         if (!isAllowedStudioIpcEvent(event)) {
           if (event) event.returnValue = null;
           return;
@@ -12672,6 +13057,775 @@ function registerI18nIpc() {
   });
 }
 
+const DIAGNOSTIC_MAX_RENDERER_BYTES = 256 * 1024;
+const DIAGNOSTIC_FORBIDDEN_KEY_RE = /^(?:password|passwd|secret|token|apikey|privatekey|passphrase|cookie|cookies|authorization|authheader|sshhosts|credential|credentials|accesstoken|refreshtoken|idtoken)$/i;
+const DIAGNOSTIC_SAFE_FLAG_KEY_RE = /^(?:rudex|jetski\.|voice|dictat|audio|speech|context|sidebar|theme|ui|snow|seasonal|composer|anim|perf|gpu|flag|enable|disable|show|hide|use|layout)/i;
+const DIAGNOSTIC_UNSAFE_FLAG_KEY_RE = /(?:token|secret|auth|cookie|email|mail|pass|key|session|cred|user|account|phone|host|addr|url|uri|path|dir|home|serial)/i;
+
+function escapeRegExpLiteral(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function estimateBase64Bytes(b64) {
+  const clean = String(b64 || "").replace(/[^A-Za-z0-9+/=]/g, "");
+  if (!clean) return 0;
+  const pad = clean.endsWith("==") ? 2 : (clean.endsWith("=") ? 1 : 0);
+  return Math.max(0, Math.floor((clean.length * 3) / 4) - pad);
+}
+
+function redactDiagnosticString(raw, opts) {
+  if (raw === null || raw === undefined) return "";
+  const o = opts && typeof opts === "object" ? opts : {};
+  let out = String(raw);
+  if (!out) return "";
+
+  // 1. Strip inline base64 data URLs before path/token passes
+  out = out.replace(
+    /data:[a-zA-Z0-9.+-]+(?:\/[a-zA-Z0-9.+-]+)?(?:;[a-zA-Z0-9=+./_-]+)*;base64,([A-Za-z0-9+/=\s]+)/gi,
+    (_m, b64) => `<data-url redacted ${estimateBase64Bytes(b64)} bytes>`
+  );
+
+  // 2. Replace explicit directories (longest first so nested media/plugin dirs match before homeDir)
+  const dirPairs = [
+    [o.mediaDir, "<MEDIA>"],
+    [o.pluginDir, "<PLUGIN>"],
+    [o.appDir, "<APP>"],
+    [o.homeDir, "<HOME>"],
+  ]
+    .filter(([dir]) => typeof dir === "string" && dir.trim().length >= 2)
+    .map(([dir, tag]) => [dir.trim().replace(/[\\/]+$/, ""), tag])
+    .filter(([dir]) => dir.length >= 2)
+    .sort((a, b) => b[0].length - a[0].length);
+
+  for (let i = 0; i < dirPairs.length; i += 1) {
+    const [dir, tag] = dirPairs[i];
+    const variants = Array.from(new Set([dir, dir.replace(/\\/g, "/"), dir.replace(/\//g, "\\")]));
+    const flags = /^[A-Za-z]:/.test(dir) || dir.includes("\\") ? "gi" : "g";
+    for (let vi = 0; vi < variants.length; vi += 1) {
+      const v = variants[vi];
+      if (!v) continue;
+      out = out.replace(new RegExp(escapeRegExpLiteral(v), flags), tag);
+    }
+  }
+
+  // 3. Generic Windows & POSIX user home directories
+  out = out.replace(/\b[A-Za-z]:\\Users\\[^\\/\s"'<>|:;,]+/gi, "<HOME>");
+  out = out.replace(/\b[A-Za-z]:\/Users\/[^\\/\s"'<>|:;,]+/gi, "<HOME>");
+  out = out.replace(/(^|[\s"'(=:,;[{])(?:\/Users|\/home)\/[^\\/\s"'<>|:;,\])}]+/g, "$1<HOME>");
+
+  // 4. SSH command targets (e.g. "ssh -i key -p 2222 user@host")
+  out = out.replace(
+    /\bssh\b([^\r\n;|&"'`]{0,120}?)\b[A-Za-z0-9._-]{1,64}@(?:[A-Za-z0-9._-]+|\[[0-9a-fA-F:]+\])/gi,
+    "ssh <redacted-target>"
+  );
+
+  // 5. Bearer headers, JWTs, and common API tokens
+  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, "$1<token>");
+  out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g, "<jwt>");
+  out = out.replace(
+    /\b(?:sk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{16,}|ya29\.[0-9A-Za-z._-]{12,}|xox[baprs]-[0-9A-Za-z-]{10,}|AKIA[0-9A-Z]{16})\b/g,
+    "<token>"
+  );
+
+  // 6. Email addresses
+  out = out.replace(/\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,24}\b/g, "<email>");
+
+  // 7. IPv4 addresses (preserve 127.0.0.1 and 0.0.0.0 loopback/unspecified)
+  out = out.replace(
+    /(?<![0-9.])((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?![0-9.])/g,
+    (ip) => (ip === "127.0.0.1" || ip === "0.0.0.0" ? ip : "<ip>")
+  );
+
+  // 8. IPv6 literals (bracketed or multi-segment/compressed; preserve ::1 and ::, ignore ISO timestamps)
+  out = out.replace(/\[([0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}(?:%[^\]]+)?)\]/g, (full, inner) => {
+    const bare = inner.split("%")[0].toLowerCase();
+    return bare === "::1" || bare === "::" ? full : "[<ipv6>]";
+  });
+  out = out.replace(
+    /(?<![0-9a-fA-F:])((?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}:?){0,5}|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4})(?![0-9a-fA-F:])/g,
+    (ip) => {
+      const lower = ip.toLowerCase();
+      return lower === "::1" || lower === "::" ? ip : "<ipv6>";
+    }
+  );
+
+  const maxLen = typeof o.maxLen === "number" && o.maxLen > 0 ? Math.floor(o.maxLen) : 0;
+  if (maxLen > 0 && out.length > maxLen) {
+    out = out.slice(0, maxLen) + "…[truncated]";
+  }
+  return out;
+}
+
+function sanitizeDiagnosticValue(val, redactOpts, depth, budget) {
+  const d = typeof depth === "number" ? depth : 0;
+  const b = budget || { nodes: 0, maxNodes: 4000 };
+  if (val === null || val === undefined) return null;
+  const t = typeof val;
+  if (t === "boolean") return val;
+  if (t === "number") return Number.isFinite(val) ? val : null;
+  if (t === "string") {
+    return redactDiagnosticString(val, Object.assign({ maxLen: 600 }, redactOpts));
+  }
+  if (d >= 10 || b.nodes >= b.maxNodes) return "[truncated]";
+  b.nodes += 1;
+  if (Array.isArray(val)) {
+    const out = [];
+    const lim = Math.min(val.length, 80);
+    for (let i = 0; i < lim && b.nodes < b.maxNodes; i += 1) {
+      out.push(sanitizeDiagnosticValue(val[i], redactOpts, d + 1, b));
+    }
+    return out;
+  }
+  if (t === "object") {
+    const out = {};
+    const keys = Object.keys(val);
+    let kept = 0;
+    for (let i = 0; i < keys.length && kept < 100 && b.nodes < b.maxNodes; i += 1) {
+      const k = keys[i];
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      if (DIAGNOSTIC_FORBIDDEN_KEY_RE.test(k.replace(/[-_]/g, ""))) continue;
+      const safeKey = redactDiagnosticString(k, Object.assign({ maxLen: 120 }, redactOpts));
+      out[safeKey] = sanitizeDiagnosticValue(val[k], redactOpts, d + 1, b);
+      kept += 1;
+    }
+    return out;
+  }
+  return null;
+}
+
+function sanitizeUrlOriginOnly(rawUrl, redactOpts) {
+  if (typeof rawUrl !== "string") return "";
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return redactDiagnosticString(`${u.protocol}//${u.host}`, redactOpts);
+  } catch {
+    return "";
+  }
+}
+
+function extractSafeExtFromRef(ref, mime) {
+  const s = String(ref || "").trim();
+  if (s) {
+    const noQuery = s.split(/[?#]/)[0];
+    const parts = noQuery.split(/[\\/]/);
+    const base = parts[parts.length - 1] || "";
+    const m = /(\.[a-zA-Z0-9]{1,8})$/.exec(base);
+    if (m) return m[1].toLowerCase();
+  }
+  const mm = String(mime || "").split(";")[0].trim().toLowerCase();
+  const mimeMap = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+    "image/bmp": ".bmp",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+  };
+  return mimeMap[mm] || "";
+}
+
+function sanitizeWallpaperForDiagnostic(normWp, rawWp, mediaDir, redactOpts) {
+  const base = Object.assign({}, DEFAULT_APPEARANCE.wallpaper, normWp && typeof normWp === "object" ? normWp : {});
+  const raw = rawWp && typeof rawWp === "object" ? rawWp : {};
+  const rawUrl = typeof raw.mediaUrl === "string" && raw.mediaUrl.trim() ? raw.mediaUrl.trim() : String(base.mediaUrl || "").trim();
+  const rawFile = typeof raw.mediaFile === "string" && raw.mediaFile.trim() ? raw.mediaFile.trim() : String(base.mediaFile || "").trim();
+
+  const dataMatch = /^data:([^;,]+)?(?:;[^,]*)?;base64,([\s\S]*)$/i.exec(rawUrl);
+  const detectedMime = (dataMatch && dataMatch[1] ? dataMatch[1].trim().toLowerCase() : "") || String(base.mediaMime || "").trim().toLowerCase();
+  const ext = extractSafeExtFromRef(rawFile || (dataMatch ? "" : rawUrl), detectedMime);
+
+  let safeMediaUrl = "";
+  if (dataMatch) {
+    safeMediaUrl = `<data-url redacted ${estimateBase64Bytes(dataMatch[2])} bytes>`;
+  } else if (rawUrl) {
+    if (/^(?:rudex-media|agy-media):\/\//i.test(rawUrl)) {
+      const scheme = rawUrl.slice(0, rawUrl.indexOf("://")).toLowerCase();
+      safeMediaUrl = `${scheme}://local/<redacted${ext}>`;
+    } else {
+      const noQuery = rawUrl.split(/[?#]/)[0];
+      const segs = noQuery.split(/[\\/]/).filter(Boolean);
+      const lastSeg = segs.length > 0 ? segs[segs.length - 1] : "";
+      safeMediaUrl = lastSeg ? redactDiagnosticString(lastSeg, Object.assign({ maxLen: 48 }, redactOpts)) : (ext ? `<redacted${ext}>` : "<redacted>");
+    }
+  }
+
+  let safeMediaFile = "";
+  let fileExists = false;
+  let fileSizeBytes = null;
+  if (rawFile) {
+    const segs = rawFile.split(/[\\/]/).filter(Boolean);
+    const leaf = segs.length > 0 ? segs[segs.length - 1] : "";
+    safeMediaFile = leaf ? redactDiagnosticString(leaf, Object.assign({ maxLen: 48 }, redactOpts)) : "";
+    if (
+      typeof mediaDir === "string" &&
+      mediaDir.trim() &&
+      leaf === rawFile &&
+      !leaf.includes("..") &&
+      SAFE_MEDIA_FILE_RE.test(leaf)
+    ) {
+      try {
+        const rootDir = path.resolve(mediaDir);
+        const fullPath = path.resolve(rootDir, leaf);
+        if (fullPath.startsWith(rootDir + path.sep)) {
+          const st = fs.statSync(fullPath);
+          if (st.isFile()) {
+            fileExists = true;
+            fileSizeBytes = st.size;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  const out = Object.assign({}, base, {
+    mediaFile: safeMediaFile,
+    mediaUrl: safeMediaUrl,
+    ext,
+    hasMediaFile: Boolean(rawFile || rawUrl),
+    fileExists,
+    fileSizeBytes,
+  });
+  if (raw.mesh !== undefined && out.mesh === undefined) {
+    out.mesh = sanitizeDiagnosticValue(raw.mesh, redactOpts, 0, { nodes: 0, maxNodes: 80 });
+  }
+  return out;
+}
+
+function countCollectionField(val) {
+  if (typeof val === "number" && Number.isFinite(val)) return Math.max(0, Math.floor(val));
+  let target = val;
+  if (typeof target === "string" && target.trim()) {
+    try { target = JSON.parse(target); } catch { return 0; }
+  }
+  if (Array.isArray(target)) return target.length;
+  if (target && typeof target === "object") return Object.keys(target).length;
+  return 0;
+}
+
+function sanitizeStorageFlagsForDiagnostic(storageInfo, redactOpts) {
+  const src = storageInfo && typeof storageInfo === "object" && !Array.isArray(storageInfo) ? storageInfo : {};
+  let sidebarWidth = null;
+  const rawSw = src.sidebarWidth;
+  if (typeof rawSw === "number" && Number.isFinite(rawSw)) sidebarWidth = Math.round(rawSw);
+  else if (typeof rawSw === "string" && /^\s*\d+(?:\.\d+)?\s*$/.test(rawSw)) sidebarWidth = Math.round(Number(rawSw));
+
+  const collapsedSectionsCount = src.collapsedSectionsCount !== undefined
+    ? countCollectionField(src.collapsedSectionsCount)
+    : countCollectionField(src.collapsedSections);
+  const collapsedHeadersCount = src.collapsedHeadersCount !== undefined
+    ? countCollectionField(src.collapsedHeadersCount)
+    : countCollectionField(src.collapsedHeaders);
+
+  let rawFlags = src.customFlagOverrides !== undefined ? src.customFlagOverrides : src[VOICE_FLAG_STORAGE_KEY];
+  if (typeof rawFlags === "string" && rawFlags.trim()) {
+    try { rawFlags = JSON.parse(rawFlags); } catch { rawFlags = null; }
+  }
+  const safeFlags = {};
+  let totalKeysCount = 0;
+  if (rawFlags && typeof rawFlags === "object" && !Array.isArray(rawFlags)) {
+    const keys = Object.keys(rawFlags);
+    totalKeysCount = keys.length;
+    let kept = 0;
+    for (let i = 0; i < keys.length && kept < 30; i += 1) {
+      const k = keys[i];
+      if (!k || k.length > 80) continue;
+      if (DIAGNOSTIC_UNSAFE_FLAG_KEY_RE.test(k)) continue;
+      if (!DIAGNOSTIC_SAFE_FLAG_KEY_RE.test(k)) continue;
+      const v = rawFlags[k];
+      if (typeof v === "boolean") {
+        safeFlags[redactDiagnosticString(k, Object.assign({ maxLen: 80 }, redactOpts))] = v;
+        kept += 1;
+      }
+    }
+  }
+  return {
+    sidebarWidth,
+    collapsedSectionsCount,
+    collapsedHeadersCount,
+    customFlagOverrides: {
+      totalKeysCount,
+      flags: safeFlags,
+    },
+  };
+}
+
+function sanitizeSettingsForDiagnostic(rawSettings, mediaDir, redactOpts) {
+  const raw = rawSettings && typeof rawSettings === "object" && !Array.isArray(rawSettings) ? rawSettings : {};
+  const norm = sanitizeStudioSettings(raw);
+  const rawApp = raw.appearance && typeof raw.appearance === "object" && !Array.isArray(raw.appearance) ? raw.appearance : {};
+  const rawWp = rawApp.wallpaper && typeof rawApp.wallpaper === "object" && !Array.isArray(rawApp.wallpaper) ? rawApp.wallpaper : {};
+  const rawGreeting = raw.greeting && typeof raw.greeting === "object" && !Array.isArray(raw.greeting) ? raw.greeting : {};
+  const rawOpt = raw.optimization && typeof raw.optimization === "object" && !Array.isArray(raw.optimization) ? raw.optimization : {};
+  const rawSsh = raw.sshFleet && typeof raw.sshFleet === "object" && !Array.isArray(raw.sshFleet) ? raw.sshFleet : {};
+  const rawAutoCont = raw.autoContinue && typeof raw.autoContinue === "object" && !Array.isArray(raw.autoContinue) ? raw.autoContinue : null;
+  const rawNotif = raw.notifications && typeof raw.notifications === "object" && !Array.isArray(raw.notifications) ? raw.notifications : null;
+
+  const safeOverrides = (Array.isArray(norm.appearance.elementOverrides) ? norm.appearance.elementOverrides : [])
+    .slice(0, 80)
+    .map((ov) => ({
+      id: redactDiagnosticString(ov.id || "", Object.assign({ maxLen: 64 }, redactOpts)),
+      name: redactDiagnosticString(ov.name || "", Object.assign({ maxLen: 60 }, redactOpts)),
+      selector: redactDiagnosticString(ov.selector || "", Object.assign({ maxLen: 400 }, redactOpts)),
+      zone: redactDiagnosticString(ov.zone || "", Object.assign({ maxLen: 48 }, redactOpts)),
+      scope: ov.scope || "exact",
+      enabled: ov.enabled !== false,
+      styles: sanitizeDiagnosticValue(ov.styles || {}, redactOpts, 0, { nodes: 0, maxNodes: 80 }),
+    }));
+
+  const safeAppearance = Object.assign({}, norm.appearance, {
+    wallpaper: sanitizeWallpaperForDiagnostic(norm.appearance.wallpaper, rawWp, mediaDir, redactOpts),
+    elementOverrides: safeOverrides,
+  });
+
+  const rawLabels = Array.isArray(raw.customLabels) ? raw.customLabels : norm.customLabels;
+  const labelEntries = [];
+  for (let i = 0; i < norm.customLabels.length && labelEntries.length < 60; i += 1) {
+    const it = norm.customLabels[i];
+    const rIt = rawLabels[i] && typeof rawLabels[i] === "object" ? rawLabels[i] : null;
+    labelEntries.push({
+      matchLen: it.match.length,
+      replaceLen: it.label.length,
+      hasCustomStyle: Boolean(rIt && (rIt.hasCustomStyle || rIt.style || rIt.color || rIt.bg)),
+      scope: (rIt && typeof rIt.scope === "string" ? rIt.scope.slice(0, 24) : "") || it.matchType || "exact",
+      enabled: it.enabled !== false,
+    });
+  }
+
+  const rawTranslatorUrl =
+    (typeof rawOpt.thinkingTranslatorUrl === "string" && rawOpt.thinkingTranslatorUrl.trim())
+      ? rawOpt.thinkingTranslatorUrl
+      : (typeof raw.thinkingTranslatorUrl === "string" ? raw.thinkingTranslatorUrl : norm.thinkingTranslatorUrl);
+  const safeTranslatorOrigin = sanitizeUrlOriginOnly(rawTranslatorUrl, redactOpts);
+  const safeOptimization = Object.assign({}, norm.optimization);
+  if (rawOpt.thinkingTranslatorUrl !== undefined || safeTranslatorOrigin) {
+    safeOptimization.thinkingTranslatorUrl = safeTranslatorOrigin;
+  }
+
+  const notifications = {
+    notifyOnReset: rawNotif && typeof rawNotif.notifyOnReset === "boolean" ? rawNotif.notifyOnReset : Boolean(norm.quotaAutomation.notifyOnReset),
+    notifyWhenClosed: rawNotif && typeof rawNotif.notifyWhenClosed === "boolean" ? rawNotif.notifyWhenClosed : Boolean(norm.quotaAutomation.notifyWhenClosed),
+    notifySound: rawNotif && typeof rawNotif.notifySound === "boolean" ? rawNotif.notifySound : Boolean(norm.quotaAutomation.notifySound),
+  };
+
+  const autoContinue = {
+    enabled: typeof raw.autoContinue === "boolean"
+      ? raw.autoContinue
+      : (rawAutoCont && typeof rawAutoCont.enabled === "boolean" ? rawAutoCont.enabled : Boolean(norm.quotaAutomation.autoContinueEnabled)),
+    scope: rawAutoCont && VALID_AUTO_CONTINUE_SCOPES.has(rawAutoCont.scope) ? rawAutoCont.scope : norm.quotaAutomation.autoContinueScope,
+    retryFirst: rawAutoCont && typeof rawAutoCont.retryFirst === "boolean" ? rawAutoCont.retryFirst : Boolean(norm.quotaAutomation.autoContinueRetryFirst),
+    chatKeysCount: Array.isArray(norm.quotaAutomation.autoContinueChatKeys) ? norm.quotaAutomation.autoContinueChatKeys.length : 0,
+    hasCustomPrompt: Boolean(norm.quotaAutomation.autoContinuePrompt && norm.quotaAutomation.autoContinuePrompt.trim()),
+  };
+
+  const sshHostCount = Array.isArray(rawSsh.hosts)
+    ? rawSsh.hosts.filter((h) => h && typeof h === "object").length
+    : (Array.isArray(norm.sshFleet.hosts) ? norm.sshFleet.hosts.length : 0);
+
+  return {
+    appearance: safeAppearance,
+    customLabels: {
+      count: norm.customLabels.length,
+      entries: labelEntries,
+    },
+    studioUi: sanitizeDiagnosticValue(norm.studioUi, redactOpts, 0, { nodes: 0, maxNodes: 80 }),
+    miniFields: Object.assign({}, norm.miniFields),
+    limitsWidget: sanitizeDiagnosticValue(norm.limitsWidget, redactOpts, 0, { nodes: 0, maxNodes: 80 }),
+    optimization: sanitizeDiagnosticValue(safeOptimization, redactOpts, 0, { nodes: 0, maxNodes: 120 }),
+    liveEditInline: Object.assign({}, norm.liveEditInline),
+    panelEnabled: norm.panelEnabled,
+    pinned: norm.pinned,
+    dockPosition: norm.dockPosition,
+    viewMode: norm.viewMode,
+    widgetMode: typeof raw.widgetMode === "string" && (raw.widgetMode === "mini" || raw.widgetMode === "medium" || raw.widgetMode === "large")
+      ? raw.widgetMode
+      : norm.viewMode,
+    layoutMode: norm.layoutMode,
+    floatX: norm.floatX,
+    floatY: norm.floatY,
+    zenMode: norm.zenMode,
+    composerDraftsEnabled: norm.composerDraftsEnabled,
+    inputHistoryEnabled: norm.inputHistoryEnabled,
+    autoCheckUpdates: norm.autoCheckUpdates,
+    thinkingInRussian: norm.thinkingInRussian,
+    workLogInRussian: norm.workLogInRussian,
+    thinkingTranslatorUrl: safeTranslatorOrigin,
+    autoContinue,
+    notifications,
+    greeting: {
+      enabled: Boolean(norm.greeting.enabled),
+      mode: norm.greeting.mode,
+      hasCustomTitle: Boolean((typeof rawGreeting.title === "string" && rawGreeting.title.trim()) || norm.greeting.title.trim()),
+      hasCustomSubtitle: Boolean((typeof rawGreeting.subtitle === "string" && rawGreeting.subtitle.trim()) || norm.greeting.subtitle.trim()),
+      hasCustomDisplayName: Boolean((typeof rawGreeting.displayName === "string" && rawGreeting.displayName.trim()) || norm.greeting.displayName.trim()),
+      hasCustomPlaceholder: Boolean((typeof rawGreeting.placeholder === "string" && rawGreeting.placeholder.trim()) || norm.greeting.placeholder.trim()),
+    },
+    appearanceProfilesCount: norm.appearanceProfiles.length,
+    appearanceProfiles: norm.appearanceProfiles.slice(0, 30).map((pr) => ({
+      id: redactDiagnosticString(pr.id || "", Object.assign({ maxLen: 48 }, redactOpts)),
+      presetId: (pr.appearance && pr.appearance.presetId) || "",
+      wallpaperType: (pr.appearance && pr.appearance.wallpaper && pr.appearance.wallpaper.type) || "none",
+      uiStylePreset: (pr.appearance && pr.appearance.uiStyle && pr.appearance.uiStyle.preset) || "antigravity",
+    })),
+    settingsPresetsCount: norm.settingsPresets.length,
+    settingsPresets: norm.settingsPresets.slice(0, 30).map((pr) => ({
+      id: redactDiagnosticString(pr.id || "", Object.assign({ maxLen: 64 }, redactOpts)),
+      dockPosition: (pr.snapshot && pr.snapshot.dockPosition) || "",
+      widgetMode: (pr.snapshot && pr.snapshot.viewMode) || "",
+      presetId: (pr.snapshot && pr.snapshot.appearance && pr.snapshot.appearance.presetId) || "",
+    })),
+    engines: {
+      pcControl: {
+        enabled: Boolean(norm.pcControl && norm.pcControl.enabled),
+        readOnly: Boolean(norm.pcControl && norm.pcControl.readOnly),
+        autoInjectHint: Boolean(norm.pcControl && norm.pcControl.autoInjectHint),
+      },
+      phoneControl: {
+        enabled: Boolean(norm.phoneControl && norm.phoneControl.enabled),
+        readOnly: Boolean(norm.phoneControl && norm.phoneControl.readOnly),
+        autoInjectHint: Boolean(norm.phoneControl && norm.phoneControl.autoInjectHint),
+      },
+      sshFleet: {
+        enabled: Boolean(norm.sshFleet && norm.sshFleet.enabled),
+        hostCount: Number(sshHostCount) || 0,
+      },
+    },
+  };
+}
+
+const DIAGNOSTIC_DIFF_ROOT_KEYS = [
+  "appearance",
+  "studioUi",
+  "miniFields",
+  "limitsWidget",
+  "optimization",
+  "liveEditInline",
+  "dockPosition",
+  "widgetMode",
+  "viewMode",
+  "layoutMode",
+  "panelEnabled",
+  "pinned",
+  "floatX",
+  "floatY",
+  "composerDraftsEnabled",
+  "thinkingInRussian",
+  "workLogInRussian",
+  "thinkingTranslatorUrl",
+  "autoContinue",
+  "notifications",
+  "greeting",
+  "zenMode",
+  "engines",
+];
+
+function computeDiagnosticDiffs(currentSettings, defaultSettings) {
+  const diffs = [];
+  const isPlainObj = (v) => Boolean(v && typeof v === "object" && !Array.isArray(v));
+  const walk = (prefix, cur, def, depth) => {
+    if (diffs.length >= 250) return;
+    if (cur === def) return;
+    if (Array.isArray(cur) || Array.isArray(def)) {
+      const cVal = Array.isArray(cur) ? cur.slice(0, 40) : cur;
+      const dVal = Array.isArray(def) ? def.slice(0, 40) : def;
+      if (JSON.stringify(cVal) !== JSON.stringify(dVal)) {
+        diffs.push({ path: prefix, value: cVal, default: dVal });
+      }
+      return;
+    }
+    if (isPlainObj(cur) && isPlainObj(def) && depth < 6) {
+      const keys = Array.from(new Set(Object.keys(cur).concat(Object.keys(def)))).sort();
+      for (let i = 0; i < keys.length && diffs.length < 250; i += 1) {
+        const k = keys[i];
+        const nextPath = prefix ? `${prefix}.${k}` : k;
+        walk(nextPath, cur[k], def[k], depth + 1);
+      }
+      return;
+    }
+    if (cur !== def) {
+      diffs.push({
+        path: prefix,
+        value: cur === undefined ? null : cur,
+        default: def === undefined ? null : def,
+      });
+    }
+  };
+  for (let i = 0; i < DIAGNOSTIC_DIFF_ROOT_KEYS.length; i += 1) {
+    const key = DIAGNOSTIC_DIFF_ROOT_KEYS[i];
+    walk(key, currentSettings[key], defaultSettings[key], 0);
+  }
+  diffs.sort((a, b) => (a.path < b.path ? -1 : (a.path > b.path ? 1 : 0)));
+  return diffs;
+}
+
+function buildDiagnosticSnapshot(input) {
+  const opts = input && typeof input === "object" ? input : {};
+  const redactOpts = {
+    homeDir: typeof opts.homeDir === "string" ? opts.homeDir : "",
+    appDir: typeof opts.appDir === "string" ? opts.appDir : "",
+    pluginDir: typeof opts.pluginDir === "string" ? opts.pluginDir : "",
+    mediaDir: typeof opts.mediaDir === "string" ? opts.mediaDir : "",
+  };
+  const pm = opts.patchMeta && typeof opts.patchMeta === "object" && !Array.isArray(opts.patchMeta) ? opts.patchMeta : {};
+  const rawWarnings = Array.isArray(pm.warnings) ? pm.warnings : [];
+  const safePatchMeta = {
+    version: typeof pm.version === "string" ? pm.version.slice(0, 32) : "",
+    commitShort: typeof pm.commitShort === "string" ? pm.commitShort.slice(0, 16) : "",
+    appVersion: typeof pm.appVersion === "string" ? pm.appVersion.slice(0, 48) : "",
+    electronVersion: typeof pm.electronVersion === "string" ? pm.electronVersion.slice(0, 32) : "",
+    patchedAt: typeof pm.patchedAt === "string" ? pm.patchedAt.slice(0, 48) : "",
+    managedByPlugin: typeof pm.managedByPlugin === "boolean" ? pm.managedByPlugin : null,
+    patchedFilesCount: typeof pm.patchedFilesCount === "number" && Number.isFinite(pm.patchedFilesCount)
+      ? Math.max(0, Math.floor(pm.patchedFilesCount))
+      : (Array.isArray(pm.patchedFiles) ? pm.patchedFiles.length : 0),
+    warningsCount: typeof pm.warningsCount === "number" && Number.isFinite(pm.warningsCount)
+      ? Math.max(0, Math.floor(pm.warningsCount))
+      : rawWarnings.length,
+    warnings: rawWarnings.slice(0, 20).map((w) => redactDiagnosticString(w, Object.assign({ maxLen: 240 }, redactOpts))),
+  };
+  const version = String(opts.version || safePatchMeta.version || "");
+  const commitShort = String(opts.commitShort || safePatchMeta.commitShort || "");
+  const locale = opts.locale === "en" ? "en" : "ru";
+
+  const wi = opts.windowInfo && typeof opts.windowInfo === "object" ? opts.windowInfo : {};
+  const numOrNull = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const windowSummary = {
+    width: numOrNull(wi.width),
+    height: numOrNull(wi.height),
+    x: numOrNull(wi.x),
+    y: numOrNull(wi.y),
+    maximized: typeof wi.maximized === "boolean" ? wi.maximized : null,
+    fullScreen: typeof wi.fullScreen === "boolean" ? wi.fullScreen : null,
+    scaleFactor: numOrNull(wi.scaleFactor),
+    zoomFactor: numOrNull(wi.zoomFactor),
+    nativeDark: typeof wi.nativeDark === "boolean" ? wi.nativeDark : null,
+  };
+
+  const safeSettings = sanitizeSettingsForDiagnostic(opts.settings, redactOpts.mediaDir, redactOpts);
+  const safeDefaults = sanitizeSettingsForDiagnostic(opts.defaults, "", redactOpts);
+  const changedFromDefaults = computeDiagnosticDiffs(safeSettings, safeDefaults);
+
+  const rawRenderer = opts.rendererSnapshot && typeof opts.rendererSnapshot === "object" && !Array.isArray(opts.rendererSnapshot)
+    ? opts.rendererSnapshot
+    : null;
+  const rawErrors = rawRenderer && Array.isArray(rawRenderer.rendererErrors) ? rawRenderer.rendererErrors : [];
+  const rendererErrors = rawErrors.slice(-20).map((entry) => {
+    if (entry && typeof entry === "object") {
+      return {
+        ts: typeof entry.ts === "string" ? entry.ts.slice(0, 40) : "",
+        source: redactDiagnosticString(entry.source || "rudex", Object.assign({ maxLen: 64 }, redactOpts)),
+        message: redactDiagnosticString(entry.message || "", Object.assign({ maxLen: 300 }, redactOpts)),
+      };
+    }
+    return {
+      ts: "",
+      source: "rudex",
+      message: redactDiagnosticString(entry, Object.assign({ maxLen: 300 }, redactOpts)),
+    };
+  });
+
+  let safeRuntime = null;
+  if (rawRenderer) {
+    const rendererCopy = Object.assign({}, rawRenderer);
+    delete rendererCopy.rendererErrors;
+    safeRuntime = sanitizeDiagnosticValue(rendererCopy, redactOpts, 0, { nodes: 0, maxNodes: 4000 });
+  }
+
+  let repatchLines = [];
+  if (Array.isArray(opts.repatchLogTail)) {
+    repatchLines = opts.repatchLogTail;
+  } else if (typeof opts.repatchLogTail === "string" && opts.repatchLogTail) {
+    repatchLines = opts.repatchLogTail.split(/\r?\n/);
+  }
+  const repatchLogTail = repatchLines
+    .filter((l) => typeof l === "string" && l.length > 0)
+    .slice(-15)
+    .map((l) => redactDiagnosticString(l, Object.assign({ maxLen: 400 }, redactOpts)));
+
+  const snapshot = {
+    schemaVersion: 1,
+    kind: "rudex-diagnostic-snapshot",
+    generatedAt: new Date().toISOString(),
+    rudex: {
+      version,
+      commitShort,
+      locale,
+      patchMeta: safePatchMeta,
+    },
+    environment: {
+      os: {
+        platform: os.platform(),
+        release: os.release(),
+        arch: os.arch(),
+      },
+      window: windowSummary,
+    },
+    storageFlags: sanitizeStorageFlagsForDiagnostic(opts.storageInfo, redactOpts),
+    changedFromDefaults,
+    settings: safeSettings,
+    runtime: safeRuntime,
+    logs: {
+      repatchLogTail,
+      rendererErrors,
+    },
+  };
+  if (opts.mcpStatus && typeof opts.mcpStatus === "object") {
+    snapshot.mcpStatus = sanitizeDiagnosticValue(opts.mcpStatus, redactOpts, 0, { nodes: 0, maxNodes: 120 });
+  }
+  return snapshot;
+}
+
+function readTailLinesSafe(filePath, maxLines, maxReadBytes) {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return [];
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size <= 0) return [];
+    const cap = Math.min(st.size, maxReadBytes || 32768);
+    const buf = Buffer.allocUnsafe(cap);
+    const fd = fs.openSync(filePath, "r");
+    try {
+      fs.readSync(fd, buf, 0, cap, Math.max(0, st.size - cap));
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf.toString("utf8").split(/\r?\n/).filter(Boolean).slice(-(maxLines || 15));
+  } catch {
+    return [];
+  }
+}
+
+function collectLiveDiagnosticPayload(event, rawRendererSnapshot) {
+  let boundedRenderer = null;
+  if (rawRendererSnapshot && typeof rawRendererSnapshot === "object" && !Array.isArray(rawRendererSnapshot)) {
+    try {
+      const serialized = JSON.stringify(rawRendererSnapshot);
+      const byteSize = Buffer.byteLength(serialized, "utf8");
+      boundedRenderer = byteSize <= DIAGNOSTIC_MAX_RENDERER_BYTES
+        ? rawRendererSnapshot
+        : { _truncated: true, reason: "PAYLOAD_TOO_LARGE", byteSize };
+    } catch {
+      boundedRenderer = { _truncated: true, reason: "UNSERIALIZABLE_PAYLOAD" };
+    }
+  }
+  let targetWin = null;
+  try {
+    if (event && event.sender && BrowserWindow && typeof BrowserWindow.fromWebContents === "function") {
+      targetWin = BrowserWindow.fromWebContents(event.sender);
+    }
+  } catch {}
+  if (!targetWin || (targetWin.isDestroyed && targetWin.isDestroyed())) {
+    targetWin = getFocusedOrFirstWindow() || null;
+  }
+  const windowInfo = {
+    width: null,
+    height: null,
+    x: null,
+    y: null,
+    maximized: null,
+    fullScreen: null,
+    scaleFactor: null,
+    zoomFactor: null,
+    nativeDark: isHostNativeDark(),
+  };
+  if (targetWin && !(targetWin.isDestroyed && targetWin.isDestroyed())) {
+    try {
+      const b = typeof targetWin.getBounds === "function" ? targetWin.getBounds() : null;
+      if (b) {
+        windowInfo.width = b.width;
+        windowInfo.height = b.height;
+        windowInfo.x = b.x;
+        windowInfo.y = b.y;
+        if (screen && typeof screen.getDisplayMatching === "function") {
+          const disp = screen.getDisplayMatching(b);
+          if (disp && Number.isFinite(disp.scaleFactor)) windowInfo.scaleFactor = disp.scaleFactor;
+        }
+      }
+      if (typeof targetWin.isMaximized === "function") windowInfo.maximized = Boolean(targetWin.isMaximized());
+      if (typeof targetWin.isFullScreen === "function") windowInfo.fullScreen = Boolean(targetWin.isFullScreen());
+    } catch {}
+  }
+  try {
+    const wc = (event && event.sender) || (targetWin && targetWin.webContents) || null;
+    if (wc && typeof wc.getZoomFactor === "function") {
+      const zf = wc.getZoomFactor();
+      if (Number.isFinite(zf)) windowInfo.zoomFactor = Math.round(zf * 1000) / 1000;
+    }
+  } catch {}
+
+  let userDataDir = "";
+  try { userDataDir = path.dirname(getStudioSettingsPath()); } catch {}
+  let storageInfo = null;
+  if (userDataDir) {
+    try {
+      const stPath = path.join(userDataDir, "app_storage.json");
+      if (fs.existsSync(stPath)) {
+        const stStat = fs.statSync(stPath);
+        if (stStat.isFile() && stStat.size <= 2 * 1024 * 1024) {
+          storageInfo = JSON.parse(fs.readFileSync(stPath, "utf8"));
+        }
+      }
+    } catch {}
+  }
+  const repatchLogTail = userDataDir
+    ? readTailLinesSafe(path.join(userDataDir, "logs", "rudex-repatch.log"), 15, 32768)
+    : [];
+  const installed = getInstalledRudexMeta();
+  const patchMeta = Object.assign(
+    {
+      appVersion: app && typeof app.getVersion === "function" ? String(app.getVersion() || "") : "",
+      electronVersion: process.versions && process.versions.electron ? String(process.versions.electron) : "",
+    },
+    getPatchMeta() || {}
+  );
+  let appDir = "";
+  try { appDir = app && typeof app.getAppPath === "function" ? String(app.getAppPath() || "") : ""; } catch {}
+  const snapshot = buildDiagnosticSnapshot({
+    rendererSnapshot: boundedRenderer,
+    settings: loadStudioSettings(),
+    defaults: {},
+    locale: getLocale(),
+    version: installed.version,
+    commitShort: installed.commitShort,
+    patchMeta,
+    windowInfo,
+    storageInfo,
+    repatchLogTail,
+    homeDir: os.homedir(),
+    appDir,
+    pluginDir: path.join(getPluginsBaseDir(), "rudex"),
+    mediaDir: getStudioMediaDir(),
+  });
+  const stamp = snapshot.generatedAt.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-");
+  const fileName = `rudex-diagnostic-${stamp}.json`;
+  const json = JSON.stringify(snapshot, null, 2) + "\n";
+  const byteSize = Buffer.byteLength(json, "utf8");
+  const changedCount = snapshot.changedFromDefaults.length;
+  return {
+    parentWin: targetWin || undefined,
+    snapshot,
+    json,
+    fileName,
+    byteSize,
+    changedCount,
+    summary: {
+      version: snapshot.rudex.version,
+      commitShort: snapshot.rudex.commitShort,
+      locale: snapshot.rudex.locale,
+      presetId: snapshot.settings.appearance.presetId,
+      wallpaperType: snapshot.settings.appearance.wallpaper.type,
+      changedCount,
+      overridesCount: snapshot.settings.appearance.elementOverrides.length,
+      errorsCount: snapshot.logs.rendererErrors.length,
+    },
+  };
+}
+
+
 exports.getLocale = getLocale;
 exports.setLocale = setLocale;
 exports.toggleLocale = toggleLocale;
@@ -12720,6 +13874,7 @@ exports.shouldEnablePreToolUseHook = shouldEnablePreToolUseHook;
 exports.syncDynamicPreToolUseHook = syncDynamicPreToolUseHook;
 exports.sanitizeLocalTranslatorUrl = sanitizeLocalTranslatorUrl;
 exports.focusAntigravityWindow = focusAntigravityWindow;
+exports.trackDesktopNotification = trackDesktopNotification;
 exports.showDesktopNotification = showDesktopNotification;
 exports.evaluateQuotaResetTransitions = evaluateQuotaResetTransitions;
 exports.buildOfflineQuotaNotifierWsh = buildOfflineQuotaNotifierWsh;
@@ -12913,6 +14068,8 @@ exports.stripSecuritySensitiveImportFields = stripSecuritySensitiveImportFields;
 exports.isTrustedStudioIpcOrigin = isTrustedStudioIpcOrigin;
 exports.isTrustedStudioIpcEvent = isTrustedStudioIpcEvent;
 exports.handleTrustedStudioIpc = handleTrustedStudioIpc;
+exports.buildDiagnosticSnapshot = buildDiagnosticSnapshot;
+exports.redactDiagnosticString = redactDiagnosticString;
 exports.sanitizeMediaUrl = sanitizeMediaUrl;
 exports.sanitizeSafeImageMime = sanitizeSafeImageMime;
 exports.recoverStaleLiveEditPromotes = recoverStaleLiveEditPromotes;
