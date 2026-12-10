@@ -2556,10 +2556,17 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
 
     const shCandidates = [
       "/bin/sh",
-      "C:\\Users\\ivanp\\AppData\\Local\\Programs\\MinGit\\usr\\bin\\sh.exe",
+      path.join(os.homedir(), "AppData", "Local", "Programs", "MinGit", "usr", "bin", "sh.exe"),
       "C:\\Program Files\\Git\\usr\\bin\\sh.exe",
     ];
+    const bashCandidates = [
+      "/bin/bash",
+      "/usr/bin/bash",
+      path.join(os.homedir(), "AppData", "Local", "Programs", "MinGit", "usr", "bin", "bash.exe"),
+      "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+    ];
     const shBin = shCandidates.find((c) => { try { return fs.existsSync(c); } catch { return false; } }) || "";
+    const bashBin = bashCandidates.find((c) => { try { return fs.existsSync(c); } catch { return false; } }) || shBin;
     const lfScripts = [
       "install.sh",
       "uninstall.sh",
@@ -2571,9 +2578,12 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
       const buf = fs.readFileSync(full);
       assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, `${rel} must not have UTF-8 BOM`);
       assert.equal(buf.includes(0x0d), false, `${rel} must be strict LF (no CR)`);
-      if (shBin) {
-        const chk = cp.spawnSync(shBin, ["-n", full], { encoding: "utf8", windowsHide: true });
-        assert.equal(chk.status, 0, `sh -n failed for ${rel}: ${chk.stderr}`);
+      const firstLine = buf.subarray(0, 64).toString("utf8").split("\n")[0];
+      const isBash = /\bbash\b/.test(firstLine);
+      const syntaxBin = isBash ? bashBin : shBin;
+      if (syntaxBin) {
+        const chk = cp.spawnSync(syntaxBin, ["-n", full], { encoding: "utf8", windowsHide: true });
+        assert.equal(chk.status, 0, `${isBash ? "bash" : "sh"} -n failed for ${rel}: ${chk.stderr}`);
       }
     }
 
@@ -2866,6 +2876,14 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
             PATH: pathParts.concat([hostPathVal]).filter(Boolean).join(path.delimiter),
             HOME: toPosixPath(fakeRemoteHome),
             SSH_CONNECTION: "198.51.100.5 54321 203.0.113.42 2222",
+            HTTPS_PROXY: "http://127.0.0.1:9",
+            https_proxy: "http://127.0.0.1:9",
+            HTTP_PROXY: "http://127.0.0.1:9",
+            http_proxy: "http://127.0.0.1:9",
+            ALL_PROXY: "http://127.0.0.1:9",
+            all_proxy: "http://127.0.0.1:9",
+            NO_PROXY: "",
+            no_proxy: "",
           }, extraEnv || {}),
         });
         const rPair1 = runPair();
@@ -2976,7 +2994,8 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
       const trickySecret = "p@ss&word|100%^!<>()'";
       const apWinOpts = { platform: "win32", nodeExecPath: process.execPath, env: Object.assign({}, process.env, { SSH_AUTH_SOCK: "/tmp/fake" }) };
       if (process.platform !== "win32") {
-        apWinOpts.spawnSync = () => ({ status: 0, stdout: "", stderr: "" });
+        apWinOpts.skipAcl = true;
+        apWinOpts.spawnSyncFn = () => ({ status: 0, stdout: "", stderr: "" });
       }
       const apWin = sshMod.createAskpassContext(trickySecret, apWinOpts);
       try {
