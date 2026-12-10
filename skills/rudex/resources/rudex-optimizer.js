@@ -28,6 +28,7 @@ const DEFAULT_OPTIMIZATION_SETTINGS = {
   voicePauseHeavyUi: true,
   voiceTextCleanup: false,
   voiceShowBadge: true,
+  voiceNativeBadge: false,
   webSearchFreshness: false,
   animMode: "native",
   animFixTransitionAll: false,
@@ -121,6 +122,7 @@ function sanitizeOptimizationSettings(raw) {
     voicePauseHeavyUi: src.voicePauseHeavyUi !== false,
     voiceTextCleanup: src.voiceTextCleanup === true,
     voiceShowBadge: src.voiceShowBadge !== false,
+    voiceNativeBadge: migrateVoice ? false : src.voiceNativeBadge === true,
     webSearchFreshness: src.webSearchFreshness === true,
     animMode,
     animFixTransitionAll: false,
@@ -948,7 +950,7 @@ function patchMendelVoiceExperimentsPayload(payload, voiceInputMode, voiceEnable
  */
 function buildAnimationPolishCss(rawOpt) {
   const opt = sanitizeOptimizationSettings(rawOpt);
-  const voiceSttActive = Boolean(opt.voiceEnabled && opt.voiceInputMode === "dictation_stt");
+  const voiceSttActive = Boolean(opt.voiceEnabled && (opt.voiceInputMode === "dictation_stt" || (opt.voiceInputMode === "native" && opt.voiceNativeBadge === true)));
   if (
     opt.animMode === "native" &&
     !opt.animFixTransitionAll &&
@@ -1661,6 +1663,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     voiceVerbatimMode: false,
     voiceFastFinalize: false,
     voiceTextCleanup: false,
+    voiceNativeBadge: false,
     locale: "ru",
     composerDraftsEnabled: true,
     isWindows: /Windows/i.test((_nav && _nav.userAgent) || ""),
@@ -1822,7 +1825,20 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   // Strict opt-out gate: in "native" ("Antigravity Standard"), "audio_clip", or voiceEnabled=false,
   // Rudex MUST NOT touch AudioWorklet, getUserMedia, WebSocket transcription, or fetch voice payloads
   // so stock Google Antigravity voice (and any future Google updates) run 100% natively with zero interference.
-  const isVoiceOptActive = () => !isPatchDisabled() && cfg.voiceEnabled === true && cfg.voiceInputMode === "dictation_stt";
+  const isVoiceOptActive = () => !isPatchDisabled() && cfg.voiceEnabled === true && (
+    cfg.voiceInputMode === "dictation_stt" ||
+    (cfg.voiceInputMode === "native" && (
+      cfg.voiceVerbatimMode === true ||
+      cfg.voiceFastFinalize === true ||
+      cfg.voiceExplicitLang === true ||
+      cfg.voiceTextCleanup === true ||
+      cfg.voiceNativeBadge === true
+    ))
+  );
+  const isVoiceHardwareOptActive = () => !isPatchDisabled() && cfg.voiceEnabled === true && (
+    cfg.voiceInputMode === "dictation_stt" ||
+    (cfg.voiceInputMode === "native" && cfg.voiceNativeBadge === true)
+  );
   const getMendelOverrideMode = () => {
     if (isPatchDisabled() || cfg.voiceEnabled === false) return "native";
     if (cfg.voiceInputMode === "voice_memo") return "voice_memo";
@@ -2502,7 +2518,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       voiceReconnect.attempts = 0;
       voiceReconnect.dismissBannerPending = false;
     }
-    if (wasBusy && !silent && cloudStreamsById.size === 0 && cfg.voiceInputMode === "dictation_stt") {
+    if (wasBusy && !silent && cloudStreamsById.size === 0 && isVoiceHardwareOptActive()) {
       emitVoiceState(false, { mode: "cloud", reconnecting: false });
     }
   }
@@ -2676,7 +2692,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     if (cloudStreamsById.size === 0) {
       clearReconnectHealthyTimer();
       if (!(opts && opts.suppressEmit)) {
-        if (cfg.voiceInputMode === "dictation_stt") emitVoiceState(false, { mode: "cloud" });
+        if (isVoiceHardwareOptActive()) emitVoiceState(false, { mode: "cloud" });
         scheduleOrphanMicSweep();
       }
     }
@@ -2926,7 +2942,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       const origAddModule = AWProto.addModule;
       let workletConsecFailures = 0;
       const wrappedAddModule = function rudexAddModule(moduleURL, options) {
-        if (workletDisabledAfterMismatch || !isVoiceOptActive()) {
+        if (workletDisabledAfterMismatch || !isVoiceHardwareOptActive()) {
           return origAddModule.call(this, moduleURL, options);
         }
         try {
@@ -2972,7 +2988,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       if (typeof window.AudioWorkletNode === "function" && !window.AudioWorkletNode.__rudexGuarded) {
         const OrigAWN = window.AudioWorkletNode;
         const GuardedAWN = function RudexGuardedAudioWorkletNode(ctx, name, opts) {
-          if (!isVoiceOptActive()) {
+          if (!isVoiceHardwareOptActive()) {
             return new OrigAWN(ctx, name, opts);
           }
           try {
@@ -3024,7 +3040,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             liveDictationStreams.add(stream);
           }
           const track = tracks[0];
-          const isSttMode = () => cfg.voiceInputMode === "dictation_stt";
+          const isSttMode = () => isVoiceHardwareOptActive();
           let muteDebounceTimer = null;
           let initSweepTimer = null;
           let reportedMuteError = false;
@@ -3151,7 +3167,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         throw err;
       };
       const wrappedGum = function rudexGetUserMedia(constraints) {
-        if (!isVoiceOptActive()) {
+        if (!isVoiceHardwareOptActive()) {
           return origGum(constraints);
         }
         try {
@@ -4344,6 +4360,7 @@ function buildVoiceMainWorldPayload(rawOpt, locale, extraOpts) {
     locale: locale === "en" ? "en" : "ru",
     voiceAutoGain: settings.voiceAutoGain,
     voiceTextCleanup: settings.voiceTextCleanup,
+    voiceNativeBadge: settings.voiceNativeBadge === true,
     composerDraftsEnabled,
     isWindows: typeof navigator !== "undefined" ? /Windows/i.test(navigator.userAgent || "") : false,
     workletSource: buildUpgradedAudioWorkletSource(chunkSamples, settings.voiceDspFilter),
@@ -4771,7 +4788,7 @@ function createRudexOptimizer(options = {}) {
   }
 
   function isVoiceSttEnabledNow() {
-    return Boolean(settings.voiceEnabled && settings.voiceInputMode === "dictation_stt");
+    return Boolean(settings.voiceEnabled && (settings.voiceInputMode === "dictation_stt" || (settings.voiceInputMode === "native" && settings.voiceNativeBadge === true)));
   }
 
   function renderVoiceBadge() {

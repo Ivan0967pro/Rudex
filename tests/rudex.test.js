@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.4.1");
+  assert.equal(pkg.version, "6.4.2");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -7995,14 +7995,18 @@ test("Studio Panel Optimization & Voice subtab, toggleDictation hotkey, backend 
       await new Promise((r) => setTimeout(r, 20));
       const optHtml = modalMount.innerHTML;
       assert.ok(optHtml.includes("Голосовой ввод Gemini"), "Voice subtab must render native Gemini Voice section");
-      assert.ok(optHtml.includes("Дословный ввод (без авторедактуры)"), "Voice subtab must expose Verbatim anti-rewrite toggle");
-      assert.ok(optHtml.includes("Быстрая фиксация после"), "Voice subtab must expose Fast Finalize toggle");
+      assert.ok(optHtml.includes("Стандарт Antigravity (рек.)"), "Voice subtab must show stock Antigravity Standard (rec.) mode");
+      assert.ok(optHtml.includes("Дословный ввод (без авторедактуры и цензуры)"), "Voice subtab must keep clickable Verbatim toggle");
+      assert.ok(optHtml.includes("Быстрая фиксация после"), "Voice subtab must keep clickable Fast Finalize toggle");
+      assert.equal(optHtml.includes('data-val="dictation_stt"') || optHtml.includes('data-val="voice_memo"'), false, "Removed voice override mode buttons must not render");
+      assert.equal(optHtml.includes('aria-disabled="true" inert'), false, "Voice opt-in toggles under native mode must NOT be locked/inert");
       assert.equal(optHtml.includes("Агенты Gemini, файлы ПК и кэш"), false, "Removed experimental Cache/LS section must not render in Studio UI");
       assert.equal(optHtml.includes("toggle-row") || optHtml.includes("seg-btn"), false, "Voice subtab must use real Studio CSS classes (zero legacy nonexistent .toggle-row/.seg-btn)");
       const switchButtons = optHtml.match(/<button[^>]*class="switch[^"]*"[^>]*>[\s\S]*?<\/button>/g) || [];
-      assert.ok(switchButtons.length >= 5, `Voice subtab must render clean user-facing switch controls (got ${switchButtons.length})`);
+      assert.equal(switchButtons.length, 4, `Voice subtab must render 4 active opt-in switches (got ${switchButtons.length})`);
       for (const swHtml of switchButtons) {
         assert.ok(swHtml.includes('class="switch-thumb"'), `Every .switch button must include .switch-thumb: ${swHtml}`);
+        assert.equal(swHtml.includes(" disabled"), false, `Voice opt-in switch must be clickable (not disabled): ${swHtml}`);
       }
       assert.equal(optHtml.includes("Sherpa-ONNX") || optHtml.includes("RU T-one Pro"), false, "Removed local Sherpa-ONNX models must not appear in Studio UI");
       assert.equal(/[\u{1F300}-\u{1FAFF}]/u.test(optHtml), false, "Voice subtab HTML must contain zero emojis");
@@ -11499,7 +11503,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.4.1", "plugin.json must be bumped to 6.4.1");
+  assert.equal(pkg.version, "6.4.2", "plugin.json must be bumped to 6.4.2");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14700,7 +14704,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.4.1", "plugin.json must be bumped to 6.4.1");
+  assert.equal(pluginManifest.version, "6.4.2", "plugin.json must be bumped to 6.4.2");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15334,11 +15338,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.2"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -16599,42 +16603,20 @@ test("Rudex v6.0.2: native div sidebar dock audit, flush snow/single border/hide
     assert.equal(nativeMicPrevented, false, "In default native mode, mic click MUST pass 100% through to stock Antigravity");
     assert.equal(panel.isLocalVoiceMemoActive(), false);
 
-    // Switch to audio_clip mode: mic click records local voice clip & stops mic track cleanly
-    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "audio_clip" } } });
-    let micPrevented = false;
-    emitDoc({
-      type: "click",
-      target: micBtn,
-      preventDefault: () => { micPrevented = true; },
-      stopPropagation: () => {},
-      stopImmediatePropagation: () => {},
-    });
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(micPrevented, true, "In audio_clip mode, mic click must intercept to record local voice clip");
-    assert.equal(panel.isLocalVoiceMemoActive(), true, "Local MediaRecorder voice memo must become active");
-    assert.equal(Boolean(capturedStream && capturedStream.__rudexVoiceMemoStream), true, "Stream must be tagged __rudexVoiceMemoStream to avoid double-wrapping");
-    assert.ok(card.querySelector('[data-rudex-voice-memo-bar="1"]'), "Recording bar must mount inside composer card");
-    assert.ok(lastRecorderInstance && lastRecorderInstance.state === "recording");
-
-    const clip = await panel.stopLocalVoiceMemoRecording({ cancel: false });
-    assert.ok(clip && clip.dataUrl && clip.dataUrl.startsWith("data:audio/webm;base64,"), "Stopping recording must produce valid audio/webm dataUrl");
-    assert.equal(panel.isLocalVoiceMemoActive(), false, "Recorder must return to inactive state");
-    assert.equal(stoppedTracks, 1, "Mic audio track must be stopped immediately after recording");
-    assert.equal(attachedFileChanges, 1, "Recorded voice clip must attach into composer <input type=file>");
-    assert.equal(card.querySelector('[data-rudex-voice-memo-bar="1"]'), null, "Recording bar must unmount cleanly on stop");
-
-    // Switch to dictation_stt mode: mic click must pass straight through to native STT!
-    panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "dictation_stt" } } });
-    let sttMicPrevented = false;
-    emitDoc({
-      type: "click",
-      target: micBtn,
-      preventDefault: () => { sttMicPrevented = true; },
-      stopPropagation: () => {},
-      stopImmediatePropagation: () => {},
-    });
-    assert.equal(sttMicPrevented, false, "In dictation_stt mode, mic click must pass through to native Antigravity STT");
-    assert.equal(panel.isLocalVoiceMemoActive(), false);
+    // Legacy audio_clip / dictation_stt remote states are coerced to stock native: mic click NEVER gets intercepted
+    for (const legacyMode of ["audio_clip", "dictation_stt", "voice_memo"]) {
+      panel.applyRemoteState({ settings: { optimization: { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: legacyMode } } });
+      let legacyMicPrevented = false;
+      emitDoc({
+        type: "click",
+        target: micBtn,
+        preventDefault: () => { legacyMicPrevented = true; },
+        stopPropagation: () => {},
+        stopImmediatePropagation: () => {},
+      });
+      assert.equal(legacyMicPrevented, false, `Legacy remote voice mode "${legacyMode}" must pass straight through to stock Antigravity mic`);
+      assert.equal(panel.isLocalVoiceMemoActive(), false);
+    }
   } finally {
     panel.destroy();
     themeEngine.destroy();
@@ -18550,7 +18532,7 @@ test("UI Polish & Clean Opt-Out: no duplicate S/M buttons, Widgets right-drawer,
   };
   nativeSandbox.window = nativeSandbox;
   const nativeCtx = vm.createContext(nativeSandbox);
-  vm.runInContext(opt.buildMainWorldVoicePatchScript(opt.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceInputMode: "native", voiceVerbatimMode: true, voiceTextCleanup: true }, "ru")), nativeCtx);
+  vm.runInContext(opt.buildMainWorldVoicePatchScript(opt.buildVoiceMainWorldPayload({ voiceEnabled: true, voiceInputMode: "native" }, "ru")), nativeCtx);
 
   await new nativeCtx.AudioWorklet().addModule("/audio_processor.js");
   assert.equal(addModuleUrls[0], "/audio_processor.js", "native voice mode must NOT swap Google's audio_processor.js worklet");
@@ -19078,7 +19060,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.4.1");
+  assert.equal(readiness.version, "6.4.2");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19086,7 +19068,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.4.1.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.4.2.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -19228,8 +19210,8 @@ test("Rudex v6.0.2: deterministic /GetMendelFlags voice lock (dictation_stt vs v
     personaEnabled: false,
     liveEdits: [],
   });
-  assert.ok(dockMemoHtml.includes('data-action="quick-cycle-voice-mode"'), "Quick Tools popover must render 1-click voice mode switcher");
-  assert.ok(dockMemoHtml.includes("Волна ▶"), "Quick Tools popover must display Волна ▶ when voice_memo is active");
+  assert.equal(dockMemoHtml.includes('data-action="quick-cycle-voice-mode"'), false, "Quick Tools popover must not expose removed voice mode cycler");
+  assert.equal(dockMemoHtml.includes("Волна ▶"), false, "Quick Tools popover must not show voice_memo toggle");
 
   // 4) Delivered Live Edits stay visible on voice-memo / screenshot-only user turns (anchorUserText === "")
   const { doc } = createMockDom();
@@ -20146,11 +20128,16 @@ test("Rudex v6.0.3 Full Audit — UI IA deduplication, mixed-theme popover contr
     panel.setOpen(true, { tab: "settings", subTab: "optimization" });
     assert.equal(modalMount.innerHTML.includes("opt-sec-experimental"), false, "Settings -> Voice & Motion must not duplicate experimental agent toggles");
 
-    // Selecting voice_memo while voiceEnabled is false must re-enable voiceEnabled: true
+    // Voice UI stays on stock Antigravity Standard ("native") with clickable opt-in helpers — no dictation_stt / voice_memo / locked voiceEnabled switch
+    assert.equal(modalMount.innerHTML.includes('data-val="dictation_stt"'), false, "Settings -> Voice must not render dictation_stt override button");
+    assert.equal(modalMount.innerHTML.includes('data-val="voice_memo"'), false, "Settings -> Voice must not render voice_memo override button");
+    assert.equal(modalMount.innerHTML.includes('data-key="voiceEnabled"'), false, "Settings -> Voice must not render locked voiceEnabled switch");
+    assert.ok(modalMount.innerHTML.includes('data-key="voiceVerbatimMode"'), "Settings -> Voice must keep Verbatim opt-in switch");
+    assert.ok(modalMount.innerHTML.includes('data-key="voiceNativeBadge"'), "Settings -> Voice must keep Recording Timer Pill opt-in switch");
     clickAction({ action: "set-opt-val", key: "voiceInputMode", val: "voice_memo" });
     assert.ok(
-      savedPatches.some((p) => p && p.optimization && p.optimization.voiceInputMode === "voice_memo" && p.optimization.voiceEnabled === true),
-      "Switching voiceInputMode to voice_memo must also re-enable voiceEnabled: true"
+      savedPatches.some((p) => p && p.optimization && p.optimization.voiceInputMode === "native" && p.optimization.voiceEnabled === true),
+      "Switching voiceInputMode must always normalize back to stock native"
     );
 
     // Clicking open-persona-tab closes inline Tools popover & opens Agent -> Persona
@@ -20896,7 +20883,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok(readmeRaw.includes("## Что нового в v6.4.1") && readmeRaw.includes("version-6.4.1"), "README.md must include v6.4.1 badge and changelog");
+  assert.ok(readmeRaw.includes("## Что нового в v6.4.2") && readmeRaw.includes("version-6.4.2"), "README.md must include v6.4.2 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {

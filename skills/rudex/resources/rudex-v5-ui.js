@@ -1842,14 +1842,6 @@ function rv5BuildChatDockHtml(ctx) {
   const verSt = boolLabel(ap.autoVerify);
   const deepSt = boolLabel(ap.deepMode);
   const roSt = ap.enabled && ap.safetyMode === "readonly" ? { text: isRu ? "Вкл" : "On", cls: "is-on" } : { text: isRu ? "Выкл" : "Off", cls: "is-muted-off" };
-  const rawVm = voiceInputMode || "native";
-  const micSt = rawVm === "voice_memo"
-    ? { text: isRu ? "Волна ▶" : "Wave ▶", cls: "is-on" }
-    : (rawVm === "native"
-        ? { text: isRu ? "Стандарт" : "Standard", cls: "" }
-        : (rawVm === "audio_clip"
-            ? { text: isRu ? "Клип" : "Clip", cls: "is-on" }
-            : { text: isRu ? "Текст (STT)" : "Text (STT)", cls: "is-on" }));
 
   const popIco = (paths) => `<span class="rx-pop-row-ico" aria-hidden="true"><svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${paths}</svg></span>`;
   const hideDockRowForInlinePop = Boolean(popoverOpen && !showFloatingChip);
@@ -1891,7 +1883,6 @@ function rv5BuildChatDockHtml(ctx) {
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M3.2 8.4l3 3 6.6-6.6"/>')}<span>${isRu ? "Автопроверка тестами" : "Auto-Tests"}</span></span><button type="button" class="rx-pop-pill ${verSt.cls}" data-action="quick-toggle-agent" data-key="autoVerify">${verSt.text}</button></div>
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M8.8 2.2L4 9h4l-.8 4.8L12 7H8l.8-4.8z"/>')}<span>${isRu ? "Режим «До конца»" : "Finish Deep"}</span></span><button type="button" class="rx-pop-pill ${deepSt.cls}" data-action="quick-toggle-agent" data-key="deepMode">${deepSt.text}</button></div>
           <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="3.5" y="7" width="9" height="6.2" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')}<span>${isRu ? "Только чтение" : "Read-Only"}</span></span><button type="button" class="rx-pop-pill ${roSt.cls}" data-action="quick-toggle-agent" data-key="readonly">${roSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="6" y="2.4" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')}<span>${isRu ? "Микрофон" : "Microphone"}</span></span><button type="button" class="rx-pop-pill ${micSt.cls}" data-action="quick-cycle-voice-mode" title="${isRu ? "Переключить режим микрофона: Стандарт · Текст (STT) · Голосовая волна ▶" : "Cycle mic mode: Standard · Text (STT) · Voice Memo Wave ▶"}">${micSt.text}</button></div>
           ${(() => {
             const sf = sshFleetInfo && typeof sshFleetInfo === "object" ? sshFleetInfo : null;
             if (!sf || sf.enabled !== true) return "";

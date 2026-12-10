@@ -2025,7 +2025,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.4.1", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.4.2", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -4452,31 +4452,31 @@ function createStudioPanel(options) {
       if (rawSettings.optimization && typeof rawSettings.optimization === "object") {
         const editingOptField = !forceRender && isControlActivelyFocused("data-opt-field", "");
         const prevCustomLangs = state.settings.optimization && state.settings.optimization.voiceCustomLangs;
-        if (typeof sanitizeOptimizationSettings === "function") {
-          state.settings.optimization = sanitizeOptimizationSettings(rawSettings.optimization);
-        } else {
-          const srcOpt = rawSettings.optimization;
-          const isLegacyV1 = !srcOpt.voiceSchemaV2 && srcOpt.voiceInputMode === "voice_message";
-          const isLegacyV2 = srcOpt.voiceSchemaV2 === true && srcOpt.voiceSchemaV3 !== true;
-          const migrateVoice = isLegacyV1 || isLegacyV2;
-          const rawMode = srcOpt.voiceInputMode === "voice_message" ? "native" : srcOpt.voiceInputMode;
-          const nextMode = migrateVoice
-            ? "native"
-            : (rawMode === "dictation_stt" || rawMode === "voice_memo" || rawMode === "audio_clip" ? rawMode : "native");
-          state.settings.optimization = Object.assign({}, state.settings.optimization, srcOpt, {
-            voiceSchemaV2: true,
-            voiceSchemaV3: true,
-            voiceInputMode: nextMode,
-            voiceExplicitLang: migrateVoice ? false : srcOpt.voiceExplicitLang === true,
-            voiceDspFilter: migrateVoice ? false : srcOpt.voiceDspFilter === true,
-            voiceDisableWinIsolation: migrateVoice ? false : srcOpt.voiceDisableWinIsolation === true,
-            voiceAutoGain: migrateVoice ? false : srcOpt.voiceAutoGain === true,
-            voiceVerbatimMode: migrateVoice ? false : srcOpt.voiceVerbatimMode === true,
-            voiceFastFinalize: migrateVoice ? false : srcOpt.voiceFastFinalize === true,
-            voicePauseHeavyUi: srcOpt.voicePauseHeavyUi !== false,
-            voiceShowBadge: srcOpt.voiceShowBadge !== false,
-          });
-        }
+        const srcOpt = rawSettings.optimization;
+        const isLegacyV4 = (srcOpt.voiceSchemaV2 === true || srcOpt.voiceSchemaV3 === true) && srcOpt.voiceSchemaV4 !== true;
+        const baseOpt = typeof sanitizeOptimizationSettings === "function"
+          ? sanitizeOptimizationSettings(srcOpt)
+          : Object.assign({}, state.settings.optimization, srcOpt);
+        const nextLangPreset = isLegacyV4 ? "auto" : (baseOpt.voiceLangPreset || "auto");
+        const nextNativeBadge = isLegacyV4 ? false : srcOpt.voiceNativeBadge === true;
+        state.settings.optimization = Object.assign({}, baseOpt, {
+          voiceSchemaV2: true,
+          voiceSchemaV3: true,
+          voiceSchemaV4: true,
+          voiceEnabled: true,
+          voiceInputMode: "native",
+          voiceLangPreset: nextLangPreset,
+          voiceExplicitLang: isLegacyV4 ? false : (srcOpt.voiceExplicitLang === true || nextLangPreset !== "auto"),
+          voiceChunkMs: 40,
+          voiceDspFilter: false,
+          voiceDisableWinIsolation: false,
+          voiceAutoGain: false,
+          voiceVerbatimMode: isLegacyV4 ? false : srcOpt.voiceVerbatimMode === true,
+          voiceFastFinalize: isLegacyV4 ? false : srcOpt.voiceFastFinalize === true,
+          voiceTextCleanup: isLegacyV4 ? false : srcOpt.voiceTextCleanup === true,
+          voiceShowBadge: nextNativeBadge,
+          voiceNativeBadge: nextNativeBadge,
+        });
         if (editingOptField && typeof prevCustomLangs === "string") {
           state.settings.optimization.voiceCustomLangs = prevCustomLangs;
         }
@@ -6225,7 +6225,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.1";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.2";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6263,6 +6263,20 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.4.2": {
+      ru: [
+        { icon: "sparkles", title: "Голос: только Стандарт + 5 живых опций", desc: "Убраны сломанный переключатель STT / Волна и залоченный тумблер — микрофон всегда в штатном режиме Antigravity без подмены системных флагов." },
+        { icon: "sliders", title: "Дословный ввод, язык и IT-термины", desc: "Все 5 полезных опций (дословный ввод без авторедактуры/цензуры, быстрая фиксация, приоритет языков, таймер записи, IT-термины) кликабельны поверх native и выключены по умолчанию." },
+        { icon: "bolt", title: "Нулевое вмешательство в аудиотракт", desc: "Вынесен отдельный гейт isVoiceHardwareOptActive: текстовые опции вообще не трогают AudioWorklet, getUserMedia и MediaStreamTrack.stop." },
+        { icon: "monitor", title: "Авто-очистка застрявших флагов", desc: "Миграция voiceSchemaV4 снимает старый enable-audio-transcription и enable-dictation-rework из app_storage.json и localStorage." },
+      ],
+      en: [
+        { icon: "sparkles", title: "Voice: Standard Mode + 5 Active Toggles", desc: "Removed the broken STT / Wave mode switcher and frozen toggle — microphone always stays on stock Antigravity Standard without patching host flags." },
+        { icon: "sliders", title: "Verbatim, Language & IT Cleanup", desc: "All 5 helpers (verbatim anti-rewrite/censorship guard, fast finalize, language hints, recording timer pill, IT-term cleanup) stay clickable on top of native and default to off." },
+        { icon: "bolt", title: "Untouched Audio Hardware Pipeline", desc: "Separate isVoiceHardwareOptActive gate ensures text-level opt-ins never wrap AudioWorklet, getUserMedia, or MediaStreamTrack.stop." },
+        { icon: "monitor", title: "Automatic Stale Flag Cleanup", desc: "voiceSchemaV4 migration clears leftover enable-audio-transcription and enable-dictation-rework overrides from app_storage.json and localStorage." },
+      ],
+    },
     "6.4.1": {
       ru: [
         { icon: "sparkles", title: "Чистая диктовка без лагов", desc: "По умолчанию включён нативный режим Antigravity (voiceSchemaV3) без вмешательства в потоковый текст и вкладки Plugins / Автоматизация." },
@@ -6362,7 +6376,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.4.1").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.4.2").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6404,9 +6418,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.4.1" },
+          installed: realU.installed || { version: pluginMeta.version || "6.4.2" },
           remote: {
-            version: pluginMeta.version || "6.4.1",
+            version: pluginMeta.version || "6.4.2",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6418,7 +6432,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.1").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.2").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -10310,42 +10324,9 @@ function createStudioPanel(options) {
       { id: "uk-ru-en", label: "UK+RU+EN" },
       { id: "custom", label: isRu ? "Свои" : "Custom" },
     ];
-
-    const rawVoiceMode = opt.voiceInputMode === "voice_message" ? "native" : (opt.voiceInputMode || "native");
-    const voiceMode = rawVoiceMode === "dictation_stt" || rawVoiceMode === "voice_memo" || rawVoiceMode === "audio_clip" ? rawVoiceMode : "native";
-    const isSttVoiceMode = voiceMode === "dictation_stt";
-    const isMemoVoiceMode = voiceMode === "voice_memo";
-    const isClipVoiceMode = voiceMode === "audio_clip";
-    const effChunkMs = Number(opt.voiceChunkMs) || 40;
-    const hasCustomWorklet = Boolean(opt.voiceDspFilter === true || effChunkMs !== 40);
-    const sttActiveDescRu = opt.voiceEnabled === false
-      ? "Улучшенный голосовой ввод выключен — фактически используется чистый «Стандарт Antigravity» без фиксации STT-флага."
-      : `Доп. режим: фиксирует живой ввод речью в текст${hasCustomWorklet ? ` (${effChunkMs} мс${opt.voiceDspFilter === true ? " + DSP-фильтр" : ""})` : " (штатный аудиотракт 40 мс без DSP-подмены)"}${opt.voiceShowBadge !== false ? ", индикатор записи" : ""} и опции языка ниже.`;
-    const sttActiveDescEn = opt.voiceEnabled === false
-      ? "Enhanced voice capture is off — effectively falling back to pure Antigravity Standard without locking the STT flag."
-      : `Opt-in override: locks speech-to-text dictation${hasCustomWorklet ? ` (${effChunkMs} ms${opt.voiceDspFilter === true ? " + DSP filter" : ""})` : " (stock 40 ms audio path, no DSP swap)"}${opt.voiceShowBadge !== false ? ", recording pill" : ""}, and language controls below.`;
     const voiceModeDesc = isRu
-      ? (voiceMode === "native"
-          ? "По умолчанию: чистый штатный ввод Antigravity с нулевой нагрузкой — все голосовые патчи и подмены флагов Rudex отключены (тяжёлая анимация всё равно ставится на паузу во время записи)."
-          : isSttVoiceMode
-            ? sttActiveDescRu
-            : isMemoVoiceMode
-              ? "Нативные голосовые сообщения Antigravity с дорожкой волны (▶ 0:00 / 0:04 ×) без перескоков обратно в текст; полная поддержка тем, черновиков, истории и дополнений на лету."
-              : "Локальная запись в аудиофайл без облачного STT (прикрепляется клипом в чат и Дополнения).")
-      : (voiceMode === "native"
-          ? "Default: pure stock zero-overhead Antigravity voice input — all Rudex voice patches and flag overrides are bypassed (heavy UI animations still pause while recording)."
-          : isSttVoiceMode
-            ? sttActiveDescEn
-            : isMemoVoiceMode
-              ? "Native Antigravity waveform voice memos (▶ 0:00 / 0:04 ×) locked without jumping back to text; full theme, drafts, history, and Live Edits support."
-              : "Local audio file recording with zero cloud STT dependency (attaches clip in chat & Live Edits).");
-    const voiceEnhDisabled = !isSttVoiceMode;
-    const voiceSubDisabled = !opt.voiceEnabled || !isSttVoiceMode;
-    const voiceDisabledHint = !isSttVoiceMode
-      ? (isRu ? "Параметры диктовки ниже доступны в доп. режиме «Диктовка текстом»." : "Dictation options below apply in opt-in «Text Dictation» mode.")
-      : (!opt.voiceEnabled
-          ? (isRu ? "Выключено: сейчас действует штатный «Стандарт Antigravity». Включите переключатель выше, чтобы активировать STT-фиксацию и параметры ниже." : "Off: stock «Antigravity Standard» is currently active. Enable the switch above to activate STT flag lock and options below.")
-          : "");
+      ? "Используется штатный голосовой ввод Antigravity без подмены системных флагов. Когда все опции ниже выключены, Rudex вообще не вмешивается в запись; любую полезную опцию можно включить отдельно."
+      : "Uses stock Antigravity voice input without modifying host flags. When all options below are off, Rudex has zero overhead; toggle any helper below independently.";
     return `
       <div class="section-group" data-opt-sec="opt-sec-voice">
         <div class="opt-section-head">
@@ -10359,33 +10340,23 @@ function createStudioPanel(options) {
               <span class="row-desc">${escHtml(voiceModeDesc)}</span>
             </div>
             <div class="subtab-bar is-segmented">
-              <button type="button" class="subtab-btn${voiceMode === "native" ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="native">${escHtml(isRu ? "Стандарт Antigravity (рек.)" : "Antigravity Standard (rec.)")}</button>
-              <button type="button" class="subtab-btn${isSttVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="dictation_stt">${escHtml(isRu ? "Диктовка текстом (доп.)" : "Text Dictation (opt-in)")}</button>
-              <button type="button" class="subtab-btn${isMemoVoiceMode ? " is-active" : ""}" data-action="set-opt-val" data-key="voiceInputMode" data-val="voice_memo">${escHtml(isRu ? "Голосовая волна ▶" : "Voice Memo ▶")}</button>
-              ${isClipVoiceMode ? `<button type="button" class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="audio_clip">${escHtml(isRu ? "Аудиофайл" : "Audio Clip")}</button>` : ""}
+              <button type="button" class="subtab-btn is-active" data-action="set-opt-val" data-key="voiceInputMode" data-val="native" aria-pressed="true">${escHtml(isRu ? "Стандарт Antigravity (рек.)" : "Antigravity Standard (rec.)")}</button>
             </div>
           </div>
-          ${!isSttVoiceMode && voiceDisabledHint ? `<div class="rx-disabled-hint">${escHtml(voiceDisabledHint)}</div>` : ""}
-          <div class="rx-disabled-group${voiceEnhDisabled ? " is-disabled" : ""}"${voiceEnhDisabled ? ' aria-disabled="true" inert' : ""}>
-            ${optToggle("voiceEnabled", isRu ? "Включить STT-надстройки Rudex" : "Enable Rudex STT Overrides", isRu ? `Активирует фиксацию STT-флага и параметры диктовки ниже; при выключении возвращается штатный «Стандарт Antigravity» (${kbDict})` : `Activates STT flag lock and dictation options below; turning off falls back to stock Antigravity Standard (${kbDict})`, voiceEnhDisabled)}
-          </div>
-          ${isSttVoiceMode && !opt.voiceEnabled && voiceDisabledHint ? `<div class="rx-disabled-hint">${escHtml(voiceDisabledHint)}</div>` : ""}
-          <div class="rx-disabled-group${voiceSubDisabled ? " is-disabled" : ""}"${voiceSubDisabled ? ' aria-disabled="true" inert' : ""}>
-            ${optToggle("voiceVerbatimMode", isRu ? "Дословный ввод (без авторедактуры)" : "Verbatim Mode (No Auto-Rewrite)", isRu ? "Оставляет необработанные слова без пунктуации и автоправки Gemini (выкл. по умолчанию)." : "Keeps raw interim words without Gemini punctuation/rewrite (off by default).", voiceSubDisabled)}
-            ${optToggle("voiceFastFinalize", isRu ? "Быстрая фиксация после «Стоп»" : "Fast Finalize After Stop", isRu ? "Закрывает голосовой поток быстрее после «Стоп» (выкл. по умолчанию, чтобы не обрезать конец фразы)." : "Closes voice stream earlier after Stop (off by default so trailing words are never cut off).", voiceSubDisabled)}
-            <div class="row-item opt-row-stack">
-              <div class="row-info">
-                <span class="row-title">${isRu ? "Приоритет языков распознавания" : "Speech Recognition Language"}</span>
-                <span class="row-desc">${isRu ? "Задаёт язык с первой миллисекунды в режиме диктовки речью в текст." : "Sets preferred language immediately in speech-to-text dictation mode."}</span>
-              </div>
-              <div class="token-chips">
-                ${langPresets.map((lp) => `<button type="button" class="btn btn-sm${opt.voiceLangPreset === lp.id ? " btn-primary" : ""}"${voiceSubDisabled ? " disabled" : ""} data-action="set-opt-val" data-key="voiceLangPreset" data-val="${lp.id}">${escHtml(lp.label)}</button>`).join("")}
-              </div>
-              ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}"${voiceSubDisabled ? " disabled" : ""} placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
+          ${optToggle("voiceVerbatimMode", isRu ? "Дословный ввод (без авторедактуры и цензуры)" : "Verbatim Mode (No Auto-Rewrite / Censorship)", isRu ? "Оставляет распознанные слова как есть — не даёт Gemini переписывать, сокращать или цензурировать фразу после остановки (выкл. по умолчанию)." : "Keeps raw recognized words verbatim without Gemini rewriting, trimming, or censoring after Stop (off by default).")}
+          ${optToggle("voiceFastFinalize", isRu ? "Быстрая фиксация после «Стоп»" : "Fast Finalize After Stop", isRu ? "Закрывает голосовой поток быстрее после нажатия «Стоп» (выкл. по умолчанию, чтобы не обрезать конец фразы)." : "Closes the voice stream earlier after Stop (off by default so trailing words are never cut off).")}
+          <div class="row-item opt-row-stack">
+            <div class="row-info">
+              <span class="row-title">${isRu ? "Приоритет языков распознавания" : "Speech Recognition Language"}</span>
+              <span class="row-desc">${isRu ? "«Авто» оставляет выбор языка за Antigravity; конкретный пресет передаётся с первой миллисекунды записи." : "«Auto» leaves language detection to Antigravity; picking a preset hints the language from the start."}</span>
             </div>
-            ${optToggle("voiceShowBadge", isRu ? "Зелёный таймер записи и статус микрофона" : "Green Recording Timer & Mic Status Pill", isRu ? "Работает в режиме «Диктовка текстом»; мигает красным, если микрофон отключён или заглушён." : "Active in «Text Dictation» mode; flashes red if mic is missing, muted, or denied.", voiceSubDisabled)}
-            ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов (выкл. по умолчанию)" : "IT-Term Auto-Cleanup (off by default)", isRu ? "Исправляет двойные пробелы и слова вроде «гитхаб → GitHub»." : "Fixes double spaces and common developer terms (off by default).", voiceSubDisabled)}
+            <div class="token-chips">
+              ${langPresets.map((lp) => `<button type="button" class="btn btn-sm${(opt.voiceLangPreset || "auto") === lp.id ? " btn-primary" : ""}" data-action="set-opt-val" data-key="voiceLangPreset" data-val="${lp.id}">${escHtml(lp.label)}</button>`).join("")}
+            </div>
+            ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}" placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
           </div>
+          ${optToggle("voiceNativeBadge", isRu ? "Зелёный таймер записи и статус микрофона" : "Green Recording Timer & Mic Status Pill", isRu ? "Показывает таймер во время диктовки и предупреждает красным, если микрофон отключён или заглушён (выкл. по умолчанию)." : "Shows a timer while dictating and flashes red if the mic is missing, muted, or denied (off by default).")}
+          ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов" : "IT-Term Auto-Cleanup", isRu ? "Убирает двойные пробелы и поправляет термины вроде «гитхаб → GitHub» (выкл. по умолчанию)." : "Fixes double spaces and common developer terms like GitHub (off by default).")}
         </div>
       </div>
     `;
@@ -11278,7 +11249,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.4.1";
+    const ver = inst.version || pluginMeta.version || "6.4.2";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -11809,7 +11780,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.1")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.2")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -17179,8 +17150,9 @@ function createStudioPanel(options) {
       return true;
     }
 
-    if (hadRudexMarker) {
+    if (hadRudexMarker || Object.prototype.hasOwnProperty.call(obj, "enable-audio-transcription") || Object.prototype.hasOwnProperty.call(obj, "enable-dictation-rework")) {
       delete obj["enable-audio-transcription"];
+      delete obj["enable-dictation-rework"];
       const nextKeys = Object.keys(obj);
       const serialized = nextKeys.length > 0 ? JSON.stringify(obj) : "{}";
       try {
@@ -24614,23 +24586,16 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "quick-cycle-voice-mode") {
-      const curOpt = Object.assign({}, state.settings.optimization || {});
-      const curMode = curOpt.voiceEnabled === false
-        ? "native"
-        : (curOpt.voiceInputMode === "dictation_stt" || curOpt.voiceInputMode === "voice_memo" ? curOpt.voiceInputMode : "native");
-      const nextMode = curMode === "native"
-        ? "dictation_stt"
-        : (curMode === "dictation_stt" ? "voice_memo" : "native");
-      const nextOpt = Object.assign({}, curOpt, { voiceEnabled: true, voiceInputMode: nextMode });
-      state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(nextOpt) : nextOpt;
-      if (nextMode !== "audio_clip" && (voiceMemoRecState.active || voiceMemoRecState.starting)) {
+      const curOpt = Object.assign({}, state.settings.optimization || {}, { voiceSchemaV4: true, voiceEnabled: false, voiceInputMode: "native" });
+      state.settings.optimization = typeof sanitizeOptimizationSettings === "function"
+        ? Object.assign({}, sanitizeOptimizationSettings(curOpt), { voiceSchemaV4: true, voiceEnabled: false, voiceInputMode: "native" })
+        : curOpt;
+      if (voiceMemoRecState.active || voiceMemoRecState.starting) {
         stopLocalVoiceMemoRecording({ cancel: true });
       }
-      saveSettingsPatch({ optimization: { voiceEnabled: true, voiceInputMode: nextMode } });
-      const modeLbl = state.locale !== "en"
-        ? (nextMode === "voice_memo" ? "Микрофон: Голосовая волна ▶" : (nextMode === "native" ? "Микрофон: Стандарт Antigravity" : "Микрофон: Диктовка текстом (STT)"))
-        : (nextMode === "voice_memo" ? "Microphone: Voice Memo ▶" : (nextMode === "native" ? "Microphone: Antigravity Standard" : "Microphone: Text Dictation (STT)"));
-      setToast(modeLbl, false);
+      syncHostVoiceInputModeFlag("native");
+      saveSettingsPatch({ optimization: { voiceSchemaV4: true, voiceEnabled: false, voiceInputMode: "native" } });
+      setToast(state.locale !== "en" ? "Микрофон: Стандарт Antigravity" : "Microphone: Antigravity Standard", false);
       renderChatDockMount();
       if (state.isOpen) renderStructure();
       return;
@@ -26353,7 +26318,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.1").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.2").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -27533,14 +27498,26 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (key) {
         const curOpt = Object.assign({}, state.settings.optimization || {});
         const nextVal = !curOpt[key];
-        curOpt[key] = nextVal;
+        const togglePatch = { [key]: nextVal };
+        if (key === "voiceNativeBadge" || key === "voiceShowBadge") {
+          togglePatch.voiceNativeBadge = nextVal;
+          togglePatch.voiceShowBadge = nextVal;
+          togglePatch.voiceEnabled = true;
+          togglePatch.voiceInputMode = "native";
+          togglePatch.voiceSchemaV4 = true;
+        } else if (key === "voiceVerbatimMode" || key === "voiceFastFinalize" || key === "voiceTextCleanup" || key === "voiceExplicitLang") {
+          togglePatch.voiceEnabled = true;
+          togglePatch.voiceInputMode = "native";
+          togglePatch.voiceSchemaV4 = true;
+        }
+        Object.assign(curOpt, togglePatch);
         state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(curOpt) : curOpt;
         const optCtrl = ensureRudexOptimizer();
         if (optCtrl) applyOptimizerIfChanged(optCtrl, Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale, false);
         if (key === "voiceEnabled") {
           renderChatDockMount();
         }
-        saveSettingsPatch({ optimization: { [key]: nextVal } });
+        saveSettingsPatch({ optimization: togglePatch });
         renderStructure();
       }
       return;
@@ -27553,11 +27530,24 @@ button[data-rudex-local-rec-mic="1"] svg {
           ? Number(rawV)
           : rawV;
         const optPatch = { [key]: val };
-        if (key === "voiceInputMode" && val !== "native") {
+        if (key === "voiceInputMode") {
+          optPatch.voiceInputMode = "native";
           optPatch.voiceEnabled = true;
+          optPatch.voiceSchemaV4 = true;
+        } else if (key === "voiceLangPreset") {
+          optPatch.voiceInputMode = "native";
+          optPatch.voiceEnabled = true;
+          optPatch.voiceSchemaV4 = true;
+          optPatch.voiceExplicitLang = val !== "auto";
         }
         const curOpt = Object.assign({}, state.settings.optimization || {}, optPatch);
         state.settings.optimization = typeof sanitizeOptimizationSettings === "function" ? sanitizeOptimizationSettings(curOpt) : curOpt;
+        if (key === "voiceInputMode") {
+          state.settings.optimization.voiceInputMode = "native";
+          state.settings.optimization.voiceEnabled = true;
+          state.settings.optimization.voiceSchemaV4 = true;
+          syncHostVoiceInputModeFlag("native");
+        }
         const optCtrl = ensureRudexOptimizer();
         if (optCtrl) applyOptimizerIfChanged(optCtrl, Object.assign({}, state.settings.optimization, { composerDraftsEnabled: state.settings.composerDraftsEnabled !== false }), state.locale, false);
         if (key === "voiceInputMode") {

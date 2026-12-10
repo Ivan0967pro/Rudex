@@ -1979,6 +1979,7 @@ function syncPhoneControlRuntime(settingsArg, opts) {
 const DEFAULT_OPTIMIZATION = {
   voiceSchemaV2: true,
   voiceSchemaV3: true,
+  voiceSchemaV4: true,
   voiceEnabled: true,
   voiceInputMode: "native",
   voiceLangPreset: "auto",
@@ -1993,6 +1994,7 @@ const DEFAULT_OPTIMIZATION = {
   voicePauseHeavyUi: true,
   voiceTextCleanup: false,
   voiceShowBadge: true,
+  voiceNativeBadge: false,
   webSearchFreshness: false,
   animMode: "native",
   animFixTransitionAll: false,
@@ -2060,23 +2062,30 @@ function sanitizeOptimization(raw) {
         return deduped.join(", ");
       })()
     : "";
+  const isLegacyV4 = (src.voiceSchemaV2 === true || src.voiceSchemaV3 === true) && src.voiceSchemaV4 !== true;
+  const resetVoiceOptIns = migrateVoice || isLegacyV4;
+  const savedLangPreset = VALID_OPT_VOICE_PRESETS.has(src.voiceLangPreset) ? src.voiceLangPreset : DEFAULT_OPTIMIZATION.voiceLangPreset;
+  const nextLangPreset = resetVoiceOptIns ? "auto" : savedLangPreset;
+  const nextNativeBadge = resetVoiceOptIns ? false : src.voiceNativeBadge === true;
   return {
     voiceSchemaV2: true,
     voiceSchemaV3: true,
-    voiceEnabled: src.voiceEnabled !== false,
-    voiceInputMode,
-    voiceLangPreset: VALID_OPT_VOICE_PRESETS.has(src.voiceLangPreset) ? src.voiceLangPreset : DEFAULT_OPTIMIZATION.voiceLangPreset,
+    voiceSchemaV4: true,
+    voiceEnabled: true,
+    voiceInputMode: "native",
+    voiceLangPreset: nextLangPreset,
     voiceCustomLangs: customLangs,
-    voiceExplicitLang,
-    voiceChunkMs,
-    voiceDspFilter,
-    voiceDisableWinIsolation,
-    voiceAutoGain,
-    voiceVerbatimMode,
-    voiceFastFinalize,
+    voiceExplicitLang: resetVoiceOptIns ? false : (src.voiceExplicitLang === true || nextLangPreset !== "auto"),
+    voiceChunkMs: 40,
+    voiceDspFilter: false,
+    voiceDisableWinIsolation: false,
+    voiceAutoGain: false,
+    voiceVerbatimMode: resetVoiceOptIns ? false : src.voiceVerbatimMode === true,
+    voiceFastFinalize: resetVoiceOptIns ? false : src.voiceFastFinalize === true,
     voicePauseHeavyUi: src.voicePauseHeavyUi !== false,
-    voiceTextCleanup: src.voiceTextCleanup === true,
-    voiceShowBadge,
+    voiceTextCleanup: resetVoiceOptIns ? false : src.voiceTextCleanup === true,
+    voiceShowBadge: nextNativeBadge,
+    voiceNativeBadge: nextNativeBadge,
     webSearchFreshness: src.webSearchFreshness === true,
     animMode: VALID_OPT_ANIM_MODES.has(src.animMode) ? src.animMode : DEFAULT_OPTIMIZATION.animMode,
     animFixTransitionAll: false,
@@ -2220,6 +2229,7 @@ function syncHostVoiceFlagOverride(voiceInputMode, options) {
   // Strip obsolete Rudex marker properties so Antigravity sees clean Mendel flags only.
   delete overrides.__rudexVoiceStt;
   delete overrides.streamingAudioFeature;
+  delete overrides["enable-dictation-rework"];
 
   if (mode === "dictation_stt") {
     overrides["enable-audio-transcription"] = true;
@@ -5938,7 +5948,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.1");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.2");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -11053,7 +11063,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.1",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.2",
         outPath,
       });
       return res;
@@ -12227,7 +12237,7 @@ function registerI18nIpc() {
     const voiceDisabled = Boolean(curS.optimization && curS.optimization.voiceEnabled === false);
     const requestedMode = typeof p.mode === "string" && p.mode.trim()
       ? p.mode.trim()
-      : ((curS.optimization && curS.optimization.voiceInputMode) || "dictation_stt");
+      : ((curS.optimization && curS.optimization.voiceInputMode) || "native");
     const mode = voiceDisabled ? "native" : requestedMode;
     return syncHostVoiceFlagOverride(mode, {
       existingSerialized: typeof p.existingSerialized === "string" ? p.existingSerialized : "",
