@@ -13,7 +13,7 @@ namespace WinPilot
         private const string ServerVersion = "6.3.0";
         private const string DefaultProtocolVersion = "2024-11-05";
 
-        private static bool IsAllowedMcpTool(string name)
+        internal static bool IsAllowedMcpTool(string name)
         {
             return name == "desktop_run" ||
                    name == "desktop_observe" ||
@@ -58,11 +58,13 @@ namespace WinPilot
             while (true)
             {
                 bool lineTooLong;
-                string line = ReadAsciiOrUtf8Line(stdinStream, utf8NoBom, out lineTooLong);
+                bool lineDrainExceeded;
+                string line = ReadAsciiOrUtf8Line(stdinStream, utf8NoBom, out lineTooLong, out lineDrainExceeded);
                 if (line == null) return null;
-                if (lineTooLong)
+                if (lineTooLong || lineDrainExceeded)
                 {
                     oversized = true;
+                    if (lineDrainExceeded) fatalFraming = true;
                     return "";
                 }
                 string trimmed = line.Trim();
@@ -75,6 +77,8 @@ namespace WinPilot
                     useContentLengthFraming = true;
                     long contentLen = -1;
                     bool hasLen = false;
+                    bool seenContentLength = false;
+                    bool invalidContentLength = false;
                     bool hdrOversized = false;
                     string hdrLine = trimmed;
                     while (true)
@@ -83,23 +87,46 @@ namespace WinPilot
                         {
                             string numStr = hdrLine.Substring("Content-Length:".Length).Trim();
                             long parsedLen;
-                            if (long.TryParse(numStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedLen) && parsedLen >= 0)
+                            if (seenContentLength)
                             {
-                                contentLen = parsedLen;
-                                hasLen = true;
-                            }
-                            else
-                            {
+                                invalidContentLength = true;
                                 contentLen = -1;
                                 hasLen = false;
                             }
+                            else
+                            {
+                                seenContentLength = true;
+                                if (long.TryParse(numStr, NumberStyles.None, CultureInfo.InvariantCulture, out parsedLen) && parsedLen >= 0)
+                                {
+                                    contentLen = parsedLen;
+                                    hasLen = true;
+                                }
+                                else
+                                {
+                                    invalidContentLength = true;
+                                    contentLen = -1;
+                                    hasLen = false;
+                                }
+                            }
                         }
                         bool nextTooLong;
-                        string nextHdr = ReadAsciiOrUtf8Line(stdinStream, utf8NoBom, out nextTooLong);
+                        bool nextDrainExceeded;
+                        string nextHdr = ReadAsciiOrUtf8Line(stdinStream, utf8NoBom, out nextTooLong, out nextDrainExceeded);
                         if (nextHdr == null) return null;
+                        if (nextDrainExceeded)
+                        {
+                            oversized = true;
+                            fatalFraming = true;
+                            return "";
+                        }
                         if (nextTooLong) { hdrOversized = true; continue; }
                         hdrLine = nextHdr.Trim();
                         if (hdrLine.Length == 0) break;
+                    }
+                    if (invalidContentLength)
+                    {
+                        fatalFraming = true;
+                        return "";
                     }
                     if (!hasLen || contentLen <= 0)
                     {
@@ -136,9 +163,12 @@ namespace WinPilot
         private static List<object> _cachedSchemasStandard;
         private static List<object> _cachedSchemasWithShell;
 
-        private static string ReadAsciiOrUtf8Line(Stream s, Encoding enc, out bool oversized)
+        private static string ReadAsciiOrUtf8Line(Stream s, Encoding enc, out bool oversized, out bool drainExceeded)
         {
             oversized = false;
+            drainExceeded = false;
+            long discarded = 0;
+            long totalRead = 0;
             using (MemoryStream buf = new MemoryStream(256))
             {
                 while (true)
@@ -150,19 +180,35 @@ namespace WinPilot
                         break;
                     }
                     if (b == '\n') break;
+                    totalRead++;
+                    if (oversized)
+                    {
+                        discarded++;
+                        if (discarded > MaxDrainBytes)
+                        {
+                            drainExceeded = true;
+                            return "";
+                        }
+                        continue;
+                    }
+                    if (totalRead > (long)MaxMessageBytes + (long)MaxDrainBytes)
+                    {
+                        oversized = true;
+                        drainExceeded = true;
+                        buf.SetLength(0);
+                        return "";
+                    }
                     if (b != '\r')
                     {
-                        if (!oversized)
+                        if (buf.Length >= MaxMessageBytes)
                         {
-                            if (buf.Length >= MaxMessageBytes)
-                            {
-                                oversized = true;
-                                buf.SetLength(0);
-                            }
-                            else
-                            {
-                                buf.WriteByte((byte)b);
-                            }
+                            oversized = true;
+                            discarded = 1;
+                            buf.SetLength(0);
+                        }
+                        else
+                        {
+                            buf.WriteByte((byte)b);
                         }
                     }
                 }
@@ -193,6 +239,11 @@ namespace WinPilot
                     WriteError(stdoutStream, utf8NoBom, useContentLengthFraming, null, -32600, "Invalid Request: message exceeds 16 MiB limit");
                     if (fatalFraming) break;
                     continue;
+                }
+                if (fatalFraming)
+                {
+                    WriteError(stdoutStream, utf8NoBom, useContentLengthFraming, null, -32600, "Invalid Request: invalid or duplicate Content-Length header");
+                    break;
                 }
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 Dictionary<string, object> msg = null;

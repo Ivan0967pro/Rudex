@@ -14,6 +14,7 @@ const BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
 const DEFAULT_OPTIMIZATION_SETTINGS = {
   voiceSchemaV2: true,
   voiceSchemaV3: true,
+  voiceSchemaV4: true,
   voiceEnabled: true,
   voiceInputMode: "native",
   voiceLangPreset: "auto",
@@ -103,9 +104,14 @@ function sanitizeOptimizationSettings(raw) {
     : (VALID_VOICE_INPUT_MODES.has(rawVoiceMode)
       ? rawVoiceMode
       : DEFAULT_OPTIMIZATION_SETTINGS.voiceInputMode);
+  const hasLegacyPreV4 = (src.voiceSchemaV2 === true || src.voiceSchemaV3 === true) && src.voiceSchemaV4 !== true;
+  const voiceSchemaV4 = typeof src.voiceSchemaV4 === "boolean"
+    ? src.voiceSchemaV4
+    : !hasLegacyPreV4;
   return {
     voiceSchemaV2: true,
     voiceSchemaV3: true,
+    voiceSchemaV4,
     voiceEnabled: src.voiceEnabled !== false,
     voiceInputMode,
     voiceLangPreset,
@@ -813,7 +819,7 @@ function patchWsStreamAudioFrame(rawData, cfg, locale) {
     ) {
       return { data: rawData, patched: false };
     }
-    const langs = resolveVoiceLanguageCodes(cfg, locale);
+    const langs = cfg && cfg.voiceExplicitLang === false ? [] : resolveVoiceLanguageCodes(cfg, locale);
     const res = patchStreamAudioStartPayload(msg.payload, langs, cfg);
     if (!res.patched) {
       return { data: rawData, patched: false, languages: res.languages };
@@ -830,7 +836,7 @@ function patchWsStreamAudioFrame(rawData, cfg, locale) {
  */
 function patchGrpcWebStreamAudioBody(body, cfg, locale) {
   if (!body) return { body, patched: false };
-  const langs = resolveVoiceLanguageCodes(cfg, locale);
+  const langs = cfg && cfg.voiceExplicitLang === false ? [] : resolveVoiceLanguageCodes(cfg, locale);
 
   if (typeof body === "string") {
     try {
@@ -1368,13 +1374,21 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
     claudeGpt: { fiveHourRem: null, weeklyRem: null, fiveHourReset: "", weeklyReset: "", fiveHourResetAtMs: 0, weeklyResetAtMs: 0 },
   };
   let hits = 0;
-  let isAuthoritative = false;
+  const authByFamily = { gemini: false, claudeGpt: false };
+  let sawFractionalMetric = false;
+  let sawPercentRemaining = false;
+  const pendingUnitRem = [];
+  const fracArrays = new WeakSet();
+  const pctArrays = new WeakSet();
 
-  const recordSample = (fam, winKind, pct, resetStr, resetMsVal) => {
+  const recordSample = (fam, winKind, pct, resetStr, resetMsVal, fromAuthGroup) => {
     if (!fam || !winKind || pct === null) return;
     const dst = acc[fam];
     if (!dst) return;
     hits += 1;
+    if (fromAuthGroup && (fam === "gemini" || fam === "claudeGpt")) {
+      authByFamily[fam] = true;
+    }
     const resetAtMs = typeof resetMsVal === "number" && Number.isFinite(resetMsVal) && resetMsVal > 0
       ? Math.round(now + resetMsVal)
       : 0;
@@ -1404,7 +1418,7 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
   const visited = new WeakSet();
   let nodesVisited = 0;
 
-  const walk = (node, ctxFam, ctxWin, ctxHasQuota, depth) => {
+  const walk = (node, ctxFam, ctxWin, ctxHasQuota, depth, ctxStrictBucket, ctxInAuthGroup, parentArr) => {
     if (!node || typeof node !== "object" || depth > 16 || nodesVisited > 3000) return;
     if (visited.has(node)) return;
     visited.add(node);
@@ -1412,20 +1426,13 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
 
     if (Array.isArray(node)) {
       for (let i = 0; i < node.length && i < 128; i += 1) {
-        walk(node[i], ctxFam, ctxWin, ctxHasQuota, depth + 1);
+        walk(node[i], ctxFam, ctxWin, ctxHasQuota, depth + 1, ctxStrictBucket, ctxInAuthGroup, node);
       }
       return;
     }
 
     if (node.disabled === true && ("bucketId" in node || "bucket_id" in node || "remainingFraction" in node || "remaining_fraction" in node || "refreshWindowLabel" in node || "refresh_window_label" in node)) {
       return;
-    }
-
-    // Only full QuotaSummary (`groups[].buckets[]`) is authoritative for ALL buckets (5h + Weekly).
-    // Partial `clientModelConfigs` (`GetUserStatus`) only exposes one bottleneck bucket per model,
-    // so it must NEVER set isAuthoritative=true (otherwise it wipes sibling 5h or Weekly buckets!).
-    if (Array.isArray(node.groups) && node.groups.some((g) => g && Array.isArray(g.buckets))) {
-      isAuthoritative = true;
     }
 
     const keys = Object.keys(node);
@@ -1474,10 +1481,16 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
 
     // Check if this object itself carries a quota metric
     let pct = null;
+    let deferUnitRem = false;
     let hasExplicitInvalidMetric = false;
+    const markFractionalSeen = () => {
+      sawFractionalMetric = true;
+      if (parentArr) fracArrays.add(parentArr);
+    };
     const readMetric = (rawVal, isFrac, isUsed) => {
       const parsed = toPct(rawVal, isFrac, isUsed);
       if (parsed === null) hasExplicitInvalidMetric = true;
+      else if (isFrac) markFractionalSeen();
       return parsed;
     };
     if (node.remainingFraction !== undefined) { pct = readMetric(node.remainingFraction, true, false); if (pct !== null) ownHasQuota = true; }
@@ -1495,9 +1508,32 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
       if (pct !== null) ownHasQuota = true;
     }
     else if (node.remaining !== undefined && ownHasQuota) {
-      const remNum = Number(node.remaining);
-      const looksFraction = Number.isFinite(remNum) && ((remNum > 0 && remNum < 1) || (remNum === 1 && String(node.remaining).includes(".")));
-      pct = readMetric(node.remaining, looksFraction, false);
+      const rawRem = node.remaining;
+      const remStr = typeof rawRem === "string" ? rawRem.trim() : "";
+      const remNum = Number(rawRem);
+      const hasPctSuffix = remStr.endsWith("%");
+      const rawHasDot = typeof rawRem === "string" && remStr.includes(".");
+      const unitLow = typeof node.unit === "string" ? node.unit.trim().toLowerCase() : "";
+      const capRaw = node.total !== undefined ? node.total : (node.limit !== undefined ? node.limit : (node.max !== undefined ? node.max : node.capacity));
+      const capNum = Number(capRaw);
+      const nodeHasFracKey = keys.some((kn) => /fraction|ratio/i.test(kn));
+      const nodeIsFrac = !hasPctSuffix && (rawHasDot || unitLow === "fraction" || unitLow === "ratio" || capNum === 1 || nodeHasFracKey);
+      const nodeIsPct = hasPctSuffix || unitLow === "percent" || unitLow === "percentage" || unitLow === "%" || capNum === 100 || (Number.isFinite(remNum) && remNum > 1 && remNum <= 100);
+      if (Number.isFinite(remNum) && remNum > 0 && remNum < 1 && !hasPctSuffix) {
+        pct = readMetric(rawRem, true, false);
+      } else if (Number.isFinite(remNum) && remNum === 1 && !nodeIsPct) {
+        if (nodeIsFrac) {
+          pct = readMetric(rawRem, true, false);
+        } else {
+          deferUnitRem = true;
+        }
+      } else {
+        if (nodeIsPct) {
+          sawPercentRemaining = true;
+          if (parentArr) pctArrays.add(parentArr);
+        }
+        pct = readMetric(rawRem, false, false);
+      }
     }
     else if (node.usedFraction !== undefined && ownHasQuota) { pct = readMetric(node.usedFraction, true, true); }
     else if (node.used_fraction !== undefined && ownHasQuota) { pct = readMetric(node.used_fraction, true, true); }
@@ -1533,13 +1569,33 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
       node.quota_exhausted === true ||
       node.depleted === true ||
       node.isDepleted === true;
-    const isBucketOrQuotaLeaf =
+    const hasExplicitBucketKey =
       "bucketId" in node ||
       "bucket_id" in node ||
       "refreshWindowLabel" in node ||
       "refresh_window_label" in node ||
-      (ownHasQuota && rawReset !== undefined && keys.length <= 16);
-    if (pct === null && node.disabled !== true && (isExplicitlyExhausted || (!hasExplicitInvalidMetric && isBucketOrQuotaLeaf && resetMs > 0))) {
+      "windowDuration" in node ||
+      "window_duration" in node ||
+      "windowDurationSeconds" in node ||
+      "window_duration_seconds" in node ||
+      "windowType" in node ||
+      "window_type" in node ||
+      "bucketType" in node ||
+      "bucket_type" in node ||
+      "quotaResetTime" in node ||
+      "quota_reset_time" in node;
+    const isBucketOrQuotaLeaf =
+      hasExplicitBucketKey ||
+      (Boolean(ctxStrictBucket) && rawReset !== undefined && keys.length <= 16);
+    const isInferredOmittedZero =
+      pct === null &&
+      !deferUnitRem &&
+      node.disabled !== true &&
+      !isExplicitlyExhausted &&
+      !hasExplicitInvalidMetric &&
+      isBucketOrQuotaLeaf &&
+      resetMs > 0;
+    if (pct === null && !deferUnitRem && node.disabled !== true && isExplicitlyExhausted) {
       pct = 0;
       ownHasQuota = true;
     }
@@ -1554,14 +1610,29 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
     ].filter(Boolean).join(" ");
     const resolvedWin = inferWindowKind(rawWinHint, resetMs, rawDur);
 
-    if (pct !== null && ownHasQuota && ownFam) {
+    if (deferUnitRem && ownHasQuota && ownFam) {
+      const targetWin = resolvedWin || (!rawReset && (ownWin === "fiveHour" || ownWin === "weekly") ? ownWin : "");
+      if (targetWin) {
+        pendingUnitRem.push({
+          fam: ownFam,
+          winKind: targetWin,
+          resetStr: resolvedWin ? resetStr : "",
+          resetMs: resolvedWin ? resetMs : 0,
+          fromAuthGroup: Boolean(ctxInAuthGroup),
+          parentArr,
+          hasBucketKey: hasExplicitBucketKey,
+        });
+      }
+    } else if (pct !== null && ownHasQuota && ownFam) {
       if (resolvedWin) {
-        recordSample(ownFam, resolvedWin, pct, resetStr, resetMs);
+        recordSample(ownFam, resolvedWin, pct, resetStr, resetMs, Boolean(ctxInAuthGroup));
       } else if (pct === 100 && !rawReset && (ownWin === "fiveHour" || ownWin === "weekly")) {
-        recordSample(ownFam, ownWin, pct, "", 0);
+        recordSample(ownFam, ownWin, pct, "", 0, Boolean(ctxInAuthGroup));
       }
     }
 
+    const hitsBeforeChildren = hits;
+    const pendingBeforeChildren = pendingUnitRem.length;
     for (let i = 0; i < keys.length; i += 1) {
       const k = keys[i];
       const v = node[k];
@@ -1569,20 +1640,51 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
       const kLow = k.toLowerCase();
       const childFam = classifyFam(k) || ownFam;
       const childWin = inferWindowKind(k, 0, null) || ownWin;
-      const childQuota = ownHasQuota || /quota|limit|usage|model|bucket|window|pool|credit|status|group/.test(kLow);
-      walk(v, childFam, childWin, childQuota, depth + 1);
+      const childQuota = ownHasQuota || isInferredOmittedZero || /quota|limit|usage|bucket|window|pool|credit|group/.test(kLow);
+      const childStrictBucket = /quota|bucket/.test(kLow);
+      // Only full QuotaSummary (`groups[].buckets[]`) is authoritative per family (5h + Weekly).
+      // Partial `clientModelConfigs` (`GetUserStatus`) must NEVER inherit authoritativeness from another group.
+      if (k === "groups" && Array.isArray(v)) {
+        for (let gi = 0; gi < v.length && gi < 128; gi += 1) {
+          const grp = v[gi];
+          const grpAuth = Boolean(grp && typeof grp === "object" && Array.isArray(grp.buckets));
+          walk(grp, childFam, childWin, childQuota, depth + 2, childStrictBucket, Boolean(ctxInAuthGroup || grpAuth), v);
+        }
+      } else {
+        walk(v, childFam, childWin, childQuota, depth + 1, childStrictBucket, Boolean(ctxInAuthGroup), parentArr);
+      }
+    }
+    const childYieldedMetric = hits > hitsBeforeChildren || pendingUnitRem.length > pendingBeforeChildren;
+    if (isInferredOmittedZero && !childYieldedMetric && ownFam && resolvedWin) {
+      recordSample(ownFam, resolvedWin, 0, resetStr, resetMs, Boolean(ctxInAuthGroup));
     }
   };
 
-  walk(rawObj, "", "", false, 0);
+  walk(rawObj, "", "", false, 0, false, false, null);
+  for (let pi = 0; pi < pendingUnitRem.length; pi += 1) {
+    const it = pendingUnitRem[pi];
+    const arrFrac = Boolean(it.parentArr && fracArrays.has(it.parentArr) && !pctArrays.has(it.parentArr));
+    const globalFrac = sawFractionalMetric && !sawPercentRemaining;
+    const asFraction = arrFrac || globalFrac || (it.hasBucketKey && !sawPercentRemaining);
+    recordSample(it.fam, it.winKind, asFraction ? 100 : 1, it.resetStr, it.resetMs, it.fromAuthGroup);
+  }
   if (hits === 0) return null;
 
   const out = { gemini: null, claudeGpt: null };
-  if (acc.gemini.fiveHourRem !== null || acc.gemini.weeklyRem !== null) out.gemini = acc.gemini;
-  if (acc.claudeGpt.fiveHourRem !== null || acc.claudeGpt.weeklyRem !== null) out.claudeGpt = acc.claudeGpt;
+  if (acc.gemini.fiveHourRem !== null || acc.gemini.weeklyRem !== null) {
+    out.gemini = authByFamily.gemini ? Object.assign({}, acc.gemini, { isAuthoritative: true }) : acc.gemini;
+  }
+  if (acc.claudeGpt.fiveHourRem !== null || acc.claudeGpt.weeklyRem !== null) {
+    out.claudeGpt = authByFamily.claudeGpt ? Object.assign({}, acc.claudeGpt, { isAuthoritative: true }) : acc.claudeGpt;
+  }
   if (!out.gemini && !out.claudeGpt) return null;
   if (accountEmail) out.accountEmail = accountEmail;
-  if (isAuthoritative) out.isAuthoritative = true;
+  if (authByFamily.gemini || authByFamily.claudeGpt) {
+    out.authoritativeFamilies = { gemini: authByFamily.gemini, claudeGpt: authByFamily.claudeGpt };
+  }
+  if ((!out.gemini || authByFamily.gemini) && (!out.claudeGpt || authByFamily.claudeGpt)) {
+    out.isAuthoritative = true;
+  }
   return out;
 }
 
@@ -1605,19 +1707,45 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   const findNativeDictBtnSrc = findNativeDictationButton.toString();
   return `(() => {
   "use strict";
-  const _pmOrigin = (() => {
+  const _pmInfo = (() => {
     try {
       const loc = typeof location !== "undefined" && location ? location : (typeof window !== "undefined" && window ? window.location : null);
-      if (loc && (loc.protocol === "http:" || loc.protocol === "https:") && loc.origin && loc.origin !== "null") {
-        return loc.origin;
+      if (loc && typeof loc.origin === "string") {
+        if ((loc.protocol === "http:" || loc.protocol === "https:") && loc.origin && loc.origin !== "null") {
+          return { origin: loc.origin, opaque: false, headless: false };
+        }
+        return { origin: "", opaque: true, headless: false };
       }
+      return { origin: "", opaque: false, headless: true };
     } catch (_pe) {}
-    return "*";
+    return { origin: "", opaque: true, headless: false };
   })();
-  if (window.__RUDEX_VOICE_OPT_INSTALLED__) {
+  const _pmOrigin = _pmInfo.origin;
+  const _pmControlOrigin = _pmOrigin || (_pmInfo.headless ? "*" : "");
+  const isLoopbackHttpOrWsUrl = (rawUrl) => {
     try {
-      window.postMessage({ __rudexVoice: "opt-config", payload: ${safeInit} }, _pmOrigin);
-    } catch (_e) {}
+      const s = typeof rawUrl === "string" ? rawUrl.trim() : "";
+      if (!s) return _pmOrigin ? isLoopbackHttpOrWsUrl(_pmOrigin) : false;
+      if (s.startsWith("//")) return false;
+      if (typeof URL === "function") {
+        const base = _pmOrigin || "";
+        const parsed = base ? new URL(s, base) : new URL(s);
+        const proto = String(parsed.protocol || "").toLowerCase();
+        if (proto !== "http:" && proto !== "https:" && proto !== "ws:" && proto !== "wss:") return false;
+        const host = String(parsed.hostname || "").toLowerCase();
+        return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+      }
+      return /^(?:https?|wss?):\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d{1,5})?(?:[\\/?#]|$)/i.test(s);
+    } catch (_e) {
+      return false;
+    }
+  };
+  if (window.__RUDEX_VOICE_OPT_INSTALLED__) {
+    if (_pmControlOrigin) {
+      try {
+        window.postMessage({ __rudexVoice: "opt-config", payload: ${safeInit} }, _pmControlOrigin);
+      } catch (_e) {}
+    }
     return;
   }
   window.__RUDEX_VOICE_OPT_INSTALLED__ = true;
@@ -1835,7 +1963,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       cfg.voiceNativeBadge === true
     ))
   );
-  const isVoiceHardwareOptActive = () => !isPatchDisabled() && cfg.voiceEnabled === true && (
+  const isVoiceHardwareOptActive = () => !isPatchDisabled() && cfg.voiceEnabled === true && cfg.voiceInputMode === "dictation_stt";
+  const isVoiceBadgeOptActive = () => !isPatchDisabled() && cfg.voiceEnabled === true && (
     cfg.voiceInputMode === "dictation_stt" ||
     (cfg.voiceInputMode === "native" && cfg.voiceNativeBadge === true)
   );
@@ -1865,7 +1994,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   let forceNextQuotaEmit = false;
   let lastObservedAccountEmail = "";
   let lastAccountEventAt = 0;
-  const QUOTA_REQ_TTL_MS = 10 * 60 * 1000;
+  const QUOTA_REQ_TTL_MS = 2 * 60 * 1000;
+  let quotaSlotEpoch = 0;
   const MAX_SAFE_HEADERS = 24;
   const MAX_HEADER_VAL_LEN = 4096;
   const observedQuotaFetchReqs = Object.create(null);
@@ -1877,11 +2007,25 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   let origFetchRef = null;
   let rawOrigFetchRef = null;
   let origWsSendRef = null;
+  const wipeQuotaReqSnap = (snap) => {
+    if (!snap || typeof snap !== "object") return;
+    try {
+      if (snap.headers && typeof snap.headers === "object") {
+        for (const hk of Object.keys(snap.headers)) delete snap.headers[hk];
+      }
+      snap.headers = null;
+      snap.body = undefined;
+      snap.bodyPending = null;
+    } catch (_we) {}
+  };
   const isQuotaReqFresh = (rec, nowMs) => Boolean(rec && typeof rec.savedAt === "number" && (nowMs - rec.savedAt) <= QUOTA_REQ_TTL_MS);
   const pruneExpiredQuotaReqs = () => {
     const now = Date.now();
     for (const k of Object.keys(observedQuotaFetchReqs)) {
-      if (!isQuotaReqFresh(observedQuotaFetchReqs[k], now)) delete observedQuotaFetchReqs[k];
+      if (!isQuotaReqFresh(observedQuotaFetchReqs[k], now)) {
+        wipeQuotaReqSnap(observedQuotaFetchReqs[k]);
+        delete observedQuotaFetchReqs[k];
+      }
     }
     for (const k of Object.keys(observedQuotaWsReqs)) {
       const rec = observedQuotaWsReqs[k];
@@ -1922,8 +2066,12 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     return str.length < 32768 && (str.indexOf('"email"') !== -1 || str.indexOf('"signedIn"') !== -1 || str.indexOf('"signed_in"') !== -1);
   }
   function clearObservedQuotaFetchReqs() {
+    quotaSlotEpoch += 1;
     try {
-      for (const k of Object.keys(observedQuotaFetchReqs)) delete observedQuotaFetchReqs[k];
+      for (const k of Object.keys(observedQuotaFetchReqs)) {
+        wipeQuotaReqSnap(observedQuotaFetchReqs[k]);
+        delete observedQuotaFetchReqs[k];
+      }
       for (const k of Object.keys(observedQuotaWsReqs)) delete observedQuotaWsReqs[k];
       wsPendingRpcByStreamId.clear();
       quotaWsStreamIds.clear();
@@ -1960,8 +2108,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       postToPreload("account-changed", { email: cleanEmail, signedOut: false, prevEmail: prev });
       if (prev) {
         const switchedAt = now;
+        const switchEpoch = quotaSlotEpoch;
         safeSetTimeout(() => {
-          if (lastQuotaRpcAt < switchedAt) replayObservedQuotaRpc(false);
+          if (!isPatchDisabled() && switchEpoch === quotaSlotEpoch && lastQuotaRpcAt < switchedAt) replayObservedQuotaRpc(false);
         }, 850);
       }
     }
@@ -2022,9 +2171,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           }
         } catch (_rc) {}
       }
-      const snap = { url, method, headers, body: bodyCopy, credentials, savedAt: Date.now() };
+      const snapEpoch = quotaSlotEpoch;
+      const snap = { url, method, headers, body: bodyCopy, bodyPending, credentials, savedAt: Date.now(), epoch: snapEpoch };
       if (bodyPending) {
-        bodyPending.then((buf) => { if (buf !== undefined) snap.body = buf; });
+        bodyPending.then((buf) => {
+          if (snap.epoch === quotaSlotEpoch && snap.headers !== null && buf !== undefined) {
+            snap.body = buf;
+          }
+          snap.bodyPending = null;
+        });
       }
       return snap;
     } catch (_e) {
@@ -2039,6 +2194,25 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     if (/GetCommandModelConfigs|GetCascadeModelConfigs|ModelConfigs/i.test(s)) return "models";
     return "";
   }
+  function saveObservedQuotaFetchSnap(slot, snap, onlyIfEmpty) {
+    if (!slot || !snap || isPatchDisabled() || snap.epoch !== quotaSlotEpoch || !snap.headers) {
+      if (snap) wipeQuotaReqSnap(snap);
+      return false;
+    }
+    const existing = observedQuotaFetchReqs[slot];
+    if (existing === snap) return true;
+    if (onlyIfEmpty && existing) {
+      const sharedWithOther = Object.keys(observedQuotaFetchReqs).some((k) => observedQuotaFetchReqs[k] === snap);
+      if (!sharedWithOther) wipeQuotaReqSnap(snap);
+      return false;
+    }
+    if (existing) {
+      const stillReferenced = Object.keys(observedQuotaFetchReqs).some((k) => k !== slot && observedQuotaFetchReqs[k] === existing);
+      if (!stillReferenced) wipeQuotaReqSnap(existing);
+    }
+    observedQuotaFetchReqs[slot] = snap;
+    return true;
+  }
   function rememberQuotaFetchRequest(input, init, forcedSlot) {
     try {
       const url = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
@@ -2046,7 +2220,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       const slot = forcedSlot || classifyQuotaRpcSlot(url);
       if (!slot) return null;
       const snap = buildQuotaFetchSnapshot(input, init);
-      if (snap) observedQuotaFetchReqs[slot] = snap;
+      if (snap && !saveObservedQuotaFetchSnap(slot, snap, false)) {
+        return null;
+      }
       return snap;
     } catch (_e) {
       return null;
@@ -2076,15 +2252,28 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     const tasks = [];
 
     if (typeof fn === "function" && fetchTargets.length > 0) {
+      const replayEpoch = quotaSlotEpoch;
       for (let i = 0; i < fetchTargets.length; i += 1) {
         const { slot, req } = fetchTargets[i];
-        const reqInit = { method: req.method, headers: Object.assign({}, req.headers) };
-        if (req.body !== undefined) reqInit.body = req.body;
-        if (req.credentials !== undefined) reqInit.credentials = req.credentials;
+        const pendingBody = req && req.bodyPending ? req.bodyPending : null;
         tasks.push(
-          fn(req.url, reqInit).then((res) => {
+          Promise.resolve(pendingBody).then(() => {
+            if (isPatchDisabled() || replayEpoch !== quotaSlotEpoch || observedQuotaFetchReqs[slot] !== req || !req.headers) {
+              return false;
+            }
+            if (!isQuotaReqFresh(req, Date.now())) {
+              wipeQuotaReqSnap(req);
+              delete observedQuotaFetchReqs[slot];
+              return false;
+            }
+            const reqInit = { method: req.method, headers: Object.assign({}, req.headers) };
+            if (req.body !== undefined) reqInit.body = req.body;
+            if (req.credentials !== undefined) reqInit.credentials = req.credentials;
+            return fn(req.url, reqInit);
+          }).then((res) => {
             if (!res || !res.ok || typeof res.clone !== "function") {
               if (res && (res.status === 401 || res.status === 403)) {
+                wipeQuotaReqSnap(observedQuotaFetchReqs[slot]);
                 delete observedQuotaFetchReqs[slot];
               }
               return false;
@@ -2228,6 +2417,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     try {
       const reader = cloned && cloned.body && typeof cloned.body.getReader === "function" ? cloned.body.getReader() : null;
       if (!reader) return false;
+      const streamEpoch = pendingSnap && typeof pendingSnap.epoch === "number" ? pendingSnap.epoch : quotaSlotEpoch;
       const isFramed = ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1;
       const dec = new TextDecoder("utf-8");
       let binChunks = [];
@@ -2261,9 +2451,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         return out;
       };
       const maybeSaveSnap = (beforeSeq, sampleTxt) => {
-        if (pendingSnap && quotaRpcSeq > beforeSeq) {
+        if (!pendingSnap) return;
+        if (isPatchDisabled() || pendingSnap.epoch !== quotaSlotEpoch) {
+          wipeQuotaReqSnap(pendingSnap);
+          return;
+        }
+        if (quotaRpcSeq > beforeSeq) {
           const isFull = typeof sampleTxt === "string" && sampleTxt.indexOf("buckets") !== -1 && sampleTxt.indexOf("groups") !== -1;
-          observedQuotaFetchReqs[isFull ? "summary" : "status"] = pendingSnap;
+          saveObservedQuotaFetchSnap(isFull ? "summary" : "status", pendingSnap, false);
         }
       };
       const cancelReaderSafe = () => {
@@ -2272,13 +2467,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         } catch (_ce) {}
       };
       const pump = () => {
-        if (isPatchDisabled()) {
+        if (isPatchDisabled() || streamEpoch !== quotaSlotEpoch || (pendingSnap && pendingSnap.epoch !== quotaSlotEpoch)) {
+          if (pendingSnap) wipeQuotaReqSnap(pendingSnap);
           cancelReaderSafe();
           return;
         }
         reader.read().then(({ done, value }) => {
           try {
-            if (isPatchDisabled()) {
+            if (isPatchDisabled() || streamEpoch !== quotaSlotEpoch || (pendingSnap && pendingSnap.epoch !== quotaSlotEpoch)) {
+              if (pendingSnap) wipeQuotaReqSnap(pendingSnap);
               cancelReaderSafe();
               return;
             }
@@ -2325,12 +2522,22 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                     if (malformed || offset >= merged.byteLength) {
                       resetBinBuf();
                     } else {
-                      const rem = merged.subarray(offset);
-                      binChunks = [rem];
-                      binTotalBytes = rem.byteLength;
-                      expectedFrameTotal = rem.byteLength >= 5
-                        ? (5 + new DataView(rem.buffer, rem.byteOffset + 1, 4).getUint32(0, false))
-                        : 0;
+                      const rem = merged.slice(offset);
+                      if (rem.byteLength >= 5) {
+                        const nextFlags = rem[0];
+                        const nextLen = new DataView(rem.buffer, rem.byteOffset + 1, 4).getUint32(0, false);
+                        if ((nextFlags !== 0 && nextFlags !== 1 && nextFlags !== 2 && nextFlags !== 3) || nextLen > 2500000) {
+                          resetBinBuf();
+                        } else {
+                          binChunks = [rem];
+                          binTotalBytes = rem.byteLength;
+                          expectedFrameTotal = 5 + nextLen;
+                        }
+                      } else {
+                        binChunks = [rem];
+                        binTotalBytes = rem.byteLength;
+                        expectedFrameTotal = 0;
+                      }
                     }
                   }
                 } else {
@@ -2417,8 +2624,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   }
 
   function postToPreload(kind, payload) {
+    const targetOrigin = kind === "composer-file" ? _pmOrigin : _pmControlOrigin;
+    if (!targetOrigin || targetOrigin === "null") return;
     try {
-      window.postMessage({ __rudexVoice: kind, payload }, _pmOrigin);
+      window.postMessage({ __rudexVoice: kind, payload }, targetOrigin);
     } catch (_e) {}
   }
 
@@ -2518,7 +2727,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       voiceReconnect.attempts = 0;
       voiceReconnect.dismissBannerPending = false;
     }
-    if (wasBusy && !silent && cloudStreamsById.size === 0 && isVoiceHardwareOptActive()) {
+    if (wasBusy && !silent && cloudStreamsById.size === 0 && isVoiceBadgeOptActive()) {
       emitVoiceState(false, { mode: "cloud", reconnecting: false });
     }
   }
@@ -2692,7 +2901,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     if (cloudStreamsById.size === 0) {
       clearReconnectHealthyTimer();
       if (!(opts && opts.suppressEmit)) {
-        if (isVoiceHardwareOptActive()) emitVoiceState(false, { mode: "cloud" });
+        if (isVoiceBadgeOptActive()) emitVoiceState(false, { mode: "cloud" });
         scheduleOrphanMicSweep();
       }
     }
@@ -2794,6 +3003,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         abortedAny = true;
       }
     }
+    if (!isVoiceOptActive()) {
+      return;
+    }
     if (passiveVoiceStreamIds.size > 0) {
       for (const psid of Array.from(passiveVoiceStreamIds)) {
         addBoundedSet(abortedOnSendStreamIds, psid, 64);
@@ -2812,6 +3024,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   }
 
   function markVoiceStreamsSentInPlace(sentHintText) {
+    if (!isVoiceOptActive()) return;
     const now = Date.now();
     cancelAutoResume(true, false);
     if (cloudStreamsById.size > 0) {
@@ -2860,8 +3073,16 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   };
   registerWindowListener("rudex:abort-voice-on-send", onSyncAbortVoiceEvent);
 
+  const isTrustedWindowMsgOrigin = (ev) => {
+    if (!ev) return false;
+    const org = ev.origin;
+    if (org === "null") return false;
+    if (_pmInfo.opaque) return false;
+    if (_pmInfo.headless) return org === undefined || org === "";
+    return typeof org === "string" && org === _pmInfo.origin;
+  };
   const onWindowMsg = (ev) => {
-    if (!ev || ev.source !== window || !ev.data || typeof ev.data !== "object") return;
+    if (!ev || ev.source !== window || !isTrustedWindowMsgOrigin(ev) || !ev.data || typeof ev.data !== "object") return;
     const kind = ev.data.__rudexVoice;
     if (kind === "disable-all") {
       patchCtrl.disable();
@@ -2869,11 +3090,19 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     }
     if (isPatchDisabled()) return;
     if (kind === "opt-config" && ev.data.payload && typeof ev.data.payload === "object") {
+      const wasVoiceActive = isVoiceOptActive();
       cfg = Object.assign({}, cfg, ev.data.payload);
       if (!isVoiceOptActive()) {
+        const hadStreams = cloudStreamsById.size > 0 || activeFetchVoiceUntil > 0;
         safeClearTimeout(orphanMicSweepTimer);
         orphanMicSweepTimer = null;
         activeFetchVoiceUntil = 0;
+        postSendSuppressUntil = 0;
+        recentVoiceStreamId = "";
+        passiveVoiceStreamIds.clear();
+        abortedOnSendStreamIds.clear();
+        abortedOnSendSessionIds.clear();
+        suppressedCloudStreamIds.clear();
         cancelAutoResume(true, false);
         if (cloudStreamsById.size > 0) {
           for (const st of Array.from(cloudStreamsById.values())) {
@@ -2885,6 +3114,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           }
           cloudStreamsById.clear();
           cloudStreamsBySession.clear();
+        }
+        if (wasVoiceActive || hadStreams) {
+          emitVoiceState(false, { mode: "cloud", micStatus: "ok", micError: "" });
         }
       }
       return;
@@ -2946,7 +3178,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           return origAddModule.call(this, moduleURL, options);
         }
         try {
-          const wantsUpgrade = Boolean(cfg.voiceDspFilter === true || (Number(cfg.voiceChunkMs) && Number(cfg.voiceChunkMs) !== 40));
+          const wantsUpgrade = Boolean(cfg.voiceInputMode === "dictation_stt" && (cfg.voiceDspFilter === true || (Number(cfg.voiceChunkMs) && Number(cfg.voiceChunkMs) !== 40)));
           if (!wantsUpgrade) {
             return origAddModule.call(this, moduleURL, options);
           }
@@ -3229,9 +3461,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       origWsSendRef = origSend;
       const isConnectWs = (ws) => {
         try {
-          const u = ws && typeof ws.url === "string" ? ws.url : "";
-          return !u || u.indexOf("connect-websocket") !== -1;
-        } catch (_e) { return true; }
+          const u = ws && typeof ws.url === "string" ? ws.url.trim() : "";
+          return Boolean(u) && isLoopbackHttpOrWsUrl(u) && u.indexOf("connect-websocket") !== -1;
+        } catch (_e) { return false; }
       };
 
       const wrapOnMessage = (ws) => {
@@ -3251,6 +3483,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           if (cloudStreamsById.size === 0) {
             suppressedCloudStreamIds.clear();
             abortedOnSendStreamIds.clear();
+            abortedOnSendSessionIds.clear();
           }
           if (shouldResume) {
             scheduleAutoResume();
@@ -3261,11 +3494,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       const isLocalQuotaWs = (ws) => {
         try {
           if (ws && typeof ws.protocol === "string" && ws.protocol.indexOf("agy-mic") !== -1) return false;
+          const rawUrl = ws && typeof ws.url === "string" ? ws.url : "";
+          if (rawUrl && !isLoopbackHttpOrWsUrl(rawUrl)) return false;
           if (isConnectWs(ws)) return true;
-          const u = ws && typeof ws.url === "string" ? ws.url.toLowerCase() : "";
+          const u = rawUrl.toLowerCase();
           if (!u) return false;
           if (u.indexOf("/voice") !== -1 || u.indexOf("/audio") !== -1 || u.indexOf("/mic") !== -1 || u.indexOf("/live") !== -1 || u.indexOf("/realtime") !== -1) return false;
-          return u.indexOf("127.0.0.1") !== -1 || u.indexOf("localhost") !== -1 || u.indexOf("[::1]") !== -1;
+          return isLoopbackHttpOrWsUrl(rawUrl);
         } catch (_e) { return false; }
       };
       const extractWsStreamIdFast = (rawStr) => {
@@ -3366,7 +3601,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 }
               } catch (_mWsErr) {}
             }
+            const voiceOptNow = isVoiceOptActive();
             const isKnownVoiceSid = Boolean(
+              voiceOptNow &&
               fastSid && (
                 cloudStreamsById.has(fastSid) ||
                 suppressedCloudStreamIds.has(fastSid) ||
@@ -3375,8 +3612,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               )
             );
             const hasTranscriptionKey = ev.data.indexOf('"transcription"') !== -1;
-            const inPostSendWindow = postSendSuppressUntil > 0 && Date.now() <= postSendSuppressUntil;
-            if (isKnownVoiceSid || (hasTranscriptionKey && (isVoiceOptActive() || inPostSendWindow || abortedOnSendStreamIds.size > 0))) {
+            const inPostSendWindow = voiceOptNow && postSendSuppressUntil > 0 && Date.now() <= postSendSuppressUntil;
+            if (isKnownVoiceSid || (voiceOptNow && hasTranscriptionKey)) {
               const parsed = JSON.parse(ev.data);
               const sid = parsed && parsed.streamId;
               if (sid && suppressedCloudStreamIds.has(sid)) {
@@ -3621,13 +3858,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         attachPassiveQuotaListener(this);
         try {
           if (typeof data === "string" && isConnectWs(this)) {
-            if (data.indexOf("SendAudioChunk") !== -1) {
-              if (abortedOnSendSessionIds.size > 0 || (isVoiceOptActive() && cloudStreamsById.size > 0)) {
+            if (isVoiceOptActive() && data.indexOf("SendAudioChunk") !== -1) {
+              if (abortedOnSendSessionIds.size > 0 || cloudStreamsById.size > 0) {
                 const sessId = extractWsSessionIdFast(data);
                 if (sessId && abortedOnSendSessionIds.has(sessId)) {
                   return;
                 }
-                if (isVoiceOptActive() && cloudStreamsById.size > 0) {
+                if (cloudStreamsById.size > 0) {
                   const st = findCloudStreamBySession(sessId);
                   if (st) {
                     const chunkNow = Date.now();
@@ -3653,7 +3890,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               }
               const fastSlot = classifyQuotaRpcSlot(fastProc);
               const isPendingQuota = Boolean(!fastSlot && fastSid && !SKIP_FETCH_URL_RE.test(fastProc) && /quota|usage|limit|status|model|user|account|auth|credit|billing/i.test(fastProc));
-              const hasActiveVoiceRef = Boolean(cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId);
+              const hasActiveVoiceRef = Boolean(isVoiceOptActive() && (cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId));
               const isUserSendVoice = Boolean(hasActiveVoiceRef && USER_SEND_RPC_RE.test(fastProc));
               const isVoiceStart = /StreamAudioTranscription$/i.test(fastProc);
               const isVoiceEnd = isVoiceOptActive() && /EndAudioSession$/i.test(fastProc);
@@ -3692,7 +3929,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 } catch (_wsCapErr) {}
               }
             }
-            if (startMsg && /StreamAudioTranscription$/i.test(startMsg.procedure)) {
+            if (isVoiceOptActive() && startMsg && /StreamAudioTranscription$/i.test(startMsg.procedure)) {
               postSendSuppressUntil = 0;
               cancelAutoResume(false, true);
               if (startMsg.streamId) {
@@ -3700,7 +3937,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 abortedOnSendStreamIds.delete(newSid);
                 suppressedCloudStreamIds.delete(newSid);
               }
-              if (isVoiceOptActive() && startMsg.payload && typeof startMsg.payload === "object") {
+              if (startMsg.payload && typeof startMsg.payload === "object") {
                 clearOrphanMicSweep();
                 sweepStaleCloudStreams();
                 wrapOnMessage(this);
@@ -3734,13 +3971,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                     closed: false,
                   });
                 }
-                const langs = Array.isArray(cfg.languages) ? cfg.languages.filter(Boolean) : [];
+                const langs = cfg && cfg.voiceExplicitLang === true && Array.isArray(cfg.languages) ? cfg.languages.filter(Boolean) : [];
                 const patchRes = patchStreamAudioStartPayload(startMsg.payload, langs, cfg);
                 if (patchRes.patched) {
                   data = JSON.stringify(startMsg);
                 }
                 emitVoiceState(true, { mode: "cloud", languages: patchRes.languages });
-              } else if (startMsg.streamId) {
+              } else if (isVoiceOptActive() && startMsg.streamId) {
                 addBoundedSet(passiveVoiceStreamIds, String(startMsg.streamId), 16);
               }
             } else if (isVoiceOptActive() && ((startMsg && /EndAudioSession$/i.test(startMsg.procedure)) || (!startMsg && data.indexOf("EndAudioSession") !== -1))) {
@@ -3797,9 +4034,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (isPatchDisabled()) return origFetch(input, init);
         let matchedQuotaSnap = null;
         var rudexPendingFetchSnap = null;
+        const fetchEpoch = quotaSlotEpoch;
         try {
           const url = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
-          const isLocalUrl = !url || url.startsWith("/") || url.indexOf("127.0.0.1") !== -1 || url.indexOf("localhost") !== -1 || url.indexOf("[::1]") !== -1;
+          const isLocalUrl = isLoopbackHttpOrWsUrl(url);
           if (isLocalUrl) {
             matchedQuotaSnap = rememberQuotaFetchRequest(input, init);
             if (!matchedQuotaSnap && QUOTA_FETCH_URL_RE.test(url) && !SKIP_FETCH_URL_RE.test(url)) {
@@ -3808,7 +4046,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             if (/\\/(?:Logout|SignOut|ClearAuth|RevokeAuth|SwitchAccount|SelectAccount)(?:\\b|$|\\?)/i.test(url)) {
               notifyAccountChangeIfNeeded("", true, true);
             }
-            if (USER_SEND_RPC_RE.test(url) && (cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId)) {
+            if (isVoiceOptActive() && USER_SEND_RPC_RE.test(url) && (cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId)) {
               let hint = "";
               try {
                 if (init && typeof init.body === "string" && init.body[0] === "{") {
@@ -3818,11 +4056,11 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               markVoiceStreamsSentInPlace(hint);
             }
           }
-          if (url.indexOf("StreamAudioTranscription") !== -1) {
+          if (isLocalUrl && isVoiceOptActive() && url.indexOf("StreamAudioTranscription") !== -1) {
             postSendSuppressUntil = 0;
           }
-          if (isVoiceOptActive() && url.indexOf("StreamAudioTranscription") !== -1 && init && init.body) {
-            const langs = Array.isArray(cfg.languages) ? cfg.languages.filter(Boolean) : [];
+          if (isLocalUrl && isVoiceOptActive() && url.indexOf("StreamAudioTranscription") !== -1 && init && init.body) {
+            const langs = cfg && cfg.voiceExplicitLang === true && Array.isArray(cfg.languages) ? cfg.languages.filter(Boolean) : [];
             let nextBody = init.body;
             let usedLangs = langs;
             if (typeof nextBody === "string" && nextBody[0] === "{") {
@@ -3877,7 +4115,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               }
               return origFetch(input, nextInit);
             }
-          } else if (isVoiceOptActive() && url.indexOf("SendAudioChunk") !== -1) {
+          } else if (isLocalUrl && isVoiceOptActive() && url.indexOf("SendAudioChunk") !== -1) {
             const chunkNow = Date.now();
             if (activeFetchVoiceUntil > 0) activeFetchVoiceUntil = chunkNow + 65000;
             for (const st of cloudStreamsById.values()) {
@@ -3886,7 +4124,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 st.lastActivityAt = chunkNow;
               }
             }
-          } else if (isVoiceOptActive() && url.indexOf("EndAudioSession") !== -1) {
+          } else if (isLocalUrl && isVoiceOptActive() && url.indexOf("EndAudioSession") !== -1) {
             activeFetchVoiceUntil = 0;
             cancelAutoResume(true, true);
             let sid = "";
@@ -3915,7 +4153,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         const resPromise = origFetch(input, init);
         try {
           const url = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
-          const isLocalOrigin = !url || url.startsWith("/") || url.indexOf("127.0.0.1") !== -1 || url.indexOf("localhost") !== -1 || url.indexOf("[::1]") !== -1;
+          const isLocalOrigin = isLoopbackHttpOrWsUrl(url);
           const mFetchMode = getMendelOverrideMode();
           if (isLocalOrigin && (mFetchMode === "dictation_stt" || mFetchMode === "voice_memo") && /\\/GetMendelFlags(?:\\b|$|\\?)/i.test(url) && resPromise && typeof resPromise.then === "function" && typeof Response === "function") {
             return resPromise.then((res) => {
@@ -4017,6 +4255,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           if (shouldInspectQuotaResp && resPromise && typeof resPromise.then === "function") {
             resPromise.then((res) => {
               try {
+                if (isPatchDisabled() || fetchEpoch !== quotaSlotEpoch || (rudexPendingFetchSnap && rudexPendingFetchSnap.epoch !== quotaSlotEpoch)) {
+                  if (rudexPendingFetchSnap) wipeQuotaReqSnap(rudexPendingFetchSnap);
+                  return;
+                }
                 if (!res || !res.ok || typeof res.clone !== "function") return;
                 const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "").toLowerCase() : "";
                 if (ct && ct.indexOf("json") === -1 && ct.indexOf("connect") === -1 && ct.indexOf("grpc") === -1 && ct.indexOf("text/") === -1 && ct.indexOf("ndjson") === -1 && ct.indexOf("event-stream") === -1) return;
@@ -4027,19 +4269,27 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 }
                 if ((ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1) && typeof cloned.arrayBuffer === "function") {
                   cloned.arrayBuffer().then((ab) => {
+                    if (isPatchDisabled() || fetchEpoch !== quotaSlotEpoch || (rudexPendingFetchSnap && rudexPendingFetchSnap.epoch !== quotaSlotEpoch)) {
+                      if (rudexPendingFetchSnap) wipeQuotaReqSnap(rudexPendingFetchSnap);
+                      return;
+                    }
                     const beforeSeq = quotaRpcSeq;
                     observeQuotaBuffer(ab);
                     if (rudexPendingFetchSnap && quotaRpcSeq > beforeSeq) {
-                      observedQuotaFetchReqs.summary = observedQuotaFetchReqs.summary || rudexPendingFetchSnap;
+                      saveObservedQuotaFetchSnap("summary", rudexPendingFetchSnap, true);
                     }
                   }).catch(() => {});
                 } else {
                   cloned.text().then((txt) => {
+                    if (isPatchDisabled() || fetchEpoch !== quotaSlotEpoch || (rudexPendingFetchSnap && rudexPendingFetchSnap.epoch !== quotaSlotEpoch)) {
+                      if (rudexPendingFetchSnap) wipeQuotaReqSnap(rudexPendingFetchSnap);
+                      return;
+                    }
                     const beforeSeq = quotaRpcSeq;
                     observeQuotaJsonText(txt);
                     if (rudexPendingFetchSnap && quotaRpcSeq > beforeSeq) {
                       const isFullSummary = txt.indexOf("buckets") !== -1 && txt.indexOf("groups") !== -1;
-                      observedQuotaFetchReqs[isFullSummary ? "summary" : "status"] = rudexPendingFetchSnap;
+                      saveObservedQuotaFetchSnap(isFullSummary ? "summary" : "status", rudexPendingFetchSnap, false);
                     }
                   }).catch(() => {});
                 }
@@ -4070,9 +4320,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           const isImgOrAudio = mime.startsWith("image/") || mime.startsWith("audio/") || /\\.(?:png|jpe?g|webp|gif|bmp|webm|ogg|opus|wav|mp3|m4a)$/i.test(name);
           // Always cache full-res images (for Screenshot Annotator) and voice audio (for Live Edits) even if Drafts are disabled!
           if (cfg.composerDraftsEnabled === false && !isImgOrAudio) return;
+          if (!_pmOrigin || _pmOrigin === "null") return;
           const reader = new FileReader();
           reader.onload = () => {
-            if (typeof reader.result === "string" && reader.result.startsWith("data:")) {
+            if (_pmOrigin && _pmOrigin !== "null" && typeof reader.result === "string" && reader.result.startsWith("data:")) {
               postToPreload("composer-file", { name, mime, size, dataUrl: reader.result });
             }
           };
@@ -4169,12 +4420,21 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               const bps = options && typeof options === "object" ? Number(options.audioBitsPerSecond) : 0;
               sweepStaleCloudStreams();
               if (bps === 24000 || cloudStreamsById.size > 0) return inst;
+              const optMime = options && typeof options === "object" && typeof options.mimeType === "string" ? options.mimeType.trim().toLowerCase() : "";
+              const hasVideoTracks = Boolean(stream && typeof stream.getVideoTracks === "function" && stream.getVideoTracks().length > 0);
+              if (optMime.startsWith("video/") || (cfg.voiceInputMode === "native" && hasVideoTracks)) return inst;
               const chunks = [];
               let totalBytes = 0;
               if (typeof inst.addEventListener === "function") {
                 inst.addEventListener("dataavailable", (ev) => {
                   try {
                     const b = ev && ev.data;
+                    const curMime = String(inst.mimeType || (b && b.type) || "").trim().toLowerCase();
+                    if (curMime.startsWith("video/") || (cfg.voiceInputMode === "native" && hasVideoTracks)) {
+                      chunks.length = 0;
+                      totalBytes = 0;
+                      return;
+                    }
                     if (b && Number(b.size) > 0 && totalBytes + Number(b.size) <= MAX_DRAFT_FILE_BYTES) {
                       chunks.push(b);
                       totalBytes += Number(b.size);
@@ -4363,7 +4623,9 @@ function buildVoiceMainWorldPayload(rawOpt, locale, extraOpts) {
     voiceNativeBadge: settings.voiceNativeBadge === true,
     composerDraftsEnabled,
     isWindows: typeof navigator !== "undefined" ? /Windows/i.test(navigator.userAgent || "") : false,
-    workletSource: buildUpgradedAudioWorkletSource(chunkSamples, settings.voiceDspFilter),
+    workletSource: (settings.voiceEnabled === true && settings.voiceInputMode === "dictation_stt")
+      ? buildUpgradedAudioWorkletSource(chunkSamples, settings.voiceDspFilter)
+      : "",
   };
 }
 
@@ -4378,7 +4640,18 @@ function bootMainWorldVoiceEarly(options = {}) {
   const webFrame = options.webFrame || null;
   const boot = options.boot && typeof options.boot === "object" ? options.boot : {};
   const locale = options.locale === "en" ? "en" : "ru";
-  const payload = buildVoiceMainWorldPayload(boot.optimization, locale, {
+  const rawOpt = boot.optimization && typeof boot.optimization === "object" ? boot.optimization : null;
+  const effectiveOpt = rawOpt && rawOpt.voiceSchemaV4 !== true
+    ? Object.assign({}, rawOpt, {
+        voiceInputMode: "native",
+        voiceVerbatimMode: false,
+        voiceFastFinalize: false,
+        voiceExplicitLang: false,
+        voiceTextCleanup: false,
+        voiceNativeBadge: false,
+      })
+    : rawOpt;
+  const payload = buildVoiceMainWorldPayload(effectiveOpt, locale, {
     composerDraftsEnabled: boot.composerDraftsEnabled !== false,
   });
 
@@ -4428,7 +4701,7 @@ function createRudexOptimizer(options = {}) {
         return loc.origin;
       }
     } catch (_pe) {}
-    return "*";
+    return "";
   };
   const cancelScheduledBadgePos = () => {
     if (badgePosRafId && win && typeof win.cancelAnimationFrame === "function") {
@@ -4498,8 +4771,9 @@ function createRudexOptimizer(options = {}) {
       }
     }
     try {
-      if (typeof win.postMessage === "function") {
-        win.postMessage({ __rudexVoice: "opt-config", payload }, getPostMessageOrigin());
+      const targetOrigin = getPostMessageOrigin();
+      if (targetOrigin && typeof win.postMessage === "function") {
+        win.postMessage({ __rudexVoice: "opt-config", payload }, targetOrigin);
       }
     } catch (_e) {}
     try {
@@ -4950,8 +5224,26 @@ function createRudexOptimizer(options = {}) {
     }
   }
 
+  function isTrustedMsgOrigin(ev) {
+    if (!ev) return false;
+    const org = ev.origin;
+    if (org === "null") return false;
+    try {
+      const loc = win && win.location ? win.location : (typeof location !== "undefined" ? location : null);
+      if (loc && typeof loc.origin === "string") {
+        if ((loc.protocol === "http:" || loc.protocol === "https:") && loc.origin && loc.origin !== "null") {
+          return typeof org === "string" && org === loc.origin;
+        }
+        return false;
+      }
+      return org === undefined || org === "";
+    } catch (_pe) {
+      return false;
+    }
+  }
+
   function onWindowMessage(ev) {
-    if (destroyed || !ev || ev.source !== win || !ev.data || typeof ev.data !== "object") return;
+    if (destroyed || !ev || ev.source !== win || !isTrustedMsgOrigin(ev) || !ev.data || typeof ev.data !== "object") return;
     if (ev.data.__rudexVoice === "voice-state" && ev.data.payload && typeof ev.data.payload.active === "boolean") {
       const p = ev.data.payload;
       if (!isVoiceSttEnabledNow() && (p.micStatus === "error" || p.reconnecting === true || (p.active && settings.voicePauseHeavyUi === false))) return;
@@ -5024,7 +5316,10 @@ function createRudexOptimizer(options = {}) {
     }
     if (win && typeof win.postMessage === "function") {
       try {
-        win.postMessage({ __rudexVoice: "abort-on-send", payload: { ts: Date.now() } }, getPostMessageOrigin());
+        const targetOrigin = getPostMessageOrigin();
+        if (targetOrigin) {
+          win.postMessage({ __rudexVoice: "abort-on-send", payload: { ts: Date.now() } }, targetOrigin);
+        }
       } catch (_e) {}
     }
     setDictating(false);
@@ -5294,13 +5589,18 @@ function bootMainWorldNativeContextPatch(options) {
 
   const runForCancelledUrl = (cancelledUrl) => {
     if (started || !cancelledUrl) return;
-    started = true;
-    let rawUrlStr = "/main.js?rudex_raw=1";
+    let rawUrlStr = "";
     try {
-      const u = new URL(cancelledUrl, locOrigin);
+      const expectedOrigin = new URL(locOrigin).origin;
+      if (!expectedOrigin || expectedOrigin === "null") return;
+      const u = new URL(cancelledUrl, expectedOrigin);
+      if (u.origin !== expectedOrigin || (u.protocol !== "http:" && u.protocol !== "https:")) return;
       u.searchParams.set("rudex_raw", "1");
       rawUrlStr = u.toString();
-    } catch (_e) {}
+    } catch (_e) {
+      return;
+    }
+    started = true;
 
     if (typeof win.setTimeout === "function") {
       watchdogTimer = win.setTimeout(() => {

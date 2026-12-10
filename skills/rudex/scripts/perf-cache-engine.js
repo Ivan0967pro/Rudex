@@ -9,6 +9,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const UUID_GLOBAL_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -214,16 +215,25 @@ function analyzeAppStorageBloatInternal(userDataDir, geminiDir, includeParsed) {
   }
   const storagePath = path.join(userDataDir, "app_storage.json");
   if (!fs.existsSync(storagePath)) {
-    return includeParsed ? { analysis: out, parsed: null, malformed: false } : out;
+    return includeParsed ? { analysis: out, parsed: null, malformed: false, statBefore: null } : out;
   }
+  let statBefore = null;
   try {
+    try {
+      const st = fs.lstatSync(storagePath);
+      if (st.isSymbolicLink()) {
+        return includeParsed ? { analysis: out, parsed: null, malformed: false, symlink: true, statBefore: null } : out;
+      }
+      statBefore = { size: st.size, mtimeMs: st.mtimeMs };
+    } catch {}
     const raw = fs.readFileSync(storagePath, "utf8");
+    const hasNewlines = raw.trimEnd().includes("\n");
     out.exists = true;
     out.bytes = Buffer.byteLength(raw, "utf8");
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       malformed = true;
-      return includeParsed ? { analysis: out, parsed: null, malformed } : out;
+      return includeParsed ? { analysis: out, parsed: null, malformed, statBefore, hasNewlines } : out;
     }
     parsedOut = parsed;
     const keys = Object.keys(parsed);
@@ -267,10 +277,11 @@ function analyzeAppStorageBloatInternal(userDataDir, geminiDir, includeParsed) {
         out.estimatedReclaimBytes += Buffer.byteLength(k, "utf8") + Buffer.byteLength(valStr, "utf8") + 10;
       }
     }
+    return includeParsed ? { analysis: out, parsed: parsedOut, malformed, statBefore, hasNewlines } : out;
   } catch {
     malformed = out.exists;
   }
-  return includeParsed ? { analysis: out, parsed: parsedOut, malformed } : out;
+  return includeParsed ? { analysis: out, parsed: parsedOut, malformed, statBefore, hasNewlines: false } : out;
 }
 
 function analyzeAppStorageBloat(userDataDir, geminiDir) {
@@ -297,7 +308,29 @@ function pruneStaleAppStorage(options = {}) {
   }
   const storagePath = path.join(userDataDir, "app_storage.json");
 
-  const { analysis, parsed, malformed } = analyzeAppStorageBloatInternal(userDataDir, geminiDir, true);
+  const { analysis, parsed, malformed, symlink, statBefore, hasNewlines } = analyzeAppStorageBloatInternal(userDataDir, geminiDir, true);
+  if (symlink) {
+    return {
+      ok: false,
+      dryRun,
+      error: "SYMLINK_NOT_ALLOWED",
+      removedKeys: 0,
+      bytesBefore: 0,
+      bytesAfter: 0,
+      freedBytes: 0,
+    };
+  }
+  if (malformed || (analysis.exists && (!parsed || typeof parsed !== "object" || Array.isArray(parsed)))) {
+    return {
+      ok: false,
+      dryRun,
+      error: "MALFORMED_APP_STORAGE",
+      removedKeys: 0,
+      bytesBefore: analysis.bytes,
+      bytesAfter: analysis.bytes,
+      freedBytes: 0,
+    };
+  }
   if (!analysis.exists || analysis.staleLayoutKeys.length === 0) {
     return {
       ok: true,
@@ -310,57 +343,113 @@ function pruneStaleAppStorage(options = {}) {
   }
 
   try {
-    if (malformed || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {
-        ok: false,
-        dryRun,
-        error: "MALFORMED_APP_STORAGE",
-        removedKeys: 0,
-        bytesBefore: analysis.bytes,
-        bytesAfter: analysis.bytes,
-        freedBytes: 0,
-      };
-    }
     const bytesBefore = analysis.bytes;
     for (let i = 0; i < analysis.staleLayoutKeys.length; i += 1) {
       delete parsed[analysis.staleLayoutKeys[i]];
     }
-    const nextRaw = JSON.stringify(parsed, null, 2);
+    const nextRaw = JSON.stringify(parsed, null, hasNewlines ? 2 : 0);
     const bytesAfter = Buffer.byteLength(nextRaw, "utf8");
     if (!dryRun) {
-      const bakPath = `${storagePath}.rudex-bak`;
-      try { fs.copyFileSync(storagePath, bakPath); } catch {}
-      const tmpPath = `${storagePath}.tmp-prune-${process.pid}-${Date.now()}`;
-      fs.writeFileSync(tmpPath, nextRaw, "utf8");
-      let renamed = false;
-      let lastRenCode = "";
-      // Short bounded retry spin (max 8 + 16 = 24ms total) to avoid freezing Electron's main thread
-      const maxAttempts = 3;
-      const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
-      for (let attempt = 0; attempt < maxAttempts && !renamed; attempt += 1) {
+      const isSym = (p) => {
         try {
-          fs.renameSync(tmpPath, storagePath);
-          renamed = true;
-        } catch (renErr) {
-          const code = renErr && renErr.code ? String(renErr.code) : "";
-          lastRenCode = code || (renErr && renErr.message ? String(renErr.message) : "RENAME_FAILED");
-          if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") break;
-          if (attempt < maxAttempts - 1 && spinBuf) {
-            try { Atomics.wait(spinBuf, 0, 0, Math.min(20, 8 * (attempt + 1))); } catch {}
-          }
+          return fs.lstatSync(p).isSymbolicLink();
+        } catch (stErr) {
+          return !(stErr && stErr.code === "ENOENT");
         }
-      }
-      if (!renamed) {
-        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+      };
+      const bakPath = `${storagePath}.rudex-bak`;
+      if (isSym(storagePath) || isSym(bakPath)) {
         return {
           ok: false,
           dryRun,
-          error: `ATOMIC_RENAME_FAILED:${lastRenCode || "LOCKED"}`,
+          error: "SYMLINK_NOT_ALLOWED",
           removedKeys: 0,
           bytesBefore,
           bytesAfter: bytesBefore,
           freedBytes: 0,
         };
+      }
+      const tmpPath = `${storagePath}.tmp-prune-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+      let renamed = false;
+      try {
+        fs.writeFileSync(tmpPath, nextRaw, { encoding: "utf8", flag: "wx" });
+        if (statBefore) {
+          let modifiedConcurrently = false;
+          try {
+            const curSt = fs.lstatSync(storagePath);
+            if (curSt.isSymbolicLink()) {
+              return {
+                ok: false,
+                dryRun,
+                error: "SYMLINK_NOT_ALLOWED",
+                removedKeys: 0,
+                bytesBefore,
+                bytesAfter: bytesBefore,
+                freedBytes: 0,
+              };
+            }
+            if (curSt.size !== statBefore.size || curSt.mtimeMs !== statBefore.mtimeMs) {
+              modifiedConcurrently = true;
+            }
+          } catch {
+            modifiedConcurrently = true;
+          }
+          if (modifiedConcurrently) {
+            return {
+              ok: false,
+              dryRun,
+              error: "CONCURRENT_MODIFICATION",
+              removedKeys: 0,
+              bytesBefore,
+              bytesAfter: bytesBefore,
+              freedBytes: 0,
+            };
+          }
+        }
+        if (isSym(bakPath)) {
+          return {
+            ok: false,
+            dryRun,
+            error: "SYMLINK_NOT_ALLOWED",
+            removedKeys: 0,
+            bytesBefore,
+            bytesAfter: bytesBefore,
+            freedBytes: 0,
+          };
+        }
+        try { fs.copyFileSync(storagePath, bakPath); } catch {}
+        let lastRenCode = "";
+        // Short bounded retry spin (max 8 + 16 = 24ms total) to avoid freezing Electron's main thread
+        const maxAttempts = 3;
+        const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+        for (let attempt = 0; attempt < maxAttempts && !renamed; attempt += 1) {
+          try {
+            fs.renameSync(tmpPath, storagePath);
+            renamed = true;
+          } catch (renErr) {
+            const code = renErr && renErr.code ? String(renErr.code) : "";
+            lastRenCode = code || (renErr && renErr.message ? String(renErr.message) : "RENAME_FAILED");
+            if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") break;
+            if (attempt < maxAttempts - 1 && spinBuf) {
+              try { Atomics.wait(spinBuf, 0, 0, Math.min(20, 8 * (attempt + 1))); } catch {}
+            }
+          }
+        }
+        if (!renamed) {
+          return {
+            ok: false,
+            dryRun,
+            error: `ATOMIC_RENAME_FAILED:${lastRenCode || "LOCKED"}`,
+            removedKeys: 0,
+            bytesBefore,
+            bytesAfter: bytesBefore,
+            freedBytes: 0,
+          };
+        }
+      } finally {
+        if (!renamed) {
+          try { fs.unlinkSync(tmpPath); } catch {}
+        }
       }
     }
     return {
@@ -431,8 +520,8 @@ function samplePromptCacheMetrics(geminiDir, maxFiles = 20) {
           const offset = Math.max(0, c.size - Math.min(c.size, 384 * 1024));
           const tailLen = c.size - offset;
           const buf = Buffer.alloc(tailLen);
-          fs.readSync(fd, buf, 0, tailLen, offset);
-          text = buf.toString("utf8");
+          const bytesRead = fs.readSync(fd, buf, 0, tailLen, offset);
+          text = buf.subarray(0, bytesRead).toString("utf8");
           if (offset > 0) {
             const firstNl = text.indexOf("\n");
             if (firstNl !== -1) text = text.slice(firstNl + 1);
@@ -569,7 +658,14 @@ function countFilesInDirSafe(dirPath, maxDepth = 6) {
 }
 
 function emptyDirContentsSafe(dirPath, stats, preserveLivePosixIndex, depth = 0, maxDepth = 32) {
-  if (!dirPath || depth > maxDepth || !fs.existsSync(dirPath)) return;
+  if (!dirPath || depth > maxDepth) return;
+  let dirSt;
+  try {
+    dirSt = fs.lstatSync(dirPath);
+  } catch {
+    return;
+  }
+  if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return;
   if (preserveLivePosixIndex) {
     // On POSIX while Electron/Chromium is running, NEVER unlink cache data_*/f_* files underneath
     // a live index (corrupts active cache and leaves unlinked open inodes returning bogus freedBytes).

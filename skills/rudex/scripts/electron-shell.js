@@ -184,12 +184,14 @@ function patchMainJs(src, stampVersion, warnings) {
                             const _tmpMcp = _mp + ".rudex-tmp-" + process.pid + "-" + Date.now();
                             const _serMcp = JSON.stringify(_objMcp, null, 2) + "\\n";
                             try {
-                                _fs.writeFileSync(_tmpMcp, _serMcp, "utf8");
+                                _fs.writeFileSync(_tmpMcp, _serMcp, { encoding: "utf8", mode: 0o600 });
+                                if (process.platform !== "win32") { try { _fs.chmodSync(_tmpMcp, 0o600); } catch {} }
                                 _fs.renameSync(_tmpMcp, _mp);
                             } catch {
                                 try { if (_fs.existsSync(_tmpMcp)) _fs.unlinkSync(_tmpMcp); } catch {}
-                                _fs.writeFileSync(_mp, _serMcp, "utf8");
+                                _fs.writeFileSync(_mp, _serMcp, { encoding: "utf8", mode: 0o600 });
                             }
+                            if (process.platform !== "win32") { try { _fs.chmodSync(_mp, 0o600); } catch {} }
                         }
                     } catch {}
                 }
@@ -234,77 +236,235 @@ function patchMainJs(src, stampVersion, warnings) {
                     return 0;
                 };
 
-                const _backups = [];
-                try {
-                    const _entries = _fs.readdirSync(_resDir);
-                    for (let _ei = 0; _ei < _entries.length; _ei += 1) {
-                        const _name = _entries[_ei];
-                        const _m = /^app\\.asar\\.orig-(.+)$/.exec(_name);
-                        if (!_m) continue;
-                        const _bp = _path.join(_resDir, _name);
+                const _metaValid = Boolean(_meta && typeof _meta === "object" && !Array.isArray(_meta));
+                if (!_metaValid) {
+                    globalThis.__RUDEX_DISABLED__ = true;
+                    return;
+                }
+                const _pid = typeof process !== "undefined" && process && process.pid ? process.pid : 0;
+                const _lockPath = _path.join(_resDir, ".rudex-install.lock");
+                const _lockToken = String(_pid) + "-" + String(Date.now()) + "-" + Math.random().toString(36).slice(2, 10);
+                const _LOCK_STALE_MS = 5 * 60 * 1000;
+                const _isPidAlive = (_p) => {
+                    if (!_p || _p <= 0 || typeof process === "undefined" || !process || typeof process.kill !== "function") return true;
+                    try { process.kill(_p, 0); return true; } catch (_ke) { return Boolean(_ke && _ke.code === "EPERM"); }
+                };
+                let _lockAcquired = false;
+                for (let _la = 0; _la < 3; _la += 1) {
+                    try {
+                        _fs.writeFileSync(_lockPath, JSON.stringify({ pid: _pid, startedAt: Date.now(), token: _lockToken }) + "\\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+                        _lockAcquired = true;
+                        break;
+                    } catch (_lErr) {
+                        if (!_lErr || _lErr.code !== "EEXIST") break;
+                        let _exPid = 0;
+                        let _startedAt = 0;
+                        let _exRaw = "";
                         try {
-                            const _bst = _fs.statSync(_bp);
-                            if (_bst.isFile() && _bst.size > 0) _backups.push({ version: _m[1], path: _bp, size: _bst.size });
+                            const _lst = _fs.statSync(_lockPath);
+                            _startedAt = _lst.mtimeMs || 0;
+                            _exRaw = _fs.readFileSync(_lockPath, "utf8").trim();
+                            if (_exRaw) {
+                                const _lp = JSON.parse(_exRaw);
+                                if (_lp && Number.isInteger(_lp.pid)) _exPid = _lp.pid;
+                                if (_lp && Number.isFinite(_lp.startedAt)) _startedAt = _lp.startedAt;
+                            }
+                        } catch {
+                            if (!_fs.existsSync(_lockPath)) continue;
+                            break;
+                        }
+                        const _stale = (_exPid > 0 && _exPid !== _pid && !_isPidAlive(_exPid)) || (Date.now() - _startedAt >= _LOCK_STALE_MS);
+                        if (!_stale) break;
+                        const _stalePath = _lockPath + ".stale-" + String(_pid) + "-" + String(Date.now()) + "-" + Math.random().toString(36).slice(2, 8);
+                        try {
+                            _fs.renameSync(_lockPath, _stalePath);
+                            let _movedRaw = "";
+                            try { _movedRaw = _fs.readFileSync(_stalePath, "utf8").trim(); } catch {}
+                            if (_exRaw && _movedRaw && _movedRaw !== _exRaw) {
+                                try { if (!_fs.existsSync(_lockPath)) _fs.renameSync(_stalePath, _lockPath); } catch {}
+                            } else {
+                                try { _fs.unlinkSync(_stalePath); } catch {}
+                            }
                         } catch {}
                     }
-                    _backups.sort((x, y) => _cmpVer(y.version, x.version));
-                } catch {}
-
-                const _cur = (() => {
-                    try { return typeof _app.getVersion === "function" ? String(_app.getVersion() || "").trim() : ""; } catch { return ""; }
-                })();
-                const _asarCheckPath = _path.join(_resDir, "app.asar");
-                const _expectedAsarSize =
-                    _meta && typeof _meta.sourceAsarSize === "number" && _meta.sourceAsarSize > 0 &&
-                    (!_cur || !_meta.appVersion || _cur === _meta.appVersion)
-                        ? _meta.sourceAsarSize
-                        : 0;
-                const _hasValidAsar = (_reqSize) => {
-                    try {
-                        if (!_fs.existsSync(_asarCheckPath)) return false;
-                        const _sz = _fs.statSync(_asarCheckPath).size;
-                        if (_sz <= 0) return false;
-                        if (_reqSize > 0 && _sz !== _reqSize) return false;
-                        return true;
-                    } catch { return false; }
-                };
-
-                let _restoredExpectedSize = 0;
-                if (!_hasValidAsar(_expectedAsarSize) && _backups.length > 0) {
-                    const _chosen = (_expectedAsarSize > 0 && _backups.find((b) => b.size === _expectedAsarSize)) || _backups[0];
-                    const _tmpAsar = _path.join(_resDir, "app.asar.rudex-restore.tmp");
-                    try {
-                        _fs.copyFileSync(_chosen.path, _tmpAsar);
-                        const _tmpSz = _fs.statSync(_tmpAsar).size;
-                        const _sizeMatches = _tmpSz > 0 && _tmpSz === _chosen.size && (_expectedAsarSize <= 0 || _tmpSz === _expectedAsarSize);
-                        if (_sizeMatches) {
-                            _fs.renameSync(_tmpAsar, _asarCheckPath);
-                            _restoredExpectedSize = _tmpSz;
-                        } else {
-                            try { _fs.unlinkSync(_tmpAsar); } catch {}
-                        }
-                    } catch {
-                        try { if (_fs.existsSync(_tmpAsar)) _fs.unlinkSync(_tmpAsar); } catch {}
-                    }
                 }
-
-                const _finalExpectedSize = _expectedAsarSize > 0 ? _expectedAsarSize : _restoredExpectedSize;
-                if (_hasValidAsar(_finalExpectedSize) && _fs.existsSync(_appDir)) {
-                    const _removedDir = _appDir + ".rudex-removed-" + Date.now();
-                    try {
-                        _fs.renameSync(_appDir, _removedDir);
-                        try { _fs.rmSync(_removedDir, { recursive: true, force: true }); } catch {}
-                        for (let _bi = 0; _bi < _backups.length; _bi += 1) {
-                            try { _fs.unlinkSync(_backups[_bi].path); } catch {}
+                if (!_lockAcquired) {
+                    globalThis.__RUDEX_DISABLED__ = true;
+                    return;
+                }
+                try {
+                    const _readExact = (_fd, _len, _pos) => {
+                        const _buf = typeof Buffer !== "undefined" ? Buffer.alloc(_len) : new Uint8Array(_len);
+                        let _off = 0;
+                        while (_off < _len) {
+                            const _n = _fs.readSync(_fd, _buf, _off, _len - _off, _pos + _off);
+                            if (!_n || _n <= 0) break;
+                            _off += _n;
                         }
-                        _app.relaunch();
-                        _app.exit(0);
-                        return;
-                    } catch {
+                        return _off === _len ? _buf : _buf.subarray(0, _off);
+                    };
+                    const _u32le = (_b, _o) => (_b[_o] | (_b[_o + 1] << 8) | (_b[_o + 2] << 16) | (_b[_o + 3] << 24)) >>> 0;
+                    const _decodeUtf8 = (_b) => (typeof _b.toString === "function" && typeof Buffer !== "undefined" && Buffer.isBuffer(_b))
+                        ? _b.toString("utf8")
+                        : new TextDecoder("utf-8").decode(_b);
+                    const _startsWithAsarPickle = (_p) => {
+                        let _fd = null;
+                        try {
+                            if (!_p || !_fs.existsSync(_p)) return false;
+                            _fd = _fs.openSync(_p, "r");
+                            const _pre = _readExact(_fd, 4, 0);
+                            return _pre.length === 4 && _u32le(_pre, 0) === 4;
+                        } catch { return false; } finally {
+                            if (_fd !== null) { try { _fs.closeSync(_fd); } catch {} }
+                        }
+                    };
+                    const _hasValidAsarHeader = (_p) => {
+                        let _fd = null;
+                        try {
+                            if (!_p || !_fs.existsSync(_p)) return false;
+                            const _st = _fs.statSync(_p);
+                            if (!_st.isFile() || _st.size < 16) return false;
+                            _fd = _fs.openSync(_p, "r");
+                            const _pre = _readExact(_fd, 16, 0);
+                            if (_pre.length < 16 || _u32le(_pre, 0) !== 4) return false;
+                            const _hdrSz = _u32le(_pre, 4);
+                            const _jsonSz = _u32le(_pre, 12);
+                            if (!_hdrSz || !_jsonSz || _jsonSz > 64 * 1024 * 1024) return false;
+                            if (_st.size < 8 + _hdrSz || 16 + _jsonSz > _st.size) return false;
+                            const _hdrBuf = _readExact(_fd, _jsonSz, 16);
+                            if (_hdrBuf.length !== _jsonSz) return false;
+                            const _hdr = JSON.parse(_decodeUtf8(_hdrBuf));
+                            return Boolean(_hdr && typeof _hdr === "object" && _hdr.files && typeof _hdr.files === "object");
+                        } catch { return false; } finally {
+                            if (_fd !== null) { try { _fs.closeSync(_fd); } catch {} }
+                        }
+                    };
+
+                    const _backups = [];
+                    try {
+                        const _entries = _fs.readdirSync(_resDir);
+                        for (let _ei = 0; _ei < _entries.length; _ei += 1) {
+                            const _name = _entries[_ei];
+                            const _m = /^app\\.asar\\.orig-(.+)$/.exec(_name);
+                            if (!_m) continue;
+                            const _bp = _path.join(_resDir, _name);
+                            try {
+                                const _bst = _fs.statSync(_bp);
+                                if (_bst.isFile() && _bst.size > 0) _backups.push({ name: _name, version: _m[1], path: _bp, size: _bst.size });
+                            } catch {}
+                        }
+                        _backups.sort((x, y) => _cmpVer(y.version, x.version));
+                    } catch {}
+
+                    const _cur = (() => {
+                        try { return typeof _app.getVersion === "function" ? String(_app.getVersion() || "").trim() : ""; } catch { return ""; }
+                    })();
+                    const _asarCheckPath = _path.join(_resDir, "app.asar");
+                    const _verMatches = !_cur || !_meta.appVersion || _cur === _meta.appVersion;
+                    const _expectedAsarSize = _verMatches
+                        ? (typeof _meta.backupAsarSize === "number" && _meta.backupAsarSize > 0
+                            ? _meta.backupAsarSize
+                            : (typeof _meta.sourceAsarSize === "number" && _meta.sourceAsarSize > 0 ? _meta.sourceAsarSize : 0))
+                        : 0;
+                    const _preferredBackupName = typeof _meta.backupAsarName === "string" ? _meta.backupAsarName.trim() : "";
+                    const _chosen =
+                        (_preferredBackupName && _backups.find((b) => b.name === _preferredBackupName && (_expectedAsarSize <= 0 || b.size === _expectedAsarSize))) ||
+                        (_expectedAsarSize > 0 ? (_backups.find((b) => b.size === _expectedAsarSize) || null) : (_backups[0] || null));
+                    const _backupIsRealAsar = Boolean(_chosen && _hasValidAsarHeader(_chosen.path));
+                    const _existingIsRealAsar = _hasValidAsarHeader(_asarCheckPath);
+                    const _requireAsarHeader = Boolean(
+                        _backupIsRealAsar ||
+                        _existingIsRealAsar ||
+                        _expectedAsarSize >= 64 * 1024 ||
+                        (_chosen && _chosen.size >= 64 * 1024) ||
+                        (_chosen && _startsWithAsarPickle(_chosen.path)) ||
+                        _startsWithAsarPickle(_asarCheckPath) ||
+                        _meta.unpackedCount > 0 ||
+                        (typeof _meta.sourceAsarHash === "string" && _meta.sourceAsarHash.length > 0)
+                    );
+                    const _MAX_ASAR_HASH_BYTES = 256 * 1024 * 1024;
+                    const _expectedSourceHash = _verMatches && typeof _meta.sourceAsarHash === "string" && /^[a-f0-9]{64}$/i.test(_meta.sourceAsarHash.trim())
+                        ? _meta.sourceAsarHash.trim().toLowerCase()
+                        : "";
+                    const _hashFileSha256 = (_p) => {
+                        let _fd = null;
+                        try {
+                            const _crypto = require("crypto");
+                            const _st = _fs.statSync(_p);
+                            if (!_st.isFile() || _st.size <= 0 || _st.size > _MAX_ASAR_HASH_BYTES) return "";
+                            const _h = _crypto.createHash("sha256");
+                            const _buf = Buffer.allocUnsafe(256 * 1024);
+                            _fd = _fs.openSync(_p, "r");
+                            while (true) {
+                                const _n = _fs.readSync(_fd, _buf, 0, _buf.length, null);
+                                if (_n <= 0) break;
+                                _h.update(_n === _buf.length ? _buf : _buf.subarray(0, _n));
+                            }
+                            return _h.digest("hex").toLowerCase();
+                        } catch { return ""; } finally {
+                            if (_fd !== null) { try { _fs.closeSync(_fd); } catch {} }
+                        }
+                    };
+                    const _hasValidAsar = (_reqSize) => {
+                        try {
+                            if (!_fs.existsSync(_asarCheckPath)) return false;
+                            const _st = _fs.statSync(_asarCheckPath);
+                            if (!_st.isFile() || _st.size <= 0) return false;
+                            if (_reqSize > 0 && _st.size !== _reqSize) return false;
+                            if (_reqSize <= 0 && !_hasValidAsarHeader(_asarCheckPath)) return false;
+                            if (_requireAsarHeader && !_hasValidAsarHeader(_asarCheckPath)) return false;
+                            return true;
+                        } catch { return false; }
+                    };
+
+                    let _restoredExpectedSize = 0;
+                    const _chosenHashOk = !_chosen || !_expectedSourceHash || _chosen.size > _MAX_ASAR_HASH_BYTES || _hashFileSha256(_chosen.path) === _expectedSourceHash;
+                    if (!_hasValidAsar(_expectedAsarSize) && _chosen && (!_requireAsarHeader || _backupIsRealAsar) && _chosenHashOk) {
+                        const _tmpAsar = _path.join(_resDir, "app.asar.rudex-restore-" + _pid + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10) + ".tmp");
+                        try {
+                            _fs.copyFileSync(_chosen.path, _tmpAsar);
+                            const _tmpSz = _fs.statSync(_tmpAsar).size;
+                            const _sizeMatches = _tmpSz > 0 && _tmpSz === _chosen.size && (_expectedAsarSize <= 0 || _tmpSz === _expectedAsarSize);
+                            const _hdrMatches = !_requireAsarHeader || _hasValidAsarHeader(_tmpAsar);
+                            const _tmpHashMatches = !_expectedSourceHash || _tmpSz > _MAX_ASAR_HASH_BYTES || _hashFileSha256(_tmpAsar) === _expectedSourceHash;
+                            if (_sizeMatches && _hdrMatches && _tmpHashMatches) {
+                                _fs.renameSync(_tmpAsar, _asarCheckPath);
+                                _restoredExpectedSize = _tmpSz;
+                            } else {
+                                try { _fs.unlinkSync(_tmpAsar); } catch {}
+                            }
+                        } catch {
+                            try { if (_fs.existsSync(_tmpAsar)) _fs.unlinkSync(_tmpAsar); } catch {}
+                        }
+                    }
+
+                    const _finalExpectedSize = _expectedAsarSize > 0 ? _expectedAsarSize : _restoredExpectedSize;
+                    if (_hasValidAsar(_finalExpectedSize) && _fs.existsSync(_appDir)) {
+                        const _removedDir = _appDir + ".rudex-removed-" + Date.now();
+                        try {
+                            _fs.renameSync(_appDir, _removedDir);
+                            try { _fs.rmSync(_removedDir, { recursive: true, force: true }); } catch {}
+                            for (let _bi = 0; _bi < _backups.length; _bi += 1) {
+                                try { _fs.unlinkSync(_backups[_bi].path); } catch {}
+                            }
+                            try {
+                                const _rawLkOk = _fs.readFileSync(_lockPath, "utf8");
+                                if (_rawLkOk && _rawLkOk.indexOf(_lockToken) !== -1) _fs.unlinkSync(_lockPath);
+                            } catch {}
+                            _app.relaunch();
+                            _app.exit(0);
+                            return;
+                        } catch {
+                            globalThis.__RUDEX_DISABLED__ = true;
+                        }
+                    } else {
                         globalThis.__RUDEX_DISABLED__ = true;
                     }
-                } else {
-                    globalThis.__RUDEX_DISABLED__ = true;
+                } finally {
+                    try {
+                        const _rawLk = _fs.readFileSync(_lockPath, "utf8");
+                        if (_rawLk && _rawLk.indexOf(_lockToken) !== -1) _fs.unlinkSync(_lockPath);
+                    } catch {}
                 }
             }
         }

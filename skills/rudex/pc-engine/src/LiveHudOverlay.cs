@@ -284,30 +284,43 @@ namespace WinPilot
                         }
                     }
 
-                    IntPtr screenDc = NativeWin32.GetDC(IntPtr.Zero);
-                    IntPtr memDc = NativeWin32.CreateCompatibleDC(screenDc);
-                    IntPtr hBmp = bmp.GetHbitmap(Color.FromArgb(0));
-                    IntPtr oldBmp = NativeWin32.SelectObject(memDc, hBmp);
+                    IntPtr screenDc = IntPtr.Zero;
+                    IntPtr memDc = IntPtr.Zero;
+                    IntPtr hBmp = IntPtr.Zero;
+                    IntPtr oldBmp = IntPtr.Zero;
                     try
                     {
-                        SIZE sz = new SIZE { cx = w, cy = h };
-                        NativeWin32.POINT ptSrc = new NativeWin32.POINT { X = 0, Y = 0 };
-                        NativeWin32.POINT ptDst = new NativeWin32.POINT { X = posX, Y = posY };
-                        BLENDFUNCTION blend = new BLENDFUNCTION
+                        screenDc = NativeWin32.GetDC(IntPtr.Zero);
+                        if (screenDc != IntPtr.Zero)
                         {
-                            BlendOp = AC_SRC_OVER,
-                            BlendFlags = 0,
-                            SourceConstantAlpha = 255,
-                            AlphaFormat = AC_SRC_ALPHA
-                        };
-                        UpdateLayeredWindow(Handle, screenDc, ref ptDst, ref sz, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
+                            memDc = NativeWin32.CreateCompatibleDC(screenDc);
+                            if (memDc != IntPtr.Zero)
+                            {
+                                hBmp = bmp.GetHbitmap(Color.FromArgb(0));
+                                if (hBmp != IntPtr.Zero)
+                                {
+                                    oldBmp = NativeWin32.SelectObject(memDc, hBmp);
+                                    SIZE sz = new SIZE { cx = w, cy = h };
+                                    NativeWin32.POINT ptSrc = new NativeWin32.POINT { X = 0, Y = 0 };
+                                    NativeWin32.POINT ptDst = new NativeWin32.POINT { X = posX, Y = posY };
+                                    BLENDFUNCTION blend = new BLENDFUNCTION
+                                    {
+                                        BlendOp = AC_SRC_OVER,
+                                        BlendFlags = 0,
+                                        SourceConstantAlpha = 255,
+                                        AlphaFormat = AC_SRC_ALPHA
+                                    };
+                                    UpdateLayeredWindow(Handle, screenDc, ref ptDst, ref sz, memDc, ref ptSrc, 0, ref blend, ULW_ALPHA);
+                                }
+                            }
+                        }
                     }
                     finally
                     {
-                        NativeWin32.SelectObject(memDc, oldBmp);
-                        NativeWin32.DeleteObject(hBmp);
-                        NativeWin32.DeleteDC(memDc);
-                        NativeWin32.ReleaseDC(IntPtr.Zero, screenDc);
+                        if (memDc != IntPtr.Zero && oldBmp != IntPtr.Zero) NativeWin32.SelectObject(memDc, oldBmp);
+                        if (hBmp != IntPtr.Zero) NativeWin32.DeleteObject(hBmp);
+                        if (memDc != IntPtr.Zero) NativeWin32.DeleteDC(memDc);
+                        if (screenDc != IntPtr.Zero) NativeWin32.ReleaseDC(IntPtr.Zero, screenDc);
                     }
                 }
 

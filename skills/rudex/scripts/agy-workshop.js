@@ -3,6 +3,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 const { execFileSync } = require("child_process");
 
 const SAFE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,60}$/i;
@@ -63,7 +64,34 @@ function isSymlinkPath(targetPath) {
   }
 }
 
-function writeFileAtomic(filePath, content) {
+function renameFileAtomicSafe(srcPath, destPath) {
+  const srcDir = path.dirname(srcPath);
+  const destDir = path.dirname(destPath);
+  const maxAttempts = 4;
+  const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+  let lastErr = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (isSymlinkPath(srcPath) || isSymlinkPath(destPath) || isSymlinkPath(srcDir) || isSymlinkPath(destDir)) {
+      const err = new Error("PATH_NOT_ALLOWED");
+      err.code = "SYMLINK_NOT_ALLOWED";
+      throw err;
+    }
+    try {
+      fs.renameSync(srcPath, destPath);
+      return;
+    } catch (renErr) {
+      lastErr = renErr;
+      const code = renErr && renErr.code ? String(renErr.code) : "";
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") break;
+      if (attempt < maxAttempts - 1 && spinBuf) {
+        try { Atomics.wait(spinBuf, 0, 0, Math.min(24, 8 * (attempt + 1))); } catch {}
+      }
+    }
+  }
+  throw lastErr || new Error("ATOMIC_RENAME_FAILED");
+}
+
+function writeFileAtomic(filePath, content, options = {}) {
   if (isSymlinkPath(filePath)) {
     const err = new Error("PATH_NOT_ALLOWED");
     err.code = "SYMLINK_NOT_ALLOWED";
@@ -76,21 +104,20 @@ function writeFileAtomic(filePath, content) {
     throw err;
   }
   fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
   let renamed = false;
+  const hasMode = options && Number.isInteger(options.mode);
+  const writeOpts = hasMode ? { encoding: "utf8", flag: "wx", mode: options.mode } : { encoding: "utf8", flag: "wx" };
   try {
-    fs.writeFileSync(tmpPath, content, "utf8");
-    try {
-      fs.renameSync(tmpPath, filePath);
-      renamed = true;
-    } catch {
-      if (isSymlinkPath(filePath)) {
-        const err = new Error("PATH_NOT_ALLOWED");
-        err.code = "SYMLINK_NOT_ALLOWED";
-        throw err;
-      }
-      fs.writeFileSync(filePath, content, "utf8");
+    fs.writeFileSync(tmpPath, content, writeOpts);
+    if (hasMode && process.platform !== "win32") {
+      try { fs.chmodSync(tmpPath, options.mode); } catch {}
     }
+    renameFileAtomicSafe(tmpPath, filePath);
+    if (hasMode && process.platform !== "win32") {
+      try { fs.chmodSync(filePath, options.mode); } catch {}
+    }
+    renamed = true;
   } finally {
     if (!renamed) {
       try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
@@ -98,25 +125,54 @@ function writeFileAtomic(filePath, content) {
   }
 }
 
+const SENSITIVE_DEFAULT_DOTDIRS = new Set([".ssh", ".gnupg", ".aws", ".kube"]);
+
 function resolveRealOrParent(targetPath) {
-  const resolved = path.resolve(targetPath);
-  const tail = [];
-  let cur = resolved;
-  for (let depth = 0; depth < 32; depth += 1) {
-    try {
-      if (fs.existsSync(cur)) {
-        const realBase = fs.realpathSync(cur);
-        return tail.length > 0 ? path.join(realBase, ...tail.reverse()) : realBase;
-      }
-    } catch {
-      break;
-    }
-    const parent = path.dirname(cur);
-    if (!parent || parent === cur) break;
-    tail.push(path.basename(cur));
-    cur = parent;
+  if (!targetPath || typeof targetPath !== "string") return "";
+  let resolved;
+  try {
+    resolved = path.resolve(targetPath);
+  } catch {
+    return "";
   }
-  return resolved;
+  const parsed = path.parse(resolved);
+  const root = parsed.root;
+  if (!root) return "";
+  const rest = resolved.slice(root.length);
+  const parts = rest ? rest.split(/[\\/]+/).filter(Boolean) : [];
+  let cur = root;
+  for (let i = 0; i < parts.length; i += 1) {
+    const next = path.join(cur, parts[i]);
+    let st;
+    try {
+      st = fs.lstatSync(next);
+    } catch (err) {
+      if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+        try {
+          const realBase = fs.realpathSync(cur);
+          return path.join(realBase, ...parts.slice(i));
+        } catch {
+          return "";
+        }
+      }
+      return "";
+    }
+    if (st.isSymbolicLink()) {
+      try {
+        cur = fs.realpathSync(next);
+      } catch {
+        // Dangling intermediate symlink, symlink loop, or access error — fail closed
+        return "";
+      }
+    } else {
+      cur = next;
+    }
+  }
+  try {
+    return fs.realpathSync(cur);
+  } catch {
+    return "";
+  }
 }
 
 function isUncPath(p) {
@@ -128,31 +184,56 @@ function isSafeWorkspaceRoot(workspacePath, allowedWorkspaces) {
   const trimmed = workspacePath.trim();
   if (!trimmed || isUncPath(trimmed)) return false;
   const resolved = resolveRealOrParent(trimmed);
-  if (isUncPath(resolved)) return false;
+  if (!resolved || isUncPath(resolved)) return false;
   const parsedRoot = path.parse(resolved).root;
   const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
   const norm = caseInsensitiveFs ? resolved.toLowerCase() : resolved;
   const normRoot = caseInsensitiveFs ? parsedRoot.toLowerCase() : parsedRoot;
   if (!norm || norm === normRoot) return false;
-  const homeNorm = caseInsensitiveFs
-    ? resolveRealOrParent(os.homedir()).toLowerCase()
-    : resolveRealOrParent(os.homedir());
+  const homeResolved = resolveRealOrParent(os.homedir()) || path.resolve(os.homedir());
+  const homeNorm = caseInsensitiveFs ? homeResolved.toLowerCase() : homeResolved;
   if (norm === homeNorm) return false;
   if (process.platform === "win32") {
-    const winDir = (process.env.WINDIR || process.env.SystemRoot || "C:\\Windows").toLowerCase();
-    const pf = (process.env.ProgramFiles || "C:\\Program Files").toLowerCase();
-    const pf86 = (process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)").toLowerCase();
-    for (const sysDir of [winDir, pf, pf86]) {
-      if (sysDir && (norm === sysDir || norm.startsWith(sysDir + path.sep))) return false;
+    const rawWinDirs = [
+      process.env.WINDIR || process.env.SystemRoot || "C:\\Windows",
+      process.env.ProgramFiles || "C:\\Program Files",
+      process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+    ];
+    for (const rawSysDir of rawWinDirs) {
+      if (!rawSysDir) continue;
+      for (const candidate of [path.resolve(rawSysDir), resolveRealOrParent(rawSysDir)]) {
+        const sysDir = candidate.toLowerCase();
+        if (sysDir && (norm === sysDir || norm.startsWith(sysDir + path.sep))) return false;
+      }
     }
   } else {
-    for (const rawSysDir of ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/System", "/Library", "/proc", "/sys", "/dev"]) {
-      const sysDir = caseInsensitiveFs ? rawSysDir.toLowerCase() : rawSysDir;
-      if (norm === sysDir || norm.startsWith(sysDir + "/")) return false;
+    const rawPosixDirs = ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/System", "/Library", "/proc", "/sys", "/dev"];
+    if (process.platform === "darwin") {
+      rawPosixDirs.push("/private/etc", "/private/var");
+    }
+    const darwinUserTmpNorm = process.platform === "darwin"
+      ? resolveRealOrParent(os.tmpdir()).toLowerCase().replace(/\/+$/, "")
+      : "";
+    const insideDarwinUserTmp = Boolean(
+      darwinUserTmpNorm &&
+      darwinUserTmpNorm.startsWith("/private/var/folders/") &&
+      norm.startsWith(darwinUserTmpNorm + "/")
+    );
+    for (const rawSysDir of rawPosixDirs) {
+      for (const candidate of [rawSysDir, resolveRealOrParent(rawSysDir)]) {
+        const sysDir = (caseInsensitiveFs ? candidate.toLowerCase() : candidate).replace(/\/+$/, "");
+        if (!sysDir) continue;
+        if (insideDarwinUserTmp && (sysDir === "/var" || sysDir === "/private/var")) continue;
+        if (norm === sysDir || norm.startsWith(sysDir + "/")) return false;
+      }
     }
   }
   if (Array.isArray(allowedWorkspaces)) {
     return allowedWorkspaces.length > 0 && isPathInside(resolved, allowedWorkspaces);
+  }
+  const relSegments = norm.slice(normRoot.length).split(/[\\/]+/).filter(Boolean);
+  if (relSegments.some((seg) => SENSITIVE_DEFAULT_DOTDIRS.has(seg.toLowerCase()))) {
+    return false;
   }
   return true;
 }
@@ -160,13 +241,14 @@ function isSafeWorkspaceRoot(workspacePath, allowedWorkspaces) {
 function isPathInside(candidatePath, allowedRoots) {
   if (!candidatePath || typeof candidatePath !== "string" || isUncPath(candidatePath)) return false;
   const resolved = resolveRealOrParent(candidatePath);
-  if (isUncPath(resolved)) return false;
+  if (!resolved || isUncPath(resolved)) return false;
   const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
   const normCand = caseInsensitiveFs ? resolved.toLowerCase() : resolved;
   for (let i = 0; i < allowedRoots.length; i += 1) {
     const root = allowedRoots[i];
     if (!root) continue;
     const r = resolveRealOrParent(root);
+    if (!r) continue;
     const normRoot = caseInsensitiveFs ? r.toLowerCase() : r;
     const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
     if (normCand === normRoot || normCand.startsWith(prefix)) {
@@ -195,9 +277,14 @@ const WORKSPACE_AGENT_DIRS = [".agents", ".agent", "_agents", "_agent"];
 function isAllowedRuleLocation(candidatePath, workspacePath, allowedWorkspaces) {
   if (!candidatePath || typeof candidatePath !== "string" || isUncPath(candidatePath)) return false;
   const resolved = resolveRealOrParent(candidatePath);
+  if (!resolved) return false;
   const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
-  const norm = (p) => (caseInsensitiveFs ? resolveRealOrParent(p).toLowerCase() : resolveRealOrParent(p));
+  const norm = (p) => {
+    const r = resolveRealOrParent(p);
+    return r ? (caseInsensitiveFs ? r.toLowerCase() : r) : "";
+  };
   const candDir = norm(path.dirname(resolved));
+  if (!candDir) return false;
   const baseLow = path.basename(resolved).toLowerCase();
   if (!/\.md(?:\.disabled)?$/i.test(baseLow)) return false;
 
@@ -787,7 +874,7 @@ function saveRule(payload = {}, securityOpts = {}) {
       }
       writeFileAtomic(finalPath, buildMarkdownWithFrontmatter(meta, payload.body));
     } else if (fs.existsSync(targetPath) && !isSamePathFs(targetPath, finalPath)) {
-      fs.renameSync(targetPath, finalPath);
+      renameFileAtomicSafe(targetPath, finalPath);
     }
   } catch (err) {
     return {
@@ -819,6 +906,7 @@ function parseShellArgs(argsText) {
   const out = [];
   let cur = "";
   let quote = "";
+  let hasToken = false;
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
     if (quote) {
@@ -832,16 +920,19 @@ function parseShellArgs(argsText) {
       }
     } else if (ch === '"' || ch === "'") {
       quote = ch;
+      hasToken = true;
     } else if (/\s/.test(ch)) {
-      if (cur) {
+      if (hasToken) {
         out.push(cur);
         cur = "";
+        hasToken = false;
       }
     } else {
       cur += ch;
+      hasToken = true;
     }
   }
-  if (cur) out.push(cur);
+  if (hasToken) out.push(cur);
   return out;
 }
 
@@ -1038,7 +1129,7 @@ function saveMcpServer(payload = {}, securityOpts = {}) {
 
   targetMap[name] = next;
   try {
-    writeFileAtomic(cfgPath, JSON.stringify(rootObj, null, 2) + "\n");
+    writeFileAtomic(cfgPath, JSON.stringify(rootObj, null, 2) + "\n", { mode: 0o600 });
   } catch (err) {
     return {
       ok: false,
@@ -1076,13 +1167,13 @@ function deleteMcpServer(payload = {}, securityOpts = {}) {
     if (existing && existing.mcpServers && typeof existing.mcpServers === "object" && !Array.isArray(existing.mcpServers)) {
       if (Object.prototype.hasOwnProperty.call(existing.mcpServers, name)) {
         delete existing.mcpServers[name];
-        writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n");
+        writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n", { mode: 0o600 });
       }
     } else if (existing && Object.prototype.hasOwnProperty.call(existing, name)) {
       const entry = existing[name];
       if (entry && typeof entry === "object" && !Array.isArray(entry) && (entry.command || entry.url || entry.serverUrl || entry.httpUrl)) {
         delete existing[name];
-        writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n");
+        writeFileAtomic(cfgPath, JSON.stringify(existing, null, 2) + "\n", { mode: 0o600 });
       }
     }
   } catch (err) {

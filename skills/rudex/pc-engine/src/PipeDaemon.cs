@@ -431,9 +431,18 @@ namespace WinPilot
                 try { watchdog.Join(150); } catch { }
                 try { state.StopEvent.Dispose(); } catch { }
                 if (listener != null) { try { listener.Dispose(); } catch { } }
-                try { InputEngine.ReleaseAllHeldKeys(); } catch { }
-                try { ShellSessionManager.KillAllSessions(); } catch { }
-                try { router.StopRadar(); } catch { }
+                bool routerLockTaken = false;
+                try
+                {
+                    Monitor.TryEnter(state.RouterLock, TimeSpan.FromSeconds(2), ref routerLockTaken);
+                    try { InputEngine.ReleaseAllHeldKeys(); } catch { }
+                    try { ShellSessionManager.KillAllSessions(); } catch { }
+                    try { router.StopRadar(); } catch { }
+                }
+                finally
+                {
+                    if (routerLockTaken) { try { Monitor.Exit(state.RouterLock); } catch { } }
+                }
                 if (PcConfig.Current.HudEnabled) { try { HideHudIfLoaded(); } catch { } }
                 if (instanceMutex != null)
                 {
@@ -486,6 +495,42 @@ namespace WinPilot
                                 try { stream.EndRead(ar); } catch { }
                                 try { wh.Close(); } catch { }
                             }
+                            else
+                            {
+                                object regGate = new object();
+                                RegisteredWaitHandle regHandle = null;
+                                bool callbackRan = false;
+                                RegisteredWaitHandle registered = ThreadPool.RegisterWaitForSingleObject(
+                                    wh,
+                                    delegate(object state, bool waitTimedOut)
+                                    {
+                                        try { if (!waitTimedOut) stream.EndRead(ar); } catch { }
+                                        try { wh.Close(); } catch { }
+                                        lock (regGate)
+                                        {
+                                            callbackRan = true;
+                                            if (regHandle != null)
+                                            {
+                                                try { regHandle.Unregister(null); } catch { }
+                                                regHandle = null;
+                                            }
+                                        }
+                                    },
+                                    null,
+                                    30000,
+                                    true);
+                                lock (regGate)
+                                {
+                                    if (callbackRan)
+                                    {
+                                        try { registered.Unregister(null); } catch { }
+                                    }
+                                    else
+                                    {
+                                        regHandle = registered;
+                                    }
+                                }
+                            }
                         }
                         catch { }
                         return null;
@@ -535,6 +580,20 @@ namespace WinPilot
             }
         }
 
+        private static bool IsAllowedPipeTool(string tool)
+        {
+            return McpServer.IsAllowedMcpTool(tool) || tool == "desktop_status";
+        }
+
+        private static void ThrowPipeRequestFailure(bool timedOut, bool oversized)
+        {
+            if (timedOut)
+                throw new TimeoutException("rudex-pc daemon response timeout after " + ClientResponseTimeoutMs.ToString() + "ms");
+            if (oversized)
+                throw new IOException("rudex-pc daemon response oversize (exceeds 16 MiB limit)");
+            throw new IOException("rudex-pc daemon closed connection after receiving request");
+        }
+
         private static void HandleClient(NamedPipeServerStream server, DaemonState state)
         {
             UTF8Encoding utf8NoBom = new UTF8Encoding(false);
@@ -577,6 +636,14 @@ namespace WinPilot
                     PokePipeToWake();
                     return;
                 }
+                if (!IsAllowedPipeTool(tool))
+                {
+                    Dictionary<string, object> tErr = new Dictionary<string, object>();
+                    tErr["ok"] = false;
+                    tErr["error"] = "Unknown or disallowed pipe tool: " + tool;
+                    try { writer.WriteLine(JsonLite.Serialize(tErr)); } catch { }
+                    return;
+                }
 
                 Dictionary<string, object> args = (req.ContainsKey("args")
                     ? (req["args"] as Dictionary<string, object>)
@@ -613,9 +680,11 @@ namespace WinPilot
 
             string resp;
             bool requestSent;
-            if (TryCallPipe(payload, 200, out resp, out requestSent)) return resp;
+            bool timedOut;
+            bool oversized;
+            if (TryCallPipe(payload, 200, out resp, out requestSent, out timedOut, out oversized)) return resp;
             if (requestSent)
-                throw new IOException("rudex-pc daemon closed connection after receiving request");
+                ThrowPipeRequestFailure(timedOut, oversized);
 
             // Spawn background daemon only if no daemon instance mutex is held
             if (tool == "__shutdown")
@@ -631,9 +700,9 @@ namespace WinPilot
             Stopwatch sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < 2500)
             {
-                if (TryCallPipe(payload, 200, out resp, out requestSent)) return resp;
+                if (TryCallPipe(payload, 200, out resp, out requestSent, out timedOut, out oversized)) return resp;
                 if (requestSent)
-                    throw new IOException("rudex-pc daemon closed connection after receiving request");
+                    ThrowPipeRequestFailure(timedOut, oversized);
                 Thread.Sleep(35);
             }
             throw new TimeoutException("Timed out waiting for rudex-pc daemon pipe");
@@ -659,10 +728,12 @@ namespace WinPilot
             }
         }
 
-        private static bool TryCallPipe(string payload, int timeoutMs, out string response, out bool requestSent)
+        private static bool TryCallPipe(string payload, int timeoutMs, out string response, out bool requestSent, out bool timedOut, out bool oversized)
         {
             response = null;
             requestSent = false;
+            timedOut = false;
+            oversized = false;
             try
             {
                 using (NamedPipeClientStream client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.None))
@@ -676,8 +747,6 @@ namespace WinPilot
                         writer.AutoFlush = true;
                         writer.WriteLine(payload);
                         requestSent = true;
-                        bool timedOut;
-                        bool oversized;
                         response = ReadLineWithTimeout(client, utf8NoBom, ClientResponseTimeoutMs, out timedOut, out oversized);
                         if (timedOut || oversized) return false;
                         return !string.IsNullOrEmpty(response);

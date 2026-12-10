@@ -17,13 +17,36 @@ set "NO_RESTART=0"
 set "KEEP_PLUGIN=0"
 set "NO_PAUSE=0"
 set "STRIP_PAUSE=0"
+set "ARG_IDX=0"
 if defined CI set "NO_PAUSE=1"
 if /I "%NONINTERACTIVE%"=="1" set "NO_PAUSE=1"
-set "PASS_ARGS="
-call :parse_args %*
+:scan_args
+if "%~1"=="" goto scan_args_done
+if /I "%~1"=="--no-pause" (
+  set "NO_PAUSE=1"
+  set "STRIP_PAUSE=1"
+  shift
+  goto scan_args
+)
+if /I "%~1"=="--non-interactive" (
+  set "NO_PAUSE=1"
+  set "STRIP_PAUSE=1"
+  shift
+  goto scan_args
+)
+if /I "%~1"=="--force" set "FORCE_CLOSE=1"
+if /I "%~1"=="-f" set "FORCE_CLOSE=1"
+if /I "%~1"=="--no-restart" set "NO_RESTART=1"
+if /I "%~1"=="--keep-plugin" set "KEEP_PLUGIN=1"
+if /I "%~1"=="--remove-plugin" set "KEEP_PLUGIN=0"
+set /a ARG_IDX+=1
+set "RAW_ARG_%ARG_IDX%=%~1"
+shift
+goto scan_args
+:scan_args_done
 
 echo ========================================================
-echo   Rudex v6.4.2 -- Uninstaller (Restore English UI)
+echo   Rudex v6.4.3 -- Uninstaller (Restore English UI)
 echo ========================================================
 echo.
 
@@ -84,21 +107,48 @@ if "%WAS_RUNNING%"=="1" (
   )
 )
 
+if "%STRIP_PAUSE%"=="1" goto do_run_stripped
 if "%RUNTIME_MODE%"=="node" goto do_run_node
-if "%STRIP_PAUSE%"=="1" goto do_run_electron_stripped
-call :invoke_electron "%UNINSTALL_JS%" %*
-goto after_run
-:do_run_electron_stripped
-call :invoke_electron "%UNINSTALL_JS%" %PASS_ARGS%
+setlocal
+set "ELECTRON_RUN_AS_NODE=1"
+set "ELECTRON_NO_ASAR=1"
+"%AGY_EXE%" "%UNINSTALL_JS%" %*
+set "EC=%ERRORLEVEL%"
+endlocal & set "EXIT_CODE=%EC%"
 goto after_run
 :do_run_node
-if "%STRIP_PAUSE%"=="1" goto do_run_node_stripped
-call :invoke_node "%UNINSTALL_JS%" %*
-goto after_run
-:do_run_node_stripped
-call :invoke_node "%UNINSTALL_JS%" %PASS_ARGS%
-:after_run
+for %%E in ("%NODE_BIN%") do set "NODE_EXT=%%~xE"
+if /I "%NODE_EXT%"==".cmd" goto do_run_node_call
+if /I "%NODE_EXT%"==".bat" goto do_run_node_call
+"%NODE_BIN%" "%UNINSTALL_JS%" %*
 set "EXIT_CODE=%ERRORLEVEL%"
+goto after_run
+:do_run_node_call
+call "%NODE_BIN%" "%UNINSTALL_JS%" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+goto after_run
+:do_run_stripped
+set "_STRIP_JS=const cp=require('child_process');const a=process.argv.slice(2).filter(function(x){const l=x.toLowerCase();return l==='--no-pause'?false:l!=='--non-interactive';});const r=cp.spawnSync(process.execPath,[process.argv[1]].concat(a),{stdio:'inherit'});process.exit(r.status===null?1:r.status);"
+if "%RUNTIME_MODE%"=="node" goto do_run_stripped_node
+setlocal
+set "ELECTRON_RUN_AS_NODE=1"
+set "ELECTRON_NO_ASAR=1"
+"%AGY_EXE%" -e "%_STRIP_JS%" "%UNINSTALL_JS%" %*
+set "EC=%ERRORLEVEL%"
+endlocal & set "EXIT_CODE=%EC%"
+goto after_run
+:do_run_stripped_node
+for %%E in ("%NODE_BIN%") do set "NODE_EXT=%%~xE"
+if /I "%NODE_EXT%"==".cmd" goto do_run_stripped_node_call
+if /I "%NODE_EXT%"==".bat" goto do_run_stripped_node_call
+"%NODE_BIN%" -e "%_STRIP_JS%" "%UNINSTALL_JS%" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+goto after_run
+:do_run_stripped_node_call
+call "%NODE_BIN%" -e "%_STRIP_JS%" "%UNINSTALL_JS%" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+goto after_run
+:after_run
 
 if not "%EXIT_CODE%"=="0" (
   echo.
@@ -181,26 +231,3 @@ if not errorlevel 1 (
 )
 pause
 exit /b 0
-
-:parse_args
-if "%~1"=="" goto :eof
-if /I "%~1"=="--no-pause" (
-  set "NO_PAUSE=1"
-  set "STRIP_PAUSE=1"
-  shift
-  goto :parse_args
-)
-if /I "%~1"=="--non-interactive" (
-  set "NO_PAUSE=1"
-  set "STRIP_PAUSE=1"
-  shift
-  goto :parse_args
-)
-if /I "%~1"=="--force" set "FORCE_CLOSE=1"
-if /I "%~1"=="-f" set "FORCE_CLOSE=1"
-if /I "%~1"=="--no-restart" set "NO_RESTART=1"
-if /I "%~1"=="--keep-plugin" set "KEEP_PLUGIN=1"
-if /I "%~1"=="--remove-plugin" set "KEEP_PLUGIN=0"
-set PASS_ARGS=%PASS_ARGS% %1
-shift
-goto :parse_args

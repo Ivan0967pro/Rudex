@@ -972,12 +972,324 @@ function normalizeShellForGuard(str) {
     .trim();
 }
 
+function splitShellSegments(raw) {
+  const s = String(raw || "");
+  const segments = [];
+  let cur = "";
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  const substStack = [];
+  const flush = () => {
+    const t = cur.trim();
+    if (t) segments.push(t);
+    cur = "";
+  };
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      continue;
+    }
+    if (!inSingle && ch === "\\") {
+      cur += ch;
+      escaped = true;
+      continue;
+    }
+    if (!inDouble && ch === "'") {
+      inSingle = !inSingle;
+      cur += ch;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+      cur += ch;
+      continue;
+    }
+    if (!inSingle && ch === "`") {
+      flush();
+      continue;
+    }
+    if (!inSingle && ch === "$" && s[i + 1] === "(") {
+      flush();
+      substStack.push(inDouble);
+      inDouble = false;
+      i += 1;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === ")" && substStack.length > 0) {
+        flush();
+        inDouble = substStack.pop();
+        continue;
+      }
+      if (ch === ";" || ch === "&" || ch === "|" || ch === "\r" || ch === "\n" || ch === "(" || ch === ")" || ch === "{" || ch === "}") {
+        flush();
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  flush();
+  return segments;
+}
+
+function tokenizeShellWords(segment) {
+  const s = String(segment || "");
+  const words = [];
+  let cur = "";
+  let hasToken = false;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      else cur += ch;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"') {
+        inDouble = false;
+      } else if (ch === "\\" && i + 1 < s.length && '"\\$`\n'.includes(s[i + 1])) {
+        if (s[i + 1] !== "\n") cur += s[i + 1];
+        i += 1;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === "\\") {
+      hasToken = true;
+      if (i + 1 < s.length) {
+        if (s[i + 1] !== "\n") cur += s[i + 1];
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      hasToken = true;
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      if (hasToken) {
+        words.push(cur);
+        cur = "";
+        hasToken = false;
+      }
+      continue;
+    }
+    hasToken = true;
+    cur += ch;
+  }
+  if (hasToken) words.push(cur);
+  return words;
+}
+
+const SHELL_LEAD_KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "in"]);
+const SUDO_VALUE_FLAGS = new Set([
+  "-u", "-g", "-h", "-p", "-r", "-t", "-T", "-C", "-D", "-R", "-U",
+  "--user", "--group", "--host", "--prompt", "--role", "--type",
+  "--command-timeout", "--close-from", "--chdir", "--chroot", "--other-user",
+]);
+const ENV_VALUE_FLAGS = new Set(["-u", "-C", "--unset", "--chdir", "--argv0"]);
+const TIMEOUT_VALUE_FLAGS = new Set(["-k", "-s", "--kill-after", "--signal"]);
+const XARGS_VALUE_FLAGS = new Set([
+  "-a", "-d", "-E", "-e", "-I", "-i", "-L", "-l", "-n", "-P", "-s",
+  "--arg-file", "--delimiter", "--eof", "--replace", "--max-lines", "--max-args", "--max-procs", "--max-chars",
+]);
+const NESTED_SHELL_BINS = new Set(["sh", "bash", "rbash", "zsh", "dash", "ash", "ksh", "mksh", "pdksh", "csh", "tcsh", "fish"]);
+const isNestedShellBin = (b) => NESTED_SHELL_BINS.has(b) || /^ksh\d*$/.test(b);
+const RO_SCRIPT_RUNTIME_RE = /^(?:pythonw?[0-9.]*|pypy[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node(?:js)?[0-9.]*|php[0-9.]*|lua[0-9.]*|bun|deno)$/;
+const RO_LOWER_V_VERSION_RE = /^(?:perl[0-9.]*|ruby[0-9.]*|node(?:js)?[0-9.]*|php[0-9.]*|lua[0-9.]*|bun|deno)$/;
+const FIND_MUTATING_FLAGS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+const AWK_BINS = new Set(["awk", "gawk", "mawk", "nawk"]);
+
+function unwrapCommandWords(rawWords) {
+  const list = rawWords.slice();
+  const wrappers = [];
+  const subShellCmds = [];
+  let i = 0;
+  for (let step = 0; step < 16 && i < list.length; step += 1) {
+    while (i < list.length && SHELL_LEAD_KEYWORDS.has(list[i])) i += 1;
+    while (i < list.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(list[i])) i += 1;
+    if (i >= list.length) break;
+    const word = list[i];
+    const base = word.includes("/") ? path.posix.basename(word) : word;
+    if (base === "sudo" || base === "doas") {
+      i += 1;
+      let sawInteractive = false;
+      while (i < list.length && list[i].startsWith("-")) {
+        const fl = list[i];
+        i += 1;
+        if (fl === "--") break;
+        if (fl === "-i" || fl === "-s" || fl === "--login" || fl === "--shell") sawInteractive = true;
+        if (SUDO_VALUE_FLAGS.has(fl) && i < list.length) i += 1;
+      }
+      if (sawInteractive) wrappers.push("sudo-shell");
+      continue;
+    }
+    if (base === "command") {
+      let j = i + 1;
+      let lookupOnly = false;
+      while (j < list.length && list[j].startsWith("-")) {
+        const fl = list[j];
+        j += 1;
+        if (fl === "--") break;
+        if (fl === "-v" || fl === "-V") lookupOnly = true;
+      }
+      if (lookupOnly) break;
+      if (j < list.length) wrappers.push("command");
+      i = j;
+      continue;
+    }
+    if (base === "env") {
+      let j = i + 1;
+      while (j < list.length && list[j].startsWith("-")) {
+        const fl = list[j];
+        j += 1;
+        if (fl === "--") break;
+        if ((fl === "-S" || fl === "--split-string") && j < list.length) {
+          const splitExtra = tokenizeShellWords(list[j]);
+          list.splice(j, 1, ...splitExtra);
+          break;
+        }
+        if (fl.startsWith("-S") && fl.length > 2) {
+          const splitExtra = tokenizeShellWords(fl.slice(2));
+          list.splice(j, 0, ...splitExtra);
+          break;
+        }
+        if (ENV_VALUE_FLAGS.has(fl) && j < list.length) j += 1;
+      }
+      while (j < list.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(list[j])) j += 1;
+      if (j >= list.length) break;
+      wrappers.push("env");
+      i = j;
+      continue;
+    }
+    if (base === "nohup" || base === "setsid" || base === "time") {
+      i += 1;
+      while (i < list.length && list[i].startsWith("-")) {
+        const fl = list[i];
+        i += 1;
+        if (fl === "--") break;
+      }
+      if (base === "nohup" || base === "setsid") wrappers.push(base);
+      continue;
+    }
+    if (base === "nice" || base === "ionice" || base === "stdbuf") {
+      i += 1;
+      while (i < list.length && list[i].startsWith("-")) {
+        const fl = list[i];
+        i += 1;
+        if (fl === "--") break;
+        if ((fl === "-n" || fl === "--adjustment" || fl === "-c" || fl === "-p" || fl === "-i" || fl === "-o" || fl === "-e") && i < list.length) {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (base === "timeout") {
+      let j = i + 1;
+      while (j < list.length && list[j].startsWith("-")) {
+        const fl = list[j];
+        j += 1;
+        if (fl === "--") break;
+        if (TIMEOUT_VALUE_FLAGS.has(fl) && j < list.length) j += 1;
+      }
+      if (j < list.length) j += 1;
+      if (j >= list.length) break;
+      wrappers.push("timeout");
+      i = j;
+      continue;
+    }
+    if (base === "xargs") {
+      let j = i + 1;
+      while (j < list.length && list[j].startsWith("-")) {
+        const fl = list[j];
+        j += 1;
+        if (fl === "--") break;
+        if (XARGS_VALUE_FLAGS.has(fl) && j < list.length) j += 1;
+      }
+      wrappers.push("xargs");
+      i = j;
+      continue;
+    }
+    if (base === "busybox" && i + 1 < list.length) {
+      i += 1;
+      continue;
+    }
+    if (isNestedShellBin(base)) {
+      let j = i + 1;
+      let hasCmdFlag = false;
+      while (j < list.length && list[j].startsWith("-")) {
+        const fl = list[j];
+        j += 1;
+        if (fl === "--") break;
+        if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(fl)) {
+          hasCmdFlag = true;
+          break;
+        }
+      }
+      if (hasCmdFlag && j < list.length) {
+        subShellCmds.push(list[j]);
+      }
+      break;
+    }
+    if (base === "find") {
+      for (let k = i + 1; k < list.length; k += 1) {
+        if (list[k] === "-exec" || list[k] === "-execdir" || list[k] === "-ok" || list[k] === "-okdir") {
+          const execTokens = [];
+          for (let m = k + 1; m < list.length; m += 1) {
+            if (list[m] === ";" || list[m] === "+") break;
+            execTokens.push(list[m]);
+          }
+          if (execTokens.length > 0) subShellCmds.push(execTokens.join(" "));
+        }
+      }
+      break;
+    }
+    break;
+  }
+  const cmd = i < list.length ? list[i] : "";
+  const baseCmd = cmd ? (cmd.includes("/") ? path.posix.basename(cmd) : cmd) : "";
+  const args = i < list.length ? list.slice(i + 1) : [];
+  return { cmd, baseCmd, args, wrappers, subShellCmds };
+}
+
+function analyzeShellCommands(raw, depth = 0, out = []) {
+  if (depth > 4) return out;
+  const segs = splitShellSegments(raw);
+  for (const seg of segs) {
+    const words = tokenizeShellWords(seg);
+    if (words.length === 0) continue;
+    const info = unwrapCommandWords(words);
+    out.push(info);
+    for (const sub of info.subShellCmds) {
+      analyzeShellCommands(sub, depth + 1, out);
+    }
+  }
+  return out;
+}
+
 /**
  * Check for unmistakably catastrophic or high-impact commands.
  */
 function checkDangerousCommand(command) {
   const raw = String(command || "").trim();
   const normalized = normalizeShellForGuard(raw);
+  const analyzed = analyzeShellCommands(raw);
+  const canonCommand = analyzed
+    .filter((c) => c.baseCmd)
+    .map((c) => [c.baseCmd].concat(c.args).join(" "))
+    .join("; ");
   const flatRaw = raw.replace(/\r?\n+/g, "; ").replace(/[ \t]+/g, " ");
 
   // Hard-blocked — never allowed via MCP even with confirm_dangerous
@@ -992,7 +1304,7 @@ function checkDangerousCommand(command) {
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?wipefs\b/i, reason: "Disk signature wipe (wipefs) blocked" },
   ];
   for (const r of hardRules) {
-    if (r.re.test(r.useRaw ? flatRaw : normalized)) {
+    if (r.useRaw ? r.re.test(flatRaw) : (r.re.test(normalized) || (canonCommand && r.re.test(canonCommand)))) {
       return { blocked: true, requiresConfirm: false, reason: r.reason };
     }
   }
@@ -1011,7 +1323,7 @@ function checkDangerousCommand(command) {
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?rm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+\/(?:etc|var|usr|home|root|boot|opt|srv|lib|bin|sbin)(?:\/?\*?)?(?:\s|$|[;&|)])/, reason: "Recursive delete on top-level directory requires confirm_dangerous: true" },
   ];
   for (const r of confirmRules) {
-    if (r.re.test(normalized)) {
+    if (r.re.test(normalized) || (canonCommand && r.re.test(canonCommand))) {
       return { blocked: false, requiresConfirm: true, reason: r.reason };
     }
   }
@@ -1021,28 +1333,407 @@ function checkDangerousCommand(command) {
 /**
  * Heuristic read-only guard enforced inside MCP whenever a host has `readOnly: true` or `readOnlyAll: true`.
  */
+const RO_GIT_VALUE_FLAGS = new Set([
+  "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path", "--list-cmds",
+]);
+const RO_GIT_DANGEROUS_CFG_RE = /^(?:core\.(?:pager|sshcommand|fsmonitor|editor|hookspath|askpass)|alias\.|credential\.helper|diff\.external)/i;
+const RO_GIT_MUTATING_SUBS = new Set([
+  "commit", "push", "pull", "fetch", "merge", "rebase", "reset", "checkout", "switch",
+  "clean", "cherry-pick", "revert", "apply", "am", "add", "rm", "mv", "restore",
+  "clone", "init", "gc", "prune", "update-ref", "filter-branch", "replace",
+]);
+const RO_SYSTEMCTL_VALUE_FLAGS = new Set([
+  "-H", "--host", "-M", "--machine", "-t", "--type", "--state", "-p", "--property",
+  "-n", "--lines", "-o", "--output", "--root", "--image", "-s", "--signal",
+  "--kill-who", "--kill-whom", "--what", "--timestamp", "--preset-mode", "--check-inhibitors",
+]);
+const RO_SYSTEMCTL_MUTATING_SUBS = new Set([
+  "start", "stop", "restart", "reload", "try-restart", "reload-or-restart", "try-reload-or-restart",
+  "enable", "disable", "reenable", "preset", "preset-all", "mask", "unmask", "link", "revert",
+  "add-wants", "add-requires", "daemon-reload", "daemon-reexec", "edit", "set-property",
+  "set-default", "isolate", "reset-failed", "reboot", "poweroff", "halt", "kexec",
+  "suspend", "hibernate", "hybrid-sleep", "kill", "clean", "freeze", "thaw",
+  "import-environment", "unset-environment", "set-environment",
+]);
+const RO_DOCKER_VALUE_FLAGS = new Set([
+  "-H", "--host", "-c", "--context", "--config", "-l", "--log-level",
+  "--tlscacert", "--tlscert", "--tlskey", "--identity", "--url", "--connection",
+  "--root", "--runroot", "--storage-driver", "--storage-opt", "--cgroup-manager",
+  "--events-backend", "--hooks-dir", "--namespace", "--network-cmd-path", "--runtime",
+]);
+const RO_DOCKER_COMPOSE_VALUE_FLAGS = new Set([
+  "-f", "--file", "-p", "--project-name", "--env-file", "--profile", "--project-directory", "--ansi", "--progress",
+]);
+const RO_DOCKER_MUTATING_SUBS = new Set([
+  "run", "create", "rm", "rmi", "stop", "start", "restart", "kill", "pause", "unpause",
+  "build", "buildx", "pull", "push", "exec", "attach", "cp", "rename", "update", "prune",
+  "commit", "import", "load", "save", "tag", "login", "logout", "deploy",
+]);
+const RO_DOCKER_COMPOUND_MUTATING = {
+  system: new Set(["prune", "reset", "renumber", "migrate"]),
+  volume: new Set(["rm", "remove", "create", "prune", "import", "reload"]),
+  network: new Set(["rm", "remove", "create", "prune", "connect", "disconnect", "reload"]),
+  compose: new Set(["up", "down", "start", "stop", "restart", "rm", "pull", "push", "build", "create", "exec", "run", "kill", "pause", "unpause", "cp"]),
+  container: new Set(["run", "create", "rm", "stop", "start", "restart", "kill", "pause", "unpause", "exec", "attach", "cp", "rename", "update", "prune", "commit"]),
+  image: new Set(["rm", "remove", "rmi", "build", "pull", "push", "prune", "import", "load", "save", "tag"]),
+};
+
+function extractSubcommandSkippingFlags(args, valueFlags) {
+  let i = 0;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === "--") {
+      i += 1;
+      break;
+    }
+    if (a.startsWith("-") && a.length > 1) {
+      if (a.includes("=")) {
+        i += 1;
+        continue;
+      }
+      if (valueFlags && valueFlags.has(a)) {
+        i += 2;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    return { sub: a, rest: args.slice(i + 1) };
+  }
+  return i < args.length ? { sub: args[i], rest: args.slice(i + 1) } : { sub: "", rest: [] };
+}
+
+function hasSedWriteCommand(script) {
+  const s = String(script || "");
+  const len = s.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && /[\s;{}]/.test(s[i])) i += 1;
+    if (i >= len) break;
+    if (s[i] === "#") {
+      while (i < len && s[i] !== "\n") i += 1;
+      continue;
+    }
+    // Skip optional sed address / address range (digits, $, /regex/, \XregexX, comma, !)
+    let addrLoop = true;
+    while (addrLoop && i < len) {
+      addrLoop = false;
+      while (i < len && (s[i] === " " || s[i] === "\t" || s[i] === "!")) i += 1;
+      if (i < len && s[i] >= "0" && s[i] <= "9") {
+        while (i < len && s[i] >= "0" && s[i] <= "9") i += 1;
+        addrLoop = true;
+      } else if (i < len && (s[i] === "$" || s[i] === "+" || s[i] === "~")) {
+        i += 1;
+        addrLoop = true;
+      } else if (i < len && (s[i] === "/" || (s[i] === "\\" && i + 1 < len))) {
+        const delim = s[i] === "\\" ? s[++i] : "/";
+        i += 1;
+        while (i < len) {
+          if (s[i] === "\\") { i += 2; continue; }
+          if (s[i] === delim) { i += 1; break; }
+          i += 1;
+        }
+        while (i < len && (s[i] === "I" || s[i] === "i" || s[i] === "M" || s[i] === "m")) i += 1;
+        addrLoop = true;
+      }
+      while (i < len && (s[i] === " " || s[i] === "\t")) i += 1;
+      if (i < len && s[i] === ",") {
+        i += 1;
+        addrLoop = true;
+      }
+    }
+    while (i < len && (s[i] === " " || s[i] === "\t" || s[i] === "!")) i += 1;
+    if (i >= len) break;
+    const cmd = s[i];
+    if (cmd === "{" || cmd === "}" || cmd === ";") {
+      i += 1;
+      continue;
+    }
+    if (cmd === "w" || cmd === "W" || cmd === "e") return true;
+    if ((cmd === "s" || cmd === "y") && i + 1 < len && !/\s/.test(s[i + 1])) {
+      const delim = s[i + 1];
+      i += 2;
+      let parts = 0;
+      while (i < len && parts < 2) {
+        if (s[i] === "\\") { i += 2; continue; }
+        if (s[i] === delim) { parts += 1; i += 1; continue; }
+        i += 1;
+      }
+      while (i < len && s[i] !== ";" && s[i] !== "}" && s[i] !== "\n") {
+        if (cmd === "s" && (s[i] === "w" || s[i] === "W" || s[i] === "e")) return true;
+        i += 1;
+      }
+      continue;
+    }
+    // Advance to next sed command separator (a/i/c/r/R/b/t/l/p/d/etc.)
+    if (cmd === "a" || cmd === "i" || cmd === "c") {
+      while (i < len) {
+        if (s[i] === "\\" && i + 1 < len && s[i + 1] === "\n") { i += 2; continue; }
+        if (s[i] === "\n") { i += 1; break; }
+        i += 1;
+      }
+      continue;
+    }
+    while (i < len && s[i] !== ";" && s[i] !== "}" && s[i] !== "\n") i += 1;
+  }
+  return false;
+}
+
 function checkReadOnlyCommand(command) {
   const raw = String(command || "").trim();
   if (!raw) return { allowed: true, reason: "" };
-  // Strip single/double quoted literals for redirect check only (preserve command substitutions inside double quotes conservatively)
-  const unquotedRedir = raw.replace(/'[^']*'/g, "''").replace(/"(?:\\.|[^"\\])*"/g, '""');
-  const unquoted = raw.replace(/'[^']*'/g, "''").replace(/"(?:\\.|[^"\\$`])*"/g, '""');
+  // Strip single-quoted literals and only those double-quoted literals containing no `$(` or backtick command substitution
+  const unquoted = raw.replace(/'[^']*'/g, "''").replace(/"(?:\\.|[^"\\$`]|\$(?!\())*"/g, '""');
+  if (/(?:^|[^\\])(?:\\\\)*(?:\$\(|`)/.test(unquoted)) {
+    return { allowed: false, reason: "Command substitution ($(...) or backticks) is blocked in Read-Only mode" };
+  }
   const norm = normalizeShellForGuard(unquoted);
 
-  // Allow safe fd redirects like 2>/dev/null, 2>&1, >/dev/null; block file writes via > or >>
-  const withoutSafeRedir = unquotedRedir
-    .replace(/\b[0-2]?>>?\s*\/dev\/null\b/g, "")
-    .replace(/\b2>&1\b/g, "")
-    .replace(/\b1>&2\b/g, "");
-  if (/(?:^|[^<])>>?(?!&)/.test(withoutSafeRedir)) {
+  // Allow safe fd redirects like 2>/dev/null, 2>&1, >/dev/null; anchor end so >/dev/null.txt is never stripped
+  const withoutSafeRedir = unquoted
+    .replace(/(?:^|\s)&?>>?\s*\/dev\/null(?=$|[\s;&|)])/g, " ")
+    .replace(/(?:\b[0-2])?>>?\s*\/dev\/null(?=$|[\s;&|)])/g, "")
+    .replace(/\b2>&1(?=$|[\s;&|)])/g, "")
+    .replace(/\b1>&2(?=$|[\s;&|)])/g, "");
+  if (/(?:^|[^\\])(?:\\\\)*<</.test(unquoted)) {
+    return { allowed: false, reason: "Shell heredoc/here-string (<<) is blocked in Read-Only mode" };
+  }
+  if (/(?:^|[^\\])(?:\\\\)*<>/.test(unquoted)) {
+    return { allowed: false, reason: "Shell read-write redirection (<>) is blocked in Read-Only mode" };
+  }
+  if (/(?:^|[^<])(?:&>>?|>>?)(?!&)/.test(withoutSafeRedir)) {
     return { allowed: false, reason: "Shell output redirection is blocked in Read-Only mode" };
   }
+
+  const analyzed = analyzeShellCommands(raw);
+  for (const info of analyzed) {
+    if (info.wrappers.includes("sudo-shell")) {
+      return { allowed: false, reason: "Interactive sudo shell is blocked in Read-Only mode" };
+    }
+    if (info.wrappers.length > 0) {
+      return { allowed: false, reason: `Execution wrapper '${info.wrappers[0]}' is blocked in Read-Only mode` };
+    }
+    const baseLow = String(info.baseCmd || "").toLowerCase();
+    const isVersionOnly = info.args.length === 1 && (
+      info.args[0] === "--version" ||
+      info.args[0] === "-V" ||
+      (info.args[0] === "-v" && RO_LOWER_V_VERSION_RE.test(baseLow))
+    );
+    if (info.subShellCmds.length > 0 || (isNestedShellBin(baseLow) && !isVersionOnly)) {
+      return { allowed: false, reason: "Nested shell execution blocked in Read-Only mode" };
+    }
+    if (info.baseCmd === "find" && info.args.some((a) => FIND_MUTATING_FLAGS.has(a))) {
+      return { allowed: false, reason: "find -delete/-exec/-execdir/-ok flag blocked in Read-Only mode" };
+    }
+    if (AWK_BINS.has(info.baseCmd)) {
+      const awkText = info.args.join(" ");
+      const awkNoStr = awkText.replace(/"(?:\\.|[^"\\])*"/g, '""');
+      if (/\bsystem\s*\(/.test(awkText) || /\|\s*getline\b|\bgetline\b[^;\n]*</.test(awkText) || /\b(?:print|printf)\b[^;{}]*(?:>>?|\|)/.test(awkNoStr)) {
+        return { allowed: false, reason: "awk system()/getline pipe/redirection blocked in Read-Only mode" };
+      }
+    }
+    if (baseLow === "git") {
+      for (let k = 0; k < info.args.length; k += 1) {
+        const a = info.args[k];
+        if (a === "--") break;
+        if (a === "-c" && k + 1 < info.args.length && RO_GIT_DANGEROUS_CFG_RE.test(info.args[k + 1])) {
+          return { allowed: false, reason: "git -c command/hook override blocked in Read-Only mode" };
+        }
+        if (a.startsWith("-c") && a.length > 2 && RO_GIT_DANGEROUS_CFG_RE.test(a.slice(2))) {
+          return { allowed: false, reason: "git -c command/hook override blocked in Read-Only mode" };
+        }
+      }
+      const { sub, rest } = extractSubcommandSkippingFlags(info.args, RO_GIT_VALUE_FLAGS);
+      if (RO_GIT_MUTATING_SUBS.has(sub)) {
+        return { allowed: false, reason: "git write operation blocked in Read-Only mode" };
+      }
+      if (sub === "stash" && (rest.length === 0 || /^(?:pop|drop|clear|apply|push|save|branch|store)$/.test(rest[0]))) {
+        return { allowed: false, reason: "git write operation blocked in Read-Only mode" };
+      }
+      if (sub === "branch" && rest.some((a) => /^-[a-zA-Z]*[dDmMcC]/.test(a) || /^--(?:delete|move|copy)(?:=|$)/.test(a))) {
+        return { allowed: false, reason: "git write operation blocked in Read-Only mode" };
+      }
+      if (sub === "tag" && rest.some((a) => /^-[a-zA-Z]*[dfsau]/.test(a) || /^--(?:delete|force|sign|annotate)(?:=|$)/.test(a))) {
+        return { allowed: false, reason: "git write operation blocked in Read-Only mode" };
+      }
+    } else if (baseLow === "systemctl") {
+      const { sub } = extractSubcommandSkippingFlags(info.args, RO_SYSTEMCTL_VALUE_FLAGS);
+      if (RO_SYSTEMCTL_MUTATING_SUBS.has(sub)) {
+        return { allowed: false, reason: "systemctl state change blocked in Read-Only mode" };
+      }
+    } else if (baseLow === "docker" || baseLow === "podman") {
+      const { sub, rest } = extractSubcommandSkippingFlags(info.args, RO_DOCKER_VALUE_FLAGS);
+      if (RO_DOCKER_MUTATING_SUBS.has(sub)) {
+        return { allowed: false, reason: `${baseLow} mutation blocked in Read-Only mode` };
+      }
+      if (Object.prototype.hasOwnProperty.call(RO_DOCKER_COMPOUND_MUTATING, sub)) {
+        const subFlags = sub === "compose" ? RO_DOCKER_COMPOSE_VALUE_FLAGS : null;
+        const inner = extractSubcommandSkippingFlags(rest, subFlags);
+        if (RO_DOCKER_COMPOUND_MUTATING[sub].has(inner.sub)) {
+          return { allowed: false, reason: `${baseLow} mutation blocked in Read-Only mode` };
+        }
+      }
+    } else if (baseLow === "curl") {
+      for (let k = 0; k < info.args.length; k += 1) {
+        const a = info.args[k];
+        if (a === "--") break;
+        if (
+          a === "-o" || a === "--output" || a.startsWith("--output=") ||
+          a === "-O" || a === "--remote-name" || a === "--remote-name-all" ||
+          a === "-J" || a === "--remote-header-name" ||
+          a === "-T" || a === "--upload-file" || a.startsWith("--upload-file=") ||
+          a === "-d" || /^--data(?:-(?:raw|binary|urlencode|ascii))?(?:=|$)/.test(a) ||
+          a === "--json" || a.startsWith("--json=") ||
+          a === "-F" || /^--form(?:-string)?(?:=|$)/.test(a) ||
+          a === "-c" || a === "--cookie-jar" || a.startsWith("--cookie-jar=") ||
+          a === "-D" || a === "--dump-header" || a.startsWith("--dump-header=") ||
+          a === "-K" || a === "--config" || a.startsWith("--config=") ||
+          (/^-[a-zA-Z]/.test(a) && /^-[a-zA-Z]*[oOTdFcDJK]/.test(a))
+        ) {
+          return { allowed: false, reason: "curl write/mutating option blocked in Read-Only mode" };
+        }
+        if (a === "-X" || a === "--request") {
+          const method = String(info.args[k + 1] || "").trim().toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            return { allowed: false, reason: "curl non-GET/HEAD request blocked in Read-Only mode" };
+          }
+          k += 1;
+        } else if (a.startsWith("--request=")) {
+          const method = a.slice("--request=".length).trim().toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            return { allowed: false, reason: "curl non-GET/HEAD request blocked in Read-Only mode" };
+          }
+        } else if (/^-X.+$/.test(a)) {
+          const method = a.slice(2).trim().toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            return { allowed: false, reason: "curl non-GET/HEAD request blocked in Read-Only mode" };
+          }
+        }
+      }
+    } else if (baseLow === "wget") {
+      let stdoutOnly = false;
+      let spider = false;
+      for (let k = 0; k < info.args.length; k += 1) {
+        const a = info.args[k];
+        if (a === "--") break;
+        if (a === "--spider") {
+          spider = true;
+          continue;
+        }
+        if (/^--(?:post|body)-/.test(a) || a === "-P" || a === "--directory-prefix" || a.startsWith("--directory-prefix=")) {
+          return { allowed: false, reason: "wget write/mutating option blocked in Read-Only mode" };
+        }
+        if (a === "--method") {
+          const method = String(info.args[k + 1] || "").trim().toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            return { allowed: false, reason: "wget non-GET/HEAD request blocked in Read-Only mode" };
+          }
+          k += 1;
+          continue;
+        }
+        if (a.startsWith("--method=")) {
+          const method = a.slice("--method=".length).trim().toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            return { allowed: false, reason: "wget non-GET/HEAD request blocked in Read-Only mode" };
+          }
+          continue;
+        }
+        if (a === "-O" || a === "--output-document") {
+          const outTarget = info.args[k + 1];
+          if (outTarget !== "-") {
+            return { allowed: false, reason: "wget file output blocked in Read-Only mode (use -O - for stdout)" };
+          }
+          stdoutOnly = true;
+          k += 1;
+          continue;
+        }
+        if (a.startsWith("--output-document=")) {
+          if (a.slice("--output-document=".length) !== "-") {
+            return { allowed: false, reason: "wget file output blocked in Read-Only mode (use -O - for stdout)" };
+          }
+          stdoutOnly = true;
+          continue;
+        }
+        if (/^-[a-zA-Z]*O/.test(a)) {
+          const oIdx = a.indexOf("O");
+          const suffix = a.slice(oIdx + 1);
+          const outTarget = suffix.length > 0 ? suffix : info.args[++k];
+          if (outTarget !== "-") {
+            return { allowed: false, reason: "wget file output blocked in Read-Only mode (use -O - for stdout)" };
+          }
+          stdoutOnly = true;
+          continue;
+        }
+      }
+      if (!stdoutOnly && !spider && info.args.some((a) => a && !a.startsWith("-"))) {
+        return { allowed: false, reason: "wget writes files by default and is blocked in Read-Only mode (use -O - for stdout)" };
+      }
+    } else if (baseLow === "sed" || baseLow === "gsed") {
+      const scripts = [];
+      let sawExplicitScript = false;
+      for (let k = 0; k < info.args.length; k += 1) {
+        const a = info.args[k];
+        if (a === "--") {
+          if (!sawExplicitScript && k + 1 < info.args.length) scripts.push(info.args[k + 1]);
+          break;
+        }
+        if (/^--in-place(?:=|$)/.test(a) || /^-[a-zA-Z]*i/.test(a)) {
+          return { allowed: false, reason: "sed in-place edit blocked in Read-Only mode" };
+        }
+        if (a === "-f" || a === "--file" || a.startsWith("--file=") || /^-[a-zA-Z]*f/.test(a)) {
+          return { allowed: false, reason: "sed script file blocked in Read-Only mode" };
+        }
+        if (a === "-e" || a === "--expression") {
+          sawExplicitScript = true;
+          if (k + 1 < info.args.length) scripts.push(info.args[++k]);
+          continue;
+        }
+        if (a.startsWith("--expression=")) {
+          sawExplicitScript = true;
+          scripts.push(a.slice("--expression=".length));
+          continue;
+        }
+        if (/^-[a-zA-Z]*e/.test(a)) {
+          sawExplicitScript = true;
+          const eIdx = a.indexOf("e");
+          const suffix = a.slice(eIdx + 1);
+          scripts.push(suffix.length > 0 ? suffix : (info.args[++k] || ""));
+          continue;
+        }
+        if (!a.startsWith("-") && !sawExplicitScript) {
+          sawExplicitScript = true;
+          scripts.push(a);
+        }
+      }
+      if (scripts.some((sc) => hasSedWriteCommand(sc))) {
+        return { allowed: false, reason: "sed w/W/e write or execute command blocked in Read-Only mode" };
+      }
+    } else if (baseLow === "tar" || baseLow === "gtar" || baseLow === "bsdtar") {
+      const firstArg = info.args[0] || "";
+      const dashlessMutate = Boolean(firstArg && !firstArg.startsWith("-") && /^[a-zA-Z0-9]+$/.test(firstArg) && /[xcru]/.test(firstArg));
+      const flaggedMutate = info.args.some((a) =>
+        /^-[a-zA-Z]*[xcru]/.test(a) ||
+        /^--(?:extract|get|create|append|update|delete|to-command|checkpoint-action)(?:=|$)/.test(a)
+      );
+      if (dashlessMutate || flaggedMutate) {
+        return { allowed: false, reason: "Archive/transfer write blocked in Read-Only mode" };
+      }
+    } else if (RO_SCRIPT_RUNTIME_RE.test(baseLow)) {
+      if (!isVersionOnly) {
+        return { allowed: false, reason: "Interpreter execution blocked in Read-Only mode (only --version/-V is allowed; use read-only CLI tools or ssh_file)" };
+      }
+    }
+  }
+  const canonCommand = analyzed
+    .filter((c) => c.baseCmd)
+    .map((c) => [c.baseCmd].concat(c.args).join(" "))
+    .join("; ");
 
   const mutatingPatterns = [
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:rm|rmdir|unlink|shred|mv|cp|install|mkdir|mkfifo|mknod|touch|truncate|ln|chmod|chown|chgrp|chattr|setfacl)\b/, msg: "Filesystem mutation command blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?tee\b/, msg: "tee file write blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:dd|mkfs|fdisk|parted|wipefs|mount|umount|swapon|swapoff)\b/, msg: "Disk/mount mutation blocked in Read-Only mode" },
-    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?sed\b[^;&|]*(?:\s-i\b|\s--in-place\b)/, msg: "sed in-place edit blocked in Read-Only mode" },
+    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?sed\b[^;&|]*(?:\s-[a-zA-Z]*i|\s--in-place\b)/, msg: "sed in-place edit blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:apt|apt-get|dpkg|yum|dnf|apk|pacman|zypper|brew|snap)\s+(?:install|remove|purge|upgrade|dist-upgrade|autoremove|add|del|update|-S|-R|-i|-r)\b/, msg: "Package manager mutation blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:pip|pip3|npm|yarn|pnpm|bun|cargo|go)\s+(?:install|uninstall|remove|update|upgrade|add|ci)\b/, msg: "Runtime package mutation blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?systemctl\s+(?:start|stop|restart|reload|try-restart|reload-or-restart|enable|disable|mask|unmask|daemon-reload|edit|set-property|reboot|poweroff|halt|kill)\b/, msg: "systemctl state change blocked in Read-Only mode" },
@@ -1056,14 +1747,15 @@ function checkReadOnlyCommand(command) {
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:useradd|userdel|usermod|groupadd|groupdel|passwd|chpasswd|visudo|adduser|deluser)\b/, msg: "Account mutation blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:ufw|iptables|ip6tables|nft|firewall-cmd)\s+(?!status\b|show\b|list\b|-L\b|-S\b|--list)/, msg: "Firewall mutation blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?crontab\s+(?:-[eru]\b|[^-\s])/, msg: "crontab mutation blocked in Read-Only mode" },
-    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:curl|wget)\b[^;&|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|python|python3|perl|node|ruby)\b/, msg: "Piped remote script execution blocked in Read-Only mode" },
-    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:rsync|scp|sftp|tar\s+[^;&|]*-[a-zA-Z]*[xc]|unzip|gunzip|gzip(?!\s+-c))\b/, msg: "Archive/transfer write blocked in Read-Only mode" },
-    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:python|python3|perl|ruby|node)\s+(?:-[a-zA-Z]*[ce]|--eval)\b/, msg: "Inline interpreter execution blocked in Read-Only mode (use read-only CLI tools or ssh_file)" },
-    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:sh|bash|zsh|dash)\s+-c\b/, msg: "Nested shell -c blocked in Read-Only mode" },
+    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:curl|wget)\b[^;&|]*\|\s*(?:sudo\s+)?(?:sh|r?bash|zsh|dash|ash|ksh\d*|mksh|pdksh|csh|tcsh|fish|pythonw?[0-9.]*|pypy[0-9.]*|perl[0-9.]*|node(?:js)?[0-9.]*|ruby[0-9.]*|php[0-9.]*|lua[0-9.]*|bun|deno)\b/, msg: "Piped remote script execution blocked in Read-Only mode" },
+    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:rsync|scp|sftp|(?:g|bsd)?tar\s+(?:(?:[^;&|]*\s)?-[a-zA-Z]*[xcru]|[a-zA-Z0-9]*[xcru][a-zA-Z0-9]*(?=\s|$)|(?:[^;&|]*\s)?--(?:extract|get|create|append|update|delete|to-command|checkpoint-action)(?==|\s|$))|unzip|gunzip|gzip(?!\s+-c))\b/, msg: "Archive/transfer write blocked in Read-Only mode" },
+    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:pythonw?[0-9.]*|pypy[0-9.]*)(?!\s+(?:--version|-V)(?:\s*$|\s*[;&|]))(?:\s|$|[;&|])/, msg: "Interpreter execution blocked in Read-Only mode (only --version/-V is allowed; use read-only CLI tools or ssh_file)" },
+    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:perl[0-9.]*|ruby[0-9.]*|node(?:js)?[0-9.]*|php[0-9.]*|lua[0-9.]*|bun|deno)(?!\s+(?:--version|-V|-v)(?:\s*$|\s*[;&|]))(?:\s|$|[;&|])/, msg: "Interpreter execution blocked in Read-Only mode (only --version/-V is allowed; use read-only CLI tools or ssh_file)" },
+    { re: /(?:^|[;&|]\s*)(?:sudo\s+)?(?:sh|r?bash|zsh|dash|ash|ksh\d*|mksh|pdksh|csh|tcsh|fish)(?!\s+(?:--version|-V)(?:\s*$|\s*[;&|]))(?:\s|$|[;&|])/, msg: "Nested shell execution blocked in Read-Only mode" },
     { re: /(?:^|[;&|]\s*)(?:sudo\s+)?eval\b/, msg: "eval blocked in Read-Only mode" },
   ];
   for (const r of mutatingPatterns) {
-    if (r.re.test(norm)) {
+    if (r.re.test(norm) || (canonCommand && r.re.test(canonCommand))) {
       return { allowed: false, reason: r.msg };
     }
   }
@@ -1075,7 +1767,17 @@ function checkReadOnlyCommand(command) {
 }
 
 function isProtectedDeletePath(remotePath) {
-  const norm = String(remotePath || "").trim().replace(/\/+/g, "/").replace(/\/$/, "") || "/";
+  const raw = String(remotePath || "").trim();
+  if (!raw) return true;
+  const collapsed = raw.replace(/\/+/g, "/");
+  const isAbs = collapsed.startsWith("/");
+  if (!isAbs && collapsed.split("/").includes("..")) return true;
+  if (collapsed === "~" || /^~\/+(?:\.\/+)*$/.test(collapsed)) return true;
+  if (collapsed.startsWith("~/")) {
+    const sub = path.posix.normalize(collapsed.slice(2)).replace(/\/+$/, "");
+    if (!sub || sub === "." || sub === ".." || sub.startsWith("../")) return true;
+  }
+  const norm = path.posix.normalize(collapsed).replace(/\/+$/, "") || (isAbs ? "/" : ".");
   const blocked = new Set([
     "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64",
     "/media", "/mnt", "/opt", "/proc", "/root", "/run", "/sbin",
@@ -3276,7 +3978,7 @@ function createSshEngine(opts = {}) {
       'else',
       '  sha=""',
       `  if [ -n "$sz" ] && [ "$sz" -gt ${maxBytes} ] && [ "$sz" -le 16777216 ] 2>/dev/null; then`,
-      `    sha=$(${POSIX_SHA256_EXPR})`,
+      `    sha=$( ${POSIX_SHA256_EXPR} )`,
       '  fi',
       '  if [ "${_rx_gz:-0}" = "1" ] && [ -n "$sz" ] && [ "$sz" -gt 8192 ] 2>/dev/null; then',
       '    printf "__RX_META__:%s:%s:gz\\n" "$sz" "$sha"',
@@ -3319,8 +4021,11 @@ function createSshEngine(opts = {}) {
     let buf = Buffer.from(b64Part, "base64");
     if (enc === "gz" && buf.length > 0) {
       try {
-        buf = zlib.gunzipSync(buf);
+        buf = zlib.gunzipSync(buf, { maxOutputLength: maxBytes + 1 });
       } catch (gzErr) {
+        if (gzErr && gzErr.code === "ERR_BUFFER_TOO_LARGE") {
+          return { ok: false, error: "TOO_LARGE", message: redactSecrets(`Decompressed gzip stream for ${remotePath} exceeds max_bytes ${maxBytes}`) };
+        }
         return { ok: false, error: "READ_FAILED", message: redactSecrets(`Failed to decompress gzip stream for ${remotePath}: ${gzErr && gzErr.message ? gzErr.message : "corrupt gzip"}`) };
       }
     }
@@ -3347,7 +4052,7 @@ function createSshEngine(opts = {}) {
       'if [ ! -r "$p" ]; then printf "__RX_ERR__:EACCES\\n"; exit 4; fi',
       'sz=$(stat -c %s "$p" 2>/dev/null || stat -f %z "$p" 2>/dev/null || wc -c < "$p" 2>/dev/null | tr -d " \\t\\r\\n")',
       'sha=""',
-      `if [ -n "$sz" ] && [ "$sz" -le 16777216 ] 2>/dev/null; then sha=$(${POSIX_SHA256_EXPR}); fi`,
+      `if [ -n "$sz" ] && [ "$sz" -le 16777216 ] 2>/dev/null; then sha=$( ${POSIX_SHA256_EXPR} ); fi`,
       'if [ "${_rx_gz:-0}" = "1" ] && [ -n "$sz" ] && [ "$sz" -gt 8192 ] 2>/dev/null; then',
       '  printf "__RX_SLICE__:%s:%s:gz\\n" "$sz" "$sha"',
       `  if [ "\${_rx_b64w:-0}" = "1" ]; then LC_ALL=C sed -n '${startLine},${probeEnd}p;${probeEnd}q' < "$p" | head -c ${limitPlus} | gzip -c | base64 -w 0; else LC_ALL=C sed -n '${startLine},${probeEnd}p;${probeEnd}q' < "$p" | head -c ${limitPlus} | gzip -c | base64 | tr -d '\\r\\n'; fi`,
@@ -3388,8 +4093,11 @@ function createSshEngine(opts = {}) {
     let buf = Buffer.from(b64Part, "base64");
     if (enc === "gz" && buf.length > 0) {
       try {
-        buf = zlib.gunzipSync(buf);
+        buf = zlib.gunzipSync(buf, { maxOutputLength: maxBytes + 1 });
       } catch (gzErr) {
+        if (gzErr && gzErr.code === "ERR_BUFFER_TOO_LARGE") {
+          return { ok: false, error: "TOO_LARGE", message: redactSecrets(`Decompressed gzip slice for ${remotePath} exceeds max_bytes ${maxBytes}`) };
+        }
         return { ok: false, error: "READ_FAILED", message: redactSecrets(`Failed to decompress gzip slice for ${remotePath}: ${gzErr && gzErr.message ? gzErr.message : "corrupt gzip"}`) };
       }
     }
@@ -3430,15 +4138,15 @@ function createSshEngine(opts = {}) {
         'd=$(dirname -- "$p")',
         createDirs ? 'mkdir -p -- "$d" || exit 11' : 'if [ ! -d "$d" ]; then echo "__RX_ERR__:ENOTDIR"; exit 11; fi',
         expectedSha
-          ? `if [ -e "$p" ]; then cur_sha=$(${POSIX_SHA256_EXPR}); if [ -n "$cur_sha" ] && [ "$cur_sha" != ${shellSingleQuote(expectedSha)} ]; then echo "__RX_ERR__:SHA_MISMATCH:\${cur_sha}"; exit 12; fi; fi`
+          ? `if [ -e "$p" ]; then cur_sha=$( ${POSIX_SHA256_EXPR} ); if [ -n "$cur_sha" ] && [ "$cur_sha" != ${shellSingleQuote(expectedSha)} ]; then echo "__RX_ERR__:SHA_MISMATCH:\${cur_sha}"; exit 12; fi; fi`
           : "",
-        'tmp="${p}.rudex.tmp.$$"',
+        'tmp=$(mktemp "${p}.rudex.tmp.XXXXXX" 2>/dev/null) || { (umask 077; set -C; : > "${p}.rudex.tmp.$$") 2>/dev/null && tmp="${p}.rudex.tmp.$$"; } || exit 12',
         writeStmt,
         backup
           ? 'if [ -f "$p" ]; then cp -p "$p" "${p}.rudex.bak" 2>/dev/null || cp "$p" "${p}.rudex.bak" 2>/dev/null || true; chmod --reference="$p" "$tmp" 2>/dev/null || { _m=$(stat -c %a "$p" 2>/dev/null || stat -f %Lp "$p" 2>/dev/null || echo ""); [ -n "$_m" ] && chmod "$_m" "$tmp" 2>/dev/null || true; }; fi'
           : 'if [ -f "$p" ]; then chmod --reference="$p" "$tmp" 2>/dev/null || { _m=$(stat -c %a "$p" 2>/dev/null || stat -f %Lp "$p" 2>/dev/null || echo ""); [ -n "$_m" ] && chmod "$_m" "$tmp" 2>/dev/null || true; }; fi',
         'mv -f "$tmp" "$p" || { rm -f "$tmp"; exit 14; }',
-        `sha=$(${POSIX_SHA256_EXPR})`,
+        `sha=$( ${POSIX_SHA256_EXPR} )`,
         'sz=$(stat -c %s "$p" 2>/dev/null || stat -f %z "$p" 2>/dev/null || wc -c < "$p" 2>/dev/null | awk \'{print $1}\')',
         'echo "__RX_WROTE__:${sz}:${sha}"',
       ].filter(Boolean);
@@ -3991,11 +4699,13 @@ function createSshEngine(opts = {}) {
     const toRes = isToLocal ? { ok: true, host: null } : resolveHostQuery(cfg.hosts, toHostRaw, { onlyAttached: true });
     if (!toRes.ok) return toRes;
 
-    if (toRes.host && (cfg.readOnlyAll || toRes.host.readOnly)) {
+    if ((toRes.host && (cfg.readOnlyAll || toRes.host.readOnly)) || (isToLocal && cfg.readOnlyAll)) {
       return {
         ok: false,
         error: "READ_ONLY_BLOCKED",
-        message: `[${toRes.host.badge}] Transfer destination is in Read-Only mode.`,
+        message: toRes.host
+          ? `[${toRes.host.badge}] Transfer destination is in Read-Only mode.`
+          : "Local transfer destination is blocked while Read-Only mode (readOnlyAll) is active.",
       };
     }
 
@@ -4069,11 +4779,21 @@ function createSshEngine(opts = {}) {
       const mm = /^__RX_SMALL__:(\d+):(gz|raw)$/.exec(meta);
       if (!mm) return { fallback: true };
       const expectedSz = parseInt(mm[1], 10);
+      if (!Number.isFinite(expectedSz) || expectedSz < 0 || expectedSz > maxBytes) {
+        return { ok: false, error: "TOO_LARGE", message: `Remote file exceeds max_bytes ${maxBytes}` };
+      }
       const enc = mm[2];
       const b64 = nl >= 0 ? out.slice(nl + 1).replace(/\s+/g, "") : "";
       let buf = b64.length > 0 ? Buffer.from(b64, "base64") : Buffer.alloc(0);
       if (enc === "gz" && buf.length > 0) {
-        try { buf = zlib.gunzipSync(buf); } catch { return { fallback: true }; }
+        try {
+          buf = zlib.gunzipSync(buf, { maxOutputLength: expectedSz + 1 });
+        } catch (gzErr) {
+          if (gzErr && gzErr.code === "ERR_BUFFER_TOO_LARGE") {
+            return { ok: false, error: "TOO_LARGE", message: redactSecrets(`Decompressed gzip payload for ${remotePath} exceeds max size ${expectedSz}`) };
+          }
+          return { fallback: true };
+        }
       }
       if (buf.length !== expectedSz) return { fallback: true };
       return { ok: true, buffer: buf, bytes: buf.length, compressed: enc === "gz", transport: r.transport || "pool" };
@@ -4090,10 +4810,29 @@ function createSshEngine(opts = {}) {
         const localBuf = fsMod.readFileSync(fullLocal);
         const localSha = crypto.createHash("sha256").update(localBuf).digest("hex");
         const wr = await writeRemoteFileBytes(toRes.host, cfg, toPath, localBuf, { backup: Boolean(args.backup), timeoutMs });
-        recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: Boolean(wr.ok), bytes: localBuf.length, ms: Date.now() - t0 });
         if (!wr.ok) {
+          recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: false, bytes: localBuf.length, ms: Date.now() - t0 });
           return { ok: false, error: wr.error === "CMD_TIMEOUT" ? "CMD_TIMEOUT" : "TRANSFER_FAILED", message: wr.message || "TRANSFER_ERROR" };
         }
+        if (wr.sha256 && String(wr.sha256).toLowerCase() !== localSha) {
+          recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: false, bytes: localBuf.length, ms: Date.now() - t0 });
+          return {
+            ok: false,
+            error: "CHECKSUM_MISMATCH",
+            message: `SHA-256 checksum mismatch (expected ${localSha}, remote ${wr.sha256})`,
+            direction: "local->vps",
+            from: `local:${fullLocal}`,
+            to: `${toRes.host.id}:${toPath}`,
+            bytes: wr.bytes,
+            sha256: localSha,
+            remoteSha256: wr.sha256,
+            verified: false,
+            compressed: Boolean(wr.compressed),
+            transport: wr.transport || "pool",
+            durationMs: Date.now() - t0,
+          };
+        }
+        recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: true, bytes: localBuf.length, ms: Date.now() - t0 });
         return {
           ok: true,
           direction: "local->vps",
@@ -4110,17 +4849,38 @@ function createSshEngine(opts = {}) {
       }
       const compress = resolveCompress(fullLocal, st.size, [toRes.host]);
 
+      let expectedSha = "";
+      try {
+        expectedSha = await new Promise((resolve, reject) => {
+          const preHash = crypto.createHash("sha256");
+          const preRs = fsMod.createReadStream(fullLocal);
+          preRs.on("error", reject);
+          preRs.on("data", (c) => preHash.update(c));
+          preRs.on("end", () => resolve(preHash.digest("hex")));
+        });
+      } catch (err) {
+        recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: false, ms: Date.now() - t0 });
+        return {
+          ok: false,
+          error: "TRANSFER_FAILED",
+          message: redactSecrets(err && err.message ? err.message : "TRANSFER_ERROR"),
+        };
+      }
+
       const hash = crypto.createHash("sha256");
       const qTo = shellSingleQuote(toPath);
+      const posixShaTmpExpr = POSIX_SHA256_EXPR.replace(/"\$p"/g, '"$tmp"');
       const recvScript = [
         `p=${qTo}`,
         'mkdir -p -- "$(dirname -- "$p")" || exit 11',
-        'tmp="${p}.rudex.tmp.$$"',
+        'umask 077',
+        'tmp=$(mktemp "${p}.rudex.tmp.XXXXXX" 2>/dev/null) || { (umask 077; set -C; : > "${p}.rudex.tmp.$$") 2>/dev/null && tmp="${p}.rudex.tmp.$$"; } || exit 12',
         compress ? 'gzip -dc > "$tmp" || { rm -f "$tmp"; exit 13; }' : 'cat > "$tmp" || { rm -f "$tmp"; exit 13; }',
+        `sha=$( ${posixShaTmpExpr} | tr 'A-F' 'a-f' )`,
+        expectedSha ? `if [ -n "$sha" ] && [ "$sha" != ${shellSingleQuote(expectedSha)} ]; then rm -f "$tmp"; echo "__RX_ERR__:CHECKSUM_MISMATCH:\${sha}"; exit 15; fi` : "",
+        'sz=$(wc -c < "$tmp" 2>/dev/null | awk \'{print $1}\')',
         args.backup ? '[ -f "$p" ] && cp -p "$p" "${p}.rudex.bak" 2>/dev/null || true' : "",
         'mv -f "$tmp" "$p" || { rm -f "$tmp"; exit 14; }',
-        `sha=$(${POSIX_SHA256_EXPR})`,
-        'sz=$(wc -c < "$p" 2>/dev/null | awk \'{print $1}\')',
         'echo "__RX_TX__:${sz}:${sha}"',
       ].filter(Boolean).join("; ");
 
@@ -4180,14 +4940,51 @@ function createSshEngine(opts = {}) {
           message: redactSecrets(err && err.message ? err.message : "TRANSFER_ERROR"),
         };
       }
+      const localSha = hash.digest("hex");
+      const mm = /__RX_ERR__:CHECKSUM_MISMATCH:([a-fA-F0-9]*)/.exec(res.out);
+      if (mm) {
+        const mismatchSha = mm[1] || "";
+        recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: false, bytes: res.bytes, ms: Date.now() - t0 });
+        return {
+          ok: false,
+          error: "CHECKSUM_MISMATCH",
+          message: `SHA-256 checksum mismatch before commit (expected ${expectedSha || localSha}, remote ${mismatchSha || "unknown"})`,
+          direction: "local->vps",
+          from: `local:${fullLocal}`,
+          to: `${toRes.host.id}:${toPath}`,
+          bytes: res.bytes,
+          sha256: localSha,
+          remoteSha256: mismatchSha || undefined,
+          verified: false,
+          compressed: compress,
+          durationMs: Date.now() - t0,
+        };
+      }
       const m = /__RX_TX__:(\d*):([a-fA-F0-9]*)/.exec(res.out);
       const ok = res.code === 0 && Boolean(m);
       const remoteSha = (m && m[2]) || "";
-      recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok, bytes: res.bytes, ms: Date.now() - t0 });
       if (!ok) {
+        recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: false, bytes: res.bytes, ms: Date.now() - t0 });
         return { ok: false, error: "TRANSFER_FAILED", message: redactSecrets(res.err || classifySshFailure(res.err, res.code)) };
       }
-      const localSha = hash.digest("hex");
+      if (remoteSha && (remoteSha.toLowerCase() !== localSha || (expectedSha && remoteSha.toLowerCase() !== expectedSha))) {
+        recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: false, bytes: res.bytes, ms: Date.now() - t0 });
+        return {
+          ok: false,
+          error: "CHECKSUM_MISMATCH",
+          message: `SHA-256 checksum mismatch (expected ${localSha}, remote ${remoteSha})`,
+          direction: "local->vps",
+          from: `local:${fullLocal}`,
+          to: `${toRes.host.id}:${toPath}`,
+          bytes: res.bytes,
+          sha256: localSha,
+          remoteSha256: remoteSha,
+          verified: false,
+          compressed: compress,
+          durationMs: Date.now() - t0,
+        };
+      }
+      recordHistory({ tool: "ssh_transfer", host: `local->${toRes.host.id}`, ok: true, bytes: res.bytes, ms: Date.now() - t0 });
       return {
         ok: true,
         direction: "local->vps",
@@ -4205,8 +5002,23 @@ function createSshEngine(opts = {}) {
     // 2) vps -> local
     if (fromRes.host && isToLocal) {
       const fullLocal = path.resolve(expandTilde(toPath, homeDir));
+      const hasSymlinkDest = (targetPath) => {
+        if (typeof fsMod.lstatSync !== "function") return false;
+        for (const p of [targetPath, path.dirname(targetPath)]) {
+          try {
+            if (fsMod.lstatSync(p).isSymbolicLink()) return true;
+          } catch (stErr) {
+            if (stErr && (stErr.code === "ENOENT" || stErr.code === "ENOTDIR")) continue;
+            return true;
+          }
+        }
+        return false;
+      };
+      if (hasSymlinkDest(fullLocal)) {
+        return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write transfer destination symlink: ${fullLocal}` };
+      }
       fsMod.mkdirSync(path.dirname(fullLocal), { recursive: true });
-      const tmpLocal = `${fullLocal}.rudex.tmp.${process.pid}.${Date.now()}`;
+      const tmpLocal = `${fullLocal}.rudex.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}`;
       if (hasReadyPoolWorker(fromRes.host)) {
         const pr = await tryReadSmallTransferViaPool(fromRes.host, fromPath);
         if (!pr.fallback) {
@@ -4215,10 +5027,22 @@ function createSshEngine(opts = {}) {
             return pr;
           }
           try {
-            fsMod.writeFileSync(tmpLocal, pr.buffer);
-            fsMod.renameSync(tmpLocal, fullLocal);
+            if (hasSymlinkDest(fullLocal)) {
+              return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write transfer destination symlink: ${fullLocal}` };
+            }
+            fsMod.writeFileSync(tmpLocal, pr.buffer, { flag: "wx" });
+            renameSyncWithRetry(fsMod, tmpLocal, fullLocal, () => {
+              if (hasSymlinkDest(fullLocal)) {
+                const sErr = new Error("SYMLINK_NOT_ALLOWED");
+                sErr.code = "SYMLINK_NOT_ALLOWED";
+                throw sErr;
+              }
+            });
           } catch (err) {
             try { if (fsMod.existsSync(tmpLocal)) fsMod.unlinkSync(tmpLocal); } catch {}
+            if (err && err.code === "SYMLINK_NOT_ALLOWED") {
+              return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write transfer destination symlink: ${fullLocal}` };
+            }
             return { ok: false, error: "TRANSFER_FAILED", message: redactSecrets(err && err.message ? err.message : "TRANSFER_ERROR") };
           }
           const sha = crypto.createHash("sha256").update(pr.buffer).digest("hex");
@@ -4246,10 +5070,11 @@ function createSshEngine(opts = {}) {
       const hash = crypto.createHash("sha256");
       let bytes = 0;
       let tooLarge = false;
+      let renamedLocal = false;
       try {
         const res = await new Promise((resolve, reject) => {
           const proc = spawnFn(sshBin, baseArgs.concat([sendCmd]), { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" });
-          const ws = fsMod.createWriteStream(tmpLocal);
+          const ws = fsMod.createWriteStream(tmpLocal, { flags: "wx" });
           const gunzip = compress ? zlib.createGunzip() : null;
           const srcStream = gunzip ? proc.stdout.pipe(gunzip) : proc.stdout;
           let err = "";
@@ -4309,7 +5134,14 @@ function createSshEngine(opts = {}) {
           recordHistory({ tool: "ssh_transfer", host: `${fromRes.host.id}->local`, ok: false, ms: Date.now() - t0 });
           return { ok: false, error: res.code === 2 ? "ENOENT" : "TRANSFER_FAILED", message: msg };
         }
-        fsMod.renameSync(tmpLocal, fullLocal);
+        renameSyncWithRetry(fsMod, tmpLocal, fullLocal, () => {
+          if (hasSymlinkDest(fullLocal)) {
+            const sErr = new Error("SYMLINK_NOT_ALLOWED");
+            sErr.code = "SYMLINK_NOT_ALLOWED";
+            throw sErr;
+          }
+        });
+        renamedLocal = true;
         const sha = hash.digest("hex");
         recordHistory({ tool: "ssh_transfer", host: `${fromRes.host.id}->local`, ok: true, bytes, ms: Date.now() - t0 });
         return {
@@ -4323,13 +5155,19 @@ function createSshEngine(opts = {}) {
           durationMs: Date.now() - t0,
         };
       } catch (err) {
-        try { if (fsMod.existsSync(tmpLocal)) fsMod.unlinkSync(tmpLocal); } catch {}
+        if (err && err.code === "SYMLINK_NOT_ALLOWED") {
+          return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write transfer destination symlink: ${fullLocal}` };
+        }
         recordHistory({ tool: "ssh_transfer", host: `${fromRes.host.id}->local`, ok: false, ms: Date.now() - t0 });
         return {
           ok: false,
           error: (err && err.code === "CMD_TIMEOUT") ? "CMD_TIMEOUT" : "TRANSFER_FAILED",
           message: redactSecrets(err && err.message ? err.message : "TRANSFER_ERROR"),
         };
+      } finally {
+        if (!renamedLocal) {
+          try { if (fsMod.existsSync(tmpLocal)) fsMod.unlinkSync(tmpLocal); } catch {}
+        }
       }
     }
 
@@ -4371,11 +5209,12 @@ function createSshEngine(opts = {}) {
     const recvScript = [
       `p=${qTo}`,
       'mkdir -p -- "$(dirname -- "$p")" || exit 11',
-      'tmp="${p}.rudex.tmp.$$"',
+      'umask 077',
+      'tmp=$(mktemp "${p}.rudex.tmp.XXXXXX" 2>/dev/null) || { (umask 077; set -C; : > "${p}.rudex.tmp.$$") 2>/dev/null && tmp="${p}.rudex.tmp.$$"; } || exit 12',
       compress ? 'gzip -dc > "$tmp" || { rm -f "$tmp"; exit 13; }' : 'cat > "$tmp" || { rm -f "$tmp"; exit 13; }',
       args.backup ? '[ -f "$p" ] && cp -p "$p" "${p}.rudex.bak" 2>/dev/null || true' : "",
       'mv -f "$tmp" "$p" || { rm -f "$tmp"; exit 14; }',
-      `sha=$(${POSIX_SHA256_EXPR})`,
+      `sha=$( ${POSIX_SHA256_EXPR} )`,
       'sz=$(wc -c < "$p" 2>/dev/null | awk \'{print $1}\')',
       'echo "__RX_TX__:${sz}:${sha}"',
     ].filter(Boolean).join("; ");
@@ -4862,17 +5701,45 @@ function tightenKeyFilePermissions(filePath, opts = {}) {
   const spawnSyncFn = opts.spawnSyncFn || cp.spawnSync;
   const sysRoot = env.SystemRoot || "C:\\Windows";
   const icacls = path.join(sysRoot, "System32", "icacls.exe");
+  const whoami = path.join(sysRoot, "System32", "whoami.exe");
+  const useSidCache = !opts.spawnSyncFn && (!opts.env || opts.env === process.env);
+  let sid = useSidCache ? (tightenKeyFilePermissions._cachedSid || "") : "";
+  if (!sid) {
+    try {
+      const wr = spawnSyncFn(whoami, ["/user", "/fo", "csv", "/nh"], {
+        encoding: "utf8",
+        timeout: 4000,
+        windowsHide: true,
+        shell: false,
+      });
+      const sm = !wr.error && wr.status === 0 ? /\b(S-1-\d+(?:-\d+)+)\b/.exec(String(wr.stdout || "")) : null;
+      if (sm) {
+        sid = sm[1];
+        if (useSidCache) tightenKeyFilePermissions._cachedSid = sid;
+      }
+    } catch {}
+  }
   let user = String(env.USERNAME || "").trim();
   if (!user) {
     try { user = os.userInfo().username; } catch {}
   }
-  if (!user) return { ok: false, method: "icacls", error: "USER_UNKNOWN" };
   const domain = String(env.USERDOMAIN || "").trim();
-  const candidates = domain ? [`${domain}\\${user}`, user] : [user];
+  const candidates = [];
+  if (sid) candidates.push(`*${sid}`);
+  if (user) {
+    if (domain) candidates.push(`${domain}\\${user}`);
+    candidates.push(user);
+  }
+  if (candidates.length === 0) return { ok: false, method: "icacls", error: "USER_UNKNOWN" };
+  let isDir = Boolean(opts.isDirectory);
+  if (!isDir && typeof fsMod.statSync === "function") {
+    try { isDir = fsMod.statSync(filePath).isDirectory(); } catch {}
+  }
+  const permSpec = isDir ? "(OI)(CI)(F)" : "(F)";
   let lastErr = "";
   for (const acct of candidates) {
     try {
-      const r = spawnSyncFn(icacls, [filePath, "/inheritance:r", "/grant:r", `${acct}:(F)`], {
+      const r = spawnSyncFn(icacls, [filePath, "/inheritance:r", "/grant:r", `${acct}:${permSpec}`], {
         encoding: "utf8",
         timeout: 4000,
         windowsHide: true,
@@ -4887,6 +5754,40 @@ function tightenKeyFilePermissions(filePath, opts = {}) {
     }
   }
   return { ok: false, method: "icacls", error: lastErr.slice(0, 160) };
+}
+
+function hasSymlinkPathOrParent(targetPath, fsMod) {
+  if (!fsMod || typeof fsMod.lstatSync !== "function") return false;
+  for (const p of [targetPath, path.dirname(targetPath)]) {
+    try {
+      if (fsMod.lstatSync(p).isSymbolicLink()) return true;
+    } catch (stErr) {
+      if (stErr && (stErr.code === "ENOENT" || stErr.code === "ENOTDIR")) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+function renameSyncWithRetry(fsMod, srcPath, destPath, beforeAttempt) {
+  const maxAttempts = 4;
+  const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+  let lastErr = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (typeof beforeAttempt === "function") beforeAttempt();
+    try {
+      fsMod.renameSync(srcPath, destPath);
+      return;
+    } catch (renErr) {
+      lastErr = renErr;
+      const code = renErr && renErr.code ? String(renErr.code) : "";
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw renErr;
+      if (attempt < maxAttempts - 1 && spinBuf) {
+        try { Atomics.wait(spinBuf, 0, 0, Math.min(24, 8 * (attempt + 1))); } catch {}
+      }
+    }
+  }
+  throw lastErr || new Error("RENAME_FAILED");
 }
 
 function ensurePrivateDir(dirPath, fsMod, platform) {
@@ -4928,7 +5829,14 @@ function ensureRudexSshKeypair(opts = {}) {
     try {
       const pubNorm = normalizeAuthorizedPublicKey(fsMod.readFileSync(publicKeyPath, "utf8"));
       if (pubNorm) {
-        tightenKeyFilePermissions(privateKeyPath, opts);
+        const aclRes = tightenKeyFilePermissions(privateKeyPath, opts);
+        if (!aclRes || !aclRes.ok) {
+          return {
+            ok: false,
+            error: "KEY_ACL_FAILED",
+            message: redactSecrets(`Failed to restrict existing private key file permissions: ${(aclRes && aclRes.error) || "ACL_FAILED"}`),
+          };
+        }
         return {
           ok: true,
           keyName,
@@ -4963,22 +5871,40 @@ function ensureRudexSshKeypair(opts = {}) {
       });
       if (!r.error && r.status === 0 && fsMod.existsSync(privateKeyPath) && fsMod.existsSync(publicKeyPath)) {
         generated = true;
+      } else {
+        for (const p of [privateKeyPath, publicKeyPath]) {
+          try {
+            if (typeof fsMod.lstatSync === "function" && fsMod.lstatSync(p).isSymbolicLink()) continue;
+            if (fsMod.existsSync(p)) fsMod.unlinkSync(p);
+          } catch {}
+        }
       }
     } catch {}
   }
 
   if (!generated) {
     try {
+      if (hasSymlinkPathOrParent(privateKeyPath, fsMod) || hasSymlinkPathOrParent(publicKeyPath, fsMod)) {
+        return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: "Refusing to write SSH keypair to symlink path" };
+      }
       const pair = encodeOpenSshEd25519Keypair(comment);
-      fsMod.writeFileSync(privateKeyPath, pair.privateKeyPem, { encoding: "utf8", mode: 0o600 });
-      fsMod.writeFileSync(publicKeyPath, `${pair.publicKeyLine}\n`, { encoding: "utf8", mode: 0o644 });
+      fsMod.writeFileSync(privateKeyPath, pair.privateKeyPem, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      fsMod.writeFileSync(publicKeyPath, `${pair.publicKeyLine}\n`, { encoding: "utf8", mode: 0o644, flag: "wx" });
       generated = true;
     } catch (err) {
       return { ok: false, error: "KEYGEN_FAILED", message: redactSecrets(err && err.message ? err.message : "Failed to generate Ed25519 SSH keypair") };
     }
   }
 
-  tightenKeyFilePermissions(privateKeyPath, opts);
+  const aclRes = tightenKeyFilePermissions(privateKeyPath, opts);
+  if (!aclRes || !aclRes.ok) {
+    try { if (fsMod.existsSync(privateKeyPath)) fsMod.unlinkSync(privateKeyPath); } catch {}
+    return {
+      ok: false,
+      error: "KEY_ACL_FAILED",
+      message: redactSecrets(`Failed to restrict private key file permissions: ${(aclRes && aclRes.error) || "ACL_FAILED"}`),
+    };
+  }
   if (plat !== "win32") {
     try { fsMod.chmodSync(publicKeyPath, 0o644); } catch {}
   }
@@ -5255,7 +6181,15 @@ function saveImportedPrivateKey(rawKeyText, opts = {}) {
   } catch (err) {
     return { ok: false, error: "KEY_WRITE_FAILED", message: redactSecrets(err && err.message ? err.message : "Failed to write private key file") };
   }
-  tightenKeyFilePermissions(privateKeyPath, opts);
+  const aclRes = tightenKeyFilePermissions(privateKeyPath, opts);
+  if (!aclRes || !aclRes.ok) {
+    try { if (fsMod.existsSync(privateKeyPath)) fsMod.unlinkSync(privateKeyPath); } catch {}
+    return {
+      ok: false,
+      error: "KEY_ACL_FAILED",
+      message: redactSecrets(`Failed to restrict private key file permissions: ${(aclRes && aclRes.error) || "ACL_FAILED"}`),
+    };
+  }
 
   let publicKey = "";
   let fingerprint = "";
@@ -5309,9 +6243,10 @@ function buildAuthorizedKeysInstallSnippet(publicKeyLine) {
     'd="$HOME/.ssh"',
     'ak="$d/authorized_keys"',
     `k=${shellSingleQuote(pub.line)}`,
-    `kb=${shellSingleQuote(pub.core)}`,
+    `kt=${shellSingleQuote(pub.type)}`,
+    `kb=${shellSingleQuote(pub.blob)}`,
     'mkdir -p "$d" && chmod 700 "$d" && touch "$ak" && chmod 600 "$ak" || exit 11',
-    'if ! grep -Fq "$kb" "$ak" 2>/dev/null; then [ -s "$ak" ] && [ "$(tail -c 1 "$ak" 2>/dev/null | wc -l | tr -d " ")" = "0" ] && printf "\\n" >> "$ak"; printf "%s\\n" "$k" >> "$ak" || exit 12; fi',
+    'if ! awk -v kt="$kt" -v kb="$kb" \'$1 == kt && $2 == kb { found = 1; exit } END { exit(found ? 0 : 1) }\' "$ak" 2>/dev/null; then [ -s "$ak" ] && [ "$(tail -c 1 "$ak" 2>/dev/null | wc -l | tr -d " ")" = "0" ] && printf "\\n" >> "$ak"; printf "%s\\n" "$k" >> "$ak" || exit 12; fi',
     'command -v restorecon >/dev/null 2>&1 && restorecon -RF "$d" 2>/dev/null || true',
   ].join("; ");
 }
@@ -5550,7 +6485,13 @@ function recordKnownHostEntry(host, port, hostKeyLine, opts = {}) {
   const knownHostsPath = opts.knownHostsPath ? path.resolve(opts.knownHostsPath) : path.join(sshDir, "known_hosts");
 
   try {
+    if (hasSymlinkPathOrParent(knownHostsPath, fsMod)) {
+      return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write symlinked known_hosts path: ${knownHostsPath}` };
+    }
     ensurePrivateDir(path.dirname(knownHostsPath), fsMod, plat);
+    if (hasSymlinkPathOrParent(knownHostsPath, fsMod)) {
+      return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write symlinked known_hosts path: ${knownHostsPath}` };
+    }
     const existingRaw = fsMod.existsSync(knownHostsPath) ? fsMod.readFileSync(knownHostsPath, "utf8") : "";
     const lines = existingRaw ? existingRaw.replace(/\r\n?/g, "\n").split("\n") : [];
     if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
@@ -5596,13 +6537,30 @@ function recordKnownHostEntry(host, port, hostKeyLine, opts = {}) {
 
     nextLines.push(`${hostPattern} ${hk.core}`);
     const tmpPath = `${knownHostsPath}.rudex.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
-    fsMod.writeFileSync(tmpPath, `${nextLines.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
-    fsMod.renameSync(tmpPath, knownHostsPath);
+    let renamed = false;
+    try {
+      fsMod.writeFileSync(tmpPath, `${nextLines.join("\n")}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      renameSyncWithRetry(fsMod, tmpPath, knownHostsPath, () => {
+        if (hasSymlinkPathOrParent(knownHostsPath, fsMod)) {
+          const sErr = new Error("SYMLINK_NOT_ALLOWED");
+          sErr.code = "SYMLINK_NOT_ALLOWED";
+          throw sErr;
+        }
+      });
+      renamed = true;
+    } finally {
+      if (!renamed) {
+        try { if (fsMod.existsSync(tmpPath)) fsMod.unlinkSync(tmpPath); } catch {}
+      }
+    }
     if (plat !== "win32") {
       try { fsMod.chmodSync(knownHostsPath, 0o600); } catch {}
     }
     return { ok: true, status, hostPattern, fingerprint, knownHostsPath };
   } catch (err) {
+    if (err && err.code === "SYMLINK_NOT_ALLOWED") {
+      return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write symlinked known_hosts path: ${knownHostsPath}` };
+    }
     return { ok: false, error: "KNOWN_HOSTS_WRITE_FAILED", message: redactSecrets(err && err.message ? err.message : "Failed to update known_hosts") };
   }
 }
@@ -5612,49 +6570,142 @@ function recordKnownHostEntry(host, port, hostKeyLine, opts = {}) {
  * The secret stays strictly in the spawned child's `RUDEX_SSH_ASKPASS_SECRET` env var (never written to disk or argv).
  * Rejects host-key yes/no and passphrase prompts so login passwords are never misdirected.
  */
+const WIN_ASKPASS_CS_SRC = [
+  "using System;",
+  "using System.IO;",
+  "using System.Text;",
+  "using System.Text.RegularExpressions;",
+  "internal static class RudexAskPass {",
+  "  private static int Main(string[] args) {",
+  "    string p = (args != null && args.Length > 0 && args[0] != null) ? args[0] : \"\";",
+  "    if (Regex.IsMatch(p, \"yes/no|fingerprint|authenticity|passphrase\", RegexOptions.IgnoreCase)) return 1;",
+  "    string secret = Environment.GetEnvironmentVariable(\"RUDEX_SSH_ASKPASS_SECRET\") ?? \"\";",
+  "    byte[] data = new UTF8Encoding(false).GetBytes(secret + \"\\n\");",
+  "    using (Stream stdout = Console.OpenStandardOutput()) {",
+  "      stdout.Write(data, 0, data.Length);",
+  "      stdout.Flush();",
+  "    }",
+  "    return 0;",
+  "  }",
+  "}",
+  "",
+].join("\n");
+
+let _cachedWinAskpassExeBuf = null;
+
+function buildNativeWinAskpassExe(dir, baseEnv, opts) {
+  const spawnSyncFn = opts.spawnSyncFn || cp.spawnSync;
+  const allowCache = !opts.spawnSyncFn;
+  const exePath = path.join(dir, "askpass.exe");
+  if (allowCache && _cachedWinAskpassExeBuf) {
+    fs.writeFileSync(exePath, _cachedWinAskpassExeBuf, { flag: "wx" });
+    return exePath;
+  }
+  const sysRoot = baseEnv.SystemRoot || process.env.SystemRoot || "C:\\Windows";
+  const cscCandidates = [
+    path.join(sysRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
+    path.join(sysRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe"),
+  ];
+  const csc = cscCandidates.find((p) => {
+    try { return fs.existsSync(p); } catch { return false; }
+  });
+  if (!csc) return "";
+  const csPath = path.join(dir, "askpass.cs");
+  try {
+    fs.writeFileSync(csPath, WIN_ASKPASS_CS_SRC, { encoding: "utf8", flag: "wx" });
+    const r = spawnSyncFn(csc, ["/nologo", "/optimize+", "/langversion:5", "/target:exe", `/out:${exePath}`, csPath], {
+      windowsHide: true,
+      timeout: 15000,
+      shell: false,
+    });
+    if (r.error || r.status !== 0 || !fs.existsSync(exePath)) {
+      try { if (fs.existsSync(exePath)) fs.unlinkSync(exePath); } catch {}
+      return "";
+    }
+    if (allowCache) {
+      _cachedWinAskpassExeBuf = fs.readFileSync(exePath);
+    }
+    return exePath;
+  } catch {
+    try { if (fs.existsSync(exePath)) fs.unlinkSync(exePath); } catch {}
+    return "";
+  } finally {
+    try { if (fs.existsSync(csPath)) fs.unlinkSync(csPath); } catch {}
+  }
+}
+
 function createAskpassContext(password, opts = {}) {
   const fsMod = opts.fs || fs;
   const plat = opts.platform || process.platform;
   const baseTmp = opts.tmpDir || os.tmpdir();
   const baseEnv = opts.env || process.env;
   const dir = fsMod.mkdtempSync(path.join(baseTmp, "rxap-"));
+  const removeDirSafe = () => {
+    try { fsMod.rmSync(dir, { recursive: true, force: true }); } catch {}
+  };
   if (plat !== "win32") {
     try { fsMod.chmodSync(dir, 0o700); } catch {}
+  } else {
+    const aclRes = tightenKeyFilePermissions(dir, Object.assign({}, opts, { isDirectory: true }));
+    if (!aclRes || !aclRes.ok) {
+      removeDirSafe();
+      throw new Error(`Failed to secure Windows askpass directory ACL: ${(aclRes && aclRes.error) || "ACL_FAILED"}`);
+    }
   }
 
   let scriptPath = "";
-  if (plat === "win32") {
-    const nodeExec = String(opts.nodeExecPath || process.execPath || "node.exe").replace(/"/g, "");
-    const jsPath = path.join(dir, "askpass.js");
-    scriptPath = path.join(dir, "askpass.cmd");
-    const jsBody = [
-      '"use strict";',
-      'const p = String(process.argv[2] || "");',
-      'if (/yes\\/no|fingerprint|authenticity|passphrase/i.test(p)) process.exit(1);',
-      'process.stdout.write(String(process.env.RUDEX_SSH_ASKPASS_SECRET || "") + "\\n");',
-      "",
-    ].join("\n");
-    const cmdBody = [
-      "@echo off",
-      'set "ELECTRON_RUN_AS_NODE=1"',
-      'set "ELECTRON_NO_ASAR=1"',
-      `"${nodeExec}" "${jsPath}" "%~1"`,
-      "",
-    ].join("\r\n");
-    fsMod.writeFileSync(jsPath, jsBody, "utf8");
-    fsMod.writeFileSync(scriptPath, cmdBody, "utf8");
-  } else {
-    scriptPath = path.join(dir, "askpass.sh");
-    const shBody = [
-      "#!/bin/sh",
-      'case "${1:-}" in',
-      "  *[Yy][Ee][Ss]/[Nn][Oo]*|*[Ff]ingerprint*|*[Aa]uthenticity*|*[Pp]assphrase*) exit 1 ;;",
-      "esac",
-      'printf "%s\\n" "$RUDEX_SSH_ASKPASS_SECRET"',
-      "",
-    ].join("\n");
-    fsMod.writeFileSync(scriptPath, shBody, { encoding: "utf8", mode: 0o700 });
-    try { fsMod.chmodSync(scriptPath, 0o700); } catch {}
+  try {
+    if (plat === "win32") {
+      const isRealWinProduction = process.platform === "win32" && fsMod === fs && !opts.spawnSyncFn && !opts.spawnFn;
+      if (process.platform === "win32" && fsMod === fs) {
+        scriptPath = buildNativeWinAskpassExe(dir, baseEnv, opts);
+      }
+      if (!scriptPath) {
+        if (isRealWinProduction) {
+          throw new Error("Failed to compile native Windows SSH askpass helper via csc.exe; refusing batch fallback without prompt verification. Use RDXVPS1: pairing or import an SSH private key instead.");
+        }
+        // Never interpolate untrusted remote SSH prompt via %~1 / %1 / %* in cmd.exe batch files
+        const nodeExec = String(opts.nodeExecPath || process.execPath || "node.exe");
+        if (!nodeExec.trim() || /[\r\n\0&|<>^%!"]/.test(nodeExec)) {
+          throw new Error("Unsafe character in Node executable path for askpass helper");
+        }
+        const jsPath = path.join(dir, "askpass.js");
+        if (/[\r\n\0&|<>^%!"]/.test(jsPath)) {
+          throw new Error("Unsafe character in temporary askpass script path");
+        }
+        scriptPath = path.join(dir, "askpass.cmd");
+        const jsBody = [
+          '"use strict";',
+          'process.stdout.write(String(process.env.RUDEX_SSH_ASKPASS_SECRET || "") + "\\n");',
+          "",
+        ].join("\n");
+        const cmdBody = [
+          "@echo off",
+          "setlocal DisableDelayedExpansion",
+          'set "ELECTRON_RUN_AS_NODE=1"',
+          'set "ELECTRON_NO_ASAR=1"',
+          `"${nodeExec}" "${jsPath}"`,
+          "",
+        ].join("\r\n");
+        fsMod.writeFileSync(jsPath, jsBody, { encoding: "utf8", flag: "wx" });
+        fsMod.writeFileSync(scriptPath, cmdBody, { encoding: "utf8", flag: "wx" });
+      }
+    } else {
+      scriptPath = path.join(dir, "askpass.sh");
+      const shBody = [
+        "#!/bin/sh",
+        'case "${1:-}" in',
+        "  *[Yy][Ee][Ss]/[Nn][Oo]*|*[Ff]ingerprint*|*[Aa]uthenticity*|*[Pp]assphrase*) exit 1 ;;",
+        "esac",
+        'printf "%s\\n" "$RUDEX_SSH_ASKPASS_SECRET"',
+        "",
+      ].join("\n");
+      fsMod.writeFileSync(scriptPath, shBody, { encoding: "utf8", mode: 0o700 });
+      try { fsMod.chmodSync(scriptPath, 0o700); } catch {}
+    }
+  } catch (err) {
+    removeDirSafe();
+    throw err;
   }
 
   const env = Object.assign({}, baseEnv, {

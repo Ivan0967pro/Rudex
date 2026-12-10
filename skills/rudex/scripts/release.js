@@ -189,8 +189,8 @@ function validateReleaseReadiness(repoRoot = REPO_ROOT, opts = {}) {
     },
     {
       rel: "skills/rudex/scripts/i18n-main.js",
-      test: (raw, ver) => raw.includes(`|| "${ver}"`),
-      desc: `fallback version || "${version}"`,
+      test: (raw, ver) => raw.includes(`pluginJson.version || "${ver}"`),
+      desc: `pluginJson.version || "${version}"`,
     },
     {
       rel: "skills/rudex/scripts/install.js",
@@ -241,13 +241,22 @@ function validateReleaseReadiness(repoRoot = REPO_ROOT, opts = {}) {
     } else if (fs.existsSync(srcDir)) {
       const exeMtimeMs = fs.statSync(exePath).mtimeMs;
       const staleSources = [];
-      for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
-        if (!ent.isFile() || !/\.cs$/i.test(ent.name)) continue;
-        const csMtimeMs = fs.statSync(path.join(srcDir, ent.name)).mtimeMs;
-        if (csMtimeMs > exeMtimeMs) {
-          staleSources.push(ent.name);
+      const scanCsDir = (dir, relPrefix) => {
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (ent.name === "bin" || ent.name === "obj") continue;
+          const fullPath = path.join(dir, ent.name);
+          const relPath = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+          if (ent.isDirectory()) {
+            scanCsDir(fullPath, relPath);
+          } else if (ent.isFile() && /\.cs$/i.test(ent.name)) {
+            const csMtimeMs = fs.statSync(fullPath).mtimeMs;
+            if (csMtimeMs > exeMtimeMs) {
+              staleSources.push(relPath);
+            }
+          }
         }
-      }
+      };
+      scanCsDir(srcDir, "");
       if (staleSources.length > 0) {
         errors.push(
           `skills/rudex/pc-engine/bin/rudex-pc.exe is older than C# source(s): ${staleSources.sort().join(", ")}. Rebuild via skills/rudex/pc-engine/src/build.ps1.`
@@ -483,7 +492,15 @@ async function runCli() {
       encoding: "utf8",
       windowsHide: true,
     });
-    if (remoteTagCheck && remoteTagCheck.status === 0 && remoteTagCheck.stdout && remoteTagCheck.stdout.trim()) {
+    if (!remoteTagCheck || remoteTagCheck.error || remoteTagCheck.status !== 0) {
+      const lsErr = String(
+        (remoteTagCheck && (remoteTagCheck.stderr || remoteTagCheck.stdout || (remoteTagCheck.error && remoteTagCheck.error.message))) || ""
+      ).trim();
+      throw new Error(
+        `Failed to query remote tag origin/${readiness.tagName} via git ls-remote: ${lsErr || "exit " + (remoteTagCheck ? remoteTagCheck.status : "err")}`
+      );
+    }
+    if (remoteTagCheck.stdout && remoteTagCheck.stdout.trim()) {
       const lines = remoteTagCheck.stdout.trim().split(/\r?\n/);
       const peeled = lines.find((ln) => ln.endsWith("^{}")) || lines[0];
       const remoteTagSha = String(peeled || "").split(/\s+/)[0].trim();

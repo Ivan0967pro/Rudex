@@ -894,6 +894,41 @@ class AdbSmartClient {
 
   // ---- Native ADB `sync:` protocol (zero `adb.exe` child spawn!) ----
 
+  _encodeSyncPath(rawPath, label = "sync path") {
+    const buf = Buffer.from(String(rawPath), "utf8");
+    if (buf.length === 0 || buf.length > 1024) {
+      throw new AdbProtocolError(`ADB ${label} must be 1..1024 UTF-8 bytes (got ${buf.length}).`, "INVALID_ARGS");
+    }
+    return buf;
+  }
+
+  _assertNotSymlinkTarget(targetPath, actionLabel = "write to") {
+    const resolved = path.resolve(String(targetPath));
+    const root = path.parse(resolved).root;
+    const rel = root ? resolved.slice(root.length) : resolved;
+    const parts = rel.split(/[\\/]+/).filter(Boolean);
+    const darwinSysLinks = process.platform === "darwin" ? new Set(["/var", "/tmp", "/etc"]) : null;
+    let cur = root;
+    const candidates = [];
+    for (const part of parts) {
+      cur = cur ? path.join(cur, part) : part;
+      if (darwinSysLinks && darwinSysLinks.has(cur) && cur !== resolved) continue;
+      candidates.push(cur);
+    }
+    if (candidates.length === 0) candidates.push(resolved);
+    for (const p of candidates) {
+      try {
+        if (fs.lstatSync(p).isSymbolicLink()) {
+          throw new AdbProtocolError(`Refusing to ${actionLabel} symlink destination: ${targetPath}`, "SYMLINK_NOT_ALLOWED");
+        }
+      } catch (err) {
+        if (err instanceof AdbProtocolError) throw err;
+        if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) break;
+        throw new AdbProtocolError(`Cannot inspect path '${targetPath}': ${err && err.message ? err.message : err}`, "SYMLINK_NOT_ALLOWED");
+      }
+    }
+  }
+
   _syncHeader(id, arg) {
     const b = Buffer.allocUnsafe(8);
     b.write(id, 0, 4, "ascii");
@@ -908,7 +943,7 @@ class AdbSmartClient {
   }
 
   async syncStat(serial, remotePath, timeoutMs = 10000) {
-    const pathBuf = Buffer.from(String(remotePath), "utf8");
+    const pathBuf = this._encodeSyncPath(remotePath, "sync STAT path");
     const { sock, reader } = await this.openDeviceService(serial, "sync:", timeoutMs);
     try {
       sock.write(Buffer.concat([this._syncHeader("STAT", pathBuf.length), pathBuf]));
@@ -944,7 +979,7 @@ class AdbSmartClient {
   async syncList(serial, remotePath, opts = {}) {
     const timeoutMs = opts.timeoutMs || 10000;
     const maxEntries = clampInt(opts.maxEntries, 1, 2000, 200);
-    const pathBuf = Buffer.from(String(remotePath), "utf8");
+    const pathBuf = this._encodeSyncPath(remotePath, "sync LIST path");
     const { sock, reader } = await this.openDeviceService(serial, "sync:", timeoutMs);
     try {
       sock.write(Buffer.concat([this._syncHeader("LIST", pathBuf.length), pathBuf]));
@@ -988,8 +1023,20 @@ class AdbSmartClient {
   async syncPull(serial, remotePath, opts = {}) {
     const timeoutMs = opts.timeoutMs || 30000;
     const maxBytes = clampInt(opts.maxBytes, 1024, HARD_FILE_MAX_BYTES, DEFAULT_FILE_MAX_BYTES);
-    const pathBuf = Buffer.from(String(remotePath), "utf8");
-    const { sock, reader } = await this.openDeviceService(serial, "sync:", timeoutMs);
+    const pathBuf = this._encodeSyncPath(remotePath, "sync RECV path");
+    if (opts.localPath) {
+      this._assertNotSymlinkTarget(opts.localPath);
+    }
+    const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
+    const remainingMs = () => {
+      if (!deadline) return timeoutMs;
+      const rem = deadline - Date.now();
+      if (rem <= 0) {
+        throw new AdbProtocolError(`ADB sync pull timed out after ${timeoutMs}ms`, "ADB_TIMEOUT");
+      }
+      return rem;
+    };
+    const { sock, reader } = await this.openDeviceService(serial, "sync:", remainingMs());
     const hash = crypto.createHash("sha256");
     let fd = null;
     let tmpPath = null;
@@ -997,22 +1044,23 @@ class AdbSmartClient {
     let total = 0;
     const ensureTmpFd = () => {
       if (fd !== null || !opts.localPath) return;
+      this._assertNotSymlinkTarget(opts.localPath);
       fs.mkdirSync(path.dirname(opts.localPath), { recursive: true });
       tmpPath = `${opts.localPath}.rdxtmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
-      fd = fs.openSync(tmpPath, "w");
+      fd = fs.openSync(tmpPath, "wx");
     };
     try {
       sock.write(Buffer.concat([this._syncHeader("RECV", pathBuf.length), pathBuf]));
       while (true) {
-        const tag = (await reader.readExact(4, timeoutMs)).toString("ascii");
+        const tag = (await reader.readExact(4, remainingMs())).toString("ascii");
         if (tag === "DONE") {
-          await reader.readExact(4, timeoutMs).catch(() => {});
+          await reader.readExact(4, remainingMs()).catch(() => {});
           ensureTmpFd(); // Handles empty 0-byte remote files cleanly
           break;
         }
-        if (tag === "FAIL") await this._readSyncFail(reader, timeoutMs);
+        if (tag === "FAIL") await this._readSyncFail(reader, remainingMs());
         if (tag !== "DATA") throw new AdbProtocolError(`Unexpected sync RECV tag: ${tag}`, "ADB_MALFORMED_FRAME");
-        const chunkLen = (await reader.readExact(4, timeoutMs)).readUInt32LE(0);
+        const chunkLen = (await reader.readExact(4, remainingMs())).readUInt32LE(0);
         if (chunkLen > 4 * 1024 * 1024) {
           throw new AdbProtocolError(`Invalid sync DATA chunk length: ${chunkLen}`, "ADB_MALFORMED_FRAME");
         }
@@ -1020,12 +1068,19 @@ class AdbSmartClient {
         if (total > maxBytes) {
           throw new AdbProtocolError(`Remote file exceeds max_bytes (${maxBytes})`, "FILE_TOO_LARGE");
         }
-        const chunk = chunkLen > 0 ? await reader.readExact(chunkLen, timeoutMs) : Buffer.alloc(0);
+        const chunk = chunkLen > 0 ? await reader.readExact(chunkLen, remainingMs()) : Buffer.alloc(0);
         if (chunk.length > 0) {
           hash.update(chunk);
           if (opts.localPath) {
             ensureTmpFd();
-            fs.writeSync(fd, chunk);
+            let written = 0;
+            while (written < chunk.length) {
+              const n = fs.writeSync(fd, chunk, written, chunk.length - written);
+              if (n <= 0) {
+                throw new AdbProtocolError(`Short write while pulling '${remotePath}' to '${opts.localPath}' (wrote ${written}/${chunk.length} bytes)`, "SHORT_WRITE");
+              }
+              written += n;
+            }
           } else {
             memChunks.push(chunk);
           }
@@ -1034,7 +1089,25 @@ class AdbSmartClient {
       if (fd !== null) {
         fs.closeSync(fd);
         fd = null;
-        fs.renameSync(tmpPath, opts.localPath);
+        const maxAttempts = 4;
+        const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+        let renamed = false;
+        let lastRenErr = null;
+        for (let attempt = 0; attempt < maxAttempts && !renamed; attempt += 1) {
+          this._assertNotSymlinkTarget(opts.localPath);
+          try {
+            fs.renameSync(tmpPath, opts.localPath);
+            renamed = true;
+          } catch (renErr) {
+            lastRenErr = renErr;
+            const code = renErr && renErr.code ? String(renErr.code) : "";
+            if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw renErr;
+            if (attempt < maxAttempts - 1 && spinBuf) {
+              try { Atomics.wait(spinBuf, 0, 0, Math.min(24, 8 * (attempt + 1))); } catch {}
+            }
+          }
+        }
+        if (!renamed) throw lastRenErr || new Error("ADB sync pull rename failed");
         tmpPath = null;
       }
       sock.write(this._syncHeader("QUIT", 0));
@@ -1065,6 +1138,7 @@ class AdbSmartClient {
     if (isBuf) {
       fileSize = dataOrLocalPath.length;
     } else {
+      this._assertNotSymlinkTarget(dataOrLocalPath, "read from");
       const st = fs.statSync(dataOrLocalPath);
       if (!st.isFile()) throw new AdbProtocolError(`Not a regular file: ${dataOrLocalPath}`, "INVALID_LOCAL_FILE");
       fileSize = st.size;
@@ -1074,8 +1148,17 @@ class AdbSmartClient {
       throw new AdbProtocolError(`Local file (${fileSize} bytes) exceeds max_bytes (${maxBytes})`, "FILE_TOO_LARGE");
     }
 
-    const spec = Buffer.from(`${remotePath},${mode}`, "utf8");
-    const { sock, reader } = await this.openDeviceService(serial, "sync:", timeoutMs);
+    const spec = this._encodeSyncPath(`${remotePath},${mode}`, "sync SEND spec");
+    const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
+    const remainingMs = () => {
+      if (!deadline) return timeoutMs;
+      const rem = deadline - Date.now();
+      if (rem <= 0) {
+        throw new AdbProtocolError(`ADB sync push timed out after ${timeoutMs}ms`, "ADB_TIMEOUT");
+      }
+      return rem;
+    };
+    const { sock, reader } = await this.openDeviceService(serial, "sync:", remainingMs());
     const hash = crypto.createHash("sha256");
     let fd = null;
     try {
@@ -1083,6 +1166,7 @@ class AdbSmartClient {
         if (sock.destroyed || !sock.writable) {
           throw new AdbProtocolError("ADB sync socket closed while writing", "ADB_EOF");
         }
+        const rem = remainingMs();
         const ok = sock.write(buf);
         if (!ok) {
           await new Promise((res, rej) => {
@@ -1108,12 +1192,12 @@ class AdbSmartClient {
               settled = true; cleanup();
               res();
             };
-            const timer = timeoutMs > 0 ? setTimeout(() => {
+            const timer = rem > 0 ? setTimeout(() => {
               if (settled) return;
               settled = true; cleanup();
               try { sock.destroy(); } catch {}
               rej(new AdbProtocolError(`ADB sync write timed out after ${timeoutMs}ms`, "ADB_TIMEOUT"));
-            }, timeoutMs) : null;
+            }, rem) : null;
             if (timer && timer.unref) timer.unref();
             sock.once("drain", onDrain);
             sock.once("error", onErr);
@@ -1146,10 +1230,10 @@ class AdbSmartClient {
         bytesSent = pos;
       }
       await writeChunk(this._syncHeader("DONE", mtime));
-      const tag = (await reader.readExact(4, timeoutMs)).toString("ascii");
-      if (tag === "FAIL") await this._readSyncFail(reader, timeoutMs);
+      const tag = (await reader.readExact(4, remainingMs())).toString("ascii");
+      if (tag === "FAIL") await this._readSyncFail(reader, remainingMs());
       if (tag !== "OKAY") throw new AdbProtocolError(`Unexpected sync SEND response tag: ${tag}`, "ADB_MALFORMED_FRAME");
-      await reader.readExact(4, timeoutMs).catch(() => {});
+      await reader.readExact(4, remainingMs()).catch(() => {});
       sock.write(this._syncHeader("QUIT", 0));
       return { bytes: bytesSent, sha256: hash.digest("hex"), modeOctal: "0" + mode.toString(8), mtime };
     } finally {
@@ -1375,10 +1459,37 @@ class PersistentAdbShellWorker {
     return slice.subarray(start).toString("utf8");
   }
 
+  _ensureTailState(cur) {
+    if (!Array.isArray(cur.tailChunks)) {
+      cur.tailChunks = cur.tailBuf && cur.tailBuf.length > 0 ? [cur.tailBuf] : [];
+      cur.tailBytes = cur.tailChunks.reduce((sum, b) => sum + b.length, 0);
+    }
+    if (typeof cur.droppedBytes !== "number") cur.droppedBytes = 0;
+    if (typeof cur.inTail !== "boolean") cur.inTail = cur.tailBytes > 0 || cur.droppedBytes > 0 || Boolean(cur.truncated);
+  }
+
+  _compactTail(cur, keepBytes) {
+    let excess = cur.tailBytes - keepBytes;
+    if (excess <= 0) return;
+    cur.droppedBytes += excess;
+    cur.tailBytes = keepBytes;
+    while (excess > 0 && cur.tailChunks.length > 0) {
+      const first = cur.tailChunks[0];
+      if (first.length <= excess) {
+        cur.tailChunks.shift();
+        excess -= first.length;
+      } else {
+        cur.tailChunks[0] = first.subarray(excess);
+        excess = 0;
+      }
+    }
+  }
+
   _appendBounded(cur, text) {
     if (!text) return;
+    this._ensureTailState(cur);
     const textBuf = Buffer.from(text, "utf8");
-    if (!cur.truncated) {
+    if (!cur.inTail) {
       if (cur.headBytes + textBuf.length <= cur.headCap) {
         cur.head += text;
         cur.headBytes += textBuf.length;
@@ -1390,52 +1501,67 @@ class PersistentAdbShellWorker {
         const headPartBytes = Buffer.byteLength(headPart, "utf8");
         cur.head += headPart;
         cur.headBytes += headPartBytes;
-        cur.tailBuf = Buffer.from(textBuf.subarray(headPartBytes));
+        const tailPart = Buffer.from(textBuf.subarray(headPartBytes));
+        if (tailPart.length > 0) {
+          cur.tailChunks.push(tailPart);
+          cur.tailBytes += tailPart.length;
+        }
       } else {
-        cur.tailBuf = Buffer.from(textBuf);
+        cur.tailChunks.push(textBuf);
+        cur.tailBytes += textBuf.length;
       }
-      cur.truncated = true;
+      cur.inTail = true;
     } else {
-      cur.tailBuf = Buffer.concat([cur.tailBuf, textBuf]);
+      cur.tailChunks.push(textBuf);
+      cur.tailBytes += textBuf.length;
     }
-    const ringKeep = cur.tailCapBytes + cur.marker.length + 32;
-    if (cur.tailBuf.length > ringKeep * 2) {
-      cur.tailBuf = Buffer.from(cur.tailBuf.subarray(cur.tailBuf.length - ringKeep));
+    const minFullTail = Math.max(cur.tailCapBytes, cur.maxBytes - cur.headCap);
+    const ringKeep = minFullTail + cur.marker.length + 64;
+    if (cur.tailBytes > ringKeep * 2) {
+      this._compactTail(cur, ringKeep);
     }
+    cur.truncated = cur.droppedBytes > 0;
   }
 
   _trimTrailing(cur, charCount) {
     if (charCount <= 0) return;
-    if (cur.truncated) {
-      // Sentinel chars are pure ASCII (1 byte = 1 UTF-16 code unit)
-      if (cur.tailBuf.length >= charCount) {
-        cur.tailBuf = cur.tailBuf.subarray(0, cur.tailBuf.length - charCount);
+    this._ensureTailState(cur);
+    let rem = charCount;
+    // Sentinel chars are pure ASCII (1 byte = 1 UTF-16 code unit)
+    while (rem > 0 && cur.tailChunks.length > 0) {
+      const last = cur.tailChunks[cur.tailChunks.length - 1];
+      if (last.length <= rem) {
+        cur.tailChunks.pop();
+        cur.tailBytes -= last.length;
+        rem -= last.length;
       } else {
-        const rem = charCount - cur.tailBuf.length;
-        cur.tailBuf = Buffer.alloc(0);
-        cur.head = cur.head.slice(0, Math.max(0, cur.head.length - rem));
-        cur.headBytes = Buffer.byteLength(cur.head, "utf8");
+        cur.tailChunks[cur.tailChunks.length - 1] = last.subarray(0, last.length - rem);
+        cur.tailBytes -= rem;
+        rem = 0;
       }
-    } else {
-      cur.head = cur.head.slice(0, Math.max(0, cur.head.length - charCount));
+    }
+    if (rem > 0 && cur.droppedBytes === 0) {
+      cur.head = cur.head.slice(0, Math.max(0, cur.head.length - rem));
       cur.headBytes = Buffer.byteLength(cur.head, "utf8");
     }
   }
 
   _stripOneTrailingNewline(cur) {
-    if (cur.truncated) {
-      if (cur.tailBuf.length > 0 && cur.tailBuf[cur.tailBuf.length - 1] === 0x0a) {
-        cur.tailBuf = cur.tailBuf.subarray(0, cur.tailBuf.length - 1);
-        return true;
-      }
-      if (cur.tailBuf.length === 0 && cur.head.endsWith("\n")) {
-        cur.head = cur.head.slice(0, -1);
-        cur.headBytes = Math.max(0, cur.headBytes - 1);
+    this._ensureTailState(cur);
+    while (cur.tailChunks.length > 0 && cur.tailChunks[cur.tailChunks.length - 1].length === 0) {
+      cur.tailChunks.pop();
+    }
+    if (cur.tailChunks.length > 0) {
+      const last = cur.tailChunks[cur.tailChunks.length - 1];
+      if (last[last.length - 1] === 0x0a) {
+        if (last.length === 1) cur.tailChunks.pop();
+        else cur.tailChunks[cur.tailChunks.length - 1] = last.subarray(0, last.length - 1);
+        cur.tailBytes = Math.max(0, cur.tailBytes - 1);
         return true;
       }
       return false;
     }
-    if (cur.head.endsWith("\n")) {
+    if (cur.droppedBytes === 0 && cur.head.endsWith("\n")) {
       cur.head = cur.head.slice(0, -1);
       cur.headBytes = Math.max(0, cur.headBytes - 1);
       return true;
@@ -1444,20 +1570,29 @@ class PersistentAdbShellWorker {
   }
 
   _finalizeOutput(cur, exitCode) {
+    this._ensureTailState(cur);
+    const tailBuf = cur.tailChunks.length === 0
+      ? Buffer.alloc(0)
+      : (cur.tailChunks.length === 1 ? cur.tailChunks[0] : Buffer.concat(cur.tailChunks, cur.tailBytes));
+    const headBytes = Buffer.byteLength(cur.head, "utf8");
     let stdout;
-    if (!cur.truncated) {
-      stdout = cur.head;
+    if (cur.droppedBytes === 0 && headBytes + tailBuf.length <= cur.maxBytes) {
+      cur.truncated = false;
+      stdout = tailBuf.length > 0 ? cur.head + tailBuf.toString("utf8") : cur.head;
     } else {
-      const tailTrim = this._sliceUtf8Tail(cur.tailBuf, cur.tailCapBytes);
-      const headBytes = Buffer.byteLength(cur.head, "utf8");
+      const tailTrim = this._sliceUtf8Tail(tailBuf, cur.tailCapBytes);
       const tailBytes = Buffer.byteLength(tailTrim, "utf8");
-      const omitted = Math.max(0, cur.totalBytes - headBytes - tailBytes);
+      const omitted = Math.max(cur.droppedBytes, cur.totalBytes - headBytes - tailBytes);
       const sep = `\n...[truncated ${omitted} bytes of ${cur.totalBytes}]...\n`;
       const sepBytes = Buffer.byteLength(sep, "utf8");
       const availTail = Math.max(0, cur.maxBytes - headBytes - sepBytes);
-      const finalTail = tailBytes > availTail ? this._sliceUtf8Tail(cur.tailBuf, availTail) : tailTrim;
-      const finalOmitted = Math.max(0, cur.totalBytes - headBytes - Buffer.byteLength(finalTail, "utf8"));
-      stdout = `${cur.head}\n...[truncated ${finalOmitted} bytes of ${cur.totalBytes}]...\n${finalTail}`;
+      const finalTail = tailBytes > availTail ? this._sliceUtf8Tail(tailBuf, availTail) : tailTrim;
+      const finalOmitted = Math.max(cur.droppedBytes, cur.totalBytes - headBytes - Buffer.byteLength(finalTail, "utf8"));
+      cur.droppedBytes = finalOmitted;
+      cur.truncated = cur.droppedBytes > 0;
+      stdout = cur.truncated
+        ? `${cur.head}\n...[truncated ${finalOmitted} bytes of ${cur.totalBytes}]...\n${finalTail}`
+        : (tailBuf.length > 0 ? cur.head + tailBuf.toString("utf8") : cur.head);
     }
     return {
       ok: exitCode === 0,
@@ -1492,6 +1627,11 @@ class PersistentAdbShellWorker {
     if (this.busy && !opts._callerOwnsBusy) {
       return Promise.reject(new AdbProtocolError("Shell worker busy", "WORKER_BUSY"));
     }
+    const cmdStr = String(command == null ? "" : command);
+    if (cmdStr.includes("\0")) {
+      if (opts._callerOwnsBusy) this.busy = false;
+      return Promise.reject(new AdbProtocolError("ADB shell command must not contain NUL bytes", "INVALID_COMMAND"));
+    }
     const timeoutMs = clampInt(opts.timeoutMs, 200, HARD_MAX_SHELL_TIMEOUT_MS, DEFAULT_SHELL_TIMEOUT_MS);
     const maxBytes = clampInt(opts.maxBytes, 512, HARD_MAX_OUTPUT_BYTES, DEFAULT_MAX_OUTPUT_BYTES);
     const marker = `__RDX_P_${crypto.randomBytes(6).toString("hex")}__`;
@@ -1519,7 +1659,10 @@ class PersistentAdbShellWorker {
         head: "",
         headBytes: 0,
         headCap,
-        tailBuf: Buffer.alloc(0),
+        tailChunks: [],
+        tailBytes: 0,
+        droppedBytes: 0,
+        inTail: false,
         tailCapBytes,
         searchTail: "",
         truncated: false,
@@ -1531,7 +1674,7 @@ class PersistentAdbShellWorker {
       // Eval inside subshell w/ </dev/null isolates trailing `# comments`, unclosed quotes,
       // unbalanced `)`, `cd`/`exit`/`set`, and prevents `cat`/`read` from consuming worker stdin.
       // Split sentinel across two printf args so PTY echo cannot falsely trigger completion.
-      const payload = `( eval ${shellSingleQuote(String(command) + "\n")} ) </dev/null 2>&1; printf '\\n%s%s:%d\\n' '${mA}' '${mB}' "$?"\n`;
+      const payload = `( eval ${shellSingleQuote(cmdStr + "\n")} ) </dev/null 2>&1; printf '\\n%s%s:%d\\n' '${mA}' '${mB}' "$?"\n`;
       try {
         this.sock.write(payload, "utf8");
       } catch (err) {
@@ -2086,7 +2229,10 @@ class ImageDownscaler {
     this.queue = Promise.resolve();
     this.waiter = null;
     this.idleTimer = null;
-    this.cacheDir = opts.cacheDir || path.join(os.tmpdir(), "rudex-phone-cache");
+    this.cacheDir = opts.cacheDir || (process.platform === "win32"
+      ? path.join(process.env.LOCALAPPDATA || process.env.AGY_STUDIO_USER_DATA || path.join(os.homedir(), "AppData", "Local"), "Rudex", "phone-cache")
+      : path.join(os.tmpdir(), "rudex-phone-cache"));
+    this._securedCacheDir = null;
     this.csharpUnavailable = false;
     this.psUnavailable = false;
     this._binCachePath = null;
@@ -2111,6 +2257,126 @@ class ImageDownscaler {
     if (this.idleTimer.unref) this.idleTimer.unref();
   }
 
+  _isRegularNonSymlink(filePath) {
+    try {
+      const st = fs.lstatSync(filePath);
+      return st.isFile() && !st.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+
+  _secureWinPrivateCacheDir(dirPath) {
+    if (!dirPath) return false;
+    try {
+      let exists = false;
+      try {
+        const st = fs.lstatSync(dirPath);
+        if (st.isSymbolicLink() || !st.isDirectory()) return false;
+        exists = true;
+      } catch (err) {
+        if (!err || err.code !== "ENOENT") return false;
+      }
+      if (!exists) {
+        fs.mkdirSync(dirPath, { recursive: true });
+      }
+      const stAfter = fs.lstatSync(dirPath);
+      if (stAfter.isSymbolicLink() || !stAfter.isDirectory()) return false;
+      if (this._securedCacheDir === dirPath) return true;
+      const sysRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+      const icacls = path.join(sysRoot, "System32", "icacls.exe");
+      const whoami = path.join(sysRoot, "System32", "whoami.exe");
+      let sid = ImageDownscaler._cachedWinSid || "";
+      if (!sid) {
+        try {
+          const wr = cp.spawnSync(whoami, ["/user", "/fo", "csv", "/nh"], {
+            encoding: "utf8",
+            timeout: 4000,
+            windowsHide: true,
+            shell: false,
+          });
+          const sm = !wr.error && wr.status === 0 ? /\b(S-1-\d+(?:-\d+)+)\b/.exec(String(wr.stdout || "")) : null;
+          if (sm) {
+            sid = sm[1];
+            ImageDownscaler._cachedWinSid = sid;
+          }
+        } catch {}
+      }
+      const candidates = [];
+      if (sid) candidates.push(`*${sid}`);
+      let user = String(process.env.USERNAME || "").trim();
+      if (!user) {
+        try { user = os.userInfo().username; } catch {}
+      }
+      const domain = String(process.env.USERDOMAIN || "").trim();
+      if (user) {
+        if (domain) candidates.push(`${domain}\\${user}`);
+        candidates.push(user);
+      }
+      for (const acct of candidates) {
+        const r = cp.spawnSync(icacls, [dirPath, "/inheritance:r", "/grant:r", `${acct}:(OI)(CI)(F)`], {
+          encoding: "utf8",
+          timeout: 4000,
+          windowsHide: true,
+          shell: false,
+        });
+        if (!r.error && r.status === 0) {
+          this._securedCacheDir = dirPath;
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  _verifyCompiledExeWithSidecar(exePath, shaPath) {
+    try {
+      if (!this._isRegularNonSymlink(exePath) || !this._isRegularNonSymlink(shaPath)) return false;
+      const expected = fs.readFileSync(shaPath, "utf8").trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(expected)) return false;
+      const exeBuf = fs.readFileSync(exePath);
+      if (exeBuf.length === 0) return false;
+      const actual = crypto.createHash("sha256").update(exeBuf).digest("hex");
+      return actual === expected;
+    } catch {
+      return false;
+    }
+  }
+
+  _ensureNotSymlinkEntry(targetPath) {
+    try {
+      const st = fs.lstatSync(targetPath);
+      return !st.isSymbolicLink() && st.isFile();
+    } catch (err) {
+      return Boolean(err && err.code === "ENOENT");
+    }
+  }
+
+  _renameWithRetry(srcPath, destPath) {
+    const maxAttempts = 4;
+    const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (!this._ensureNotSymlinkEntry(destPath) || !this._isRegularNonSymlink(srcPath)) {
+        throw new Error("Refusing symlinked image helper cache path");
+      }
+      try {
+        fs.renameSync(srcPath, destPath);
+        return;
+      } catch (err) {
+        lastErr = err;
+        const code = err && err.code ? String(err.code) : "";
+        if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw err;
+        if (attempt < maxAttempts - 1 && spinBuf) {
+          try { Atomics.wait(spinBuf, 0, 0, Math.min(24, 8 * (attempt + 1))); } catch {}
+        }
+      }
+    }
+    throw lastErr || new Error("Failed renaming compiled image helper");
+  }
+
   _ensureCompiledCSharpHelper() {
     if (process.platform !== "win32" || this.csharpUnavailable) return null;
     const cscPaths = [
@@ -2122,47 +2388,76 @@ class ImageDownscaler {
       this.csharpUnavailable = true;
       return null;
     }
+    if (!this._secureWinPrivateCacheDir(this.cacheDir)) {
+      this.csharpUnavailable = true;
+      return null;
+    }
     const hash = crypto.createHash("sha256").update(CSHARP_IMG_WORKER_SRC).digest("hex").slice(0, 12);
-    fs.mkdirSync(this.cacheDir, { recursive: true });
     const exePath = path.join(this.cacheDir, `rudex-phone-img-${hash}.exe`);
-    if (fs.existsSync(exePath)) {
+    const shaPath = path.join(this.cacheDir, `rudex-phone-img-${hash}.exe.sha256`);
+    if (this._verifyCompiledExeWithSidecar(exePath, shaPath)) {
+      return exePath;
+    }
+    for (const stalePath of [exePath, shaPath]) {
       try {
-        const st = fs.statSync(exePath);
-        if (st.isFile() && st.size > 0) return exePath;
-        fs.unlinkSync(exePath);
-      } catch {
-        try { fs.unlinkSync(exePath); } catch {}
+        const st = fs.lstatSync(stalePath);
+        if (st.isSymbolicLink() || !st.isFile()) {
+          this.csharpUnavailable = true;
+          return null;
+        }
+        fs.unlinkSync(stalePath);
+      } catch (err) {
+        if (err && err.code !== "ENOENT") {
+          try { fs.unlinkSync(stalePath); } catch {}
+        }
       }
     }
     const buildNonce = `${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
     const csPath = path.join(this.cacheDir, `rudex-phone-img-${hash}.${buildNonce}.cs`);
     const tmpExe = path.join(this.cacheDir, `rudex-phone-img-${hash}.${buildNonce}.tmp.exe`);
+    const tmpSha = path.join(this.cacheDir, `rudex-phone-img-${hash}.${buildNonce}.tmp.sha256`);
     try {
-      fs.writeFileSync(csPath, CSHARP_IMG_WORKER_SRC, "utf8");
-      const r = cp.spawnSync(csc, ["/nologo", "/optimize+", "/langversion:5", "/target:exe", "/r:System.Drawing.dll", `/out:${tmpExe}`, csPath], {
-        windowsHide: true,
-        timeout: 15000,
-      });
-      try { fs.unlinkSync(csPath); } catch {}
-      if (r.status !== 0 || !fs.existsSync(tmpExe)) {
-        try { fs.unlinkSync(tmpExe); } catch {}
+      if (!this._ensureNotSymlinkEntry(csPath) || !this._ensureNotSymlinkEntry(tmpExe) || !this._ensureNotSymlinkEntry(tmpSha)) {
         this.csharpUnavailable = true;
         return null;
       }
+      fs.writeFileSync(csPath, CSHARP_IMG_WORKER_SRC, { encoding: "utf8", flag: "wx" });
+      const r = cp.spawnSync(csc, ["/nologo", "/optimize+", "/langversion:5", "/target:exe", "/r:System.Drawing.dll", `/out:${tmpExe}`, csPath], {
+        windowsHide: true,
+        timeout: 15000,
+        shell: false,
+      });
+      if (r.status !== 0 || !this._isRegularNonSymlink(tmpExe)) {
+        this.csharpUnavailable = true;
+        return null;
+      }
+      const compiledBuf = fs.readFileSync(tmpExe);
+      if (compiledBuf.length === 0) {
+        this.csharpUnavailable = true;
+        return null;
+      }
+      const compiledSha = crypto.createHash("sha256").update(compiledBuf).digest("hex");
+      fs.writeFileSync(tmpSha, `${compiledSha}\n`, { encoding: "utf8", flag: "wx" });
       try {
-        fs.renameSync(tmpExe, exePath);
-      } catch {
-        if (!fs.existsSync(exePath)) {
-          fs.copyFileSync(tmpExe, exePath);
+        this._renameWithRetry(tmpExe, exePath);
+        this._renameWithRetry(tmpSha, shaPath);
+      } catch (renErr) {
+        if (!this._verifyCompiledExeWithSidecar(exePath, shaPath)) {
+          throw renErr;
         }
-        try { fs.unlinkSync(tmpExe); } catch {}
+      }
+      if (!this._verifyCompiledExeWithSidecar(exePath, shaPath)) {
+        this.csharpUnavailable = true;
+        return null;
       }
       return exePath;
     } catch {
-      try { fs.unlinkSync(csPath); } catch {}
-      try { fs.unlinkSync(tmpExe); } catch {}
       this.csharpUnavailable = true;
       return null;
+    } finally {
+      try { fs.unlinkSync(csPath); } catch {}
+      try { fs.unlinkSync(tmpExe); } catch {}
+      try { fs.unlinkSync(tmpSha); } catch {}
     }
   }
 
@@ -2253,11 +2548,51 @@ class ImageDownscaler {
     }
     if ((backendPref === "auto" || backendPref === "powershell") && !this.psUnavailable) {
       try {
+        const sysRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+        const psExe = path.join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (!fs.existsSync(psExe)) {
+          throw new Error("Windows PowerShell executable not found under SystemRoot");
+        }
         fs.mkdirSync(this.cacheDir, { recursive: true });
-        const psHash = crypto.createHash("sha256").update(PS_IMG_WORKER_SRC).digest("hex").slice(0, 12);
+        const psSrcBuf = Buffer.from(PS_IMG_WORKER_SRC, "utf8");
+        const psFullHash = crypto.createHash("sha256").update(psSrcBuf).digest("hex");
+        const psHash = psFullHash.slice(0, 12);
         const psPath = path.join(this.cacheDir, `rudex-phone-img-${psHash}.ps1`);
-        if (!fs.existsSync(psPath)) fs.writeFileSync(psPath, PS_IMG_WORKER_SRC, "utf8");
-        await this._spawnPipeWorker("powershell", "powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", psPath], 10000);
+        const isVerifiedPsFile = (target) => {
+          try {
+            const st = fs.lstatSync(target);
+            if (!st.isFile() || st.isSymbolicLink() || st.size !== psSrcBuf.length) return false;
+            const actual = crypto.createHash("sha256").update(fs.readFileSync(target)).digest("hex");
+            return actual === psFullHash;
+          } catch {
+            return false;
+          }
+        };
+        if (!isVerifiedPsFile(psPath)) {
+          try {
+            const st = fs.lstatSync(psPath);
+            if (st.isSymbolicLink()) throw new Error("Refusing symlinked PowerShell worker cache path");
+          } catch (stErr) {
+            if (!stErr || stErr.code !== "ENOENT") throw stErr;
+          }
+          const tmpPs = `${psPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+          try {
+            fs.writeFileSync(tmpPs, psSrcBuf, { flag: "wx" });
+            try {
+              fs.renameSync(tmpPs, psPath);
+            } catch (renErr) {
+              try { if (fs.existsSync(tmpPs)) fs.unlinkSync(tmpPs); } catch {}
+              if (!isVerifiedPsFile(psPath)) throw renErr;
+            }
+          } catch (writeErr) {
+            try { if (fs.existsSync(tmpPs)) fs.unlinkSync(tmpPs); } catch {}
+            throw writeErr;
+          }
+          if (!isVerifiedPsFile(psPath)) {
+            throw new Error("PowerShell image worker hash verification failed");
+          }
+        }
+        await this._spawnPipeWorker("powershell", psExe, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", psPath], 10000);
         return "powershell";
       } catch {
         this.psUnavailable = true;
@@ -3554,9 +3889,24 @@ function createPhoneEngine(opts = {}) {
 
     let savedPath = null;
     if (opts.save_path && processed.data) {
+      if (cfg.readOnly) {
+        throw new AdbProtocolError("Writing screenshot to 'save_path' is blocked while readOnly mode is enabled.", "READ_ONLY_BLOCKED");
+      }
       const resolved = path.resolve(String(opts.save_path));
+      client._assertNotSymlinkTarget(resolved);
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
-      fs.writeFileSync(resolved, processed.data);
+      const tmpSave = `${resolved}.rdxtmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+      let renamed = false;
+      try {
+        fs.writeFileSync(tmpSave, processed.data, { flag: "wx" });
+        client._assertNotSymlinkTarget(resolved);
+        fs.renameSync(tmpSave, resolved);
+        renamed = true;
+      } finally {
+        if (!renamed) {
+          try { if (fs.existsSync(tmpSave)) fs.unlinkSync(tmpSave); } catch {}
+        }
+      }
       savedPath = resolved;
     }
 
@@ -4081,7 +4431,7 @@ function createPhoneEngine(opts = {}) {
 
   async function handlePhoneFile(args = {}) {
     const action = cleanStr(args.action || "stat", 16).toLowerCase();
-    const isMutating = action === "push" || action === "rm";
+    const isMutating = action === "push" || action === "rm" || (action === "pull" && Boolean(args.local_path));
     const cfg = assertEnabledAndWritable(isMutating);
     await ensureAdbServer();
     const t0 = performance.now();
@@ -4096,6 +4446,9 @@ function createPhoneEngine(opts = {}) {
     }
     const norm = path.posix.normalize(remoteTrim).replace(/^\/+/, "/");
     const remotePath = norm.length > 1 && norm.endsWith("/") ? norm.slice(0, -1) : norm;
+    if (Buffer.byteLength(remotePath, "utf8") > 1024) {
+      throw new AdbProtocolError("ADB 'remote_path' exceeds 1024-byte protocol limit.", "INVALID_ARGS");
+    }
 
     if (action === "stat") {
       const info = await client.syncStat(serial, remotePath, args.timeout_ms || 10000);
@@ -4109,6 +4462,7 @@ function createPhoneEngine(opts = {}) {
 
     if (action === "pull") {
       const localPath = args.local_path ? path.resolve(String(args.local_path)) : null;
+      if (localPath) client._assertNotSymlinkTarget(localPath);
       const maxBytes = localPath ? (args.max_bytes || DEFAULT_FILE_MAX_BYTES) : Math.min(args.max_bytes || 256 * 1024, 2 * 1024 * 1024);
       const r = await client.syncPull(serial, remotePath, { localPath, maxBytes, timeoutMs: args.timeout_ms || 30000 });
       const out = {

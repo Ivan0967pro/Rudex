@@ -969,6 +969,174 @@ function teHasBalancedSelectorDelimiters(sel) {
   return !quote && parenDepth === 0 && bracketDepth === 0;
 }
 
+const TE_OVERRIDE_HOST_GUARD = ":not(html):not(body):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg):not(#rudex-bg *)";
+
+function teDecodeCssPseudoEscapes(raw) {
+  return String(raw || "").replace(/\\([0-9a-fA-F]{1,6})[\t\n\f\r ]?|\\(.)/g, (_full, hex, ch) => {
+    if (ch !== undefined) return ch;
+    const cp = parseInt(hex, 16);
+    if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff) return "\ufffd";
+    try { return String.fromCodePoint(cp); } catch (_e) { return "\ufffd"; }
+  });
+}
+
+function teStripBalancedBracketsAndParens(raw, onInner) {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === "\\" && i + 1 < raw.length) {
+      out += ch + raw[i + 1];
+      i += 1;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "[" || ch === "(") {
+      const openCh = ch;
+      const closeCh = ch === "[" ? "]" : ")";
+      let fnName = "";
+      if (openCh === "(") {
+        const rawFnMatch = /:((?:[a-zA-Z_-]|\\[0-9a-fA-F]{1,6}[\t\n\f\r ]?|\\.)+)$/.exec(out);
+        if (rawFnMatch) {
+          const decodedFn = teDecodeCssPseudoEscapes(rawFnMatch[1]);
+          if (/^[a-zA-Z_-]+$/.test(decodedFn)) fnName = decodedFn.toLowerCase();
+        }
+      }
+      const kind = openCh === "[" ? "attr" : fnName;
+      let depth = 1;
+      let inner = "";
+      let q2 = "";
+      i += 1;
+      while (i < raw.length && depth > 0) {
+        const c2 = raw[i];
+        if (c2 === "\\" && i + 1 < raw.length) {
+          inner += c2 + raw[i + 1];
+          i += 1;
+        } else if (q2) {
+          if (c2 === q2) q2 = "";
+          inner += c2;
+        } else if (c2 === '"' || c2 === "'") {
+          q2 = c2;
+          inner += c2;
+        } else if (c2 === openCh) {
+          depth += 1;
+          inner += c2;
+        } else if (c2 === closeCh) {
+          depth -= 1;
+          if (depth > 0) inner += c2;
+        } else {
+          inner += c2;
+        }
+        i += 1;
+      }
+      i -= 1;
+      if (onInner && kind) onInner(kind, inner);
+      out += openCh + closeCh;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function teIsForbiddenOverrideSelector(rawSel, decodeFn, depth) {
+  if ((depth || 0) > 12) return true;
+  const branches = teSplitTopLevelCommas(String(rawSel || "").trim());
+  if (branches.length === 0) return true;
+  const decodeIdentSafe = (tok) =>
+    tok.replace(/\\([0-9a-fA-F]{1,6})[\t\n\f\r ]?|\\(.)/g, (full, hex, ch) => {
+      let c = ch;
+      if (c === undefined) {
+        const cp = parseInt(hex, 16);
+        if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff) return "\ufffd";
+        try { c = String.fromCodePoint(cp); } catch (_e) { return "\ufffd"; }
+      }
+      return /[a-zA-Z0-9_-]/.test(c) ? c : full;
+    });
+  for (let bi = 0; bi < branches.length; bi += 1) {
+    const branch = branches[bi].replace(/^\s*[>+~]\s*/, "").trim();
+    if (!branch) return true;
+    let nestedForbidden = false;
+    const skeleton = teStripBalancedBracketsAndParens(branch, (kind, inner) => {
+      if (nestedForbidden) return;
+      if (kind === "attr") {
+        const decAttr = decodeFn(inner);
+        const rawAttrMatch = /^\s*([^=~|^$*\s\]]+)\s*([~|^$*]?=)\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s\]"']+))(?:\s+[is])?\s*$/i.exec(inner);
+        if (rawAttrMatch) {
+          const rawName = decodeFn(rawAttrMatch[1]).replace(/^[a-zA-Z0-9_-]*\|\s*/, "").trim().toLowerCase();
+          const op = rawAttrMatch[2];
+          const rawVal = rawAttrMatch[3] !== undefined ? rawAttrMatch[3] : (rawAttrMatch[4] !== undefined ? rawAttrMatch[4] : (rawAttrMatch[5] || ""));
+          const attrVal = decodeFn(rawVal).trim().toLowerCase();
+          if (rawName === "id" && attrVal) {
+            const protectedIds = ["rudex-studio-host", "rudex-studio", "rudex-bg", "agy-ru-studio-host"];
+            if (/rudex-(?:studio|bg)|studio-host|agy-ru-studio/.test(attrVal)) {
+              nestedForbidden = true;
+            } else if (op === "=" || op === "~=") {
+              if (protectedIds.includes(attrVal)) nestedForbidden = true;
+            } else if (op === "|=") {
+              if (protectedIds.some((pid) => pid === attrVal || pid.startsWith(attrVal + "-"))) nestedForbidden = true;
+            } else if (op === "^=") {
+              if (attrVal.length >= 4 && protectedIds.some((pid) => pid.startsWith(attrVal))) nestedForbidden = true;
+            } else if (op === "$=") {
+              if (attrVal.length >= 3 && (attrVal === "-bg" || attrVal.length >= 5) && protectedIds.some((pid) => pid.endsWith(attrVal))) nestedForbidden = true;
+            } else if (op === "*=") {
+              if (attrVal.length >= 5 && protectedIds.some((pid) => pid.includes(attrVal))) nestedForbidden = true;
+            }
+          }
+        }
+        if (/^\s*(?:[a-zA-Z0-9_-]*\|\s*)?id\s*(?:[~|^$*]?=)/i.test(decAttr) && /(?:rudex-studio|rudex-bg|studio-host|agy-ru-studio)/i.test(decAttr)) {
+          nestedForbidden = true;
+        }
+      } else if (kind === "is" || kind === "where" || kind === "has" || kind === "matches" || kind === "-webkit-any" || kind === "-moz-any") {
+        if (teIsForbiddenOverrideSelector(inner, decodeFn, (depth || 0) + 1)) {
+          nestedForbidden = true;
+        }
+      }
+    });
+    if (nestedForbidden) return true;
+    const decSkeleton = decodeIdentSafe(skeleton);
+    if (/(?:^|[^a-zA-Z0-9_-])#(?:rudex-studio-host|rudex-bg)(?![a-zA-Z0-9_-])/i.test(decSkeleton)) {
+      return true;
+    }
+    const compounds = decSkeleton.split(/[\s>+~]+/).filter(Boolean);
+    const rawCompounds = skeleton.split(/[\s>+~]+/).filter(Boolean);
+    if (compounds.length === 0) return true;
+    const subject = compounds[compounds.length - 1];
+    const rawSubject = rawCompounds[rawCompounds.length - 1] || "";
+    if (/^(?:[a-zA-Z0-9_-]*\s*\|\s*)?(?:\*|\\0*2[aA]\s?)/.test(rawSubject)) {
+      return true;
+    }
+    if (/^(?:[a-zA-Z0-9_-]*\|)?(?:html|body)(?=$|[.#:\[])/i.test(subject)) {
+      return true;
+    }
+    if (/(?:^|[^a-zA-Z0-9_-]):root(?![a-zA-Z0-9_-])/i.test(subject)) {
+      return true;
+    }
+    if (/(?:^|[^a-zA-Z0-9_-]):not\(\)/i.test(subject)) {
+      const strippedSubject = subject
+        .replace(/^(?:[a-zA-Z0-9_-]*\|)/, "")
+        .replace(/:{1,2}[a-zA-Z_-]+(?:\(\))?/g, "")
+        .trim();
+      if (!strippedSubject || strippedSubject === "*") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function teAppendOverrideHostGuard(branch) {
+  const m = /(\s*(?:::[a-zA-Z0-9_-]+(?:\([^()]*\))?|:(?:before|after|first-line|first-letter)(?![a-zA-Z0-9_-]))(?:::[a-zA-Z0-9_-]+(?:\([^()]*\))?|:[a-zA-Z0-9_-]+(?:\([^()]*\))?)*)$/i.exec(branch);
+  return m ? `${branch.slice(0, m.index)}${TE_OVERRIDE_HOST_GUARD}${m[1]}` : `${branch}${TE_OVERRIDE_HOST_GUARD}`;
+}
+
 function teNormalizeElementOverrides(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
@@ -998,7 +1166,7 @@ function teNormalizeElementOverrides(raw) {
     const it = raw[i];
     if (!it || typeof it !== "object") continue;
     const selector = typeof it.selector === "string" ? it.selector.trim().slice(0, 1600) : "";
-    if (!selector || /[\r\n\f\0{}<;]|\/\*/.test(selector) || /(?:^|[^\\])(?:\\\\)*\\(?:$|[\x00-\x1f\x7f])/.test(selector) || /url\s*\(|expression\s*\(|@import/i.test(selector) || /url\s*\(|expression\s*\(|@import/i.test(decodeCssEscapesForCheck(selector)) || !teHasBalancedSelectorDelimiters(selector)) continue;
+    if (!selector || /[\r\n\f\0{}<;]|\/\*/.test(selector) || /(?:^|[^\\])(?:\\\\)*\\(?:$|[\x00-\x1f\x7f])/.test(selector) || /url\s*\(|expression\s*\(|@import/i.test(selector) || /url\s*\(|expression\s*\(|@import/i.test(decodeCssEscapesForCheck(selector)) || !teHasBalancedSelectorDelimiters(selector) || teIsForbiddenOverrideSelector(selector, decodeCssEscapesForCheck, 0)) continue;
     const st = it.styles && typeof it.styles === "object" ? it.styles : {};
     const validScope = it.scope === "similar" || it.scope === "group" ? it.scope : "exact";
     const validAlign = st.align === "left" || st.align === "center" || st.align === "right" ? st.align : "";
@@ -1057,9 +1225,14 @@ function teSplitTopLevelCommas(sel) {
   let quote = "";
   for (let i = 0; i < sel.length; i += 1) {
     const ch = sel[i];
+    if (ch === "\\" && i + 1 < sel.length) {
+      cur += ch + sel[i + 1];
+      i += 1;
+      continue;
+    }
     if (quote) {
       cur += ch;
-      if (ch === quote && sel[i - 1] !== "\\") quote = "";
+      if (ch === quote) quote = "";
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -1096,11 +1269,13 @@ function teBoostOverrideSelector(rawSel) {
 
 function teBuildElementOverridesCss(overrides, paused, cfg) {
   if (paused || !Array.isArray(overrides) || overrides.length === 0) return "";
+  const safeOverrides = teNormalizeElementOverrides(overrides);
+  if (safeOverrides.length === 0) return "";
   const usCfg = cfg && cfg.uiStyle ? cfg.uiStyle : null;
   const isClaudeSplit = Boolean(usCfg && (usCfg.composer === "claude-code" || (usCfg.composer === "preset" && usCfg.preset === "claude-code")));
   const blocks = [];
-  for (let i = 0; i < overrides.length; i += 1) {
-    const ov = overrides[i];
+  for (let i = 0; i < safeOverrides.length; i += 1) {
+    const ov = safeOverrides[i];
     if (!ov || ov.enabled === false || !ov.selector) continue;
     const st = ov.styles || {};
     const splitComposerSurface = isClaudeSplit && (ov.zone === "composer" || ov.selector.trim() === '[data-rudex-theme-composer="1"]') && !st.hidden;
@@ -1118,6 +1293,7 @@ function teBuildElementOverridesCss(overrides, paused, cfg) {
     const effScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.round(teClamp(rawScale, 0.75, 1.35, 0) * 100) / 100 : 0;
     const shadowKey = st.shadow === "none" || st.shadow === "soft" || st.shadow === "medium" || st.shadow === "deep" ? st.shadow : "";
     const selBranches = teSplitTopLevelCommas(ov.selector);
+    const guardedBranches = selBranches.map(teAppendOverrideHostGuard);
     if (st.hidden) {
       for (let hi = 0; hi < TE_HARD_HIDE_DECLS.length; hi += 1) {
         outerDecls.push(TE_HARD_HIDE_DECLS[hi]);
@@ -1227,41 +1403,41 @@ function teBuildElementOverridesCss(overrides, paused, cfg) {
       }
     }
     if (outerDecls.length > 0) {
-      blocks.push(`${teBoostOverrideSelector(ov.selector)} {\n  ${outerDecls.join("\n  ")}\n}`);
+      blocks.push(`${teBoostOverrideSelector(guardedBranches.join(", "))} {\n  ${outerDecls.join("\n  ")}\n}`);
     }
     if (splitComposerSurface && surfaceDecls.length > 0) {
-      const innerSel = selBranches
-        .map((b) => `${b} [data-rudex-comp-input-row="1"]`)
+      const innerSel = guardedBranches
+        .map((b) => `${b} [data-rudex-comp-input-row="1"]${TE_OVERRIDE_HOST_GUARD}`)
         .join(", ");
       blocks.push(`${teBoostOverrideSelector(innerSel)} {\n  ${surfaceDecls.join("\n  ")}\n}`);
     }
     if (!st.hidden && accentHex) {
-      const focusSel = selBranches
+      const focusSel = guardedBranches
         .map((b) => `${b}:focus-visible, ${b}:focus-within`)
         .join(", ");
       blocks.push(`${teBoostOverrideSelector(focusSel)} {\n  border-color: color-mix(in srgb, ${accentHex} 62%, transparent) !important;\n  outline-color: color-mix(in srgb, ${accentHex} 68%, transparent) !important;\n}`);
     }
     if (!st.hidden && barHex) {
-      const barSel = selBranches
-        .map((b) => `${b} [role="img"] > div:first-child, ${b} dl > span:first-of-type`)
+      const barSel = guardedBranches
+        .map((b) => `${b} [role="img"] > div:first-child${TE_OVERRIDE_HOST_GUARD}, ${b} dl > span:first-of-type${TE_OVERRIDE_HOST_GUARD}`)
         .join(", ");
       blocks.push(`${teBoostOverrideSelector(barSel)} {\n  background-color: ${barHex} !important;\n}`);
     }
     if (!st.hidden && barSecHex) {
-      const barSecSel = selBranches
-        .map((b) => `${b} [role="img"] > div:nth-child(2), ${b} dl > span:nth-of-type(2)`)
+      const barSecSel = guardedBranches
+        .map((b) => `${b} [role="img"] > div:nth-child(2)${TE_OVERRIDE_HOST_GUARD}, ${b} dl > span:nth-of-type(2)${TE_OVERRIDE_HOST_GUARD}`)
         .join(", ");
       blocks.push(`${teBoostOverrideSelector(barSecSel)} {\n  background-color: ${barSecHex} !important;\n}`);
     }
     if (!st.hidden && barTrackHex) {
-      const barTrackSel = selBranches
-        .map((b) => `${b} [role="img"], ${b} dl > span:nth-of-type(3)`)
+      const barTrackSel = guardedBranches
+        .map((b) => `${b} [role="img"]${TE_OVERRIDE_HOST_GUARD}, ${b} dl > span:nth-of-type(3)${TE_OVERRIDE_HOST_GUARD}`)
         .join(", ");
       blocks.push(`${teBoostOverrideSelector(barTrackSel)} {\n  background-color: ${barTrackHex} !important;\n}`);
     }
     if (!st.hidden && ringHex) {
-      const ringSel = selBranches
-        .map((b) => `${b}:is(circle[data-testid="quota-progress-circle"]), ${b} circle[data-testid="quota-progress-circle"], ${b} svg circle:last-of-type:not([class*="opacity-25"])`)
+      const ringSel = guardedBranches
+        .map((b) => `${b}:is(circle[data-testid="quota-progress-circle"]), ${b} circle[data-testid="quota-progress-circle"]${TE_OVERRIDE_HOST_GUARD}, ${b} svg circle:last-of-type:not([class*="opacity-25"])${TE_OVERRIDE_HOST_GUARD}`)
         .join(", ");
       blocks.push(`${teBoostOverrideSelector(ringSel)} {\n  stroke: ${ringHex} !important;\n}`);
     }
@@ -1277,14 +1453,14 @@ function teBuildElementOverridesCss(overrides, paused, cfg) {
         : ':not([data-testid="quota-progress-circle"]):not(circle)';
       const codeIconGuard = ':not(code):not(pre):not(code *):not(pre *):not([class*="codicon"])';
       if (subDecls.length > 0) {
-        const descSel = selBranches
-          .map((b) => `${b} :where(span, p, div, label, h1, h2, h3, h4, h5, h6, li, strong, small, button, a, svg)${codeIconGuard}${svgGuard}`)
+        const descSel = guardedBranches
+          .map((b) => `${b} :where(span, p, div, label, h1, h2, h3, h4, h5, h6, li, strong, small, button, a, svg)${codeIconGuard}${svgGuard}${TE_OVERRIDE_HOST_GUARD}`)
           .join(", ");
         blocks.push(`${teBoostOverrideSelector(descSel)} {\n  ${subDecls.join("\n  ")}\n}`);
       }
       if (st.fontSize > 0) {
-        const sizeDescSel = selBranches
-          .map((b) => `${b} :where(span, p, div, label, li, strong, small, button, a)${codeIconGuard}`)
+        const sizeDescSel = guardedBranches
+          .map((b) => `${b} :where(span, p, div, label, li, strong, small, button, a)${codeIconGuard}${TE_OVERRIDE_HOST_GUARD}`)
           .join(", ");
         blocks.push(`${teBoostOverrideSelector(sizeDescSel)} {\n  font-size: inherit !important;\n}`);
       }
@@ -1355,7 +1531,7 @@ function teBuildHiddenElementsCss(rawHidden) {
   if (branches.length === 0) return "";
   const boosted = teBoostOverrideSelector(branches.join(", "));
   const body = TE_HARD_HIDE_DECLS.join("\n  ");
-  return `${boosted} {\n  ${body}\n}\n[data-rudex-hard-hidden="1"]:not(#rudex-studio-host):not(#rudex-studio-host *) {\n  ${body}\n}`;
+  return `${boosted} {\n  ${body}\n}\n[data-rudex-hard-hidden="1"]:not(html):not(body):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg):not(#rudex-bg *) {\n  ${body}\n}`;
 }
 
 function teClamp(val, min, max, fallback) {
@@ -4537,8 +4713,10 @@ main a:not(#rudex-studio-host *):not([role="button"]),
 :where([role="switch"][data-state="checked"] > span, [role="switch"][aria-checked="true"] > span, [role="switch"][data-state="checked"] [data-slot="switch-thumb"], [role="switch"][aria-checked="true"] [data-slot="switch-thumb"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   background-color: ${primaryFg} !important;
 }
-:where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"], [class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"]):not(#rudex-studio-host):not(#rudex-studio-host *),
-:where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"], [class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
+:where(div, span, button, [role="button"]):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+:where(div, span, button, [role="button"]):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
+:where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+:where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
 :where([role="checkbox"][data-state="checked"], [role="checkbox"][aria-checked="true"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${primaryFg} !important;
 }
@@ -4759,7 +4937,7 @@ ${liquidBackdropCss}
 main:not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([role="tooltip"]),
 [data-testid="chat-container"]:not([role="dialog"]),
 [data-testid="conversation-view"]:not([role="dialog"]),
-:where(div, section):where([class~="bg-background"], [class~="dark:bg-background"]):where(:not(aside, nav, header, button, button *, [role="button"], [role="button"] *, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="tab"], [role="switch"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [class*="badge"], [class*="chip"], [class*="pill"], [data-slot="badge"], [data-slot="button"], [data-rudex-ignore="1"])) {
+:where(div, section):where([class~="bg-background"], [class~="dark:bg-background"]):where(:not(aside, nav, header, button, button *, [role="button"], [role="button"] *, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="tab"], [role="switch"], [role="dialog"], [role="dialog"] *, [role="alertdialog"], [role="alertdialog"] *, [role="menu"], [role="menu"] *, [role="listbox"], [role="listbox"] *, [role="tooltip"], [role="tooltip"] *, [class*="badge"], [class*="chip"], [class*="pill"], [data-slot="badge"], [data-slot="button"], [data-rudex-ignore="1"])) {
   background-color: ${shellCanvasBg} !important;
   color: ${effFg};
 }
@@ -5307,8 +5485,8 @@ body {
 main:not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not([role="tooltip"]),
 [data-testid="chat-container"]:not([role="dialog"]),
 [data-testid="conversation-view"]:not([role="dialog"]),
-:where(div, section):where([class~="bg-background"], [class~="dark:bg-background"]):where(:not(aside, nav, header, button, button *, [role="button"], [role="button"] *, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="tab"], [role="switch"], [role="dialog"], [role="dialog"] *, [role="alertdialog"], [role="alertdialog"] *, [role="menu"], [role="listbox"], [role="tooltip"], [class*="badge"], [class*="chip"], [class*="pill"], [data-slot="badge"], [data-slot="button"], [data-rudex-ignore="1"])),
-:where(div, section).bg-black:where(:not(aside, nav, header, button, button *, [role="button"], [role="button"] *, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="tab"], [role="dialog"], [role="dialog"] *, [role="alertdialog"], [role="alertdialog"] *, [role="menu"], [role="listbox"], [role="tooltip"], [class*="badge"], [class*="chip"], [class*="pill"], [data-rudex-ignore="1"])) {
+:where(div, section):where([class~="bg-background"], [class~="dark:bg-background"]):where(:not(aside, nav, header, button, button *, [role="button"], [role="button"] *, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="tab"], [role="switch"], [role="dialog"], [role="dialog"] *, [role="alertdialog"], [role="alertdialog"] *, [role="menu"], [role="menu"] *, [role="listbox"], [role="listbox"] *, [role="tooltip"], [role="tooltip"] *, [class*="badge"], [class*="chip"], [class*="pill"], [data-slot="badge"], [data-slot="button"], [data-rudex-ignore="1"])),
+:where(div, section).bg-black:where(:not(aside, nav, header, button, button *, [role="button"], [role="button"] *, [data-rudex-bg-sidebar="1"], [data-rudex-bg-header="1"], [data-rudex-theme-composer="1"], [role="tab"], [role="dialog"], [role="dialog"] *, [role="alertdialog"], [role="alertdialog"] *, [role="menu"], [role="menu"] *, [role="listbox"], [role="listbox"] *, [role="tooltip"], [role="tooltip"] *, [class*="badge"], [class*="chip"], [class*="pill"], [data-rudex-ignore="1"])) {
   background-color: transparent !important;
 }
 html:not(#_rxo1) body [data-rudex-opaque-pane="1"],
@@ -5977,9 +6155,8 @@ html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-testi
     : (isLight ? "rgba(255, 255, 255, 0.92)" : "rgba(24, 24, 29, 0.90)");
   const snowLightOnDarkHost = Boolean(isLight && !opts.hostIsLight);
   const activeCompPreset = (cfg.uiStyle && cfg.uiStyle.composer) || "antigravity";
-  const hasActiveWp = Boolean(cfg.wallpaper && cfg.wallpaper.type && cfg.wallpaper.type !== "none");
   const isUnifiedOuterComposer = activeCompPreset !== "claude-code" && Boolean(
-    hasThemeOverride || hasActiveWp || hasSurfaceOverride || activeCompPreset !== "antigravity"
+    hasThemeOverride || hasWallpaper || hasSurfaceOverride || activeCompPreset !== "antigravity"
     || hasBorderColorOverride || hasBorderPreset || cfg.borderStrength !== 50 || hasCornersOverride
   );
   const unifiedOuterComposerCss = isUnifiedOuterComposer
@@ -6027,7 +6204,7 @@ html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-testi
 }`
     : "";
 
-  const snowDismissCss = (hasThemeOverride || hasActiveWp || activeCompPreset !== "antigravity")
+  const snowDismissCss = (hasThemeOverride || hasWallpaper || activeCompPreset !== "antigravity")
     ? `
 [data-testid="holiday-frost-dismiss-button"] {
   background-color: ${snowDismissBg} !important;
@@ -6246,9 +6423,60 @@ function createThemeEngine(options = {}) {
   let tintChild = null;
   let vignetteChild = null;
   let scrimChild = null;
+  const MAX_MEDIA_LOAD_RETRIES = 2;
   let activeVideoUrl = "";
   let failedMediaUrl = "";
   let lastAttemptedMediaSrc = "";
+  let mediaRetryUrl = "";
+  let mediaRetryCount = 0;
+  let mediaRetryTimer = 0;
+  let isEngineDestroyed = false;
+  function clearMediaRetryTimer() {
+    if (!mediaRetryTimer) return;
+    const clearTo = (win && typeof win.clearTimeout === "function")
+      ? (id) => win.clearTimeout(id)
+      : (typeof clearTimeout === "function" ? (id) => clearTimeout(id) : null);
+    if (clearTo) {
+      try { clearTo(mediaRetryTimer); } catch (_e) {}
+    }
+    mediaRetryTimer = 0;
+  }
+  function resetMediaFailureState() {
+    clearMediaRetryTimer();
+    failedMediaUrl = "";
+    mediaRetryUrl = "";
+    mediaRetryCount = 0;
+  }
+  function handleWallpaperMediaFailure(targetSrc) {
+    if (!targetSrc || isEngineDestroyed || failedMediaUrl === targetSrc) return;
+    if (mediaRetryUrl !== targetSrc) {
+      mediaRetryUrl = targetSrc;
+      mediaRetryCount = 0;
+    }
+    failedMediaUrl = targetSrc;
+    applySync(currentConfig);
+    if (mediaRetryCount >= MAX_MEDIA_LOAD_RETRIES) {
+      clearMediaRetryTimer();
+      return;
+    }
+    const setTo = (win && typeof win.setTimeout === "function")
+      ? (fn, ms) => win.setTimeout(fn, ms)
+      : (typeof setTimeout === "function" ? (fn, ms) => setTimeout(fn, ms) : null);
+    if (!setTo) return;
+    mediaRetryCount += 1;
+    const delayMs = mediaRetryCount * 400;
+    clearMediaRetryTimer();
+    mediaRetryTimer = setTo(() => {
+      mediaRetryTimer = 0;
+      if (isEngineDestroyed) return;
+      if (resolveWallpaperSrc(currentConfig) !== targetSrc || failedMediaUrl !== targetSrc) return;
+      failedMediaUrl = "";
+      applySync(currentConfig);
+    }, delayMs);
+    if (mediaRetryTimer && typeof mediaRetryTimer.unref === "function") {
+      try { mediaRetryTimer.unref(); } catch (_ue) {}
+    }
+  }
   let lastResolvedIsLight = false;
   let cachedHostThemeSig = "";
   let cachedHostIsLight = null;
@@ -7376,8 +7604,9 @@ function createThemeEngine(options = {}) {
    * Invoked directly inside the MutationObserver microtask BEFORE Chromium paints the frame so
    * switching chats, typing the first character, or sending a message NEVER flashes stock Antigravity layout.
    */
-  function syncComposerPartsNow(rootTargetArg, vwArg, vhArg) {
-    const emptyRes = { composerEls: new Set(), composerInfos: [] };
+  function syncComposerPartsNow(rootTargetArg, vwArg, vhArg, opts) {
+    const deferWrites = Boolean(opts && opts.deferWrites === true);
+    const emptyRes = { composerEls: new Set(), composerInfos: [], compPartSet: new Set(), compDesiredAttrs: new Map(), commitWrites: null };
     if ((!wallpaperActive && !themeScanActive) || !doc || !win || typeof win.getComputedStyle !== "function" || isSyncingComposer) {
       return emptyRes;
     }
@@ -7395,6 +7624,7 @@ function createThemeEngine(options = {}) {
     const compPartSet = new Set();
     const compDesiredAttrs = new Map();
     const compLayoutMeta = [];
+    let commitWrites = null;
 
     try {
       const inputs = doc.querySelectorAll('textarea, [contenteditable="true"]');
@@ -8021,6 +8251,10 @@ function createThemeEngine(options = {}) {
         compLayoutMeta.push({ comp, inputRow, sendBtn, inp });
       }
 
+      const applyComposerMutations = () => {
+        if (isSyncingComposer) return;
+        isSyncingComposer = true;
+        try {
       // Apply composer root tags & sub-part tags BEFORE measuring --rudex-cc-send-top so Frame #1 is 100% aligned!
       for (const compEl of composerEls) {
         setExclusiveShellAttr(compEl, "data-rudex-theme-composer");
@@ -8167,11 +8401,22 @@ function createThemeEngine(options = {}) {
           }
         });
       }
+        } catch (_cwErr) {
+        } finally {
+          isSyncingComposer = false;
+        }
+      };
+      if (deferWrites) {
+        commitWrites = applyComposerMutations;
+      } else {
+        isSyncingComposer = false;
+        applyComposerMutations();
+      }
     } catch (_e) {
     } finally {
       isSyncingComposer = false;
     }
-    return { composerEls, composerInfos, compPartSet };
+    return { composerEls, composerInfos, compPartSet, compDesiredAttrs, commitWrites };
   }
 
   function scanWallpaperShells() {
@@ -8198,6 +8443,25 @@ function createThemeEngine(options = {}) {
     const plans = [];
     let composerEls = new Set();
     let compPartSet = new Set();
+    let compDesiredAttrs = new Map();
+    let commitComposerWrites = null;
+
+    const isLikelySplitViewPaneNotSidebar = (node, nodeTag) => {
+      if (!node || node.nodeType !== 1) return false;
+      const t = nodeTag || String(node.tagName || "").toUpperCase();
+      if (t === "ASIDE" || t === "NAV") return false;
+      const role = typeof node.getAttribute === "function" ? String(node.getAttribute("role") || "").toLowerCase() : "";
+      if (role === "navigation" || role === "complementary") return false;
+      if (t === "MAIN" || role === "main") return true;
+      if (typeof node.querySelector === "function") {
+        try {
+          if (node.querySelector('main, [role="main"], [data-testid="agent-response"], [data-testid="user-message-content"], [data-markdown-root], textarea, [contenteditable="true"], .surface-composer, [data-browser-hole], .monaco-editor, .xterm')) {
+            return true;
+          }
+        } catch (_e) {}
+      }
+      return false;
+    };
 
     const isLikelyComposerContainer = (node) => {
       if (!node || node.nodeType !== 1) return false;
@@ -8277,8 +8541,10 @@ function createThemeEngine(options = {}) {
       if (typeof el.getBoundingClientRect === "function") {
         rect = el.getBoundingClientRect();
         if (rect && rect.width > 0 && rect.height > 0) {
-          if (rect.left <= 16 && rect.width >= 150 && rect.width <= 380 && rect.height >= vh * 0.65) {
+          if (rect.left <= 16 && rect.width >= 150 && rect.width <= 380 && rect.height >= vh * 0.65 && !isLikelySplitViewPaneNotSidebar(el, tag)) {
             attr = "data-rudex-bg-sidebar";
+          } else if (rect.left <= 16 && rect.width >= 180 && rect.width <= 380 && rect.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(el, tag) && !isLikelyComposerContainer(el)) {
+            attr = "data-rudex-bg-shell";
           } else if (rect.width >= vw * 0.42 && rect.height >= vh * 0.42 && !isLikelyComposerContainer(el)) {
             attr = "data-rudex-bg-shell";
           } else if (rect.top <= 88 && rect.height >= 22 && rect.height <= 74 && rect.width >= vw * 0.35) {
@@ -8336,6 +8602,7 @@ function createThemeEngine(options = {}) {
         [Math.round(vw * 0.55), Math.round(vh * 0.35)],
         [Math.round(vw * 0.62), Math.round(vh * 0.65)],
         [Math.round(vw * 0.80), Math.round(vh * 0.48)],
+        [Math.round(vw * 0.32), Math.round(vh * 0.48)],
         [Math.round(vw * 0.55), Math.round(vh * 0.86)],
         [Math.round(vw * 0.88), Math.round(vh * 0.50)],
         [Math.min(110, Math.round(vw * 0.07)), Math.round(vh * 0.24)],
@@ -8355,7 +8622,7 @@ function createThemeEngine(options = {}) {
           hits = null;
         }
         if (!Array.isArray(hits)) continue;
-        if (pi <= 2 && hits.length >= 2) passBCenterStacks.push(hits);
+        if (pi <= 3 && hits.length >= 2) passBCenterStacks.push(hits);
         for (let hi = 0; hi < hits.length; hi += 1) {
           const hitEl = hits[hi];
           if (
@@ -8390,8 +8657,12 @@ function createThemeEngine(options = {}) {
             continue;
           }
           let hitAttr = "";
-          if (r.left <= 20 && r.width >= 140 && r.width <= 400 && r.height >= vh * 0.50) {
+          if (r.left <= 20 && r.width >= 140 && r.width <= 400 && r.height >= vh * 0.50 && !isLikelySplitViewPaneNotSidebar(hitEl, hitTag)) {
             hitAttr = "data-rudex-bg-sidebar";
+          } else if (r.left <= 20 && r.width >= 180 && r.width <= 400 && r.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(hitEl, hitTag) && !isLikelyComposerContainer(hitEl)) {
+            const hitBgAlpha = hitCs ? teParseBgAlpha(hitCs.backgroundColor) : 0;
+            if (hitBgAlpha > 0 && hitBgAlpha < 0.85 && hitCs && hitCs.position === "absolute") continue;
+            hitAttr = "data-rudex-bg-shell";
           } else if (r.width >= vw * 0.42 && r.height >= vh * 0.42 && !isLikelyComposerContainer(hitEl)) {
             const hitBgAlpha = hitCs ? teParseBgAlpha(hitCs.backgroundColor) : 0;
             if (hitBgAlpha > 0 && hitBgAlpha < 0.85 && hitCs && hitCs.position === "absolute") continue;
@@ -8431,9 +8702,11 @@ function createThemeEngine(options = {}) {
     // Pass C: Semantic composer container (shared single source of truth), scroll-fade bar cleanup, and sidebar blue unread dot unification
     if ((themeScanActive || wallpaperActive) && typeof doc.querySelectorAll === "function") {
       const isProtectedForTheme = isProtectedForThemeNode;
-      const syncedComp = syncComposerPartsNow(rootTarget, vw, vh);
+      const syncedComp = syncComposerPartsNow(rootTarget, vw, vh, { deferWrites: true });
       composerEls = syncedComp.composerEls;
       compPartSet = syncedComp.compPartSet || compPartSet;
+      compDesiredAttrs = syncedComp.compDesiredAttrs || compDesiredAttrs;
+      commitComposerWrites = syncedComp.commitWrites || null;
       const composerInfos = syncedComp.composerInfos;
 
       // Remove dark scroll-fade gradient bars above/around the composer so wallpaper & custom themes stay clean
@@ -8853,16 +9126,38 @@ function createThemeEngine(options = {}) {
             }
           }
 
-          const compAndMain = doc.querySelectorAll('[data-rudex-theme-composer="1"] :where(button, a, div, span), header :where(button, a, div, span), [data-rudex-bg-header="1"] :where(button, a, div, span)');
-          for (let k = 0; compAndMain && k < compAndMain.length && k < 220; k += 1) {
-            const el = compAndMain[k];
-            if (!el || extraFixAttrsByEl.has(el) || isProtectedFixNode(el)) continue;
-            if (el.getAttribute && (el.getAttribute("data-rudex-theme-composer") === "1" || el.getAttribute("data-rudex-bg-header") === "1" || el.getAttribute("data-rudex-comp-send") === "1" || el.getAttribute("data-rudex-comp-voice") === "1" || el.getAttribute("data-rudex-comp-mic-active") === "1")) continue;
-            if (typeof el.closest === "function") {
-              try {
-                if (el.closest('[data-rudex-comp-send="1"], [data-rudex-comp-voice="1"], [data-rudex-comp-mic-active="1"]')) continue;
-              } catch (_e) {}
+          const compAndMainList = Array.from(doc.querySelectorAll('[data-rudex-theme-composer="1"] :where(button, a, div, span), header :where(button, a, div, span), [data-rudex-bg-header="1"] :where(button, a, div, span)'));
+          const compAndMainSeen = new Set(compAndMainList);
+          for (const cRoot of composerEls) {
+            if (!cRoot || typeof cRoot.querySelectorAll !== "function") continue;
+            const cDesc = cRoot.querySelectorAll("button, a, div, span");
+            for (let ci = 0; cDesc && ci < cDesc.length && compAndMainList.length < 220; ci += 1) {
+              if (cDesc[ci] && !compAndMainSeen.has(cDesc[ci])) {
+                compAndMainSeen.add(cDesc[ci]);
+                compAndMainList.push(cDesc[ci]);
+              }
             }
+          }
+          const hasPlannedOrAttrCompAction = (node) => {
+            let cur = node;
+            while (cur && cur.nodeType === 1) {
+              const planned = compDesiredAttrs.get(cur);
+              if (planned && (planned.has("data-rudex-comp-send") || planned.has("data-rudex-comp-voice") || planned.has("data-rudex-comp-mic-active"))) {
+                return true;
+              }
+              if (cur.getAttribute && (cur.getAttribute("data-rudex-comp-send") === "1" || cur.getAttribute("data-rudex-comp-voice") === "1" || cur.getAttribute("data-rudex-comp-mic-active") === "1")) {
+                return true;
+              }
+              cur = cur.parentElement;
+            }
+            return false;
+          };
+          for (let k = 0; k < compAndMainList.length && k < 220; k += 1) {
+            const el = compAndMainList[k];
+            if (!el || extraFixAttrsByEl.has(el) || isProtectedFixNode(el)) continue;
+            if (composerEls.has(el) || headerElSet.has(el)) continue;
+            if (el.getAttribute && (el.getAttribute("data-rudex-theme-composer") === "1" || el.getAttribute("data-rudex-bg-header") === "1")) continue;
+            if (hasPlannedOrAttrCompAction(el)) continue;
             // Do not repaint thumbnail containers that wrap an uploaded image
             if (typeof el.querySelector === "function" && el.querySelector("img, video, canvas")) continue;
             if (typeof el.getBoundingClientRect === "function") {
@@ -9090,22 +9385,20 @@ function createThemeEngine(options = {}) {
             filtered.push(node);
           }
           if (hasTopHoleAtPoint || filtered.length < 2) continue;
-          let foundForProbe = false;
-          for (let ai = 0; ai < filtered.length && !foundForProbe; ai += 1) {
+          for (let ai = 0; ai < filtered.length; ai += 1) {
             const topEl = filtered[ai];
             for (let bi = ai + 1; bi < filtered.length; bi += 1) {
               const botEl = filtered[bi];
               if (typeof topEl.contains === "function" && (topEl.contains(botEl) || botEl.contains(topEl))) continue;
               const pair = getDirectDivergingBranches(topEl, botEl);
-              if (pair && markOpaqueIfStacked(pair[0], pair[1], true)) {
-                foundForProbe = true;
+              if (pair && !opaquePaneSet.has(pair[0]) && markOpaqueIfStacked(pair[0], pair[1], true)) {
                 break;
               }
             }
           }
         }
       }
-      if (opaquePaneSet.size === 0) {
+      {
         const isSiblingAbove = (cand, candCs, candIdx, sib, sibIdx) => {
           const sibCs = win.getComputedStyle(sib);
           const sibPos = sibCs && sibCs.position;
@@ -9123,16 +9416,16 @@ function createThemeEngine(options = {}) {
         const fallbackCands = new Set();
         for (let pi = 0; pi < plans.length; pi += 1) {
           const cand = plans[pi] && plans[pi].el;
-          if (cand) fallbackCands.add(cand);
+          if (cand && !opaquePaneSet.has(cand)) fallbackCands.add(cand);
         }
         try {
           const prevShells = doc.querySelectorAll('[data-rudex-bg-shell="1"], [data-rudex-opaque-pane="1"]');
           for (let qi = 0; prevShells && qi < prevShells.length; qi += 1) {
-            if (prevShells[qi]) fallbackCands.add(prevShells[qi]);
+            if (prevShells[qi] && !opaquePaneSet.has(prevShells[qi])) fallbackCands.add(prevShells[qi]);
           }
         } catch (_qe) {}
         fallbackCands.forEach((cand) => {
-          if (!cand || !cand.parentElement || !cand.parentElement.children) return;
+          if (!cand || opaquePaneSet.has(cand) || !cand.parentElement || !cand.parentElement.children) return;
           const ccs = win.getComputedStyle(cand);
           if (!ccs || (ccs.position !== "absolute" && ccs.position !== "fixed")) return;
           const sibs = cand.parentElement.children;
@@ -9147,6 +9440,11 @@ function createThemeEngine(options = {}) {
         });
       }
     } catch (_e) {}
+
+    if (typeof commitComposerWrites === "function") {
+      commitComposerWrites();
+      commitComposerWrites = null;
+    }
 
     const planElSet = new Set();
     for (let i = 0; i < plans.length; i += 1) {
@@ -9177,7 +9475,7 @@ function createThemeEngine(options = {}) {
         }
         if (typeof se.getBoundingClientRect === "function") {
           const sr = se.getBoundingClientRect();
-          if (sr && sr.width > 0 && sr.width < minPaneW) {
+          if (sr && sr.width > 0 && sr.width < minPaneW && !(sr.width >= 180 && sr.height >= minPaneH && isLikelySplitViewPaneNotSidebar(se))) {
             se.removeAttribute("data-rudex-bg-shell");
           }
         }
@@ -10026,6 +10324,10 @@ function createThemeEngine(options = {}) {
 
   function releaseVideoEl(videoEl) {
     if (!videoEl || videoEl.tagName !== "VIDEO") return;
+    try {
+      videoEl.onerror = null;
+      videoEl.onload = null;
+    } catch (_e) {}
     safePauseVideo(videoEl);
     try {
       if (typeof videoEl.removeAttribute === "function") videoEl.removeAttribute("src");
@@ -10050,7 +10352,7 @@ function createThemeEngine(options = {}) {
         if (videoVisEl !== videoEl) return;
         if (videoPauseWhenHidden && doc.hidden) {
           safePauseVideo(videoEl);
-        } else {
+        } else if (!bootWallpaperDeferred) {
           safePlayVideo(videoEl);
         }
       };
@@ -10244,8 +10546,27 @@ function createThemeEngine(options = {}) {
       } else {
         mountTarget.appendChild(layer);
       }
-    } else if (layer.style) {
-      layer.style.backgroundColor = canvasBgHint || "";
+    } else {
+      if (bgLayer !== layer) {
+        if (typeof layer.querySelectorAll === "function") {
+          const staleVideos = layer.querySelectorAll("video");
+          for (let vi = 0; staleVideos && vi < staleVideos.length; vi += 1) {
+            releaseVideoEl(staleVideos[vi]);
+          }
+        }
+        if (typeof layer.removeChild === "function") {
+          while (layer.firstChild) {
+            layer.removeChild(layer.firstChild);
+          }
+        } else {
+          layer.textContent = "";
+        }
+        mediaChild = null;
+        scrimChild = null;
+      }
+      if (layer.style) {
+        layer.style.backgroundColor = canvasBgHint || "";
+      }
     }
     bgLayer = layer;
     syncBgBootVisibility();
@@ -10389,6 +10710,7 @@ function createThemeEngine(options = {}) {
       const prevPauseWhenHidden = videoPauseWhenHidden;
       videoPauseWhenHidden = Boolean(wp.pauseWhenHidden);
       const needNewVideo = !mediaChild || mediaChild.tagName !== "VIDEO" || activeVideoUrl !== resolvedSrc;
+      const shouldAutoplay = !bootWallpaperDeferred && !(videoPauseWhenHidden && doc && doc.hidden);
       if (needNewVideo) {
         removeVideoListeners();
         if (mediaChild && mediaChild.parentNode) {
@@ -10401,20 +10723,26 @@ function createThemeEngine(options = {}) {
         }
         const vid = doc.createElement("video");
         vid.setAttribute("data-role", "bg-video");
-        vid.setAttribute("autoplay", "");
+        if (shouldAutoplay) {
+          vid.setAttribute("autoplay", "");
+        }
         vid.setAttribute("muted", "");
         vid.setAttribute("loop", "");
         vid.setAttribute("playsinline", "");
-        vid.autoplay = true;
+        vid.autoplay = shouldAutoplay;
         vid.muted = true;
         vid.loop = true;
         vid.playsInline = true;
         vid.preload = "metadata";
         const targetVideoSrc = resolvedSrc;
         vid.onerror = () => {
-          if (activeVideoUrl === targetVideoSrc && failedMediaUrl !== targetVideoSrc) {
-            failedMediaUrl = targetVideoSrc;
-            applySync(currentConfig);
+          if (activeVideoUrl === targetVideoSrc) {
+            handleWallpaperMediaFailure(targetVideoSrc);
+          }
+        };
+        vid.onloadeddata = () => {
+          if (activeVideoUrl === targetVideoSrc && (failedMediaUrl === targetVideoSrc || mediaRetryUrl === targetVideoSrc)) {
+            resetMediaFailureState();
           }
         };
         vid.src = resolvedSrc;
@@ -10440,11 +10768,22 @@ function createThemeEngine(options = {}) {
         }
         mediaChild = vid;
         activeVideoUrl = resolvedSrc;
-        if (!bootWallpaperDeferred && !(videoPauseWhenHidden && doc && doc.hidden)) {
+        if (shouldAutoplay) {
           safePlayVideo(vid);
         }
-      } else if (prevPauseWhenHidden && !videoPauseWhenHidden && !bootWallpaperDeferred) {
-        safePlayVideo(mediaChild);
+      } else {
+        mediaChild.autoplay = shouldAutoplay;
+        if (shouldAutoplay) {
+          if (typeof mediaChild.setAttribute === "function") mediaChild.setAttribute("autoplay", "");
+          if (prevPauseWhenHidden && !videoPauseWhenHidden) {
+            safePlayVideo(mediaChild);
+          }
+        } else {
+          if (typeof mediaChild.removeAttribute === "function") mediaChild.removeAttribute("autoplay");
+          if (videoPauseWhenHidden && doc && doc.hidden) {
+            safePauseVideo(mediaChild);
+          }
+        }
       }
       mediaChild.style.objectFit = wp.fit || "cover";
       mediaChild.style.objectPosition = posStr;
@@ -10509,15 +10848,14 @@ function createThemeEngine(options = {}) {
       imgRef.onerror = () => {
         if (!imgRef || mediaChild !== imgRef) return;
         const curSrc = typeof imgRef.getAttribute === "function" ? (imgRef.getAttribute("src") || imgRef.src) : imgRef.src;
-        if (curSrc === targetImgSrc && failedMediaUrl !== targetImgSrc) {
-          failedMediaUrl = targetImgSrc;
-          applySync(currentConfig);
+        if (curSrc === targetImgSrc) {
+          handleWallpaperMediaFailure(targetImgSrc);
         }
       };
       imgRef.onload = () => {
         if (!imgRef || mediaChild !== imgRef) return;
-        if (failedMediaUrl === targetImgSrc) {
-          failedMediaUrl = "";
+        if (failedMediaUrl === targetImgSrc || mediaRetryUrl === targetImgSrc) {
+          resetMediaFailureState();
         }
       };
       if (mediaChild.getAttribute("src") !== resolvedSrc) {
@@ -10656,12 +10994,33 @@ function createThemeEngine(options = {}) {
     }
   }
 
+  function isProtectedShieldNode(el) {
+    if (!el || el.nodeType !== 1) return true;
+    const tag = el.tagName ? String(el.tagName).toUpperCase() : "";
+    if (tag === "HTML" || tag === "BODY") return true;
+    if (el.id === HOST_ID || el.id === BG_ID || el.id === "rudex-studio-host" || el.id === "rudex-bg") return true;
+    if (typeof el.closest === "function") {
+      try {
+        if (el.closest("#rudex-studio-host, #rudex-bg")) return true;
+      } catch (_ce) {}
+    }
+    if (doc && typeof doc.getElementById === "function" && typeof el.contains === "function") {
+      try {
+        const hostEl = doc.getElementById(HOST_ID) || doc.getElementById("rudex-studio-host");
+        if (hostEl && el.contains(hostEl)) return true;
+        const bgEl = doc.getElementById(BG_ID) || doc.getElementById("rudex-bg");
+        if (bgEl && el.contains(bgEl)) return true;
+      } catch (_cne) {}
+    }
+    return false;
+  }
+
   function isTargetInsideHiddenSelector(target) {
-    if (!target || target.nodeType !== 1) return false;
+    if (isProtectedShieldNode(target)) return false;
     if (typeof target.closest === "function") {
       try {
-        if (target.closest("#rudex-studio-host, #rudex-bg")) return false;
-        if (target.closest('[data-rudex-hard-hidden="1"]')) return true;
+        const hardEl = target.closest('[data-rudex-hard-hidden="1"]');
+        if (hardEl && !isProtectedShieldNode(hardEl)) return true;
       } catch (_ce) {}
     } else if (typeof target.getAttribute === "function" && target.getAttribute("data-rudex-hard-hidden") === "1") {
       return true;
@@ -10671,7 +11030,8 @@ function createThemeEngine(options = {}) {
       if (!sel) continue;
       try {
         if (typeof target.matches === "function" && target.matches(sel)) return true;
-        if (typeof target.closest === "function" && target.closest(sel)) return true;
+        const ancEl = typeof target.closest === "function" ? target.closest(sel) : null;
+        if (ancEl && !isProtectedShieldNode(ancEl)) return true;
       } catch (_me) {}
     }
     return false;
@@ -10687,13 +11047,7 @@ function createThemeEngine(options = {}) {
         const nodes = doc.querySelectorAll(sel);
         for (let j = 0; nodes && j < nodes.length; j += 1) {
           const el = nodes[j];
-          if (!el || el.nodeType !== 1) continue;
-          if (el.id === HOST_ID || el.id === BG_ID) continue;
-          if (typeof el.closest === "function") {
-            try {
-              if (el.closest("#rudex-studio-host, #rudex-bg")) continue;
-            } catch (_ce) {}
-          }
+          if (isProtectedShieldNode(el)) continue;
           matched.add(el);
         }
       } catch (_qe) {}
@@ -11077,12 +11431,13 @@ function createThemeEngine(options = {}) {
   }
 
   function applySync(rawAppearance, syncOpts) {
+    isEngineDestroyed = false;
     const isFastDrag = Boolean(syncOpts && syncOpts.isFastDrag);
     currentConfig = normalizeAppearance(rawAppearance);
     const resolvedSrcCheck = resolveWallpaperSrc(currentConfig);
     if (resolvedSrcCheck !== lastAttemptedMediaSrc) {
       lastAttemptedMediaSrc = resolvedSrcCheck;
-      failedMediaUrl = "";
+      resetMediaFailureState();
     }
     const isMediaBroken = Boolean(
       (currentConfig.wallpaper.type === "image" || currentConfig.wallpaper.type === "video") &&
@@ -11290,8 +11645,10 @@ function createThemeEngine(options = {}) {
   }
 
   function apply(rawAppearance) {
+    isEngineDestroyed = false;
     pendingFastConfig = null;
     clearFastTimers();
+    resetMediaFailureState();
     fastDeferredFullSync = false;
     hasFastCssSample = false;
     lastFastCssAt = 0;
@@ -11484,8 +11841,9 @@ function createThemeEngine(options = {}) {
       emptyRespWatchActive = false;
       seasonalActive = false;
       lastComposerAnchors = [];
+      isEngineDestroyed = true;
       bootWallpaperDeferred = false;
-      failedMediaUrl = "";
+      resetMediaFailureState();
       lastAttemptedMediaSrc = "";
       lastCssText = "";
       lastHadThemeOverride = false;

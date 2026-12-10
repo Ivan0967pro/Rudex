@@ -5,7 +5,7 @@ set "SCRIPT_DIR=%~dp0"
 set "SERVER_JS=%SCRIPT_DIR%rudex-phone.js"
 
 if not exist "%SERVER_JS%" (
-  echo [rudex-phone] Missing server script: %SERVER_JS% 1>&2
+  echo [rudex-phone] Missing server script: "%SERVER_JS%" 1>&2
   exit /b 1
 )
 

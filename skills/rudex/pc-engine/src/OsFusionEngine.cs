@@ -232,12 +232,16 @@ namespace WinPilot
             if (string.IsNullOrEmpty(folder)) throw new ArgumentException("Missing folder path");
             if (folder.IndexOf('"') >= 0 || folder.IndexOf('\0') >= 0 || folder.IndexOf('\r') >= 0 || folder.IndexOf('\n') >= 0)
                 throw new ArgumentException("Invalid characters in folder path");
+            if (NativeWin32.HasUnexpandedEnvVarToken(folder))
+                throw new ArgumentException("Blocked unexpanded environment variable in explorer navigation: " + rawPath);
             if (NativeWin32.IsUncOrDevicePath(folder))
                 throw new ArgumentException("Blocked UNC/device path in explorer navigation: " + folder);
             if (NativeWin32.IsDisallowedLaunchUri(folder) || NativeWin32.IsAllowedSteamLaunchUri(folder) || NativeWin32.HasNtfsAlternateDataStream(folder))
                 throw new ArgumentException("Blocked URI scheme or NTFS alternate data stream in explorer navigation: " + folder);
             if (!PcConfig.Current.AllowHostShell && (NativeWin32.IsDirectScriptFile(folder) || NativeWin32.IsShortcutFile(folder) || NativeWin32.IsShellInterpreterExe(folder)))
                 throw new InvalidOperationException("Blocked executable/script/shortcut target in explorer navigation when allowHostShell is false: " + folder);
+            if (!PcConfig.Current.AllowHostShell && !Directory.Exists(folder))
+                throw new InvalidOperationException("Explorer navigation requires an existing directory when allowHostShell is false: " + folder);
 
             if (reuseExisting)
             {

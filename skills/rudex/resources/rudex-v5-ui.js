@@ -2836,8 +2836,8 @@ function rv5SyncLiveChatBubbles(doc, ctx) {
           const nameStr = String((fl && fl.name) || "file");
           const isAudio = mimeStr.startsWith("audio/") || /\.(?:webm|ogg|opus|wav|mp3|m4a|flac)$/i.test(nameStr);
           if (isAudio) {
-            const audioSrc = String((fl && (fl.previewDataUrl || fl.dataUrl)) || "");
-            if (audioSrc && audioSrc.startsWith("data:audio/")) {
+            const audioSrc = String((fl && (fl.previewDataUrl || fl.dataUrl)) || "").trim();
+            if (audioSrc && /^data:audio\/(?:webm|ogg|opus|wav|x-wav|mpeg|mp3|mp4|m4a|x-m4a|aac|flac)(?:\s*;\s*codecs\s*=\s*"?[a-zA-Z0-9.,_-]+"?)?\s*;base64,[A-Za-z0-9+/=\s]+$/i.test(audioSrc)) {
               return `<span class="rx-cb-audio-wrap"><span>🎙 ${rv5EscapeHtml(isRu ? "Голосовое" : "Voice")}</span><audio class="rx-cb-audio" controls preload="metadata" src="${rv5EscapeHtml(audioSrc)}"></audio></span>`;
             }
             return `<span class="rx-cb-file-chip"><span>🎙 ${rv5EscapeHtml(isRu ? "Голосовое" : "Voice")} · ${rv5EscapeHtml(nameStr)}</span></span>`;

@@ -26,6 +26,36 @@ const crypto = require("crypto");
 
 const _binCache = new Map();
 
+function writeFileAtomic(filePath, content) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString("hex")}`;
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", flag: "wx" });
+    const spinBuf = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 4 && !renamed; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, filePath);
+        renamed = true;
+      } catch (renErr) {
+        lastErr = renErr;
+        const code = renErr && renErr.code ? String(renErr.code) : "";
+        if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") break;
+        if (attempt < 3 && spinBuf) {
+          try { Atomics.wait(spinBuf, 0, 0, Math.min(24, 8 * (attempt + 1))); } catch (_wErr) {}
+        }
+      }
+    }
+    if (!renamed) throw lastErr || new Error(`Failed atomic write to ${filePath}`);
+  } finally {
+    if (!renamed) {
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_uErr) {}
+    }
+  }
+}
+
 function isExecutableFileSafe(filePath) {
   try {
     const st = fs.statSync(filePath);
@@ -159,9 +189,10 @@ function probeMediaDimensions(filePath, fallbackW = 1080, fallbackH = 1080) {
   const ffprobeBin = resolveBinary("ffprobe");
   if (ffprobeBin) {
     try {
+      const resolvedProbePath = path.resolve(String(filePath));
       const r = cp.spawnSync(
         ffprobeBin,
-        ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", filePath],
+        ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", resolvedProbePath],
         { encoding: "utf8", timeout: 5000, windowsHide: true }
       );
       if (r.status === 0 && r.stdout) {
@@ -227,6 +258,7 @@ function loadAudioMonoFloat(audioPath, targetSr = 44100) {
   if (!audioPath || !fs.existsSync(audioPath)) {
     throw new Error(`Audio file not found: ${audioPath}`);
   }
+  const resolvedAudioPath = path.resolve(String(audioPath));
   const ffmpegBin = resolveBinary("ffmpeg");
   const ffmpegAvailable = Boolean(ffmpegBin);
   let lastFfmpegErr = "";
@@ -235,7 +267,7 @@ function loadAudioMonoFloat(audioPath, targetSr = 44100) {
     for (const afExpr of [`pan=1c|c0=0.5*c0+0.5*c1,aresample=${targetSr}`, `pan=1c|c0=c0,aresample=${targetSr}`]) {
       const r = cp.spawnSync(
         ffmpegBin,
-        ["-v", "error", "-i", audioPath, "-vn", "-af", afExpr, "-f", "s16le", "pipe:1"],
+        ["-v", "error", "-i", resolvedAudioPath, "-vn", "-af", afExpr, "-f", "s16le", "pipe:1"],
         { maxBuffer: 120 * 1024 * 1024, timeout: 30000, windowsHide: true }
       );
       if (r.status === 0 && r.stdout && r.stdout.length >= 4) {
@@ -251,13 +283,39 @@ function loadAudioMonoFloat(audioPath, targetSr = 44100) {
       }
     }
   }
+  const MAX_WAV_BYTES = 200 * 1024 * 1024;
   let isWav = false;
+  let wavSize = 0;
+  let rawBuf = null;
   let fd = -1;
   try {
     fd = fs.openSync(audioPath, "r");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      throw new Error(`Audio path is not a regular file: ${audioPath}`);
+    }
+    wavSize = st.size;
     const hdr = Buffer.alloc(12);
     const n = fs.readSync(fd, hdr, 0, 12, 0);
     isWav = n >= 12 && hdr.toString("ascii", 0, 4) === "RIFF" && hdr.toString("ascii", 8, 12) === "WAVE";
+    if (isWav) {
+      if (wavSize > MAX_WAV_BYTES) {
+        throw new Error(`WAV file exceeds maximum allowed size of ${MAX_WAV_BYTES} bytes (${wavSize} bytes): ${audioPath}`);
+      }
+      const chunks = [hdr.subarray(0, n)];
+      let totalRead = n;
+      const buf = Buffer.allocUnsafe(65536);
+      while (true) {
+        const r = fs.readSync(fd, buf, 0, buf.length, null);
+        if (r <= 0) break;
+        totalRead += r;
+        if (totalRead > MAX_WAV_BYTES) {
+          throw new Error(`WAV file exceeds maximum allowed size of ${MAX_WAV_BYTES} bytes: ${audioPath}`);
+        }
+        chunks.push(Buffer.from(buf.subarray(0, r)));
+      }
+      rawBuf = Buffer.concat(chunks, totalRead);
+    }
   } finally {
     if (fd >= 0) {
       try { fs.closeSync(fd); } catch (_e) {}
@@ -269,7 +327,6 @@ function loadAudioMonoFloat(audioPath, targetSr = 44100) {
     }
     throw new Error(`ffmpeg could not decode audio stream from ${audioPath}${lastFfmpegErr ? `: ${lastFfmpegErr}` : ""}`);
   }
-  const rawBuf = fs.readFileSync(audioPath);
   return decodeWavPcm16Mono(rawBuf);
 }
 
@@ -784,8 +841,8 @@ function exportCapCutDraft(specOrPath, opts = {}) {
 
   const contentFile = path.join(draftFolder, "draft_content.json");
   const metaFile = path.join(draftFolder, "draft_meta_info.json");
-  fs.writeFileSync(contentFile, JSON.stringify(draftContent, null, 2), "utf8");
-  fs.writeFileSync(metaFile, JSON.stringify(draftMeta, null, 2), "utf8");
+  writeFileAtomic(contentFile, JSON.stringify(draftContent, null, 2));
+  writeFileAtomic(metaFile, JSON.stringify(draftMeta, null, 2));
 
   const rootMetaPath = path.join(baseDraftsDir, "root_meta_info.json");
   let registeredInRoot = false;
@@ -797,8 +854,8 @@ function exportCapCutDraft(specOrPath, opts = {}) {
       if (parsedRoot && Array.isArray(parsedRoot.all_draft_store)) {
         const bakPath = `${rootMetaPath}.rudex.bak`;
         const origBakPath = `${rootMetaPath}.rudex.orig.bak`;
-        if (!fs.existsSync(origBakPath)) fs.writeFileSync(origBakPath, rawRoot, "utf8");
-        fs.writeFileSync(bakPath, rawRoot, "utf8");
+        if (!fs.existsSync(origBakPath)) writeFileAtomic(origBakPath, rawRoot);
+        writeFileAtomic(bakPath, rawRoot);
         parsedRoot.all_draft_store = parsedRoot.all_draft_store.filter((d) => d && d.draft_name !== rawName && d.draft_id !== draftId);
         parsedRoot.all_draft_store.unshift(Object.assign({
           cloud_draft_cover: false,
@@ -808,15 +865,7 @@ function exportCapCutDraft(specOrPath, opts = {}) {
           draft_type: "",
           streaming_edit_draft_ready: true,
         }, draftMeta));
-        const tmpRoot = `${rootMetaPath}.tmp-${process.pid}`;
-        const rootJson = JSON.stringify(parsedRoot);
-        fs.writeFileSync(tmpRoot, rootJson, "utf8");
-        try {
-          fs.renameSync(tmpRoot, rootMetaPath);
-        } catch (_renErr) {
-          fs.writeFileSync(rootMetaPath, rootJson, "utf8");
-          try { fs.unlinkSync(tmpRoot); } catch (_uErr) {}
-        }
+        writeFileAtomic(rootMetaPath, JSON.stringify(parsedRoot));
         registeredInRoot = true;
       }
     } catch (err) {
@@ -1001,7 +1050,7 @@ function exportAfterEffectsJsx(specOrPath, opts = {}) {
     "})();"
   );
 
-  fs.writeFileSync(jsxPath, "\uFEFF" + lines.join("\n"), "utf8");
+  writeFileAtomic(jsxPath, "\uFEFF" + lines.join("\n"));
 
   return {
     ok: true,
@@ -1069,7 +1118,7 @@ async function runCli(argv) {
     if (outArg && typeof outArg === "string") {
       const outPath = path.resolve(outArg);
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      fs.writeFileSync(outPath, JSON.stringify(res, null, 2), "utf8");
+      writeFileAtomic(outPath, JSON.stringify(res, null, 2));
       const summary = Object.assign({}, res, { out_path: outPath, frame_rms_count: Array.isArray(res.frame_rms) ? res.frame_rms.length : 0 });
       delete summary.frame_rms;
       process.stdout.write(JSON.stringify(summary) + "\n");

@@ -338,14 +338,77 @@ async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapsh
     return { method: 0, crc: 0, compSize: 0, uncompSize: 0, chunks: null, spillFile: null };
   }
   if (!allowDeflate) {
-    const { crc, size } = await measureFileCrcAndSize(filePath, hasSnapshot ? snapshotBytes : undefined);
-    return { method: 0, crc, compSize: size, uncompSize: size, chunks: null, spillFile: null };
+    let crcState = 0xffffffff;
+    let uncompSize = 0;
+    let chunks = [];
+    let spillStream = null;
+    let usedSpill = false;
+    const rsOpts = { highWaterMark: STREAM_HIGH_WATER_MARK };
+    if (hasSnapshot && snapshotBytes > 0) {
+      rsOpts.end = snapshotBytes - 1;
+    }
+    const waitForStreamEvent = (stream, okEvent) => new Promise((res, rej) => {
+      const onOk = () => {
+        stream.removeListener("error", onErr);
+        res();
+      };
+      const onErr = (err) => {
+        stream.removeListener(okEvent, onOk);
+        rej(err);
+      };
+      stream.once(okEvent, onOk);
+      stream.once("error", onErr);
+    });
+    const rs = fs.createReadStream(filePath, rsOpts);
+    try {
+      for await (const chunk of rs) {
+        crcState = crc32Update(crcState, chunk);
+        uncompSize += chunk.length;
+        if (!usedSpill && uncompSize <= STREAM_DEFLATE_MEM_CAP_BYTES) {
+          chunks.push(chunk);
+        } else {
+          if (!usedSpill) {
+            usedSpill = true;
+            spillStream = fs.createWriteStream(spillPath, { mode: 0o600 });
+            for (const prev of chunks) {
+              if (!spillStream.write(prev)) {
+                await waitForStreamEvent(spillStream, "drain");
+              }
+            }
+            chunks = [];
+          }
+          if (!spillStream.write(chunk)) {
+            await waitForStreamEvent(spillStream, "drain");
+          }
+        }
+      }
+      if (usedSpill && spillStream) {
+        const closePromise = waitForStreamEvent(spillStream, "close");
+        spillStream.end();
+        await closePromise;
+      }
+    } catch (err) {
+      rs.destroy();
+      if (spillStream && !spillStream.closed) spillStream.destroy();
+      if (usedSpill) await fs.promises.unlink(spillPath).catch(() => {});
+      throw err;
+    }
+    const crc = (crcState ^ 0xffffffff) >>> 0;
+    return {
+      method: 0,
+      crc,
+      compSize: uncompSize,
+      uncompSize,
+      chunks: uncompSize === 0 || usedSpill ? null : chunks,
+      spillFile: uncompSize > 0 && usedSpill ? spillPath : null,
+    };
   }
 
   let crcState = 0xffffffff;
   let uncompSize = 0;
   let compSize = 0;
   let chunks = [];
+  let rawChunks = [];
   let spillStream = null;
   let usedSpill = false;
 
@@ -359,6 +422,13 @@ async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapsh
   rs.on("data", (chunk) => {
     crcState = crc32Update(crcState, chunk);
     uncompSize += chunk.length;
+    if (rawChunks !== null) {
+      if (uncompSize <= STREAM_DEFLATE_MEM_CAP_BYTES) {
+        rawChunks.push(chunk);
+      } else {
+        rawChunks = null;
+      }
+    }
   });
 
   const pipePromise = new Promise((resolve, reject) => {
@@ -452,8 +522,16 @@ async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapsh
     if (usedSpill) {
       await fs.promises.unlink(spillPath).catch(() => {});
     }
-    return { method: 0, crc, compSize: uncompSize, uncompSize, chunks: null, spillFile: null };
+    return {
+      method: 0,
+      crc,
+      compSize: uncompSize,
+      uncompSize,
+      chunks: uncompSize === 0 ? null : rawChunks,
+      spillFile: null,
+    };
   }
+  rawChunks = null;
 
   return {
     method: 8,
@@ -569,9 +647,11 @@ function createStreamWriter(outStream) {
   return { ensureAlive, writeChunk, endAndClose, destroyAndWait };
 }
 
-async function pipeFileToWriter(filePath, writer, expectedBytes) {
+async function pipeFileToWriter(filePath, writer, expectedBytes, expectedCrc) {
   if (expectedBytes === 0) return;
   let streamed = 0;
+  const checkCrc = typeof expectedCrc === "number" && Number.isFinite(expectedCrc);
+  let crcState = 0xffffffff;
   const rs = fs.createReadStream(filePath, {
     highWaterMark: STREAM_HIGH_WATER_MARK,
     end: expectedBytes - 1,
@@ -583,10 +663,16 @@ async function pipeFileToWriter(filePath, writer, expectedBytes) {
       if (streamed > expectedBytes) {
         throw new Error(`File grew while streaming into ZIP: ${filePath}`);
       }
+      if (checkCrc) {
+        crcState = crc32Update(crcState, chunk);
+      }
       await writer.writeChunk(chunk);
     }
     if (streamed !== expectedBytes) {
       throw new Error(`File size changed while streaming into ZIP: ${filePath}`);
+    }
+    if (checkCrc && ((crcState ^ 0xffffffff) >>> 0) !== (expectedCrc >>> 0)) {
+      throw new Error(`File content changed while streaming into ZIP (CRC-32 mismatch): ${filePath}`);
     }
   } finally {
     rs.destroy();
@@ -602,7 +688,7 @@ async function writeZipFile(outPath, entries, mtime, opts = {}) {
 
   const tmpToken = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
   const tmpOutPath = `${outPath}.rudex-zip-${tmpToken}.tmp`;
-  const outStream = fs.createWriteStream(tmpOutPath, { highWaterMark: STREAM_HIGH_WATER_MARK });
+  const outStream = fs.createWriteStream(tmpOutPath, { highWaterMark: STREAM_HIGH_WATER_MARK, mode: 0o600 });
   const writer = createStreamWriter(outStream);
   const seenLower = new Set();
   const centralChunks = [];
@@ -652,9 +738,9 @@ async function writeZipFile(outPath, entries, mtime, opts = {}) {
             }
             payload.chunks = null;
           } else if (payload.spillFile) {
-            await pipeFileToWriter(payload.spillFile, writer, payload.compSize);
+            await pipeFileToWriter(payload.spillFile, writer, payload.compSize, payload.method === 0 ? payload.crc : undefined);
           } else if (payload.compSize > 0) {
-            await pipeFileToWriter(item.filePath, writer, payload.compSize);
+            await pipeFileToWriter(item.filePath, writer, payload.compSize, payload.method === 0 ? payload.crc : undefined);
           }
 
           const centralHeader = buildCentralHeader(
@@ -1196,7 +1282,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.4.2",
+    pluginVersion = "6.4.3",
     outPath = "",
   } = options;
 
@@ -1642,7 +1728,7 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
 
   const walkDir = (absDir, relDir) => {
     if (!fs.existsSync(absDir)) return;
-    const list = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    const list = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const ent of list) {
       const rel = `${relDir}/${ent.name}`;
       if (shouldSkipReleaseEntry(ent.name, ent.isDirectory(), rel, includeDevFiles)) continue;

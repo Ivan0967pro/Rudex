@@ -6,7 +6,7 @@ const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
 const { fileURLToPath, pathToFileURL } = require("url");
-const { spawn, spawnSync, execFileSync } = require("child_process");
+const { spawn, spawnSync, execFile, execFileSync } = require("child_process");
 
 let cachedLocale = null;
 let ipcRegistered = false;
@@ -510,8 +510,10 @@ const SENSITIVE_USER_JSON_BASENAMES = new Set([
   "rudex_phone_config.json",
   "studio_phone_anchors.json",
   "studio_ssh_anchors.json",
+  "agy_studio_update_state.json",
   "rudex_repatch_state.json",
   "rudex_resume_chat.json",
+  "mcp_config.json",
 ]);
 
 const SAFE_IMAGE_MIME_TYPES = new Set([
@@ -753,7 +755,7 @@ function sanitizeElementOverrides(raw) {
       scope: validScope,
       enabled: it.enabled !== false,
       styles: {
-        fontFamily: typeof st.fontFamily === "string" ? st.fontFamily.trim().slice(0, 64) : "",
+        fontFamily: typeof st.fontFamily === "string" && VALID_ANY_SLOT_FONTS.has(st.fontFamily.trim()) ? st.fontFamily.trim() : "",
         fontFamilyCustom: sanitizeCustomFontName(st.fontFamilyCustom),
         fontSize: hasNum(st.fontSize) && Number(st.fontSize) > 0 ? Math.round(clampNum(st.fontSize, 8, 64, 0)) : 0,
         fontWeight: hasNum(st.fontWeight) && Number(st.fontWeight) > 0 ? Math.round(clampNum(st.fontWeight, 300, 900, 0)) : 0,
@@ -2277,7 +2279,54 @@ function syncHostVoiceFlagOverride(voiceInputMode, options) {
 }
 
 function isUncNetworkPath(p) {
-  return typeof p === "string" && /^(?:\\\\|\/\/)/.test(p.trim());
+  if (typeof p !== "string") return false;
+  return p.trim().replace(/\\/g, "/").startsWith("//");
+}
+
+function isPathWithinCanonicalDir(realTarget, realDir) {
+  const isCaseInsensitive = process.platform === "win32" || process.platform === "darwin";
+  const t = isCaseInsensitive ? realTarget.toLowerCase() : realTarget;
+  const d = isCaseInsensitive ? realDir.toLowerCase() : realDir;
+  const prefix = d.endsWith(path.sep) ? d : d + path.sep;
+  return t === d || t.startsWith(prefix);
+}
+
+function resolveAllowedUserPath(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath.trim() || isUncNetworkPath(rawPath)) return "";
+  let realTarget = "";
+  try {
+    realTarget = fs.realpathSync(path.resolve(rawPath.trim()));
+  } catch {
+    return "";
+  }
+  const rawRoots = [];
+  const pushRoot = (r) => {
+    if (typeof r === "string" && r.trim() && !isUncNetworkPath(r)) rawRoots.push(r.trim());
+  };
+  try { pushRoot(app && typeof app.getPath === "function" ? app.getPath("userData") : ""); } catch {}
+  try { pushRoot(path.dirname(getStudioSettingsPath())); } catch {}
+  for (const key of ["downloads", "desktop", "documents"]) {
+    let added = false;
+    try {
+      const p = app && typeof app.getPath === "function" ? app.getPath(key) : "";
+      if (p) { pushRoot(p); added = true; }
+    } catch {}
+    if (!added) {
+      pushRoot(path.join(os.homedir(), key.charAt(0).toUpperCase() + key.slice(1)));
+    }
+  }
+  pushRoot(path.join(os.homedir(), ".gemini"));
+  try {
+    const wsRoots = collectKnownWorkspaceRoots();
+    for (let i = 0; i < wsRoots.length; i += 1) pushRoot(wsRoots[i]);
+  } catch {}
+  for (let i = 0; i < rawRoots.length; i += 1) {
+    try {
+      const realRoot = fs.realpathSync(path.resolve(rawRoots[i]));
+      if (isPathWithinCanonicalDir(realTarget, realRoot)) return realTarget;
+    } catch {}
+  }
+  return "";
 }
 
 function resolveRealOrExistingParent(targetPath) {
@@ -3290,7 +3339,8 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     }
     if (needAgent) writeFileAtomic(agentFlag, "1\n");
     else if (fs.existsSync(agentFlag)) try { fs.unlinkSync(agentFlag); } catch {}
-    if (needPolicy) writeFileAtomic(policyFlag, "1\n");
+    const policyFlagContent = needReadonly ? "1\nreadonly\n" : (needCautious ? "1\ncautious\n" : "1\n");
+    if (needPolicy) writeFileAtomic(policyFlag, policyFlagContent);
     else if (fs.existsSync(policyFlag)) try { fs.unlinkSync(policyFlag); } catch {}
     if (wantSmartCheck) writeFileAtomic(smartCheckFlag, "1\n");
     else if (fs.existsSync(smartCheckFlag)) try { fs.unlinkSync(smartCheckFlag); } catch {}
@@ -3345,6 +3395,7 @@ function sanitizeLocalTranslatorUrl(raw) {
   try {
     const u = new URL(s);
     if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (u.username || u.password) return "";
     const host = String(u.hostname || "").toLowerCase();
     if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1" && host !== "[::1]") return "";
     return u.toString();
@@ -5425,9 +5476,14 @@ function resolveSafeMediaFile(rawUrl) {
   const fullPath = path.resolve(mediaDir, decoded);
   if (!fullPath.startsWith(mediaDir + path.sep)) return null;
   try {
-    const st = fs.statSync(fullPath);
+    const lst = fs.lstatSync(fullPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) return null;
+    const realDir = fs.realpathSync(mediaDir);
+    const realFile = fs.realpathSync(fullPath);
+    if (!isPathWithinCanonicalDir(realFile, realDir) || realFile === realDir) return null;
+    const st = fs.statSync(realFile);
     if (!st.isFile()) return null;
-    return { fileName: decoded, fullPath, mime, size: st.size };
+    return { fileName: decoded, fullPath: realFile, mime, size: st.size };
   } catch {
     return null;
   }
@@ -5560,6 +5616,30 @@ function clearCancelledMainJsEntry(wcId) {
   cancelledMainJsByWcId.delete(wcId);
 }
 
+function getKnownHostLsPort() {
+  try {
+    const ls = require("./languageServer");
+    if (ls && typeof ls.getLsPort === "function") {
+      const p = Number(ls.getLsPort());
+      if (Number.isInteger(p) && p > 0 && p <= 65535) return String(p);
+    }
+  } catch {}
+  return "";
+}
+
+function parseEligibleHubBundleOrigin(rawUrl) {
+  const orig = parseLoopbackHttpOrigin(rawUrl);
+  if (!orig) return "";
+  try {
+    const u = new URL(rawUrl);
+    const lsPort = getKnownHostLsPort();
+    if (lsPort && String(u.port || "") !== lsPort) return "";
+    return orig;
+  } catch {
+    return "";
+  }
+}
+
 function attachHubBundleNavTracker(wc, defSess) {
   if (!wc || typeof wc.id !== "number" || watchedHubBundleWcIds.has(wc.id)) return;
   try {
@@ -5572,7 +5652,7 @@ function attachHubBundleNavTracker(wc, defSess) {
   watchedHubBundleWcIds.add(wc.id);
   const wcId = wc.id;
   try {
-    const curOrig = typeof wc.getURL === "function" ? parseLoopbackHttpOrigin(wc.getURL()) : "";
+    const curOrig = typeof wc.getURL === "function" ? parseEligibleHubBundleOrigin(wc.getURL()) : "";
     if (curOrig) hubBundleOriginByWcId.set(wcId, curOrig);
   } catch {}
   if (typeof wc.on === "function") {
@@ -5582,7 +5662,7 @@ function attachHubBundleNavTracker(wc, defSess) {
       const isSameDoc = typeof isInPlaceArg === "boolean" ? isInPlaceArg : Boolean(ev && ev.isSameDocument);
       if (!isMain || isSameDoc) return;
       clearCancelledMainJsEntry(wcId);
-      const orig = parseLoopbackHttpOrigin(navUrl);
+      const orig = parseEligibleHubBundleOrigin(navUrl);
       if (orig) hubBundleOriginByWcId.set(wcId, orig);
       else hubBundleOriginByWcId.delete(wcId);
     });
@@ -5902,6 +5982,7 @@ function loadUpdateCache() {
         return {
           etag: typeof parsed.etag === "string" ? parsed.etag : "",
           lastCheckedAt: toNonNegInt(parsed.lastCheckedAt),
+          rateLimitedUntil: toNonNegInt(parsed.rateLimitedUntil),
           dismissedKey: typeof parsed.dismissedKey === "string" ? parsed.dismissedKey : "",
           dismissedUntil: toNonNegInt(parsed.dismissedUntil),
           lastKnownRemote: parsed.lastKnownRemote && typeof parsed.lastKnownRemote === "object" ? parsed.lastKnownRemote : null,
@@ -5916,6 +5997,7 @@ function loadUpdateCache() {
   return {
     etag: "",
     lastCheckedAt: 0,
+    rateLimitedUntil: 0,
     dismissedKey: "",
     dismissedUntil: 0,
     lastKnownRemote: null,
@@ -5948,7 +6030,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.2");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.3");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -6140,6 +6222,58 @@ function listLiveWindowTelemetry(nowMs) {
   return out;
 }
 
+function isTrustedBroadcastWebContents(wc) {
+  try {
+    if (!wc || (typeof wc.isDestroyed === "function" && wc.isDestroyed()) || typeof wc.send !== "function") {
+      return false;
+    }
+    if (typeof wc.getType === "function") {
+      const sType = String(wc.getType() || "").toLowerCase();
+      if (sType === "webview" || sType === "remote") return false;
+    }
+    const defSess = session && session.defaultSession;
+    if (defSess && wc.session && wc.session !== defSess) return false;
+    if (typeof wc.getURL === "function") {
+      const u = String(wc.getURL() || "").trim();
+      const wcId = typeof wc.id === "number" ? wc.id : undefined;
+      if (u && !isTrustedStudioIpcOrigin(u, wcId)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowUnverifiedBranchConfigured() {
+  try {
+    const s = loadStudioSettings();
+    return Boolean(s && (s.allowUnverifiedBranch === true || s.updateChannel === "dev"));
+  } catch {
+    return false;
+  }
+}
+
+function parseRetryAfterMs(retryAfter) {
+  const DEFAULT_MS = 15 * 60 * 1000;
+  const MIN_MS = 60 * 1000;
+  const MAX_MS = 6 * 60 * 60 * 1000;
+  if (typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter > 0) {
+    const ms = retryAfter > 1e11 ? retryAfter - Date.now() : retryAfter * 1000;
+    return Math.max(MIN_MS, Math.min(MAX_MS, Math.round(ms)));
+  }
+  if (typeof retryAfter === "string" && retryAfter.trim()) {
+    const raw = retryAfter.trim();
+    if (/^\d+$/.test(raw)) {
+      return Math.max(MIN_MS, Math.min(MAX_MS, parseInt(raw, 10) * 1000));
+    }
+    const parsedTs = Date.parse(raw);
+    if (Number.isFinite(parsedTs)) {
+      return Math.max(MIN_MS, Math.min(MAX_MS, parsedTs - Date.now()));
+    }
+  }
+  return DEFAULT_MS;
+}
+
 function broadcastWindowTelemetryNow(nowMs) {
   if (windowTelemetryBroadcastTimer) {
     clearTimeout(windowTelemetryBroadcastTimer);
@@ -6149,7 +6283,7 @@ function broadcastWindowTelemetryNow(nowMs) {
   try {
     const all = webContents && typeof webContents.getAllWebContents === "function" ? webContents.getAllWebContents() : [];
     for (const wc of all) {
-      if (wc && (typeof wc.isDestroyed !== "function" || !wc.isDestroyed()) && typeof wc.send === "function") {
+      if (isTrustedBroadcastWebContents(wc)) {
         wc.send("agy-studio:windows-telemetry-changed", snapshot);
       }
     }
@@ -6220,7 +6354,7 @@ function broadcastQuotaSummary(summary) {
   if (!summary || typeof summary !== "object") return;
   try {
     for (const wc of webContents.getAllWebContents()) {
-      if (wc && !wc.isDestroyed()) {
+      if (isTrustedBroadcastWebContents(wc)) {
         wc.send("agy-studio:quota-updated", summary);
       }
     }
@@ -6231,7 +6365,7 @@ function broadcastUpdateStatus() {
   const snapshot = getPublicUpdateState();
   try {
     for (const wc of webContents.getAllWebContents()) {
-      if (wc && !wc.isDestroyed()) {
+      if (isTrustedBroadcastWebContents(wc)) {
         wc.send("agy-studio:update-status", snapshot);
       }
     }
@@ -6255,12 +6389,24 @@ function runUpdateCheck(opts = {}) {
     try {
       const updaterCore = loadUpdaterCore();
       const cache = loadUpdateCache();
+      if (!force && cache.rateLimitedUntil > Date.now()) {
+        return getPublicUpdateState();
+      }
+      const allowUnverified = isAllowUnverifiedBranchConfigured();
       const res = await updaterCore.checkRemoteRelease({
         prevEtag: cache.etag,
         prevRemote: cache.lastKnownRemote,
         bypassCache: force,
+        requireChecksum: !allowUnverified,
+        allowUnverifiedBranch: allowUnverified,
       });
       if (!res || !res.ok || !res.remote) {
+        if (res && res.rateLimited) {
+          const nowRl = Date.now();
+          cache.lastCheckedAt = nowRl;
+          cache.rateLimitedUntil = nowRl + parseRetryAfterMs(res.retryAfter);
+          saveUpdateCache(cache);
+        }
         const errMsg = (res && res.error) || "Update check failed";
         if (force) {
           updateStatusState.status = "error";
@@ -6269,6 +6415,7 @@ function runUpdateCheck(opts = {}) {
         }
         return getPublicUpdateState();
       }
+      cache.rateLimitedUntil = 0;
 
       const avail = updaterCore.evaluateUpdateAvailability(installed, res.remote);
       const now = Date.now();
@@ -6395,8 +6542,11 @@ function writePostAppUpdateWatcherWsh(opts = {}) {
     const uc = loadUpdaterCore();
     if (uc && typeof uc.wshEscapeJsString === "function") wshEsc = uc.wshEscapeJsString;
   } catch {}
-  const outPath = opts.outPath || path.join(os.tmpdir(), "rudex-post-app-update.js");
-  const lockPath = opts.lockPath || path.join(os.tmpdir(), "rudex-post-app-update.lock");
+  const privWinDir = (!opts.outPath || !opts.lockPath) ? resolvePrivateWindowsWatcherDir(opts) : "";
+  const winTok = (!opts.outPath || !opts.lockPath) ? `${process.pid}-${crypto.randomBytes(6).toString("hex")}` : "";
+  const hasExplicitOut = Boolean(opts.outPath);
+  const outPath = opts.outPath || path.join(privWinDir, `rudex-post-app-update-${winTok}.js`);
+  const lockPath = opts.lockPath || path.join(privWinDir, `rudex-post-app-update-${winTok}.lock`);
   const lines = [
     "var fso = new ActiveXObject('Scripting.FileSystemObject');",
     "var sh = new ActiveXObject('WScript.Shell');",
@@ -6458,14 +6608,24 @@ function writePostAppUpdateWatcherWsh(opts = {}) {
     "}",
     "var isDup = false;",
     "try {",
-    "  var dup = countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'wscript.exe' AND CommandLine LIKE '%rudex-post-app-update.js%'\");",
+    "  var dup = countProcs(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'wscript.exe' AND CommandLine LIKE '%rudex-post-app-update%' AND CommandLine LIKE '%.js%'\");",
     "  if (dup > 1) {",
     "    isDup = true;",
+    "  } else if (dup < 0) {",
+    "    logLine('WMI query unavailable on startup; aborting watcher cleanly');",
     "  } else {",
     "    if (targetPid > 0) {",
+    "      var wmiFailStreak = 0;",
     "      for (var p = 0; p < 240; p++) {",
     "        if (hasTombstone() || !fso.FileExists(installJs)) break;",
-    "        if (countProcs('SELECT ProcessId FROM Win32_Process WHERE ProcessId = ' + targetPid) === 0) break;",
+    "        var pidCnt = countProcs('SELECT ProcessId FROM Win32_Process WHERE ProcessId = ' + targetPid);",
+    "        if (pidCnt === 0) break;",
+    "        if (pidCnt < 0) {",
+    "          wmiFailStreak += 1;",
+    "          if (wmiFailStreak >= 5) { logLine('WMI repeated failure waiting for target PID; exiting wait loop cleanly'); break; }",
+    "        } else {",
+    "          wmiFailStreak = 0;",
+    "        }",
     "        WScript.Sleep(500);",
     "      }",
     "    }",
@@ -6511,7 +6671,14 @@ function writePostAppUpdateWatcherWsh(opts = {}) {
     "",
   ];
   try {
-    fs.writeFileSync(outPath, lines.join("\r\n"), "ascii");
+    if (hasExplicitOut) {
+      try {
+        const lst = fs.lstatSync(outPath);
+        if (lst.isSymbolicLink()) return "";
+        fs.unlinkSync(outPath);
+      } catch {}
+    }
+    fs.writeFileSync(outPath, lines.join("\r\n"), { encoding: "ascii", flag: "wx" });
     return outPath;
   } catch (_e) {
     return "";
@@ -6537,6 +6704,24 @@ function isRootOwnedSafePath(targetPath) {
   } catch {
     return false;
   }
+}
+
+function resolvePrivateWindowsWatcherDir(opts = {}) {
+  const candidates = [];
+  if (opts && opts.watcherDir) candidates.push(path.resolve(opts.watcherDir));
+  if (opts && opts.userDataDir) candidates.push(path.join(path.resolve(opts.userDataDir), "rudex-watchers"));
+  try {
+    const ud = app && typeof app.getPath === "function" ? app.getPath("userData") : "";
+    if (ud) candidates.push(path.join(path.resolve(ud), "rudex-watchers"));
+  } catch {}
+  for (let i = 0; i < candidates.length; i += 1) {
+    try {
+      fs.mkdirSync(candidates[i], { recursive: true });
+      const st = fs.lstatSync(candidates[i]);
+      if (st.isDirectory() && !st.isSymbolicLink()) return candidates[i];
+    } catch {}
+  }
+  return fs.mkdtempSync(path.join(os.tmpdir(), "rudex-post-upd-"));
 }
 
 function resolvePrivatePosixWatcherDir(opts = {}) {
@@ -6801,25 +6986,38 @@ function schedulePostAppUpdateRepatch() {
     }
   }
 
-  const lockPath = path.join(os.tmpdir(), "rudex-post-app-update.lock");
+  let winLockDir = "";
+  try {
+    winLockDir = resolvePrivateWindowsWatcherDir();
+  } catch {
+    postAppUpdateScheduled = false;
+    return false;
+  }
+  const lockPath = path.join(winLockDir, "rudex-post-app-update.lock");
   const winLockState = tryAcquireLockFile(lockPath);
   if (winLockState === "held") {
     postAppUpdateScheduled = true;
     return true;
   }
-  if (winLockState === "unsafe") return false;
+  if (winLockState !== "acquired") {
+    postAppUpdateScheduled = false;
+    return false;
+  }
 
   let updaterCore = null;
   try { updaterCore = loadUpdaterCore(); } catch {}
-
+  let wshPath = "";
   if (updaterCore && typeof updaterCore.resolveWscriptExe === "function" && updaterCore.resolveWscriptExe()) {
-    const wshPath = writePostAppUpdateWatcherWsh({ installJs, lockPath, pid: process.pid });
+    const winTag = `${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
+    const wshTarget = path.join(winLockDir, `rudex-post-app-update-${winTag}.js`);
+    wshPath = writePostAppUpdateWatcherWsh({ installJs, outPath: wshTarget, lockPath, pid: process.pid });
     if (wshPath && fs.existsSync(wshPath) && updaterCore.spawnSilentWindowsWsh(wshPath)) {
       postAppUpdateScheduled = true;
       return true;
     }
   }
-  try { if (winLockState === "acquired") fs.unlinkSync(lockPath); } catch {}
+  try { if (wshPath && fs.existsSync(wshPath)) fs.unlinkSync(wshPath); } catch {}
+  try { fs.unlinkSync(lockPath); } catch {}
   postAppUpdateScheduled = false;
   return false;
 }
@@ -6841,7 +7039,7 @@ function makeSafeExportFilename(title, chatKey) {
 function broadcastStudioSettings(state) {
   try {
     for (const wc of webContents.getAllWebContents()) {
-      if (wc && !wc.isDestroyed()) {
+      if (isTrustedBroadcastWebContents(wc)) {
         wc.send("agy-studio:settings-changed", state);
       }
     }
@@ -7248,10 +7446,14 @@ function syncWindowsOfflineQuotaTask(forceRemove = false) {
         try { if (fs.existsSync(notifyShPath)) fs.unlinkSync(notifyShPath); } catch {}
         try {
           if (fs.existsSync(plistPath)) {
-            try { execFileSync("launchctl", ["unload", plistPath], { stdio: "ignore", timeout: 2000 }); } catch {}
-            fs.unlinkSync(plistPath);
+            const c = execFile("launchctl", ["unload", plistPath], { timeout: 2000 }, () => {
+              try { if (fs.existsSync(plistPath)) fs.unlinkSync(plistPath); } catch {}
+            });
+            if (c && typeof c.unref === "function") c.unref();
           }
-        } catch {}
+        } catch {
+          try { if (fs.existsSync(plistPath)) fs.unlinkSync(plistPath); } catch {}
+        }
         return true;
       }
       const loc = getLocale();
@@ -7290,9 +7492,23 @@ function syncWindowsOfflineQuotaTask(forceRemove = false) {
           "",
         ].join("\n");
         fs.mkdirSync(path.dirname(plistPath), { recursive: true });
-        try { execFileSync("launchctl", ["unload", plistPath], { stdio: "ignore", timeout: 2000 }); } catch {}
-        fs.writeFileSync(plistPath, plistXml, "utf8");
-        try { execFileSync("launchctl", ["load", plistPath], { stdio: "ignore", timeout: 2000 }); } catch {}
+        const writeAndLoadPlist = () => {
+          try {
+            fs.writeFileSync(plistPath, plistXml, "utf8");
+            const lc = execFile("launchctl", ["load", plistPath], { timeout: 2000 }, () => {});
+            if (lc && typeof lc.unref === "function") lc.unref();
+          } catch {}
+        };
+        if (fs.existsSync(plistPath)) {
+          try {
+            const uc = execFile("launchctl", ["unload", plistPath], { timeout: 2000 }, writeAndLoadPlist);
+            if (uc && typeof uc.unref === "function") uc.unref();
+          } catch {
+            writeAndLoadPlist();
+          }
+        } else {
+          writeAndLoadPlist();
+        }
         return true;
       } catch {
         return false;
@@ -7305,7 +7521,10 @@ function syncWindowsOfflineQuotaTask(forceRemove = false) {
         return true;
       }
       try { if (fs.existsSync(notifyShPath)) fs.unlinkSync(notifyShPath); } catch {}
-      try { execFileSync("systemctl", ["--user", "stop", "rudex-quota-notify.timer", "rudex-quota-notify.service"], { stdio: "ignore", timeout: 2000 }); } catch {}
+      try {
+        const sc = execFile("systemctl", ["--user", "stop", "rudex-quota-notify.timer", "rudex-quota-notify.service"], { timeout: 2000 }, () => {});
+        if (sc && typeof sc.unref === "function") sc.unref();
+      } catch {}
       return true;
     }
     const loc = getLocale();
@@ -7326,8 +7545,18 @@ function syncWindowsOfflineQuotaTask(forceRemove = false) {
       }), "utf8");
       try { fs.chmodSync(notifyShPath, 0o755); } catch {}
       const delaySec = Math.max(10, Math.round((nextReset.resetAtMs + 5000 - Date.now()) / 1000));
-      try { execFileSync("systemctl", ["--user", "stop", "rudex-quota-notify.timer", "rudex-quota-notify.service"], { stdio: "ignore", timeout: 1500 }); } catch {}
-      try { execFileSync("systemd-run", ["--user", "--unit=rudex-quota-notify", `--on-active=${delaySec}s`, "/bin/sh", notifyShPath], { stdio: "ignore", timeout: 2500 }); } catch {}
+      const startSystemdTimer = () => {
+        try {
+          const rc = execFile("systemd-run", ["--user", "--unit=rudex-quota-notify", `--on-active=${delaySec}s`, "/bin/sh", notifyShPath], { timeout: 2500 }, () => {});
+          if (rc && typeof rc.unref === "function") rc.unref();
+        } catch {}
+      };
+      try {
+        const sc = execFile("systemctl", ["--user", "stop", "rudex-quota-notify.timer", "rudex-quota-notify.service"], { timeout: 1500 }, startSystemdTimer);
+        if (sc && typeof sc.unref === "function") sc.unref();
+      } catch {
+        startSystemdTimer();
+      }
       return true;
     } catch {
       return false;
@@ -9289,12 +9518,97 @@ function inspectAsarHeaderRaw(rawFs, filePath) {
 }
 
 function restoreStockAppAsarInBackground(resourcesDir) {
+  const MAX_ASAR_HASH_BYTES = 256 * 1024 * 1024;
+  const LOCK_STALE_MS = 5 * 60 * 1000;
   const rawFs = getUnwrappedFs();
   const resDir = resourcesDir || process.resourcesPath || path.resolve(__dirname, "..", "..");
   if (!resDir || !rawFs.existsSync(resDir)) return { restored: false, asarValid: false, backupCount: 0 };
+
+  const lockPath = path.join(resDir, ".rudex-install.lock");
+  const lockToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString("hex")}`;
+  const isPidAliveRaw = (pid) => {
+    if (!pid || pid <= 0 || typeof process.kill !== "function") return true;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return Boolean(err && err.code === "EPERM");
+    }
+  };
+  let lockAcquired = false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      rawFs.writeFileSync(
+        lockPath,
+        JSON.stringify({ pid: process.pid, startedAt: Date.now(), token: lockToken }) + "\n",
+        { encoding: "utf8", mode: 0o600, flag: "wx" }
+      );
+      lockAcquired = true;
+      break;
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") break;
+      let existingPid = 0;
+      let startedAt = 0;
+      let existingRaw = "";
+      try {
+        const st = rawFs.statSync(lockPath);
+        startedAt = st.mtimeMs || 0;
+        existingRaw = rawFs.readFileSync(lockPath, "utf8").trim();
+        if (existingRaw) {
+          const parsed = JSON.parse(existingRaw);
+          if (parsed && Number.isInteger(parsed.pid)) existingPid = parsed.pid;
+          if (parsed && Number.isFinite(parsed.startedAt)) startedAt = parsed.startedAt;
+        }
+      } catch {
+        if (!rawFs.existsSync(lockPath)) continue;
+        break;
+      }
+      const isStale = (existingPid > 0 && existingPid !== process.pid && !isPidAliveRaw(existingPid))
+        || (Date.now() - startedAt >= LOCK_STALE_MS);
+      if (!isStale) break;
+      const stalePath = `${lockPath}.stale-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+      try {
+        rawFs.renameSync(lockPath, stalePath);
+        let movedRaw = "";
+        try { movedRaw = rawFs.readFileSync(stalePath, "utf8").trim(); } catch {}
+        if (existingRaw && movedRaw && movedRaw !== existingRaw) {
+          try { if (!rawFs.existsSync(lockPath)) rawFs.renameSync(stalePath, lockPath); } catch {}
+        } else {
+          try { rawFs.unlinkSync(stalePath); } catch {}
+        }
+      } catch {}
+    }
+  }
+  if (!lockAcquired) return { restored: false, asarValid: false, backupCount: 0 };
+
+  const hashFileRawSha256 = (filePath) => {
+    let fd = null;
+    try {
+      const st = rawFs.statSync(filePath);
+      if (!st.isFile() || st.size <= 0 || st.size > MAX_ASAR_HASH_BYTES) return "";
+      const hash = crypto.createHash("sha256");
+      const buf = Buffer.allocUnsafe(256 * 1024);
+      fd = rawFs.openSync(filePath, "r");
+      while (true) {
+        const n = rawFs.readSync(fd, buf, 0, buf.length, null);
+        if (n <= 0) break;
+        hash.update(n === buf.length ? buf : buf.subarray(0, n));
+      }
+      return hash.digest("hex").toLowerCase();
+    } catch {
+      return "";
+    } finally {
+      if (fd !== null) {
+        try { rawFs.closeSync(fd); } catch {}
+      }
+    }
+  };
+
+  try {
   const asarPath = path.join(resDir, "app.asar");
   let expectedAsarSize = 0;
   let expectedBackupName = "";
+  let expectedSourceHash = "";
   try {
     const metaPath = path.join(resDir, "app", "rudex-patch-meta.json");
     if (rawFs.existsSync(metaPath)) {
@@ -9317,6 +9631,9 @@ function restoreStockAppAsarInBackground(resourcesDir) {
         if (metaSize > 0) expectedAsarSize = metaSize;
         if (typeof meta.backupAsarName === "string" && /^app\.asar\.orig-[^\\/]+$/.test(meta.backupAsarName.trim())) {
           expectedBackupName = meta.backupAsarName.trim();
+        }
+        if (typeof meta.sourceAsarHash === "string" && /^[a-f0-9]{64}$/i.test(meta.sourceAsarHash.trim())) {
+          expectedSourceHash = meta.sourceAsarHash.trim().toLowerCase();
         }
       }
     }
@@ -9355,7 +9672,7 @@ function restoreStockAppAsarInBackground(resourcesDir) {
       if (reqSize > 0 && sz !== reqSize) return false;
       const hdr = inspectAsarHeaderRaw(rawFs, asarPath);
       if (hdr.corruptAsar) return false;
-      if (reqHdr && !hdr.validAsar) return false;
+      if ((reqHdr || reqSize <= 0) && !hdr.validAsar) return false;
       return true;
     } catch {
       return false;
@@ -9366,33 +9683,48 @@ function restoreStockAppAsarInBackground(resourcesDir) {
   let restoredSize = 0;
   if (!hasValidAsar(expectedAsarSize, requireHeader) && chosen) {
     if (expectedAsarSize <= 0 || chosen.size === expectedAsarSize) {
-      const tmpAsar = path.join(resDir, "app.asar.rudex-restore.tmp");
-      try {
-        rawFs.copyFileSync(chosen.path, tmpAsar);
-        const tmpSz = rawFs.statSync(tmpAsar).size;
-        const tmpHdr = inspectAsarHeaderRaw(rawFs, tmpAsar);
-        const sizeOk = tmpSz > 0 && tmpSz === chosen.size && (expectedAsarSize <= 0 || tmpSz === expectedAsarSize);
-        const hdrOk = !tmpHdr.corruptAsar && (!chosen.validAsar || tmpHdr.validAsar);
-        if (sizeOk && hdrOk) {
-          rawFs.renameSync(tmpAsar, asarPath);
-          restored = true;
-          restoredSize = tmpSz;
-        } else {
-          try { rawFs.unlinkSync(tmpAsar); } catch {}
+      const srcHashOk = !expectedSourceHash || chosen.size > MAX_ASAR_HASH_BYTES
+        || hashFileRawSha256(chosen.path) === expectedSourceHash;
+      if (srcHashOk) {
+        const tmpAsar = path.join(resDir, `app.asar.rudex-restore-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`);
+        try {
+          rawFs.copyFileSync(chosen.path, tmpAsar);
+          const tmpSz = rawFs.statSync(tmpAsar).size;
+          const tmpHdr = inspectAsarHeaderRaw(rawFs, tmpAsar);
+          const sizeOk = tmpSz > 0 && tmpSz === chosen.size && (expectedAsarSize <= 0 || tmpSz === expectedAsarSize);
+          const hdrOk = !tmpHdr.corruptAsar && (!chosen.validAsar || tmpHdr.validAsar);
+          const tmpHashOk = !expectedSourceHash || tmpSz > MAX_ASAR_HASH_BYTES
+            || hashFileRawSha256(tmpAsar) === expectedSourceHash;
+          if (sizeOk && hdrOk && tmpHashOk) {
+            rawFs.renameSync(tmpAsar, asarPath);
+            restored = true;
+            restoredSize = tmpSz;
+          } else {
+            try { rawFs.unlinkSync(tmpAsar); } catch {}
+          }
+        } catch {
+          try { if (rawFs.existsSync(tmpAsar)) rawFs.unlinkSync(tmpAsar); } catch {}
         }
-      } catch {
-        try { if (rawFs.existsSync(tmpAsar)) rawFs.unlinkSync(tmpAsar); } catch {}
       }
     }
   }
   const finalExpectedSize = expectedAsarSize > 0 ? expectedAsarSize : restoredSize;
   return { restored, asarValid: hasValidAsar(finalExpectedSize, requireHeader), backupCount: backups.length };
+  } finally {
+    try {
+      const rawLk = rawFs.readFileSync(lockPath, "utf8");
+      if (rawLk && rawLk.includes(lockToken)) rawFs.unlinkSync(lockPath);
+    } catch {}
+  }
 }
 
-function scheduleRemovedAppCleanupOnQuit(resourcesDir) {
+function scheduleRemovedAppCleanupOnQuit(resourcesDir, checkOpts = {}) {
   if (pluginRemovalQuitHooked || !app || typeof app.once !== "function") return;
   pluginRemovalQuitHooked = true;
   const resDir = resourcesDir || process.resourcesPath || path.resolve(__dirname, "..", "..");
+  const pluginDir = checkOpts && typeof checkOpts.pluginDir === "string" ? checkOpts.pluginDir : "";
+  const pluginManifestPath = pluginDir ? path.join(pluginDir, "plugin.json") : "";
+  const tombstonePath = checkOpts && typeof checkOpts.tombstonePath === "string" ? checkOpts.tombstonePath : "";
   app.once("will-quit", () => {
     try {
       const rawFs = getUnwrappedFs();
@@ -9410,19 +9742,39 @@ function scheduleRemovedAppCleanupOnQuit(resourcesDir) {
       const scriptPath = path.join(cleanupDir, `rudex-live-cleanup-${process.pid}-${crypto.randomBytes(6).toString("hex")}.js`);
       const scriptSrc = [
         `"use strict";`,
+        `process.noAsar = true;`,
         `const fs = require("fs");`,
         `const path = require("path");`,
         `const resDir = ${JSON.stringify(resDir)};`,
         `const appDir = path.join(resDir, "app");`,
         `const asarPath = path.join(resDir, "app.asar");`,
+        `const pluginManifestPath = ${JSON.stringify(pluginManifestPath)};`,
+        `const tombstonePath = ${JSON.stringify(tombstonePath)};`,
         `const parentPid = ${Number(process.pid) || 0};`,
         `let tries = 0;`,
         `const isAlive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (err) { return Boolean(err && err.code === "EPERM"); } };`,
+        `const hasValidAsarMagic = (p) => {`,
+        `  let fd = null;`,
+        `  try {`,
+        `    fd = fs.openSync(p, "r");`,
+        `    const st = fs.fstatSync(fd);`,
+        `    if (!st.isFile() || st.size < 16) return false;`,
+        `    const pre = Buffer.alloc(16);`,
+        `    let off = 0;`,
+        `    while (off < 16) { const n = fs.readSync(fd, pre, off, 16 - off, off); if (n <= 0) break; off += n; }`,
+        `    if (off !== 16 || pre.readUInt32LE(0) !== 4) return false;`,
+        `    const headerSize = pre.readUInt32LE(4);`,
+        `    const jsonSize = pre.readUInt32LE(12);`,
+        `    return headerSize > 0 && jsonSize > 0 && jsonSize <= 64 * 1024 * 1024 && st.size >= 8 + headerSize && 16 + jsonSize <= st.size;`,
+        `  } catch { return false; } finally { if (fd !== null) { try { fs.closeSync(fd); } catch {} } }`,
+        `};`,
         `const step = () => {`,
         `  tries += 1;`,
         `  if (isAlive(parentPid) && tries < 60) { setTimeout(step, 350); return; }`,
         `  try {`,
-        `    if (fs.existsSync(asarPath) && fs.statSync(asarPath).size > 0 && fs.existsSync(appDir)) {`,
+        `    const pluginReinstalled = Boolean(pluginManifestPath && fs.existsSync(pluginManifestPath));`,
+        `    const tombstoneMissing = Boolean(tombstonePath && !fs.existsSync(tombstonePath));`,
+        `    if (!pluginReinstalled && !tombstoneMissing && hasValidAsarMagic(asarPath) && fs.existsSync(appDir)) {`,
         `      fs.rmSync(appDir, { recursive: true, force: true });`,
         `      const entries = fs.readdirSync(resDir);`,
         `      for (let i = 0; i < entries.length; i += 1) {`,
@@ -9513,7 +9865,7 @@ function stripRudexMcpEntriesFromFile(mcpJsonPath, opts) {
       }
     }
     if (!dirty) return false;
-    writeJsonAtomic(mcpJsonPath, obj, { noMkdir: true });
+    writeJsonAtomic(mcpJsonPath, obj, { noMkdir: true, mode: 0o600 });
     return true;
   } catch {
     return false;
@@ -9586,6 +9938,8 @@ function handlePluginRemovedLive(opts = {}) {
   try {
     syncWindowsOfflineQuotaTask(true);
   } catch {}
+  let quitCheckPluginDir = "";
+  let quitCheckTombstonePath = "";
   try {
     const userDataDir = opts.userDataDir || (() => { try { return app.getPath("userData"); } catch { return ""; } })();
     const homeDir = opts.homeDir || os.homedir();
@@ -9674,6 +10028,7 @@ function handlePluginRemovedLive(opts = {}) {
     const partialDir = opts.pluginsBaseDir
       ? path.join(opts.pluginsBaseDir, "rudex")
       : (cfgDir ? path.join(cfgDir, "plugins", "rudex") : "");
+    quitCheckPluginDir = partialDir;
     if (partialDir && fs.existsSync(partialDir)) {
       for (const rem of ["hooks.json", "mcp_config.json"]) {
         try {
@@ -9689,11 +10044,13 @@ function handlePluginRemovedLive(opts = {}) {
       try { syncHostVoiceFlagOverride("native", { userDataDir }); } catch {}
       try {
         if (fs.existsSync(userDataDir)) {
+          const tombPath = path.join(userDataDir, "rudex_uninstalled.flag");
           fs.writeFileSync(
-            path.join(userDataDir, "rudex_uninstalled.flag"),
+            tombPath,
             JSON.stringify({ uninstalledAt: new Date().toISOString(), reason: "plugin-removed-live" }) + "\n",
             "utf8"
           );
+          quitCheckTombstonePath = tombPath;
         }
       } catch {}
     }
@@ -9726,7 +10083,10 @@ function handlePluginRemovedLive(opts = {}) {
     asarRes = restoreStockAppAsarInBackground(opts.resourcesDir);
   }
   if (!opts.skipQuitHook && asarRes.asarValid) {
-    scheduleRemovedAppCleanupOnQuit(opts.resourcesDir);
+    scheduleRemovedAppCleanupOnQuit(opts.resourcesDir, {
+      pluginDir: quitCheckPluginDir,
+      tombstonePath: quitCheckTombstonePath,
+    });
   }
   console.log("[Rudex] Plugin removed live — restored stock Antigravity UI without restart.");
   return {
@@ -9797,7 +10157,7 @@ function consumePendingOsSummonFile() {
     focusAntigravityWindow(null, null);
     const all = webContents && typeof webContents.getAllWebContents === "function" ? webContents.getAllWebContents() : [];
     for (let i = 0; i < all.length; i += 1) {
-      if (all[i] && !all[i].isDestroyed()) {
+      if (isTrustedBroadcastWebContents(all[i])) {
         try { all[i].send("agy-studio:os-summon", parsed); } catch {}
       }
     }
@@ -10039,21 +10399,60 @@ function stripSecuritySensitiveImportFields(rawSettings, opts = {}) {
   return { settings: cleaned, strippedSecurityFields };
 }
 
-function isTrustedStudioIpcOrigin(rawUrl) {
+function isTrustedStudioIpcOrigin(rawUrl, senderWcId) {
   if (typeof rawUrl !== "string") return false;
   const s = rawUrl.trim();
   if (!s) return false;
-  if (s === "about:blank") return true;
+  if (s === "about:blank") return false;
   try {
     const u = new URL(s);
     const proto = String(u.protocol || "").toLowerCase();
-    if (proto === "file:" || proto === "vscode-file:" || proto === "app:" || proto === "antigravity:") {
+    if (proto === "vscode-file:" || proto === "app:" || proto === "antigravity:") {
       return true;
+    }
+    if (proto === "file:") {
+      const appPathRaw = app && typeof app.getAppPath === "function" ? String(app.getAppPath() || "").trim() : "";
+      if (!appPathRaw) return false;
+      let fileFsPath = "";
+      try {
+        const { fileURLToPath } = require("url");
+        fileFsPath = path.resolve(fileURLToPath(u));
+      } catch {
+        return false;
+      }
+      const appRoot = path.resolve(appPathRaw);
+      let cmpFile = fileFsPath;
+      let cmpRoot = appRoot;
+      try { cmpRoot = fs.realpathSync(appRoot); } catch {}
+      try { cmpFile = fs.realpathSync(fileFsPath); } catch {}
+      if (process.platform === "win32") {
+        cmpFile = cmpFile.toLowerCase();
+        cmpRoot = cmpRoot.toLowerCase();
+      }
+      return cmpFile === cmpRoot || cmpFile.startsWith(cmpRoot + path.sep);
     }
     if (proto === "http:" || proto === "https:") {
       if (u.username || u.password) return false;
       const host = String(u.hostname || "").toLowerCase();
-      return host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
+      const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
+      if (!isLoopback) return false;
+      const lsPort = getKnownHostLsPort();
+      const portMatchesLs = Boolean(lsPort && String(u.port || "") === lsPort);
+      if (lsPort && !portMatchesLs) return false;
+      const candOrigin = `${proto}//${u.host}`.toLowerCase();
+      if (typeof senderWcId === "number") {
+        if (hubBundleOriginByWcId.has(senderWcId)) {
+          return String(hubBundleOriginByWcId.get(senderWcId) || "").toLowerCase() === candOrigin;
+        }
+        return portMatchesLs;
+      }
+      if (hubBundleOriginByWcId.size > 0) {
+        for (const regOrig of hubBundleOriginByWcId.values()) {
+          if (String(regOrig || "").toLowerCase() === candOrigin) return true;
+        }
+        return false;
+      }
+      return portMatchesLs;
     }
     return false;
   } catch {
@@ -10073,23 +10472,24 @@ function isTrustedStudioIpcEvent(event) {
     }
     const defSess = session && session.defaultSession;
     if (defSess && sender.session && sender.session !== defSess) return false;
+    const senderWcId = typeof sender.id === "number" ? sender.id : undefined;
     const frame = event.senderFrame;
     if (frame && typeof frame === "object") {
       if (sender.mainFrame && frame !== sender.mainFrame) return false;
       if (frame.parent) return false;
-      const frameUrl = typeof frame.url === "string" ? frame.url : "";
+      const frameUrl = typeof frame.url === "string" ? frame.url.trim() : "";
       if (frameUrl) {
-        if (!isTrustedStudioIpcOrigin(frameUrl)) return false;
         if (frameUrl === "about:blank") {
-          const senderUrl = typeof sender.getURL === "function" ? String(sender.getURL() || "") : "";
-          if (senderUrl && !isTrustedStudioIpcOrigin(senderUrl)) return false;
+          const senderUrl = typeof sender.getURL === "function" ? String(sender.getURL() || "").trim() : "";
+          if (!senderUrl || senderUrl === "about:blank") return false;
+          return isTrustedStudioIpcOrigin(senderUrl, senderWcId);
         }
-        return true;
+        return isTrustedStudioIpcOrigin(frameUrl, senderWcId);
       }
     }
-    const senderUrl = typeof sender.getURL === "function" ? String(sender.getURL() || "") : "";
-    if (!senderUrl) return false;
-    return isTrustedStudioIpcOrigin(senderUrl);
+    const senderUrl = typeof sender.getURL === "function" ? String(sender.getURL() || "").trim() : "";
+    if (!senderUrl || senderUrl === "about:blank") return false;
+    return isTrustedStudioIpcOrigin(senderUrl, senderWcId);
   } catch {
     return false;
   }
@@ -10218,42 +10618,54 @@ function registerI18nIpc() {
   ipcMain.on("agy-studio:register-hub-bundle-hook", (event, payload) => {
     try {
       if (globalThis.__RUDEX_DISABLED__ === true || pluginRemovedLive) {
-        event.returnValue = false;
+        if (event) event.returnValue = false;
         return;
       }
       const s = event && event.sender;
       const frame = event && event.senderFrame;
-      if (!s || (typeof s.getType === "function" && s.getType() === "webview") || (frame && s.mainFrame && frame !== s.mainFrame)) {
+      if (!s || (typeof s.isDestroyed === "function" && s.isDestroyed())) {
         event.returnValue = false;
         return;
       }
-      const payloadOrig = payload && payload.origin ? parseLoopbackHttpOrigin(payload.origin) : "";
-      const rawSenderUrl = typeof s.getURL === "function" ? String(s.getURL() || "") : "";
-      const senderOrig = rawSenderUrl ? parseLoopbackHttpOrigin(rawSenderUrl) : "";
-      if (rawSenderUrl && /^https?:/i.test(rawSenderUrl)) {
-        if (!senderOrig || (payloadOrig && payloadOrig !== senderOrig)) {
-          event.returnValue = false;
-          return;
-        }
+      const defSess = session && session.defaultSession;
+      if (defSess && s.session && s.session !== defSess) {
+        event.returnValue = false;
+        return;
       }
-      const orig = senderOrig || payloadOrig;
+      const sType = typeof s.getType === "function" ? String(s.getType() || "").toLowerCase() : "";
+      if (sType === "webview" || sType === "remote" || (frame && s.mainFrame && frame !== s.mainFrame) || (frame && frame.parent)) {
+        event.returnValue = false;
+        return;
+      }
+      const rawFrameUrl = frame && typeof frame.url === "string" ? frame.url.trim() : "";
+      const rawSenderUrl = typeof s.getURL === "function" ? String(s.getURL() || "").trim() : "";
+      const effUrl = rawFrameUrl && rawFrameUrl !== "about:blank" ? rawFrameUrl : rawSenderUrl;
+      const orig = effUrl ? parseEligibleHubBundleOrigin(effUrl) : "";
       if (!orig) {
         event.returnValue = false;
         return;
       }
-      const armed = registerHubBundleInterceptor();
-      if (armed) {
-        const defSess = session && session.defaultSession;
-        if (!defSess || !s.session || s.session === defSess) {
-          attachHubBundleNavTracker(s, defSess);
-          hubBundleOriginByWcId.set(s.id, orig);
-          event.returnValue = true;
+      if (hubBundleOriginByWcId.size > 0 && !isTrustedStudioIpcOrigin(orig)) {
+        event.returnValue = false;
+        return;
+      }
+      if (payload && payload.origin) {
+        const payloadOrig = parseLoopbackHttpOrigin(payload.origin);
+        if (!payloadOrig || payloadOrig !== orig) {
+          event.returnValue = false;
           return;
         }
       }
+      const armed = registerHubBundleInterceptor();
+      if (armed) {
+        attachHubBundleNavTracker(s, defSess);
+        hubBundleOriginByWcId.set(s.id, orig);
+        event.returnValue = true;
+        return;
+      }
       event.returnValue = false;
     } catch {
-      event.returnValue = false;
+      if (event) event.returnValue = false;
     }
   });
   ipcMain.on("agy-studio:consume-cancelled-main-js", (event) => {
@@ -10976,6 +11388,10 @@ function registerI18nIpc() {
       return { ok: false, fallbackToScheme: true, size: resolved.size };
     }
     try {
+      const lst = await fs.promises.lstat(resolved.fullPath);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        return { ok: false, error: "MEDIA_NOT_FOUND" };
+      }
       const buf = await fs.promises.readFile(resolved.fullPath);
       return {
         ok: true,
@@ -11063,7 +11479,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.2",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.3",
         outPath,
       });
       return res;
@@ -11074,16 +11490,26 @@ function registerI18nIpc() {
   handleTrustedStudioIpc("agy-studio:reveal-file", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
     const fp = typeof p.filePath === "string" ? p.filePath.trim() : "";
-    if (!fp || isUncNetworkPath(fp) || !fp.toLowerCase().endsWith(".zip") || !fs.existsSync(fp)) {
+    if (!fp || isUncNetworkPath(fp) || !fp.toLowerCase().endsWith(".zip")) {
       return { ok: false, error: "FILE_NOT_FOUND" };
     }
     try {
+      const absFp = path.resolve(fp);
+      const lst = fs.lstatSync(absFp);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        return { ok: false, error: "FILE_NOT_FOUND" };
+      }
+      const realFp = resolveAllowedUserPath(absFp);
+      if (!realFp) {
+        return { ok: false, error: "PATH_NOT_ALLOWED" };
+      }
       if (shell && typeof shell.showItemInFolder === "function") {
-        shell.showItemInFolder(fp);
+        shell.showItemInFolder(realFp);
         return { ok: true };
       }
       return { ok: false, error: "SHELL_UNAVAILABLE" };
     } catch (err) {
+      if (err && err.code === "ENOENT") return { ok: false, error: "FILE_NOT_FOUND" };
       return { ok: false, error: err && err.message ? err.message : "REVEAL_FAILED" };
     }
   });
@@ -11740,12 +12166,12 @@ function registerI18nIpc() {
     broadcastUpdateStatus();
     return getPublicUpdateState();
   });
-  handleTrustedStudioIpc("agy-studio:install-update", async (_event, payload) => {
+  handleTrustedStudioIpc("agy-studio:install-update", async (_event) => {
     if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) {
       return { ok: false, error: "RUDEX_DISABLED" };
     }
     if (updateInstallInflight) return updateInstallInflight;
-    const allowUnverifiedBranch = Boolean(payload && typeof payload === "object" && payload.allowUnverifiedBranch === true);
+    const allowUnverifiedBranch = isAllowUnverifiedBranchConfigured();
     updateInstallInflight = (async () => {
       try {
         const updaterCore = loadUpdaterCore();
@@ -12185,15 +12611,19 @@ function registerI18nIpc() {
     const p = payload && typeof payload === "object" ? payload : {};
     const rawPath = typeof p.path === "string" ? p.path.trim() : "";
     if (!rawPath) return { ok: false, error: "EMPTY_PATH" };
-    // Reject UNC network paths to prevent SMB/NTLM leakage
-    if (/^(?:\\\\|\/\/)/.test(rawPath)) return { ok: false, error: "PATH_NOT_ALLOWED" };
+    // Reject UNC network paths (including mixed slash prefixes) to prevent SMB/NTLM leakage
+    if (isUncNetworkPath(rawPath)) return { ok: false, error: "PATH_NOT_ALLOWED" };
     try {
       const target = path.resolve(rawPath);
-      if (fs.existsSync(target) && shell) {
-        if (fs.statSync(target).isDirectory() && typeof shell.openPath === "function") {
-          await shell.openPath(target);
+      if (!fs.existsSync(target)) return { ok: false, error: "NOT_FOUND" };
+      const realTarget = resolveAllowedUserPath(target);
+      if (!realTarget) return { ok: false, error: "PATH_NOT_ALLOWED" };
+      if (shell) {
+        const isMacBundle = process.platform === "darwin" && /\.(?:app|pkg|bundle|framework)$/i.test(realTarget);
+        if (fs.statSync(realTarget).isDirectory() && !isMacBundle && typeof shell.openPath === "function") {
+          await shell.openPath(realTarget);
         } else if (typeof shell.showItemInFolder === "function") {
-          shell.showItemInFolder(target);
+          shell.showItemInFolder(realTarget);
         }
         return { ok: true };
       }
@@ -12318,8 +12748,14 @@ function registerI18nIpc() {
   });
   handleTrustedStudioIpc("agy-studio:write-clipboard-image", (_event, payload) => {
     try {
+      const MAX_CLIPBOARD_IMAGE_DATA_URL_LEN = 28 * 1024 * 1024;
       const dataUrl = payload && typeof payload.dataUrl === "string" ? payload.dataUrl : "";
-      if (!dataUrl.startsWith("data:image/") || !clipboard || !nativeImage || typeof nativeImage.createFromDataURL !== "function") {
+      if (!dataUrl || dataUrl.length > MAX_CLIPBOARD_IMAGE_DATA_URL_LEN) {
+        return { ok: false, error: "INVALID_IMAGE" };
+      }
+      const hdrMatch = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(dataUrl.slice(0, 64));
+      const safeMime = hdrMatch ? sanitizeSafeImageMime(hdrMatch[1], "") : "";
+      if (!safeMime || dataUrl.length <= hdrMatch[0].length || !clipboard || !nativeImage || typeof nativeImage.createFromDataURL !== "function") {
         return { ok: false, error: "INVALID_IMAGE" };
       }
       const img = nativeImage.createFromDataURL(dataUrl);
@@ -12460,9 +12896,22 @@ function registerI18nIpc() {
       const p = payload && typeof payload === "object" ? payload : {};
       const safeName = typeof p.fileName === "string" ? path.basename(p.fileName.trim()) : "";
       if (!safeName || safeName !== String(p.fileName || "").trim()) return { ok: false, error: "INVALID_FILE" };
-      const histDir = getInputHistoryMediaDir();
+      const histDir = path.resolve(getInputHistoryMediaDir());
       const fullPath = path.resolve(path.join(histDir, safeName));
-      if (!fullPath.startsWith(path.resolve(histDir) + path.sep) || !fs.existsSync(fullPath)) {
+      if (!fullPath.startsWith(histDir + path.sep)) {
+        return { ok: false, error: "FILE_NOT_FOUND" };
+      }
+      let lst;
+      let realFile = "";
+      try {
+        lst = fs.lstatSync(fullPath);
+        if (lst.isSymbolicLink() || !lst.isFile()) return { ok: false, error: "FILE_NOT_FOUND" };
+        const realHistDir = fs.realpathSync(histDir);
+        realFile = fs.realpathSync(fullPath);
+        if (!isPathWithinCanonicalDir(realFile, realHistDir) || realFile === realHistDir) {
+          return { ok: false, error: "FILE_NOT_FOUND" };
+        }
+      } catch {
         return { ok: false, error: "FILE_NOT_FOUND" };
       }
       const mode = p.mode || "clipboard";
@@ -12470,11 +12919,18 @@ function registerI18nIpc() {
       const isImage = Boolean(p.isImage || rawMime.startsWith("image/") || /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(safeName));
       const mime = sanitizeSafeDataUrlMime(rawMime, isImage);
       if (mode === "reveal") {
-        if (shell && typeof shell.showItemInFolder === "function") shell.showItemInFolder(fullPath);
+        if (shell && typeof shell.showItemInFolder === "function") shell.showItemInFolder(realFile);
         return { ok: true };
       }
       if (mode === "dataUrl") {
-        const buf = fs.readFileSync(fullPath);
+        const MAX_HISTORY_DATA_URL_BYTES = 20 * 1024 * 1024;
+        if (lst.size > MAX_HISTORY_DATA_URL_BYTES) {
+          return { ok: false, error: "FILE_TOO_LARGE" };
+        }
+        const buf = await fs.promises.readFile(realFile);
+        if (buf.length > MAX_HISTORY_DATA_URL_BYTES) {
+          return { ok: false, error: "FILE_TOO_LARGE" };
+        }
         return {
           ok: true,
           name: typeof p.name === "string" && p.name ? p.name : safeName,
@@ -12484,7 +12940,7 @@ function registerI18nIpc() {
         };
       }
       if (isImage && clipboard && nativeImage && typeof nativeImage.createFromPath === "function") {
-        const img = nativeImage.createFromPath(fullPath);
+        const img = nativeImage.createFromPath(realFile);
         if (img && !(typeof img.isEmpty === "function" && img.isEmpty())) {
           clipboard.writeImage(img);
           return { ok: true, copiedAs: "image" };
@@ -12953,11 +13409,9 @@ function registerI18nIpc() {
     const p = rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
       ? Object.assign({}, rawPayload)
       : {};
-    if (p.strictHostKeyChecking === undefined) {
-      const s = loadStudioSettings();
-      const ssh = sanitizeSshFleet(s && s.sshFleet);
-      p.strictHostKeyChecking = ssh.strictHostKeyChecking;
-    }
+    const s = loadStudioSettings();
+    const ssh = sanitizeSshFleet(s && s.sshFleet);
+    p.strictHostKeyChecking = ssh.strictHostKeyChecking;
     return p;
   };
   handleTrustedStudioIpc("agy-studio:ssh-parse-command", async (_event, payload) => {
@@ -13068,7 +13522,9 @@ function registerI18nIpc() {
 }
 
 const DIAGNOSTIC_MAX_RENDERER_BYTES = 256 * 1024;
-const DIAGNOSTIC_FORBIDDEN_KEY_RE = /^(?:password|passwd|secret|token|apikey|privatekey|passphrase|cookie|cookies|authorization|authheader|sshhosts|credential|credentials|accesstoken|refreshtoken|idtoken)$/i;
+const DIAGNOSTIC_MAX_OUTPUT_BYTES = 512 * 1024;
+const DIAGNOSTIC_FORBIDDEN_KEY_RE = /(?:password|passwd|passphrase|secret|apikey|token|cookie|authorization|authheader|auth|credential|privatekey|email|remotehost|sshhosts|serial|hostname|username|phone)/i;
+const DIAGNOSTIC_ALLOWED_KEY_RE = /^(?:cssTokens|tokenCount|authMode)$/i;
 const DIAGNOSTIC_SAFE_FLAG_KEY_RE = /^(?:rudex|jetski\.|voice|dictat|audio|speech|context|sidebar|theme|ui|snow|seasonal|composer|anim|perf|gpu|flag|enable|disable|show|hide|use|layout)/i;
 const DIAGNOSTIC_UNSAFE_FLAG_KEY_RE = /(?:token|secret|auth|cookie|email|mail|pass|key|session|cred|user|account|phone|host|addr|url|uri|path|dir|home|serial)/i;
 
@@ -13089,10 +13545,24 @@ function redactDiagnosticString(raw, opts) {
   let out = String(raw);
   if (!out) return "";
 
-  // 1. Strip inline base64 data URLs before path/token passes
+  // 1. Strip inline base64 and non-base64 data URLs before path/token passes
   out = out.replace(
     /data:[a-zA-Z0-9.+-]+(?:\/[a-zA-Z0-9.+-]+)?(?:;[a-zA-Z0-9=+./_-]+)*;base64,([A-Za-z0-9+/=\s]+)/gi,
     (_m, b64) => `<data-url redacted ${estimateBase64Bytes(b64)} bytes>`
+  );
+  out = out.replace(
+    /(?<![A-Za-z0-9+.-])data:(?:[a-zA-Z0-9.+-]+(?:\/[a-zA-Z0-9.+-]+)?(?:;[a-zA-Z0-9=+./_-]+)*)?,[^\s"'<>)\r\n]*/gi,
+    (m) => {
+      const commaIdx = m.indexOf(",");
+      const payload = commaIdx >= 0 ? m.slice(commaIdx + 1) : "";
+      return `<data-url redacted ${Buffer.byteLength(payload, "utf8")} bytes>`;
+    }
+  );
+
+  // 1b. Redact inline PEM private keys / certificates
+  out = out.replace(
+    /-----BEGIN [A-Z0-9 ]{2,40}-----[\s\S]*?-----END [A-Z0-9 ]{2,40}-----/g,
+    "<pem-redacted>"
   );
 
   // 2. Replace explicit directories (longest first so nested media/plugin dirs match before homeDir)
@@ -13109,7 +13579,8 @@ function redactDiagnosticString(raw, opts) {
 
   for (let i = 0; i < dirPairs.length; i += 1) {
     const [dir, tag] = dirPairs[i];
-    const variants = Array.from(new Set([dir, dir.replace(/\\/g, "/"), dir.replace(/\//g, "\\")]));
+    const bsDir = dir.replace(/\//g, "\\");
+    const variants = Array.from(new Set([bsDir.replace(/\\/g, "\\\\"), dir, dir.replace(/\\/g, "/"), bsDir]));
     const flags = /^[A-Za-z]:/.test(dir) || dir.includes("\\") ? "gi" : "g";
     for (let vi = 0; vi < variants.length; vi += 1) {
       const v = variants[vi];
@@ -13118,23 +13589,63 @@ function redactDiagnosticString(raw, opts) {
     }
   }
 
-  // 3. Generic Windows & POSIX user home directories
-  out = out.replace(/\b[A-Za-z]:\\Users\\[^\\/\s"'<>|:;,]+/gi, "<HOME>");
-  out = out.replace(/\b[A-Za-z]:\/Users\/[^\\/\s"'<>|:;,]+/gi, "<HOME>");
-  out = out.replace(/(^|[\s"'(=:,;[{])(?:\/Users|\/home)\/[^\\/\s"'<>|:;,\])}]+/g, "$1<HOME>");
+  // 3. Generic Windows (incl. JSON-escaped and spaced usernames) & POSIX (incl. file:///) user home directories
+  out = out.replace(/\b[A-Za-z]:\\\\Users\\\\[^\\/\r\n"'<>|:;,\])]{1,120}(?=\\\\)/gi, "<HOME>");
+  out = out.replace(/(?<=['"])[A-Za-z]:\\\\Users\\\\[^\\/\r\n"'<>|:;,\])]{1,120}(?=['"])/gi, "<HOME>");
+  out = out.replace(/^[A-Za-z]:\\\\Users\\\\[^\\/\r\n"'<>|:;,\])=]{1,80}$/gi, "<HOME>");
+  out = out.replace(/\b[A-Za-z]:\\\\Users\\\\[^\\/\s"'<>|:;,\])]+/gi, "<HOME>");
+  out = out.replace(/\b[A-Za-z]:\\Users\\[^\\/\r\n"'<>|:;,\])]{1,120}(?=\\)/gi, "<HOME>");
+  out = out.replace(/(?<=['"])[A-Za-z]:\\Users\\[^\\/\r\n"'<>|:;,\])]{1,120}(?=['"])/gi, "<HOME>");
+  out = out.replace(/^[A-Za-z]:\\Users\\[^\\/\r\n"'<>|:;,\])=]{1,80}$/gi, "<HOME>");
+  out = out.replace(/\b[A-Za-z]:\\Users\\[^\\/\s"'<>|:;,\])]+/gi, "<HOME>");
+  out = out.replace(/\b[A-Za-z]:\/Users\/[^\\/\r\n"'<>|:;,\])]{1,120}(?=\/)/gi, "<HOME>");
+  out = out.replace(/(?<=['"])[A-Za-z]:\/Users\/[^\\/\r\n"'<>|:;,\])]{1,120}(?=['"])/gi, "<HOME>");
+  out = out.replace(/^[A-Za-z]:\/Users\/[^\\/\r\n"'<>|:;,\])=]{1,80}$/gi, "<HOME>");
+  out = out.replace(/\b[A-Za-z]:\/Users\/[^\\/\s"'<>|:;,\])]+/gi, "<HOME>");
+  out = out.replace(/(^|file:\/\/|[\s"'(=:,;[{])(?:\/Users|\/home)\/[^\\/\r\n"'<>|:;,\])}]{1,120}(?=\/)/g, "$1<HOME>");
+  out = out.replace(/(?<=['"])(?:\/Users|\/home)\/[^\\/\r\n"'<>|:;,\])}]{1,120}(?=['"])/g, "<HOME>");
+  out = out.replace(/^(?:\/Users|\/home)\/[^\\/\r\n"'<>|:;,\])}=]{1,80}$/g, "<HOME>");
+  out = out.replace(/(^|file:\/\/|[\s"'(=:,;[{])(?:\/Users|\/home)\/[^\\/\s"'<>|:;,\])}]+/g, "$1<HOME>");
 
-  // 4. SSH command targets (e.g. "ssh -i key -p 2222 user@host")
+  // 3a. UNC network shares (JSON-escaped and raw)
   out = out.replace(
-    /\bssh\b([^\r\n;|&"'`]{0,120}?)\b[A-Za-z0-9._-]{1,64}@(?:[A-Za-z0-9._-]+|\[[0-9a-fA-F:]+\])/gi,
-    "ssh <redacted-target>"
+    /(?<![A-Za-z0-9_:\\])\\\\\\\\[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\\\\[A-Za-z0-9.$_-]{1,128}(?:\\\\[^\s"'<>|;,)\]]*)*/g,
+    "<unc-path>"
+  );
+  out = out.replace(
+    /(?<![A-Za-z0-9_:\\])\\\\[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\\[A-Za-z0-9.$_-]{1,128}(?:\\[^\s"'<>|;,)\]]*)*/g,
+    "<unc-path>"
   );
 
-  // 5. Bearer headers, JWTs, and common API tokens
-  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, "$1<token>");
+  // 3b. URL credentials (including non-TLD intranet hosts) and secret query parameters
+  out = out.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]{1,15}:\/\/)([^\/\s:@"'<>?#]{1,128})(?::([^\/\s@"'<>?#]{1,256}))?@/g, "$1<redacted>@");
+  out = out.replace(
+    /([?&](?:access_token|refresh_token|id_token|api[-_]?key|bootstrap_?token|bootstrap|x-amz-signature|token|sig|signature|code|secret|password|passwd|auth|key|session|jwt)=)([^&#\s"'<>]*)/gi,
+    "$1<redacted>"
+  );
+
+  // 4. SSH/SCP/SFTP command targets (e.g. "ssh -i key -p 2222 user@host", "scp f user@host:/srv/app", "sftp user@host:dir")
+  out = out.replace(
+    /\b(ssh|scp|sftp)\b([^\r\n;|&"'`]{0,160}?)\b[A-Za-z0-9._-]{1,64}@(?:[A-Za-z0-9._-]+|\[[0-9a-fA-F:]+\])(?::[^\s"'`<>|;&)]*)?/gi,
+    "$1 <redacted-target>"
+  );
+  out = out.replace(
+    /(?<![A-Za-z0-9._%+-/:])[A-Za-z0-9._-]{1,64}@(?:[A-Za-z0-9._-]+|\[[0-9a-fA-F:]+\]):(?:\/|~\/|\.\.?\/|[A-Za-z0-9._-][^\s"'`<>|;&)]*)/g,
+    "<redacted-target>"
+  );
+
+  // 5. Auth/Cookie headers, JWTs, common API tokens, and inline key=value secrets
+  out = out.replace(/\b((?:Bearer|Basic|Token)\s+)[A-Za-z0-9\-._~+/]+=*/gi, "$1<token>");
+  out = out.replace(/\b((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, "$1<redacted>");
   out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g, "<jwt>");
   out = out.replace(
-    /\b(?:sk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{16,}|ya29\.[0-9A-Za-z._-]{12,}|xox[baprs]-[0-9A-Za-z-]{10,}|AKIA[0-9A-Z]{16})\b/g,
+    /\b(?:sk(?:-(?:proj-|live-|test-|ant-)?|_(?:live|test)_)[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{16,}|ya29\.[0-9A-Za-z._-]{12,}|xox[baprs]-[0-9A-Za-z-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b/g,
     "<token>"
+  );
+  out = out.replace(/\bRDXVPS1:[A-Za-z0-9+/=_-]+(?![A-Za-z0-9+/=_-])/g, "<token>");
+  out = out.replace(
+    /(?<![A-Za-z0-9])((?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|passphrase|secret|api[-_]?key|private[-_]?key|access_token|token))(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}"'\]]+)/gi,
+    "$1$2<redacted>"
   );
 
   // 6. Email addresses
@@ -13193,7 +13704,7 @@ function sanitizeDiagnosticValue(val, redactOpts, depth, budget) {
     for (let i = 0; i < keys.length && kept < 100 && b.nodes < b.maxNodes; i += 1) {
       const k = keys[i];
       if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-      if (DIAGNOSTIC_FORBIDDEN_KEY_RE.test(k.replace(/[-_]/g, ""))) continue;
+      if (!DIAGNOSTIC_ALLOWED_KEY_RE.test(k) && DIAGNOSTIC_FORBIDDEN_KEY_RE.test(k.replace(/[-_]/g, ""))) continue;
       const safeKey = redactDiagnosticString(k, Object.assign({ maxLen: 120 }, redactOpts));
       out[safeKey] = sanitizeDiagnosticValue(val[k], redactOpts, d + 1, b);
       kept += 1;
@@ -13258,10 +13769,7 @@ function sanitizeWallpaperForDiagnostic(normWp, rawWp, mediaDir, redactOpts) {
       const scheme = rawUrl.slice(0, rawUrl.indexOf("://")).toLowerCase();
       safeMediaUrl = `${scheme}://local/<redacted${ext}>`;
     } else {
-      const noQuery = rawUrl.split(/[?#]/)[0];
-      const segs = noQuery.split(/[\\/]/).filter(Boolean);
-      const lastSeg = segs.length > 0 ? segs[segs.length - 1] : "";
-      safeMediaUrl = lastSeg ? redactDiagnosticString(lastSeg, Object.assign({ maxLen: 48 }, redactOpts)) : (ext ? `<redacted${ext}>` : "<redacted>");
+      safeMediaUrl = ext ? `<redacted${ext}>` : "<redacted>";
     }
   }
 
@@ -13271,7 +13779,8 @@ function sanitizeWallpaperForDiagnostic(normWp, rawWp, mediaDir, redactOpts) {
   if (rawFile) {
     const segs = rawFile.split(/[\\/]/).filter(Boolean);
     const leaf = segs.length > 0 ? segs[segs.length - 1] : "";
-    safeMediaFile = leaf ? redactDiagnosticString(leaf, Object.assign({ maxLen: 48 }, redactOpts)) : "";
+    const fileExt = extractSafeExtFromRef(leaf, detectedMime) || ext;
+    safeMediaFile = leaf ? `<redacted${fileExt}>` : "";
     if (
       typeof mediaDir === "string" &&
       mediaDir.trim() &&
@@ -13283,10 +13792,14 @@ function sanitizeWallpaperForDiagnostic(normWp, rawWp, mediaDir, redactOpts) {
         const rootDir = path.resolve(mediaDir);
         const fullPath = path.resolve(rootDir, leaf);
         if (fullPath.startsWith(rootDir + path.sep)) {
-          const st = fs.statSync(fullPath);
-          if (st.isFile()) {
-            fileExists = true;
-            fileSizeBytes = st.size;
+          const lst = fs.lstatSync(fullPath);
+          if (!lst.isSymbolicLink() && lst.isFile()) {
+            const realRoot = fs.realpathSync(rootDir);
+            const realFile = fs.realpathSync(fullPath);
+            if (isPathWithinCanonicalDir(realFile, realRoot) && realFile !== realRoot) {
+              fileExists = true;
+              fileSizeBytes = lst.size;
+            }
           }
         }
       } catch {}
@@ -13376,12 +13889,23 @@ function sanitizeSettingsForDiagnostic(rawSettings, mediaDir, redactOpts) {
   const rawAutoCont = raw.autoContinue && typeof raw.autoContinue === "object" && !Array.isArray(raw.autoContinue) ? raw.autoContinue : null;
   const rawNotif = raw.notifications && typeof raw.notifications === "object" && !Array.isArray(raw.notifications) ? raw.notifications : null;
 
+  const scrubDiagnosticSelector = (rawSelector) =>
+    String(rawSelector || "").replace(
+      /([a-zA-Z0-9_:-]+)(\s*[~|^$*]?=\s*)(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g,
+      (full, attr, op, dq, sq) => {
+        const val = dq !== undefined ? dq : sq;
+        if (attr.toLowerCase() === "data-testid" && /^[a-zA-Z0-9._:-]{1,64}$/.test(val)) {
+          return full;
+        }
+        return `${attr}${op}"<redacted>"`;
+      }
+    );
   const safeOverrides = (Array.isArray(norm.appearance.elementOverrides) ? norm.appearance.elementOverrides : [])
     .slice(0, 80)
     .map((ov) => ({
       id: redactDiagnosticString(ov.id || "", Object.assign({ maxLen: 64 }, redactOpts)),
       name: redactDiagnosticString(ov.name || "", Object.assign({ maxLen: 60 }, redactOpts)),
-      selector: redactDiagnosticString(ov.selector || "", Object.assign({ maxLen: 400 }, redactOpts)),
+      selector: redactDiagnosticString(scrubDiagnosticSelector(ov.selector || ""), Object.assign({ maxLen: 400 }, redactOpts)),
       zone: redactDiagnosticString(ov.zone || "", Object.assign({ maxLen: 48 }, redactOpts)),
       scope: ov.scope || "exact",
       enabled: ov.enabled !== false,
@@ -13393,11 +13917,35 @@ function sanitizeSettingsForDiagnostic(rawSettings, mediaDir, redactOpts) {
     elementOverrides: safeOverrides,
   });
 
-  const rawLabels = Array.isArray(raw.customLabels) ? raw.customLabels : norm.customLabels;
+  const rawLabels = Array.isArray(raw.customLabels) ? raw.customLabels : [];
+  const usedRawLabelIdx = new Set();
+  const findMatchingRawLabel = (it) => {
+    for (let j = 0; j < rawLabels.length; j += 1) {
+      if (usedRawLabelIdx.has(j)) continue;
+      const cand = rawLabels[j];
+      if (!cand || typeof cand !== "object") continue;
+      if (it.id && cand.id === it.id) {
+        usedRawLabelIdx.add(j);
+        return cand;
+      }
+    }
+    for (let j = 0; j < rawLabels.length; j += 1) {
+      if (usedRawLabelIdx.has(j)) continue;
+      const cand = rawLabels[j];
+      if (!cand || typeof cand !== "object") continue;
+      const cm = typeof cand.match === "string" ? cand.match.trim() : "";
+      const cl = typeof cand.label === "string" ? cand.label.trim() : "";
+      if (cm === it.match && cl === it.label) {
+        usedRawLabelIdx.add(j);
+        return cand;
+      }
+    }
+    return null;
+  };
   const labelEntries = [];
   for (let i = 0; i < norm.customLabels.length && labelEntries.length < 60; i += 1) {
     const it = norm.customLabels[i];
-    const rIt = rawLabels[i] && typeof rawLabels[i] === "object" ? rawLabels[i] : null;
+    const rIt = findMatchingRawLabel(it);
     labelEntries.push({
       matchLen: it.match.length,
       replaceLen: it.label.length,
@@ -13692,18 +14240,25 @@ function buildDiagnosticSnapshot(input) {
 
 function readTailLinesSafe(filePath, maxLines, maxReadBytes) {
   try {
-    if (!filePath || !fs.existsSync(filePath)) return [];
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size <= 0) return [];
-    const cap = Math.min(st.size, maxReadBytes || 32768);
-    const buf = Buffer.allocUnsafe(cap);
+    if (!filePath) return [];
     const fd = fs.openSync(filePath, "r");
     try {
-      fs.readSync(fd, buf, 0, cap, Math.max(0, st.size - cap));
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size <= 0) return [];
+      const cap = Math.min(st.size, maxReadBytes || 32768);
+      const startPos = Math.max(0, st.size - cap);
+      const buf = Buffer.alloc(cap);
+      let totalRead = 0;
+      while (totalRead < cap) {
+        const n = fs.readSync(fd, buf, totalRead, cap - totalRead, startPos + totalRead);
+        if (n <= 0) break;
+        totalRead += n;
+      }
+      if (totalRead <= 0) return [];
+      return buf.subarray(0, totalRead).toString("utf8").split(/\r?\n/).filter(Boolean).slice(-(maxLines || 15));
     } finally {
       fs.closeSync(fd);
     }
-    return buf.toString("utf8").split(/\r?\n/).filter(Boolean).slice(-(maxLines || 15));
   } catch {
     return [];
   }
@@ -13794,9 +14349,35 @@ function collectLiveDiagnosticPayload(event, rawRendererSnapshot) {
   );
   let appDir = "";
   try { appDir = app && typeof app.getAppPath === "function" ? String(app.getAppPath() || "") : ""; } catch {}
-  const snapshot = buildDiagnosticSnapshot({
+  const liveSettings = loadStudioSettings();
+  const mcpStatus = (() => {
+    const pc = liveSettings && liveSettings.pcControl && typeof liveSettings.pcControl === "object" ? liveSettings.pcControl : {};
+    const ssh = sanitizeSshFleet(liveSettings && liveSettings.sshFleet);
+    const phone = liveSettings && liveSettings.phoneControl && typeof liveSettings.phoneControl === "object" ? liveSettings.phoneControl : {};
+    const serverNames = [];
+    try {
+      const mcpPath = path.join(os.homedir(), ".gemini", "antigravity", "mcp_config.json");
+      if (fs.existsSync(mcpPath)) {
+        const parsedMcp = JSON.parse(fs.readFileSync(mcpPath, "utf8").replace(/^\uFEFF/, ""));
+        const srvs = parsedMcp && parsedMcp.mcpServers && typeof parsedMcp.mcpServers === "object" ? Object.keys(parsedMcp.mcpServers) : [];
+        for (let i = 0; i < srvs.length && serverNames.length < 32; i += 1) {
+          serverNames.push(String(srvs[i]).slice(0, 64));
+        }
+      }
+    } catch {}
+    return {
+      rudexPc: { enabled: Boolean(pc.enabled), readOnly: Boolean(pc.readOnly) },
+      rudexSsh: { enabled: Boolean(ssh.enabled), hostCount: Array.isArray(ssh.hosts) ? ssh.hosts.length : 0 },
+      rudexPhone: { enabled: Boolean(phone.enabled), readOnly: Boolean(phone.readOnly) },
+      registeredServerCount: serverNames.length,
+      hasRudexPcEntry: serverNames.some((n) => /^rudex[_-]pc$/i.test(n)),
+      hasRudexSshEntry: serverNames.some((n) => /^rudex[_-]ssh$/i.test(n)),
+      hasRudexPhoneEntry: serverNames.some((n) => /^rudex[_-]phone$/i.test(n)),
+    };
+  })();
+  let snapshot = buildDiagnosticSnapshot({
     rendererSnapshot: boundedRenderer,
-    settings: loadStudioSettings(),
+    settings: liveSettings,
     defaults: {},
     locale: getLocale(),
     version: installed.version,
@@ -13805,6 +14386,7 @@ function collectLiveDiagnosticPayload(event, rawRendererSnapshot) {
     windowInfo,
     storageInfo,
     repatchLogTail,
+    mcpStatus,
     homeDir: os.homedir(),
     appDir,
     pluginDir: path.join(getPluginsBaseDir(), "rudex"),
@@ -13812,9 +14394,42 @@ function collectLiveDiagnosticPayload(event, rawRendererSnapshot) {
   });
   const stamp = snapshot.generatedAt.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-");
   const fileName = `rudex-diagnostic-${stamp}.json`;
-  const json = JSON.stringify(snapshot, null, 2) + "\n";
+  const changedCount = Array.isArray(snapshot.changedFromDefaults) ? snapshot.changedFromDefaults.length : 0;
+  const overridesCount = Array.isArray(snapshot.settings && snapshot.settings.appearance && snapshot.settings.appearance.elementOverrides)
+    ? snapshot.settings.appearance.elementOverrides.length
+    : 0;
+  const errorsCount = Array.isArray(snapshot.logs && snapshot.logs.rendererErrors)
+    ? snapshot.logs.rendererErrors.length
+    : 0;
+  const presetId = snapshot.settings && snapshot.settings.appearance ? snapshot.settings.appearance.presetId : "";
+  const wallpaperType = snapshot.settings && snapshot.settings.appearance && snapshot.settings.appearance.wallpaper
+    ? snapshot.settings.appearance.wallpaper.type
+    : "";
+  let json = JSON.stringify(snapshot, null, 2) + "\n";
+  if (Buffer.byteLength(json, "utf8") > DIAGNOSTIC_MAX_OUTPUT_BYTES) {
+    snapshot._truncated = true;
+    snapshot._maxOutputBytes = DIAGNOSTIC_MAX_OUTPUT_BYTES;
+    snapshot.runtime = { _truncated: true, reason: "OUTPUT_SIZE_CAP" };
+    if (snapshot.logs && typeof snapshot.logs === "object") {
+      snapshot.logs = { _truncated: true, reason: "OUTPUT_SIZE_CAP" };
+    }
+    json = JSON.stringify(snapshot, null, 2) + "\n";
+    if (Buffer.byteLength(json, "utf8") > DIAGNOSTIC_MAX_OUTPUT_BYTES) {
+      json = JSON.stringify(snapshot) + "\n";
+    }
+    if (Buffer.byteLength(json, "utf8") > DIAGNOSTIC_MAX_OUTPUT_BYTES) {
+      snapshot = {
+        schemaVersion: snapshot.schemaVersion,
+        kind: snapshot.kind,
+        generatedAt: snapshot.generatedAt,
+        rudex: snapshot.rudex,
+        _truncated: true,
+        _maxOutputBytes: DIAGNOSTIC_MAX_OUTPUT_BYTES,
+      };
+      json = JSON.stringify(snapshot) + "\n";
+    }
+  }
   const byteSize = Buffer.byteLength(json, "utf8");
-  const changedCount = snapshot.changedFromDefaults.length;
   return {
     parentWin: targetWin || undefined,
     snapshot,
@@ -13826,11 +14441,11 @@ function collectLiveDiagnosticPayload(event, rawRendererSnapshot) {
       version: snapshot.rudex.version,
       commitShort: snapshot.rudex.commitShort,
       locale: snapshot.rudex.locale,
-      presetId: snapshot.settings.appearance.presetId,
-      wallpaperType: snapshot.settings.appearance.wallpaper.type,
+      presetId,
+      wallpaperType,
       changedCount,
-      overridesCount: snapshot.settings.appearance.elementOverrides.length,
-      errorsCount: snapshot.logs.rendererErrors.length,
+      overridesCount,
+      errorsCount,
     },
   };
 }

@@ -13,7 +13,7 @@ if [ ! -f "$SERVER_JS" ]; then
 fi
 
 is_usable_node() {
-  [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
+  [ -n "$1" ] && [ -f "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
 }
 
 find_node_bin() {
@@ -49,7 +49,7 @@ find_node_bin() {
   best_pat=-1
   scan_versioned_nodes() {
     for cand in "$@"; do
-      if [ -n "$cand" ] && [ -x "$cand" ]; then
+      if [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ]; then
         ver_raw="$cand"
         case "$cand" in
           */installation/bin/node) ver_dir="$(basename -- "$(dirname -- "$(dirname -- "$(dirname -- "$cand")")")")" ;;
@@ -104,7 +104,7 @@ find_node_bin() {
 }
 
 NODE_BIN="$(find_node_bin || true)"
-if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
+if [ -n "$NODE_BIN" ] && [ -f "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
   exec "$NODE_BIN" "$SERVER_JS" "$@"
 fi
 

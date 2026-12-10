@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.4.2 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
+# Rudex v6.4.3 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
 # Local usage:  ./install.sh [--dry-run|--status|--plugin-only|--uninstall|--no-restart|--force]
 # Remote usage: curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 # =============================================================================
@@ -12,7 +12,7 @@ EXPLICIT_BRANCH="${RUDEX_BRANCH:-}"
 BRANCH="${EXPLICIT_BRANCH:-main}"
 
 echo "========================================================"
-echo "  Rudex v6.4.2 -- Installer & Antigravity Patcher"
+echo "  Rudex v6.4.3 -- Installer & Antigravity Patcher"
 echo "========================================================"
 echo ""
 
@@ -268,10 +268,17 @@ run_js_as_sudo() {
   local target_script="$2"
   shift 2
   if [ "$RUNTIME_MODE" = "node" ]; then
-    sudo env HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$res_dir" RUDEX_ZIP_PATH="${RUDEX_ZIP_PATH:-}" "$RUNNER_BIN" "$target_script" "$@"
+    set -- "$RUNNER_BIN" "$target_script" "$@"
   else
-    sudo env HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$res_dir" RUDEX_ZIP_PATH="${RUDEX_ZIP_PATH:-}" ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
+    set -- ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
   fi
+  [ -n "${XDG_DATA_HOME:-}" ] && set -- "XDG_DATA_HOME=$XDG_DATA_HOME" "$@"
+  [ -n "${XDG_CONFIG_HOME:-}" ] && set -- "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" "$@"
+  [ -n "${RUDEX_PLUGIN_DIR:-}" ] && set -- "RUDEX_PLUGIN_DIR=$RUDEX_PLUGIN_DIR" "$@"
+  [ -n "${ANTIGRAVITY_CONFIG_DIR:-}" ] && set -- "ANTIGRAVITY_CONFIG_DIR=$ANTIGRAVITY_CONFIG_DIR" "$@"
+  [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ] && set -- "ANTIGRAVITY_USER_DATA_DIR=$ANTIGRAVITY_USER_DATA_DIR" "$@"
+  [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ] && set -- "AGY_STUDIO_USER_DATA_DIR=$AGY_STUDIO_USER_DATA_DIR" "$@"
+  sudo env HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$res_dir" RUDEX_ZIP_PATH="${RUDEX_ZIP_PATH:-}" "$@"
 }
 
 relaunch_antigravity() {
@@ -293,18 +300,18 @@ relaunch_antigravity() {
     fi
   elif [ -n "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
     if [ "$as_sudo_user" -eq 1 ]; then
-      local env_args=("HOME=$TARGET_USER_HOME")
       local uid_val=""
       uid_val="$(id -u "$SUDO_USER" 2>/dev/null || true)"
       local xdg_rt="${XDG_RUNTIME_DIR:-}"
       if [ -z "$xdg_rt" ] && [ -n "$uid_val" ] && [ -d "/run/user/$uid_val" ]; then
         xdg_rt="/run/user/$uid_val"
       fi
-      [ -n "${DISPLAY:-}" ] && env_args+=("DISPLAY=$DISPLAY")
-      [ -n "${WAYLAND_DISPLAY:-}" ] && env_args+=("WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
-      [ -n "$xdg_rt" ] && env_args+=("XDG_RUNTIME_DIR=$xdg_rt")
-      [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && env_args+=("DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
-      nohup sudo -u "$SUDO_USER" -H env "${env_args[@]}" "$AGY_BIN" >/dev/null 2>&1 &
+      set -- "HOME=$TARGET_USER_HOME"
+      [ -n "${DISPLAY:-}" ] && set -- "$@" "DISPLAY=$DISPLAY"
+      [ -n "${WAYLAND_DISPLAY:-}" ] && set -- "$@" "WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
+      [ -n "$xdg_rt" ] && set -- "$@" "XDG_RUNTIME_DIR=$xdg_rt"
+      [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && set -- "$@" "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+      nohup sudo -u "$SUDO_USER" -H env "$@" "$AGY_BIN" >/dev/null 2>&1 &
     else
       nohup "$AGY_BIN" >/dev/null 2>&1 &
     fi
@@ -428,25 +435,227 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+assert_trusted_github_url() {
+  local raw_url="$1"
+  local rest="" authority="" host_port="" host_low="" url_path="" path_low="" owner_repo_low=""
+  case "$raw_url" in
+    https://*) rest="${raw_url#https://}" ;;
+    *)
+      echo "[ERROR] Blocked non-HTTPS download URL: $raw_url" >&2
+      exit 1
+      ;;
+  esac
+  case "$raw_url" in
+    *[[:space:]]*|*[[:cntrl:]]*|*\\*)
+      echo "[ERROR] Blocked malformed download URL: $raw_url" >&2
+      exit 1
+      ;;
+  esac
+  authority="${rest%%[/?#]*}"
+  case "$authority" in
+    ""|*@*)
+      echo "[ERROR] Blocked download URL with empty host or credentials: $raw_url" >&2
+      exit 1
+      ;;
+  esac
+  host_port="$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')"
+  host_low="${host_port%:443}"
+  case "$host_low" in
+    *:*)
+      echo "[ERROR] Blocked download URL with non-default port: $raw_url" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$authority" = "$rest" ]; then
+    url_path="/"
+  else
+    url_path="${rest#"$authority"}"
+    url_path="${url_path%%[?#]*}"
+  fi
+  case "$url_path" in
+    ""|*[!.]../*|*/..|*/../*|*/.|*/./*|*//*)
+      echo "[ERROR] Blocked unsafe path in download URL: $raw_url" >&2
+      exit 1
+      ;;
+  esac
+  case "$host_low" in
+    github.com|api.github.com|codeload.github.com|raw.githubusercontent.com)
+      if printf '%s' "$url_path" | grep -Eiq '%2[ef]|%5c'; then
+        echo "[ERROR] Blocked encoded traversal/separator in download URL path: $raw_url" >&2
+        exit 1
+      fi
+      ;;
+  esac
+  path_low="$(printf '%s' "$url_path" | tr '[:upper:]' '[:lower:]')"
+  owner_repo_low="$(printf '%s/%s' "$REPO_OWNER" "$REPO_NAME" | tr '[:upper:]' '[:lower:]')"
+  case "$host_low" in
+    github.com|codeload.github.com|raw.githubusercontent.com)
+      case "$path_low" in
+        "/$owner_repo_low/"*) ;;
+        *)
+          echo "[ERROR] Blocked GitHub URL outside $REPO_OWNER/$REPO_NAME: $raw_url" >&2
+          exit 1
+          ;;
+      esac
+      ;;
+    api.github.com)
+      case "$path_low" in
+        "/repos/$owner_repo_low/"*) ;;
+        *)
+          echo "[ERROR] Blocked GitHub API URL outside $REPO_OWNER/$REPO_NAME: $raw_url" >&2
+          exit 1
+          ;;
+      esac
+      ;;
+    objects.githubusercontent.com|release-assets.githubusercontent.com)
+      case "$path_low" in
+        /*) ;;
+        *)
+          echo "[ERROR] Blocked GitHub asset URL with invalid path: $raw_url" >&2
+          exit 1
+          ;;
+      esac
+      ;;
+    *)
+      echo "[ERROR] Blocked untrusted download host: $host_low" >&2
+      exit 1
+      ;;
+  esac
+}
+
+extract_url_host_lower() {
+  local r="${1#https://}"
+  local a="${r%%[/?#]*}"
+  printf '%s' "$a" | tr '[:upper:]' '[:lower:]'
+}
+
+resolve_redirect_url() {
+  local base_url="$1"
+  local loc="$2"
+  local rest="${base_url#https://}"
+  local authority="${rest%%[/?#]*}"
+  case "$loc" in
+    https://*) printf '%s' "$loc" ;;
+    /*) printf 'https://%s%s' "$authority" "$loc" ;;
+    *)
+      echo "[ERROR] Blocked non-HTTPS or relative-path redirect target: $loc" >&2
+      exit 1
+      ;;
+  esac
+}
+
 download_https() {
   local url="$1"
   local dest="$2"
   local accept_hdr="${3:-*/*}"
+  local cur_url="$url"
+  local cur_accept="$accept_hdr"
+  local max_hops=6
+  local hop=0
+  local hdr_file=""
+  local http_code=""
+  local loc=""
+  local next_url=""
+  local prev_host=""
+  local next_host=""
+  local rc=0
+  assert_trusted_github_url "$cur_url"
+  hdr_file="$(mktemp "${TEMP_DIR:-/tmp}/rudex-hdr.XXXXXX")"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --proto '=https' --tlsv1.2 -H "User-Agent: Rudex-Installer" -H "Accept: $accept_hdr" "$url" -o "$dest"
-  elif command -v wget >/dev/null 2>&1; then
-    if wget --help 2>&1 | grep -q -- '--https-only'; then
-      wget -q --https-only --secure-protocol=TLSv1_2 --header="User-Agent: Rudex-Installer" --header="Accept: $accept_hdr" -O "$dest" "$url"
-    else
-      case "$url" in
-        https://*) wget -q --header="User-Agent: Rudex-Installer" --header="Accept: $accept_hdr" -O "$dest" "$url" ;;
-        *) echo "[ERROR] Blocked non-HTTPS download URL: $url"; exit 1 ;;
+    while [ "$hop" -le "$max_hops" ]; do
+      : > "$hdr_file"
+      http_code="$(curl -sS --connect-timeout 20 --max-time 300 --proto '=https' --proto-redir '=https' --tlsv1.2 -D "$hdr_file" -H "User-Agent: Rudex-Installer" -H "Accept: $cur_accept" "$cur_url" -o "$dest" -w '%{http_code}')" || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        rm -f "$hdr_file" "$dest" 2>/dev/null || true
+        exit "$rc"
+      fi
+      case "$http_code" in
+        301|302|303|307|308)
+          if [ "$hop" -ge "$max_hops" ]; then
+            rm -f "$hdr_file" "$dest" 2>/dev/null || true
+            echo "[ERROR] Too many HTTP redirects while downloading $url" >&2
+            exit 1
+          fi
+          loc="$(awk 'tolower($0) ~ /^location:/{sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); v=$0} END{print v}' "$hdr_file")"
+          if [ -z "$loc" ]; then
+            rm -f "$hdr_file" "$dest" 2>/dev/null || true
+            echo "[ERROR] HTTP $http_code redirect missing Location header from $cur_url" >&2
+            exit 1
+          fi
+          next_url="$(resolve_redirect_url "$cur_url" "$loc")"
+          assert_trusted_github_url "$next_url"
+          prev_host="$(extract_url_host_lower "$cur_url")"
+          next_host="$(extract_url_host_lower "$next_url")"
+          [ "$prev_host" != "$next_host" ] && cur_accept="*/*"
+          cur_url="$next_url"
+          hop=$((hop + 1))
+          ;;
+        2[0-9][0-9])
+          rm -f "$hdr_file" 2>/dev/null || true
+          return 0
+          ;;
+        *)
+          rm -f "$hdr_file" "$dest" 2>/dev/null || true
+          echo "[ERROR] HTTP $http_code error downloading $cur_url" >&2
+          exit 1
+          ;;
       esac
+    done
+  elif command -v wget >/dev/null 2>&1; then
+    if ! wget --help 2>&1 | grep -q -- '--https-only'; then
+      rm -f "$hdr_file" 2>/dev/null || true
+      echo "[ERROR] Installed wget does not support --https-only (refusing potential HTTPS->HTTP redirect downgrade). Install curl or GNU wget with --https-only."
+      exit 1
     fi
+    while [ "$hop" -le "$max_hops" ]; do
+      : > "$hdr_file"
+      rc=0
+      wget -q --timeout=20 --tries=2 --max-redirect=0 -S --https-only --secure-protocol=TLSv1_2 --header="User-Agent: Rudex-Installer" --header="Accept: $cur_accept" -O "$dest" "$cur_url" 2>"$hdr_file" || rc=$?
+      http_code="$(awk '/^[[:space:]]*HTTP\/[0-9.]+[[:space:]]+[0-9]{3}/{v=$2} END{print v}' "$hdr_file")"
+      case "$http_code" in
+        301|302|303|307|308)
+          if [ "$hop" -ge "$max_hops" ]; then
+            rm -f "$hdr_file" "$dest" 2>/dev/null || true
+            echo "[ERROR] Too many HTTP redirects while downloading $url" >&2
+            exit 1
+          fi
+          loc="$(awk 'tolower($0) ~ /^[[:space:]]*location:/{sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); v=$0} END{print v}' "$hdr_file")"
+          if [ -z "$loc" ]; then
+            rm -f "$hdr_file" "$dest" 2>/dev/null || true
+            echo "[ERROR] HTTP $http_code redirect missing Location header from $cur_url" >&2
+            exit 1
+          fi
+          next_url="$(resolve_redirect_url "$cur_url" "$loc")"
+          assert_trusted_github_url "$next_url"
+          prev_host="$(extract_url_host_lower "$cur_url")"
+          next_host="$(extract_url_host_lower "$next_url")"
+          [ "$prev_host" != "$next_host" ] && cur_accept="*/*"
+          cur_url="$next_url"
+          hop=$((hop + 1))
+          ;;
+        2[0-9][0-9])
+          if [ "$rc" -eq 0 ]; then
+            rm -f "$hdr_file" 2>/dev/null || true
+            return 0
+          fi
+          rm -f "$hdr_file" "$dest" 2>/dev/null || true
+          exit "$rc"
+          ;;
+        *)
+          rm -f "$hdr_file" "$dest" 2>/dev/null || true
+          echo "[ERROR] HTTP ${http_code:-ERR} error downloading $cur_url" >&2
+          exit 1
+          ;;
+      esac
+    done
   else
+    rm -f "$hdr_file" 2>/dev/null || true
     echo "[ERROR] Neither curl nor wget is installed to download Rudex."
     exit 1
   fi
+  rm -f "$hdr_file" "$dest" 2>/dev/null || true
+  echo "[ERROR] Failed to download $url" >&2
+  exit 1
 }
 
 run_uninstall_fallback() {
@@ -514,6 +723,8 @@ run_uninstall_fallback() {
     u_args+=(--remove-plugin)
   fi
   if [ "$needs_sudo" -eq 1 ]; then
+    local tomb_dir="${RUDEX_PLUGIN_DIR:-${ANTIGRAVITY_CONFIG_DIR:-$TARGET_USER_HOME/.gemini/config}/plugins/rudex}"
+    [ -d "$tomb_dir" ] && printf '%s\n' '{"reason":"install-sh-uninstall"}' > "$tomb_dir/.rudex-uninstalled" 2>/dev/null || true
     run_js_as_sudo "$res_dir" "$target_uninstall_js" --resources-only
     handoff_temp_to_sudo_user
     if [ "${#u_args[@]}" -gt 0 ]; then
@@ -605,10 +816,32 @@ const ALLOWED = new Set([
   "codeload.github.com",
   "raw.githubusercontent.com",
 ]);
+const REPO_PREFIX_HOSTS = new Set([
+  "github.com",
+  "api.github.com",
+  "codeload.github.com",
+  "raw.githubusercontent.com",
+]);
+const OWNER_REPO_LOW = ((process.env.RUDEX_REPO_OWNER || "Ivan0967pro") + "/" + (process.env.RUDEX_REPO_NAME || "Rudex")).toLowerCase();
 function checkUrl(u) {
   const p = new URL(String(u || ""));
   if (p.protocol !== "https:") throw new Error("Non-HTTPS URL blocked: " + u);
-  if (!ALLOWED.has(p.hostname.toLowerCase())) throw new Error("Untrusted host blocked: " + p.hostname);
+  if (p.username || p.password) throw new Error("URL credentials blocked: " + u);
+  const hostLow = p.hostname.toLowerCase();
+  if (!ALLOWED.has(hostLow)) throw new Error("Untrusted host blocked: " + p.hostname);
+  if (REPO_PREFIX_HOSTS.has(hostLow)) {
+    let decodedPath = p.pathname || "/";
+    try {
+      decodedPath = decodeURIComponent(decodedPath);
+    } catch (_e) {
+      throw new Error("Invalid URL encoding in GitHub path: " + p.pathname);
+    }
+    const normPath = path.posix.normalize(decodedPath).toLowerCase();
+    const reqPrefix = hostLow === "api.github.com" ? "/repos/" + OWNER_REPO_LOW + "/" : "/" + OWNER_REPO_LOW + "/";
+    if (decodedPath.includes("\\") || normPath.includes("/../") || !normPath.startsWith(reqPrefix)) {
+      throw new Error("Blocked GitHub URL outside " + OWNER_REPO_LOW + ": " + p.origin + p.pathname);
+    }
+  }
   return p.toString();
 }
 const mode = process.argv[2];
@@ -669,7 +902,7 @@ if (mode === "parse") {
 }
 EOF
 
-    REL_PARSED="$(run_js "$VERIFY_JS" parse "$REL_JSON")"
+    REL_PARSED="$(RUDEX_REPO_OWNER="$REPO_OWNER" RUDEX_REPO_NAME="$REPO_NAME" run_js "$VERIFY_JS" parse "$REL_JSON")"
     REL_TAG="$(printf '%s\n' "$REL_PARSED" | sed -n 's/^TAG=//p' | head -n 1)"
     ASSET_NAME="$(printf '%s\n' "$REL_PARSED" | sed -n 's/^ASSET_NAME=//p' | head -n 1)"
     ZIP_URL="$(printf '%s\n' "$REL_PARSED" | sed -n 's/^ZIP_URL=//p' | head -n 1)"
@@ -704,9 +937,20 @@ EOF
     exit 1
   fi
 
-  MANIFEST="$(find "$EXTRACT_DIR" -maxdepth 3 -name "plugin.json" | head -n 1)"
+  MANIFEST=""
+  while IFS= read -r _cand_manifest; do
+    [ -f "$_cand_manifest" ] && [ ! -L "$_cand_manifest" ] || continue
+    _cand_dir="$(dirname "$_cand_manifest")"
+    [ -f "$_cand_dir/skills/rudex/scripts/install.js" ] && [ ! -L "$_cand_dir/skills/rudex/scripts/install.js" ] || continue
+    if grep -Eq '"name"[[:space:]]*:[[:space:]]*"rudex"' "$_cand_manifest" 2>/dev/null; then
+      MANIFEST="$_cand_manifest"
+      break
+    fi
+  done <<EOF
+$(find "$EXTRACT_DIR" -maxdepth 3 -name "plugin.json" -type f 2>/dev/null)
+EOF
   if [ -z "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
-    echo "[ERROR] Failed to locate plugin.json inside downloaded archive."
+    echo "[ERROR] Failed to locate verified rudex plugin.json with sibling install.js inside downloaded archive."
     exit 1
   fi
   SOURCE_DIR="$(dirname "$MANIFEST")"
@@ -831,14 +1075,26 @@ fi
 
 # 3. Patch Antigravity resources (elevate ONLY for system resources dir if needed)
 echo "[Rudex] Patching Antigravity UI ($RES_DIR)..."
-inst_args=(--no-sync-plugin)
+inst_args=(--no-sync-plugin --clear-tombstone)
 [ "$FORCE_CLOSE" -eq 1 ] && inst_args+=(--force)
+inst_out=""
+inst_rc=0
 if [ "$NEEDS_SUDO" -eq 0 ]; then
-  HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" run_js "$INSTALL_JS" "${inst_args[@]}"
+  inst_out="$(HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" run_js "$INSTALL_JS" "${inst_args[@]}")" || inst_rc=$?
 else
   echo "[Rudex] Elevated permissions needed for $RES_DIR (using sudo)..."
-  run_js_as_sudo "$RES_DIR" "$INSTALL_JS" "${inst_args[@]}"
+  inst_out="$(run_js_as_sudo "$RES_DIR" "$INSTALL_JS" "${inst_args[@]}")" || inst_rc=$?
 fi
+[ -n "$inst_out" ] && printf '%s\n' "$inst_out"
+if [ "$inst_rc" -ne 0 ]; then
+  exit "$inst_rc"
+fi
+case "$inst_out" in
+  *STATUS=SKIPPED_UNINSTALLED*)
+    echo "[ERROR] Rudex UI patching was skipped due to an uninstall tombstone (STATUS=SKIPPED_UNINSTALLED). Aborting instead of reporting partial install." >&2
+    exit 1
+    ;;
+esac
 
 # 4. Sync skill/plugin files as the real non-root user AFTER patching succeeds so ~/.gemini/config/plugins/rudex is never root-owned or placed in /root
 echo "[Rudex] Installing skill into ~/.gemini/config/plugins/rudex..."
@@ -846,7 +1102,7 @@ handoff_temp_to_sudo_user
 run_js_as_user "$INSTALL_JS" --plugin-only --mode=full
 
 echo ""
-echo "[Rudex] Rudex v6.4.2 installed cleanly!"
+echo "[Rudex] Rudex v6.4.3 installed cleanly!"
 
 if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   echo "[Rudex] Relaunching Antigravity..."

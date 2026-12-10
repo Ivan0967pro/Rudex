@@ -731,12 +731,23 @@ namespace WinPilot
         {
             System.Net.Sockets.TcpClient client = null;
             IAsyncResult ar = null;
+            System.Threading.WaitHandle waitHandle = null;
+            int refCount = 2;
             bool signaled = false;
             try
             {
                 client = new System.Net.Sockets.TcpClient();
-                ar = client.BeginConnect(host, port, null, null);
-                signaled = ar.AsyncWaitHandle.WaitOne(timeoutMs, false);
+                System.Net.Sockets.TcpClient capturedClient = client;
+                ar = client.BeginConnect(host, port, delegate(IAsyncResult asyncResult)
+                {
+                    if (System.Threading.Interlocked.Decrement(ref refCount) == 0)
+                    {
+                        try { capturedClient.EndConnect(asyncResult); } catch { }
+                        try { asyncResult.AsyncWaitHandle.Close(); } catch { }
+                    }
+                }, null);
+                waitHandle = ar.AsyncWaitHandle;
+                signaled = waitHandle.WaitOne(timeoutMs, false);
                 if (!signaled) return false;
                 client.EndConnect(ar);
                 return client.Connected;
@@ -748,7 +759,10 @@ namespace WinPilot
             finally
             {
                 if (client != null) { try { client.Close(); } catch { } }
-                if (ar != null && signaled) { try { ar.AsyncWaitHandle.Close(); } catch { } }
+                if (ar != null && System.Threading.Interlocked.Decrement(ref refCount) == 0)
+                {
+                    try { (waitHandle ?? ar.AsyncWaitHandle).Close(); } catch { }
+                }
             }
         }
 
@@ -1210,6 +1224,10 @@ namespace WinPilot
                 if (string.IsNullOrEmpty(rawTarget)) throw new ArgumentException("Missing target to launch");
                 string cleanRawTarget = NativeWin32.StripOuterQuotes(rawTarget);
                 if (string.IsNullOrWhiteSpace(cleanRawTarget)) throw new ArgumentException("Missing target to launch");
+                string rawExpandErr;
+                if (!NativeWin32.TryExpandLaunchTarget(cleanRawTarget, out cleanRawTarget, out rawExpandErr))
+                    throw new InvalidOperationException(rawExpandErr);
+                if (string.IsNullOrWhiteSpace(cleanRawTarget)) throw new ArgumentException("Missing target to launch");
                 if (NativeWin32.IsUncOrDevicePath(cleanRawTarget))
                     throw new InvalidOperationException("Blocked launching UNC or device path '" + cleanRawTarget + "'.");
                 if (NativeWin32.IsDisallowedLaunchUri(cleanRawTarget))
@@ -1218,6 +1236,11 @@ namespace WinPilot
                     throw new InvalidOperationException("Blocked launching NTFS alternate data stream path '" + cleanRawTarget + "'.");
 
                 string procArgs = JsonLite.GetStr(args, "args", "");
+                string resolvedRawTarget = NativeWin32.ResolveExecutableWithPathExt(cleanRawTarget);
+                if (!string.IsNullOrEmpty(resolvedRawTarget) && !string.Equals(resolvedRawTarget, cleanRawTarget, StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(resolvedRawTarget))
+                {
+                    cleanRawTarget = resolvedRawTarget;
+                }
                 if (!PcConfig.Current.AllowHostShell)
                 {
                     if (NativeWin32.IsDirectScriptFile(cleanRawTarget))
@@ -1226,6 +1249,8 @@ namespace WinPilot
                         throw new InvalidOperationException("Blocked launching shell interpreter/runtime '" + cleanRawTarget + "' while allowHostShell is false in rudex_pc_config.json.");
                     if (NativeWin32.IsExplorerWithUnsafeArgs(cleanRawTarget, procArgs))
                         throw new InvalidOperationException("Blocked launching explorer with unsafe/script arguments while allowHostShell is false in rudex_pc_config.json.");
+                    if (NativeWin32.HasDangerousLauncherArgs(procArgs))
+                        throw new InvalidOperationException("Blocked dangerous launcher argument flag while allowHostShell is false in rudex_pc_config.json.");
                 }
 
                 string launchTarget = cleanRawTarget;
@@ -1263,6 +1288,20 @@ namespace WinPilot
                 }
 
                 launchTarget = NativeWin32.StripOuterQuotes(launchTarget);
+                string launchExpandErr;
+                if (!NativeWin32.TryExpandLaunchTarget(launchTarget, out launchTarget, out launchExpandErr))
+                    throw new InvalidOperationException(launchExpandErr);
+                if (string.IsNullOrWhiteSpace(launchTarget))
+                    throw new InvalidOperationException("Resolved launch target is empty.");
+                if (NativeWin32.IsUncOrDevicePath(launchTarget))
+                    throw new InvalidOperationException("Blocked launching UNC or device path '" + launchTarget + "'.");
+                if (NativeWin32.IsDisallowedLaunchUri(launchTarget))
+                    throw new InvalidOperationException("Blocked URI scheme in resolved launch target '" + launchTarget + "': only http:// and https:// URLs or local apps are allowed.");
+                if (NativeWin32.HasNtfsAlternateDataStream(launchTarget))
+                    throw new InvalidOperationException("Blocked launching NTFS alternate data stream path '" + launchTarget + "'.");
+                string resolvedLaunchTarget = NativeWin32.ResolveExecutableWithPathExt(launchTarget);
+                if (!string.IsNullOrEmpty(resolvedLaunchTarget))
+                    launchTarget = resolvedLaunchTarget;
                 if (NativeWin32.IsUncOrDevicePath(launchTarget))
                     throw new InvalidOperationException("Blocked launching UNC or device path '" + launchTarget + "'.");
                 if (NativeWin32.IsDisallowedLaunchUri(launchTarget))
@@ -1297,6 +1336,32 @@ namespace WinPilot
                 {
                     throw new InvalidOperationException("Blocked launching explorer with unsafe/script arguments while allowHostShell is false in rudex_pc_config.json.");
                 }
+                if (!PcConfig.Current.AllowHostShell && NativeWin32.HasDangerousLauncherArgs(procArgs))
+                {
+                    throw new InvalidOperationException("Blocked dangerous launcher argument flag while allowHostShell is false in rudex_pc_config.json.");
+                }
+                bool isAllowedUri = NativeWin32.IsHttpOrHttpsUri(launchTarget) || NativeWin32.IsAllowedSteamLaunchUri(launchTarget);
+                bool isExistingDir = !isAllowedUri
+                    && !NativeWin32.IsUncOrDevicePath(launchTarget)
+                    && !NativeWin32.HasNtfsAlternateDataStream(launchTarget)
+                    && System.IO.Directory.Exists(launchTarget);
+                bool isDirectExe = !isAllowedUri
+                    && !isExistingDir
+                    && !NativeWin32.IsUncOrDevicePath(launchTarget)
+                    && !NativeWin32.HasNtfsAlternateDataStream(launchTarget)
+                    && launchTarget.Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    && System.IO.File.Exists(launchTarget);
+                if (!PcConfig.Current.AllowHostShell && !isAllowedUri && !isExistingDir && !isDirectExe)
+                {
+                    string cleanFinal = launchTarget.Trim().TrimEnd('.', ' ');
+                    string finalExt = "";
+                    try { finalExt = System.IO.Path.GetExtension(cleanFinal).Trim(); }
+                    catch { finalExt = ""; }
+                    if (string.IsNullOrEmpty(finalExt) || !System.IO.File.Exists(cleanFinal) || NativeWin32.IsShortcutFile(cleanFinal))
+                    {
+                        throw new InvalidOperationException("Blocked ShellExecute launch of unresolved or extensionless local target '" + launchTarget + "' while allowHostShell is false in rudex_pc_config.json.");
+                    }
+                }
 
                 string bgStyle = JsonLite.GetStr(args, "background_style", "behind").ToLowerInvariant();
                 bool minimizeBg = (bgStyle == "minimized" || bgStyle == "min");
@@ -1313,7 +1378,7 @@ namespace WinPilot
                 try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo(launchTarget, procArgs);
-                    psi.UseShellExecute = true;
+                    psi.UseShellExecute = !isDirectExe;
                     if (!string.IsNullOrEmpty(workDir) && System.IO.Directory.Exists(workDir))
                         psi.WorkingDirectory = workDir;
                     if (_preferBackground && minimizeBg)

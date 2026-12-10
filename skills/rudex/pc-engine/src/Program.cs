@@ -85,7 +85,7 @@ namespace WinPilot
                     string serialized = JsonLite.Serialize(res);
                     if (!string.IsNullOrEmpty(outFile))
                     {
-                        try { System.IO.File.WriteAllText(outFile, serialized, new UTF8Encoding(false)); } catch { }
+                        if (!TryWriteOutFile(outFile, serialized)) return 1;
                     }
                     else
                     {
@@ -114,7 +114,7 @@ namespace WinPilot
                 }
                 if (!string.IsNullOrEmpty(outFile))
                 {
-                    try { System.IO.File.WriteAllText(outFile, resp, new UTF8Encoding(false)); } catch { }
+                    if (!TryWriteOutFile(outFile, resp)) return 1;
                 }
                 else
                 {
@@ -122,6 +122,20 @@ namespace WinPilot
                 }
                 Dictionary<string, object> parsed = JsonLite.ParseObject(resp);
                 return JsonLite.GetBool(parsed, "ok", false) ? 0 : 1;
+            }
+        }
+
+        private static bool TryWriteOutFile(string outFile, string content)
+        {
+            try
+            {
+                System.IO.File.WriteAllText(outFile, content, new UTF8Encoding(false));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                try { Console.Error.WriteLine("[rudex-pc] Failed to write --out-file '" + outFile + "': " + ex.Message); } catch { }
+                return false;
             }
         }
 

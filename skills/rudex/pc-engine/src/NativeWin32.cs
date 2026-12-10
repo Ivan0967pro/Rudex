@@ -2118,9 +2118,72 @@ namespace WinPilot
             return false;
         }
 
+        public static bool HasUnexpandedEnvVarToken(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return false;
+            int i = 0;
+            int len = raw.Length;
+            while (i < len)
+            {
+                int start = raw.IndexOf('%', i);
+                if (start < 0 || start + 2 >= len) return false;
+                int end = raw.IndexOf('%', start + 1);
+                if (end < 0) return false;
+                if (end > start + 1) return true;
+                i = end + 1;
+            }
+            return false;
+        }
+
+        public static bool TryExpandLaunchTarget(string raw, out string expanded, out string error)
+        {
+            error = null;
+            string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s))
+            {
+                expanded = "";
+                return true;
+            }
+            if (IsHttpOrHttpsUri(s) || IsAllowedSteamLaunchUri(s))
+            {
+                expanded = s;
+                return true;
+            }
+            string exp = StripOuterQuotes(Environment.ExpandEnvironmentVariables(s));
+            if (IsHttpOrHttpsUri(exp) || IsAllowedSteamLaunchUri(exp))
+            {
+                expanded = exp;
+                return true;
+            }
+            if (HasUnexpandedEnvVarToken(exp))
+            {
+                expanded = "";
+                error = "Blocked launch target retaining unexpanded environment variable token '" + s + "'.";
+                return false;
+            }
+            if (!IsUncOrDevicePath(exp) && !HasNtfsAlternateDataStream(exp) && exp.IndexOf("://", StringComparison.Ordinal) < 0)
+            {
+                try
+                {
+                    if (System.IO.File.Exists(exp) || System.IO.Directory.Exists(exp))
+                    {
+                        string canon = GetCanonicalLongPath(exp);
+                        if (!string.IsNullOrEmpty(canon))
+                            exp = canon.Trim();
+                    }
+                }
+                catch { }
+            }
+            expanded = exp;
+            return true;
+        }
+
         public static string ExtractLocalPathForSafetyCheck(string raw)
         {
             string s = StripOuterQuotes(raw);
+            if (string.IsNullOrEmpty(s)) return "";
+            if (IsHttpOrHttpsUri(s) || IsAllowedSteamLaunchUri(s)) return "";
+            s = StripOuterQuotes(Environment.ExpandEnvironmentVariables(s));
             if (string.IsNullOrEmpty(s)) return "";
             if (IsHttpOrHttpsUri(s) || IsAllowedSteamLaunchUri(s)) return "";
             if (s.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
@@ -2153,7 +2216,8 @@ namespace WinPilot
             "tar", "git", "winget", "choco", "diskpart", "bcdedit", "cipher",
             "vssadmin", "wbadmin", "icacls", "takeown", "net", "net1", "at", "taskkill",
             "pcwrun", "wlrmdr", "scriptrunner", "mmc", "netsh", "runas",
-            "provlaunch", "certreq", "extrac32", "jsc", "ieexec", "openconsole"
+            "provlaunch", "certreq", "extrac32", "jsc", "ieexec", "openconsole",
+            "ssh-keygen", "regedit", "atbroker", "robocopy"
         };
 
         private static readonly HashSet<string> BlockedScriptExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -2219,13 +2283,233 @@ namespace WinPilot
             return name;
         }
 
+        private static string[] GetPathExtList()
+        {
+            string raw = Environment.GetEnvironmentVariable("PATHEXT");
+            if (string.IsNullOrWhiteSpace(raw))
+                raw = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
+            string[] parts = raw.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            List<string> exts = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string e = parts[i].Trim();
+                if (string.IsNullOrEmpty(e)) continue;
+                if (!e.StartsWith(".", StringComparison.Ordinal)) e = "." + e;
+                if (seen.Add(e)) exts.Add(e);
+            }
+            if (seen.Add(".ps1")) exts.Add(".ps1");
+            return exts.ToArray();
+        }
+
+        public static string ResolveExecutableWithPathExt(string rawTarget)
+        {
+            string s = StripOuterQuotes(rawTarget);
+            if (string.IsNullOrEmpty(s)) return "";
+            if (IsHttpOrHttpsUri(s) || IsAllowedSteamLaunchUri(s) || IsUncOrDevicePath(s) || HasNtfsAlternateDataStream(s) || s.IndexOf("://", StringComparison.Ordinal) >= 0)
+                return s;
+            string cleaned = s.Trim().TrimEnd('.', ' ');
+            if (string.IsNullOrEmpty(cleaned)) return s;
+            try
+            {
+                if (System.IO.Directory.Exists(cleaned))
+                {
+                    string dirCanon = GetCanonicalLongPath(cleaned);
+                    return string.IsNullOrEmpty(dirCanon) ? cleaned : dirCanon.Trim();
+                }
+            }
+            catch { }
+
+            string ext = "";
+            try { ext = System.IO.Path.GetExtension(cleaned).Trim(); }
+            catch { return cleaned; }
+            bool hasDirSpec = cleaned.IndexOf('\\') >= 0 || cleaned.IndexOf('/') >= 0 || (cleaned.Length >= 2 && IsAsciiLetter(cleaned[0]) && cleaned[1] == ':');
+            string[] pathExts = GetPathExtList();
+
+            if (hasDirSpec)
+            {
+                if (!string.IsNullOrEmpty(ext))
+                {
+                    try
+                    {
+                        if (System.IO.File.Exists(cleaned))
+                        {
+                            string canon = GetCanonicalLongPath(cleaned);
+                            return string.IsNullOrEmpty(canon) ? cleaned : canon.Trim();
+                        }
+                    }
+                    catch { }
+                }
+                for (int i = 0; i < pathExts.Length; i++)
+                {
+                    string cand = cleaned + pathExts[i];
+                    try
+                    {
+                        if (System.IO.File.Exists(cand))
+                        {
+                            string canon = GetCanonicalLongPath(cand);
+                            return string.IsNullOrEmpty(canon) ? cand : canon.Trim();
+                        }
+                    }
+                    catch { }
+                }
+                try
+                {
+                    if (System.IO.File.Exists(cleaned))
+                    {
+                        string canon = GetCanonicalLongPath(cleaned);
+                        return string.IsNullOrEmpty(canon) ? cleaned : canon.Trim();
+                    }
+                }
+                catch { }
+                return cleaned;
+            }
+
+            List<string> searchDirs = new List<string>();
+            HashSet<string> seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string> addDir = delegate(string d)
+            {
+                if (string.IsNullOrWhiteSpace(d)) return;
+                string cd = StripOuterQuotes(d).Trim();
+                if (string.IsNullOrEmpty(cd) || IsUncOrDevicePath(cd)) return;
+                if (seenDirs.Add(cd)) searchDirs.Add(cd);
+            };
+            try { addDir(AppDomain.CurrentDomain.BaseDirectory); } catch { }
+            try { addDir(Environment.CurrentDirectory); } catch { }
+            string sysRoot = Environment.GetEnvironmentVariable("SystemRoot");
+            if (!string.IsNullOrWhiteSpace(sysRoot))
+            {
+                addDir(System.IO.Path.Combine(sysRoot, "System32"));
+                addDir(sysRoot);
+            }
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            string[] pathParts = pathEnv.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < pathParts.Length; i++) addDir(pathParts[i]);
+
+            for (int d = 0; d < searchDirs.Count; d++)
+            {
+                string dir = searchDirs[d];
+                if (!string.IsNullOrEmpty(ext))
+                {
+                    try
+                    {
+                        string direct = System.IO.Path.Combine(dir, cleaned);
+                        if (System.IO.File.Exists(direct))
+                        {
+                            string canon = GetCanonicalLongPath(direct);
+                            return string.IsNullOrEmpty(canon) ? direct : canon.Trim();
+                        }
+                    }
+                    catch { }
+                }
+                for (int e = 0; e < pathExts.Length; e++)
+                {
+                    try
+                    {
+                        string cand = System.IO.Path.Combine(dir, cleaned + pathExts[e]);
+                        if (System.IO.File.Exists(cand))
+                        {
+                            string canon = GetCanonicalLongPath(cand);
+                            return string.IsNullOrEmpty(canon) ? cand : canon.Trim();
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return cleaned;
+        }
+
+        private static List<string> SplitLauncherArgTokens(string raw)
+        {
+            List<string> tokens = new List<string>();
+            if (string.IsNullOrWhiteSpace(raw)) return tokens;
+            StringBuilder cur = new StringBuilder();
+            bool inQuote = false;
+            char quoteChar = '\0';
+            bool hasTok = false;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (inQuote)
+                {
+                    if (c == '\\' && i + 1 < raw.Length && raw[i + 1] == quoteChar)
+                    {
+                        cur.Append(raw[++i]);
+                        continue;
+                    }
+                    if (c == quoteChar)
+                    {
+                        inQuote = false;
+                        quoteChar = '\0';
+                        continue;
+                    }
+                    cur.Append(c);
+                    continue;
+                }
+                if (c == '"' || c == '\'')
+                {
+                    inQuote = true;
+                    quoteChar = c;
+                    hasTok = true;
+                    continue;
+                }
+                if (char.IsWhiteSpace(c))
+                {
+                    if (hasTok)
+                    {
+                        tokens.Add(cur.ToString());
+                        cur.Length = 0;
+                        hasTok = false;
+                    }
+                    continue;
+                }
+                cur.Append(c);
+                hasTok = true;
+            }
+            if (hasTok) tokens.Add(cur.ToString());
+            return tokens;
+        }
+
+        public static bool HasDangerousLauncherArgs(string procArgs)
+        {
+            if (string.IsNullOrWhiteSpace(procArgs)) return false;
+            List<string> tokens = SplitLauncherArgTokens(procArgs);
+            bool hasNoSandbox = false;
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                string tok = StripOuterQuotes(tokens[i]).Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(tok)) continue;
+                if (tok == "--gpu-launcher" || tok.StartsWith("--gpu-launcher=", StringComparison.Ordinal) ||
+                    tok == "--renderer-cmd-prefix" || tok.StartsWith("--renderer-cmd-prefix=", StringComparison.Ordinal) ||
+                    tok == "--utility-cmd-prefix" || tok.StartsWith("--utility-cmd-prefix=", StringComparison.Ordinal) ||
+                    tok == "--browser-subprocess-path" || tok.StartsWith("--browser-subprocess-path=", StringComparison.Ordinal) ||
+                    tok == "--remote-debugging-port" || tok.StartsWith("--remote-debugging-port=", StringComparison.Ordinal) ||
+                    tok == "--load-extension" || tok.StartsWith("--load-extension=", StringComparison.Ordinal) ||
+                    tok == "--ppapi-plugin-launcher" || tok.StartsWith("--ppapi-plugin-launcher=", StringComparison.Ordinal) ||
+                    tok == "--nacl-loader-cmd-prefix" || tok.StartsWith("--nacl-loader-cmd-prefix=", StringComparison.Ordinal) ||
+                    tok == "--ms-enable-electron-run-as-node" || tok.StartsWith("--ms-enable-electron-run-as-node=", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+                if (tok == "--no-sandbox" || tok.StartsWith("--no-sandbox=", StringComparison.Ordinal))
+                {
+                    hasNoSandbox = true;
+                }
+            }
+            if (hasNoSandbox && tokens.Count > 1)
+                return true;
+            return false;
+        }
+
         public static bool IsShellInterpreterExe(string targetPath)
         {
             string local = ExtractLocalPathForSafetyCheck(targetPath);
             if (string.IsNullOrEmpty(local)) return false;
-            if (IsDisallowedLaunchUri(targetPath)) return true;
+            if (HasUnexpandedEnvVarToken(local)) return true;
+            if (IsDisallowedLaunchUri(targetPath) || IsDisallowedLaunchUri(local)) return true;
             if (HasNtfsAlternateDataStream(local)) return true;
-            string name = ExtractNormalizedExeStem(targetPath);
+            string resolved = ResolveExecutableWithPathExt(local);
+            string name = ExtractNormalizedExeStem(string.IsNullOrEmpty(resolved) ? local : resolved);
             if (string.IsNullOrEmpty(name)) return false;
             return BlockedLaunchExeNames.Contains(name) || IsVersionedRuntimeName(name);
         }
@@ -2235,7 +2519,9 @@ namespace WinPilot
             if (string.IsNullOrWhiteSpace(procArgs)) return false;
             string name = ExtractNormalizedExeStem(targetPath);
             if (name != "explorer") return false;
-            string a = procArgs.Trim();
+            string rawArgs = procArgs.Trim();
+            string a = IsHttpOrHttpsUri(rawArgs) ? rawArgs : Environment.ExpandEnvironmentVariables(rawArgs).Trim();
+            if (!IsHttpOrHttpsUri(a) && HasUnexpandedEnvVarToken(a)) return true;
             if (IsUncOrDevicePath(a) || a.IndexOf("\\\\", StringComparison.Ordinal) >= 0) return true;
             if (a.IndexOf("://", StringComparison.Ordinal) >= 0 && !IsHttpOrHttpsUri(a)) return true;
             string[] tokens = a.Split(new char[] { ' ', '\t', ',', ';', '=' }, StringSplitOptions.RemoveEmptyEntries);
@@ -2243,6 +2529,11 @@ namespace WinPilot
             {
                 string tok = StripOuterQuotes(tokens[i]);
                 if (string.IsNullOrEmpty(tok) || tok.StartsWith("/", StringComparison.Ordinal)) continue;
+                if (!IsHttpOrHttpsUri(tok))
+                {
+                    tok = StripOuterQuotes(Environment.ExpandEnvironmentVariables(tok));
+                    if (!IsHttpOrHttpsUri(tok) && HasUnexpandedEnvVarToken(tok)) return true;
+                }
                 if (IsDisallowedLaunchUri(tok) || IsUncOrDevicePath(tok) || HasNtfsAlternateDataStream(tok)) return true;
                 if (IsDirectScriptFile(tok) || IsShellInterpreterExe(tok)) return true;
                 string cleaned = tok.Trim().TrimEnd('.', ' ');
@@ -2257,7 +2548,8 @@ namespace WinPilot
         {
             string local = ExtractLocalPathForSafetyCheck(targetPath);
             if (string.IsNullOrEmpty(local)) return false;
-            if (IsDisallowedLaunchUri(targetPath)) return true;
+            if (HasUnexpandedEnvVarToken(local)) return true;
+            if (IsDisallowedLaunchUri(targetPath) || IsDisallowedLaunchUri(local)) return true;
             if (HasNtfsAlternateDataStream(local)) return true;
             string cleaned = local.Trim().TrimEnd('.', ' ');
             if (string.IsNullOrEmpty(cleaned)) return false;
@@ -2268,6 +2560,18 @@ namespace WinPilot
                 return true;
             if (!IsUncOrDevicePath(cleaned) && cleaned.IndexOf("://", StringComparison.Ordinal) < 0)
             {
+                try
+                {
+                    string pathExtResolved = ResolveExecutableWithPathExt(cleaned);
+                    if (!string.IsNullOrEmpty(pathExtResolved))
+                    {
+                        string peClean = pathExtResolved.Trim().TrimEnd('.', ' ');
+                        string peExt = System.IO.Path.GetExtension(peClean).Trim().TrimEnd('.', ' ').ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(peExt) && BlockedScriptExtensions.Contains(peExt))
+                            return true;
+                    }
+                }
+                catch { }
                 try
                 {
                     string canon = GetCanonicalLongPath(cleaned);
@@ -2302,6 +2606,13 @@ namespace WinPilot
             HashSet<string> visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int hop = 0; hop < maxHops; hop++)
             {
+                string expandedHop, expandErr;
+                if (!TryExpandLaunchTarget(finalTarget, out expandedHop, out expandErr))
+                {
+                    error = expandErr;
+                    return false;
+                }
+                finalTarget = expandedHop;
                 if (IsUncOrDevicePath(finalTarget))
                 {
                     error = "Blocked UNC/device shortcut target: " + finalTarget;
@@ -2335,6 +2646,13 @@ namespace WinPilot
                 }
             }
 
+            string expandedFinal, finalExpandErr;
+            if (!TryExpandLaunchTarget(finalTarget, out expandedFinal, out finalExpandErr))
+            {
+                error = finalExpandErr;
+                return false;
+            }
+            finalTarget = expandedFinal;
             if (IsUncOrDevicePath(finalTarget))
             {
                 error = "Blocked UNC/device shortcut target: " + finalTarget;

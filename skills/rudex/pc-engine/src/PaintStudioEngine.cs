@@ -355,8 +355,11 @@ namespace WinPilot
             WindowInfo win = FindPaintWindow();
             if (win == null)
             {
-                ProcessStartInfo psi = new ProcessStartInfo("mspaint.exe");
-                psi.UseShellExecute = true;
+                string sysRootPaint = Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows";
+                string sysPaintPath = Path.Combine(sysRootPaint, "System32", "mspaint.exe");
+                bool directSysPaint = File.Exists(sysPaintPath);
+                ProcessStartInfo psi = new ProcessStartInfo(directSysPaint ? sysPaintPath : "mspaint.exe");
+                psi.UseShellExecute = !directSysPaint;
                 Process startedPaint = Process.Start(psi);
                 if (startedPaint != null) { try { startedPaint.Dispose(); } catch { } }
                 Stopwatch wsw = Stopwatch.StartNew();
@@ -931,12 +934,18 @@ namespace WinPilot
             string cleanApp = NativeWin32.StripOuterQuotes(targetApp ?? "");
             if (!string.IsNullOrEmpty(cleanApp))
             {
+                string appExpandErr;
+                if (!NativeWin32.TryExpandLaunchTarget(cleanApp, out cleanApp, out appExpandErr))
+                    throw new InvalidOperationException(appExpandErr);
                 if (NativeWin32.IsUncOrDevicePath(cleanApp))
                     throw new InvalidOperationException("Blocked UNC/device path in target_app: " + cleanApp);
                 if (NativeWin32.IsDisallowedLaunchUri(cleanApp) || NativeWin32.IsAllowedSteamLaunchUri(cleanApp))
                     throw new InvalidOperationException("Blocked URI scheme in target_app: " + cleanApp);
                 if (NativeWin32.HasNtfsAlternateDataStream(cleanApp))
                     throw new InvalidOperationException("Blocked NTFS alternate data stream in target_app: " + cleanApp);
+                string resolvedCleanApp = NativeWin32.ResolveExecutableWithPathExt(cleanApp);
+                if (!string.IsNullOrEmpty(resolvedCleanApp) && !string.Equals(resolvedCleanApp, cleanApp, StringComparison.OrdinalIgnoreCase) && File.Exists(resolvedCleanApp))
+                    cleanApp = resolvedCleanApp;
                 if (!PcConfig.Current.AllowHostShell && (NativeWin32.IsShellInterpreterExe(cleanApp) || NativeWin32.IsDirectScriptFile(cleanApp)))
                 {
                     throw new InvalidOperationException("Refused to open image with shell/script interpreter '" + Path.GetFileName(cleanApp) + "' while allowHostShell is false.");
@@ -954,7 +963,7 @@ namespace WinPilot
                                 throw new InvalidOperationException(scErr ?? ("Blocked unresolved shortcut in target_app: " + resolvedFile));
                             resolvedFile = scTarget;
                             if (!PcConfig.Current.AllowHostShell && !string.IsNullOrWhiteSpace(scArgs) &&
-                                (NativeWin32.IsShellInterpreterExe(resolvedFile) || NativeWin32.IsExplorerWithUnsafeArgs(resolvedFile, scArgs)))
+                                (NativeWin32.IsShellInterpreterExe(resolvedFile) || NativeWin32.IsExplorerWithUnsafeArgs(resolvedFile, scArgs) || NativeWin32.HasDangerousLauncherArgs(scArgs)))
                                 throw new InvalidOperationException("Blocked shortcut arguments in target_app while allowHostShell is false.");
                         }
                         launchExe = resolvedFile;
@@ -975,7 +984,7 @@ namespace WinPilot
                                     throw new InvalidOperationException(scErr ?? ("Blocked unresolved shortcut for target_app: " + cleanApp));
                                 t = scTarget;
                                 if (!PcConfig.Current.AllowHostShell && !string.IsNullOrWhiteSpace(scArgs) &&
-                                    (NativeWin32.IsShellInterpreterExe(t) || NativeWin32.IsExplorerWithUnsafeArgs(t, scArgs)))
+                                    (NativeWin32.IsShellInterpreterExe(t) || NativeWin32.IsExplorerWithUnsafeArgs(t, scArgs) || NativeWin32.HasDangerousLauncherArgs(scArgs)))
                                     throw new InvalidOperationException("Blocked shortcut arguments for target_app while allowHostShell is false.");
                             }
                             if (!string.IsNullOrEmpty(t))
@@ -990,6 +999,20 @@ namespace WinPilot
             }
 
             launchExe = NativeWin32.StripOuterQuotes(launchExe);
+            string exeExpandErr;
+            if (!NativeWin32.TryExpandLaunchTarget(launchExe, out launchExe, out exeExpandErr))
+            {
+                throw new InvalidOperationException(exeExpandErr);
+            }
+            if (string.Equals(launchExe, "mspaint.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                string sysRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows";
+                string sysPaint = Path.Combine(sysRoot, "System32", "mspaint.exe");
+                if (File.Exists(sysPaint)) launchExe = sysPaint;
+            }
+            string resolvedLaunchExe = NativeWin32.ResolveExecutableWithPathExt(launchExe);
+            if (!string.IsNullOrEmpty(resolvedLaunchExe))
+                launchExe = resolvedLaunchExe;
             if (NativeWin32.IsUncOrDevicePath(launchExe) || NativeWin32.HasNtfsAlternateDataStream(launchExe) || NativeWin32.IsDisallowedLaunchUri(launchExe) || NativeWin32.IsAllowedSteamLaunchUri(launchExe))
             {
                 throw new InvalidOperationException("Blocked unsafe target_app executable path: " + launchExe);
@@ -997,6 +1020,21 @@ namespace WinPilot
             if (!PcConfig.Current.AllowHostShell && (NativeWin32.IsShellInterpreterExe(launchExe) || NativeWin32.IsDirectScriptFile(launchExe) || NativeWin32.IsShortcutFile(launchExe)))
             {
                 throw new InvalidOperationException("Refused to open image with shell/script/shortcut '" + Path.GetFileName(launchExe) + "' while allowHostShell is false.");
+            }
+            bool isDirectExe = !NativeWin32.IsUncOrDevicePath(launchExe)
+                && !NativeWin32.HasNtfsAlternateDataStream(launchExe)
+                && launchExe.Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(launchExe);
+            if (!PcConfig.Current.AllowHostShell && !isDirectExe)
+            {
+                string cleanExeFinal = launchExe.Trim().TrimEnd('.', ' ');
+                string exeExtFinal = "";
+                try { exeExtFinal = Path.GetExtension(cleanExeFinal).Trim(); }
+                catch { exeExtFinal = ""; }
+                if (string.IsNullOrEmpty(exeExtFinal) || !File.Exists(cleanExeFinal))
+                {
+                    throw new InvalidOperationException("Refused ShellExecute launch of unresolved or extensionless target_app '" + launchExe + "' while allowHostShell is false.");
+                }
             }
             string cleanPng = NativeWin32.StripOuterQuotes(pngPath);
             if (cleanPng.IndexOf('"') >= 0 || cleanPng.IndexOf('\0') >= 0 || NativeWin32.IsUncOrDevicePath(cleanPng) || NativeWin32.HasNtfsAlternateDataStream(cleanPng))
@@ -1019,7 +1057,7 @@ namespace WinPilot
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo(launchExe, "\"" + cleanPng + "\"");
-                psi.UseShellExecute = true;
+                psi.UseShellExecute = !isDirectExe;
                 int launchedPid = 0;
                 IntPtr firstMainHwnd = IntPtr.Zero;
                 Process p = Process.Start(psi);

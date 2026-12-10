@@ -225,7 +225,7 @@ export function resolvePackageBin(pkgDir) {
  * Scan candidate cache roots (+ global `node_modules` unless `opts.roots` is explicitly pinned)
  * and pick the highest valid SemVer `chrome-devtools-mcp` binary (breaking ties by newest mtime).
  */
-export function findCachedChromeDevtoolsBin(opts = {}) {
+export function findCachedChromeDevtoolsCandidates(opts = {}) {
   const customRoots = Array.isArray(opts.roots);
   const roots = customRoots ? opts.roots : getNpxCacheRoots(opts.env, opts.platform, opts.homeDir);
   const candidates = [];
@@ -267,6 +267,11 @@ export function findCachedChromeDevtoolsBin(opts = {}) {
     return (b.mtimeMs || 0) - (a.mtimeMs || 0);
   });
 
+  return candidates;
+}
+
+export function findCachedChromeDevtoolsBin(opts = {}) {
+  const candidates = findCachedChromeDevtoolsCandidates(opts);
   return candidates.length > 0 ? candidates[0] : null;
 }
 
@@ -445,6 +450,20 @@ export function findNpxBinary(opts = {}) {
   return { command: "npx", prefixArgs: [], binDir: null, kind: "bare" };
 }
 
+const WIN_CMD_UNSAFE_ARG_RE = /[\r\n\0&|<>^%!"]/;
+
+function quoteWindowsCmdToken(token, forceQuote = false) {
+  const s = String(token == null ? "" : token);
+  if (WIN_CMD_UNSAFE_ARG_RE.test(s)) {
+    throw new Error("Refused unsafe Windows cmd.exe metacharacter in launcher argument");
+  }
+  if (!forceQuote && s.length > 0 && !/[\s(),;=]/.test(s)) {
+    return s;
+  }
+  // Double trailing backslashes so the closing quote stays literal for argv parsers.
+  return `"${s.replace(/(\\+)$/, "$1$1")}"`;
+}
+
 /**
  * Spawn `npx -y chrome-devtools-mcp@latest <args>` forwarding stdio, signals, and exit code.
  */
@@ -457,10 +476,17 @@ export function spawnNpxFallback(args, opts = {}) {
 
   let spawnBin;
   let spawnArgs;
+  let verbatimArgs = false;
   if (isWin && (resolved.command === "npx" || /\.(?:cmd|bat)$/i.test(resolved.command))) {
-    // Node 20.12+/22+ rejects direct spawn of .cmd/.bat with EINVAL; /d disables AutoRun stdout pollution
+    // Node 20.12+/22+ rejects direct spawn of .cmd/.bat with EINVAL; /d disables AutoRun stdout pollution.
+    // Validate and quote verbatim with /d /s /c so cmd.exe strips only the outermost quotes without metacharacter execution.
+    const quotedParts = [
+      quoteWindowsCmdToken(resolved.command, true),
+      ...baseNpxArgs.map((a) => quoteWindowsCmdToken(a, false)),
+    ];
     spawnBin = "cmd.exe";
-    spawnArgs = ["/d", "/c", resolved.command, ...baseNpxArgs];
+    spawnArgs = ["/d", "/s", "/c", `"${quotedParts.join(" ")}"`];
+    verbatimArgs = true;
   } else {
     spawnBin = resolved.command;
     spawnArgs = baseNpxArgs;
@@ -469,6 +495,22 @@ export function spawnNpxFallback(args, opts = {}) {
   // Prepend resolved bin dir to child PATH so `#!/usr/bin/env node` inside `npx` works under GUI launchd.
   // On Windows, merge & deduplicate all case variants (`PATH`, `Path`, `path`, `PaTh`) unconditionally.
   const childEnv = Object.assign({}, baseEnv);
+  const execPath = opts.execPath || process.execPath;
+  if (
+    isWin &&
+    resolved.kind === "node_npx_cli" &&
+    execPath &&
+    resolved.command.toLowerCase() === execPath.toLowerCase() &&
+    (Boolean(process.versions && process.versions.electron) || !/(?:^|[\\/])node\.exe$/i.test(resolved.command))
+  ) {
+    for (const k of Object.keys(childEnv)) {
+      if (k.toLowerCase() === "electron_run_as_node" && k !== "ELECTRON_RUN_AS_NODE") {
+        delete childEnv[k];
+      }
+    }
+    childEnv.ELECTRON_RUN_AS_NODE = "1";
+    if (!childEnv.ELECTRON_NO_ASAR) childEnv.ELECTRON_NO_ASAR = "1";
+  }
   const delim = isWin ? ";" : ":";
   const mergedPath = readEnvPathEntries(childEnv, isWin);
   const wantPrepend = Boolean(resolved.binDir && resolved.binDir !== ".");
@@ -490,15 +532,31 @@ export function spawnNpxFallback(args, opts = {}) {
     childEnv.PATH = mergedPath.join(delim);
   }
 
-  const child = cp.spawn(spawnBin, spawnArgs, {
+  const spawnOptions = {
     stdio: opts.stdio || "inherit",
     windowsHide: true,
     env: childEnv,
-  });
+  };
+  if (verbatimArgs) {
+    spawnOptions.windowsVerbatimArguments = true;
+  }
+  const child = cp.spawn(spawnBin, spawnArgs, spawnOptions);
 
+  const isWinCmdWrapper = isWin && verbatimArgs;
   const forwardSig = (sig) => {
     try {
-      if (child.pid && !child.killed) child.kill(sig);
+      if (!child.pid || child.killed) return;
+      if (isWinCmdWrapper) {
+        const sysRoot = childEnv.SystemRoot || process.env.SystemRoot || "C:\\Windows";
+        const taskkill = path.join(sysRoot, "System32", "taskkill.exe");
+        const tk = cp.spawn(taskkill, ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
+        tk.on("error", () => {
+          try { child.kill(sig); } catch {}
+        });
+        if (tk.unref) tk.unref();
+        return;
+      }
+      child.kill(sig);
     } catch {}
   };
   const onInt = () => forwardSig("SIGINT");
@@ -530,7 +588,8 @@ export async function launchChromeDevtools(argv = process.argv.slice(2), opts = 
   const env = opts.env || process.env;
   const forceNpx = env.RUDEX_CHROME_DEVTOOLS_FORCE_NPX === "1" || argv[0] === "--force-npx";
   const cleanArgs = argv[0] === "--force-npx" ? argv.slice(1) : argv;
-  const cached = forceNpx ? null : findCachedChromeDevtoolsBin(opts);
+  const candidates = forceNpx ? [] : findCachedChromeDevtoolsCandidates(opts);
+  const cached = candidates.length > 0 ? candidates[0] : null;
   const lookupMs = +(performance.now() - t0).toFixed(3);
 
   if (cleanArgs[0] === "--launcher-info") {
@@ -546,11 +605,22 @@ export async function launchChromeDevtools(argv = process.argv.slice(2), opts = 
     return 0;
   }
 
-  if (cached) {
-    // Load directly in-process (zero extra Node process spawn!)
-    process.argv = [process.argv[0], cached.bin, ...cleanArgs];
-    await import(pathToFileURL(cached.bin).href);
-    return null; // Imported MCP server owns the event loop lifecycle
+  if (candidates.length > 0) {
+    const origArgv = process.argv;
+    const triedBins = new Set();
+    for (const cand of candidates) {
+      if (!cand || !cand.bin || triedBins.has(cand.bin)) continue;
+      triedBins.add(cand.bin);
+      // Load directly in-process (zero extra Node process spawn!)
+      process.argv = [origArgv[0], cand.bin, ...cleanArgs];
+      try {
+        await import(pathToFileURL(cand.bin).href);
+        return null; // Imported MCP server owns the event loop lifecycle
+      } catch (err) {
+        process.stderr.write(`[chrome-devtools-launcher] Failed to load cached ${cand.bin}: ${err && err.message ? err.message : String(err)}\n`);
+      }
+    }
+    process.argv = origArgv;
   }
 
   return await spawnNpxFallback(cleanArgs, opts);

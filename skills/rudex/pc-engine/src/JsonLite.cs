@@ -70,10 +70,11 @@ namespace WinPilot
             if (invalid || depth > MaxDepth) { invalid = true; return null; }
             Dictionary<string, object> map = new Dictionary<string, object>(StringComparer.Ordinal);
             i++; // '{'
+            SkipWs(s, ref i);
+            if (i < s.Length && s[i] == '}') { i++; return map; }
             while (i < s.Length)
             {
                 SkipWs(s, ref i);
-                if (i < s.Length && s[i] == '}') { i++; return map; }
                 if (i >= s.Length || s[i] != '"') { invalid = true; return null; }
                 string key = ParseStr(s, ref i, ref invalid);
                 if (invalid) return null;
@@ -98,10 +99,12 @@ namespace WinPilot
             if (invalid || depth > MaxDepth) { invalid = true; return null; }
             List<object> list = new List<object>();
             i++; // '['
+            SkipWs(s, ref i);
+            if (i < s.Length && s[i] == ']') { i++; return list; }
             while (i < s.Length)
             {
                 SkipWs(s, ref i);
-                if (i < s.Length && s[i] == ']') { i++; return list; }
+                if (i >= s.Length) { invalid = true; return null; }
                 object val = ParseValue(s, ref i, depth, ref invalid);
                 if (invalid) return null;
                 list.Add(val);
@@ -130,6 +133,7 @@ namespace WinPilot
                     i++;
                     return plain;
                 }
+                if (c < 0x20) { invalid = true; return null; }
                 if (c == '\\') break;
                 i++;
             }
@@ -170,16 +174,20 @@ namespace WinPilot
                             sb.Append((char)code);
                             i += 4;
                             break;
-                        default: sb.Append(e); break;
+                        default:
+                            invalid = true;
+                            return null;
                     }
                 }
                 else
                 {
+                    if (c < 0x20) { invalid = true; return null; }
                     int runStart = i - 1;
                     while (i < len)
                     {
                         char nc = s[i];
                         if (nc == '"' || nc == '\\') break;
+                        if (nc < 0x20) { invalid = true; return null; }
                         i++;
                     }
                     sb.Append(s, runStart, i - runStart);

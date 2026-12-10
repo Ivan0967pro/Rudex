@@ -229,9 +229,10 @@ function safeWriteJsonAtomic(filePath, obj) {
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
   const data = JSON.stringify(obj, null, 2) + "\n";
+  const writeOpts = process.platform === "win32" ? "utf8" : { encoding: "utf8", mode: 0o600 };
   let renamed = false;
   try {
-    fs.writeFileSync(tmpPath, data, "utf8");
+    fs.writeFileSync(tmpPath, data, writeOpts);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         fs.renameSync(tmpPath, filePath);
@@ -247,7 +248,10 @@ function safeWriteJsonAtomic(filePath, obj) {
       }
     }
     if (!renamed) {
-      fs.writeFileSync(filePath, data, "utf8");
+      fs.writeFileSync(filePath, data, writeOpts);
+    }
+    if (process.platform !== "win32") {
+      try { fs.chmodSync(filePath, 0o600); } catch {}
     }
   } finally {
     if (!renamed) {
@@ -881,238 +885,242 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
     }
   }
 
-  const { chatsPath, store } = loadChatsStore(userDataDir);
   const anchorsPath = path.join(userDataDir, "studio_persona_anchors.json");
-
   const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
   const now = Date.now();
-  let storeDirty = false;
-
   const stepNum = Number(payload.initialNumSteps) || 0;
-  let rec = convId ? (store.chats[convId] || null) : null;
-  if (rec && rec.personaEnabled === true && !(typeof rec.personaText === "string" && rec.personaText.trim())) {
-    const fbBody = resolvePersonaFallbackText(userDataDir, rec.personaActivePreset);
-    if (fbBody) {
-      rec = Object.assign({}, rec, { personaText: fbBody, updatedAt: now });
-      store.chats[convId] = rec;
-      storeDirty = true;
-    }
-  }
-  let hasConfiguredPersona = Boolean(
-    rec && typeof rec.personaText === "string" && rec.personaText.trim()
-  );
-  const hasPriorHistory = Boolean(
-    stepNum > 1 ||
-    (rec && rec.telemetry && (Number(rec.telemetry.chatTokens) || 0) > 0) ||
-    (rec && Number(rec.updatedAt) > 0 && now - Number(rec.updatedAt) > 120000)
-  );
-  const isExplicitPersonaOptOut = Boolean(
-    rec && (
-      rec.personaExplicitOff === true ||
-      (rec.personaEnabled === false && rec.personaExplicitOff !== false)
-    )
-  );
-  const isNewChatTurn = !hasPriorHistory && !isExplicitPersonaOptOut;
-  const lastActive = typeof store.lastActiveChatKey === "string" ? store.lastActiveChatKey.trim().toLowerCase() : "";
-  const lastActiveIsOtherUuid = Boolean(lastActive && UUID_EXACT_RE.test(lastActive) && lastActive !== convId);
-  const pending = store.pendingNewChatPersona && typeof store.pendingNewChatPersona === "object"
-    ? store.pendingNewChatPersona
-    : null;
-  const pendingClaimedBy = pending && typeof pending.claimedBy === "string" ? pending.claimedBy.trim().toLowerCase() : "";
-  const pendingAge = pending ? now - (Number(pending.updatedAt) || 0) : Infinity;
-  const pendingClaimedByTemp = Boolean(pendingClaimedBy && pendingClaimedBy.startsWith("chat-"));
-  const pendingClaimedByRealUuid = Boolean(pendingClaimedBy && !pendingClaimedByTemp);
-  const pendingWithinTtl = pendingClaimedByTemp
-    ? pendingAge < PERSONA_TEMP_CLAIM_MAX_AGE_MS
-    : pendingAge < PERSONA_PENDING_MAX_AGE_MS;
-  const pendingResolvedText = pending && pending.enabled === true
-    ? ((typeof pending.text === "string" && pending.text.trim())
-        ? pending.text.trim()
-        : resolvePersonaFallbackText(userDataDir, pending.activePreset || pending.personaActivePreset))
-    : "";
-  const isExplicitlyBoundToConv = pendingClaimedByRealUuid && Boolean(convId) && pendingClaimedBy === convId;
-  const canClaimPending = pendingWithinTtl && (
-    (!pendingClaimedBy && !lastActiveIsOtherUuid) ||
-    (pendingClaimedByTemp && (!lastActive || lastActive === "__new__" || lastActive === pendingClaimedBy || lastActive === convId)) ||
-    isExplicitlyBoundToConv
-  );
-  if (
-    convId &&
-    !hasConfiguredPersona &&
-    (isNewChatTurn || (isExplicitlyBoundToConv && !isExplicitPersonaOptOut)) &&
-    pending &&
-    pending.enabled === true &&
-    pendingResolvedText &&
-    canClaimPending
-  ) {
-    rec = Object.assign({}, rec || { title: "" }, {
-      personaEnabled: true,
-      personaExplicitOff: false,
-      personaActivePreset: pending.activePreset || pending.personaActivePreset || "custom",
-      personaText: pendingResolvedText,
-      personaStrict: pending.strict !== false && pending.personaStrict !== false,
-      updatedAt: now,
-    });
-    hasConfiguredPersona = true;
-    store.chats[convId] = rec;
-    // One-shot consumption: immediately clear pendingNewChatPersona & any temp chat-* key so no future New Chat can inherit it
-    store.pendingNewChatPersona = null;
-    if (Array.isArray(store.inFlightNewChatPersonas) && store.inFlightNewChatPersonas.length > 0) {
-      const dupIdx = store.inFlightNewChatPersonas.findIndex((e) => e && typeof e.text === "string" && e.text.trim() === rec.personaText);
-      if (dupIdx >= 0) store.inFlightNewChatPersonas.splice(dupIdx, 1);
-    }
-    if (pendingClaimedByTemp) {
-      const migrated = migrateTempChatToConv(store, rec, convId, pendingClaimedBy);
-      if (migrated) result.migratedTempKey = migrated;
-    }
-    store.activeAgentsMdChatKey = convId;
-    storeDirty = true;
-  } else if (
-    pending &&
-    (
-      !pendingWithinTtl ||
-      (pendingClaimedByRealUuid && store.chats[pendingClaimedBy] && store.chats[pendingClaimedBy].personaEnabled && typeof store.chats[pendingClaimedBy].personaText === "string" && store.chats[pendingClaimedBy].personaText.trim()) ||
-      (!pendingClaimedBy && isNewChatTurn && lastActiveIsOtherUuid)
-    )
-  ) {
-    // Self-heal expired, already-bound, or abandoned pendingNewChatPersona (only on new-chat turns so background chats never wipe a fresh draft!)
-    store.pendingNewChatPersona = null;
-    storeDirty = true;
-  }
-  // Fallback Turn-1 promotion: ONLY for an immediate (<60s), zero-token temp "chat-*" handoff from the active New Chat
-  if (convId && !hasConfiguredPersona && isNewChatTurn && !lastActiveIsOtherUuid && store.chats && typeof store.chats === "object") {
-    let bestTemp = null;
-    let bestTempKey = "";
-    let bestTempText = "";
-    let bestTempTs = 0;
-    for (const k of Object.keys(store.chats)) {
-      if (!String(k).startsWith("chat-")) continue;
-      const cand = store.chats[k];
-      if (!cand || !cand.personaEnabled) continue;
-      const candText = (typeof cand.personaText === "string" && cand.personaText.trim())
-        ? cand.personaText.trim()
-        : resolvePersonaFallbackText(userDataDir, cand.personaActivePreset);
-      if (!candText) continue;
-      if (cand.telemetry && (Number(cand.telemetry.chatTokens) || 0) > 0) continue;
-      const kLower = String(k).toLowerCase();
-      if (lastActive && lastActive !== "__new__" && lastActive !== kLower && lastActive !== convId) continue;
-      const ts = Number(cand.updatedAt) || 0;
-      if (now - ts < PERSONA_TEMP_CHAT_PROMO_MAX_AGE_MS && ts >= bestTempTs) {
-        bestTemp = cand;
-        bestTempKey = k;
-        bestTempText = candText;
-        bestTempTs = ts;
+  const personaClaimState = withChatsStoreLock(userDataDir, () => {
+    const { chatsPath, store } = loadChatsStore(userDataDir);
+    let storeDirty = false;
+    let rec = convId ? (store.chats[convId] || null) : null;
+    if (rec && rec.personaEnabled === true && !(typeof rec.personaText === "string" && rec.personaText.trim())) {
+      const fbBody = resolvePersonaFallbackText(userDataDir, rec.personaActivePreset);
+      if (fbBody) {
+        rec = Object.assign({}, rec, { personaText: fbBody, updatedAt: now });
+        store.chats[convId] = rec;
+        storeDirty = true;
       }
     }
-    if (bestTemp && bestTempText) {
-      rec = Object.assign({}, rec || {}, {
-        title: (rec && rec.title) || bestTemp.title || "",
+    let hasConfiguredPersona = Boolean(
+      rec && typeof rec.personaText === "string" && rec.personaText.trim()
+    );
+    const hasPriorHistory = Boolean(
+      stepNum > 1 ||
+      (rec && rec.telemetry && (Number(rec.telemetry.chatTokens) || 0) > 0) ||
+      (rec && Number(rec.updatedAt) > 0 && now - Number(rec.updatedAt) > 120000)
+    );
+    const isExplicitPersonaOptOut = Boolean(
+      rec && (
+        rec.personaExplicitOff === true ||
+        (rec.personaEnabled === false && rec.personaExplicitOff !== false)
+      )
+    );
+    const isNewChatTurn = !hasPriorHistory && !isExplicitPersonaOptOut;
+    const lastActive = typeof store.lastActiveChatKey === "string" ? store.lastActiveChatKey.trim().toLowerCase() : "";
+    const lastActiveIsOtherUuid = Boolean(lastActive && UUID_EXACT_RE.test(lastActive) && lastActive !== convId);
+    const pending = store.pendingNewChatPersona && typeof store.pendingNewChatPersona === "object"
+      ? store.pendingNewChatPersona
+      : null;
+    const pendingClaimedBy = pending && typeof pending.claimedBy === "string" ? pending.claimedBy.trim().toLowerCase() : "";
+    const pendingAge = pending ? now - (Number(pending.updatedAt) || 0) : Infinity;
+    const pendingClaimedByTemp = Boolean(pendingClaimedBy && pendingClaimedBy.startsWith("chat-"));
+    const pendingClaimedByRealUuid = Boolean(pendingClaimedBy && !pendingClaimedByTemp);
+    const pendingWithinTtl = pendingClaimedByTemp
+      ? pendingAge < PERSONA_TEMP_CLAIM_MAX_AGE_MS
+      : pendingAge < PERSONA_PENDING_MAX_AGE_MS;
+    const pendingResolvedText = pending && pending.enabled === true
+      ? ((typeof pending.text === "string" && pending.text.trim())
+          ? pending.text.trim()
+          : resolvePersonaFallbackText(userDataDir, pending.activePreset || pending.personaActivePreset))
+      : "";
+    const isExplicitlyBoundToConv = pendingClaimedByRealUuid && Boolean(convId) && pendingClaimedBy === convId;
+    const canClaimPending = pendingWithinTtl && (
+      (!pendingClaimedBy && !lastActiveIsOtherUuid) ||
+      (pendingClaimedByTemp && (!lastActive || lastActive === "__new__" || lastActive === pendingClaimedBy || lastActive === convId)) ||
+      isExplicitlyBoundToConv
+    );
+    if (
+      convId &&
+      !hasConfiguredPersona &&
+      (isNewChatTurn || (isExplicitlyBoundToConv && !isExplicitPersonaOptOut)) &&
+      pending &&
+      pending.enabled === true &&
+      pendingResolvedText &&
+      canClaimPending
+    ) {
+      rec = Object.assign({}, rec || { title: "" }, {
         personaEnabled: true,
         personaExplicitOff: false,
-        personaActivePreset: bestTemp.personaActivePreset || "custom",
-        personaText: bestTempText,
-        personaStrict: bestTemp.personaStrict !== false && bestTemp.strict !== false,
+        personaActivePreset: pending.activePreset || pending.personaActivePreset || "custom",
+        personaText: pendingResolvedText,
+        personaStrict: pending.strict !== false && pending.personaStrict !== false,
         updatedAt: now,
       });
       hasConfiguredPersona = true;
       store.chats[convId] = rec;
-      if (bestTempKey) {
-        const migrated = migrateTempChatToConv(store, rec, convId, bestTempKey);
-        if (migrated) result.migratedTempKey = migrated;
-      }
+      // One-shot consumption: immediately clear pendingNewChatPersona & any temp chat-* key so no future New Chat can inherit it
       store.pendingNewChatPersona = null;
       if (Array.isArray(store.inFlightNewChatPersonas) && store.inFlightNewChatPersonas.length > 0) {
-        const dupIdx = store.inFlightNewChatPersonas.findIndex((e) => e && ((e.tempKey && e.tempKey === bestTempKey) || (typeof e.text === "string" && e.text.trim() === rec.personaText)));
+        const dupIdx = store.inFlightNewChatPersonas.findIndex((e) => e && typeof e.text === "string" && e.text.trim() === rec.personaText);
         if (dupIdx >= 0) store.inFlightNewChatPersonas.splice(dupIdx, 1);
+      }
+      if (pendingClaimedByTemp) {
+        const migrated = migrateTempChatToConv(store, rec, convId, pendingClaimedBy);
+        if (migrated) result.migratedTempKey = migrated;
       }
       store.activeAgentsMdChatKey = convId;
       storeDirty = true;
-    }
-  }
-  // In-flight submitted New Chat persona handoff: survives when user clicks Send and immediately switches to another chat mid-turn,
-  // while matching the actual Turn-1 prompt text so an unrelated New Chat can never steal it.
-  if (Array.isArray(store.inFlightNewChatPersonas) && store.inFlightNewChatPersonas.length > 0) {
-    const freshInFlight = store.inFlightNewChatPersonas.filter((e) => {
-      if (!e || typeof e !== "object" || e.enabled === false) return false;
-      const eText = (typeof e.text === "string" && e.text.trim())
-        ? e.text.trim()
-        : resolvePersonaFallbackText(userDataDir, e.activePreset || e.personaActivePreset);
-      if (!eText) return false;
-      const subTs = Number(e.submittedAt || e.updatedAt) || 0;
-      return subTs > 0 && now - subTs <= PERSONA_INFLIGHT_MAX_AGE_MS;
-    });
-    if (freshInFlight.length !== store.inFlightNewChatPersonas.length) {
-      store.inFlightNewChatPersonas = freshInFlight;
+    } else if (
+      pending &&
+      (
+        !pendingWithinTtl ||
+        (pendingClaimedByRealUuid && store.chats[pendingClaimedBy] && store.chats[pendingClaimedBy].personaEnabled && typeof store.chats[pendingClaimedBy].personaText === "string" && store.chats[pendingClaimedBy].personaText.trim()) ||
+        (!pendingClaimedBy && isNewChatTurn && lastActiveIsOtherUuid)
+      )
+    ) {
+      // Self-heal expired, already-bound, or abandoned pendingNewChatPersona (only on new-chat turns so background chats never wipe a fresh draft!)
+      store.pendingNewChatPersona = null;
       storeDirty = true;
     }
-    if (
-      convId &&
-      !hasConfiguredPersona &&
-      !(rec && rec.personaExplicitOff === true) &&
-      stepNum <= 4 &&
-      freshInFlight.length > 0
-    ) {
-      const turnInfo = extractLatestUserTurnFast(payload);
-      const turnNorm = normalizePersonaMatchText(turnInfo && turnInfo.text);
-      let hitIdx = -1;
-      for (let i = 0; i < freshInFlight.length; i += 1) {
-        const e = freshInFlight[i];
-        const eNorm = normalizePersonaMatchText(e.promptNorm);
-        const subTs = Number(e.submittedAt || e.updatedAt) || 0;
-        const subAgeMs = subTs > 0 ? Math.max(0, now - subTs) : Infinity;
-        const eTempLow = typeof e.tempKey === "string" ? e.tempKey.trim().toLowerCase() : "";
-        if (turnNorm && eNorm) {
-          const minLen = Math.min(eNorm.length, turnNorm.length);
-          if (
-            eNorm === turnNorm ||
-            (minLen >= 4 && (turnNorm.startsWith(eNorm + " ") || eNorm.startsWith(turnNorm + " "))) ||
-            (minLen >= 12 && (eNorm.startsWith(turnNorm) || turnNorm.startsWith(eNorm)))
-          ) {
-            hitIdx = i;
-            break;
-          }
-        } else if (!eNorm && (isNewChatTurn || stepNum <= 1)) {
-          const matchesOwner = !lastActive || lastActive === "__new__" || lastActive === convId || (eTempLow && lastActive === eTempLow);
-          if (!turnNorm && (matchesOwner || subAgeMs <= 20000)) {
-            hitIdx = i;
-            break;
-          }
-          if (turnNorm && freshInFlight.length === 1 && subAgeMs <= 20000 && (Boolean(turnInfo && turnInfo.hasImage) || matchesOwner)) {
-            hitIdx = i;
-            break;
-          }
+    // Fallback Turn-1 promotion: ONLY for an immediate (<60s), zero-token temp "chat-*" handoff from the active New Chat
+    if (convId && !hasConfiguredPersona && isNewChatTurn && !lastActiveIsOtherUuid && store.chats && typeof store.chats === "object") {
+      let bestTemp = null;
+      let bestTempKey = "";
+      let bestTempText = "";
+      let bestTempTs = 0;
+      for (const k of Object.keys(store.chats)) {
+        if (!String(k).startsWith("chat-")) continue;
+        const cand = store.chats[k];
+        if (!cand || !cand.personaEnabled) continue;
+        const candText = (typeof cand.personaText === "string" && cand.personaText.trim())
+          ? cand.personaText.trim()
+          : resolvePersonaFallbackText(userDataDir, cand.personaActivePreset);
+        if (!candText) continue;
+        if (cand.telemetry && (Number(cand.telemetry.chatTokens) || 0) > 0) continue;
+        const kLower = String(k).toLowerCase();
+        if (lastActive && lastActive !== "__new__" && lastActive !== kLower && lastActive !== convId) continue;
+        const ts = Number(cand.updatedAt) || 0;
+        if (now - ts < PERSONA_TEMP_CHAT_PROMO_MAX_AGE_MS && ts >= bestTempTs) {
+          bestTemp = cand;
+          bestTempKey = k;
+          bestTempText = candText;
+          bestTempTs = ts;
         }
       }
-      if (hitIdx >= 0) {
-        const hit = freshInFlight.splice(hitIdx, 1)[0];
-        const hitText = (typeof hit.text === "string" && hit.text.trim())
-          ? hit.text.trim()
-          : resolvePersonaFallbackText(userDataDir, hit.activePreset || hit.personaActivePreset);
-        if (hitText) {
-          rec = Object.assign({}, rec || { title: "" }, {
-            personaEnabled: true,
-            personaExplicitOff: false,
-            personaActivePreset: hit.activePreset || hit.personaActivePreset || "custom",
-            personaText: hitText,
-            personaStrict: hit.strict !== false && hit.personaStrict !== false,
-            updatedAt: now,
-          });
-          hasConfiguredPersona = true;
-          store.chats[convId] = rec;
-          store.inFlightNewChatPersonas = freshInFlight;
-          if (hit.tempKey) {
-            const migrated = migrateTempChatToConv(store, rec, convId, hit.tempKey);
-            if (migrated) result.migratedTempKey = migrated;
+      if (bestTemp && bestTempText) {
+        rec = Object.assign({}, rec || {}, {
+          title: (rec && rec.title) || bestTemp.title || "",
+          personaEnabled: true,
+          personaExplicitOff: false,
+          personaActivePreset: bestTemp.personaActivePreset || "custom",
+          personaText: bestTempText,
+          personaStrict: bestTemp.personaStrict !== false && bestTemp.strict !== false,
+          updatedAt: now,
+        });
+        hasConfiguredPersona = true;
+        store.chats[convId] = rec;
+        if (bestTempKey) {
+          const migrated = migrateTempChatToConv(store, rec, convId, bestTempKey);
+          if (migrated) result.migratedTempKey = migrated;
+        }
+        store.pendingNewChatPersona = null;
+        if (Array.isArray(store.inFlightNewChatPersonas) && store.inFlightNewChatPersonas.length > 0) {
+          const dupIdx = store.inFlightNewChatPersonas.findIndex((e) => e && ((e.tempKey && e.tempKey === bestTempKey) || (typeof e.text === "string" && e.text.trim() === rec.personaText)));
+          if (dupIdx >= 0) store.inFlightNewChatPersonas.splice(dupIdx, 1);
+        }
+        store.activeAgentsMdChatKey = convId;
+        storeDirty = true;
+      }
+    }
+    // In-flight submitted New Chat persona handoff: survives when user clicks Send and immediately switches to another chat mid-turn,
+    // while matching the actual Turn-1 prompt text so an unrelated New Chat can never steal it.
+    if (Array.isArray(store.inFlightNewChatPersonas) && store.inFlightNewChatPersonas.length > 0) {
+      const freshInFlight = store.inFlightNewChatPersonas.filter((e) => {
+        if (!e || typeof e !== "object" || e.enabled === false) return false;
+        const eText = (typeof e.text === "string" && e.text.trim())
+          ? e.text.trim()
+          : resolvePersonaFallbackText(userDataDir, e.activePreset || e.personaActivePreset);
+        if (!eText) return false;
+        const subTs = Number(e.submittedAt || e.updatedAt) || 0;
+        return subTs > 0 && now - subTs <= PERSONA_INFLIGHT_MAX_AGE_MS;
+      });
+      if (freshInFlight.length !== store.inFlightNewChatPersonas.length) {
+        store.inFlightNewChatPersonas = freshInFlight;
+        storeDirty = true;
+      }
+      if (
+        convId &&
+        !hasConfiguredPersona &&
+        !(rec && rec.personaExplicitOff === true) &&
+        stepNum <= 4 &&
+        freshInFlight.length > 0
+      ) {
+        const turnInfo = extractLatestUserTurnFast(payload);
+        const turnNorm = normalizePersonaMatchText(turnInfo && turnInfo.text);
+        let hitIdx = -1;
+        for (let i = 0; i < freshInFlight.length; i += 1) {
+          const e = freshInFlight[i];
+          const eNorm = normalizePersonaMatchText(e.promptNorm);
+          const subTs = Number(e.submittedAt || e.updatedAt) || 0;
+          const subAgeMs = subTs > 0 ? Math.max(0, now - subTs) : Infinity;
+          const eTempLow = typeof e.tempKey === "string" ? e.tempKey.trim().toLowerCase() : "";
+          if (turnNorm && eNorm) {
+            const minLen = Math.min(eNorm.length, turnNorm.length);
+            if (
+              eNorm === turnNorm ||
+              (minLen >= 4 && (turnNorm.startsWith(eNorm + " ") || eNorm.startsWith(turnNorm + " "))) ||
+              (minLen >= 12 && (eNorm.startsWith(turnNorm) || turnNorm.startsWith(eNorm)))
+            ) {
+              hitIdx = i;
+              break;
+            }
+          } else if (!eNorm && (isNewChatTurn || stepNum <= 1)) {
+            const matchesOwner = !lastActive || lastActive === "__new__" || lastActive === convId || (eTempLow && lastActive === eTempLow);
+            if (!turnNorm && (matchesOwner || subAgeMs <= 20000)) {
+              hitIdx = i;
+              break;
+            }
+            if (turnNorm && freshInFlight.length === 1 && subAgeMs <= 20000 && (Boolean(turnInfo && turnInfo.hasImage) || matchesOwner)) {
+              hitIdx = i;
+              break;
+            }
           }
-          store.activeAgentsMdChatKey = convId;
-          storeDirty = true;
+        }
+        if (hitIdx >= 0) {
+          const hit = freshInFlight.splice(hitIdx, 1)[0];
+          const hitText = (typeof hit.text === "string" && hit.text.trim())
+            ? hit.text.trim()
+            : resolvePersonaFallbackText(userDataDir, hit.activePreset || hit.personaActivePreset);
+          if (hitText) {
+            rec = Object.assign({}, rec || { title: "" }, {
+              personaEnabled: true,
+              personaExplicitOff: false,
+              personaActivePreset: hit.activePreset || hit.personaActivePreset || "custom",
+              personaText: hitText,
+              personaStrict: hit.strict !== false && hit.personaStrict !== false,
+              updatedAt: now,
+            });
+            hasConfiguredPersona = true;
+            store.chats[convId] = rec;
+            store.inFlightNewChatPersonas = freshInFlight;
+            if (hit.tempKey) {
+              const migrated = migrateTempChatToConv(store, rec, convId, hit.tempKey);
+              if (migrated) result.migratedTempKey = migrated;
+            }
+            store.activeAgentsMdChatKey = convId;
+            storeDirty = true;
+          }
         }
       }
     }
-  }
-  if (storeDirty) {
-    try { safeWriteJsonAtomic(chatsPath, store); } catch {}
-  }
+    if (storeDirty) {
+      try { safeWriteJsonAtomic(chatsPath, store); } catch {}
+    }
+    return { chatsPath, store, rec, hasConfiguredPersona, isExplicitPersonaOptOut, isNewChatTurn, lastActive };
+  });
+  const { chatsPath, store, hasConfiguredPersona, isExplicitPersonaOptOut, isNewChatTurn, lastActive } = personaClaimState;
+  let rec = personaClaimState.rec;
+  void chatsPath; void store; void hasConfiguredPersona; void isExplicitPersonaOptOut; void isNewChatTurn; void lastActive;
 
   const anchorsRaw = readJsonSafe(anchorsPath);
   const anchorsStore = anchorsRaw && typeof anchorsRaw === "object" && anchorsRaw.anchors && typeof anchorsRaw.anchors === "object"
@@ -1378,6 +1386,82 @@ function sleepSyncMs(ms) {
   while (Date.now() < until) {}
 }
 
+function isHookPidAlive(pid) {
+  if (!pid || pid <= 0 || typeof process.kill !== "function") return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === "EPERM");
+  }
+}
+
+function withChatsStoreLock(userDataDir, fn, opts) {
+  if (!userDataDir || !fs.existsSync(userDataDir)) return fn();
+  const lockPath = path.join(userDataDir, "agy_studio_chats.json.lock");
+  const waitMs = opts && Number.isFinite(opts.waitMs) ? opts.waitMs : 400;
+  const staleMs = opts && Number.isFinite(opts.staleMs) ? opts.staleMs : 5000;
+  const deadline = Date.now() + Math.max(0, waitMs);
+  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      fs.writeFileSync(
+        lockPath,
+        JSON.stringify({ pid: process.pid, startedAt: Date.now(), token }) + "\n",
+        { encoding: "utf8", mode: 0o600, flag: "wx" }
+      );
+      acquired = true;
+      break;
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") break;
+      let existingPid = 0;
+      let startedAt = 0;
+      let existingRaw = "";
+      try {
+        const st = fs.statSync(lockPath);
+        startedAt = st.mtimeMs || 0;
+        existingRaw = fs.readFileSync(lockPath, "utf8").trim();
+        if (existingRaw) {
+          const parsed = JSON.parse(existingRaw);
+          if (parsed && Number.isInteger(parsed.pid)) existingPid = parsed.pid;
+          if (parsed && Number.isFinite(parsed.startedAt)) startedAt = parsed.startedAt;
+        }
+      } catch {
+        if (!fs.existsSync(lockPath)) continue;
+      }
+      const isStale = (existingPid > 0 && existingPid !== process.pid && !isHookPidAlive(existingPid))
+        || (startedAt > 0 && Date.now() - startedAt >= staleMs);
+      if (isStale) {
+        const stalePath = `${lockPath}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        try {
+          fs.renameSync(lockPath, stalePath);
+          let movedRaw = "";
+          try { movedRaw = fs.readFileSync(stalePath, "utf8").trim(); } catch {}
+          if (existingRaw && movedRaw && movedRaw !== existingRaw) {
+            try { if (!fs.existsSync(lockPath)) fs.renameSync(stalePath, lockPath); } catch {}
+          } else {
+            try { fs.unlinkSync(stalePath); } catch {}
+          }
+        } catch {}
+        continue;
+      }
+      if (Date.now() >= deadline) break;
+      sleepSyncMs(15);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try {
+        const raw = fs.readFileSync(lockPath, "utf8");
+        if (raw && raw.includes(token)) fs.unlinkSync(lockPath);
+      } catch {}
+    }
+  }
+}
+
 function updateQueueFileInPlace(srcPath, mutatorFn) {
   const claimPath = `${srcPath}.claim-${process.pid}-${Math.random().toString(36).slice(2, 6)}`;
   const queueDir = path.dirname(srcPath);
@@ -1450,12 +1534,42 @@ function recoverStaleQueueClaims(queueDir, nowMs) {
   }
 }
 
-function safeUnlinkFlagIfUnchanged(flagPath, mtimeBefore) {
+function captureFlagSnapshot(flagPath) {
+  try {
+    const st = fs.statSync(flagPath);
+    if (!st.isFile()) return null;
+    let contentHash = "";
+    if (st.size <= 4096) {
+      const raw = fs.readFileSync(flagPath);
+      contentHash = getCrypto().createHash("sha256").update(raw).digest("hex");
+    }
+    return {
+      size: st.size || 0,
+      mtimeMs: st.mtimeMs || 0,
+      ino: st.ino || 0,
+      contentHash,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function safeUnlinkFlagIfUnchanged(flagPath, snapBefore) {
   try {
     if (!fs.existsSync(flagPath)) return;
-    if (mtimeBefore > 0) {
+    if (snapBefore && typeof snapBefore === "object") {
       const st = fs.statSync(flagPath);
-      if ((st.mtimeMs || 0) > mtimeBefore) return;
+      if ((st.size || 0) !== snapBefore.size) return;
+      if ((st.mtimeMs || 0) !== snapBefore.mtimeMs) return;
+      if (snapBefore.ino && st.ino && st.ino !== snapBefore.ino) return;
+      if (snapBefore.contentHash) {
+        if ((st.size || 0) > 4096) return;
+        const curHash = getCrypto().createHash("sha256").update(fs.readFileSync(flagPath)).digest("hex");
+        if (curHash !== snapBefore.contentHash) return;
+      }
+    } else if (typeof snapBefore === "number" && snapBefore > 0) {
+      const st = fs.statSync(flagPath);
+      if ((st.mtimeMs || 0) > snapBefore) return;
     }
     fs.unlinkSync(flagPath);
   } catch {}
@@ -1474,8 +1588,7 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
   const expiredDir = path.join(leDir, "expired");
 
   if (!fs.existsSync(flagPath)) return null;
-  let flagMtimeBefore = 0;
-  try { flagMtimeBefore = fs.statSync(flagPath).mtimeMs || 0; } catch {}
+  let flagSnapBefore = captureFlagSnapshot(flagPath);
 
   if (eventName === "Stop") {
     const term = String(payload.terminationReason || "");
@@ -1494,12 +1607,12 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
   }
 
   if (!fs.existsSync(queueDir)) {
-    safeUnlinkFlagIfUnchanged(flagPath, flagMtimeBefore);
+    safeUnlinkFlagIfUnchanged(flagPath, flagSnapBefore);
     return null;
   }
 
   if (recoverStaleQueueClaims(queueDir, Date.now())) {
-    try { flagMtimeBefore = fs.statSync(flagPath).mtimeMs || flagMtimeBefore; } catch {}
+    flagSnapBefore = captureFlagSnapshot(flagPath) || flagSnapBefore;
   }
   let rawNames = [];
   let readOk = false;
@@ -1517,7 +1630,7 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
 
   if (files.length === 0) {
     if (readOk && !rawNames.some((name) => isActiveQueueEntry(name))) {
-      safeUnlinkFlagIfUnchanged(flagPath, flagMtimeBefore);
+      safeUnlinkFlagIfUnchanged(flagPath, flagSnapBefore);
     }
     return null;
   }
@@ -1675,7 +1788,7 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
   try {
     const remainingCount = fs.readdirSync(queueDir).filter((n) => isActiveQueueEntry(n)).length;
     if (remainingCount === 0) {
-      safeUnlinkFlagIfUnchanged(flagPath, flagMtimeBefore);
+      safeUnlinkFlagIfUnchanged(flagPath, flagSnapBefore);
     }
   } catch {}
 
@@ -1875,6 +1988,16 @@ function hasFreshOnExitActivateLock(userDataDir, now) {
   const MAX_AGE_MS = 90 * 60 * 1000;
   try {
     if (process.platform === "win32") {
+      const wDirWin = userDataDir ? path.join(userDataDir, "rudex-watchers") : "";
+      if (wDirWin && fs.existsSync(wDirWin)) {
+        for (const ent of fs.readdirSync(wDirWin)) {
+          if (!/^rudex-on-exit-activate(?:-[0-9a-z-]+)?\.lock$/i.test(ent)) continue;
+          try {
+            const st = fs.statSync(path.join(wDirWin, ent));
+            if (now - (st.mtimeMs || 0) < MAX_AGE_MS) return true;
+          } catch {}
+        }
+      }
       const lp = path.join(os.tmpdir(), "rudex-on-exit-activate.lock");
       if (fs.existsSync(lp)) {
         const st = fs.statSync(lp);
@@ -1890,7 +2013,7 @@ function hasFreshOnExitActivateLock(userDataDir, now) {
         if (now - (st.mtimeMs || 0) < MAX_AGE_MS) return true;
       }
       for (const ent of fs.readdirSync(wDir)) {
-        if (!/^rudex-on-exit-activate(?:-[0-9a-f]+)?\.lock$/i.test(ent)) continue;
+        if (!/^rudex-on-exit-activate(?:-[0-9a-z-]+)?\.lock$/i.test(ent)) continue;
         try {
           const st = fs.statSync(path.join(wDir, ent));
           if (now - (st.mtimeMs || 0) < MAX_AGE_MS) return true;
@@ -1995,14 +2118,62 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
   const appMetaPath = path.join(info.resourcesDir, "app", "rudex-patch-meta.json");
   const appMeta = readJsonSafe(appMetaPath);
   if (appMeta && appMeta.sourceAsarSig === sig && freshExitLock) {
-    let hashMismatch = false;
-    if (appMeta.sourceAsarHash && asarSize <= 32 * 1024 * 1024) {
+    let headerMismatch = false;
+    const expectedSize = Number(appMeta.sourceAsarSize) || 0;
+    if (expectedSize > 0 && asarSize !== expectedSize) {
+      headerMismatch = true;
+    } else {
+      // Bounded stat + ASAR pickle/JSON header inspection (avoids full 32 MB sync read inside 5 s hook budget).
+      // Only hash full file for tiny test archives (<= 256 KiB) when sourceAsarHash is recorded.
+      let fd = null;
       try {
-        const curHash = getCrypto().createHash("sha256").update(fs.readFileSync(info.asarPath)).digest("hex");
-        if (curHash && curHash !== appMeta.sourceAsarHash) hashMismatch = true;
-      } catch {}
+        fd = fs.openSync(info.asarPath, "r");
+        const pre = Buffer.alloc(16);
+        const nPre = fs.readSync(fd, pre, 0, 16, 0);
+        if (nPre < 16 || pre.readUInt32LE(0) !== 4) {
+          headerMismatch = true;
+        } else {
+          const hdrSize = pre.readUInt32LE(4);
+          const jsonSize = pre.readUInt32LE(12);
+          if (!hdrSize || !jsonSize || jsonSize > 4 * 1024 * 1024 || asarSize < 8 + hdrSize || 16 + jsonSize > asarSize) {
+            headerMismatch = true;
+          } else {
+            const hdrBuf = Buffer.alloc(jsonSize);
+            let off = 0;
+            while (off < jsonSize) {
+              const r = fs.readSync(fd, hdrBuf, off, jsonSize - off, 16 + off);
+              if (r <= 0) break;
+              off += r;
+            }
+            if (off !== jsonSize) {
+              headerMismatch = true;
+            } else {
+              const hdrObj = JSON.parse(hdrBuf.toString("utf8"));
+              if (!hdrObj || typeof hdrObj !== "object" || !hdrObj.files || typeof hdrObj.files !== "object") {
+                headerMismatch = true;
+              } else if (appMeta.sourceAsarHash && asarSize <= 256 * 1024) {
+                const fullBuf = Buffer.alloc(asarSize);
+                let fOff = 0;
+                while (fOff < asarSize) {
+                  const r = fs.readSync(fd, fullBuf, fOff, asarSize - fOff, fOff);
+                  if (r <= 0) break;
+                  fOff += r;
+                }
+                const curHash = fOff === asarSize ? getCrypto().createHash("sha256").update(fullBuf).digest("hex") : "";
+                if (curHash && curHash !== appMeta.sourceAsarHash) headerMismatch = true;
+              }
+            }
+          }
+        }
+      } catch {
+        headerMismatch = true;
+      } finally {
+        if (fd !== null) {
+          try { fs.closeSync(fd); } catch {}
+        }
+      }
     }
-    if (!hashMismatch) {
+    if (!headerMismatch) {
       safeWriteJsonAtomic(statePath, {
         sig,
         sigMs,
@@ -2231,125 +2402,140 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
     return prof && prof.enabled === true ? prof : null;
   }
 
-  const now = Date.now();
-  const stepNum = ctx && Number.isFinite(Number(ctx.stepNum)) ? Number(ctx.stepNum) : 0;
-  const hasPriorHistory = Boolean(
-    stepNum > 1 ||
-    (rec && rec.telemetry && (Number(rec.telemetry.chatTokens) || 0) > 0) ||
-    (rec && Number(rec.updatedAt) > 0 && now - Number(rec.updatedAt) > 120000)
-  );
-  const isNewChatTurn =
-    !hasPriorHistory &&
-    !(rec && rec.agentProfile && rec.agentProfile.enabled === false) &&
-    (eventName === "SessionStart" || stepNum <= 1);
-
-  // Claim pending profile configured in a brand-new chat ("__new__" or temp "chat-*") before the first message was sent
-  const lastActive = typeof store.lastActiveChatKey === "string" ? store.lastActiveChatKey.trim().toLowerCase() : "";
-  const lastActiveIsOtherUuid = Boolean(lastActive && UUID_EXACT_RE.test(lastActive) && lastActive !== convId);
-  const migratedTempKey = ctx && typeof ctx.migratedTempKey === "string" ? ctx.migratedTempKey.trim().toLowerCase() : "";
-  const pendingAp = store.pendingNewChatAgentProfile && typeof store.pendingNewChatAgentProfile === "object"
-    ? store.pendingNewChatAgentProfile
-    : null;
-  const pendingApClaimedBy = pendingAp && typeof pendingAp.claimedBy === "string"
-    ? pendingAp.claimedBy.trim().toLowerCase()
-    : "";
-  const pendingApAge = pendingAp ? now - (Number(pendingAp.updatedAt) || 0) : Infinity;
-  const pendingApClaimedByTemp = Boolean(pendingApClaimedBy && pendingApClaimedBy.startsWith("chat-"));
-  const pendingApClaimedByRealUuid = Boolean(pendingApClaimedBy && !pendingApClaimedByTemp);
-  const pendingApWithinTtl = pendingApClaimedByTemp
-    ? pendingApAge < PERSONA_TEMP_CLAIM_MAX_AGE_MS
-    : pendingApAge < MAX_ITEM_AGE_MS;
-  const canClaimPendingAp = pendingApWithinTtl && (
-    (!pendingApClaimedBy && !lastActiveIsOtherUuid) ||
-    (pendingApClaimedByTemp && (
-      (migratedTempKey && pendingApClaimedBy === migratedTempKey) ||
-      (!lastActive || lastActive === "__new__" || lastActive === pendingApClaimedBy || lastActive === convId)
-    )) ||
-    (pendingApClaimedByRealUuid && Boolean(convId) && pendingApClaimedBy === convId)
-  );
-  if (
-    !prof &&
-    !isSubagent &&
-    isNewChatTurn &&
-    pendingAp &&
-    pendingAp.profile &&
-    typeof pendingAp.profile === "object" &&
-    pendingAp.profile.enabled === true &&
-    canClaimPendingAp
-  ) {
-    prof = Object.assign({}, pendingAp.profile);
-    if (convId) {
-      store.chats[convId] = Object.assign({}, rec || { title: "" }, {
-        agentProfile: prof,
-        updatedAt: now,
-      });
-      rec = store.chats[convId];
-      if (pendingApClaimedByTemp) {
-        const tempActualKey = Object.keys(store.chats).find((k) => String(k).toLowerCase() === pendingApClaimedBy) || "";
-        if (tempActualKey && store.chats[tempActualKey] && !store.chats[tempActualKey].personaEnabled) {
-          delete store.chats[tempActualKey];
+  return withChatsStoreLock(userDataDir, () => {
+    const locked = loadChatsStore(userDataDir);
+    const lChatsPath = locked.chatsPath;
+    const lStore = locked.store;
+    let lRec = convId ? (lStore.chats[convId] || null) : null;
+    let lProf = lRec && lRec.agentProfile && typeof lRec.agentProfile === "object" ? lRec.agentProfile : null;
+    if (!lProf) {
+      for (const ancestorId of [parentConvId, rootConvId]) {
+        if (ancestorId && ancestorId !== convId && lStore.chats[ancestorId] && lStore.chats[ancestorId].agentProfile) {
+          lProf = lStore.chats[ancestorId].agentProfile;
+          break;
         }
       }
-      store.pendingNewChatAgentProfile = null;
-      try { safeWriteJsonAtomic(chatsPath, store); } catch {}
     }
-  } else if (
-    pendingAp &&
-    !isSubagent &&
-    (
-      !pendingApWithinTtl ||
-      (pendingApClaimedByRealUuid && store.chats[pendingApClaimedBy] && store.chats[pendingApClaimedBy].agentProfile) ||
-      (!pendingApClaimedBy && isNewChatTurn && lastActiveIsOtherUuid)
-    )
-  ) {
-    // Self-heal expired, already-bound, or abandoned pendingNewChatAgentProfile so it cannot leak into another chat
-    store.pendingNewChatAgentProfile = null;
-    try { safeWriteJsonAtomic(chatsPath, store); } catch {}
-  }
+    const now = Date.now();
+    const stepNum = ctx && Number.isFinite(Number(ctx.stepNum)) ? Number(ctx.stepNum) : 0;
+    const hasPriorHistory = Boolean(
+      stepNum > 1 ||
+      (lRec && lRec.telemetry && (Number(lRec.telemetry.chatTokens) || 0) > 0) ||
+      (lRec && Number(lRec.updatedAt) > 0 && now - Number(lRec.updatedAt) > 120000)
+    );
+    const isNewChatTurn =
+      !hasPriorHistory &&
+      !(lRec && lRec.agentProfile && lRec.agentProfile.enabled === false) &&
+      (eventName === "SessionStart" || stepNum <= 1);
 
-  // Fallback Turn-1 promotion if renderer saved to temporary "chat-*" key right before UUID promotion
-  if (!prof && !isSubagent && isNewChatTurn && !lastActiveIsOtherUuid && convId && store.chats && typeof store.chats === "object") {
-    let bestTempProf = null;
-    let bestTempKey = "";
-    let bestTempTs = 0;
-    for (const k of Object.keys(store.chats)) {
-      if (!String(k).startsWith("chat-")) continue;
-      const cand = store.chats[k];
-      if (!cand || !cand.agentProfile || cand.agentProfile.enabled !== true) continue;
-      if (cand.telemetry && (Number(cand.telemetry.chatTokens) || 0) > 0) continue;
-      const kLower = String(k).toLowerCase();
-      if (lastActive && lastActive !== "__new__" && lastActive !== kLower && lastActive !== convId) continue;
-      const ts = Number(cand.updatedAt) || 0;
-      if (now - ts < 60000 && ts >= bestTempTs) {
-        bestTempProf = cand.agentProfile;
-        bestTempKey = k;
-        bestTempTs = ts;
+    // Claim pending profile configured in a brand-new chat ("__new__" or temp "chat-*") before the first message was sent
+    const lastActive = typeof lStore.lastActiveChatKey === "string" ? lStore.lastActiveChatKey.trim().toLowerCase() : "";
+    const lastActiveIsOtherUuid = Boolean(lastActive && UUID_EXACT_RE.test(lastActive) && lastActive !== convId);
+    const migratedTempKey = ctx && typeof ctx.migratedTempKey === "string" ? ctx.migratedTempKey.trim().toLowerCase() : "";
+    const pendingAp = lStore.pendingNewChatAgentProfile && typeof lStore.pendingNewChatAgentProfile === "object"
+      ? lStore.pendingNewChatAgentProfile
+      : null;
+    const pendingApClaimedBy = pendingAp && typeof pendingAp.claimedBy === "string"
+      ? pendingAp.claimedBy.trim().toLowerCase()
+      : "";
+    const pendingApAge = pendingAp ? now - (Number(pendingAp.updatedAt) || 0) : Infinity;
+    const pendingApClaimedByTemp = Boolean(pendingApClaimedBy && pendingApClaimedBy.startsWith("chat-"));
+    const pendingApClaimedByRealUuid = Boolean(pendingApClaimedBy && !pendingApClaimedByTemp);
+    const pendingApWithinTtl = pendingApClaimedByTemp
+      ? pendingApAge < PERSONA_TEMP_CLAIM_MAX_AGE_MS
+      : pendingApAge < MAX_ITEM_AGE_MS;
+    const canClaimPendingAp = pendingApWithinTtl && (
+      (!pendingApClaimedBy && !lastActiveIsOtherUuid) ||
+      (pendingApClaimedByTemp && (
+        (migratedTempKey && pendingApClaimedBy === migratedTempKey) ||
+        (!lastActive || lastActive === "__new__" || lastActive === pendingApClaimedBy || lastActive === convId)
+      )) ||
+      (pendingApClaimedByRealUuid && Boolean(convId) && pendingApClaimedBy === convId)
+    );
+    if (
+      !lProf &&
+      !isSubagent &&
+      isNewChatTurn &&
+      pendingAp &&
+      pendingAp.profile &&
+      typeof pendingAp.profile === "object" &&
+      pendingAp.profile.enabled === true &&
+      canClaimPendingAp
+    ) {
+      lProf = Object.assign({}, pendingAp.profile);
+      if (convId) {
+        lStore.chats[convId] = Object.assign({}, lRec || { title: "" }, {
+          agentProfile: lProf,
+          updatedAt: now,
+        });
+        lRec = lStore.chats[convId];
+        if (pendingApClaimedByTemp) {
+          const tempActualKey = Object.keys(lStore.chats).find((k) => String(k).toLowerCase() === pendingApClaimedBy) || "";
+          if (tempActualKey && lStore.chats[tempActualKey] && !lStore.chats[tempActualKey].personaEnabled) {
+            delete lStore.chats[tempActualKey];
+          }
+        }
+        lStore.pendingNewChatAgentProfile = null;
+        try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
+      }
+    } else if (
+      pendingAp &&
+      !isSubagent &&
+      (
+        !pendingApWithinTtl ||
+        (pendingApClaimedByRealUuid && lStore.chats[pendingApClaimedBy] && lStore.chats[pendingApClaimedBy].agentProfile) ||
+        (!pendingApClaimedBy && isNewChatTurn && lastActiveIsOtherUuid)
+      )
+    ) {
+      // Self-heal expired, already-bound, or abandoned pendingNewChatAgentProfile so it cannot leak into another chat
+      lStore.pendingNewChatAgentProfile = null;
+      try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
+    }
+
+    // Fallback Turn-1 promotion if renderer saved to temporary "chat-*" key right before UUID promotion
+    if (!lProf && !isSubagent && isNewChatTurn && !lastActiveIsOtherUuid && convId && lStore.chats && typeof lStore.chats === "object") {
+      let bestTempProf = null;
+      let bestTempKey = "";
+      let bestTempTs = 0;
+      for (const k of Object.keys(lStore.chats)) {
+        if (!String(k).startsWith("chat-")) continue;
+        const cand = lStore.chats[k];
+        if (!cand || !cand.agentProfile || cand.agentProfile.enabled !== true) continue;
+        if (cand.telemetry && (Number(cand.telemetry.chatTokens) || 0) > 0) continue;
+        const kLower = String(k).toLowerCase();
+        if (lastActive && lastActive !== "__new__" && lastActive !== kLower && lastActive !== convId) continue;
+        const ts = Number(cand.updatedAt) || 0;
+        if (now - ts < 60000 && ts >= bestTempTs) {
+          bestTempProf = cand.agentProfile;
+          bestTempKey = k;
+          bestTempTs = ts;
+        }
+      }
+      if (bestTempProf) {
+        lProf = Object.assign({}, bestTempProf);
+        lStore.chats[convId] = Object.assign({}, lRec || { title: "" }, {
+          agentProfile: lProf,
+          updatedAt: now,
+        });
+        if (bestTempKey && !lStore.chats[bestTempKey].personaEnabled) delete lStore.chats[bestTempKey];
+        lStore.pendingNewChatAgentProfile = null;
+        try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
       }
     }
-    if (bestTempProf) {
-      prof = Object.assign({}, bestTempProf);
-      store.chats[convId] = Object.assign({}, rec || { title: "" }, {
-        agentProfile: prof,
-        updatedAt: now,
-      });
-      if (bestTempKey && !store.chats[bestTempKey].personaEnabled) delete store.chats[bestTempKey];
-      store.pendingNewChatAgentProfile = null;
-      try { safeWriteJsonAtomic(chatsPath, store); } catch {}
-    }
-  }
 
-  if (!prof && !isSubagent && isNewChatTurn && defaultProf && defaultProf.applyToNewChats === true && defaultProf.enabled === true) {
-    prof = Object.assign({}, defaultProf);
-    if (convId) {
-      store.chats[convId] = Object.assign({}, rec || { title: "" }, {
-        agentProfile: prof,
-        updatedAt: now,
-      });
-      try { safeWriteJsonAtomic(chatsPath, store); } catch {}
+    if (!lProf && !isSubagent && isNewChatTurn && defaultProf && defaultProf.applyToNewChats === true && defaultProf.enabled === true) {
+      lProf = Object.assign({}, defaultProf);
+      if (convId) {
+        lStore.chats[convId] = Object.assign({}, lRec || { title: "" }, {
+          agentProfile: lProf,
+          updatedAt: now,
+        });
+        try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
+      }
     }
-  }
-  if (!prof || prof.enabled !== true) return null;
-  return prof;
+    if (!lProf || lProf.enabled !== true) return null;
+    return lProf;
+  });
 }
 
 function runAgentProfileEngine(userDataDir, payload, injectSteps, extraCtx) {
@@ -2479,7 +2665,7 @@ const MUTATING_TOOLS = new Set([
   "swarm",
 ]);
 
-const SAFE_READONLY_DIRECT_MCP_VERB_RE = /^(?:get|list|read|search|find|describe|query|status|check|view|inspect|fetch)(?:$|_)/i;
+const SAFE_READONLY_DIRECT_MCP_VERB_RE = /^(?:get|list|read|search|find|describe|status|check|view|inspect|fetch)(?:$|_)/i;
 const MUTATING_MCP_SEG_RE = /(?:^|_)(?:create|delete|remove|drop|update|edit|write|patch|put|post|push|merge|fork|publish|deploy|exec|execute|run|shell|eval|evaluate|click|type|press|fill|submit|upload|move|rename|copy|chmod|chown|kill|stop|start|restart|send|trigger|set|add|insert|append|replace|clear|reset|revoke|grant|close|reopen|approve|cancel|navigate|new_page|install|uninstall|destroy|purge|wipe|truncate|mutate|save|disable|enable|toggle|archive|unarchive|commit|revert|rollback|checkout|apply|transfer|pay|charge|refund|rotate|import|export|terminate|shutdown|reboot)(?:$|_)/i;
 const CAUTIOUS_MUTATING_PC_TOOLS = new Set(["desktop_run", "desktop_paint", "desktop_shell"]);
 const CAUTIOUS_DESTRUCTIVE_FILE_TOOLS = new Set(["delete_file", "move_file"]);
@@ -2600,8 +2786,7 @@ function claimUrgentLiveEditsForTool(userDataDir, payload, opts) {
   const queueDir = path.join(leDir, "queue");
   const deliveredDir = path.join(leDir, "delivered");
   if (!fs.existsSync(flagPath) || !fs.existsSync(queueDir)) return [];
-  let flagMtimeBefore = 0;
-  try { flagMtimeBefore = fs.statSync(flagPath).mtimeMs || 0; } catch {}
+  let flagSnapBefore = captureFlagSnapshot(flagPath);
   let storeCache = null;
   const getStore = () => {
     if (storeCache !== null) return storeCache;
@@ -2615,7 +2800,7 @@ function claimUrgentLiveEditsForTool(userDataDir, payload, opts) {
   const isChildOrWorker = role.isChildOrWorker;
   const now = Date.now();
   if (recoverStaleQueueClaims(queueDir, now)) {
-    try { flagMtimeBefore = fs.statSync(flagPath).mtimeMs || flagMtimeBefore; } catch {}
+    flagSnapBefore = captureFlagSnapshot(flagPath) || flagSnapBefore;
   }
   const rawToolStep = payload && payload.stepIdx != null
     ? Number(payload.stepIdx)
@@ -2698,7 +2883,7 @@ function claimUrgentLiveEditsForTool(userDataDir, payload, opts) {
   });
   try {
     const rem = fs.readdirSync(queueDir).filter((n) => isActiveQueueEntry(n)).length;
-    if (rem === 0) safeUnlinkFlagIfUnchanged(flagPath, flagMtimeBefore);
+    if (rem === 0) safeUnlinkFlagIfUnchanged(flagPath, flagSnapBefore);
   } catch {}
   return matched;
 }
@@ -3122,10 +3307,10 @@ function runPreToolUseEngine(userDataDir, payload) {
               reason: `[Rudex · Осторожный режим] Требуется подтверждение пользователя перед выполнением "${toolName}".`,
             };
           }
-          if (toolName === "call_mcp_tool" || directPcMatch || directPhoneMatch) {
-            const srvLow = directPcMatch ? "rudex_pc" : (directPhoneMatch ? "rudex_phone" : String(toolArgs.ServerName || "").toLowerCase());
-            const mcpToolLow = directPcMatch ? directPcMatch[1].toLowerCase() : (directPhoneMatch ? directPhoneMatch[1].toLowerCase() : String(toolArgs.ToolName || "").toLowerCase());
-            const mcpArgs = (directPcMatch || directPhoneMatch)
+          if (toolName === "call_mcp_tool" || directPcMatch || directSshMatch || directPhoneMatch) {
+            const srvLow = directPcMatch ? "rudex_pc" : (directSshMatch ? "rudex_ssh" : (directPhoneMatch ? "rudex_phone" : String(toolArgs.ServerName || "").toLowerCase()));
+            const mcpToolLow = directPcMatch ? directPcMatch[1].toLowerCase() : (directSshMatch ? directSshMatch[1].toLowerCase() : (directPhoneMatch ? directPhoneMatch[1].toLowerCase() : String(toolArgs.ToolName || "").toLowerCase()));
+            const mcpArgs = (directPcMatch || directSshMatch || directPhoneMatch)
               ? toolArgs
               : (toolArgs.Arguments && typeof toolArgs.Arguments === "object" ? toolArgs.Arguments : {});
             if (isPcServerName(srvLow)) {
@@ -3137,6 +3322,17 @@ function runPreToolUseEngine(userDataDir, payload) {
                 return {
                   decision: "force_ask",
                   reason: `[Rudex · Осторожный режим] Требуется подтверждение пользователя перед действием управления ПК ("${mcpToolLow}").`,
+                };
+              }
+            } else if (isSshServerName(srvLow)) {
+              const sshAct = String(mcpArgs.action || "").trim().toLowerCase();
+              const isReadOnlySsh =
+                mcpToolLow === "ssh_hosts" &&
+                (!sshAct || sshAct === "list" || sshAct === "status" || sshAct === "ping" || sshAct === "probe" || sshAct === "discover" || sshAct === "history");
+              if (!isReadOnlySsh) {
+                return {
+                  decision: "force_ask",
+                  reason: `[Rudex · Осторожный режим] Требуется подтверждение пользователя перед удалённым SSH-действием ("${mcpToolLow}").`,
                 };
               }
             } else if (isPhoneServerName(srvLow)) {
@@ -3664,6 +3860,7 @@ function runSshFleetEngine(userDataDir, payload, injectSteps) {
 
   const cfg = loadSshFleetConfig(userDataDir);
   const role = classifyConversationRole(payload);
+  if (role.isSwarmOrWorker) return;
   const convId = role.convId;
   const anchorKey = convId || (payload.transcriptPath
     ? "tr-" + getCrypto().createHash("sha1").update(String(payload.transcriptPath)).digest("hex").slice(0, 16)

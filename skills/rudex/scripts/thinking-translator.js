@@ -1,7 +1,9 @@
 "use strict";
 
+const dns = require("dns");
 const http = require("http");
 const https = require("https");
+const net = require("net");
 const { URL } = require("url");
 
 const CLIENTS5_URL = "https://clients5.google.com/translate_a/t";
@@ -26,8 +28,13 @@ const HOMOGLYPH_MAP = {
   X: "[X\\u0425]",
   Y: "[Y\\u0423]",
 };
-const SHARED_HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: 4 });
-const SHARED_HTTPS_AGENT = new https.Agent({ keepAlive: true, maxSockets: 4 });
+const SHARED_HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: 4, timeout: 30000 });
+const SHARED_HTTPS_AGENT = new https.Agent({ keepAlive: true, maxSockets: 4, timeout: 30000 });
+
+function destroyHttpAgents() {
+  try { SHARED_HTTP_AGENT.destroy(); } catch (_e) {}
+  try { SHARED_HTTPS_AGENT.destroy(); } catch (_e) {}
+}
 
 function escapeRegex(str) {
   return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -109,6 +116,7 @@ function isLoopbackUrl(urlStr) {
   try {
     const parsed = new URL(s);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    if (parsed.username || parsed.password) return "";
     const host = String(parsed.hostname || "").toLowerCase();
     if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1" && host !== "[::1]") {
       return "";
@@ -119,10 +127,97 @@ function isLoopbackUrl(urlStr) {
   }
 }
 
-const FENCED_CODE_PART = "```(?:[\\s\\S]*?```|[\\s\\S]*$)";
+function resolveClients5BaseUrl(rawUrl) {
+  if (rawUrl === undefined || rawUrl === null || rawUrl === "") return CLIENTS5_URL;
+  const s = String(rawUrl).trim();
+  if (!s || s.length > 300) throw new Error("Disallowed clients5 translator URL");
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch (_e) {
+    throw new Error("Invalid clients5 translator URL");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Disallowed clients5 translator URL");
+  }
+  const host = String(parsed.hostname || "").toLowerCase();
+  const isOfficial =
+    parsed.protocol === "https:" &&
+    host === "clients5.google.com" &&
+    !parsed.port &&
+    parsed.pathname === "/translate_a/t";
+  // Allow literal loopback HTTP(S) mock servers used by local unit tests
+  const isLiteralLoopback =
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    (host === "127.0.0.1" || host === "::1" || host === "[::1]");
+  if (!isOfficial && !isLiteralLoopback) {
+    throw new Error("Disallowed clients5 translator URL");
+  }
+  return parsed.toString();
+}
+
+function isLoopbackIp(addr) {
+  const s = String(addr || "").trim().toLowerCase();
+  if (!s) return false;
+  if (s === "::1") return true;
+  if (s.startsWith("127.") && net.isIPv4(s)) return true;
+  if (s.startsWith("::ffff:")) {
+    const v4 = s.slice(7);
+    if (v4.startsWith("127.") && net.isIPv4(v4)) return true;
+  }
+  return false;
+}
+
+function pinnedLoopbackLookup(hostname, options, callback) {
+  const cb = typeof options === "function" ? options : callback;
+  const opts = typeof options === "object" && options !== null ? options : {};
+  dns.lookup(hostname, opts, (err, address, family) => {
+    if (err) {
+      cb(err);
+      return;
+    }
+    if (Array.isArray(address)) {
+      if (address.length === 0 || address.some((entry) => !entry || !isLoopbackIp(entry.address))) {
+        cb(new Error("Loopback hostname resolved to non-loopback address"));
+        return;
+      }
+      cb(null, address);
+      return;
+    }
+    if (!isLoopbackIp(address)) {
+      cb(new Error("Loopback hostname resolved to non-loopback address"));
+      return;
+    }
+    cb(null, address, family);
+  });
+}
+
+function validateClients5GetUrl(urlStr) {
+  const s = String(urlStr || "").trim();
+  if (!s || s.length > 8192) {
+    throw new Error("Disallowed clients5 translator URL");
+  }
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch (_e) {
+    throw new Error(`Invalid URL: ${urlStr}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Disallowed clients5 translator URL");
+  }
+  resolveClients5BaseUrl(`${parsed.origin}${parsed.pathname}`);
+  return parsed;
+}
+
+const FENCED_CODE_PART =
+  "(?:(?<btfence>`{3,})(?:[^\\n]*?(?<!`)\\k<btfence>(?!`)|[^\\n]*(?:\\n(?![ \\t]*\\k<btfence>`*[ \\t]*(?:\\r?\\n|$))[^\\n]*)*(?:\\n[ \\t]*\\k<btfence>`*[ \\t]*(?=\\r?\\n|$)|[\\s\\S]*$))|(?:^|(?<=\\n))[ \\t]*(?<tlfence>~{3,})[^\\n]*(?:\\n(?![ \\t]*\\k<tlfence>~*[ \\t]*(?:\\r?\\n|$))[^\\n]*)*(?:\\n[ \\t]*\\k<tlfence>~*[ \\t]*(?=\\r?\\n|$)|[\\s\\S]*$)|(?<tlinline>~{3,})[^\\n]*?(?<!~)\\k<tlinline>(?!~))";
 const PEM_SECRET_PART =
-  "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|(?:\\s+[A-Za-z0-9+/=]{16,})+)";
-const INLINE_CODE_PART = "`[^`\\n]{1,6000}`";
+  "-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|(?:\\r?\\n[A-Za-z][A-Za-z0-9-]*:[ \\t]*[^\\r\\n]*)*(?:\\r?\\n[ \\t]*)?(?:\\r?\\n[ \\t]*=?[A-Za-z0-9+\\/=]{4,}[ \\t]*)+|(?:[ \\t]+[A-Za-z0-9+\\/=]{8,})+)";
+const INLINE_CODE_PART = "(?:(?<!`)``(?!`)(?:[^`]|`(?!`)){1,6000}(?<!`)``(?!`)|(?<!`)`(?!`)[^`]{1,6000}(?<!`)`(?!`))";
 const URL_PART = "https?:\\/\\/[^\\s<>\\)\\]]+";
 const INLINE_SECRET_PARTS = [
   "(?<![A-Za-z0-9])[Bb]earer\\s+[A-Za-z0-9._~+\\/=-]{12,}(?![A-Za-z0-9._~+\\/=-])",
@@ -142,7 +237,7 @@ const INLINE_SECRET_PARTS = [
   "(?<![A-Za-z0-9_-])SG\\.[A-Za-z0-9_-]{12,}\\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])",
   "(?<![0-9])\\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])",
   "(?<![A-Za-z0-9+.-])(?:[Pp]ostgres(?:ql)?|POSTGRES(?:QL)?|[Mm]ysql|MYSQL|[Mm]ariadb|MARIADB|[Mm]ongodb(?:\\+srv)?|MONGODB(?:\\+SRV)?|[Rr]ediss?|REDISS?|[Aa]mqps?|AMQPS?):\\/\\/[^:\\s\\/@]*:[^@\\s\\/]+@[^\\s<>\\)\\]\"']+",
-  "(?<![A-Za-z0-9_])(?:[Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Aa]pi_?[Kk]ey|API_?KEY|[Aa]ccess_?[Tt]oken|ACCESS_?TOKEN|[Aa]uth_?[Tt]oken|AUTH_?TOKEN|[Rr]efresh_?[Tt]oken|REFRESH_?TOKEN|[Cc]lient_?[Ss]ecret|CLIENT_?SECRET|[Ss]ecret|SECRET|[Tt]oken|TOKEN)\\s*[:=]\\s*(?:\"[^\"\\n]{1,256}\"|'[^'\\n]{1,256}'|[^\\s\"'`,;\\)\\]}]{4,})",
+  "(?<![A-Za-z0-9_])(?:[Pp]assword|PASSWORD|[Pp]asswd|PASSWD|(?:[Xx]-)?[Aa]pi[_-]?[Kk]ey|(?:X-)?API[_-]?KEY|[Aa]ccess[_-]?[Tt]oken|ACCESS[_-]?TOKEN|(?:[Xx]-)?[Aa]uth[_-]?[Tt]oken|(?:X-)?AUTH[_-]?TOKEN|[Rr]efresh[_-]?[Tt]oken|REFRESH[_-]?TOKEN|[Ss]ession[_-]?[Tt]oken|SESSION[_-]?TOKEN|[Cc]lient[_-]?[Ss]ecret|CLIENT[_-]?SECRET|[Pp]rivate[_-]?[Kk]ey|PRIVATE[_-]?KEY|[Cc]ookie|COOKIE|[Ss]ecret|SECRET|[Tt]oken|TOKEN)\\s*[:=]\\s*(?:\"[^\"\\n]{1,256}\"|'[^'\\n]{1,256}'|[^\\s\"'`,;\\)\\]}]{4,})",
 ];
 const PATH_AND_IDENT_PARTS = [
   "[A-Za-z]:\\\\[^\\s\"'<>|\\)\\],;]+",
@@ -208,24 +303,59 @@ function protectInlineTokens(text, opts = {}) {
   return { masked, tokens, prefix };
 }
 
-function restoreInlineTokens(translated, tokens, prefix) {
+function restoreInlineTokensDetailed(translated, tokens, prefix, fallbackOrig) {
   const list = Array.isArray(tokens) ? tokens : [];
-  if (list.length === 0) return String(translated || "");
+  const rawTranslated = String(translated || "");
+  if (list.length === 0) return { text: rawTranslated, mismatch: false };
   const activePrefix =
     typeof prefix === "string" && prefix
       ? prefix
       : (typeof list._prefix === "string" && list._prefix ? list._prefix : DEFAULT_TOKEN_PREFIX);
+  const prefixPat = buildPrefixHomoglyphPattern(activePrefix);
   const restoreRe =
     activePrefix === DEFAULT_TOKEN_PREFIX
       ? DEFAULT_RESTORE_RE
       : new RegExp(
-          `(?<![A-Za-z0-9\\u0400-\\u04FF])${buildPrefixHomoglyphPattern(activePrefix)}\\s*(\\d+)\\s*[Z\\u0417](?![A-Za-z0-9\\u0400-\\u04FF])`,
+          `(?<![A-Za-z0-9\\u0400-\\u04FF])${prefixPat}\\s*(\\d+)\\s*[Z\\u0417](?![A-Za-z0-9\\u0400-\\u04FF])`,
           "gi"
         );
-  return String(translated || "").replace(restoreRe, (full, idxStr) => {
+  const seenCounts = new Int32Array(list.length);
+  let mismatch = false;
+  let stripped = "";
+  let lastIndex = 0;
+  restoreRe.lastIndex = 0;
+  const restored = rawTranslated.replace(restoreRe, (full, idxStr, offset) => {
+    stripped += rawTranslated.slice(lastIndex, offset);
+    lastIndex = offset + full.length;
     const idx = parseInt(idxStr, 10);
-    return Number.isInteger(idx) && idx >= 0 && idx < list.length ? list[idx] : full;
+    if (Number.isInteger(idx) && idx >= 0 && idx < list.length) {
+      seenCounts[idx] += 1;
+      if (seenCounts[idx] > 1) mismatch = true;
+      return list[idx];
+    }
+    mismatch = true;
+    return full;
   });
+  stripped += rawTranslated.slice(lastIndex);
+  if (!mismatch) {
+    for (let i = 0; i < list.length; i += 1) {
+      if (seenCounts[i] !== 1) {
+        mismatch = true;
+        break;
+      }
+    }
+  }
+  if (!mismatch && new RegExp(`${prefixPat}\\s*\\d+\\s*[Z\\u0417]`, "i").test(stripped)) {
+    mismatch = true;
+  }
+  if (mismatch && typeof fallbackOrig === "string") {
+    return { text: fallbackOrig, mismatch: true };
+  }
+  return { text: restored, mismatch };
+}
+
+function restoreInlineTokens(translated, tokens, prefix, fallbackOrig) {
+  return restoreInlineTokensDetailed(translated, tokens, prefix, fallbackOrig).text;
 }
 
 function clampSplitEnd(str, pos, rawEnd, prefix) {
@@ -408,11 +538,9 @@ function splitToEncodedLimit(text, maxEncodedLen = 1800, prefix) {
     }
 
     if (leftEnd <= 0 || rightStart >= s.length) {
-      // Fallback straight half respecting UTF-16 surrogate boundaries only
-      let mid = Math.max(1, Math.floor(s.length / 2));
-      if (mid < s.length && isHighSurrogate(s.charCodeAt(mid - 1)) && isLowSurrogate(s.charCodeAt(mid))) {
-        mid = mid - 1 > 0 ? mid - 1 : mid + 1;
-      }
+      // Fallback straight half respecting UTF-16 surrogate and placeholder token boundaries
+      const rawMid = Math.max(1, Math.floor(s.length / 2));
+      const mid = clampSplitEnd(s, 0, rawMid, prefix);
       if (mid <= 0 || mid >= s.length) {
         out.push(item);
         continue;
@@ -524,51 +652,44 @@ async function fetchJsonViaElectronNet(netFetch, urlStr, initOpts, timeoutMs, er
 }
 
 function httpJsonGet(urlStr, timeoutMs = 8000) {
+  let parsed;
+  try {
+    parsed = validateClients5GetUrl(urlStr);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  const effTimeoutMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 8000;
   const netFetch = getElectronNetFetch();
   if (netFetch) {
-    try {
-      const parsed = new URL(urlStr);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return fetchJsonViaElectronNet(
-          netFetch,
-          parsed.toString(),
-          {
-            method: "GET",
-            redirect: "error",
-            headers: {
-              "User-Agent": "Mozilla/5.0",
-              Accept: "application/json, text/plain, */*",
-            },
-          },
-          timeoutMs,
-          "translation endpoint"
-        );
-      }
-    } catch (_e) {
-      return Promise.reject(new Error(`Invalid URL: ${urlStr}`));
-    }
+    return fetchJsonViaElectronNet(
+      netFetch,
+      parsed.toString(),
+      {
+        method: "GET",
+        redirect: "error",
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Accept: "application/json, text/plain, */*",
+        },
+      },
+      effTimeoutMs,
+      "translation endpoint"
+    );
   }
   return new Promise((resolve, reject) => {
     let settled = false;
+    let deadlineTimer = null;
     const done = (err, val) => {
       if (settled) return;
       settled = true;
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
       if (err) reject(err);
       else resolve(val);
     };
 
-    let parsed;
-    try {
-      parsed = new URL(urlStr);
-    } catch (_e) {
-      done(new Error(`Invalid URL: ${urlStr}`));
-      return;
-    }
-
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      done(new Error(`Unsupported URL protocol: ${parsed.protocol}`));
-      return;
-    }
     const isHttp = parsed.protocol === "http:";
     const client = isHttp ? http : https;
     const req = client.request(
@@ -582,6 +703,10 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
         },
       },
       (res) => {
+        if (settled) {
+          res.destroy();
+          return;
+        }
         const status = res.statusCode || 0;
         const chunks = [];
         let total = 0;
@@ -612,8 +737,15 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
       }
     );
 
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error(`Translation request timeout after ${timeoutMs}ms`));
+    deadlineTimer = setTimeout(() => {
+      const tErr = new Error(`Translation request timeout after ${effTimeoutMs}ms`);
+      try { req.destroy(tErr); } catch (_e) {}
+      done(tErr);
+    }, effTimeoutMs);
+    if (deadlineTimer && typeof deadlineTimer.unref === "function") deadlineTimer.unref();
+
+    req.setTimeout(effTimeoutMs, () => {
+      req.destroy(new Error(`Translation request timeout after ${effTimeoutMs}ms`));
     });
     req.on("error", (err) => done(err));
     req.end();
@@ -621,7 +753,7 @@ function httpJsonGet(urlStr, timeoutMs = 8000) {
 }
 
 async function translateChunkClients5Single(chunk, opts = {}) {
-  const base = opts.clients5Url || CLIENTS5_URL;
+  const base = resolveClients5BaseUrl(opts.clients5Url);
   const sep = base.includes("?") ? "&" : "?";
   const safeChunk = toWellFormedSafe(chunk);
   const urlStr = `${base}${sep}client=dict-chrome-ex&sl=auto&tl=ru&q=${encodeURIComponent(safeChunk)}`;
@@ -653,67 +785,69 @@ async function translateChunkClients5(chunk, opts = {}) {
 }
 
 function httpJsonPost(urlStr, payloadObj, timeoutMs = 8000) {
+  const safeUrl = isLoopbackUrl(urlStr);
+  if (!safeUrl) {
+    return Promise.reject(new Error("Local translator URL must target localhost or 127.0.0.1"));
+  }
+  const parsed = new URL(safeUrl);
+  const isLocalhostName = String(parsed.hostname || "").toLowerCase() === "localhost";
+  const effTimeoutMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 8000;
   const netFetch = getElectronNetFetch();
-  if (netFetch) {
-    try {
-      const parsed = new URL(urlStr);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return fetchJsonViaElectronNet(
-          netFetch,
-          parsed.toString(),
-          {
-            method: "POST",
-            redirect: "error",
-            body: JSON.stringify(payloadObj || {}),
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json, text/plain, */*",
-            },
-          },
-          timeoutMs,
-          "local translator"
-        );
-      }
-    } catch (_e) {
-      return Promise.reject(new Error(`Invalid URL: ${urlStr}`));
-    }
+  // Route "localhost" through Node http(s) with pinnedLoopbackLookup to eliminate DNS-rebinding TOCTOU
+  if (netFetch && !isLocalhostName) {
+    return fetchJsonViaElectronNet(
+      netFetch,
+      parsed.toString(),
+      {
+        method: "POST",
+        redirect: "error",
+        body: JSON.stringify(payloadObj || {}),
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/plain, */*",
+        },
+      },
+      effTimeoutMs,
+      "local translator"
+    );
   }
   return new Promise((resolve, reject) => {
     let settled = false;
+    let deadlineTimer = null;
     const done = (err, val) => {
       if (settled) return;
       settled = true;
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
       if (err) reject(err);
       else resolve(val);
     };
 
-    let parsed;
-    try {
-      parsed = new URL(urlStr);
-    } catch (_e) {
-      done(new Error(`Invalid URL: ${urlStr}`));
-      return;
-    }
-
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      done(new Error(`Unsupported URL protocol: ${parsed.protocol}`));
-      return;
-    }
     const bodyBuf = Buffer.from(JSON.stringify(payloadObj || {}), "utf8");
     const isHttp = parsed.protocol === "http:";
     const client = isHttp ? http : https;
+    const reqOpts = {
+      method: "POST",
+      agent: isHttp ? SHARED_HTTP_AGENT : SHARED_HTTPS_AGENT,
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": bodyBuf.length,
+        Accept: "application/json, text/plain, */*",
+      },
+    };
+    if (isLocalhostName) {
+      reqOpts.lookup = pinnedLoopbackLookup;
+    }
     const req = client.request(
       parsed,
-      {
-        method: "POST",
-        agent: isHttp ? SHARED_HTTP_AGENT : SHARED_HTTPS_AGENT,
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": bodyBuf.length,
-          Accept: "application/json, text/plain, */*",
-        },
-      },
+      reqOpts,
       (res) => {
+        if (settled) {
+          res.destroy();
+          return;
+        }
         const status = res.statusCode || 0;
         const chunks = [];
         let total = 0;
@@ -744,8 +878,15 @@ function httpJsonPost(urlStr, payloadObj, timeoutMs = 8000) {
       }
     );
 
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error(`Local translation timeout after ${timeoutMs}ms`));
+    deadlineTimer = setTimeout(() => {
+      const tErr = new Error(`Local translation timeout after ${effTimeoutMs}ms`);
+      try { req.destroy(tErr); } catch (_e) {}
+      done(tErr);
+    }, effTimeoutMs);
+    if (deadlineTimer && typeof deadlineTimer.unref === "function") deadlineTimer.unref();
+
+    req.setTimeout(effTimeoutMs, () => {
+      req.destroy(new Error(`Local translation timeout after ${effTimeoutMs}ms`));
     });
     req.on("error", (err) => done(err));
     req.write(bodyBuf);
@@ -892,24 +1033,28 @@ function createThinkingTranslator(opts = {}) {
         const rawLines = masked.split(/\n/);
         const units = [];
         let acc = "";
+        let hasAcc = false;
         for (let li = 0; li < rawLines.length; li += 1) {
           const ln = rawLines[li];
           if (ln.length > 1200) {
-            if (acc) {
+            if (hasAcc) {
               units.push([{ text: acc, sepAfter: "" }]);
               acc = "";
+              hasAcc = false;
             }
             units.push(splitLongPieceSegments(ln, 1200, prefix));
-          } else if (!acc) {
+          } else if (!hasAcc) {
             acc = ln;
+            hasAcc = true;
           } else if (acc.length + 1 + ln.length <= 1200) {
             acc += "\n" + ln;
           } else {
             units.push([{ text: acc, sepAfter: "" }]);
             acc = ln;
+            hasAcc = true;
           }
         }
-        if (acc) units.push([{ text: acc, sepAfter: "" }]);
+        if (hasAcc) units.push([{ text: acc, sepAfter: "" }]);
 
         const outUnits = [];
         for (let u = 0; u < units.length; u += 1) {
@@ -917,16 +1062,29 @@ function createThinkingTranslator(opts = {}) {
           let unitOut = "";
           for (let i = 0; i < segs.length; i += 1) {
             const seg = segs[i];
-            const translatedPiece = useLocalOnly
-              ? await translateChunkLocal(seg.text, chunkOpts)
-              : await translateChunkClients5(seg.text, chunkOpts);
+            const translatedPiece = seg.text.trim()
+              ? (useLocalOnly
+                ? await translateChunkLocal(seg.text, chunkOpts)
+                : await translateChunkClients5(seg.text, chunkOpts))
+              : seg.text;
             unitOut += translatedPiece;
             if (seg.sepAfter) unitOut += seg.sepAfter;
           }
           outUnits.push(unitOut);
         }
         const joined = outUnits.join("\n");
-        const restored = normalizeCompactingTermRu(restoreInlineTokens(joined, tokens, prefix));
+        const normalized = normalizeCompactingTermRu(joined);
+        const restoreRes = restoreInlineTokensDetailed(normalized, tokens, prefix, orig);
+        if (restoreRes.mismatch) {
+          if (recentErrors.has(orig)) recentErrors.delete(orig);
+          recentErrors.set(orig, Date.now());
+          while (recentErrors.size > 500) {
+            const oldestErrKey = recentErrors.keys().next().value;
+            recentErrors.delete(oldestErrKey);
+          }
+          return { orig, translated: orig, ok: false, error: "PLACEHOLDER_MISMATCH" };
+        }
+        const restored = restoreRes.text;
         consecutiveNetFailures = 0;
         offlineUntil = 0;
         recentErrors.delete(orig);
@@ -979,7 +1137,7 @@ function createThinkingTranslator(opts = {}) {
     }
 
     const results = new Array(unique.length);
-    const translations = {};
+    const translations = Object.create(null);
     let nextIdx = 0;
     const workers = Math.min(4, unique.length);
 
@@ -1021,6 +1179,7 @@ module.exports = {
   splitToEncodedLimit,
   httpJsonGet,
   httpJsonPost,
+  destroyHttpAgents,
   translateChunkClients5,
   translateChunkLocal,
   createThinkingTranslator,

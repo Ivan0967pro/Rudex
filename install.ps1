@@ -56,6 +56,13 @@ $AllowedGithubHosts = @(
   "raw.githubusercontent.com"
 )
 
+$RepoPinnedGithubHosts = @(
+  "github.com",
+  "api.github.com",
+  "codeload.github.com",
+  "raw.githubusercontent.com"
+)
+
 function Assert-TrustedGithubHttpsUrl([string]$Url) {
   $uri = $null
   if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) {
@@ -64,10 +71,199 @@ function Assert-TrustedGithubHttpsUrl([string]$Url) {
   if ($uri.Scheme -ne "https") {
     throw "Blocked non-HTTPS download URL: $Url"
   }
+  if ($uri.UserInfo) {
+    throw "Blocked download URL containing credentials: $Url"
+  }
   $hostLower = $uri.Host.ToLowerInvariant()
   if ($AllowedGithubHosts -notcontains $hostLower) {
     throw "Blocked untrusted download host: $($uri.Host)"
   }
+  if ($RepoPinnedGithubHosts -contains $hostLower) {
+    $rawPath = ($uri.OriginalString -replace '(?i)^https://[^/?#]*', '') -replace '[?#].*$', ''
+    if ($rawPath -match '(?i)%2[ef]|%5c|\\') {
+      throw "Blocked unsafe separator encoding in GitHub URL: $Url"
+    }
+    $decodedPath = [Uri]::UnescapeDataString($uri.AbsolutePath)
+    if ($decodedPath.Contains([char]92)) {
+      throw "Blocked backslash in GitHub URL path: $Url"
+    }
+    $normParts = New-Object System.Collections.Generic.List[string]
+    foreach ($seg in ($decodedPath -split '/')) {
+      if (-not $seg -or $seg -eq '.') { continue }
+      if ($seg -eq '..') {
+        throw "Blocked traversal segment in GitHub URL path: $Url"
+      }
+      [void]$normParts.Add($seg)
+    }
+    $normPath = "/" + ($normParts -join "/")
+    if ($decodedPath.EndsWith("/") -and -not $normPath.EndsWith("/")) {
+      $normPath += "/"
+    }
+    $ownerRepo = "$RepoOwner/$RepoName".ToLowerInvariant()
+    $requiredPrefix = if ($hostLower -eq "api.github.com") { "/repos/$ownerRepo/" } else { "/$ownerRepo/" }
+    if (-not $normPath.ToLowerInvariant().StartsWith($requiredPrefix)) {
+      throw "Blocked GitHub URL outside $RepoOwner/$RepoName`: $($uri.GetLeftPart([System.UriPartial]::Path))"
+    }
+  }
+}
+
+function Assert-NoReparsePointUnderRoot([string]$RootFull, [string]$TargetFull) {
+  $reparseAttr = [System.IO.FileAttributes]::ReparsePoint
+  $sep = [System.IO.Path]::DirectorySeparatorChar
+  $rootTrim = $RootFull.TrimEnd($sep)
+  if (Test-Path -LiteralPath $rootTrim) {
+    $rootItem = [System.IO.DirectoryInfo]::new($rootTrim)
+    if (($rootItem.Attributes -band $reparseAttr) -ne 0) {
+      throw "Extraction root is a reparse point/symlink: $rootTrim"
+    }
+  }
+  $cur = $TargetFull.TrimEnd($sep)
+  while ($cur.Length -gt $rootTrim.Length) {
+    if ([System.IO.File]::Exists($cur) -or [System.IO.Directory]::Exists($cur)) {
+      $attrs = [System.IO.File]::GetAttributes($cur)
+      if (($attrs -band $reparseAttr) -ne 0) {
+        throw "Blocked symlink/reparse point inside extraction directory: $cur"
+      }
+    }
+    $parent = [System.IO.Path]::GetDirectoryName($cur)
+    if (-not $parent -or $parent -eq $cur) { break }
+    $cur = $parent
+  }
+}
+
+function Expand-RudexZipSafe([string]$ZipPath, [string]$DestDir) {
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $maxEntries = 4000
+  $maxEntryBytes = [int64](64 * 1024 * 1024)
+  $maxTotalBytes = [int64](250 * 1024 * 1024)
+  $sep = [System.IO.Path]::DirectorySeparatorChar
+  if (-not (Test-Path -LiteralPath $DestDir)) {
+    [void][System.IO.Directory]::CreateDirectory($DestDir)
+  }
+  $rootFull = [System.IO.Path]::GetFullPath($DestDir).TrimEnd($sep)
+  $rootPrefix = $rootFull + $sep
+  $entryCount = 0
+  $totalBytes = [int64]0
+  $buffer = New-Object byte[] 65536
+  $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+  try {
+    foreach ($entry in $zip.Entries) {
+      $entryCount += 1
+      if ($entryCount -gt $maxEntries) {
+        throw "Archive exceeds maximum allowed entry count ($maxEntries)."
+      }
+      $rawName = [string]$entry.FullName
+      if (-not $rawName) { continue }
+      if ($rawName.IndexOf([char]0) -ge 0) {
+        throw "Blocked NUL byte in ZIP entry path."
+      }
+      $normName = $rawName.Replace([char]92, '/')
+      $isDir = $normName.EndsWith('/')
+      $trimmedName = $normName.TrimEnd('/')
+      if (-not $trimmedName) { continue }
+      if ($trimmedName.StartsWith('/') -or ($trimmedName -match '^[A-Za-z]:')) {
+        throw "Blocked absolute path in ZIP entry: $rawName"
+      }
+      $segments = $trimmedName -split '/'
+      foreach ($seg in $segments) {
+        if (-not $seg -or $seg -eq '.' -or $seg -eq '..') {
+          throw "Blocked unsafe ZIP entry path: $rawName"
+        }
+      }
+      $unixType = (([uint32]$entry.ExternalAttributes) -shr 16) -band 0xF000
+      $winAttrs = ([uint32]$entry.ExternalAttributes) -band 0xFFFF
+      if (($unixType -eq 0xA000) -or (($winAttrs -band 0x0400) -ne 0)) {
+        continue
+      }
+      $destPath = [System.IO.Path]::GetFullPath((Join-RudexPath $rootFull $segments))
+      if (-not $destPath.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Blocked Zip-Slip entry escaping extraction directory: $rawName"
+      }
+      if ($isDir) {
+        Assert-NoReparsePointUnderRoot $rootFull $destPath
+        [void][System.IO.Directory]::CreateDirectory($destPath)
+        continue
+      }
+      if ($entry.Length -gt $maxEntryBytes) {
+        throw "ZIP entry exceeds maximum allowed size: $rawName"
+      }
+      $parentDir = [System.IO.Path]::GetDirectoryName($destPath)
+      Assert-NoReparsePointUnderRoot $rootFull $parentDir
+      if (-not [System.IO.Directory]::Exists($parentDir)) {
+        [void][System.IO.Directory]::CreateDirectory($parentDir)
+      }
+      Assert-NoReparsePointUnderRoot $rootFull $destPath
+      $inStream = $entry.Open()
+      $outStream = $null
+      try {
+        $outStream = [System.IO.File]::Open($destPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $entryBytes = [int64]0
+        while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+          $entryBytes += $read
+          $totalBytes += $read
+          if ($entryBytes -gt $maxEntryBytes) {
+            throw "Decompressed ZIP entry exceeds maximum allowed size: $rawName"
+          }
+          if ($totalBytes -gt $maxTotalBytes) {
+            throw "Decompressed archive exceeds maximum allowed total size ($maxTotalBytes bytes)."
+          }
+          $outStream.Write($buffer, 0, $read)
+        }
+      } finally {
+        if ($outStream) { $outStream.Dispose() }
+        if ($inStream) { $inStream.Dispose() }
+      }
+    }
+  } finally {
+    $zip.Dispose()
+  }
+}
+
+function Find-VerifiedRudexPluginDir([string]$ExtractDir, [int]$MaxDepth = 3) {
+  $reparseAttr = [System.IO.FileAttributes]::ReparsePoint
+  $sep = [System.IO.Path]::DirectorySeparatorChar
+  $rootFull = [System.IO.Path]::GetFullPath($ExtractDir).TrimEnd($sep)
+  $rootPrefix = $rootFull + $sep
+  $queue = New-Object System.Collections.Generic.Queue[object]
+  $queue.Enqueue(@{ Dir = $rootFull; Depth = 0 })
+  while ($queue.Count -gt 0) {
+    $cur = $queue.Dequeue()
+    $curDir = [string]$cur.Dir
+    $depth = [int]$cur.Depth
+    if (($depth + 1) -le $MaxDepth) {
+      $candManifest = [System.IO.Path]::Combine($curDir, "plugin.json")
+      if ([System.IO.File]::Exists($candManifest)) {
+        $mAttrs = [System.IO.File]::GetAttributes($candManifest)
+        if (($mAttrs -band $reparseAttr) -eq 0) {
+          $candInstall = Join-RudexPath $curDir @("skills", "rudex", "scripts", "install.js")
+          $candInstallFull = [System.IO.Path]::GetFullPath($candInstall)
+          if (
+            $candInstallFull.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+            [System.IO.File]::Exists($candInstallFull) -and
+            (([System.IO.File]::GetAttributes($candInstallFull) -band $reparseAttr) -eq 0)
+          ) {
+            try {
+              Assert-NoReparsePointUnderRoot $rootFull $candInstallFull
+              $mObj = Get-Content -LiteralPath $candManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+              if ($mObj -and $mObj.name -eq "rudex") {
+                return $curDir
+              }
+            } catch {}
+          }
+        }
+      }
+    }
+    if ($depth -lt ($MaxDepth - 1)) {
+      foreach ($sub in [System.IO.Directory]::GetDirectories($curDir)) {
+        $subAttrs = [System.IO.File]::GetAttributes($sub)
+        if (($subAttrs -band $reparseAttr) -eq 0) {
+          $queue.Enqueue(@{ Dir = $sub; Depth = ($depth + 1) })
+        }
+      }
+    }
+  }
+  return $null
 }
 
 function Assert-SafeRudexBranch([string]$BranchName) {
@@ -473,7 +669,7 @@ function Get-AntigravityGuiProcesses {
     return @(Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
   }
   try {
-    return @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--%' AND CommandLine LIKE '%Antigravity.exe%'))" -ErrorAction SilentlyContinue)
+    return @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--type=%' AND CommandLine LIKE '%Antigravity.exe%'))" -ErrorAction SilentlyContinue)
   } catch {
     return @(Get-Process -Name "Antigravity", "antigravity" -ErrorAction SilentlyContinue)
   }
@@ -514,7 +710,7 @@ function Restart-AntigravityDetached([string]$ExePath) {
         "var fso = new ActiveXObject('Scripting.FileSystemObject');",
         "var sh = new ActiveXObject('WScript.Shell');",
         "var agyExe = `"$escapedExe`";",
-        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--%' AND CommandLine LIKE '%Antigravity.exe%'))`").Count; } catch (e) { return 0; } }",
+        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--type=%' AND CommandLine LIKE '%Antigravity.exe%'))`").Count; } catch (e) { return 0; } }",
         "try {",
         "  try { sh.Run('taskkill /IM Antigravity.exe', 0, true); } catch (e) {}",
         "  WScript.Sleep(1800);",
@@ -648,7 +844,7 @@ function Invoke-RudexUninstallAction([string]$UninstallJsPath, [bool]$ShouldRemo
   }
 }
 
-Write-Host "Rudex v6.4.2 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.4.3 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-RudexPath $LocalRepoRoot @("skills", "rudex", "scripts", "install.js")
@@ -810,13 +1006,12 @@ try {
     Write-Host "[Rudex] SHA-256 verified OK ($($actualSha.Substring(0, 12))...)." -ForegroundColor Green
   }
 
-  Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+  Expand-RudexZipSafe -ZipPath $zipPath -DestDir $extractDir
 
-  $manifest = Get-ChildItem -LiteralPath $extractDir -Filter "plugin.json" -Recurse | Select-Object -First 1
-  if (-not $manifest) {
-    throw "Failed to locate plugin.json inside downloaded archive."
+  $sourceDir = Find-VerifiedRudexPluginDir -ExtractDir $extractDir -MaxDepth 3
+  if (-not $sourceDir) {
+    throw "Failed to locate verified rudex plugin.json with sibling install.js inside downloaded archive."
   }
-  $sourceDir = $manifest.Directory.FullName
   $sourceInstallJs = Join-RudexPath $sourceDir @("skills", "rudex", "scripts", "install.js")
   $sourceUninstallJs = Join-RudexPath $sourceDir @("skills", "rudex", "scripts", "uninstall.js")
   if (-not (Test-Path -LiteralPath $sourceInstallJs)) {

@@ -19,14 +19,14 @@ done
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$_script_path")" && pwd -P)"
 HOOK_JS="$SCRIPT_DIR/rudex-hook.js"
 
-FALLBACK_JSON='{}'
+IS_PRETOOL=0
 _expect_event=0
 for _arg in "$@"; do
   if [ "$_expect_event" -eq 1 ]; then
     _expect_event=0
     case "$_arg" in
       [Pp][Rr][Ee][Tt][Oo][Oo][Ll][Uu][Ss][Ee])
-        FALLBACK_JSON='{"decision":"allow"}'
+        IS_PRETOOL=1
         break
         ;;
     esac
@@ -34,7 +34,7 @@ for _arg in "$@"; do
   fi
   case "$_arg" in
     --[Ee][Vv][Ee][Nn][Tt]=[Pp][Rr][Ee][Tt][Oo][Oo][Ll][Uu][Ss][Ee])
-      FALLBACK_JSON='{"decision":"allow"}'
+      IS_PRETOOL=1
       break
       ;;
     --[Ee][Vv][Ee][Nn][Tt])
@@ -43,8 +43,36 @@ for _arg in "$@"; do
   esac
 done
 
-if [ ! -f "$HOOK_JS" ]; then
+emit_fallback() {
+  FALLBACK_JSON='{}'
+  if [ "$IS_PRETOOL" -eq 1 ]; then
+    FALLBACK_JSON='{"decision":"allow"}'
+    _ud=""
+    if [ -n "${AGY_STUDIO_USER_DATA:-}" ]; then
+      _ud="${AGY_STUDIO_USER_DATA%/}"
+    elif [ "$(uname -s)" = "Darwin" ]; then
+      _ud="$HOME/Library/Application Support/Antigravity"
+    else
+      _ud="${XDG_CONFIG_HOME:-$HOME/.config}/Antigravity"
+    fi
+    _pflag="$_ud/agy_studio_tool_policy.flag"
+    if [ -n "$_ud" ] && [ -f "$_pflag" ]; then
+      _pcontent="$(tr '[:upper:]' '[:lower:]' < "$_pflag" 2>/dev/null || true)"
+      case "$_pcontent" in
+        *readonly*)
+          FALLBACK_JSON='{"decision":"deny","reason":"[Rudex] Hook runtime unavailable while readonly safety policy is active."}'
+          ;;
+        *cautious*)
+          FALLBACK_JSON='{"decision":"force_ask","reason":"[Rudex] Hook runtime unavailable while cautious safety policy is active."}'
+          ;;
+      esac
+    fi
+  fi
   printf '%s\n' "$FALLBACK_JSON"
+}
+
+if [ ! -f "$HOOK_JS" ]; then
+  emit_fallback
   exit 0
 fi
 
@@ -131,7 +159,7 @@ if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
   "$NODE_BIN" "$HOOK_JS" "$@"
   _rc=$?
   if [ "$_rc" -ne 0 ]; then
-    printf '%s\n' "$FALLBACK_JSON"
+    emit_fallback
   fi
   exit 0
 fi
@@ -209,10 +237,10 @@ if [ -n "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
   ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$AGY_BIN" "$HOOK_JS" "$@"
   _rc=$?
   if [ "$_rc" -ne 0 ]; then
-    printf '%s\n' "$FALLBACK_JSON"
+    emit_fallback
   fi
   exit 0
 fi
 
-printf '%s\n' "$FALLBACK_JSON"
+emit_fallback
 exit 0

@@ -408,6 +408,27 @@ function parseAllowedHttpUrl(targetUrl, prevProtocol = "", prevHostname = "") {
             : `Blocked HTTPS URL for untrusted host: ${nextHost}`
         );
       }
+    } else {
+      const hostLow = String(nextHost || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+      if (
+        hostLow === "github.com" ||
+        hostLow === "api.github.com" ||
+        hostLow === "codeload.github.com" ||
+        hostLow === "raw.githubusercontent.com"
+      ) {
+        let decodedPath = parsed.pathname || "/";
+        try {
+          decodedPath = decodeURIComponent(decodedPath);
+        } catch (_decErr) {
+          throw new Error(`Invalid URL encoding in GitHub path: ${parsed.pathname}`);
+        }
+        const normPath = path.posix.normalize(decodedPath).toLowerCase();
+        const ownerRepo = `${REPO_OWNER}/${REPO_NAME}`.toLowerCase();
+        const requiredPrefix = hostLow === "api.github.com" ? `/repos/${ownerRepo}/` : `/${ownerRepo}/`;
+        if (decodedPath.includes("\\") || normPath.includes("/../") || !normPath.startsWith(requiredPrefix)) {
+          throw new Error(`Blocked GitHub URL outside ${REPO_OWNER}/${REPO_NAME}: ${parsed.origin}${parsed.pathname}`);
+        }
+      }
     }
   }
   return parsed;
@@ -799,6 +820,8 @@ async function checkRemoteRelease(opts = {}) {
               if (sumErrMsg) {
                 return { ok: false, rateLimited: false, retryAfter: null, error: `Release SHA-256 verification metadata unavailable: ${sumErrMsg}` };
               }
+            } else if (opts.requireChecksum === true && !canFallbackToBranch) {
+              return { ok: false, rateLimited: false, retryAfter: null, error: "Release SHA-256 verification metadata unavailable: SHA256SUMS.txt asset missing" };
             }
 
             let releaseSummary = "";
@@ -961,6 +984,7 @@ async function checkRemoteRelease(opts = {}) {
     apiErr = apiSettled.reason && apiSettled.reason.message ? apiSettled.reason.message : String(apiSettled.reason);
   }
 
+  let usedAtomFeed = false;
   if (!apiOk && atomFeedUrl) {
     try {
       const feedRes = await httpGetBuffer(atomFeedUrl, {
@@ -972,6 +996,7 @@ async function checkRemoteRelease(opts = {}) {
         const parsedFeed = parseGithubAtomFeed(feedRes.body.toString("utf8"));
         if (parsedFeed && parsedFeed.commitSha) {
           apiOk = true;
+          usedAtomFeed = true;
           nextEtag = "";
           commitSha = parsedFeed.commitSha;
           commitDate = parsedFeed.commitDate;
@@ -1002,14 +1027,17 @@ async function checkRemoteRelease(opts = {}) {
   return {
     ok: true,
     etag: apiOk ? nextEtag : "",
-    remote: {
-      version: finalVersion,
-      commitSha,
-      commitShort: commitSha ? commitSha.slice(0, 7) : "",
-      commitDate,
-      commitMessage,
-      htmlUrl,
-    },
+    remote: Object.assign(
+      {
+        version: finalVersion,
+        commitSha,
+        commitShort: commitSha ? commitSha.slice(0, 7) : "",
+        commitDate,
+        commitMessage,
+        htmlUrl,
+      },
+      usedAtomFeed ? { source: "atom" } : {}
+    ),
   };
 }
 
@@ -1107,8 +1135,14 @@ function extractZipPureNode(zipPath, destDir) {
   const totalEntries = buf.readUInt16LE(eocdPos + 10);
   const cdSize = buf.readUInt32LE(eocdPos + 12);
   const cdOffset = buf.readUInt32LE(eocdPos + 16);
+  const MAX_ZIP_ENTRIES = 5000;
   if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
     throw new Error("ZIP64 archive requires external extractor");
+  }
+  if (totalEntries > MAX_ZIP_ENTRIES) {
+    const e = new Error(`ZIP archive exceeds maximum allowed entry count (${MAX_ZIP_ENTRIES})`);
+    e.fatal = true;
+    throw e;
   }
   if (cdOffset + cdSize > buf.length) {
     throw new Error("Corrupted ZIP central directory bounds");
@@ -1509,7 +1543,7 @@ function writeUpdaterRestartWsh(exePath, opts = {}) {
     "function countAgy() {",
     "  try {",
     "    var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\\\\\.\\\\root\\\\cimv2');",
-    "    var procs = wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--%' AND CommandLine LIKE '%Antigravity.exe%'))\");",
+    "    var procs = wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--type=%' AND CommandLine LIKE '%Antigravity.exe%'))\");",
     "    return procs.Count;",
     "  } catch (e) { return 0; }",
     "}",
@@ -1617,31 +1651,154 @@ async function installUpdateFromZip(opts = {}) {
       maxBytes: MAX_ZIP_BYTES,
     });
 
-    const archiveSha256 = computeFileSha256(zipPath);
-    let verifiedSha256 = false;
-    if (expectedSha256) {
-      onProgress("verifying");
-      const normExpected = String(expectedSha256).trim().toLowerCase();
-      if (!/^[a-f0-9]{64}$/.test(normExpected) || archiveSha256 !== normExpected) {
-        throw new Error(`Update archive SHA-256 checksum mismatch (expected ${normExpected}, got ${archiveSha256})`);
-      }
-      verifiedSha256 = true;
-    } else if (requireChecksum) {
-      throw new Error("Missing SHA-256 checksum for required verified update");
-    }
-
-    const zipSha = extractCommitShaFromText(readZipEocdComment(zipPath)) || String(remoteMeta.commitSha || "");
-
-    onProgress("extracting");
-    const { installJsPath, pluginJson } = extractZipArchive(zipPath, extractDir);
-
-    onProgress("installing");
     const runtimePath = opts.runtimePath || process.execPath;
     const childEnv = Object.assign({}, process.env);
     if (!opts.useSystemNode) {
       childEnv.ELECTRON_RUN_AS_NODE = "1";
       childEnv.ELECTRON_NO_ASAR = "1";
     }
+    const normExpected = expectedSha256 ? String(expectedSha256).trim().toLowerCase() : "";
+    const verifyAndExtractAsync = () => new Promise((resolve, reject) => {
+      if (normExpected) onProgress("verifying");
+      const prepScript = [
+        `"use strict";`,
+        `process.noAsar = true;`,
+        `try {`,
+        `  const mod = require(process.argv[1]);`,
+        `  const zPath = process.argv[2];`,
+        `  const eDir = process.argv[3];`,
+        `  const expSha = process.argv[4] || "";`,
+        `  const reqSha = process.argv[5] === "1";`,
+        `  const archiveSha256 = mod.computeFileSha256(zPath);`,
+        `  let verifiedSha256 = false;`,
+        `  if (expSha) {`,
+        `    if (!/^[a-f0-9]{64}$/.test(expSha) || archiveSha256 !== expSha) {`,
+        `      throw new Error("Update archive SHA-256 checksum mismatch (expected " + expSha + ", got " + archiveSha256 + ")");`,
+        `    }`,
+        `    verifiedSha256 = true;`,
+        `  } else if (reqSha) {`,
+        `    throw new Error("Missing SHA-256 checksum for required verified update");`,
+        `  }`,
+        `  const zipComment = mod.readZipEocdComment(zPath);`,
+        `  process.stdout.write("__RUDEX_PREP_STAGE__=extracting\\n");`,
+        `  const extracted = mod.extractZipArchive(zPath, eDir);`,
+        `  process.stdout.write("__RUDEX_PREP_JSON__=" + JSON.stringify({ archiveSha256, verifiedSha256, zipComment, installJsPath: extracted.installJsPath, pluginJson: extracted.pluginJson }) + "\\n");`,
+        `} catch (err) {`,
+        `  process.stderr.write("__RUDEX_PREP_ERR__=" + JSON.stringify(err && err.message ? err.message : String(err)) + "\\n");`,
+        `  process.exit(1);`,
+        `}`,
+      ].join("\n");
+      const prepEnv = Object.assign({}, process.env);
+      if (!opts.useSystemNode && process.versions && process.versions.electron) {
+        prepEnv.ELECTRON_RUN_AS_NODE = "1";
+        prepEnv.ELECTRON_NO_ASAR = "1";
+      } else if (!opts.useSystemNode) {
+        prepEnv.ELECTRON_RUN_AS_NODE = "1";
+        prepEnv.ELECTRON_NO_ASAR = "1";
+      }
+      const prepTimeoutMs = typeof opts.extractTimeoutMs === "number" ? opts.extractTimeoutMs : 120000;
+      const MAX_PREP_OUT = 1024 * 1024;
+      let stdoutBuf = "";
+      let stderrBuf = "";
+      let extractingNotified = false;
+      let settled = false;
+      let timer = null;
+      const done = (err, val) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (err) reject(err);
+        else resolve(val);
+      };
+      let prepChild;
+      try {
+        prepChild = spawn(
+          runtimePath,
+          ["-e", prepScript, __filename, zipPath, extractDir, normExpected, requireChecksum ? "1" : "0"],
+          { env: prepEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+        );
+      } catch (spawnErr) {
+        done(spawnErr);
+        return;
+      }
+      timer = setTimeout(() => {
+        try { prepChild.kill("SIGKILL"); } catch (_k) {}
+        done(new Error(`Timed out verifying/extracting update archive after ${prepTimeoutMs} ms`));
+      }, prepTimeoutMs);
+      if (timer && typeof timer.unref === "function") timer.unref();
+      if (prepChild.stdout) {
+        prepChild.stdout.on("data", (chunk) => {
+          if (stdoutBuf.length < MAX_PREP_OUT) stdoutBuf += chunk.toString("utf8");
+          if (!extractingNotified && stdoutBuf.includes("__RUDEX_PREP_STAGE__=extracting")) {
+            extractingNotified = true;
+            onProgress("extracting");
+          }
+        });
+      }
+      if (prepChild.stderr) {
+        prepChild.stderr.on("data", (chunk) => {
+          if (stderrBuf.length < MAX_PREP_OUT) stderrBuf += chunk.toString("utf8");
+        });
+      }
+      prepChild.on("error", (err) => done(err));
+      prepChild.on("close", (code) => {
+        const errMatch = /__RUDEX_PREP_ERR__=(.+)/.exec(stderrBuf);
+        if (code !== 0) {
+          if (errMatch) {
+            try { done(new Error(JSON.parse(errMatch[1]))); return; } catch (_pe) {}
+          }
+          done(new Error(`Update archive verify/extract helper failed (code ${code === null ? "null" : code}): ${stderrBuf.trim() || "unknown error"}`));
+          return;
+        }
+        const okMatch = /__RUDEX_PREP_JSON__=(.+)/.exec(stdoutBuf);
+        if (!okMatch) {
+          done(new Error("Update archive verify/extract helper produced no result payload"));
+          return;
+        }
+        try {
+          const res = JSON.parse(okMatch[1]);
+          if (!extractingNotified) onProgress("extracting");
+          done(null, res);
+        } catch (parseErr) {
+          done(parseErr);
+        }
+      });
+    });
+
+    const useSyncFallback = Boolean(opts.syncExtract === true || typeof spawn !== "function");
+    let archiveSha256 = "";
+    let verifiedSha256 = false;
+    let zipComment = "";
+    let installJsPath = "";
+    let pluginJson = null;
+    if (useSyncFallback) {
+      archiveSha256 = computeFileSha256(zipPath);
+      if (normExpected) {
+        onProgress("verifying");
+        if (!/^[a-f0-9]{64}$/.test(normExpected) || archiveSha256 !== normExpected) {
+          throw new Error(`Update archive SHA-256 checksum mismatch (expected ${normExpected}, got ${archiveSha256})`);
+        }
+        verifiedSha256 = true;
+      } else if (requireChecksum) {
+        throw new Error("Missing SHA-256 checksum for required verified update");
+      }
+      zipComment = readZipEocdComment(zipPath);
+      onProgress("extracting");
+      const extractedSync = extractZipArchive(zipPath, extractDir);
+      installJsPath = extractedSync.installJsPath;
+      pluginJson = extractedSync.pluginJson;
+    } else {
+      const prepRes = await verifyAndExtractAsync();
+      archiveSha256 = prepRes.archiveSha256;
+      verifiedSha256 = Boolean(prepRes.verifiedSha256);
+      zipComment = prepRes.zipComment || "";
+      installJsPath = prepRes.installJsPath;
+      pluginJson = prepRes.pluginJson;
+    }
+
+    const zipSha = extractCommitShaFromText(zipComment) || String(remoteMeta.commitSha || "");
+
+    onProgress("installing");
     if (zipSha) childEnv.RUDEX_COMMIT_SHA = zipSha;
     if (remoteMeta.commitDate) childEnv.RUDEX_COMMIT_DATE = String(remoteMeta.commitDate);
     childEnv.RUDEX_ZIP_PATH = zipPath;
@@ -1650,11 +1807,48 @@ async function installUpdateFromZip(opts = {}) {
 
     const instArgs = [installJsPath, "--sync-plugin"];
     if (opts.onExitActivate) instArgs.push("--on-exit-activate");
-    const runRes = spawnSync(runtimePath, instArgs, {
-      env: childEnv,
-      encoding: "utf8",
-      timeout: 90000,
-      windowsHide: true,
+    const runRes = await new Promise((resolve) => {
+      const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      let timer = null;
+      const finish = (res) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(res);
+      };
+      let child;
+      try {
+        child = spawn(runtimePath, instArgs, {
+          env: childEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
+      } catch (spawnErr) {
+        finish({ status: null, stdout: "", stderr: "", error: spawnErr });
+        return;
+      }
+      timer = setTimeout(() => {
+        try { child.kill(); } catch (_k) {}
+        finish({ status: null, stdout, stderr, error: new Error("Installer timed out after 90000 ms") });
+      }, 90000);
+      if (timer && typeof timer.unref === "function") timer.unref();
+      if (child.stdout) {
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk) => {
+          if (stdout.length < MAX_CAPTURE_BYTES) stdout += chunk.slice(0, MAX_CAPTURE_BYTES - stdout.length);
+        });
+      }
+      if (child.stderr) {
+        child.stderr.setEncoding("utf8");
+        child.stderr.on("data", (chunk) => {
+          if (stderr.length < MAX_CAPTURE_BYTES) stderr += chunk.slice(0, MAX_CAPTURE_BYTES - stderr.length);
+        });
+      }
+      child.on("error", (err) => finish({ status: null, stdout, stderr, error: err }));
+      child.on("close", (code) => finish({ status: code, stdout, stderr, error: null }));
     });
     if (runRes.error || runRes.status !== 0) {
       const errOut = (runRes.stderr || runRes.stdout || "").trim();

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.4.2 -- Uninstaller for macOS & Linux (Restores Stock English UI)
+# Rudex v6.4.3 -- Uninstaller for macOS & Linux (Restores Stock English UI)
 # =============================================================================
 set -e
 
 echo "========================================================"
-echo "  Rudex v6.4.2 -- Uninstaller (Restore English UI)"
+echo "  Rudex v6.4.3 -- Uninstaller (Restore English UI)"
 echo "========================================================"
 echo ""
 
@@ -457,6 +457,26 @@ if [ "$WAS_RUNNING" -eq 1 ] && ! is_inside_antigravity; then
   fi
 fi
 
+write_uninstall_tombstone() {
+  local ud=""
+  if [ -n "${AGY_STUDIO_USER_DATA:-}" ]; then
+    ud="${AGY_STUDIO_USER_DATA%/}"
+  elif [ "$(uname -s)" = "Darwin" ]; then
+    ud="$TARGET_USER_HOME/Library/Application Support/Antigravity"
+  else
+    ud="${XDG_CONFIG_HOME:-$TARGET_USER_HOME/.config}/Antigravity"
+  fi
+  [ -n "$ud" ] || return 0
+  if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && command -v sudo >/dev/null 2>&1; then
+    sudo -u "$SUDO_USER" sh -c 'mkdir -p "$1" && [ ! -L "$1/rudex_uninstalled.flag" ] && printf "1\n" > "$1/rudex_uninstalled.flag"' _ "$ud" 2>/dev/null || true
+  else
+    mkdir -p "$ud" 2>/dev/null || true
+    if [ -d "$ud" ] && [ ! -L "$ud/rudex_uninstalled.flag" ]; then
+      printf '1\n' > "$ud/rudex_uninstalled.flag" 2>/dev/null || true
+    fi
+  fi
+}
+
 echo "[Rudex] Restoring stock English Antigravity UI..."
 u_arg="--remove-plugin"
 if [ "$KEEP_PLUGIN" -eq 1 ]; then
@@ -464,9 +484,11 @@ if [ "$KEEP_PLUGIN" -eq 1 ]; then
 fi
 
 if [ "$NEEDS_SUDO" -eq 1 ]; then
+  write_uninstall_tombstone
   run_js_as_sudo "$RES_DIR" "$UNINSTALL_JS" --resources-only
   run_js "$UNINSTALL_JS" "$u_arg"
 elif [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && command -v sudo >/dev/null 2>&1; then
+  write_uninstall_tombstone
   if [ -n "$RES_DIR" ] && [ -d "$RES_DIR" ]; then
     HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" run_js "$UNINSTALL_JS" --resources-only
   fi

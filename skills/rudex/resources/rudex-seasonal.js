@@ -557,7 +557,7 @@ function normalizeSeasonalModeConfig(raw, mode, defaults, palettes) {
   const uiStyle = uiRaw === "claude-code" || uiRaw === "codex" || uiRaw === "opencode" ? uiRaw : "antigravity";
   const pmRaw = typeof src.pileMode === "string" ? src.pileMode.trim().toLowerCase() : "";
   const validPm = pmRaw === "none" || pmRaw === "light" || pmRaw === "heavy" ? pmRaw : "";
-  const pileMode = src.pile === false ? "none" : (validPm || defaults.pileMode);
+  const pileMode = validPm || (src.pile === false ? "none" : defaults.pileMode);
   const pile = pileMode !== "none";
 
   return {
@@ -830,6 +830,7 @@ function createAutumnLeavesEngine(opts) {
     if (!root || typeof root.getAttribute !== "function") return false;
     return (
       root.getAttribute("data-rudex-modal-open") === "1" ||
+      root.getAttribute("data-rudex-native-modal-open") === "1" ||
       root.getAttribute("data-rudex-annotator-open") === "1" ||
       root.getAttribute("data-rudex-animating") === "1"
     );
@@ -5976,7 +5977,7 @@ function createAutumnLeavesEngine(opts) {
         modalPauseObserver = new win.MutationObserver(syncHostModalPause);
         modalPauseObserver.observe(doc.documentElement, {
           attributes: true,
-          attributeFilter: ["data-rudex-modal-open", "data-rudex-annotator-open", "data-rudex-animating"],
+          attributeFilter: ["data-rudex-modal-open", "data-rudex-native-modal-open", "data-rudex-annotator-open", "data-rudex-animating"],
         });
       } catch (_e) {
         modalPauseObserver = null;
@@ -6549,23 +6550,39 @@ function createAutumnLeavesEngine(opts) {
           } else if (entry.snowDrift && mCur) {
             resampleDriftIfNeeded(entry.snowDrift, mCur.compact ? 68 : 96, getSnowDriftMaxH(mCur.compact));
           }
-        } else if (config.mode === "autumn" && pileModeChanged) {
-          const isLightNow = config.pileMode === "light";
-          entry.topUpHeavyPile = !isLightNow && prev.pileMode === "light";
-          for (let i = 0; i < entry.pile.length; i += 1) {
-            const p = entry.pile[i];
-            if (isLightNow) {
-              p.maxAge = rand(11, 20);
-              p.age = Math.min(p.age || 0, p.maxAge * rand(0.15, 0.85));
-              p.retireRate = 0.34;
-            } else {
-              p.maxAge = 0;
-              p.retireRate = 0.58;
+        } else if (config.mode === "autumn") {
+          if (pileModeChanged) {
+            const isLightNow = config.pileMode === "light";
+            entry.topUpHeavyPile = !isLightNow && prev.pileMode === "light";
+            for (let i = 0; i < entry.pile.length; i += 1) {
+              const p = entry.pile[i];
+              if (isLightNow) {
+                p.maxAge = rand(11, 20);
+                p.age = Math.min(p.age || 0, p.maxAge * rand(0.15, 0.85));
+                p.retireRate = 0.34;
+              } else {
+                p.maxAge = 0;
+                p.retireRate = 0.58;
+              }
+            }
+          }
+          if (pileAmountChanged || pileModeChanged) {
+            const mCur = entry.metrics;
+            if (!entry.leafDrift && mCur) {
+              entry.leafDrift = createLeafDrift(entry);
+            } else if (entry.leafDrift && mCur) {
+              const wantN = mCur.compact ? 60 : 88;
+              const wantMaxH = getLeafDriftMaxH(mCur.compact) || (mCur.compact ? 1.8 : 2.6);
+              resampleDriftIfNeeded(entry.leafDrift, wantN, wantMaxH, true);
             }
           }
         }
       }
-      entry.metricsDirty = true;
+      if (modeChanged || fallHeightDelta !== 0 || prev.uiStyle !== config.uiStyle || !entry.metrics) {
+        entry.metricsDirty = true;
+      } else {
+        reconcileParticleCounts(entry);
+      }
     });
 
     syncAnchors();

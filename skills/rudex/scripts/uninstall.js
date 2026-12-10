@@ -12,6 +12,7 @@ const {
   getUserDataDir,
   findBackups,
   hasValidAsarHeader,
+  hashFileSha256,
   acquireInstallLock,
   releaseInstallLock,
   scheduleDetachedRelaunch,
@@ -40,6 +41,8 @@ function startsWithAsarPicklePrefix(filePath) {
 
 const WATCHER_FILE_PATTERNS = [
   /^rudex-post-app-update(?:-[^\\/]+)?\.(?:sh|lock|cmd|log|js|vbs)$/i,
+  /^rudex-post-upd-[^\\/]+$/i,
+  /^rudex-live-cleanup-[^\\/]+\.js$/i,
   /^rudex-on-exit-activate(?:-[^\\/]+)?\.(?:sh|lock|cmd|log|js|vbs)$/i,
   /^rudex-activate-[^\\/]+\.cmd$/i,
   /^rudex-update-restart-[^\\/]+\.(?:cmd|js)$/i,
@@ -169,11 +172,17 @@ function stripRudexMcpEntries(mcpJsonPath, opts) {
     const tmpPath = `${mcpJsonPath}.rudex-tmp-${process.pid}-${Date.now()}`;
     const serialized = JSON.stringify(obj, null, 2) + "\n";
     try {
-      fs.writeFileSync(tmpPath, serialized, "utf8");
+      fs.writeFileSync(tmpPath, serialized, { encoding: "utf8", mode: 0o600 });
+      if (process.platform !== "win32") {
+        try { fs.chmodSync(tmpPath, 0o600); } catch (_cm) {}
+      }
       fs.renameSync(tmpPath, mcpJsonPath);
     } catch (_rn) {
       try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_u) {}
-      fs.writeFileSync(mcpJsonPath, serialized, "utf8");
+      fs.writeFileSync(mcpJsonPath, serialized, { encoding: "utf8", mode: 0o600 });
+    }
+    if (process.platform !== "win32") {
+      try { fs.chmodSync(mcpJsonPath, 0o600); } catch (_cm) {}
     }
     return true;
   } catch (_e) {
@@ -235,6 +244,27 @@ function runUninstall(options = {}) {
     : "";
   const geminiConfigDir = envCfgDir ? path.resolve(envCfgDir) : path.join(effHome, ".gemini", "config");
   const pluginsBase = path.join(geminiConfigDir, "plugins");
+  const shouldRemovePlugin = options.keepPlugin === true
+    ? false
+    : (typeof options.removePlugin === "boolean" ? options.removePlugin : true);
+  const writeUninstallTombstones = (reason) => {
+    const payload = JSON.stringify({ uninstalledAt: new Date().toISOString(), reason: reason || "uninstall" }) + "\n";
+    const rudexPluginDir = path.join(pluginsBase, "rudex");
+    if (fs.existsSync(rudexPluginDir)) {
+      try {
+        fs.writeFileSync(path.join(rudexPluginDir, ".rudex-uninstalled"), payload, "utf8");
+      } catch (_te) {}
+    }
+    if (userDataDir && fs.existsSync(userDataDir)) {
+      try {
+        fs.writeFileSync(path.join(userDataDir, "rudex_uninstalled.flag"), payload, "utf8");
+      } catch (_ue) {}
+    }
+  };
+  // Write tombstone upfront (when not resourcesOnly) to close any mid-uninstall auto-repatch race window
+  if (!options.resourcesOnly) {
+    writeUninstallTombstones(shouldRemovePlugin ? "uninstall-starting-full" : "uninstall-starting-keep-plugin");
+  }
 
   let restored = false;
   let hadResourceError = false;
@@ -327,13 +357,30 @@ function runUninstall(options = {}) {
             chosenBackup && typeof hasValidAsarHeader === "function" && hasValidAsarHeader(chosenBackup.path)
           );
 
+          const MAX_ASAR_HASH_BYTES = 256 * 1024 * 1024;
+          const expectedSourceHash =
+            patchMeta &&
+            (!info.appVersion || !patchMeta.appVersion || info.appVersion === patchMeta.appVersion) &&
+            typeof patchMeta.sourceAsarHash === "string" &&
+            /^[a-f0-9]{64}$/i.test(patchMeta.sourceAsarHash.trim())
+              ? patchMeta.sourceAsarHash.trim().toLowerCase()
+              : "";
+          const backupHashMismatch = Boolean(
+            chosenBackup &&
+            expectedSourceHash &&
+            backupSize > 0 &&
+            backupSize <= MAX_ASAR_HASH_BYTES &&
+            typeof hashFileSha256 === "function" &&
+            String(hashFileSha256(chosenBackup.path) || "").toLowerCase() !== expectedSourceHash
+          );
+
           const existingAsarSize = getFileSizeSafe(info.asarPath);
           const existingIsRealAsar = Boolean(
             existingAsarSize > 0 && typeof hasValidAsarHeader === "function" && hasValidAsarHeader(info.asarPath)
           );
           const hasValidAsar =
             existingAsarSize > 0 &&
-            (expectedMetaSize <= 0 || existingAsarSize === expectedMetaSize) &&
+            (expectedMetaSize > 0 ? existingAsarSize === expectedMetaSize : existingIsRealAsar) &&
             (!backupIsRealAsar || existingIsRealAsar);
 
           const requireAsarHeader = Boolean(
@@ -361,6 +408,11 @@ function runUninstall(options = {}) {
                 `Warning: backup "${chosenBackup.name}" failed ASAR header verification; refusing to overwrite app.asar or remove patch metadata.`
               );
               hadResourceError = true;
+            } else if (backupHashMismatch) {
+              console.warn(
+                `Warning: backup "${chosenBackup.name}" SHA-256 does not match recorded sourceAsarHash; refusing to overwrite app.asar or remove patch metadata.`
+              );
+              hadResourceError = true;
             } else {
               preCheckPassed = true;
               expectedAsarSize = expectedMetaSize > 0 ? expectedMetaSize : backupSize;
@@ -386,12 +438,19 @@ function runUninstall(options = {}) {
 
           // Remove patched appDir and backups only when pre-checks passed AND stock app.asar is verified on disk
           const curAsarSize = getFileSizeSafe(info.asarPath);
-          const headerOk = (!backupIsRealAsar && !requireAsarHeader) || hasValidAsarHeader(info.asarPath);
+          const headerOk = (!backupIsRealAsar && !requireAsarHeader && expectedAsarSize > 0) || hasValidAsarHeader(info.asarPath);
+          const restoredHashOk =
+            !restored ||
+            !expectedSourceHash ||
+            curAsarSize > MAX_ASAR_HASH_BYTES ||
+            typeof hashFileSha256 !== "function" ||
+            String(hashFileSha256(info.asarPath) || "").toLowerCase() === expectedSourceHash;
           const asarVerified =
             preCheckPassed &&
             !hadResourceError &&
             curAsarSize > 0 &&
             headerOk &&
+            restoredHashOk &&
             (expectedAsarSize > 0 ? curAsarSize === expectedAsarSize : true);
           if (asarVerified) {
             if (metaBakPath) {
@@ -453,7 +512,7 @@ function runUninstall(options = {}) {
   try {
     if (fs.existsSync(effTmp)) {
       for (const ent of fs.readdirSync(effTmp, { withFileTypes: true })) {
-        if (ent.isDirectory() && /^rudex-act-/.test(ent.name)) {
+        if (ent.isDirectory() && /^(?:rudex-act-|rudex-post-upd-)/.test(ent.name)) {
           const d = path.join(effTmp, ent.name);
           cleanWatcherArtifactsInDir(d);
           try {
@@ -628,27 +687,8 @@ function runUninstall(options = {}) {
     if (stripRudexMcpEntries(mcpFile, { platform: effPlatform })) console.log(`Cleaned Rudex MCP entries in ${mcpFile}`);
   }
 
-  const writeUninstallTombstones = (reason) => {
-    const payload = JSON.stringify({ uninstalledAt: new Date().toISOString(), reason: reason || "uninstall" }) + "\n";
-    const rudexPluginDir = path.join(pluginsBase, "rudex");
-    if (fs.existsSync(rudexPluginDir)) {
-      try {
-        fs.writeFileSync(path.join(rudexPluginDir, ".rudex-uninstalled"), payload, "utf8");
-      } catch (_te) {}
-    }
-    if (userDataDir && fs.existsSync(userDataDir)) {
-      try {
-        fs.writeFileSync(path.join(userDataDir, "rudex_uninstalled.flag"), payload, "utf8");
-      } catch (_ue) {}
-    }
-  };
-
   // Default uninstall performs full removal (UI + plugins/rudex + plugin_data/rudex + mcp/rudex_pc).
   // Pass --keep-plugin (or keepPlugin: true / removePlugin: false) for UI-only rollback.
-  const shouldRemovePlugin = options.keepPlugin === true
-    ? false
-    : (typeof options.removePlugin === "boolean" ? options.removePlugin : true);
-
   if (shouldRemovePlugin) {
     let rudexStillExists = false;
     for (const name of ["rudex", "antigravity-ru"]) {

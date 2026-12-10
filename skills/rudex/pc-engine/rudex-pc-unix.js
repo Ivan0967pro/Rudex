@@ -342,12 +342,38 @@ function escapeWaylandTitleRegex(raw) {
 
 const stripOuterQuotesGlobal = (v) => String(v || "").trim().replace(/^["']+|["']+$/g, "").trim();
 
-const BLOCKED_UNIX_INTERP_RE = /^(?:sh|r?bash|zsh|dash|ash|ksh\d*|mksh|pdksh|csh|tcsh|fish|osascript|python(?:\d+(?:\.\d+)*)?|pythonw(?:\d+(?:\.\d+)*)?|pypy(?:\d+(?:\.\d+)*)?|perl(?:\d+(?:\.\d+)*)?|ruby(?:\d+(?:\.\d+)*)?|irb(?:\d+(?:\.\d+)*)?|php(?:\d+(?:\.\d+)*)?|node(?:js)?(?:\d+(?:\.\d+)*)?|deno|bun|env|pwsh|powershell|cmd|wscript|cscript|mshta|awk|gawk|mawk|nawk|sed|gsed|lua(?:\d+(?:\.\d+)*)?|tclsh(?:\d+(?:\.\d+)*)?|wish(?:\d+(?:\.\d+)*)?|timeout|nice|ionice|nohup|setsid|stdbuf|chrt|taskset|busybox|xargs|script|expect|doas|sudo|pkexec|su|screen|tmux|find|gdb|lldb|strace|ltrace|eval|exec|gnome-terminal(?:-server)?|konsole|xterm|alacritty|kitty|wezterm(?:-gui)?|xfce4-terminal|mate-terminal|tilix|terminator|urxvt|rxvt(?:-unicode)?|foot|st|ghostty|terminal|iterm|iterm2|warp|hyper|xdg-open|gio|open|flatpak-spawn|systemd-run|script\s+editor|automator|shortcuts|ssh|git|curl|wget|npm|npx|java|dotnet|make|tar|docker|podman|flock|unshare|nsenter|watch|time|vim|nvim|emacs)(?:\.exe|\.app)?$/i;
+const BLOCKED_UNIX_INTERP_RE = /^(?:sh|r?bash|zsh|dash|ash|ksh\d*|mksh|pdksh|csh|tcsh|fish|osascript|python(?:\d+(?:\.\d+)*)?|pythonw(?:\d+(?:\.\d+)*)?|pypy(?:\d+(?:\.\d+)*)?|perl(?:\d+(?:\.\d+)*)?|ruby(?:\d+(?:\.\d+)*)?|irb(?:\d+(?:\.\d+)*)?|php(?:\d+(?:\.\d+)*)?|node(?:js)?(?:\d+(?:\.\d+)*)?|deno|bun|env|pwsh|powershell|cmd|wscript|cscript|mshta|awk|gawk|mawk|nawk|sed|gsed|lua(?:\d+(?:\.\d+)*)?|tclsh(?:\d+(?:\.\d+)*)?|wish(?:\d+(?:\.\d+)*)?|timeout|nice|ionice|nohup|setsid|stdbuf|chrt|taskset|busybox|xargs|script|expect|doas|sudo|pkexec|su|screen|tmux|find|gdb|lldb|strace|ltrace|eval|exec|gnome-terminal(?:-server)?|konsole|xterm|alacritty|kitty|wezterm(?:-gui)?|xfce4-terminal|mate-terminal|tilix|terminator|urxvt|rxvt(?:-unicode)?|foot|st|ghostty|terminal|iterm|iterm2|warp|hyper|xdg-open|gio|open|flatpak|flatpak-spawn|bwrap|systemd-run|script\s+editor|automator|shortcuts|ssh|ssh-keygen|scp|sftp|rsync|socat|nc|ncat|openssl|cp|mv|rm|chmod|chown|ln|dd|tee|truncate|mkfifo|git|curl|wget|npm|npx|java|dotnet|make|tar|docker|podman|flock|unshare|nsenter|watch|time|vi|vim|nvim|emacs|cc|(?:gcc|clang)(?:-\d+(?:\.\d+)*)?|ld-linux[^/\\]*\.so[^/\\]*|ld\.so[^/\\]*|ld-musl[^/\\]*\.so[^/\\]*)(?:\.exe|\.app)?$/i;
+const DANGEROUS_UNIX_LAUNCHER_FLAG_RE = /^--(?:gpu-launcher|renderer-cmd-prefix|utility-cmd-prefix|browser-subprocess-path|no-sandbox|remote-debugging-port|load-extension|ppapi-plugin-launcher|nacl-loader-cmd-prefix|ms-enable-electron-run-as-node)(?:=|$)/i;
 const BLOCKED_UNIX_SCRIPT_RE = /\.(?:sh|bash|zsh|ksh|csh|tcsh|fish|py|pyw|pl|pm|rb|js|mjs|cjs|ts|php|lua|tcl|command|scpt|applescript|bat|cmd|ps1|vbs|hta)$/i;
 const DANGEROUS_DESKTOP_ENV_RE = /^(?:LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|DYLD_FRAMEWORK_PATH|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV|ZDOTDIR|GIT_SSH_COMMAND|GLIBC_TUNABLES|GTK_MODULES|QT_PLUGIN_PATH|IFS|PATH|GCONV_PATH|HOSTALIASES|SHELLOPTS|PS4)$/i;
 const UNSAFE_IM_CODER_RE = /^(?:ephemeral|url|https?|ftp|file|msl|mvg|label|caption|txt|text|pango|inline|data|fd|clip|clipboard|pattern|plasma|gradient|radial-gradient|xc|canvas|null|info|histogram|json|sparse-color|show|win|x|vid|tile|stegano|mpr|mpc|pipe):/i;
 
-function isBlockedUnixInterp(binPath, fsOverride) {
+function resolvePathCandidates(cmdName, envOverride) {
+  const envSrc = envOverride && typeof envOverride === "object" ? envOverride : process.env;
+  const rawPath = String((envSrc && (envSrc.PATH || envSrc.Path)) || "");
+  if (!rawPath) return [];
+  const delim = rawPath.includes(";") && !rawPath.includes(":") ? ";" : ":";
+  const out = [];
+  const seen = new Set();
+  for (const part of rawPath.split(delim)) {
+    const dir = stripOuterQuotesGlobal(part);
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    out.push(path.join(dir, cmdName));
+  }
+  return out;
+}
+
+function findDangerousUnixLauncherFlag(argsList) {
+  if (!Array.isArray(argsList)) return "";
+  for (let i = 0; i < argsList.length; i += 1) {
+    const tok = stripOuterQuotesGlobal(argsList[i]);
+    if (tok && DANGEROUS_UNIX_LAUNCHER_FLAG_RE.test(tok)) return tok.split("=")[0];
+  }
+  return "";
+}
+
+function isBlockedUnixInterp(binPath, fsOverride, envOverride) {
   const clean = stripOuterQuotesGlobal(binPath).replace(/[\\/]+$/, "");
   if (!clean) return false;
   const checkBase = (candidate) => {
@@ -363,12 +389,27 @@ function isBlockedUnixInterp(binPath, fsOverride) {
         const real = fsImpl.realpathSync(clean);
         if (real && checkBase(real)) return true;
       }
+      if (!hasSep) {
+        const pathCands = resolvePathCandidates(clean, envOverride);
+        for (let i = 0; i < pathCands.length; i += 1) {
+          const cand = pathCands[i];
+          try {
+            if (typeof fsImpl.statSync === "function") {
+              if (!fsImpl.statSync(cand).isFile()) continue;
+            } else if (typeof fsImpl.existsSync === "function" && !fsImpl.existsSync(cand)) {
+              continue;
+            }
+            const real = fsImpl.realpathSync(cand);
+            if (real && checkBase(real)) return true;
+          } catch (_e2) {}
+        }
+      }
     }
   } catch (_e) {}
   return false;
 }
 
-function isBlockedUnixScript(fileOrUrl, fsOverride) {
+function isBlockedUnixScript(fileOrUrl, fsOverride, envOverride) {
   let p = stripOuterQuotesGlobal(fileOrUrl);
   if (!p) return false;
   if (/^file:\/\//i.test(p)) {
@@ -388,6 +429,21 @@ function isBlockedUnixScript(fileOrUrl, fsOverride) {
       if (hasSep || (typeof fsImpl.existsSync === "function" && fsImpl.existsSync(p))) {
         const real = fsImpl.realpathSync(p);
         if (real && BLOCKED_UNIX_SCRIPT_RE.test(String(real).replace(/\.+$/, ""))) return true;
+      }
+      if (!hasSep) {
+        const pathCands = resolvePathCandidates(p, envOverride);
+        for (let i = 0; i < pathCands.length; i += 1) {
+          const cand = pathCands[i];
+          try {
+            if (typeof fsImpl.statSync === "function") {
+              if (!fsImpl.statSync(cand).isFile()) continue;
+            } else if (typeof fsImpl.existsSync === "function" && !fsImpl.existsSync(cand)) {
+              continue;
+            }
+            const real = fsImpl.realpathSync(cand);
+            if (real && BLOCKED_UNIX_SCRIPT_RE.test(String(real).replace(/\.+$/, ""))) return true;
+          } catch (_e2) {}
+        }
       }
     }
   } catch (_e) {}
@@ -2469,8 +2525,8 @@ function createEngine(deps) {
     if (!cleanTarget) return { ok: false, error: "target is required" };
     const isHttpUrl = /^https?:\/\//i.test(cleanTarget) || /^about:blank$/i.test(cleanTarget);
     const isSteamUrl = /^steam:\/\/rungameid\/\d+$/i.test(cleanTarget);
-    const isAnyUri = /^[a-z][a-z0-9+.-]*:\/\//i.test(cleanTarget) || /^about:/i.test(cleanTarget);
-    const isWinDrivePath = /^[a-zA-Z]:[\\/]/.test(cleanTarget);
+    const isWinDrivePath = /^[a-z]:[\\/]/i.test(cleanTarget);
+    const isAnyUri = !isWinDrivePath && /^[a-z][a-z0-9+.-]*:/i.test(cleanTarget);
     const isUrl = isHttpUrl || isSteamUrl;
 
     let argsArr = [];
@@ -2484,12 +2540,18 @@ function createEngine(deps) {
     if (!pcCfg.allowHostShell && isAnyUri && !isUrl && !isWinDrivePath) {
       return { ok: false, error: `Launching disallowed URI scheme '${cleanTarget.split(":")[0]}:' requires allowHostShell: true in rudex_pc_config.json.` };
     }
+    if (!pcCfg.allowHostShell) {
+      const badArgFlag = findDangerousUnixLauncherFlag(argsArr);
+      if (badArgFlag) {
+        return { ok: false, error: `Launching with restricted flag '${badArgFlag}' requires allowHostShell: true in rudex_pc_config.json.` };
+      }
+    }
     const checkShellLaunchPolicy = (binPath) => {
       if (pcCfg.allowHostShell) return null;
-      if (isBlockedUnixScript(binPath, fsMod)) {
+      if (isBlockedUnixScript(binPath, fsMod, envObj)) {
         return { ok: false, error: `Launching script file '${path.basename(binPath.replace(/[?#].*$/, ""))}' requires allowHostShell: true in rudex_pc_config.json.` };
       }
-      if (isBlockedUnixInterp(binPath, fsMod)) {
+      if (isBlockedUnixInterp(binPath, fsMod, envObj)) {
         return { ok: false, error: `Launching shell/script interpreter '${path.basename(stripOuterQuotesGlobal(binPath).replace(/[\\/]+$/, "")).toLowerCase()}' requires allowHostShell: true in rudex_pc_config.json.` };
       }
       return null;
@@ -2586,6 +2648,12 @@ function createEngine(deps) {
       const cmdArgs = parts.slice(idx + 1).concat(argsArr);
       const desktopErr = checkShellLaunchPolicy(bin);
       if (desktopErr) return desktopErr;
+      if (!pcCfg.allowHostShell) {
+        const badDesktopFlag = findDangerousUnixLauncherFlag(cmdArgs);
+        if (badDesktopFlag) {
+          return { ok: false, error: `Desktop entry uses restricted flag '${badDesktopFlag}', which requires allowHostShell: true in rudex_pc_config.json.` };
+        }
+      }
       const sp = safeSpawnDetached(bin, cmdArgs, desktopEnv);
       return { ok: sp.ok, platform, matched: best.name, launched: bin, args: cmdArgs, background: bg, error: sp.error };
     }
@@ -3035,7 +3103,10 @@ function createEngine(deps) {
           return { ok: r.ok, platform, backend: "hyprctl", action, target: idArg, error: r.ok ? undefined : r.stderr };
         }
         if (action === "maximize") {
-          runCmd("hyprctl", ["dispatch", "focuswindow", sel], 3000);
+          const fr = runCmd("hyprctl", ["dispatch", "focuswindow", sel], 3000);
+          if (!fr.ok) {
+            return { ok: false, platform, backend: "hyprctl", action, target: idArg, error: fr.stderr || `Failed to focus Hyprland window '${idArg}' before maximize.` };
+          }
           const r = runCmd("hyprctl", ["dispatch", "fullscreen", "1"], 4000);
           return { ok: r.ok, platform, backend: "hyprctl", action, target: idArg, error: r.ok ? undefined : r.stderr };
         }
@@ -3107,8 +3178,9 @@ function createEngine(deps) {
       return { ok: r.ok, platform, action, target: idArg, error: r.ok ? undefined : r.stderr };
     }
     if (action === "minimize") {
+      const safeX11Name = `^${escapeWaylandTitleRegex(idArg.replace(/[\r\n\0]/g, ""))}$`;
       const r = hasBin("xdotool")
-        ? runCmd("xdotool", useIdFlag ? ["windowminimize", "--", xdotoolId] : ["search", "--name", "--", idArg, "windowminimize"], 4000)
+        ? runCmd("xdotool", useIdFlag ? ["windowminimize", "--", xdotoolId] : ["search", "--limit", "1", "--name", "--", safeX11Name, "windowminimize"], 4000)
         : runCmd("wmctrl", (flag ? [flag] : []).concat(["-r", wmctrlId, "-b", "add,hidden"]), 4000);
       return { ok: r.ok, platform, action, target: idArg, error: r.ok ? undefined : r.stderr };
     }
@@ -3601,13 +3673,14 @@ function createEngine(deps) {
                 ffArgs.push(convFile);
                 convOk = runCmd("ffmpeg", ffArgs, 8000).ok && fsMod.existsSync(convFile);
               }
-              if (!convOk && hasBin("convert") && !isUnsafeImageMagickPath(outFile) && !isUnsafeImageMagickPath(convFile)) {
+              const imShotBin = !convOk ? (hasBin("magick") ? "magick" : (hasBin("convert") ? "convert" : "")) : "";
+              if (!convOk && imShotBin && !isUnsafeImageMagickPath(outFile) && !isUnsafeImageMagickPath(convFile)) {
                 try { if (fsMod.existsSync(convFile)) fsMod.unlinkSync(convFile); } catch (_cu) {}
-                const imArgs = [outFile];
+                const imArgs = [path.resolve(String(outFile))];
                 if (needResize) imArgs.push("-resize", `${maxWidth}x>`);
                 if (wantJpeg) imArgs.push("-quality", String(qVal));
-                imArgs.push(convFile);
-                convOk = runCmd("convert", imArgs, 8000).ok && fsMod.existsSync(convFile);
+                imArgs.push(path.resolve(String(convFile)));
+                convOk = runCmd(imShotBin, imArgs, 8000).ok && fsMod.existsSync(convFile);
               }
             }
             if (convOk) {
@@ -5162,7 +5235,10 @@ function createEngine(deps) {
       const sp = safeSpawnDetached(cleanApp, ["--", resolvedFile]);
       if (sp.ok) return { opened: true, app: cleanApp };
     }
-    const sp = safeSpawnDetached("xdg-open", ["--", resolvedFile]);
+    if (!resolvedFile.startsWith("/")) {
+      return { opened: false, app: "", error: "Refused non-absolute image path for xdg-open." };
+    }
+    const sp = safeSpawnDetached("xdg-open", [resolvedFile]);
     return { opened: sp.ok, app: sp.ok ? "xdg-open" : "" };
   };
 
@@ -5185,8 +5261,9 @@ function createEngine(deps) {
         if (hasBin("python3")) {
           ok = runCmd("python3", ["-c", "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2])", resolvedImg, tmpPng], 8000).ok;
         }
-        if (!ok && hasBin("convert") && !isUnsafeImageMagickPath(resolvedImg) && !isUnsafeImageMagickPath(tmpPng)) {
-          ok = runCmd("convert", ["--", resolvedImg, tmpPng], 8000).ok;
+        const imBin = !ok ? (hasBin("magick") ? "magick" : (hasBin("convert") ? "convert" : "")) : "";
+        if (!ok && imBin && !isUnsafeImageMagickPath(resolvedImg) && !isUnsafeImageMagickPath(tmpPng)) {
+          ok = runCmd(imBin, [resolvedImg, tmpPng], 8000).ok;
         }
         if (!ok && hasBin("ffmpeg")) {
           ok = runCmd("ffmpeg", ["-y", "-i", resolvedImg, tmpPng], 8000).ok;

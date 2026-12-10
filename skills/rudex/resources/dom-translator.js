@@ -87,7 +87,6 @@ function createDomTranslator(options) {
   const FLUSH_BURST_COOLDOWN_MS = 1000;
   const MAX_ANCESTOR_DEPTH = 128;
 
-  let isInternalWrite = false;
   let bypassBurstLimit = false;
   let destroyed = false;
   let isDestroying = false;
@@ -229,24 +228,60 @@ function createDomTranslator(options) {
     return false;
   }
 
-  function resolveCustomLabel(origCore, el, precomputedRu) {
+  function isSingleLabelSlotDescendant(ancestor, node) {
+    if (!ancestor || !node) return false;
+    if (ancestor === node) return true;
+    let cur = node;
+    while (cur && cur !== ancestor) {
+      const p = cur.parentElement;
+      if (!p) return false;
+      const chs = p.childNodes;
+      if (chs && chs.length > 1) {
+        let textSlots = 0;
+        for (let i = 0; i < chs.length; i += 1) {
+          const c = chs[i];
+          if (!c) continue;
+          if (c.nodeType === 3) {
+            if (String(c.nodeValue || "").trim()) textSlots += 1;
+          } else if (c.nodeType === 1) {
+            const tag = c.tagName ? c.tagName.toUpperCase() : "";
+            if (tag === "SVG" || tag === "IMG" || tag === "PATH" || tag === "BR" || tag === "HR") continue;
+            if (getAttrSafe(c, "aria-hidden") === "true") continue;
+            if (String(c.textContent || "").trim()) textSlots += 1;
+          }
+          if (textSlots > 1) return false;
+        }
+      }
+      cur = p;
+    }
+    return cur === ancestor;
+  }
+
+  function resolveCustomLabel(origCore, el, precomputedRu, opts) {
     if (customLabels.length === 0) return null;
     if (el && isInsideProtectedChatContent(el)) return null;
-    if (el && customLabelTestIdMap.size > 0) {
+    const forAttr = Boolean(opts && opts.forAttr);
+    if (!forAttr && el && customLabelTestIdMap.size > 0) {
       let cur = el;
       let d = 0;
       while (cur && cur.nodeType === 1 && d < 3) {
         const tid = getAttrSafe(cur, "data-testid");
-        if (tid && customLabelTestIdMap.has(tid)) return customLabelTestIdMap.get(tid);
+        if (tid && customLabelTestIdMap.has(tid)) {
+          if (isSingleLabelSlotDescendant(cur, el)) return customLabelTestIdMap.get(tid);
+          break;
+        }
         cur = cur.parentElement;
         d += 1;
       }
     }
-    if (el && customLabelSelectors.length > 0 && typeof el.matches === "function") {
+    if (!forAttr && el && customLabelSelectors.length > 0 && typeof el.matches === "function") {
       for (let i = 0; i < customLabelSelectors.length; i += 1) {
         const r = customLabelSelectors[i];
         try {
-          if (el.matches(r.match) || (el.parentElement && typeof el.parentElement.matches === "function" && el.parentElement.matches(r.match))) {
+          if (
+            el.matches(r.match) ||
+            (el.parentElement && typeof el.parentElement.matches === "function" && el.parentElement.matches(r.match) && isSingleLabelSlotDescendant(el.parentElement, el))
+          ) {
             return r.label;
           }
         } catch (_e) {}
@@ -351,7 +386,7 @@ function createDomTranslator(options) {
     const tag = el.tagName ? el.tagName.toUpperCase() : "";
     if (tag === "BUTTON" || isSidecarLinkElement(el)) return true;
     const role = getAttrSafe(el, "role");
-    if (role === "menuitem" || role === "tooltip") return true;
+    if (role === "button" || role === "menuitem" || role === "tooltip") return true;
     const tid = getAttrSafe(el, "data-testid");
     if (tid && CHROME_INSIDE_CONTENT_TESTIDS.has(tid)) return true;
     return false;
@@ -767,12 +802,7 @@ function createDomTranslator(options) {
       if (markEmpty) emptyWrittenNodes.add(node);
       else emptyWrittenNodes.delete(node);
       textLastWritten.set(node, nextVal);
-      isInternalWrite = true;
-      try {
-        node.nodeValue = nextVal;
-      } finally {
-        isInternalWrite = false;
-      }
+      node.nodeValue = nextVal;
       return true;
     }
     if (markCollapsed) collapsedSplitNodes.add(node);
@@ -865,9 +895,11 @@ function createDomTranslator(options) {
     if (gMatch.matched) {
       const customRes = resolveCustomGreetingForMatch(gMatch);
       if (customRes && greetingConfig.enabled) {
+        if (!applyTextNodeValue(textNodes[0], wrapWhitespace(joined, customRes.titleText))) {
+          return false;
+        }
         applyGreetingAttrs(el, customRes);
         splitTranslatedParents.add(el);
-        applyTextNodeValue(textNodes[0], wrapWhitespace(joined, customRes.titleText));
         for (let i = 1; i < textNodes.length; i++) {
           applyTextNodeValue(textNodes[i], "", { markCollapsed: true });
         }
@@ -879,8 +911,10 @@ function createDomTranslator(options) {
     const preRu = core && customLabelExactMap.size > 0 ? translateTrimmed(core) : undefined;
     const customOverride = core ? resolveCustomLabel(core, el, preRu) : null;
     if (customOverride !== null) {
+      if (!applyTextNodeValue(textNodes[0], wrapWhitespace(joined, customOverride))) {
+        return false;
+      }
       splitTranslatedParents.add(el);
-      applyTextNodeValue(textNodes[0], wrapWhitespace(joined, customOverride));
       for (let i = 1; i < textNodes.length; i++) {
         applyTextNodeValue(textNodes[i], "", { markCollapsed: true });
       }
@@ -895,8 +929,11 @@ function createDomTranslator(options) {
       return true;
     }
 
-    const translatedJoined = translatePreservingWhitespace(joined, preRu);
-    if (translatedJoined === null || (core === "An" && translatedJoined === "")) {
+    const rawTranslatedJoined = core ? (preRu !== undefined ? preRu : translateTrimmed(core)) : null;
+    const translatedJoined = (core === "An" && rawTranslatedJoined === "__EMPTY__")
+      ? null
+      : translatePreservingWhitespace(joined, rawTranslatedJoined);
+    if (translatedJoined === null) {
       // Restore sibling text nodes ONLY if this element was previously collapsed by split-text translation
       // (do not clobber sibling text nodes that were translated individually!)
       if (splitTranslatedParents.has(el) || hasCollapsedTextChild(el)) {
@@ -911,8 +948,10 @@ function createDomTranslator(options) {
       return false;
     }
 
+    if (!applyTextNodeValue(textNodes[0], translatedJoined, { markEmpty: translatedJoined === "" })) {
+      return false;
+    }
     splitTranslatedParents.add(el);
-    applyTextNodeValue(textNodes[0], translatedJoined, { markEmpty: translatedJoined === "" });
     for (let i = 1; i < textNodes.length; i++) {
       applyTextNodeValue(textNodes[i], "", { markCollapsed: true });
     }
@@ -946,15 +985,15 @@ function createDomTranslator(options) {
     return false;
   }
 
-  function processTextNode(node) {
+  function processTextNode(node, skipSplitCheck) {
     if (!node || node.nodeType !== 3) return;
 
     const parent = node.parentElement || node.parentNode;
-    if (parent && parent.nodeType === 1 && parent.childNodes && parent.childNodes.length >= 2) {
+    if (!skipSplitCheck && parent && parent.nodeType === 1 && parent.childNodes && parent.childNodes.length >= 2) {
       if (tryTranslateSplitTextElement(parent)) {
         return;
       }
-    } else if (parent && parent.nodeType === 1 && splitTranslatedParents.has(parent)) {
+    } else if (!skipSplitCheck && parent && parent.nodeType === 1 && splitTranslatedParents.has(parent)) {
       splitTranslatedParents.delete(parent);
     }
 
@@ -1003,10 +1042,11 @@ function createDomTranslator(options) {
       applyTextNodeValue(node, wrapWhitespace(orig, "Спросите что угодно" + suffix));
       return;
     }
-    const nextVal = translatePreservingWhitespace(orig, preRu);
-    // Avoid hiding standalone "An" (e.g. initials/author/badge with no sibling inline nodes)
-    const isStandaloneAn = core === "An" && nextVal === "" && (!parent || !parent.childNodes || parent.childNodes.length <= 1);
-    if (nextVal !== null && !isStandaloneAn) {
+    const rawTranslated = preRu !== undefined ? preRu : translateTrimmed(core);
+    // Avoid hiding standalone "An" / "An " (e.g. initials/author/badge with no sibling inline nodes)
+    const isStandaloneAn = core === "An" && rawTranslated === "__EMPTY__" && (!parent || !parent.childNodes || parent.childNodes.length <= 1);
+    const nextVal = isStandaloneAn ? null : translatePreservingWhitespace(orig, rawTranslated);
+    if (nextVal !== null) {
       applyTextNodeValue(node, nextVal, { markEmpty: nextVal === "" });
     } else if (node.nodeValue !== orig) {
       applyTextNodeValue(node, orig);
@@ -1062,7 +1102,7 @@ function createDomTranslator(options) {
 
       const origTrim = orig.trim();
       const preRuAttr = origTrim && customLabelExactMap.size > 0 ? translateTrimmed(origTrim) : undefined;
-      const attrCustom = resolveCustomLabel(origTrim, el, preRuAttr);
+      const attrCustom = resolveCustomLabel(origTrim, el, preRuAttr, { forAttr: true });
       if (attrCustom !== null) {
         if (cur !== attrCustom && canWriteNode(el)) {
           lastMap.set(attr, attrCustom);
@@ -1077,7 +1117,11 @@ function createDomTranslator(options) {
           el.setAttribute(attr, orig);
         }
       } else {
-        let nextVal = translatePreservingWhitespace(orig, preRuAttr);
+        const rawTranslatedAttr = origTrim ? (preRuAttr !== undefined ? preRuAttr : translateTrimmed(origTrim)) : null;
+        // Preserve exact "__EMPTY__" attribute clearing/rollback (e.g. title="An" -> ""), while blocking whitespace-padded "An " -> " "
+        let nextVal = (orig !== origTrim && origTrim === "An" && rawTranslatedAttr === "__EMPTY__")
+          ? null
+          : translatePreservingWhitespace(orig, rawTranslatedAttr);
         if (nextVal === null && (attr === "placeholder" || attr === "data-placeholder") && BARE_ASK_ANYTHING_RE.test(origTrim)) {
           nextVal = wrapWhitespace(orig, "Спросите что угодно" + origTrim.slice("Ask anything".length));
         }
@@ -1165,17 +1209,20 @@ function createDomTranslator(options) {
     observedIframes.delete(iframeEl);
   }
 
+  function isExtraRootDetached(rootRef) {
+    try {
+      if (!rootRef) return true;
+      if (rootRef.nodeType === 11 && rootRef.host && rootRef.host.isConnected === false) return true;
+      if (rootRef.nodeType === 9 && rootRef.defaultView === null) return true;
+    } catch (_e) {
+      return true;
+    }
+    return false;
+  }
+
   function pruneDetachedExtraRoots() {
     for (const rootRef of Array.from(extraRoots)) {
-      let detached = false;
-      try {
-        if (!rootRef) detached = true;
-        else if (rootRef.nodeType === 11 && rootRef.host && rootRef.host.isConnected === false) detached = true;
-        else if (rootRef.nodeType === 9 && rootRef.defaultView === null) detached = true;
-      } catch (_e) {
-        detached = true;
-      }
-      if (detached) {
+      if (isExtraRootDetached(rootRef)) {
         detachExtraRoot(rootRef);
       }
     }
@@ -1195,6 +1242,7 @@ function createDomTranslator(options) {
   function ensureExtraRootObserver(extraRoot, ownerDoc) {
     if (destroyed || isDestroying || !extraRoot || observedExtraRoots.has(extraRoot)) return;
     pruneDetachedExtraRoots();
+    if (isExtraRootDetached(extraRoot)) return;
     const hostWin = (ownerDoc && ownerDoc.defaultView) || win;
     const MO =
       (hostWin && typeof hostWin.MutationObserver === "function" && hostWin.MutationObserver) ||
@@ -1202,8 +1250,9 @@ function createDomTranslator(options) {
       (typeof MutationObserver === "function" ? MutationObserver : null);
     if (!MO) return;
     observedExtraRoots.add(extraRoot);
+    let subMo = null;
     try {
-      const subMo = new MO((mutations) => handleMutations(mutations, ownerDoc || doc));
+      subMo = new MO((mutations) => handleMutations(mutations, ownerDoc || doc));
       const observeTarget = extraRoot.nodeType === 9 ? (extraRoot.documentElement || extraRoot.body || extraRoot) : extraRoot;
       if (observeTarget) {
         subMo.observe(observeTarget, {
@@ -1216,9 +1265,22 @@ function createDomTranslator(options) {
         });
         subObservers.add(subMo);
         subObserverEntries.set(extraRoot, subMo);
+      } else {
+        observedExtraRoots.delete(extraRoot);
       }
-    } catch (_e) {}
+    } catch (_e) {
+      observedExtraRoots.delete(extraRoot);
+      if (subMo) {
+        try { subMo.disconnect(); } catch (_de) {}
+        subObservers.delete(subMo);
+      }
+      if (subObserverEntries.get(extraRoot) === subMo) {
+        subObserverEntries.delete(extraRoot);
+      }
+    }
   }
+
+  let activeVisitedRoots = null;
 
   function syncIframeDocument(iframeEl) {
     if (destroyed || !iframeEl || iframeEl.nodeType !== 1) return;
@@ -1229,6 +1291,10 @@ function createDomTranslator(options) {
       const iroot = idoc.body || idoc.documentElement;
       if (!iroot) return;
       if (!isDestroying) extraRoots.add(idoc);
+      if (activeVisitedRoots) {
+        if (activeVisitedRoots.has(idoc)) return;
+        activeVisitedRoots.add(idoc);
+      }
       if (idoc.documentElement && typeof idoc.documentElement.setAttribute === "function") {
         idoc.documentElement.setAttribute("lang", currentLocale);
       }
@@ -1257,17 +1323,64 @@ function createDomTranslator(options) {
     syncIframeDocument(iframeEl);
   }
 
-  function walkSubtree(root) {
+  const CHROME_INSIDE_CONTENT_QUERY =
+    'button, [role="button"], [role="menuitem"], [role="tooltip"], a[href^="sidecar://"], a[href^="SIDECAR://"], [data-testid="user-message-actions"], [data-testid="markdown-table-menu"], [data-testid="code-block-preview-button"], [data-testid="code-block-raw-button"]';
+
+  function walkContentContainerChrome(containerEl) {
+    const ElCtor = (win && typeof win.Element === "function" && win.Element) || (typeof Element === "function" ? Element : null);
+    if (ElCtor && containerEl instanceof ElCtor && typeof containerEl.querySelectorAll === "function") {
+      let chromeNodes = null;
+      try {
+        chromeNodes = containerEl.querySelectorAll(CHROME_INSIDE_CONTENT_QUERY);
+      } catch (_qe) {
+        chromeNodes = null;
+      }
+      if (chromeNodes) {
+        if (chromeNodes.length === 0) return;
+        const chromeSet = new Set();
+        for (let ci = 0; ci < chromeNodes.length; ci += 1) {
+          if (chromeNodes[ci]) chromeSet.add(chromeNodes[ci]);
+        }
+        for (let ci = 0; ci < chromeNodes.length; ci += 1) {
+          const cn = chromeNodes[ci];
+          if (!cn) continue;
+          let dup = false;
+          let p = cn.parentElement || cn.parentNode;
+          while (p && p !== containerEl) {
+            if (chromeSet.has(p)) {
+              dup = true;
+              break;
+            }
+            p = p.parentElement || p.parentNode;
+          }
+          if (!dup) walkSubtree(cn, false);
+        }
+        return;
+      }
+    }
+    const contentChildren = containerEl.childNodes;
+    if (!contentChildren) return;
+    for (let i = 0; i < contentChildren.length; i += 1) {
+      walkSubtree(contentChildren[i], true);
+    }
+  }
+
+  function walkSubtree(root, inContent, skipSplitCheck) {
     if (!root) return;
+    const insideContent = Boolean(inContent);
     if (root.nodeType === 3) {
-      processTextNode(root);
+      if (insideContent) return;
+      processTextNode(root, skipSplitCheck);
       return;
     }
     if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
 
+    let checkedSplit = false;
+
     if (root.nodeType === 1) {
       // Never descend into excluded subtrees or their ShadowRoot (e.g. #rudex-studio-host, code/pre, monaco, xterm)
       if (isHardExcludedElement(root, false)) {
+        if (insideContent) return;
         // Still allow placeholder/aria-label attributes on input/textarea/editable directly, without walking children
         const tag = root.tagName ? root.tagName.toUpperCase() : "";
         const ce = getAttrSafe(root, "contenteditable");
@@ -1281,6 +1394,11 @@ function createDomTranslator(options) {
         }
         return;
       }
+      const isChrome = isChromeInsideContent(root);
+      if (!isChrome && (insideContent || isContentContainer(root))) {
+        walkContentContainerChrome(root);
+        return;
+      }
       processElementAttributes(root);
       const rTag = root.tagName ? root.tagName.toUpperCase() : "";
       if (rTag === "IFRAME") {
@@ -1292,9 +1410,13 @@ function createDomTranslator(options) {
         if (observer && !isDestroying) {
           ensureExtraRootObserver(root.shadowRoot, root.ownerDocument || doc);
         }
-        walkSubtree(root.shadowRoot);
+        if (!activeVisitedRoots || !activeVisitedRoots.has(root.shadowRoot)) {
+          if (activeVisitedRoots) activeVisitedRoots.add(root.shadowRoot);
+          walkSubtree(root.shadowRoot, false);
+        }
       }
       if (root.childNodes && root.childNodes.length >= 2) {
+        checkedSplit = true;
         if (tryTranslateSplitTextElement(root)) {
           return;
         }
@@ -1304,7 +1426,7 @@ function createDomTranslator(options) {
     const children = root.childNodes;
     if (!children) return;
     for (let i = 0; i < children.length; i++) {
-      walkSubtree(children[i]);
+      walkSubtree(children[i], false, checkedSplit);
     }
   }
 
@@ -1324,9 +1446,6 @@ function createDomTranslator(options) {
   function isDocDictating() {
     return Boolean(doc && doc.documentElement && getAttrSafe(doc.documentElement, "data-rudex-dictating") === "1");
   }
-
-  const CHROME_INSIDE_CONTENT_QUERY =
-    'button, [role="button"], [role="menuitem"], [role="tooltip"], a[href^="sidecar://"], a[href^="SIDECAR://"], [data-testid="user-message-actions"], [data-testid="markdown-table-menu"], [data-testid="code-block-preview-button"], [data-testid="code-block-raw-button"]';
 
   // Single-pass ancestor classification: 0 = normal UI, 1 = fast-ignored subtree, 2 = markdown prose outside chrome
   function classifyMutationNode(node, stopOnProse) {
@@ -1350,7 +1469,7 @@ function createDomTranslator(options) {
       const tag = cur.tagName ? cur.tagName.toUpperCase() : "";
       if (tag === "CANVAS") return 1;
       if (!inMarkdownProse) {
-        if (isChromeInsideContent(cur) || getAttrSafe(cur, "role") === "button") {
+        if (isChromeInsideContent(cur)) {
           sawInteractiveChrome = true;
         } else if (!sawInteractiveChrome && isContentContainer(cur)) {
           if (stopOnProse) return 2;
@@ -1475,6 +1594,7 @@ function createDomTranslator(options) {
 
   function handleMutations(mutations, ownerDoc) {
     if (destroyed || !mutations) return;
+    if (currentLocale === "en" && !greetingConfig.enabled && customLabels.length === 0) return;
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
       if (m.type === "characterData") {
@@ -1483,7 +1603,6 @@ function createDomTranslator(options) {
           const curVal = t.nodeValue || "";
           const lastVal = textLastWritten.get(t);
           if (curVal === "" && lastVal === "" && (collapsedSplitNodes.has(t) || emptyWrittenNodes.has(t))) {
-            if (isInternalWrite) continue;
             if (consumeSelfCollapsePrevVal(t, m.oldValue)) {
               continue;
             }
@@ -1548,9 +1667,16 @@ function createDomTranslator(options) {
             if (targetInMarkdown) {
               if (an.nodeType === 3) continue;
               if (an.nodeType === 1) {
-                const isChrome = isChromeInsideContent(an) || getAttrSafe(an, "role") === "button";
-                const hasChrome = !isChrome && typeof an.querySelector === "function" && Boolean(an.querySelector(CHROME_INSIDE_CONTENT_QUERY));
-                if (!isChrome && !hasChrome) continue;
+                const isChrome = isChromeInsideContent(an);
+                if (!isChrome) {
+                  if ((an.childElementCount > 0 || (an.childElementCount === undefined && an.children && an.children.length > 0)) && typeof an.querySelectorAll === "function") {
+                    const chromeNodes = an.querySelectorAll(CHROME_INSIDE_CONTENT_QUERY);
+                    for (let ci = 0; chromeNodes && ci < chromeNodes.length; ci += 1) {
+                      if (chromeNodes[ci]) pendingNodes.add(chromeNodes[ci]);
+                    }
+                  }
+                  continue;
+                }
               }
             }
             if (an.nodeType === 3) addedTextNode = true;
@@ -1582,11 +1708,14 @@ function createDomTranslator(options) {
     const wrappedAttach = function attachShadowWrapped(initOpts) {
       const sr = origAttach.apply(this, arguments);
       try {
-        if (!destroyed && !isDestroying && sr && initOpts && initOpts.mode === "open" && this && !isHardExcludedElement(this, false)) {
-          extraRoots.add(sr);
-          ensureExtraRootObserver(sr, this.ownerDocument || doc);
-          pendingNodes.add(sr);
-          scheduleFlush();
+        if (!destroyed && !isDestroying && sr && initOpts && initOpts.mode === "open" && this && classifyMutationNode(this, false) !== 1) {
+          pruneDetachedExtraRoots();
+          if (this.isConnected !== false && !isExtraRootDetached(sr)) {
+            extraRoots.add(sr);
+            ensureExtraRootObserver(sr, this.ownerDocument || doc);
+            pendingNodes.add(sr);
+            scheduleFlush();
+          }
         }
       } catch (_e) {}
       return sr;
@@ -1633,6 +1762,9 @@ function createDomTranslator(options) {
     if (!doc || (destroyed && !isDestroying)) return;
     const prevBypass = bypassBurstLimit;
     bypassBurstLimit = true;
+    const prevVisitedRoots = activeVisitedRoots;
+    const visitedRoots = new Set();
+    activeVisitedRoots = visitedRoots;
     try {
       if (!greetingConfig.enabled) {
         clearAllGreetingAttrs();
@@ -1642,6 +1774,7 @@ function createDomTranslator(options) {
       }
       const root = doc.body || doc.documentElement;
       if (root) {
+        visitedRoots.add(root);
         walkSubtree(root);
       }
       processDocumentTitle();
@@ -1651,6 +1784,8 @@ function createDomTranslator(options) {
           extraRoots.delete(er);
           continue;
         }
+        if (visitedRoots.has(er)) continue;
+        visitedRoots.add(er);
         if (er.nodeType === 11 && er.host) {
           if (er.host.isConnected === false || isHardExcludedElement(er.host, false)) {
             detachExtraRoot(er);
@@ -1667,7 +1802,10 @@ function createDomTranslator(options) {
               er.documentElement.setAttribute("lang", currentLocale);
             }
             const subRoot = er.body || er.documentElement;
-            if (subRoot) walkSubtree(subRoot);
+            if (subRoot && !visitedRoots.has(subRoot)) {
+              visitedRoots.add(subRoot);
+              walkSubtree(subRoot);
+            }
             processExtraDocumentTitle(er);
           } catch (_e) {
             detachExtraRoot(er);
@@ -1676,6 +1814,7 @@ function createDomTranslator(options) {
       }
       if (!isDestroying) pruneDetachedExtraRoots();
     } finally {
+      activeVisitedRoots = prevVisitedRoots;
       bypassBurstLimit = prevBypass;
     }
   }

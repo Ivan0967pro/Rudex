@@ -47,42 +47,55 @@ find_node_bin() {
   best_maj=-1
   best_min=-1
   best_pat=-1
-  nvm_root="${NVM_DIR:-$HOME/.nvm}"
-  for cand in "$nvm_root"/versions/node/*/bin/node; do
-    if [ -f "$cand" ] && [ -x "$cand" ]; then
-      ver_dir="$(basename -- "$(dirname -- "$(dirname -- "$cand")")")"
-      ver_clean="${ver_dir#v}"
-      maj="${ver_clean%%.*}"
-      rest="${ver_clean#*.}"
-      if [ "$rest" = "$ver_clean" ]; then
-        min=0
-        pat=0
-      else
-        min="${rest%%.*}"
-        pat_raw="${rest#*.}"
-        if [ "$pat_raw" = "$rest" ]; then
+  scan_versioned_nodes() {
+    for cand in "$@"; do
+      if [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ]; then
+        ver_raw="$cand"
+        case "$cand" in
+          */installation/bin/node) ver_dir="$(basename -- "$(dirname -- "$(dirname -- "$(dirname -- "$cand")")")")" ;;
+          *) ver_dir="$(basename -- "$(dirname -- "$(dirname -- "$cand")")")" ;;
+        esac
+        ver_clean="${ver_dir#v}"
+        maj="${ver_clean%%.*}"
+        rest="${ver_clean#*.}"
+        if [ "$rest" = "$ver_clean" ]; then
+          min=0
           pat=0
         else
-          pat="${pat_raw%%[-+]*}"
+          min="${rest%%.*}"
+          pat_raw="${rest#*.}"
+          if [ "$pat_raw" = "$rest" ]; then
+            pat=0
+          else
+            pat="${pat_raw%%[-+]*}"
+          fi
+        fi
+        case "$maj" in ''|*[!0-9]*) maj=0 ;; esac
+        case "$min" in ''|*[!0-9]*) min=0 ;; esac
+        case "$pat" in ''|*[!0-9]*) pat=0 ;; esac
+        if [ "$maj" -lt 18 ]; then
+          continue
+        fi
+        if { [ "$maj" -gt "$best_maj" ] || \
+           { [ "$maj" -eq "$best_maj" ] && [ "$min" -gt "$best_min" ]; } || \
+           { [ "$maj" -eq "$best_maj" ] && [ "$min" -eq "$best_min" ] && [ "$pat" -gt "$best_pat" ]; }; } && \
+           is_usable_node "$cand"; then
+          best_maj="$maj"
+          best_min="$min"
+          best_pat="$pat"
+          latest_nvm="$ver_raw"
         fi
       fi
-      case "$maj" in ''|*[!0-9]*) maj=0 ;; esac
-      case "$min" in ''|*[!0-9]*) min=0 ;; esac
-      case "$pat" in ''|*[!0-9]*) pat=0 ;; esac
-      if [ "$maj" -lt 18 ]; then
-        continue
-      fi
-      if { [ "$maj" -gt "$best_maj" ] || \
-         { [ "$maj" -eq "$best_maj" ] && [ "$min" -gt "$best_min" ]; } || \
-         { [ "$maj" -eq "$best_maj" ] && [ "$min" -eq "$best_min" ] && [ "$pat" -gt "$best_pat" ]; }; } && \
-         is_usable_node "$cand"; then
-        best_maj="$maj"
-        best_min="$min"
-        best_pat="$pat"
-        latest_nvm="$cand"
-      fi
-    fi
-  done
+    done
+  }
+  nvm_root="${NVM_DIR:-$HOME/.nvm}"
+  scan_versioned_nodes \
+    "$nvm_root"/versions/node/*/bin/node \
+    "$HOME/.local/share/fnm/node-versions"/*/installation/bin/node \
+    "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin/node \
+    "$HOME/.fnm/node-versions"/*/installation/bin/node \
+    "$HOME/.local/share/mise/installs/node"/*/bin/node \
+    "$HOME/.asdf/installs/nodejs"/*/bin/node
   if [ -n "$latest_nvm" ]; then
     printf '%s\n' "$latest_nvm"
     return 0
@@ -151,7 +164,7 @@ else
       break
     fi
   done
-  if { [ -z "$AGY_BIN" ] || [ ! -x "$AGY_BIN" ]; } && command -v antigravity >/dev/null 2>&1; then
+  if { [ -z "$AGY_BIN" ] || [ ! -f "$AGY_BIN" ] || [ ! -x "$AGY_BIN" ]; } && command -v antigravity >/dev/null 2>&1; then
     AGY_BIN="$(command -v antigravity)"
   fi
 fi

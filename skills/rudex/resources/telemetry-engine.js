@@ -345,23 +345,57 @@ function telGetRawNodeText(node) {
   return out;
 }
 
+function telIsHiddenWithin(node, stopEl) {
+  let cur = node;
+  let hops = 0;
+  while (cur && cur !== stopEl && hops < 32) {
+    if (cur.nodeType === 1) {
+      if (cur.hidden === true) return true;
+      if (typeof cur.getAttribute === "function") {
+        if (cur.getAttribute("hidden") !== null) return true;
+        if (cur.getAttribute("aria-hidden") === "true") return true;
+      }
+      const st = cur.style;
+      if (st && (st.display === "none" || st.visibility === "hidden")) return true;
+    }
+    cur = cur.parentElement || cur.parentNode;
+    hops += 1;
+  }
+  return false;
+}
+
 /**
- * Extracts reported thinking duration (seconds) only from summary/h6 chrome outside markdown roots.
+ * Extracts total reported thinking duration (seconds) across all unique visible summary/h6 chrome headers outside markdown roots.
  */
 function extractThinkingSeconds(lastRespEl) {
   if (!lastRespEl || typeof lastRespEl.querySelectorAll !== "function") return 0;
   try {
     const nodes = lastRespEl.querySelectorAll("summary, h6");
     if (!nodes || nodes.length === 0) return 0;
+    const seen = new Set();
+    let sumSec = 0;
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
-      if (!node || telHasMarkdownRootAncestor(node, lastRespEl)) continue;
+      if (!node || seen.has(node) || telHasMarkdownRootAncestor(node, lastRespEl) || telIsHiddenWithin(node, lastRespEl)) continue;
+      let ancestorCounted = false;
+      let p = node.parentElement || node.parentNode;
+      let hops = 0;
+      while (p && p !== lastRespEl && hops < 16) {
+        if (seen.has(p)) { ancestorCounted = true; break; }
+        p = p.parentElement || p.parentNode;
+        hops += 1;
+      }
+      if (ancestorCounted) continue;
       const txt = telGetRawNodeText(node);
       if (!txt) continue;
       const msMatch = TEL_THINKING_MS_RE.exec(txt);
       if (msMatch && msMatch[1]) {
         const msVal = parseFloat(msMatch[1].replace(",", "."));
-        if (Number.isFinite(msVal) && msVal > 0) return Math.round(msVal) / 1000;
+        if (Number.isFinite(msVal) && msVal > 0) {
+          seen.add(node);
+          sumSec += Math.round(msVal) / 1000;
+          continue;
+        }
       }
       const m = TEL_THINKING_RE.exec(txt);
       if (m && (m[1] || m[2] || m[3])) {
@@ -369,10 +403,13 @@ function extractThinkingSeconds(lastRespEl) {
         const mins = m[2] ? parseInt(m[2], 10) : 0;
         const secs = m[3] ? parseFloat(m[3].replace(",", ".")) : 0;
         const totalSec = (Number.isFinite(hrs) ? hrs * 3600 : 0) + (Number.isFinite(mins) ? mins * 60 : 0) + (Number.isFinite(secs) ? secs : 0);
-        if (Number.isFinite(totalSec) && totalSec > 0) return totalSec;
+        if (Number.isFinite(totalSec) && totalSec > 0) {
+          seen.add(node);
+          sumSec += totalSec;
+        }
       }
     }
-    return 0;
+    return sumSec > 0 ? Math.round(sumSec * 1000) / 1000 : 0;
   } catch (_e) {
     return 0;
   }
@@ -441,6 +478,8 @@ function createEmptyTelemetry() {
     prevRawFloatTok: 0,
     highWaterBubbleTok: 0,
     bankedTurnTokens: 0,
+    collapseBankStack: [],
+    lastCollapseBank: null,
     activeRespEl: null,
     prevRespCount: 0,
     prevUserCount: 0,
@@ -596,11 +635,13 @@ function telComputeBurstDurationMs(tel) {
     const spanMs = Math.max(0, (Number(tel.burstLastAt) || 0) - (Number(tel.burstStartAt) || 0));
     if (spanMs >= 150 && restTok >= 1.5) {
       const intraRate = Math.min(450, Math.max(4, restTok / (spanMs / 1000)));
-      let firstSliceMs = firstTok > 0
+      const estFirstMs = firstTok > 0
         ? Math.min(1200, Math.max(20, (firstTok / intraRate) * 1000))
         : 0;
+      let firstSliceMs = estFirstMs;
       if (preGap > 0 && preGap < firstSliceMs) {
-        firstSliceMs = Math.max(20, preGap);
+        const batchFloorMs = firstTok >= 8 ? Math.min(600, estFirstMs * 0.5) : 20;
+        firstSliceMs = Math.max(20, batchFloorMs, preGap);
       }
       return spanMs + firstSliceMs;
     }
@@ -612,7 +653,8 @@ function telComputeBurstDurationMs(tel) {
   const knownRate = Number(tel.observedDecodeRate) || 0;
   if (knownRate >= 4 && firstTok > 0) {
     const estMs = Math.min(2000, Math.max(60, (firstTok / knownRate) * 1000));
-    return preGap > 0 && preGap < estMs ? Math.max(60, preGap) : estMs;
+    const singleFloorMs = firstTok >= 8 ? Math.min(800, estMs * 0.5) : 60;
+    return preGap > 0 && preGap < estMs ? Math.max(60, singleFloorMs, preGap) : estMs;
   }
   if (preGap > 0 && preGap <= 2000) {
     return Math.max(80, preGap);
@@ -684,6 +726,8 @@ function telResetTurnAccumulators(tel, baselineTok, hiNow) {
   tel.lastSparkAt = 0;
   tel.growthTicks = 0;
   tel.bankedTurnTokens = 0;
+  tel.collapseBankStack = [];
+  tel.lastCollapseBank = null;
   tel.unconfirmedGrowthTicks = 0;
   tel.unconfirmedFirstTok = 0;
   tel.activeRespEl = null;
@@ -735,27 +779,71 @@ function createTelemetryEngine(options = {}) {
     return typeof node.textContent === "string" ? node.textContent.length : -1;
   }
 
+  function readNodeVisSig(root) {
+    if (!root || typeof root !== "object") return "";
+    const parts = [];
+    const stack = [root];
+    let visited = 0;
+    while (stack.length > 0 && visited < 32) {
+      const cur = stack.pop();
+      if (!cur || cur.nodeType !== 1) continue;
+      visited += 1;
+      const h = cur.hidden === true || (typeof cur.getAttribute === "function" && cur.getAttribute("hidden") !== null) ? 1 : 0;
+      const ah = typeof cur.getAttribute === "function" && cur.getAttribute("aria-hidden") === "true" ? 2 : 0;
+      const st = cur.style;
+      const dn = st && st.display === "none" ? 4 : 0;
+      const vh = st && st.visibility === "hidden" ? 8 : 0;
+      const flags = h | ah | dn | vh;
+      if (flags !== 0) parts.push(`${visited}:${flags}`);
+      const cn = cur.childNodes;
+      if (cn && cn.length > 0) {
+        for (let i = cn.length - 1; i >= 0 && stack.length < 48; i -= 1) {
+          if (cn[i] && cn[i].nodeType === 1) stack.push(cn[i]);
+        }
+      }
+    }
+    return `${visited}|${parts.join(",")}`;
+  }
+
+  function readCheapTextEdge(node) {
+    if (!node || typeof node !== "object") return "";
+    let s = "";
+    if (node.childNodes && node.childNodes.length === 1) {
+      const fc = node.firstChild || node.childNodes[0];
+      if (fc && fc.nodeType === 3 && typeof fc.nodeValue === "string") s = fc.nodeValue;
+    } else if (typeof node.textContent === "string") {
+      s = node.textContent;
+    }
+    if (!s) return "";
+    return s.length <= 32 ? s : `${s.slice(0, 16)}\u0000${s.slice(-16)}`;
+  }
+
   function readNodeShape(node) {
     const cn = node.childNodes;
     const childLen = cn && typeof cn.length === "number" ? cn.length : -1;
     const first = node.firstChild !== undefined ? node.firstChild : (cn && childLen > 0 ? cn[0] : null);
     const last = node.lastChild !== undefined ? node.lastChild : (cn && childLen > 0 ? cn[childLen - 1] : null);
-    return { childLen, first, last };
+    return { childLen, first, last, visSig: readNodeVisSig(node) };
   }
 
   function countSingleCachedNode(node, cache, domVer, nowMs, extractFn) {
     const cached = cache.get(node);
     const hasDomVer = domVer !== undefined;
+    let shape = null;
+    const getShape = () => (shape || (shape = readNodeShape(node)));
     if (cached !== undefined) {
       if (hasDomVer && cached.domVer === domVer && cached.internalVer === internalDomVersion) {
-        return cached.tok;
+        if (readNodeVisSig(node) === cached.visSig) {
+          return cached.tok;
+        }
       }
       if (!hasDomVer && cached.internalVer === internalDomVersion && isLiveBrowserNode(node) && COMPLETED_RECHECK_MS > 0) {
-        const shape = readNodeShape(node);
+        const s = getShape();
         if (
-          shape.childLen === cached.childLen &&
-          shape.first === cached.first &&
-          shape.last === cached.last &&
+          s.childLen === cached.childLen &&
+          s.first === cached.first &&
+          s.last === cached.last &&
+          s.visSig === cached.visSig &&
           (nowMs - cached.checkedAt) < COMPLETED_RECHECK_MS
         ) {
           return cached.tok;
@@ -763,21 +851,34 @@ function createTelemetryEngine(options = {}) {
       }
     }
     const rawLen = readCheapTextLen(node);
-    if (cached !== undefined && rawLen >= 0 && cached.len === rawLen && cached.internalVer === internalDomVersion) {
-      if (hasDomVer) cached.domVer = domVer;
+    const s = getShape();
+    const textEdge = !hasDomVer ? readCheapTextEdge(node) : undefined;
+    if (
+      cached !== undefined &&
+      !hasDomVer &&
+      rawLen >= 0 &&
+      cached.len === rawLen &&
+      cached.internalVer === internalDomVersion &&
+      s.childLen === cached.childLen &&
+      s.first === cached.first &&
+      s.last === cached.last &&
+      s.visSig === cached.visSig &&
+      textEdge === cached.textEdge
+    ) {
       cached.checkedAt = nowMs;
       return cached.tok;
     }
-    const shape = readNodeShape(node);
     const tok = estimateTokens(extractFn(node));
     cache.set(node, {
       len: rawLen,
       tok,
       domVer: hasDomVer ? domVer : undefined,
       internalVer: internalDomVersion,
-      childLen: shape.childLen,
-      first: shape.first,
-      last: shape.last,
+      childLen: s.childLen,
+      first: s.first,
+      last: s.last,
+      visSig: s.visSig,
+      textEdge,
       checkedAt: nowMs,
     });
     return tok;
@@ -873,7 +974,11 @@ function createTelemetryEngine(options = {}) {
           tel.samples.push(avgTps);
         }
 
+        tel.lastFinalizedTurnId = (tel.lastFinalizedTurnId || 0) + 1;
+        const finalizedAtMs = typeof opts.now === "function" ? opts.now() : Date.now();
         entry = {
+          turnId: tel.lastFinalizedTurnId,
+          finalizedAtMs,
           model: tel.modelName || snap.modelName || unknownModelLabel || "Unknown",
           tokens: Math.max(1, Math.round(totalGained)),
           exactOutputTokens: 0,
@@ -1132,6 +1237,8 @@ function createTelemetryEngine(options = {}) {
         tel.prevRawFloatTok = 0;
         tel.turnStartFloatTok = 0;
         tel.highWaterBubbleTok = 0;
+        tel.collapseBankStack = [];
+        tel.lastCollapseBank = null;
         tel.wasGenerating = true;
       }
       tel.activeRespEl = snap.lastResp;
@@ -1139,32 +1246,79 @@ function createTelemetryEngine(options = {}) {
       tel.activeRespEl = snap.lastResp;
     }
 
-    // 3. Segment-collapse rebase + high-water mark guard against minor markdown-collapse dips
+    // 3. Segment-collapse rebase with bounded LIFO re-expand stack to avoid double-counting sequential collapse dips
+    const MAX_COLLAPSE_BANK_STACK = 8;
+    const collapseStack = Array.isArray(tel.collapseBankStack)
+      ? tel.collapseBankStack
+      : (tel.lastCollapseBank ? [tel.lastCollapseBank] : []);
     const prevRaw = typeof tel.prevRawFloatTok === "number" ? tel.prevRawFloatTok : (tel.prevFloatTok || 0);
-    if (
+    const findClosestCollapseIdx = (remDelta, curTok) => {
+      let bestIdx = -1;
+      let bestDiff = Infinity;
+      for (let i = collapseStack.length - 1; i >= 0; i -= 1) {
+        const entry = collapseStack[i];
+        if (!entry) continue;
+        const entryDrop = Math.max(0, (entry.preHigh || 0) - (entry.postLow || 0));
+        const minJump = Math.max(4, entryDrop * 0.7);
+        if (remDelta < minJump) continue;
+        const matchesDelta = entryDrop > 0 && Math.abs(remDelta - entryDrop) <= Math.max(4, entryDrop * 0.3);
+        const matchesRestore = curTok >= entry.preHigh - 4;
+        if (!matchesDelta && !matchesRestore) continue;
+        const diff = Math.abs(remDelta - entryDrop);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    };
+    let remJumpDelta = snapFloatTok - prevRaw;
+    let matchIdx = (
+      !newRespAppeared &&
+      collapseStack.length > 0 &&
+      (snap.isGenerating || snap.hasCancelBtn || tel.wasGenerating) &&
+      remJumpDelta >= 4
+    ) ? findClosestCollapseIdx(remJumpDelta, snapFloatTok) : -1;
+    if (matchIdx !== -1) {
+      while (matchIdx !== -1) {
+        const entry = collapseStack.splice(matchIdx, 1)[0];
+        const entryDrop = Math.max(0, (entry.preHigh || 0) - (entry.postLow || 0));
+        tel.bankedTurnTokens = Math.max(0, (tel.bankedTurnTokens || 0) - entry.banked);
+        tel.turnStartFloatTok = entry.turnStart <= snapFloatTok ? entry.turnStart : Math.min(tel.turnStartFloatTok || 0, snapFloatTok);
+        tel.highWaterBubbleTok = Math.max(entry.preHigh, snapFloatTok);
+        remJumpDelta = Math.max(0, remJumpDelta - entryDrop);
+        if (remJumpDelta < 4 || collapseStack.length === 0) break;
+        matchIdx = findClosestCollapseIdx(remJumpDelta, snapFloatTok);
+      }
+      tel.prevFloatTok = snapFloatTok;
+      tel.collapseBankStack = collapseStack;
+      tel.lastCollapseBank = collapseStack.length > 0 ? collapseStack[collapseStack.length - 1] : null;
+    } else if (
       !newRespAppeared &&
       (snap.isGenerating || snap.hasCancelBtn || tel.wasGenerating) &&
-      snapFloatTok + 4 < (tel.highWaterBubbleTok || 0)
+      snapFloatTok + 4 < (tel.highWaterBubbleTok || 0) &&
+      snapFloatTok < prevRaw - 4
     ) {
-      if (snapFloatTok < prevRaw - 4) {
-        if (tel.wasGenerating) {
-          tel.bankedTurnTokens =
-            (tel.bankedTurnTokens || 0) +
-            Math.max(0, (tel.highWaterBubbleTok || 0) - (tel.turnStartFloatTok || 0));
-        }
-        tel.highWaterBubbleTok = snapFloatTok;
-        tel.turnStartFloatTok = snapFloatTok;
-        tel.prevFloatTok = snapFloatTok;
-      } else if (snapFloatTok > prevRaw + 0.5) {
-        if (tel.wasGenerating) {
-          tel.bankedTurnTokens =
-            (tel.bankedTurnTokens || 0) +
-            Math.max(0, (tel.highWaterBubbleTok || 0) - (tel.turnStartFloatTok || 0));
-        }
-        tel.turnStartFloatTok = prevRaw;
-        tel.prevFloatTok = prevRaw;
-        tel.highWaterBubbleTok = snapFloatTok;
+      const prevHigh = tel.highWaterBubbleTok || 0;
+      const prevTurnStart = tel.turnStartFloatTok || 0;
+      let deltaBanked = 0;
+      if (tel.wasGenerating) {
+        deltaBanked = Math.max(0, prevHigh - prevTurnStart);
+        tel.bankedTurnTokens = (tel.bankedTurnTokens || 0) + deltaBanked;
       }
+      if (deltaBanked > 0) {
+        collapseStack.push({ preHigh: prevHigh, postLow: snapFloatTok, banked: deltaBanked, turnStart: prevTurnStart });
+        while (collapseStack.length > MAX_COLLAPSE_BANK_STACK) {
+          collapseStack.shift();
+        }
+      } else if (collapseStack.length > 0) {
+        collapseStack[collapseStack.length - 1].postLow = Math.min(collapseStack[collapseStack.length - 1].postLow, snapFloatTok);
+      }
+      tel.collapseBankStack = collapseStack;
+      tel.lastCollapseBank = collapseStack.length > 0 ? collapseStack[collapseStack.length - 1] : null;
+      tel.highWaterBubbleTok = snapFloatTok;
+      tel.turnStartFloatTok = snapFloatTok;
+      tel.prevFloatTok = snapFloatTok;
     }
 
     const effectiveTok = Math.max(tel.highWaterBubbleTok || 0, snapFloatTok);
@@ -1353,11 +1507,6 @@ function createTelemetryEngine(options = {}) {
         : (exact.cacheReadTokens != null ? exact.cacheReadTokens : exact.exactCacheTokens)
     );
 
-    tel.exactRespTokens = outTok;
-    tel.exactVisibleTokens = visOutTok > 0 ? visOutTok : 0;
-    tel.exactContextTokens = ctxTok;
-    tel.exactCacheTokens = cacheTok;
-
     const rawTs =
       typeof exact.ts === "number"
         ? exact.ts
@@ -1379,27 +1528,44 @@ function createTelemetryEngine(options = {}) {
       exact.isRecent !== false &&
       !ageStale &&
       !tsStale;
+    if (!isRecent) return false;
 
-    if (isRecent && outTok > 0 && Array.isArray(tel.history) && tel.history.length > 0 && tel.history[0]) {
+    const reqTurnId = exact.turnId != null ? exact.turnId : (exact.turnToken != null ? exact.turnToken : null);
+    if (reqTurnId != null && tel.lastFinalizedTurnId != null && reqTurnId !== tel.lastFinalizedTurnId) {
+      return false;
+    }
+
+    tel.exactRespTokens = outTok;
+    tel.exactVisibleTokens = visOutTok > 0 ? visOutTok : 0;
+    tel.exactContextTokens = ctxTok;
+    tel.exactCacheTokens = cacheTok;
+
+    if (outTok > 0 && Array.isArray(tel.history) && tel.history.length > 0 && tel.history[0]) {
       const h0 = tel.history[0];
-      h0.exact = true;
-      h0.exactOutputTokens = outTok;
-      if (visOutTok > 0) {
-        h0.exactVisibleTokens = visOutTok;
-        // Reconcile lastAvgTps against server-calibrated visible BPE token count when transcript has flushed the full turn
-        const domTok = Number(h0.tokens) || 0;
-        const decodeSec = Number(h0.decodeSec || h0.durSec) || 0;
-        if (
-          decodeSec >= 0.25 &&
-          domTok >= 4 &&
-          visOutTok >= domTok * 0.45 &&
-          visOutTok <= domTok * 2.5
-        ) {
-          const exactAvg = Math.min(480, Math.max(1, Math.round(visOutTok / decodeSec)));
-          h0.avgTps = exactAvg;
-          tel.lastAvgTps = exactAvg;
-          tel.peakTps = Math.max(tel.peakTps || 0, exactAvg);
-          h0.peakTps = Math.max(h0.peakTps || 0, exactAvg);
+      const matchesTurn = reqTurnId != null
+        ? h0.turnId === reqTurnId
+        : (tel.lastFinalizedTurnId == null || h0.turnId === tel.lastFinalizedTurnId);
+      const matchesTime = !(rawTs > 0 && h0.finalizedAtMs > 0 && rawTs < h0.finalizedAtMs - 15000);
+      if (matchesTurn && matchesTime) {
+        h0.exact = true;
+        h0.exactOutputTokens = outTok;
+        if (visOutTok > 0) {
+          h0.exactVisibleTokens = visOutTok;
+          // Reconcile lastAvgTps against server-calibrated visible BPE token count when transcript has flushed the full turn
+          const domTok = Number(h0.tokens) || 0;
+          const decodeSec = Number(h0.decodeSec || h0.durSec) || 0;
+          if (
+            decodeSec >= 0.25 &&
+            domTok >= 4 &&
+            visOutTok >= domTok * 0.45 &&
+            visOutTok <= domTok * 2.5
+          ) {
+            const exactAvg = Math.min(480, Math.max(1, Math.round(visOutTok / decodeSec)));
+            h0.avgTps = exactAvg;
+            tel.lastAvgTps = exactAvg;
+            tel.peakTps = Math.max(tel.peakTps || 0, exactAvg);
+            h0.peakTps = Math.max(h0.peakTps || 0, exactAvg);
+          }
         }
       }
     }

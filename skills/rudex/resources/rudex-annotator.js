@@ -190,6 +190,8 @@ function createScreenshotAnnotator(options) {
   const onExportedImage = typeof opts.onExportedImage === "function" ? opts.onExportedImage : null;
   const onNotify = typeof opts.onNotify === "function" ? opts.onNotify : null;
   const onVisibilityChange = typeof opts.onVisibilityChange === "function" ? opts.onVisibilityChange : null;
+  const insertAttachment = typeof opts.insertAttachment === "function" ? opts.insertAttachment : null;
+  let activeInsertAttachment = insertAttachment;
   const isMac = Boolean(
     win && win.navigator && /Mac|iPhone|iPad|iPod/i.test(String(win.navigator.platform || win.navigator.userAgent || ""))
   );
@@ -203,7 +205,6 @@ function createScreenshotAnnotator(options) {
     noteText: "",
     statusMsg: "",
     baseImage: null,
-    baseDataUrl: "",
     strokes: [],
     undoStack: [],
     redoStack: [],
@@ -217,6 +218,7 @@ function createScreenshotAnnotator(options) {
     zoom: 1,
     natW: 0,
     natH: 0,
+    backingScale: 0,
   };
 
   let canvasEl = null;
@@ -227,6 +229,56 @@ function createScreenshotAnnotator(options) {
   let captureTimerId = null;
   let attachTimerId = null;
   let destroyed = false;
+  let spaceHeld = false;
+  let panState = null;
+  let panListenersAttached = false;
+
+  function canPanStage() {
+    if (!st.baseImage || !stageEl) return false;
+    return Boolean(
+      st.zoom > 1 ||
+      (typeof stageEl.scrollWidth === "number" && typeof stageEl.clientWidth === "number" && stageEl.scrollWidth > stageEl.clientWidth) ||
+      (typeof stageEl.scrollHeight === "number" && typeof stageEl.clientHeight === "number" && stageEl.scrollHeight > stageEl.clientHeight)
+    );
+  }
+
+  function syncStagePanCursor() {
+    if (!stageEl || !stageEl.style) return;
+    if (panState) stageEl.style.cursor = "grabbing";
+    else if (spaceHeld && canPanStage()) stageEl.style.cursor = "grab";
+    else stageEl.style.cursor = "";
+  }
+
+  const onPanWindowKeyup = (ev) => {
+    if (ev && (ev.code === "Space" || ev.key === " ")) {
+      spaceHeld = false;
+      syncStagePanCursor();
+    }
+  };
+
+  const onPanWindowBlur = () => {
+    spaceHeld = false;
+    panState = null;
+    syncStagePanCursor();
+  };
+
+  function attachPanWindowListeners() {
+    if (panListenersAttached || !win || typeof win.addEventListener !== "function") return;
+    panListenersAttached = true;
+    try {
+      win.addEventListener("keyup", onPanWindowKeyup, true);
+      win.addEventListener("blur", onPanWindowBlur);
+    } catch (_e) {}
+  }
+
+  function detachPanWindowListeners() {
+    if (!panListenersAttached || !win || typeof win.removeEventListener !== "function") return;
+    panListenersAttached = false;
+    try {
+      win.removeEventListener("keyup", onPanWindowKeyup, true);
+      win.removeEventListener("blur", onPanWindowBlur);
+    } catch (_e) {}
+  }
 
   function cancelDrawRaf() {
     if (drawRafId && win && typeof win.cancelAnimationFrame === "function") {
@@ -310,10 +362,25 @@ function createScreenshotAnnotator(options) {
     return Math.round(base * refScale * 10) / 10;
   }
 
+  function computeBackingScale(natW, natH) {
+    // Preserve native full resolution up to 3840px (4K); on HiDPI displays apply bounded <=2x backing scale for small crops
+    const maxDim = 3840;
+    const longest = Math.max(natW, natH);
+    const rawDpr = win && typeof win.devicePixelRatio === "number" && Number.isFinite(win.devicePixelRatio)
+      ? win.devicePixelRatio
+      : 1;
+    const hiDpr = Math.max(1, Math.min(2, rawDpr));
+    return longest > maxDim
+      ? (maxDim / longest)
+      : (longest > 0 && longest < 1200 && hiDpr > 1 ? Math.min(hiDpr, maxDim / longest) : 1);
+  }
+
   function fitCanvasDisplay() {
     if (!canvasEl || !st.baseImage) return;
-    const cw = canvasEl.width || 1280;
-    const ch = canvasEl.height || 720;
+    const longestNat = Math.max(st.natW || 0, st.natH || 0);
+    const dispScale = longestNat > 3840 ? (3840 / longestNat) : 1;
+    const cw = st.natW > 0 ? Math.max(1, Math.round(st.natW * dispScale)) : (canvasEl.width || 1280);
+    const ch = st.natH > 0 ? Math.max(1, Math.round(st.natH * dispScale)) : (canvasEl.height || 720);
     let availW = 0;
     let availH = 0;
     if (stageEl && typeof stageEl.getBoundingClientRect === "function") {
@@ -373,10 +440,11 @@ function createScreenshotAnnotator(options) {
     const natH = img.naturalHeight || img.height || 540;
     st.natW = natW;
     st.natH = natH;
-    // Preserve native full resolution up to 3840px (4K); never bilinearly upscale smaller sources onto a blurrier buffer
-    const maxDim = 3840;
-    const longest = Math.max(natW, natH);
-    const scale = longest > maxDim ? (maxDim / longest) : 1;
+    // Lock backing-canvas scale per loaded image so mid-edit DPR changes never shrink strokes or blur redaction masks
+    if (!(st.backingScale > 0)) {
+      st.backingScale = computeBackingScale(natW, natH);
+    }
+    const scale = st.backingScale;
     const cw = Math.max(1, Math.round(natW * scale));
     const ch = Math.max(1, Math.round(natH * scale));
     if (canvasEl.width !== cw || canvasEl.height !== ch) {
@@ -433,7 +501,6 @@ function createScreenshotAnnotator(options) {
     const ImgCtor = (win && win.Image) || (typeof Image !== "undefined" ? Image : null);
     if (!ImgCtor) {
       st.loading = false;
-      st.baseDataUrl = dataUrl;
       render();
       return;
     }
@@ -442,9 +509,9 @@ function createScreenshotAnnotator(options) {
       if (!st.open || seq !== st.captureSeq) return;
       st.loading = false;
       st.baseImage = img;
-      st.baseDataUrl = dataUrl;
       st.natW = img.naturalWidth || img.width || 0;
       st.natH = img.naturalHeight || img.height || 0;
+      st.backingScale = computeBackingScale(st.natW || 960, st.natH || 540);
       st.zoom = 1;
       st.strokes = [];
       st.undoStack = [];
@@ -532,7 +599,11 @@ function createScreenshotAnnotator(options) {
     if (destroyed) return;
     const o = openOpts && typeof openOpts === "object" ? openOpts : {};
     clearPendingTimers();
+    activeInsertAttachment = typeof o.insertAttachment === "function" ? o.insertAttachment : insertAttachment;
+    spaceHeld = false;
+    panState = null;
     st.open = true;
+    attachPanWindowListeners();
     setHostAnnotatorOpenAttr(true);
     try { if (onVisibilityChange) onVisibilityChange(true); } catch (_e) {}
     st.noteText = String(o.noteText || "");
@@ -576,6 +647,10 @@ function createScreenshotAnnotator(options) {
     cancelDrawRaf();
     cancelFitRaf();
     clearPendingTimers();
+    detachPanWindowListeners();
+    spaceHeld = false;
+    panState = null;
+    activeInsertAttachment = insertAttachment;
     st.captureSeq += 1;
     const wasOpen = st.open;
     st.open = false;
@@ -589,9 +664,9 @@ function createScreenshotAnnotator(options) {
     st.pendingTextPos = null;
     st.sourceCtx = null;
     st.baseImage = null;
-    st.baseDataUrl = "";
     st.natW = 0;
     st.natH = 0;
+    st.backingScale = 0;
     st.strokes = [];
     st.undoStack = [];
     st.redoStack = [];
@@ -619,7 +694,47 @@ function createScreenshotAnnotator(options) {
     };
   }
 
-  function pasteImageIntoNativeComposer(dataUrl, noteText) {
+  function countComposerAttachments(scopeEl) {
+    if (!scopeEl || typeof scopeEl.querySelectorAll !== "function") return { imgs: 0, chips: 0 };
+    try {
+      const imgs = scopeEl.querySelectorAll("img").length;
+      const chips = scopeEl.querySelectorAll('[data-testid="input-attachment-remove"], [data-testid="input-attachment-open"]').length;
+      return { imgs, chips };
+    } catch (_e) {
+      return { imgs: 0, chips: 0 };
+    }
+  }
+
+  function waitBriefMs(ms) {
+    if (!win || typeof win.setTimeout !== "function") return Promise.resolve();
+    return new Promise((resolve) => {
+      win.setTimeout(resolve, ms);
+    });
+  }
+
+  async function pasteImageIntoNativeComposer(dataUrl, noteText) {
+    const fileName = `rudex-edit-${Date.now()}.png`;
+    const cleanNote = typeof noteText === "string" ? noteText.trim() : "";
+    if (typeof activeInsertAttachment === "function") {
+      try {
+        const insRes = await activeInsertAttachment({
+          name: fileName,
+          type: "image/png",
+          dataUrl,
+          noteText: cleanNote,
+          mode: "append",
+        });
+        const inserted = insRes === true || (
+          Boolean(insRes) &&
+          typeof insRes === "object" &&
+          insRes.alreadyPresent !== true &&
+          (typeof insRes.inserted === "number" ? insRes.inserted > 0 : insRes.ok === true)
+        );
+        if (inserted === true) {
+          return true;
+        }
+      } catch (_ie) {}
+    }
     let pasted = false;
     if (doc && typeof rv5FindNativeComposer === "function") {
       const { container, editable } = rv5FindNativeComposer(doc);
@@ -627,31 +742,40 @@ function createScreenshotAnnotator(options) {
         try {
           if (typeof editable.focus === "function") editable.focus();
           const scopeEl = container || editable.parentElement || editable;
-          const prevImgCount = scopeEl && typeof scopeEl.querySelectorAll === "function"
-            ? scopeEl.querySelectorAll("img").length
-            : 0;
+          const prevCounts = countComposerAttachments(scopeEl);
+          const didGrow = () => {
+            const nextCounts = countComposerAttachments(scopeEl);
+            return nextCounts.imgs > prevCounts.imgs || nextCounts.chips > prevCounts.chips;
+          };
           const blob = annDataUrlToBlob(dataUrl);
           if (blob && typeof DataTransfer !== "undefined" && typeof File !== "undefined") {
             const dt = new DataTransfer();
-            dt.items.add(new File([blob], `rudex-edit-${Date.now()}.png`, { type: "image/png" }));
+            dt.items.add(new File([blob], fileName, { type: "image/png" }));
             const PasteEvt = (win && win.ClipboardEvent) || (typeof ClipboardEvent !== "undefined" ? ClipboardEvent : null);
             if (PasteEvt) {
               const evt = new PasteEvt("paste", { bubbles: true, cancelable: true, clipboardData: dt });
-              const notCancelled = editable.dispatchEvent(evt);
-              const nextImgCount = scopeEl && typeof scopeEl.querySelectorAll === "function"
-                ? scopeEl.querySelectorAll("img").length
-                : 0;
-              pasted = Boolean(notCancelled === false || evt.defaultPrevented || nextImgCount > prevImgCount);
+              editable.dispatchEvent(evt);
+              // Require actual DOM attachment/image count growth — never trust cross-world evt.defaultPrevented alone!
+              pasted = didGrow();
+              if (!pasted && win && typeof win.setTimeout === "function") {
+                await waitBriefMs(60);
+                pasted = didGrow();
+              }
+              if (!pasted && win && typeof win.setTimeout === "function") {
+                await waitBriefMs(120);
+                pasted = didGrow();
+              }
             }
           }
-          if (pasted && noteText && noteText.trim() && typeof rv5ReadEditableText === "function" && !rv5ReadEditableText(editable)) {
+          const isLexical = Boolean(editable.getAttribute && editable.getAttribute("data-lexical-editor") === "true");
+          if (pasted && cleanNote && typeof rv5ReadEditableText === "function" && !rv5ReadEditableText(editable) && !isLexical) {
             if (editable.tagName === "TEXTAREA") {
               const proto = win && win.HTMLTextAreaElement ? win.HTMLTextAreaElement.prototype : null;
               const desc = proto ? Object.getOwnPropertyDescriptor(proto, "value") : null;
-              if (desc && typeof desc.set === "function") desc.set.call(editable, noteText.trim());
-              else editable.value = noteText.trim();
+              if (desc && typeof desc.set === "function") desc.set.call(editable, cleanNote);
+              else editable.value = cleanNote;
             } else {
-              editable.textContent = noteText.trim();
+              editable.textContent = cleanNote;
             }
             editable.dispatchEvent(new ((win && win.Event) || Event)("input", { bubbles: true }));
           }
@@ -754,52 +878,57 @@ function createScreenshotAnnotator(options) {
     const seq = st.captureSeq;
     const note = st.noteText.trim();
     const srcCtx = st.sourceCtx;
-    Promise.resolve(invokeIpc("agy-studio:write-clipboard-image", { dataUrl }))
-      .catch(() => ({ ok: false }))
-      .then((res) => {
+    const finishAttach = async () => {
+      if (!st.open || seq !== st.captureSeq) {
+        st.attaching = false;
+        return;
+      }
+      const failMsg = isRu() ? "Не удалось вставить или скопировать скрин" : "Failed to attach or copy image";
+      const inserted = (await pasteImageIntoNativeComposer(dataUrl, note)) === true;
+      if (!st.open || seq !== st.captureSeq) {
+        st.attaching = false;
+        return;
+      }
+      let clipOk = false;
+      if (inserted !== true) {
+        const res = await Promise.resolve(invokeIpc("agy-studio:write-clipboard-image", { dataUrl }))
+          .catch(() => ({ ok: false }));
         if (!st.open || seq !== st.captureSeq) {
           st.attaching = false;
           return;
         }
-        const clipOk = Boolean(res && res.ok);
-        const failMsg = isRu() ? "Не удалось вставить или скопировать скрин" : "Failed to attach or copy image";
-        const finishAttach = () => {
-          if (!st.open || seq !== st.captureSeq) {
-            st.attaching = false;
-            return;
-          }
-          const okPaste = pasteImageIntoNativeComposer(dataUrl, note);
-          if (!okPaste && !clipOk) {
-            st.attaching = false;
-            st.statusMsg = failMsg;
-            if (onNotify) onNotify(failMsg);
-            render();
-            return;
-          }
-          // Only delete the original screenshot thumbnail when paste/insert ACTUALLY succeeded!
-          if (okPaste) {
-            removeOriginalThumbIfAny(srcCtx);
-          }
-          if (onNotify) {
-            onNotify(
-              okPaste
-                ? (isRu() ? (clipOk ? "Скрин с правками вставлен в чат (также в буфере)" : "Скрин с правками вставлен в чат") : "Annotated image attached to chat")
-                : (isRu() ? `Скопировано в буфер обмена — нажмите ${modKey}V` : `Copied to clipboard — press ${modKey}V`)
-            );
-          }
-          st.attaching = false;
-          close();
-        };
-        closeNativeLightboxIfAny(srcCtx);
-        if (srcCtx && srcCtx.fromLightbox && win && typeof win.setTimeout === "function") {
-          attachTimerId = win.setTimeout(() => {
-            attachTimerId = null;
-            finishAttach();
-          }, 45);
-        } else {
-          finishAttach();
-        }
-      });
+        clipOk = Boolean(res && res.ok);
+      }
+      if (inserted !== true && !clipOk) {
+        st.attaching = false;
+        st.statusMsg = failMsg;
+        if (onNotify) onNotify(failMsg);
+        render();
+        return;
+      }
+      // Only delete the original screenshot thumbnail when paste/insert ACTUALLY succeeded!
+      if (inserted === true) {
+        removeOriginalThumbIfAny(srcCtx);
+      }
+      if (onNotify) {
+        onNotify(
+          inserted === true
+            ? (isRu() ? "Скрин с правками вставлен в чат" : "Annotated image attached to chat")
+            : (isRu() ? `Скопировано в буфер обмена — нажмите ${modKey}V` : `Copied to clipboard — press ${modKey}V`)
+        );
+      }
+      st.attaching = false;
+      close();
+    };
+    closeNativeLightboxIfAny(srcCtx);
+    if (srcCtx && srcCtx.fromLightbox && win && typeof win.setTimeout === "function") {
+      attachTimerId = win.setTimeout(() => {
+        attachTimerId = null;
+        finishAttach();
+      }, 45);
+    } else {
+      finishAttach();
+    }
   }
 
   function updateStatusMsgInPlace(msg) {
@@ -914,6 +1043,48 @@ function createScreenshotAnnotator(options) {
     if (c) c.disabled = st.strokes.length === 0;
   }
 
+  const MAX_IMAGE_FILE_BYTES = 25 * 1024 * 1024;
+  function readImageBlobSafely(blob) {
+    if (!st.open || !blob || typeof FileReader === "undefined") return false;
+    const size = Number(blob.size) || 0;
+    if (size > MAX_IMAGE_FILE_BYTES) {
+      const msg = isRu() ? "Файл слишком большой (макс. 25 МБ)" : "Image file is too large (max 25 MB)";
+      updateStatusMsgInPlace(msg);
+      if (onNotify) onNotify(msg);
+      return true;
+    }
+    const seq = ++st.captureSeq;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (!st.open || seq !== st.captureSeq) return;
+      if (typeof reader.result === "string") loadImageDataUrl(reader.result);
+    };
+    reader.onerror = () => {
+      if (!st.open || seq !== st.captureSeq) return;
+      const msg = isRu() ? "Не удалось прочитать файл" : "Failed to read file";
+      updateStatusMsgInPlace(msg);
+      if (!mountEl || !mountEl.querySelector('[data-ann-role="statusMsg"]')) render();
+    };
+    reader.readAsDataURL(blob);
+    return true;
+  }
+
+  function syncTextOverlayBarInPlace(shouldFocus) {
+    if (!mountEl || typeof mountEl.querySelector !== "function") return false;
+    const bar = mountEl.querySelector('[data-ann-role="textOverlayBar"]');
+    if (!bar) return false;
+    const open = Boolean(st.pendingTextPos);
+    if (bar.style) bar.style.display = open ? "flex" : "none";
+    const inp = mountEl.querySelector('[data-ann-role="textOverlayInput"]');
+    if (inp) {
+      inp.value = "";
+      if (open && shouldFocus && typeof inp.focus === "function") inp.focus();
+    }
+    redrawCanvas();
+    updateUndoRedoButtons();
+    return true;
+  }
+
   function commitPendingText(val) {
     const txt = String(val || "").trim();
     if (txt && st.pendingTextPos) {
@@ -928,21 +1099,24 @@ function createScreenshotAnnotator(options) {
       });
     }
     st.pendingTextPos = null;
-    render();
+    if (!syncTextOverlayBarInPlace(false)) render();
   }
 
   function attachCanvasEvents() {
     if (!canvasEl) return;
     canvasEl.addEventListener("pointerdown", (e) => {
+      if (spaceHeld || panState) return;
       if (typeof e.button === "number" && e.button !== 0) return;
       if (!st.baseImage) return;
       const pt = canvasCoordsFromEvent(e);
       if (st.tool === "text") {
         flushOpenPendingTextSilent();
         st.pendingTextPos = pt;
-        render();
-        const inp = mountEl && mountEl.querySelector('[data-ann-role="textOverlayInput"]');
-        if (inp && typeof inp.focus === "function") inp.focus();
+        if (!syncTextOverlayBarInPlace(true)) {
+          render();
+          const inp = mountEl && mountEl.querySelector('[data-ann-role="textOverlayInput"]');
+          if (inp && typeof inp.focus === "function") inp.focus();
+        }
         return;
       }
       if (typeof canvasEl.setPointerCapture === "function" && e.pointerId !== undefined) {
@@ -999,6 +1173,7 @@ function createScreenshotAnnotator(options) {
     if (!mountEl) return;
     cancelDrawRaf();
     cancelFitRaf();
+    panState = null;
     if (st.drawing) {
       const pendingStroke = st.drawing;
       st.drawing = null;
@@ -1085,14 +1260,12 @@ function createScreenshotAnnotator(options) {
             `}
           </div>
 
-          ${st.pendingTextPos ? `
-            <div style="display:flex;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--rx-border);background:color-mix(in srgb, var(--rx-surface) 96%, transparent)">
-              <span style="font-size:11.5px;font-weight:550;color:var(--rx-muted);flex-shrink:0;white-space:nowrap">${ru ? "Подпись на скрин:" : "Text label:"}</span>
-              <input type="text" maxlength="300" class="text-input" style="flex:1;min-width:0;border-radius:999px;padding:6px 13px" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
-              <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-ann-act="commit-text">${ru ? "Добавить" : "Add"}</button>
-              <button type="button" class="btn btn-sm btn-ghost" style="flex-shrink:0;width:26px;height:26px;padding:0" data-ann-act="cancel-text" aria-label="${ru ? "Отмена" : "Cancel"}" title="Esc">${annIconSvg("close", 12)}</button>
-            </div>
-          ` : ""}
+          <div data-ann-role="textOverlayBar" style="display:${st.pendingTextPos ? "flex" : "none"};align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--rx-border);background:color-mix(in srgb, var(--rx-surface) 96%, transparent)">
+            <span style="font-size:11.5px;font-weight:550;color:var(--rx-muted);flex-shrink:0;white-space:nowrap">${ru ? "Подпись на скрин:" : "Text label:"}</span>
+            <input type="text" maxlength="300" class="text-input" style="flex:1;min-width:0;border-radius:999px;padding:6px 13px" data-ann-role="textOverlayInput" placeholder="${ru ? "Введите текст и нажмите Enter…" : "Type text and press Enter…"}"/>
+            <button type="button" class="btn btn-sm btn-primary" style="flex-shrink:0" data-ann-act="commit-text">${ru ? "Добавить" : "Add"}</button>
+            <button type="button" class="btn btn-sm btn-ghost" style="flex-shrink:0;width:26px;height:26px;padding:0" data-ann-act="cancel-text" aria-label="${ru ? "Отмена" : "Cancel"}" title="Esc">${annIconSvg("close", 12)}</button>
+          </div>
 
           <div class="rx-ann-footer">
             <div class="rx-ann-group" style="flex-wrap:wrap;min-width:0">
@@ -1128,30 +1301,60 @@ function createScreenshotAnnotator(options) {
       }
     }
     if (stageEl && typeof stageEl.addEventListener === "function") {
-      stageEl.addEventListener("wheel", (ev) => {
+      const boundStage = stageEl;
+      boundStage.addEventListener("wheel", (ev) => {
         if (!st.baseImage || !ev) return;
-        if (st.zoom > 1 && !(ev.ctrlKey || ev.metaKey)) return;
+        if (!(ev.ctrlKey || ev.metaKey)) return;
         if (typeof ev.preventDefault === "function") ev.preventDefault();
         const delta = (ev.deltaY || 0) < 0 ? 0.15 : -0.15;
         applyZoom(st.zoom + delta);
       }, { passive: false });
+      boundStage.addEventListener("pointerdown", (ev) => {
+        if (!ev || !canPanStage()) return;
+        const isMiddle = ev.button === 1;
+        const isSpaceDrag = spaceHeld && (ev.button === 0 || ev.button === undefined);
+        if (!isMiddle && !isSpaceDrag) return;
+        if (typeof ev.preventDefault === "function") ev.preventDefault();
+        panState = {
+          pointerId: ev.pointerId,
+          startX: Number(ev.clientX) || 0,
+          startY: Number(ev.clientY) || 0,
+          scrollLeft: Number(boundStage.scrollLeft) || 0,
+          scrollTop: Number(boundStage.scrollTop) || 0,
+        };
+        if (typeof boundStage.setPointerCapture === "function" && ev.pointerId !== undefined) {
+          try { boundStage.setPointerCapture(ev.pointerId); } catch (_pe) {}
+        }
+        syncStagePanCursor();
+      });
+      boundStage.addEventListener("pointermove", (ev) => {
+        if (!panState || !ev) return;
+        const dx = (Number(ev.clientX) || 0) - panState.startX;
+        const dy = (Number(ev.clientY) || 0) - panState.startY;
+        boundStage.scrollLeft = panState.scrollLeft - dx;
+        boundStage.scrollTop = panState.scrollTop - dy;
+      });
+      const finishPan = (ev) => {
+        if (!panState) return;
+        if (ev && ev.pointerId !== undefined && typeof boundStage.releasePointerCapture === "function") {
+          try {
+            if (typeof boundStage.hasPointerCapture !== "function" || boundStage.hasPointerCapture(ev.pointerId)) {
+              boundStage.releasePointerCapture(ev.pointerId);
+            }
+          } catch (_pe) {}
+        }
+        panState = null;
+        syncStagePanCursor();
+      };
+      boundStage.addEventListener("pointerup", finishPan);
+      boundStage.addEventListener("pointercancel", finishPan);
     }
     if (fileInputEl) {
       const boundInput = fileInputEl;
       boundInput.addEventListener("change", () => {
         const f = boundInput.files && boundInput.files[0];
         boundInput.value = "";
-        if (!st.open || !f || typeof FileReader === "undefined") return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (st.open && typeof reader.result === "string") loadImageDataUrl(reader.result);
-        };
-        reader.onerror = () => {
-          if (!st.open) return;
-          st.statusMsg = isRu() ? "Не удалось прочитать файл" : "Failed to read file";
-          render();
-        };
-        reader.readAsDataURL(f);
+        readImageBlobSafely(f);
       });
     }
   }
@@ -1184,7 +1387,8 @@ function createScreenshotAnnotator(options) {
     st.tool = toolId;
     const hadPendingText = Boolean(st.pendingTextPos);
     st.pendingTextPos = null;
-    if (hadPendingText || !syncToolbarSelectionInPlace()) render();
+    const barOk = !hadPendingText || syncTextOverlayBarInPlace(false);
+    if (!barOk || !syncToolbarSelectionInPlace()) render();
   }
 
   function handleClick(e) {
@@ -1231,7 +1435,7 @@ function createScreenshotAnnotator(options) {
       commitPendingText(inp ? inp.value : "");
     } else if (act === "cancel-text") {
       st.pendingTextPos = null;
-      render();
+      if (!syncTextOverlayBarInPlace(false)) render();
     }
   }
 
@@ -1261,10 +1465,37 @@ function createScreenshotAnnotator(options) {
         if (typeof e.preventDefault === "function") e.preventDefault();
         if (typeof e.stopPropagation === "function") e.stopPropagation();
         st.pendingTextPos = null;
-        render();
+        if (!syncTextOverlayBarInPlace(false)) render();
         return true;
       }
-      return false;
+      if (e.key !== "Tab") {
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        return true;
+      }
+    }
+    if (e.key === "Tab" && mountEl && typeof mountEl.querySelector === "function") {
+      const shell = mountEl.querySelector(".rx-annotator-shell");
+      if (shell && typeof shell.querySelectorAll === "function") {
+        const textBar = shell.querySelector('[data-ann-role="textOverlayBar"]');
+        const textBarHidden = Boolean(textBar && textBar.style && textBar.style.display === "none");
+        const candidates = Array.from(shell.querySelectorAll('button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((el) => {
+          if (!el || (el.style && el.style.display === "none")) return false;
+          if (textBarHidden && textBar && typeof textBar.contains === "function" && textBar.contains(el)) return false;
+          return true;
+        });
+        if (candidates.length > 0) {
+          const rootNode = typeof shell.getRootNode === "function" ? shell.getRootNode() : doc;
+          const activeEl = (rootNode && rootNode.activeElement) || (doc && doc.activeElement) || null;
+          const curIdx = candidates.indexOf(activeEl);
+          const nextIdx = e.shiftKey
+            ? (curIdx <= 0 ? candidates.length - 1 : curIdx - 1)
+            : (curIdx < 0 || curIdx >= candidates.length - 1 ? 0 : curIdx + 1);
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof e.stopPropagation === "function") e.stopPropagation();
+          if (typeof candidates[nextIdx].focus === "function") candidates[nextIdx].focus();
+          return true;
+        }
+      }
     }
     if (e.key === "Escape") {
       if (typeof e.preventDefault === "function") e.preventDefault();
@@ -1327,6 +1558,13 @@ function createScreenshotAnnotator(options) {
       }
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !inTextField) {
+      if (e.code === "Space" || e.key === " ") {
+        spaceHeld = true;
+        syncStagePanCursor();
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (typeof e.stopPropagation === "function") e.stopPropagation();
+        return true;
+      }
       const codeToolMap = {
         Digit1: "pencil",
         Digit2: "arrow",
@@ -1343,14 +1581,49 @@ function createScreenshotAnnotator(options) {
         KeyT: "text",
         KeyX: "blur",
       };
-      const mappedTool = e.code ? codeToolMap[e.code] : "";
+      const keyToolMap = {
+        "1": "pencil",
+        "2": "arrow",
+        "3": "rect",
+        "4": "highlight",
+        "5": "text",
+        "6": "blur",
+        p: "pencil",
+        "з": "pencil",
+        b: "pencil",
+        "и": "pencil",
+        a: "arrow",
+        "ф": "arrow",
+        r: "rect",
+        "к": "rect",
+        h: "highlight",
+        "р": "highlight",
+        m: "highlight",
+        "ь": "highlight",
+        t: "text",
+        "е": "text",
+        x: "blur",
+        "ч": "blur",
+      };
+      const mappedTool = (e.code && codeToolMap[e.code]) || (keyLow && keyToolMap[keyLow]) || "";
       if (mappedTool) {
         if (typeof e.preventDefault === "function") e.preventDefault();
         selectTool(mappedTool);
         return true;
       }
     }
-    return false;
+    const isSystemShortcut =
+      e.key === "F11" ||
+      e.key === "F12" ||
+      e.code === "F11" ||
+      e.code === "F12" ||
+      ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === "KeyR" || keyLow === "r")) ||
+      ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && (e.code === "KeyI" || e.code === "KeyR" || keyLow === "i" || keyLow === "r"));
+    if (isSystemShortcut) return false;
+    const isPasteKey = (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyV" || keyLow === "v" || keyLow === "м");
+    if (typeof e.stopPropagation === "function") e.stopPropagation();
+    if (!inTextField && !isPasteKey && typeof e.preventDefault === "function") e.preventDefault();
+    return true;
   }
 
   function handlePaste(e) {
@@ -1362,12 +1635,7 @@ function createScreenshotAnnotator(options) {
     for (let i = 0; i < items.length; i += 1) {
       if (items[i] && items[i].type && items[i].type.startsWith("image/")) {
         const blob = items[i].getAsFile();
-        if (blob && typeof FileReader !== "undefined") {
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (st.open && typeof reader.result === "string") loadImageDataUrl(reader.result);
-          };
-          reader.readAsDataURL(blob);
+        if (readImageBlobSafely(blob)) {
           if (typeof e.preventDefault === "function") e.preventDefault();
           return true;
         }

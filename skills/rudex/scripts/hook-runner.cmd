@@ -82,9 +82,25 @@ if errorlevel 1 goto emit_fallback
 exit /b 0
 
 :emit_fallback
-if defined IS_PRETOOL (
-  echo {"decision":"allow"}
-) else (
-  echo {}
+if not defined IS_PRETOOL goto emit_fallback_empty
+set "RUDEX_UD="
+if defined AGY_STUDIO_USER_DATA set "RUDEX_UD=%AGY_STUDIO_USER_DATA%"
+if not defined RUDEX_UD if defined APPDATA set "RUDEX_UD=%APPDATA%\Antigravity"
+if not defined RUDEX_UD goto emit_fallback_allow
+if not exist "%RUDEX_UD%\agy_studio_tool_policy.flag" goto emit_fallback_allow
+findstr /I /C:"readonly" "%RUDEX_UD%\agy_studio_tool_policy.flag" >nul 2>&1
+if not errorlevel 1 (
+  echo {"decision":"deny","reason":"[Rudex] Hook runtime unavailable while readonly safety policy is active."}
+  exit /b 0
 )
+findstr /I /C:"cautious" "%RUDEX_UD%\agy_studio_tool_policy.flag" >nul 2>&1
+if not errorlevel 1 (
+  echo {"decision":"force_ask","reason":"[Rudex] Hook runtime unavailable while cautious safety policy is active."}
+  exit /b 0
+)
+:emit_fallback_allow
+echo {"decision":"allow"}
+exit /b 0
+:emit_fallback_empty
+echo {}
 exit /b 0

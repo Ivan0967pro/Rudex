@@ -615,6 +615,13 @@ function rv5FormatKeyboardEvent(ev) {
   return parts.join("+");
 }
 
+function rv5ClampFinite(val, min, max, fallback) {
+  if (val === "" || val === null || val === undefined) return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 function rv5NormalizeLimitsWidget(raw) {
   const merged = Object.assign({}, RUDEX_LIMITS_DEFAULTS, raw && typeof raw === "object" ? raw : {});
   if (merged.position === "sidebar-bottom") merged.position = "top-right";
@@ -622,6 +629,16 @@ function rv5NormalizeLimitsWidget(raw) {
   if (merged.resetPosition !== "inline" && merged.resetPosition !== "below") merged.resetPosition = "header";
   if (["auto", "glass", "minimal", "solid", "island", "neon"].indexOf(merged.stylePreset) < 0) merged.stylePreset = "auto";
   merged.pinnedResizeEnabled = merged.pinnedResizeEnabled !== false;
+  merged.width = Math.round(rv5ClampFinite(merged.width, 0, 960, RUDEX_LIMITS_DEFAULTS.width));
+  merged.fontSize = Math.round(rv5ClampFinite(merged.fontSize, 8, 32, RUDEX_LIMITS_DEFAULTS.fontSize));
+  merged.bgOpacity = Math.round(rv5ClampFinite(merged.bgOpacity, 20, 100, RUDEX_LIMITS_DEFAULTS.bgOpacity));
+  merged.borderRadius = Math.round(rv5ClampFinite(merged.borderRadius, 0, 48, RUDEX_LIMITS_DEFAULTS.borderRadius));
+  merged.blur = Math.round(rv5ClampFinite(merged.blur, 0, 60, RUDEX_LIMITS_DEFAULTS.blur));
+  merged.scale = Math.round(rv5ClampFinite(merged.scale, 50, 200, RUDEX_LIMITS_DEFAULTS.scale));
+  const fx = rv5ClampFinite(merged.floatX, -4000, 16000, NaN);
+  const fy = rv5ClampFinite(merged.floatY, -4000, 16000, NaN);
+  merged.floatX = Number.isFinite(fx) ? Math.round(fx) : null;
+  merged.floatY = Number.isFinite(fy) ? Math.round(fy) : null;
   return merged;
 }
 
@@ -762,24 +779,29 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
     : "";
   const isDockedUi = Boolean(cfg.pinned && cfg.position !== "floating");
   const modeCls = isDockedUi ? " is-docked-ui" : " is-floating-ui";
-  const widthCss = Number(cfg.width) >= 180 && cfg.layout !== "pill" && cfg.layout !== "inline-header" && cfg.position !== "inline-header"
-    ? `width:${Math.round(cfg.width)}px;min-width:${Math.round(cfg.width)}px;max-width:${Math.round(cfg.width)}px;`
+  const safeWidth = Math.round(rv5ClampFinite(cfg.width, 0, 960, 0));
+  const safeFontSize = Math.round(rv5ClampFinite(cfg.fontSize, 8, 32, RUDEX_LIMITS_DEFAULTS.fontSize));
+  const safeBorderRadius = Math.round(rv5ClampFinite(cfg.borderRadius, 0, 48, RUDEX_LIMITS_DEFAULTS.borderRadius));
+  const safeBlur = Math.round(rv5ClampFinite(cfg.blur, 0, 60, RUDEX_LIMITS_DEFAULTS.blur));
+  const safeScale = Math.round(rv5ClampFinite(cfg.scale, 50, 200, RUDEX_LIMITS_DEFAULTS.scale));
+  const widthCss = safeWidth >= 180 && cfg.layout !== "pill" && cfg.layout !== "inline-header" && cfg.position !== "inline-header"
+    ? `width:${safeWidth}px;min-width:${safeWidth}px;max-width:${safeWidth}px;`
     : "";
-  const bgOpPct = Number.isFinite(Number(cfg.bgOpacity)) ? Math.max(20, Math.min(100, Math.round(Number(cfg.bgOpacity)))) : 90;
+  const bgOpPct = Math.round(rv5ClampFinite(cfg.bgOpacity, 20, 100, 90));
   const bgCss = safeBgColor
-    ? `background:${rv5HexToRgba(safeBgColor, cfg.bgOpacity)};`
+    ? `background:${rv5HexToRgba(safeBgColor, bgOpPct)};`
     : `background:color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) ${bgOpPct}%, transparent);`;
   const customCls = `${safeBgColor ? " has-custom-bg" : ""}${safeTextColor ? " has-custom-fg" : ""}${safeBorderColor ? " has-custom-border" : ""}`;
   const customVars = [
     fontStack ? `font-family:${fontStack};` : "",
-    `font-size:${cfg.fontSize}px;`,
+    `font-size:${safeFontSize}px;`,
     widthCss,
     bgCss,
     safeTextColor ? `color:${safeTextColor};` : "",
     safeBorderColor ? `border-color:${safeBorderColor};` : "",
-    `border-radius:${cfg.borderRadius}px;`,
-    cfg.blur > 0 ? `backdrop-filter:blur(${cfg.blur}px) saturate(135%);-webkit-backdrop-filter:blur(${cfg.blur}px) saturate(135%);` : "backdrop-filter:none;-webkit-backdrop-filter:none;",
-    cfg.scale !== 100 ? `zoom:${(cfg.scale / 100).toFixed(2)};` : "",
+    `border-radius:${safeBorderRadius}px;`,
+    safeBlur > 0 ? `backdrop-filter:blur(${safeBlur}px) saturate(135%);-webkit-backdrop-filter:blur(${safeBlur}px) saturate(135%);` : "backdrop-filter:none;-webkit-backdrop-filter:none;",
+    safeScale !== 100 ? `zoom:${(safeScale / 100).toFixed(2)};` : "",
   ].filter(Boolean).join("");
 
   const label5h = isRu ? "5ч" : "5h";
