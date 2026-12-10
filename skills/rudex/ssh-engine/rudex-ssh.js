@@ -616,10 +616,10 @@ function detectSshBinary(opts = {}) {
     const progFiles86 = env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
     const localApp = env.LOCALAPPDATA || "";
     const winCands = [
-      path.join(sysRoot, "System32", "OpenSSH", "ssh.exe"),
-      path.join(progFiles, "Git", "usr", "bin", "ssh.exe"),
-      path.join(progFiles86, "Git", "usr", "bin", "ssh.exe"),
-      localApp ? path.join(localApp, "Programs", "Git", "usr", "bin", "ssh.exe") : "",
+      path.win32.join(sysRoot, "System32", "OpenSSH", "ssh.exe"),
+      path.win32.join(progFiles, "Git", "usr", "bin", "ssh.exe"),
+      path.win32.join(progFiles86, "Git", "usr", "bin", "ssh.exe"),
+      localApp ? path.win32.join(localApp, "Programs", "Git", "usr", "bin", "ssh.exe") : "",
     ];
     for (const cand of winCands) {
       if (!cand) continue;

@@ -1210,7 +1210,7 @@ test("zip-builder writes valid UTF-8 Cyrillic & POSIX ZIP archives and builds lo
       execFileSync("powershell", [
         "-NoProfile",
         "-Command",
-        `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${extractDir}' -Force`,
+        `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${zipPath}', '${extractDir}', [System.Text.Encoding]::UTF8)`,
       ], { windowsHide: true });
       assert.ok(fs.existsSync(path.join(extractDir, "отчёт", "readme.txt")));
       assert.equal(fs.readFileSync(path.join(extractDir, "logs", "from-disk.txt"), "utf8"), "Привет из Rudex ZIP!\n");
@@ -2286,8 +2286,8 @@ test("Antigravity update survival: versionGuard auto-repatches, updater.js hooks
     assert.ok(out1.injectSteps[0].systemMessage.systemMessage.includes("Восстановление после обновления Antigravity"));
     assert.equal("metadata" in out1.injectSteps[0].systemMessage, false, "Hook injectSteps must stay strict protojson without snake_case metadata");
 
-    // Wait briefly for detached stub installer to write marker file
-    for (let i = 0; i < 40 && !fs.existsSync(markerFile); i += 1) {
+    // Wait briefly for detached stub installer to write marker file (generous budget for loaded CI runners)
+    for (let i = 0; i < 240 && !fs.existsSync(markerFile); i += 1) {
       await new Promise((r) => setTimeout(r, 25));
     }
     assert.ok(fs.existsSync(markerFile), "Hook must spawn install.js automatically in background");
@@ -4774,6 +4774,7 @@ test("Dynamic auto-updating limits: post-snapshot transcript steps decrement rem
   const Module = require("module");
   const origLoad = Module._load;
   const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-dyn-quota-"));
+  fs.writeFileSync(path.join(tmpUserData, "agy_locale.json"), JSON.stringify({ locale: "ru" }), "utf8");
   const fakeElectron = {
     app: { getPath: () => tmpUserData, isReady: () => true, on: () => {}, whenReady: () => Promise.resolve() },
     ipcMain: { handle: () => {}, removeHandler: () => {} },

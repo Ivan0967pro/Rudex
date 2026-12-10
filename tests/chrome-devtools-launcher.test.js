@@ -191,9 +191,11 @@ test("4. --launcher-info reports npx_fallback on empty cache & spawnNpxFallback 
     fs.unlinkSync(outFile);
     const shimName = process.platform === "win32" ? "npx.cmd" : "npx";
     fs.copyFileSync(fakeCmd, path.join(emptyTmp, shimName));
+    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "path"));
+    const curPath = Object.entries(process.env).filter(([k]) => k.toLowerCase() === "path").map(([, v]) => v).filter(Boolean).join(path.delimiter);
     const rcPath = await mod.spawnNpxFallback(["--autoConnect"], {
       stdio: "ignore",
-      env: { ...process.env, PATH: `${emptyTmp}${path.delimiter}${process.env.PATH || ""}` },
+      env: { ...cleanEnv, PATH: `${emptyTmp}${path.delimiter}${curPath}` },
     });
     assert.equal(rcPath, 42);
     assert.deepEqual(JSON.parse(fs.readFileSync(outFile, "utf8")), ["-y", "chrome-devtools-mcp@latest", "--autoConnect"]);

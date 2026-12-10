@@ -306,7 +306,7 @@ function loadAudioMonoFloat(audioPath, targetSr = 44100) {
       let totalRead = n;
       const buf = Buffer.allocUnsafe(65536);
       while (true) {
-        const r = fs.readSync(fd, buf, 0, buf.length, null);
+        const r = fs.readSync(fd, buf, 0, buf.length, totalRead);
         if (r <= 0) break;
         totalRead += r;
         if (totalRead > MAX_WAV_BYTES) {

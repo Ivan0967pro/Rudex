@@ -2857,11 +2857,13 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
         }
         const shSyn = cp.spawnSync(REAL_POSIX_SH, ["-n", "-c", pairCmd.command], { encoding: "utf8", windowsHide: true });
         assert.equal(shSyn.status, 0, `Pairing command failed sh -n: ${shSyn.stderr}`);
+        const baseEnvNoPath = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "path"));
+        const hostPathVal = Object.entries(process.env).filter(([k]) => k.toLowerCase() === "path").map(([, v]) => v).filter(Boolean).join(path.delimiter);
         const runPair = (extraEnv) => cp.spawnSync(REAL_POSIX_SH, ["-c", pairCmd.command], {
           encoding: "utf8",
           windowsHide: true,
-          env: Object.assign({}, process.env, {
-            PATH: pathParts.concat([process.env.PATH || ""]).filter(Boolean).join(path.delimiter),
+          env: Object.assign({}, baseEnvNoPath, {
+            PATH: pathParts.concat([hostPathVal]).filter(Boolean).join(path.delimiter),
             HOME: toPosixPath(fakeRemoteHome),
             SSH_CONNECTION: "198.51.100.5 54321 203.0.113.42 2222",
           }, extraEnv || {}),
@@ -2972,7 +2974,11 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
 
       // 9) createAskpassContext (never writes secret to disk, preserves metacharacters, rejects yes/no/passphrase prompts)
       const trickySecret = "p@ss&word|100%^!<>()'";
-      const apWin = sshMod.createAskpassContext(trickySecret, { platform: "win32", nodeExecPath: process.execPath, env: Object.assign({}, process.env, { SSH_AUTH_SOCK: "/tmp/fake" }) });
+      const apWinOpts = { platform: "win32", nodeExecPath: process.execPath, env: Object.assign({}, process.env, { SSH_AUTH_SOCK: "/tmp/fake" }) };
+      if (process.platform !== "win32") {
+        apWinOpts.spawnSync = () => ({ status: 0, stdout: "", stderr: "" });
+      }
+      const apWin = sshMod.createAskpassContext(trickySecret, apWinOpts);
       try {
         assert.equal(apWin.env.SSH_AUTH_SOCK, undefined);
         assert.equal(apWin.env.SSH_ASKPASS_REQUIRE, "force");
