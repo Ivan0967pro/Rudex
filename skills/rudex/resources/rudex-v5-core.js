@@ -260,7 +260,7 @@ const RUDEX_LIVE_EDIT_DEFAULTS = {
 };
 
 const RUDEX_PC_CONTROL_DEFAULTS = {
-  enabled: true,
+  enabled: false,
   backgroundMode: true,
   zeroTurnTelemetry: false,
   allowHostShell: false,
@@ -275,7 +275,7 @@ function rv5NormalizePcControl(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const cm = src.cursorMode === "snappy" || src.cursorMode === "human" || src.cursorMode === "turbo" || src.cursorMode === "smart" ? src.cursorMode : "snappy";
   return {
-    enabled: src.enabled !== false,
+    enabled: src.enabled === true,
     backgroundMode: true,
     zeroTurnTelemetry: src.zeroTurnTelemetry === true,
     allowHostShell: src.allowHostShell === true,
@@ -288,7 +288,7 @@ function rv5NormalizePcControl(raw) {
 }
 
 const RUDEX_PHONE_CONTROL_DEFAULTS = {
-  enabled: true,
+  enabled: false,
   readOnly: false,
   autoInjectHint: true,
 };
@@ -296,7 +296,7 @@ const RUDEX_PHONE_CONTROL_DEFAULTS = {
 function rv5NormalizePhoneControl(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   return {
-    enabled: src.enabled !== false,
+    enabled: src.enabled === true,
     readOnly: src.readOnly === true,
     autoInjectHint: src.autoInjectHint !== false,
   };

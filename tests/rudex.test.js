@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.4.4");
+  assert.equal(pkg.version, "6.4.5");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -3648,7 +3648,7 @@ test("Rudex 5.0 standalone Limits Widget, Keybinding matcher/formatter, and Stud
     Module._load = function (req, parent, isMain) {
       if (req === "electron") {
         return {
-          app: { getPath: () => os.tmpdir(), on: () => {} },
+          app: { getPath: (() => { let d; return () => (d || (d = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-i18n-iso1-")))); })(), on: () => {} },
           ipcMain: { handle: () => {}, on: () => {} },
           webContents: { getAllWebContents: () => [] },
           dialog: {},
@@ -11503,7 +11503,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.4.4", "plugin.json must be bumped to 6.4.4");
+  assert.equal(pkg.version, "6.4.5", "plugin.json must be bumped to 6.4.5");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -12598,7 +12598,7 @@ test("v5.5.5 fixes: export chat context in medium/mini/Studio and zero overlap w
     Module._load = function (req) {
       if (req === "electron") {
         return {
-          app: { getPath: () => os.tmpdir(), getVersion: () => "2.36.0", isReady: () => true, on: () => {}, once: () => {} },
+          app: { getPath: (() => { let d; return () => (d || (d = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-i18n-iso2-")))); })(), getVersion: () => "2.36.0", isReady: () => true, on: () => {}, once: () => {} },
           BrowserWindow: { getAllWindows: () => [] },
           webContents: { getAllWebContents: () => [] },
           ipcMain: { handle: () => {}, on: () => {} },
@@ -12812,10 +12812,10 @@ test("Rudex PC Control v7.1 (Strictly On-Demand): zero overhead on normal prompt
     assert.ok(smsg.includes("User-Summoned Window Context") && smsg.includes("Paint — Рисунок") && smsg.includes("Ошибка шейдера"));
     assert.equal(smsg.includes("NEVER delegate"), false, "Hook must NEVER inject toxic 'NEVER delegate' overrides");
 
-    // 4) PC Control defaults to Background-First ON (zero mouse hijack, zero normal-chat bloat); UI & keybindings render cleanly
+    // 4) PC Control defaults to strict opt-in OFF (v6.4.5: 0 MCP servers out of the box, backgroundMode=true when enabled); UI & keybindings render cleanly
     const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
     const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
-    assert.equal(v5Core.RUDEX_PC_CONTROL_DEFAULTS.enabled, true, "PC Control v7.2 must default to Background-First ON");
+    assert.equal(v5Core.RUDEX_PC_CONTROL_DEFAULTS.enabled, false, "PC Control must default to strict opt-in OFF (v6.4.5)");
     assert.equal(v5Core.RUDEX_PC_CONTROL_DEFAULTS.backgroundMode, true, "PC Control v7.2 must default to backgroundMode=true (zero mouse hijack)");
     assert.equal(v5Core.RUDEX_PC_CONTROL_DEFAULTS.allowHostShell, false, "Host Shell must default to OFF");
     assert.equal(v5Core.RUDEX_PC_CONTROL_DEFAULTS.globalSummonEnabled, false, "Global Summon must default to OFF");
@@ -12849,7 +12849,7 @@ test("Rudex PC Engine v7.1 Progressive Disclosure: on-demand skills/rudex-pc/SKI
   const Module = require("module");
   const origLoad = Module._load;
   const fakeElectron = {
-    app: { getPath: () => os.tmpdir(), getVersion: () => "2.0.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {} },
+    app: { getPath: (() => { let d; return () => (d || (d = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-i18n-iso3-")))); })(), getVersion: () => "2.0.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {} },
     BrowserWindow: { getAllWindows: () => [] },
     ipcMain: { handle: () => {}, on: () => {} },
     Menu: {}, dialog: {}, shell: {}, protocol: {}, clipboard: {}, nativeImage: {},
@@ -12865,7 +12865,7 @@ test("Rudex PC Engine v7.1 Progressive Disclosure: on-demand skills/rudex-pc/SKI
   } finally {
     Module._load = origLoad;
   }
-  assert.equal(i18nMod.DEFAULT_PC_CONTROL.enabled, true, "i18n-main DEFAULT_PC_CONTROL.enabled must be true (Background-First v7.2)");
+  assert.equal(i18nMod.DEFAULT_PC_CONTROL.enabled, false, "i18n-main DEFAULT_PC_CONTROL.enabled must be false (strict opt-in v6.4.5)");
   assert.equal(i18nMod.DEFAULT_PC_CONTROL.backgroundMode, true, "i18n-main DEFAULT_PC_CONTROL.backgroundMode must be true");
   assert.equal(i18nMod.buildPcControlRuleMarkdown({ enabled: true }), "", "PC Control must NEVER inject always-on instructions into rules/AGENTS.md");
   const strippedLegacy = i18nMod.mergeAgentsRuleSection(
@@ -14704,7 +14704,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.4.4", "plugin.json must be bumped to 6.4.4");
+  assert.equal(pluginManifest.version, "6.4.5", "plugin.json must be bumped to 6.4.5");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15166,10 +15166,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
 
   // 4) Unix PC engine hardening: macOS real hotkeys, Linux Wayland wtype Enter, cmd.tool brush+fill, after verify, spawn error safety, protected process names
   const macCalls = [];
+  const macIsolatedUd = path.join(os.tmpdir(), "rudex-test-empty-ud-v590");
   const macEng = unixPc.createEngine({
     platform: "darwin",
     homedir: os.tmpdir(),
-    env: { AGY_STUDIO_USER_DATA: os.tmpdir() },
+    env: { AGY_STUDIO_USER_DATA: macIsolatedUd },
     execFileSync: (bin, args) => {
       macCalls.push({ bin, args });
       if (bin === "osascript" && args.includes("JavaScript")) return "[]";
@@ -15219,7 +15220,7 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const linEng = unixPc.createEngine({
     platform: "linux",
     homedir: os.tmpdir(),
-    env: { AGY_STUDIO_USER_DATA: os.tmpdir(), WAYLAND_DISPLAY: "wayland-0" },
+    env: { AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-test-empty-ud-wl"), WAYLAND_DISPLAY: "wayland-0" },
     execFileSync: (bin, args) => {
       waylandCalls.push({ bin, args });
       if (bin === "which" && args[0] === "wtype") return "/usr/bin/wtype";
@@ -15338,11 +15339,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.4"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.4"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.4"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.4"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.4"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.5"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.5"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.5"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.5"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.5"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -15623,7 +15624,7 @@ test("Rudex v6.0.0 full upgrade: Holiday Snow, narrow Send fix, inline Tools & z
   const Module = require("module");
   const origLoad = Module._load;
   const fakeElectron = {
-    app: { getPath: () => os.tmpdir(), getVersion: () => "2.0.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {} },
+    app: { getPath: (() => { let d; return () => (d || (d = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-i18n-iso3-")))); })(), getVersion: () => "2.0.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {} },
     BrowserWindow: { getAllWindows: () => [] },
     ipcMain: { handle: () => {}, on: () => {} },
     Menu: {}, dialog: {}, shell: {}, protocol: {}, clipboard: {},
@@ -19061,7 +19062,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.4.4");
+  assert.equal(readiness.version, "6.4.5");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19069,7 +19070,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.4.4.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.4.5.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20884,7 +20885,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok(readmeRaw.includes("## Что нового в v6.4.4") && readmeRaw.includes("version-6.4.4"), "README.md must include v6.4.4 badge and changelog");
+  assert.ok(readmeRaw.includes("## Что нового в v6.4.5") && readmeRaw.includes("version-6.4.5"), "README.md must include v6.4.5 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -24699,7 +24700,7 @@ test("v6.2.0 Audit Remediation — rudex-pc-unix.js, rudex-motion.js & rudex-pc.
   const spawnOptsSeen = [];
   const linEng = unixPc.createEngine({
     platform: "linux",
-    env: { XDG_SESSION_TYPE: "x11", AGY_STUDIO_USER_DATA: os.tmpdir() },
+    env: { XDG_SESSION_TYPE: "x11", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-test-empty-ud-x11") },
     execFileSync: (bin, args) => {
       if (bin === "which") return `/usr/bin/${args[0]}`;
       if (bin === "wmctrl") return "0x00020002  0 1234 0 0 800 600 host Firefox";
@@ -24755,7 +24756,7 @@ test("v6.2.0 Audit Remediation — rudex-pc-unix.js, rudex-motion.js & rudex-pc.
   const macCalls = [];
   const macEng = unixPc.createEngine({
     platform: "darwin",
-    env: { AGY_STUDIO_USER_DATA: os.tmpdir() },
+    env: { AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-test-empty-ud-v620") },
     execFileSync: (bin, args) => {
       macCalls.push({ bin, args: args || [] });
       if (bin === "osascript" && args && args.includes("JavaScript")) {
@@ -25559,7 +25560,7 @@ test("v6.2.0 Final Polish Regressions", async () => {
     const calls = [];
     const waylandEng = unixPc.createEngine({
       platform: "linux",
-      env: { WAYLAND_DISPLAY: "wayland-0", SWAYSOCK: "/tmp/sway.sock", AGY_STUDIO_USER_DATA: os.tmpdir() },
+      env: { WAYLAND_DISPLAY: "wayland-0", SWAYSOCK: "/tmp/sway.sock", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-test-empty-ud-sway") },
       execFileSync: (bin, args) => {
         calls.push({ bin, args: args || [] });
         if (bin === "which") return `/usr/bin/${args[0]}`;
@@ -25595,7 +25596,7 @@ test("v6.2.0 Final Polish Regressions", async () => {
 
     const hyprEng = unixPc.createEngine({
       platform: "linux",
-      env: { WAYLAND_DISPLAY: "wayland-1", HYPRLAND_INSTANCE_SIGNATURE: "sig1", AGY_STUDIO_USER_DATA: os.tmpdir() },
+      env: { WAYLAND_DISPLAY: "wayland-1", HYPRLAND_INSTANCE_SIGNATURE: "sig1", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-test-empty-ud-hypr") },
       execFileSync: (bin, args) => {
         if (bin === "which") return args[0] === "hyprctl" ? "/usr/bin/hyprctl" : "";
         if (bin === "hyprctl" && args[0] === "clients") {
@@ -25614,7 +25615,7 @@ test("v6.2.0 Final Polish Regressions", async () => {
     const macLog = [];
     const macEng = unixPc.createEngine({
       platform: "darwin",
-      env: { AGY_STUDIO_USER_DATA: os.tmpdir() },
+      env: { AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-test-empty-ud-v620-polish") },
       execFileSync: (bin, args) => {
         macLog.push({ bin, args: args || [] });
         if (bin === "osascript" && args && args.includes("JavaScript")) {
@@ -25644,7 +25645,7 @@ test("v6.2.0 Final Polish Regressions", async () => {
     const xdotoolLog = [];
     const x11Eng = unixPc.createEngine({
       platform: "linux",
-      env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir() },
+      env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-test-empty-ud-disp0") },
       execFileSync: (bin, args) => {
         if (bin === "which") return args[0] === "xdotool" ? "/usr/bin/xdotool" : "";
         if (bin === "xdotool") xdotoolLog.push(args || []);
@@ -27759,7 +27760,7 @@ test("Rudex Phone Control (rudex-phone) repo integration: MCP wiring, PreToolUse
     // Backward compat: skipExistsCheck:true without phoneEnabled keeps legacy behavior
     assert.equal(installer.buildPluginMcpConfig("C:\\x", { platform: "win32", pcEnabled: false, skipExistsCheck: true }), null);
 
-    // 2) syncPluginToGlobalConfig copies skills/rudex-phone + phone-engine and enables phone by default
+    // 2) syncPluginToGlobalConfig copies skills/rudex-phone + phone-engine and keeps all 3 MCPs opt-in OFF on fresh install (v6.4.5)
     const syncedDir = installer.syncPluginToGlobalConfig(REPO_ROOT, {
       pluginsBase: tmpPlugins,
       userDataDir: tmpUd,
@@ -27769,12 +27770,26 @@ test("Rudex Phone Control (rudex-phone) repo integration: MCP wiring, PreToolUse
     assert.ok(fs.existsSync(path.join(syncedDir, "skills", "rudex", "phone-engine", "rudex-phone.js")), "rudex-phone.js must be synced");
     assert.ok(fs.existsSync(path.join(syncedDir, "skills", "rudex", "phone-engine", "phone-runner.cmd")), "phone-runner.cmd must be synced");
     assert.ok(fs.existsSync(path.join(syncedDir, "skills", "rudex", "phone-engine", "phone-runner.sh")), "phone-runner.sh must be synced");
-    const mcpDefault = JSON.parse(fs.readFileSync(path.join(syncedDir, "mcp_config.json"), "utf8"));
-    assert.ok(mcpDefault.mcpServers.pc && mcpDefault.mcpServers.phone, "phone MCP must be enabled by default when rudex-phone.js exists");
-    assert.ok(mcpDefault.mcpServers.phone.args.some((a) => String(a).includes("rudex-phone.js") || a === "--mcp"));
+    assert.equal(fs.existsSync(path.join(syncedDir, "mcp_config.json")), false, "Fresh install must write 0 MCP servers (strict opt-in v6.4.5)");
 
-    // Opt-out via rudex_phone_config.json disables phone MCP AND arms tool_policy.flag + PreToolUse MCP matcher
+    // Explicit opt-in via agy_studio_settings.json enables pc & phone MCP bridges (preserving existing user configs on upgrade)
+    const tmpSettingsPath = path.join(tmpUd, "agy_studio_settings.json");
+    fs.writeFileSync(tmpSettingsPath, JSON.stringify({ pcControl: { enabled: true }, phoneControl: { enabled: true } }), "utf8");
+    installer.syncPluginToGlobalConfig(REPO_ROOT, { pluginsBase: tmpPlugins, userDataDir: tmpUd, skipProcessCleanup: true });
+    const mcpOptIn = JSON.parse(fs.readFileSync(path.join(syncedDir, "mcp_config.json"), "utf8"));
+    assert.ok(mcpOptIn.mcpServers.pc && mcpOptIn.mcpServers.phone, "Explicit enabled:true in agy_studio_settings.json must enable pc and phone MCP");
+    assert.ok(mcpOptIn.mcpServers.phone.args.some((a) => String(a).includes("rudex-phone.js") || a === "--mcp"));
+
+    // --ui-only (uiOnly: true) forces all 3 MCP bridges off, removes mcp_config.json, and flips persisted settings to enabled:false
+    installer.syncPluginToGlobalConfig(REPO_ROOT, { pluginsBase: tmpPlugins, userDataDir: tmpUd, skipProcessCleanup: true, uiOnly: true });
+    assert.equal(fs.existsSync(path.join(syncedDir, "mcp_config.json")), false, "uiOnly:true must remove mcp_config.json");
+    const stAfterUiOnly = JSON.parse(fs.readFileSync(tmpSettingsPath, "utf8"));
+    assert.equal(stAfterUiOnly.pcControl.enabled, false, "uiOnly:true must persist pcControl.enabled=false");
+    assert.equal(stAfterUiOnly.phoneControl.enabled, false, "uiOnly:true must persist phoneControl.enabled=false");
+
+    // Re-enable pc & phone in settings, then opt-out via rudex_phone_config.json disables phone MCP AND arms tool_policy.flag + PreToolUse MCP matcher
     // Also verifies syncPluginToGlobalConfig respects RUDEX_AGY_CONFIG_DIR when pluginsBase is omitted.
+    fs.writeFileSync(tmpSettingsPath, JSON.stringify({ pcControl: { enabled: true }, phoneControl: { enabled: true } }), "utf8");
     fs.writeFileSync(path.join(tmpUd, "rudex_phone_config.json"), JSON.stringify({ enabled: false }), "utf8");
     installer.syncPluginToGlobalConfig(REPO_ROOT, { userDataDir: tmpUd, skipProcessCleanup: true });
     const mcpOptOut = JSON.parse(fs.readFileSync(path.join(syncedDir, "mcp_config.json"), "utf8"));
@@ -27803,8 +27818,11 @@ test("Rudex Phone Control (rudex-phone) repo integration: MCP wiring, PreToolUse
     assert.ok(imMatcher && imMatcher.includes("call_mcp_tool") && imMatcher.includes("mcp_.*"), `Expected i18n-main PreToolUse MCP gate, got: ${imMatcher}`);
     fs.unlinkSync(path.join(tmpUd, "rudex_phone_config.json"));
 
-    // i18n-main.js syncPluginMcpConfigFile coexistence & opt-out (hermetic RUDEX_AGY_CONFIG_DIR!)
+    // i18n-main.js syncPluginMcpConfigFile coexistence & strict opt-in (hermetic RUDEX_AGY_CONFIG_DIR!)
     assert.equal(im.syncPluginMcpConfigFile(syncedDir, { enabled: true }, { enabled: true }), true);
+    const mcpRuntimePcSsh = JSON.parse(fs.readFileSync(path.join(syncedDir, "mcp_config.json"), "utf8"));
+    assert.ok(mcpRuntimePcSsh.mcpServers.pc && mcpRuntimePcSsh.mcpServers.ssh && !mcpRuntimePcSsh.mcpServers.phone, "Omitted phoneCfg must stay opt-in OFF when no rudex_phone_config.json enables it");
+    assert.equal(im.syncPluginMcpConfigFile(syncedDir, { enabled: true }, { enabled: true }, { enabled: true }), true);
     const mcpRuntimeAll = JSON.parse(fs.readFileSync(path.join(syncedDir, "mcp_config.json"), "utf8"));
     assert.ok(mcpRuntimeAll.mcpServers.pc && mcpRuntimeAll.mcpServers.ssh && mcpRuntimeAll.mcpServers.phone);
     assert.equal(im.syncPluginMcpConfigFile(syncedDir, { enabled: true }, { enabled: true }, { enabled: false }), true);

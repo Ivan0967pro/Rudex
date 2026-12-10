@@ -1471,7 +1471,7 @@ const DEFAULT_KEYBINDINGS = {
 };
 
 const DEFAULT_PC_CONTROL = {
-  enabled: true,
+  enabled: false,
   backgroundMode: true,
   zeroTurnTelemetry: false,
   allowHostShell: false,
@@ -1518,7 +1518,7 @@ function sanitizePcControl(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const cm = typeof src.cursorMode === "string" && VALID_PC_CURSOR_MODES.has(src.cursorMode) ? src.cursorMode : "snappy";
   return {
-    enabled: src.enabled !== false,
+    enabled: src.enabled === true,
     backgroundMode: true,
     zeroTurnTelemetry: src.zeroTurnTelemetry === true,
     allowHostShell: src.allowHostShell === true,
@@ -1805,7 +1805,7 @@ function buildPhoneMcpServerEntry(pluginRoot, platformArg) {
 }
 
 const DEFAULT_PHONE_CONTROL = {
-  enabled: true,
+  enabled: false,
   readOnly: false,
   autoInjectHint: true,
 };
@@ -1813,7 +1813,7 @@ const DEFAULT_PHONE_CONTROL = {
 function sanitizePhoneControl(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   return {
-    enabled: src.enabled !== false,
+    enabled: src.enabled === true,
     readOnly: src.readOnly === true,
     autoInjectHint: src.autoInjectHint !== false,
   };
@@ -1835,8 +1835,8 @@ function isPhoneControlEnabledForMcp(phoneCfg) {
     return phoneCfg.enabled;
   }
   const parsed = readPhoneControlConfigFromDisk();
-  if (parsed && parsed.enabled === false) return false;
-  return true;
+  if (parsed && typeof parsed.enabled === "boolean") return parsed.enabled;
+  return false;
 }
 
 function syncPluginMcpConfigFile(pluginRoot, pcCfg, sshCfg, phoneCfg) {
@@ -3259,6 +3259,8 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     // allowHostShell:false is enforced natively inside rudex-pc.exe & rudex-pc-unix.js,
     // so the default setting alone must NOT arm agy_studio_tool_policy.flag or a global PreToolUse matcher.
     let pcDisabledByFile = false;
+    let phoneDisabledByFile = false;
+    let rawStForMcp = settingsArg || null;
     try {
       const pcCfgPath = path.join(userDataDir, "rudex_pc_config.json");
       if (fs.existsSync(pcCfgPath)) {
@@ -3266,10 +3268,21 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
         if (pcCfg && pcCfg.enabled === false) pcDisabledByFile = true;
       }
     } catch {}
+    try {
+      const phoneCfg = readPhoneControlConfigFromDisk();
+      if (phoneCfg && phoneCfg.enabled === false) phoneDisabledByFile = true;
+    } catch {}
+    if (!rawStForMcp) {
+      try {
+        const stPath = getStudioSettingsPath();
+        if (fs.existsSync(stPath)) rawStForMcp = JSON.parse(fs.readFileSync(stPath, "utf8"));
+      } catch {}
+    }
     const wantMcpPolicy = Boolean(
       pcDisabledByFile ||
-      (s && s.pcControl && s.pcControl.enabled === false) ||
-      !isPhoneControlEnabledForMcp(s && s.phoneControl) ||
+      phoneDisabledByFile ||
+      (rawStForMcp && rawStForMcp.pcControl && rawStForMcp.pcControl.enabled === false) ||
+      (rawStForMcp && rawStForMcp.phoneControl && rawStForMcp.phoneControl.enabled === false) ||
       wantChromeProtect
     );
     let needPolicy = wantMcpPolicy;
@@ -6039,7 +6052,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.4");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.5");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -11488,7 +11501,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.4",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.5",
         outPath,
       });
       return res;

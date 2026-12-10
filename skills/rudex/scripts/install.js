@@ -749,7 +749,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.4.4";
+  const versionStr = pkg.version || "6.4.5";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -1748,12 +1748,14 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
   }
   writeFileAtomicUtf8(path.join(targetDir, "hooks.json"), JSON.stringify(hooksObj, null, 2) + "\n");
 
-  // Cross-Platform Background-First Rudex PC Engine MCP config (Windows C# binary / macOS & Linux pure-Node runner).
-  // Respects explicit user opt-out (`enabled: false`) from Rudex -> Управление ПК.
+  // Strict opt-in MCP config: fresh installs start with all 3 bridges disabled (0 MCP servers)
+  // until the user explicitly enables them in Rudex Studio -> Agent (preserving existing enabled: true configs).
+  // Passing syncOpts.uiOnly === true forces all 3 MCP bridges off and updates persisted toggle files.
   const targetMcpPath = path.join(targetDir, "mcp_config.json");
-  let pcEnabled = true;
+  const forceUiOnly = Boolean(syncOpts && syncOpts.uiOnly === true);
+  let pcEnabled = false;
   let sshEnabled = false;
-  let phoneEnabled = true;
+  let phoneEnabled = false;
   try {
     const userDataDir = effUserDataDir;
     const pcCfgRaw = path.join(userDataDir, "rudex_pc_config.json");
@@ -1778,26 +1780,55 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       } catch (_e) {}
       return null;
     };
-    const pcFlag = readEnabledFlag(pcCfgRaw);
-    if (pcFlag !== null) {
-      pcEnabled = pcFlag;
+    if (forceUiOnly) {
+      const disableBridgeCfg = (cfgPath) => {
+        if (!fs.existsSync(cfgPath)) return;
+        try {
+          const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.enabled !== false) {
+            parsed.enabled = false;
+            writeFileAtomicUtf8(cfgPath, JSON.stringify(parsed, null, 2) + "\n");
+          }
+        } catch (_e) {}
+      };
+      disableBridgeCfg(pcCfgRaw);
+      disableBridgeCfg(sshCfgRaw);
+      disableBridgeCfg(phoneCfgRaw);
+      if (fs.existsSync(stRaw)) {
+        try {
+          const stObj = getSt();
+          let changed = false;
+          for (const key of ["pcControl", "phoneControl", "sshFleet"]) {
+            if (stObj[key] && typeof stObj[key] === "object" && stObj[key].enabled === true) {
+              stObj[key] = Object.assign({}, stObj[key], { enabled: false });
+              changed = true;
+            }
+          }
+          if (changed) writeFileAtomicUtf8(stRaw, JSON.stringify(stObj, null, 2) + "\n");
+        } catch (_e) {}
+      }
     } else {
-      const parsedSt = getSt();
-      if (parsedSt && parsedSt.pcControl && parsedSt.pcControl.enabled === false) pcEnabled = false;
-    }
-    const sshFlag = readEnabledFlag(sshCfgRaw);
-    if (sshFlag !== null) {
-      sshEnabled = sshFlag;
-    } else {
-      const parsedSt = getSt();
-      if (parsedSt && parsedSt.sshFleet && parsedSt.sshFleet.enabled === true) sshEnabled = true;
-    }
-    const phoneFlag = readEnabledFlag(phoneCfgRaw);
-    if (phoneFlag !== null) {
-      phoneEnabled = phoneFlag;
-    } else {
-      const parsedSt = getSt();
-      if (parsedSt && parsedSt.phoneControl && parsedSt.phoneControl.enabled === false) phoneEnabled = false;
+      const pcFlag = readEnabledFlag(pcCfgRaw);
+      if (pcFlag !== null) {
+        pcEnabled = pcFlag;
+      } else {
+        const parsedSt = getSt();
+        if (parsedSt && parsedSt.pcControl && parsedSt.pcControl.enabled === true) pcEnabled = true;
+      }
+      const sshFlag = readEnabledFlag(sshCfgRaw);
+      if (sshFlag !== null) {
+        sshEnabled = sshFlag;
+      } else {
+        const parsedSt = getSt();
+        if (parsedSt && parsedSt.sshFleet && parsedSt.sshFleet.enabled === true) sshEnabled = true;
+      }
+      const phoneFlag = readEnabledFlag(phoneCfgRaw);
+      if (phoneFlag !== null) {
+        phoneEnabled = phoneFlag;
+      } else {
+        const parsedSt = getSt();
+        if (parsedSt && parsedSt.phoneControl && parsedSt.phoneControl.enabled === true) phoneEnabled = true;
+      }
     }
   } catch (_e) {}
 
@@ -1869,7 +1900,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.4.4";
+    let pkgVer = "6.4.5";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -3655,7 +3686,7 @@ function runInstall(options = {}) {
       if (stageErr && stageErr.code === "RUDEX_LEGACY_SHELL") {
         console.warn(`[Rudex] Legacy Antigravity shell layout detected (${info.appVersion || "old"}): keeping stock app.asar untouched and installing Rudex skills/hooks/MCP plugin safely.`);
         if (options.syncPlugin !== false) {
-          syncPluginToGlobalConfig(PLUGIN_ROOT, { appVersion: info.appVersion || "" });
+          syncPluginToGlobalConfig(PLUGIN_ROOT, { appVersion: info.appVersion || "", uiOnly: options.uiOnly === true });
         }
         syncPerfFlagAndLightMaintenance();
         if (info.exePath) {
@@ -3770,7 +3801,7 @@ function runInstall(options = {}) {
     };
     if (options.syncPlugin !== false) {
       clearUninstallTombstones(defaultPluginDir, effUserDataDir);
-      syncPluginToGlobalConfig(PLUGIN_ROOT, Object.assign({ mode: "full" }, fpFields));
+      syncPluginToGlobalConfig(PLUGIN_ROOT, Object.assign({ mode: "full", uiOnly: options.uiOnly === true }, fpFields));
     } else {
       if (allowClearTombstone) {
         clearUninstallTombstones(defaultPluginDir, effUserDataDir);
@@ -4027,7 +4058,7 @@ function main() {
     return;
   } else if (args.has("--plugin-only")) {
     const pluginMode = args.has("--mode=full") ? "full" : "plugin-only";
-    syncPluginToGlobalConfig(PLUGIN_ROOT, { mode: pluginMode });
+    syncPluginToGlobalConfig(PLUGIN_ROOT, { mode: pluginMode, uiOnly: args.has("--ui-only") });
     syncPerfFlagAndLightMaintenance();
     console.log("STATUS=PLUGIN_ONLY");
   } else if (!wantRelaunch || args.has("--install")) {
@@ -4039,6 +4070,7 @@ function main() {
       writeRestartCmd: args.has("--write-restart-cmd"),
       relaunch: wantRelaunch,
       force: args.has("--force") || args.has("-f"),
+      uiOnly: args.has("--ui-only"),
     });
   }
   if (wantRelaunch && !(installResult && installResult.status === "SKIPPED_UNINSTALLED")) {
