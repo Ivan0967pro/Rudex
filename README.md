@@ -1,51 +1,46 @@
 <div align="center">
   <img src="assets/logo.svg" alt="Rudex" width="76" height="76" />
   <h1>Rudex</h1>
-  <p><strong>English</strong> · <a href="README.ru.md">Русский</a></p>
-  <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
+  <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
     <img src="https://img.shields.io/badge/version-6.4.6-d97757?style=flat-square" alt="Version 6.4.6" height="20" />
-    <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
-    <img src="https://img.shields.io/badge/MCP-0%20enabled%20by%20default-4a6fa5?style=flat-square" alt="0 MCP enabled by default" height="20" />
+    <img src="https://img.shields.io/badge/locale-RU%20%E2%86%94%20EN-788c5d?style=flat-square" alt="RU / EN" height="20" />
     <img src="https://img.shields.io/badge/license-MIT-9e9b91?style=flat-square" alt="MIT License" height="20" />
   </p>
 
   <p>
-    <a href="#highlights">Highlights</a> ·
-    <a href="#installation">Install</a> ·
-    <a href="#screenshots">Screenshots</a> ·
-    <a href="#feature-overview">Overview</a> ·
-    <a href="#full-feature-list">All Features</a> ·
-    <a href="#shortcuts">Shortcuts</a> ·
-    <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
-    <a href="SECURITY.md">Security</a> ·
-    <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v646">v6.4.6</a>
+    <a href="#главное">Главное</a> ·
+    <a href="#установка">Установка</a> ·
+    <a href="#скриншоты">Скриншоты</a> ·
+    <a href="#подробнее-о-главном">Подробнее</a> ·
+    <a href="#все-функции">Все функции</a> ·
+    <a href="#слепок-для-баг-репорта">Слепок</a> ·
+    <a href="#горячие-клавиши">Клавиши</a> ·
+    <a href="#удаление-и-cli">CLI и удаление</a> ·
+    <a href="#что-нового-в-v646">v6.4.6</a>
   </p>
 </div>
 
 ---
 
-## Highlights
+## Главное
 
-- **[Live Edits](#1-live-edits-mid-turn-supplements)** — send follow-up text, files, screenshots, or voice notes *while* the agent is working without hitting Stop or losing the turn.
-- **[Real Quota & TPS Widgets](#2-real-quota--tps-widgets)** — live 5-hour and weekly quotas for Gemini and Claude/GPT straight from Antigravity RPC, plus a floating/header TPS badge with multi-window tracking (`+N`).
-- **[Themes, UI Styles & Wallpapers](#3-themes-ui-styles-wallpapers--effects)** — 19 themes (incl. `liquid-glass`), mix-and-match `Antigravity` / `Claude Code` / `Codex` / `OpenCode` styles, custom fonts, image/GIF/video wallpapers, and optional snow/leaves.
-- **[Visual Element Inspector](#4-visual-element-inspector)** — click any UI block (`Ctrl+Alt+E`) to tweak color, opacity, padding, border radius, font, position, label, or hide it completely.
-- **[Per-Chat Drafts & Screenshot Annotator](#5-per-chat-drafts-history--screenshot-annotator)** — persistent drafts with files/images per chat, 20-item send history, 1-click ZIP chat export, and a built-in annotator (`Ctrl+Alt+S`).
-- **[Opt-In MCP Suite: PC, Android ADB & Multi-VPS SSH](#6-opt-in-mcp-suite-pc-android-adb--multi-vps-ssh)** — **`0` servers enabled on fresh install**; toggle desktop automation, persistent Android/TV ADB, or parallel Multi-VPS SSH whenever you need them.
-- **[Optional RU ↔ EN Localization & Thinking Translator](#7-ru--en-localization--zero-token-thinking-translator)** — auto-matches your OS locale on first launch (`en` everywhere except `ru*`), instant `Ctrl+Alt+L` toggle, and optional zero-token translation of `Thinking` blocks.
-- **[Clean Voice Input & One-Command Rollback](#8-clean-voice-input--safe-rollback)** — leaves native Antigravity streaming dictation untouched by default (5 independent opt-in tweaks), auto-repatches after IDE updates, and rolls back cleanly to stock.
-- **[Privacy-Redacted Diagnostic Snapshot](#bug-report-snapshot)** — 1-click JSON export of layout/config diffs (zero chat text, secrets, IPs, or SSH hosts) for instant bug triage.
+- **[Русская локализация](#1-перевод-ru--en-и-мысли-агента)** — переключение `RU ↔ EN` и перевод мыслей агента.
+- **[Дополнения на лету](#2-live-edits-дополнения-на-лету)** — можно дописать правку, кинуть скрин или файл, не останавливая агента.
+- **[Кастомизация](#3-темы-стили-ui-обои-и-эффекты)** — 19 тем, свои обои (фото/видео/GIF), шрифты, снег и листья.
+- **[Редактор элементов («Прицел»)](#4-инспектор-элементов-прицел)** — ткни в любой блок и поменяй цвет, размер, отступы или скрой его.
+- **[Виджеты](#5-виджеты-tps-и-реальных-квот)** — статус, скорость ответов и реальные лимиты моделей.
+- **[Черновики и скриншоты](#6-черновики-история-и-аннотатор-скриншотов)** — черновики с файлами по каждому чату, история, экспорт в ZIP и рисование на скринах.
+- **[Управление ПК, Android, TV и VPS](#7-управление-пк-android-и-vps-mcp)** — по желанию включается управление компьютером, телефоном/приставкой и серверами по SSH.
+- **[Голос](#9-чистый-голосовой-ввод-и-безопасный-откат)** — стандартная диктовка Antigravity + отдельные тумблеры (без авторедактуры и цензуры, язык, таймер, IT-термины).
+- **[Слепок настроек и откат](#8-слепок-настроек-для-баг-репортов)** — выгрузка JSON для быстрого разбора багов и чистое удаление в оригинал.
 
 ---
 
-## Installation
-
-> **Zero MCP servers out of the box (strict opt-in):** fresh installs leave `rudex_pc`, `rudex_phone`, and `rudex_ssh` disabled (`enabled: false`, no `mcp_config.json` written). UI language defaults to **English** on non-Russian systems automatically. Pass `node skills/rudex/scripts/install.js --ui-only` to force all MCP bridges off even when upgrading. See [SECURITY.md](SECURITY.md) for threat model, network hosts, decoded `hooks.json` loader, and `SHA-256` verification.
+## Установка
 
 ### Windows 10 / 11 (PowerShell)
 
@@ -53,138 +48,223 @@
 irm https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.ps1 | iex
 ```
 
-### macOS & Linux (Bash)
+### macOS и Linux (Bash)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 ```
 
-**Requirements:** Google Antigravity 2.0 (Windows 10/11, macOS, or Linux) and Node.js `>= 18.19` *(recommended `20.6+`)*.
+**Требования:** Google Antigravity 2.0 (Windows 10/11, macOS или Linux) и Node.js `>= 18.19` *(рекомендуется `20.6+`)*.
 
 ---
 
-## Screenshots
+## Скриншоты
 
-Unedited captures of **Rudex Studio `v6.4.6`** *(personal data redacted; `docs/screenshots/` is excluded from the release ZIP)*.
+Реальные снимки **Rudex Studio `v6.4.6`** (личные данные скрыты; `docs/screenshots/` не входит в релизный ZIP).
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>Appearance → UI Style</strong><br /><br />
-      <img src="docs/screenshots/studio-appearance.png" alt="Rudex Studio: Appearance — UI Style" />
+      <strong>Оформление → Стиль UI</strong><br /><br />
+      <img src="docs/screenshots/studio-appearance.png" alt="Rudex Studio: Оформление — Стиль UI" />
     </td>
     <td width="50%" align="center">
-      <strong>Appearance → Typography &amp; Layout</strong><br /><br />
-      <img src="docs/screenshots/studio-typography.png" alt="Rudex Studio: Appearance — Typography and Layout" />
+      <strong>Оформление → Текст и макет</strong><br /><br />
+      <img src="docs/screenshots/studio-typography.png" alt="Rudex Studio: Оформление — Текст и макет" />
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <strong>Widgets → Limits &amp; Quotas</strong><br /><br />
-      <img src="docs/screenshots/studio-monitor.png" alt="Rudex Studio: Widgets — Limits and Quotas" />
+      <strong>Виджеты → Лимиты и квоты</strong><br /><br />
+      <img src="docs/screenshots/studio-monitor.png" alt="Rudex Studio: Виджеты — Лимиты и квоты" />
     </td>
     <td width="50%" align="center">
-      <strong>Agent → PC &amp; ADB (Opt-In MCP)</strong><br /><br />
-      <img src="docs/screenshots/studio-persona.png" alt="Rudex Studio: Agent — PC and ADB" />
+      <strong>Агент → ПК и ADB</strong><br /><br />
+      <img src="docs/screenshots/studio-persona.png" alt="Rudex Studio: Агент — ПК и ADB" />
     </td>
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <strong>Settings → System &amp; Language</strong><br /><br />
-      <img src="docs/screenshots/studio-export-quotas.png" alt="Rudex Studio: Settings — System and Language" width="76%" />
+      <strong>Настройки → Система и язык</strong><br /><br />
+      <img src="docs/screenshots/studio-export-quotas.png" alt="Rudex Studio: Настройки — Система и язык" width="76%" />
     </td>
   </tr>
 </table>
 
 ---
 
-## Feature Overview
+## Подробнее о главном
 
-### 1. Live Edits (Mid-Turn Supplements)
-Forgot an important constraint right after hitting Enter? Send text, files, screenshots, or voice dictation while the agent is still generating — Rudex atomically queues and injects your supplement on the next step without cancelling the active run. If you cancel the turn, unsent supplement text returns straight to the composer.
+### 1. Перевод RU ↔ EN и мысли агента
+Интерфейс переключается на лету по `Ctrl+Alt+L` — словарь на 4 152 записи, 512 динамических правил и системные модули Electron (меню, трей, диалоги, уведомления). Отдельно можно включить автоперевод мыслей (`Thinking`) и шагов `Работал …` без траты токенов модели — через Google Translate (с маскировкой секретов) или локальный **LibreTranslate** (`127.0.0.1`).
 
-### 2. Real Quota & TPS Widgets
-A lightweight pill docks directly inside the top header (`inline-header`), pins top-center, or floats anywhere while automatically dodging the composer, sidebars, popovers, and Split View. It shows live status, local tokens/sec (`TPS`), sparkline, and other running Antigravity windows (`+N`). The dedicated Limits card displays actual 5-hour and weekly quotas for `Gemini` and `Claude / GPT`, reset countdowns, and current-chat usage read directly from Antigravity's local RPC.
+### 2. Live Edits (дополнения на лету)
+Не нужно жать «Стоп» и терять ход, если забыл важную деталь. Отправляешь текст, файл, скриншот или голосовое прямо во время работы агента — он подхватывает дополнение на следующем шаге. При отмене хода неотправленный текст возвращается обратно в поле ввода.
 
-### 3. Themes, UI Styles, Wallpapers & Effects
-Everything configures inside **Rudex Studio** (`Ctrl+Alt+P`) with live preview and Undo/Redo before saving: 19 themes (including `liquid-glass`, `obsidian-glass`, `tokyo-night`, dark & light presets), 4 UI styles (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`) mixable per region, corner radii down to sharp `0px`, 6 font slots with 8 curated pairings, photo/GIF/video wallpapers or 13 gradients (with automatic cutout for the embedded browser view), plus optional Canvas2D snow and autumn leaves with configurable FPS cap.
+### 3. Темы, стили UI, обои и эффекты
+Всё крутится в **Rudex Studio** (`Ctrl+Alt+P`) с живым предпросмотром до сохранения. 19 тем (включая `liquid-glass`, `obsidian-glass`, тёмные и светлые пресеты), 4 стиля UI (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`), которые можно смешивать по зонам, скругления вплоть до `0px`, 6 слотов шрифтов и 8 готовых пар. На фон ставятся фото, GIF, видео или 13 градиентов с вырезом под встроенный браузер, плюс снег и осенние листья с выбором FPS.
 
-### 4. Visual Element Inspector
-Press `Ctrl+Alt+E`, hover, and click any UI element to customize text color, background, opacity, border, radius, font, spacing, shadow, drag/pixel offset, label rename, or visibility. Pause all rules or reset safely at any time with `Ctrl+Alt+Shift+R`.
+### 4. Инспектор элементов («Прицел»)
+По `Ctrl+Alt+E` наводишь и кликаешь на любой блок интерфейса — меняешь цвет, фон и прозрачность, рамку, скругление, шрифт, отступы, тень, перетаскиваешь элемент мышью, переименовываешь или скрываешь. Все правки можно поставить на паузу или сбросить по `Ctrl+Alt+Shift+R`.
 
-### 5. Per-Chat Drafts, History & Screenshot Annotator
-Drafts — including attached files and screenshots — persist to disk separately for every chat (and for the New Chat composer) across restarts. Recall any of your last 20 sent messages (with attachments) in 1 click, export any chat to **ZIP** (attachments, artifacts, thinking, quota summary), or annotate screenshots on the spot via `Ctrl+Alt+S` (arrows, freehand pen, boxes, highlighter, text, pixel/blur redaction, zoom).
+### 5. Виджеты TPS и реальных квот
+Мини-виджет встраивается прямо в верхнюю шапку (`inline-header`), ставится по центру сверху или свободно перетаскивается, сам уклоняясь от поля ввода, боковых панелей и Split View. Показывает статус, язык, реальный TPS, мини-график и другие открытые окна (`+N`). Отдельная карточка выводит реальные недельные и 5-часовые квоты `Gemini` и `Claude / GPT` с таймером сброса напрямую из RPC.
 
-### 6. Opt-In MCP Suite: PC, Android ADB & Multi-VPS SSH
-Three optional MCP bridges (**all disabled by default**; enable individually in **Rudex Studio → Agent**):
-- **`rudex-pc`** — background-first window, app, process, clipboard, audio, UIA3/OCR, and `desktop_paint` automation (full native C# engine on Windows; pure-Node `rudex-pc-unix.js` preview on macOS/Linux), plus the optional `rudex-motion.js` CLI (audio beat/BPM detection, CapCut Desktop draft & After Effects `.jsx` export).
-- **`rudex-phone`** — persistent Android / Android TV / emulator ADB bridge over USB and Wi-Fi (native TCP smartsocket + shell pool, compact UI tree, downscaled inline screenshots, batched scripts, file sync) with a `readOnly` toggle.
-- **`rudex-ssh`** — manage multiple VPS servers inside one chat via system OpenSSH (parallel multi-host `ssh_exec`, exact-match file edit/diff, two-phase streaming `vps → vps` transfers with pre-rename `SHA-256`, per-host Read-Only). Supports 3 onboarding flows: one-shot password-to-Ed25519 setup (passwords are never saved), short `RDXVPS1:` pairing token with `known_hosts` verification, or SSH key / command import.
+### 6. Черновики, история и аннотатор скриншотов
+Для каждого чата (и отдельно для нового) на диск сохраняются черновики с текстом, файлами и скриншотами — после перезапуска ничего не пропадает. Последние 20 отправленных запросов с вложениями лежат в истории с возвратом в 1 клик, любой чат выгружается в ZIP, а по `Ctrl+Alt+S` открывается редактор скриншотов (стрелки, карандаш, рамки, маркер, текст, цензура, зум).
 
-### 7. RU ↔ EN Localization & Zero-Token Thinking Translator
-First launch follows your OS/Electron locale (`en` for all non-Russian locales, `ru` for `ru*`), switchable live with `Ctrl+Alt+L` — covering 4,152 dictionary entries, 512 dynamic rules, and native Electron menus/tray/dialogs/notifications. An optional toggle translates agent `Thinking` blocks without spending model tokens, backed by Google Translate (with pre-send secret masking) or local **LibreTranslate** (`127.0.0.1`).
+### 7. Управление ПК, Android и VPS (MCP)
+Три встроенных отключаемых моста:
+- **`rudex-pc`** — фоновая работа с окнами, приложениями, процессами, буфером обмена, громкостью, UIA3/OCR, `desktop_paint` и CLI `rudex-motion.js` (аудио-биты, CapCut Desktop, After Effects `.jsx`).
+- **`rudex-phone`** — постоянный ADB-мост для Android по USB и Wi-Fi (UI-дерево, inline-скриншоты, передача файлов) с быстрым отключением и режимом «Только чтение».
+- **`rudex-ssh`** — работа с несколькими VPS в одном окне (параллельные команды, diff и перекидывание файлов между серверами); добавление по логину/паролю (автонастройка Ed25519 без сохранения пароля), через короткий pairing-код `RDXVPS1:` или по SSH-ключу.
 
-### 8. Clean Voice Input & Safe Rollback
-Voice dictation stays locked to native Antigravity (`native`) with zero audio-graph interference unless you enable one of 5 opt-in tweaks (BCP-47 language hint, verbatim mode, fast finalize, recording timer pill, IT-term auto-replace). Before patching, Rudex backs up the untouched `resources/app.asar.orig-<version>`, checks every patched script with `vm.Script`, survives official Antigravity updates via `versionGuard` and background recovery hooks, and fully restores stock state on uninstall.
+### 8. Слепок настроек для баг-репортов
+В **Настройки → Система и язык** две кнопки — **«Скачать слепок»** и **«Копировать JSON»**. Файл сразу содержит отличия настроек от дефолта, метаданные обоев, реальные координаты виджетов и панелей, проверку видимости кнопок сайдбара, матчи `elementOverrides`, CSS-токены и хвост лога — без текстов/названий чатов, файлов обоев, IP, email, токенов и SSH-хостов.
 
----
-
-## Full Feature List
-
-Open **Rudex Studio** with `Ctrl+Alt+P` (`Cmd+Alt+P` on macOS). Every module is independent.
-
-<details>
-<summary><strong>Click to expand all 12 categories</strong></summary>
-
-- **Appearance, Themes & Fonts:** 19 themes, custom color overrides (background, sidebar, cards, borders, text, accent), 4 mixable UI styles (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`), 6 corner radius presets (`0px` sharp → `pill`/`editorial`), blur/opacity/border controls, 6 font slots, 8 font pairings, optional Google Fonts *(off by default)*, independent app/studio/widget scaling, custom greeting & composer placeholder, hide 11 built-in UI blocks, Zen UI (`Ctrl+Alt+H`), named profiles, JSON import/export, Undo/Redo.
-- **Wallpapers & Visual Effects:** Image, GIF, and video wallpapers with recent galleries, 13 built-in gradients (`linear`/`radial`/`mesh`), crop/rotate/flip/zoom (`Ctrl + wheel`), video speed, opacity/blur/brightness/contrast/saturation/vignette, automatic `WebContentsView` browser cutout, Canvas2D snow (4 palettes) and autumn leaves (5 shapes, 4 palettes) with FPS limit (`Auto 30/60`, `30`, `60`, `max`) and background-window pause.
-- **Element Inspector (`Ctrl+Alt+E`):** Target any DOM block for color, background/opacity, border, radius, typography, padding/margin, alignment, shadow, drag/pixel offset, rename, or hide; pause all or emergency reset (`Ctrl+Alt+Shift+R`).
-- **Widgets & Quotas:** Mini status/TPS pill with 6 skins (`glass`, `claude`, `island`, `minimal`, `solid`, `neon`), `inline-header` / top-center / free positioning, smart collision avoidance (including Split View), multi-window indicator (`+N`), RPC-backed 5h & weekly quota card (`Gemini`, `Claude / GPT`) with docked/embedded/floating modes and interactive Screen Map.
-- **Chat, Drafts & Screenshots:** Mid-turn Live Edits (text, files, screenshots, voice), per-chat & New Chat persistent drafts, 20-item send history with attachments, full ZIP chat export, built-in screenshot annotator (`Ctrl+Alt+S`) with Undo/Redo, clickable task-done and quota-reset desktop notifications *(when-closed notifications off by default)*.
-- **Voice Input:** Locked native Antigravity streaming engine (`native`) with 5 opt-in options *(all off by default)*: BCP-47 language preference, verbatim mode, fast finalize, recording timer indicator, and IT-term replacement.
-- **Agent & AGY Workshop:** Per-chat Agent Console (`Ctrl+Alt+A`) and isolated chat persona, reusable profiles, `cautious` / `readonly` `PreToolUse` policy modes, visual viewer/editor for **Rules**, **Skills**, **MCP**, and **Hooks**.
-- **PC Control (`rudex-pc`, opt-in):** Background window/app/process/clipboard/volume control, Windows UIA3/OCR and background capture (`allowHostShell: false` by default), `desktop_paint`, optional `rudex-motion.js` CLI, preview Unix backend `rudex-pc-unix.js`.
-- **Android ADB (`rudex-phone`, opt-in):** Loopback (`127.0.0.1:5037`) TCP smartsocket over USB/Wi-Fi, persistent shell pool, compact UI tree with `@eN` TTL cache, inline JPEG/PNG screenshots, batched DSL scripts, octal-checked file transfer, `readOnly` mode.
-- **Multi-VPS SSH (`rudex-ssh`, opt-in):** Parallel `ssh_exec`, persistent OpenSSH pooling, safe read/write/edit/diff/grep in `ssh_file`, two-phase `vps → vps` transfer with pre-rename `SHA-256`, per-host/global Read-Only & danger guards, secret redaction, 3 onboarding modes.
-- **Localization & Translation:** Auto OS locale detection (`agy_locale.json`), instant `RU ↔ EN` switch (`Ctrl+Alt+L`), 4,152 entries + 512 dynamic rules, Electron shell translation, opt-in zero-token translation of `Thinking` and progress labels (Google Translate with redaction or local LibreTranslate).
-- **Lifecycle & Diagnostics:** 1-command cross-OS install/uninstall, `--dry-run` preview on both installer and uninstaller, `--ui-only` mode, `SHA256SUMS.txt`-verified in-app updates, post-update auto-repatch & `versionGuard`, tombstone flag (`rudex_uninstalled.flag`), and privacy-redacted JSON diagnostic snapshot.
-
-</details>
+### 9. Чистый голосовой ввод и безопасный откат
+По умолчанию зафиксирован режим **«Стандарт Antigravity»** (`native`) — Rudex не лезет в штатную потоковую диктовку (5 отдельных текстовых/UI-опций поверх `native` включаются вручную). Перед патчингом делается бэкап `app.asar.orig-<версия>`, после обновлений Antigravity патч восстанавливается сам (фоновый post-update watcher и hook `rudex-hook.js`), `versionGuard` безопасно откатывает патч при удалении плагина, а при удалении возвращается чистый `app.asar` и `mcp_config.json`.
 
 ---
 
-## Bug-Report Snapshot
+## Все функции
 
-1. Open **Rudex Studio → Settings → System & Language**.
-2. Click **Download Snapshot** (`.json`) or **Copy JSON**.
-3. Attach the JSON and a screenshot to an [Issue](https://github.com/Ivan0967pro/Rudex/issues).
+Все настройки открываются в **Rudex Studio** (`Ctrl+Alt+P` / `Cmd+Alt+P`). Модули включаются и отключаются по отдельности.
 
-Includes only version/patch metadata, OS/window geometry (`scaleFactor`, `zoomFactor`, `nativeDark`), `changedFromDefaults`, wallpaper metadata (no files), widget/panel coordinates, Split View & sidebar visibility checks, `elementOverrides` matches, CSS `:root` tokens, and short error tails. Never includes chat text/titles, drafts, media/base64 payloads, SSH hosts/IPs/keys, Android serials, emails, or tokens (`Bearer`, JWT, `sk-`, `gh*`, `AIza`, `ya29`, `xox*`, `AKIA`).
+### Язык и перевод
+- Переключение интерфейса **RU ↔ EN** без перезапуска (`Ctrl+Alt+L`).
+- Автоопределение языка ОС при первой установке, хранение выбора в `agy_locale.json`.
+- Словарь на **4 152** строки + **512** динамических правил (`495` базовых + `17` для swarm-интерфейса).
+- Перевод системных частей Electron: меню, трей, диалоги, уведомления, окно обновлений.
+- Отдельный тумблер перевода мыслей агента (`Thinking`) без расхода токенов модели *(выкл. по умолчанию)*.
+- Отдельный тумблер перевода хода работы (`Работал …`) без расхода токенов модели *(выкл. по умолчанию)*.
+- Выбор бэкенда перевода: Google Translate (с локальной очисткой секретов до отправки) или офлайн **LibreTranslate** (`127.0.0.1`).
+
+### Оформление, темы и шрифты
+- **19** тем: *Стандартная Antigravity*, *Своя тема*, стеклянные (`liquid-glass`, `obsidian-glass`, `midnight-neon`), `claude-code-dark/light`, `codex-dark/light`, `opencode-dark/light`, `tokyo-night`, `nordic-frost`, `light-paper` и др.
+- Настройка своих цветов: фон, боковая панель, карточки, рамки, текст, акцент.
+- **4** стиля UI: `Antigravity`, `Claude Code`, `Codex`, `OpenCode` — целиком или отдельно для поля ввода, сообщений/шагов и меню моделей.
+- **6** пресетов скругления (`0px` / `sharp`, `crisp`, `balanced`, `soft`, `pill`, `editorial`) и настройка радиусов по зонам.
+- Регулировка прозрачности, размытия стекла (`blur`) и толщины/стиля рамок (вплоть до `0` / без рамок).
+- **6** независимых слотов шрифтов: интерфейс, поле ввода, сообщения пользователя, ответы агента, размышления, код/моноширинный.
+- **8** готовых шрифтовых пар (`ChatGPT`, `OpenCode`, `Claude Code`, `Claude Editorial`, `Cursor / Linear`, `Кириллица Pro`, `Claude Code CLI`, `Стандартный`).
+- Выбор локальных системных шрифтов и опциональная подгрузка **Google Fonts** *(выкл. по умолчанию)*.
+- Раздельное масштабирование интерфейса Antigravity, окна Studio и виджетов.
+- Кастомный экран приветствия и placeholder поля ввода.
+- Скрытие **11** стандартных блоков интерфейса (в т.ч. отдельных пунктов сайдбара).
+- Режим **Zen UI** (`Ctrl+Alt+H`).
+- Сохранение профилей оформления, именованных пресетов настроек, экспорт и импорт конфига в JSON.
+- История отмены/повтора правок (`Undo / Redo`) с предпросмотром до нажатия «Применить».
+
+### Обои и визуальные эффекты
+- Установка изображений, видео и GIF на фон Antigravity + галерея последних загруженных файлов (отдельно для фото и видео).
+- **13** встроенных градиентов (`linear`, `radial`, `mesh`).
+- Кадрирование, поворот, отражение, зум (`Ctrl + колесо`), скорость воспроизведения видео.
+- Прозрачность, размытие, яркость, контраст, насыщенность и виньетка.
+- Автоматический вырез под встроенный браузер (`WebContentsView`) и сохранение непрозрачности всплывающих/развёрнутых панелей.
+- Эффект **снега** (**4** палитры) со скапливанием на гранях и реакцией на курсор.
+- Эффект **осенних листьев** (**5** силуэтов, **4** палитры) со скапливанием и реакцией на курсор.
+- Выбор лимита FPS для эффектов (**Авто 30/60**, **30**, **60**, **макс. частота монитора**) и пауза при неактивном окне.
+
+### Инспектор элементов («Прицел»)
+- Клик по любому элементу интерфейса для точечной правки (`Ctrl+Alt+E`).
+- Изменение цвета текста, фона, прозрачности фона, рамки, радиуса, шрифта, размера, отступов, выравнивания, тени и сдвига (`offsetX` / `offsetY`, перетаскивание мышью и сдвиг по пикселям).
+- Скрытие и переименование отдельных элементов интерфейса.
+- Пауза всех пользовательских правил и аварийный сброс (`Ctrl+Alt+Shift+R`).
+
+### Виджеты и лимиты
+- Мини-виджет статуса, языка `RU/EN`, скорости генерации (`TPS`), мини-графика и активного профиля.
+- **6** дизайнов виджета: `glass`, `claude`, `island`, `minimal`, `solid`, `neon`.
+- Размещение в верхней шапке (`inline-header`), сверху по центру или свободно на экране.
+- Автоматическое уклонение от поля ввода, боковых панелей, попапов и **Split View**.
+- Индикатор и список других запущенных окон Antigravity (`+N`).
+- Отдельная карточка реальных квот (`Gemini`, `Claude / GPT`: недельный и 5-часовой лимит + таймер сброса + расход текущего чата), читаемых из RPC Antigravity.
+- Закреплённый, встроенный или плавающий режим окна лимитов + режим «Только лимиты».
+- Настройка видимых индикаторов виджета и интерактивная «Карта экрана».
+
+### Чат, черновики и скриншоты
+- **Live Edits** — отправка дополнений (текст, файл, скриншот, голос) во время работы агента без отмены текущего хода; возврат неотправленных правок в поле ввода при отмене.
+- Автосохранение черновиков (текст, вложения, скриншоты, голосовые) отдельно для каждого чата и для нового чата *(отключается)*.
+- История последних **20** отправленных сообщений с вложениями и возвратом в поле ввода в 1 клик.
+- Экспорт чата в **ZIP** вместе с вложениями, артефактами, мыслями и сводкой квот.
+- Встроенный **аннотатор скриншотов** (`Ctrl+Alt+S`): карандаш, стрелки, прямоугольники, маркер, текст, цензура, зум, `Undo / Redo`, горячие клавиши для RU/EN раскладки.
+- Кликабельные системные уведомления о завершении задач и сбросе квот *(уведомления при закрытом Antigravity выкл. по умолчанию)*.
+
+### Голосовой ввод
+- Фиксированный режим **«Стандарт Antigravity»** (`native`) — нулевое вмешательство в штатную потоковую диктовку Antigravity (переключатель `dictation_stt` / `voice_memo` удалён в `v6.4.2`).
+- **5** независимых опций поверх `native` *(выкл. по умолчанию)*: приоритет языков распознавания (BCP-47), дословный ввод (`Verbatim`), быстрая фиксация после «Стоп», индикатор-таймер записи и автозамена IT-терминов.
+- Аудиотракт (`AudioWorklet`, `getUserMedia`) остаётся полностью изолированным, если не включён таймер записи.
+
+### Агент и Мастерская (`AGY Workshop`)
+- **Характер чата** и **Пульт агента** (`Ctrl+Alt+A`): изолированная роль и стиль ответов для конкретного чата (новые чаты открываются чистыми).
+- Профили агента и режимы ограничений `cautious` / `readonly` с проверкой `PreToolUse`.
+- Встроенный просмотр и редактирование **Rules**, **Skills**, **MCP** и **Hooks**.
+
+### Управление ПК (`rudex-pc`)
+- Опциональный MCP-мост для фоновой работы с окнами, приложениями, процессами, буфером обмена и громкостью *(отключается в Агент → ПК и ADB)*.
+- UIA3-управление, OCR и фоновые скриншоты окон на **Windows**.
+- `desktop_paint` для управления графическими редакторами (например, MS Paint).
+- CLI-мост `rudex-motion.js`: анализ битов/BPM аудио, экспорт проектов CapCut Desktop и `.jsx` для After Effects.
+- На **macOS / Linux** — `rudex-pc-unix.js` *(preview/experimental)*.
+
+### Управление Android (`rudex-phone`, ADB)
+- Постоянное ADB-подключение по USB и Wi-Fi (TCP smartsocket + пул shell-сессий).
+- Компактное UI-дерево, сжатые inline-скриншоты, пакетные действия и передача файлов.
+- Тумблеры в **Агент → ПК и ADB**: полное отключение (`enabled`), режим «Только чтение» (`readOnly`) и авто-подсказка `[Rudex Phone]`.
+
+### Серверы VPS (`rudex-ssh`)
+- Подключение нескольких SSH-серверов в одном окне, параллельный запуск команд, чтение/правка/diff файлов и передача файлов между серверами.
+- **3** способа добавления в **Агент → Серверы (VPS)**:
+  1. По логину и паролю — одноразовая установка Ed25519-ключа через временный `SSH_ASKPASS` (пароль не сохраняется).
+  2. Быстрый pairing (`RDXVPS1:`) — команда на сервер → короткий токен обратно в Rudex с проверкой `known_hosts`.
+  3. Импорт существующего SSH-ключа или вставка строки `ssh user@host -p PORT`.
+
+### Диагностика и слепок настроек
+- Экспорт **очищенного JSON-слепка** из **Настройки → Система и язык** (**«Скачать слепок»** / **«Копировать JSON»**) для быстрого разбора визуальных багов.
+- Автоматический список отличий от дефолтов (`changedFromDefaults`), живые координаты виджетов и панелей, проверка кнопок сайдбара, матчи `elementOverrides`, CSS-токены и логи без личных данных.
+
+### Установка, обновления и откат
+- Установка и полное удаление в одну команду на Windows, macOS и Linux.
+- Обязательный бэкап `app.asar.orig-<версия>` перед патчингом.
+- Автоматическое повторное применение патча после обновлений Antigravity (фоновый post-update watcher и hook `rudex-hook.js`) и безопасный откат при удалении плагина (`versionGuard`).
+- Проверка и установка обновлений самого Rudex внутри Studio с проверкой `SHA256SUMS.txt`.
+- Полный возврат оригинального `app.asar`, очистка записей MCP в `mcp_config.json` и tombstone-флаг `rudex_uninstalled.flag` при удалении.
 
 ---
 
-## Shortcuts
+## Слепок для баг-репорта
 
-| Shortcut | Action |
+1. Откройте **Rudex Studio → Настройки → Система и язык**.
+2. Нажмите **«Скачать слепок»** (`.json`) или **«Копировать JSON»**.
+3. Приложите JSON и скриншот проблемы в [Issues](https://github.com/Ivan0967pro/Rudex/issues).
+
+- **Внутри (`schemaVersion: 1`, `kind: "rudex-diagnostic-snapshot"`):** версия и `patchMeta`, ОС и геометрия окна (`scaleFactor`, `zoomFactor`, `nativeDark`), UI-флаги `app_storage.json`, `changedFromDefaults`, настройки и метаданные обоев (без самих файлов), координаты виджетов/панелей/оверлеев и состояние Split View, `sidebarNavCheck`, `elementOverridesAudit`, CSS-токены `:root`, список `<style id="rudex-*">`, последние 15 строк `rudex-repatch.log` и до 20 ошибок рендерера.
+- **Не попадает / маскируется:** тексты и названия чатов, черновики, история ввода, очередь Live Edits, кэш транскриптов, файлы и `data:` base64 обоев, тексты приветствий и переименований, SSH-хосты/IP/порты/логины/ключи (только `{ enabled, hostCount }`), серийники Android, email, токены (`Bearer`, JWT, `sk-`, `gh*`, `AIza`, `ya29`, `xox*`, `AKIA`), не-loopback IPv4/IPv6 *(кроме `127.0.0.1` и `::1`)* и пути вида `<HOME>`.
+
+---
+
+## Горячие клавиши
+
+| Сочетание | Действие |
 | :--- | :--- |
-| `Ctrl + Alt + P` | Toggle Rudex Studio |
-| `Ctrl + Alt + L` | Switch UI language (`EN ↔ RU`) |
-| `Ctrl + Alt + E` | Toggle Element Inspector |
-| `Ctrl + Alt + Shift + R` | Reset all Element Inspector overrides |
-| `Ctrl + Alt + S` | Open screenshot annotator |
-| `Ctrl + Alt + A` | Open Agent Console |
-| `Ctrl + Alt + Q` | Show / hide Quota widget |
-| `Ctrl + Alt + H` | Toggle Zen UI |
-| `Ctrl + Alt + T` / `D` | Cycle theme / toggle light & dark |
-| `Ctrl + Alt + W` | Cycle wallpaper (`+ Shift` toggle on/off) |
-| `Ctrl + Alt + V` | Start / stop voice dictation |
-| `Ctrl + +` / `−` / `0` | UI zoom (`Ctrl + wheel` zooms wallpaper) |
+| `Ctrl + Alt + P` | Открыть / закрыть Rudex Studio |
+| `Ctrl + Alt + L` | Переключить язык (`RU ↔ EN`) |
+| `Ctrl + Alt + E` | Включить / выключить Инспектор элементов |
+| `Ctrl + Alt + Shift + R` | Сбросить все правки Инспектора |
+| `Ctrl + Alt + S` | Открыть аннотатор скриншотов |
+| `Ctrl + Alt + A` | Открыть Пульт агента |
+| `Ctrl + Alt + Q` | Показать / скрыть виджет лимитов |
+| `Ctrl + Alt + H` | Режим Zen UI |
+| `Ctrl + Alt + T` / `D` | Переключить тему / светлый-тёмный режим |
+| `Ctrl + Alt + W` | Переключить обои (`+ Shift` — вкл/выкл) |
+| `Ctrl + Alt + V` | Запустить / остановить диктовку |
+| `Ctrl + +` / `−` / `0` | Масштаб интерфейса (`Ctrl + колесо` — зум обоев) |
 
-<sub>On macOS, replace `Ctrl` with `Cmd` (`⌘`). All bindings are customizable in **Settings → Shortcuts**.</sub>
+<sub>На macOS вместо `Ctrl` используется `Cmd` (`⌘`). Переназначается в **Настройки → Горячие клавиши**.</sub>
 
 ---
 
-## CLI & Uninstall
+## Удаление и CLI
 
 ```bash
 git clone https://github.com/Ivan0967pro/Rudex.git
@@ -192,77 +272,84 @@ cd Rudex
 node skills/rudex/scripts/install.js --dry-run
 ```
 
-- **UI-only install (forces all 3 MCP bridges off):** `node skills/rudex/scripts/install.js --ui-only`
-- **Windows:** install via [Install-Rudex.cmd](Install-Rudex.cmd) or `powershell -ExecutionPolicy Bypass -File .\install.ps1 -RestartApp`; uninstall via [Uninstall-Rudex.cmd](Uninstall-Rudex.cmd) or `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -RestartApp`.
-- **macOS / Linux:** install via `chmod +x install.sh uninstall.sh && ./install.sh`; uninstall via `./uninstall.sh`.
-- **Installer flags:** `--dry-run`, `--ui-only`, `--status` / `--check`, `--plugin-only`, `--relaunch [--delay 5] [--resume-chat auto]`.
-- **Uninstaller flags:** `--dry-run`, `--keep-plugin` (`-KeepPlugin` in `install.ps1`) to revert only `app.asar` while keeping the plugin files.
+- **Windows:** установка — [Install-Rudex.cmd](Install-Rudex.cmd) или `powershell -ExecutionPolicy Bypass -File .\install.ps1 -RestartApp`; удаление — [Uninstall-Rudex.cmd](Uninstall-Rudex.cmd) или `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -RestartApp`.
+- **macOS / Linux:** установка — `chmod +x install.sh uninstall.sh && ./install.sh`; удаление — `./uninstall.sh`.
+- **Флаги `skills/rudex/scripts/install.js`:** `--dry-run`, `--status` / `--check`, `--plugin-only`, `--relaunch [--delay 5] [--resume-chat auto]`.
+- **Флаг удаления:** `--keep-plugin` (`-KeepPlugin` в `install.ps1`) — откатить только патч `app.asar`, оставив плагин.
 
 ---
 
-## Platform Support
+## Платформы
 
-| Module | Windows 10/11 | macOS | Linux |
+| Модуль | Windows 10/11 | macOS | Linux |
 | :--- | :---: | :---: | :---: |
-| Rudex Studio & `EN ↔ RU` localization | Full | Full | Full |
-| Themes, UI styles, wallpapers, fonts, effects | Full | Full | Full |
-| Quota/TPS widgets, Live Edits, per-chat drafts | Full | Full | Full |
-| Screenshot annotator, ZIP export, diagnostic snapshot | Full | Full | Full |
-| `rudex-phone` (Android ADB) & `rudex-ssh` (Multi-VPS) | Full | Full | Full |
-| `rudex-pc` (desktop automation) | Full | Preview | Preview |
+| Русификация (`RU ↔ EN`) и Rudex Studio | Полная | Полная | Полная |
+| Темы, стили UI, обои, шрифты, сезонные эффекты | Полная | Полная | Полная |
+| Виджеты, лимиты, Live Edits, черновики | Полная | Полная | Полная |
+| Аннотатор, экспорт ZIP, слепок настроек | Полная | Полная | Полная |
+| `rudex-phone` (Android ADB) и `rudex-ssh` (VPS) | Полная | Полная | Полная |
+| `rudex-pc` (управление ПК) | Полная | Preview | Preview |
 
-<sub>macOS and Linux use pure-Node [rudex-pc-unix.js](skills/rudex/pc-engine/rudex-pc-unix.js) (*preview/experimental*).</sub>
-
----
-
-## Security & FAQ
-
-Full threat model, allowlisted external hosts, all 17 patched `resources/app/dist/` files, verbatim decoded `hooks.json` loader, and `SHA-256` rebuild instructions live in **[SECURITY.md](SECURITY.md)** *(and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md))*.
-
-<details>
-<summary><strong>Default network behavior</strong></summary>
-
-Zero telemetry or analytics — TPS metrics stay completely local. Thinking translation, closed-app quota notifications, and Google Fonts are all off by default. Update checks query GitHub release metadata for `Ivan0967pro/Rudex` only; release ZIP downloads are user-initiated and verified against `SHA256SUMS.txt` with HTTPS host allowlisting and Zip-Slip / zip-bomb / symlink guards.
-
-</details>
-
-<details>
-<summary><strong>Why Windows SmartScreen may warn about <code>rudex-pc.exe</code></strong></summary>
-
-`rudex-pc.exe` and `Interop.UIAutomationClient.dll` are unsigned and only ever run on Windows if you manually enable `rudex_pc`. You can rebuild `rudex-pc.exe` locally from the 17 open C# source files using [build.ps1](skills/rudex/pc-engine/src/build.ps1) and compare its `SHA-256` against the public [CI workflow](.github/workflows/ci.yml).
-
-</details>
-
-<details>
-<summary><strong>How rollback works</strong></summary>
-
-Before touching anything, the installer preserves `app.asar.orig-<version>`. Running uninstall restores stock `app.asar`, removes `resources/app`, clears Rudex entries in `mcp_config.json`, removes the plugin, and writes `rudex_uninstalled.flag` so auto-repatch stays off.
-
-</details>
+<sub>На macOS / Linux используется [rudex-pc-unix.js](skills/rudex/pc-engine/rudex-pc-unix.js) (*preview/experimental*).</sub>
 
 ---
 
-## What's New in v6.4.6
-
-English-first storefront, offline WAV fallback fix (no `ffmpeg`), and green cross-OS CI:
-
-- **English-first `README.md` & `SECURITY.md`:** made English the default repo storefront with a 1-click language switcher to [README.ru.md](README.ru.md) and [SECURITY.ru.md](SECURITY.ru.md), updated `plugin.json` description, repo About line, and GitHub Topics, and taught `install.js` / `release.js` changelog parsers to accept both `## What's New in v…` and `## Что нового в v…`. *(Fresh installs already match the OS/Electron locale automatically via `detectDefaultLocale()`: `en` by default, `ru` on `ru*` systems.)*
-- **Fixed pure-Node WAV decoding without `ffmpeg` (`rudex-motion.js`):** passed an explicit `totalRead` offset to `fs.readSync()` after probing the 12-byte `RIFF/WAVE` header so the header bytes are no longer duplicated when `ffmpeg` is absent from `PATH`.
-- **Cross-OS `detectSshBinary` & green CI (`windows-latest` + `ubuntu-latest`):** switched Windows candidate paths in `rudex-ssh.js` to `path.win32.join`, and hardened test isolation across CI runners (case-insensitive Windows `PATH`/`Path` deduplication, `bash -n` for `#!/usr/bin/env bash` installers, `skipAcl: true` for the POSIX win32 askpass test, offline loopback proxy in the pairing-token test, explicit UTF-8 ZIP extraction on `en-US` Windows, explicit `ru` locale fixture in the quota timer test, and a wider poll budget for detached auto-repatch).
+## FAQ и безопасность
 
 <details>
-<summary><strong>Previous releases (v4.4.0 — v6.4.5)</strong></summary>
+<summary><strong>Сетевые запросы по умолчанию</strong></summary>
 
-- **v6.4.5** — strict opt-in MCP defaults (`0` servers enabled on fresh install for `rudex_pc`, `rudex_phone`, `rudex_ssh`), `install.js --ui-only` flag, `SECURITY.md`, `docs/ARCHITECTURE.md`, and public GitHub Actions CI.
-- **v6.4.4** — agent-contract & security audit across all bridges (`229/229` tests): two-phase streaming `vps → vps` with pre-rename `SHA-256` and stricter RO/danger guards in `rudex-ssh`, API `31+` `SELECT_ALL` and strict octal `phone_file.mode` in `rudex-phone`, compact `desktop_observe` defaults with recursive inline image hoisting in `rudex-pc`, restored hook fast-exit & tightened `readonly` lazy `call_mcp_tool`, `uninstall.js --dry-run`, and optional guard for stock `wcvBrowserRegistry.js` tab-close crash.
-- **v6.4.3** — 3-round blind audit stabilization: append mode & locked DPR backing scale in the annotator, voice/draft/quota fixes, rebuilt `rudex-pc.exe`, `askpass.exe`, pre-deploy `verifyJsFilesSyntax()`, and `install.sh` `%2F` query fix.
-- **v6.4.2** — locked native Antigravity voice mode (`native`) with 5 independent opt-in tweaks and isolated audio path.
-- **v6.4.1** — Split View TPS widget fix, customization/Inspector polish, privacy-redacted JSON diagnostic snapshot, screenshot persistence in drafts, and 1-step `uninstall.js --relaunch`.
-- **v6.4.0** — Multi-VPS SSH fleet (`rudex-ssh`) with 3 onboarding flows, Android ADB bridge (`rudex-phone`), faster `rudex-pc`, `versionGuard`, and delayed `--relaunch --resume-chat`.
-- **v4.4.0 — v6.3.3** — Canvas2D seasonal effects, 6-tab Studio, 19 themes, 4 UI styles, multi-window TPS, `SHA-256` release verification, live RPC quotas, ZIP export, per-chat drafts, Live Edits, Agent Console, AGY Workshop, zero-token thinking translator, and macOS/Linux support.
+Перевод мыслей, уведомления при закрытом Antigravity и Google Fonts выключены по умолчанию. Автопроверка обновлений запрашивает только метаданные релиза; загрузка архивов запускается вручную и проверяется по `SHA256SUMS.txt` с allowlist хостов GitHub и защитой от Zip-Slip / zip-бомб / symlink.
+
+</details>
+
+<details>
+<summary><strong>Почему SmartScreen может предупредить о <code>rudex-pc.exe</code></strong></summary>
+
+Файлы `skills/rudex/pc-engine/bin/rudex-pc.exe` и `Interop.UIAutomationClient.dll` не имеют цифровой подписи Authenticode. Бинарник можно пересобрать из C#-исходников через [build.ps1](skills/rudex/pc-engine/src/build.ps1) или отключить `rudex-pc` в **Агент → ПК и ADB**.
+
+</details>
+
+<details>
+<summary><strong>Как работает откат</strong></summary>
+
+При установке сохраняется оригинальный `app.asar.orig-<версия>`. Удаление возвращает стоковый `app.asar`, очищает записи Rudex в `mcp_config.json`, удаляет плагин и создаёт `rudex_uninstalled.flag`.
 
 </details>
 
 ---
 
-<sub>[MIT License](LICENSE) · Idea & direction: [Ivan0967pro](https://github.com/Ivan0967pro) · Code & audits with <strong>Gemini</strong> (Google Antigravity). Independent open-source project, not affiliated with Google LLC.</sub>
+## Что нового в v6.4.6
+
+Аудит и доработка агентских контрактов (`SKILL.md ↔ JSON-схемы ↔ бэкенд`), безопасности и надёжности мостов (229/229 автотестов):
+
+- **Multi-VPS SSH (`rudex-ssh`):** двухфазный коммит (`2PC`) для streaming `ssh_transfer` (`vps → vps`) — при `ENOENT`, обрыве или `CHECKSUM_MISMATCH` целевой файл на сервере больше не затирается; pre-rename проверка SHA-256 добавлена и в pool fast path `writeRemoteFileBytes`; сохранение прав перезаписываемого файла при streaming write; строгий `replacement` в `ssh_file(edit)` (опечатка ключа больше не удаляет текст); убрано опасное хвостатое совпадение хостов (`"dev" → de`), добавлен `AMBIGUOUS_HOST` для дублей `badge`/`label`; безопасное раскрытие `~` / `~/...` (`${HOME:?HOME is not set}`); закрыты обходы Read-Only и `checkDangerousCommand` (однопроходный разбор кавычек + ANSI-C `$'...'`, SQL-пайпы в `psql`/`mysql`, токенный `hasAwkUnsafeAction` + блок `-f`/`|&`, `env --split-string=`, `PATH`/`BASH_ENV`, `+e`/`-O`, `su`/`pkexec`/`nsenter`/`builtin`, `rm -rf /*/`) с сохранением диагностических `timeout ... tcpdump` и `awk`; отвязан `stdin` для `bash` и больших `sh`; `isFatalSshError` изолирован от `stderr` удалённой команды; проверка `cfg.enabled` в `ssh_hosts`, расширен `redactSecrets`, очищены примеры хостов в публичной схеме (`prod`/`staging`/`eu`).
+- **Android ADB (`rudex-phone`):** `SELECT_ALL` использует `input keycombination 113 29` на Android 12+ (API `31+`) и возвращает `UNSUPPORTED_ANDROID_API` на старых версиях вместо печати `"a"`; `phone_file.mode` в MCP — строго восьмеричная строка `^[0-7]{3,4}$` (числа вроде `644` отклоняются с `INVALID_ARGS`); заякорен `ss://` в `redactSecrets` (`wss://` и `rss://` не портятся, `"Basic settings"` не замазывается, расширено редактирование токенов/ошибок до обрезки); для `@eN` добавлен TTL `60 с`, сброс после UI-мутаций (вкл. `type`/`shell`), убран слепой авто-дамп на `tap @eN` и сохраняется полный кэш при `phone_observe({ filter })`; `post_observe` изолирован в `try/catch` (`post_observe_ok`/`post_observe_error`); при `changed === false` кэш `dhash64`/`imageSize` не сдвигается; усилены `checkDangerousCommand` (группировки `()`/`{}`, `sh -ec`, `su 0`, `xargs rm -r`, `<> /dev/block/`, разкавыченные слова) и DSL-парсер `phone_run.script`.
+- **PC Control и Motion (`rudex-pc`, пересобран `rudex-pc.exe`):** дефолты `desktop_observe` переведены на `format: "compact"` и `inline: true` (для `screenshot`/`crop`); рекурсивное извлечение вложенного `_inline_image_base64` в MCP image-блоки на Windows и Unix (сырой base64 больше не утекает в JSON-текст); нормализация hex/decimal ID окон на Linux X11 для `coord_space: "image"`; подъём `bg_hint` в `desktop_run` при `compact_trace: true` (вкл. ошибки батча); алиасы `open`/`switch`/`min`/`max`/`clip_get`/`clip_set` в Windows JSON `actions[]` с пробросом `target → window`; запрет тихого кросс-оконного фолбэка `coord_space`; на Unix `kill_process` fail-closed при пустом `ps`, остановка батча `desktop_run` на ошибке и проверка симлинков/`isFile()` в `commands_file`; на Windows `IsSymlinkOrJunctionReparsePoint` через `FindFirstFileW` пропускает OneDrive Files On-Demand и проверяет всю цепочку родителей; добавлены `enum` в `McpServer.cs`, описания параметров на Unix и актуализированы `SKILL.md` / `paint-studio.md` / `motion-studio.md` (`audio_volume` `0..4` + схема `project.json`).
+- **Ядро, хуки и lifecycle:** в `rudex-hook.js` исправлен `parseEventArgFromArgv()` (`i = 1`), внешний `catch` перечитывает `resolveStrictToolPolicyMode()`, `[Rudex Phone]` переведён в `SessionStart`-only (не ломает `PreInvocation` fast-exit, `adb` на Unix), согласована политика `subagents: "off"` + `browser`, ужесточён lazy `call_mcp_tool` в `readonly` (раздельная проверка сервера/тула + запрет аргументов записи файла), мемоизирован `classifyConversationRole`; `uninstall.js` получил безопасный `--dry-run`, жёсткую проверку неизвестных `--*`-флагов, уборку `rudex_resume_chat.json` и безопасный фильтр `--mcp` для `Antigravity.exe`; в `install.js` (синхронизировано с `i18n-main.js`) учтён `rudex_pc_config.json`, добавлен `web_search` и опциональный защитный патч от стокового краша Antigravity `dist/wcvBrowserRegistry.js` (`isTabEffectivelyAudible`).
+
+<details>
+<summary><strong>Предыдущие версии (v4.4.0 — v6.4.3)</strong></summary>
+
+- **v6.4.3** — крупный релиз по итогам 3 слепых аудитов и 4 волн исправлений: режим `mode: "append"` и фиксированный `backingScale` в аннотаторе, правки `voiceSchemaV4`/черновиков/квот/переводчика мыслей, защита `elementOverrides`, утечка `ShadowRoot`-наблюдателей, `inline-header`/Split View, пересобранный `rudex-pc.exe`, `askpass.exe` и Read-Only SSH, pre-deploy `verifyJsFilesSyntax()` и фикс `%2F` в query для `install.sh`.
+
+- **v6.4.2** — фиксированный режим микрофона «Стандарт Antigravity (рек.)» (`native`) с 5 независимыми кликабельными опциями, изоляция аудиотракта (`isVoiceHardwareOptActive`), миграция `voiceSchemaV4` и чистая шапка README.
+
+- **v6.4.1** — миграция `voiceSchemaV3` на дефолтный `native`, фикс исчезновения виджета TPS в Split View, правки кастомизации/обоев/«Прицела», диагностический слепок JSON, сохранение скриншотов в черновиках, ускорение ввода и удаление в 1 шаг с `uninstall.js --relaunch`.
+
+- **v6.4.0** — мульти-VPS SSH-флот (`rudex-ssh`) с 3 режимами подключения, Android ADB-мост (`rudex-phone`) с тумблерами выключения, ускорение `rudex-pc`, правки аннотатора, `versionGuard` и отложенный `install.js --relaunch --resume-chat`.
+
+- **v6.3.3** — throttle пересборки CSS при перетаскивании цвета, `rAF` для превью Studio и debounce IPC заголовка.
+- **v6.3.2** — настройка FPS (Авто 30/60, 30, 60, 120+) и пауза при неактивном окне для снега и листьев; правки детектора генерации для субагентов и Split View.
+- **v6.3.1** — фикс конфликта имён в `dist/tray.js` и `vm.Script`-проверка вторичных модулей Electron с откатом.
+- **v6.3.0** — Canvas2D-движок сезонных эффектов, 6-вкладочная Studio, 19 тем, 4 стиля UI, скрытие 11 элементов, мульти-оконный TPS (`+N`), уведомление «Что нового», `SHA-256` и tombstone-флаги.
+- **v6.1.0** — режимы голоса (`dictation_stt` / `voice_memo` / `native`), голосовые Live Edits, аннотатор до `3840px`, изоляция характера чата.
+- **v6.0.0 — v6.0.3** — виджет в шапке, «Карта экрана», `desktop_paint`, CLI-мост `rudex-motion.js`, `release.js`.
+- **v5.5.0 — v5.9.0** — пресеты в 1 клик, `rudex-pc-unix.js`, реальные квоты из RPC, экспорт чатов в ZIP, черновики и живой откат при удалении.
+- **v4.4.0 — v5.0.3** — поддержка macOS/Linux, 4 стиля UI, Live Edits, история 20 запросов, Пульт агента, Мастерская AGY и перевод мыслей без траты токенов.
+
+</details>
+
+---
+
+<sub>Лицензия [MIT](LICENSE) · Идея и руководство: [Ivan0967pro](https://github.com/Ivan0967pro) · Код и аудит при участии <strong>Gemini</strong> (Google Antigravity). Независимый open-source проект, не связанный с Google LLC.</sub>
