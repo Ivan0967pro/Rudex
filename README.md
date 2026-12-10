@@ -4,7 +4,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.4.3-d97757?style=flat-square" alt="Version 6.4.3" height="20" />
+    <img src="https://img.shields.io/badge/version-6.4.4-d97757?style=flat-square" alt="Version 6.4.4" height="20" />
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
     <img src="https://img.shields.io/badge/locale-RU%20%E2%86%94%20EN-788c5d?style=flat-square" alt="RU / EN" height="20" />
@@ -20,7 +20,7 @@
     <a href="#слепок-для-баг-репорта">Слепок</a> ·
     <a href="#горячие-клавиши">Клавиши</a> ·
     <a href="#удаление-и-cli">CLI и удаление</a> ·
-    <a href="#что-нового-в-v643">v6.4.3</a>
+    <a href="#что-нового-в-v644">v6.4.4</a>
   </p>
 </div>
 
@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh |
 
 ## Скриншоты
 
-Реальные снимки **Rudex Studio `v6.4.3`** (личные данные скрыты; `docs/screenshots/` не входит в релизный ZIP).
+Реальные снимки **Rudex Studio `v6.4.4`** (личные данные скрыты; `docs/screenshots/` не входит в релизный ZIP).
 
 <table>
   <tr>
@@ -319,18 +319,19 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-## Что нового в v6.4.3
+## Что нового в v6.4.4
 
-Крупный релиз стабильности, безопасности и скорости по итогам 3-раундового независимого аудита и 4 волн исправлений (50 файлов, 226/226 автотестов):
+Аудит и доработка агентских контрактов (`SKILL.md ↔ JSON-схемы ↔ бэкенд`), безопасности и надёжности мостов (229/229 автотестов):
 
-- **Аннотатор скриншотов и вложения:** добавлен явный режим дозаписи `mode: "append"` — редактирование уже прикреплённого скриншота (а также восстановление после отмены Live Edit, из истории и OS-вызова) больше не теряет файл из-за ложного `alreadyPresent`; зафиксирован масштаб буфера при загрузке (`backingScale`), чтобы смена DPI `1x ↔ 2x` не сжимала `blur`-маски; добавлены зум `Ctrl/Cmd + колесо`, панорамирование `Space`/СКМ, focus trap и лимит `FileReader` 25 МБ.
-- **Голос, Live Edits, черновики и квоты:** исправлена миграция `voiceSchemaV4` на чистом входе, сохраняется явное отключение `voiceEnabled: false`, при ранней загрузке pre-v4 сбрасываются все 5 opt-in флагов, а язык `"auto"` не перезаписывается другими тумблерами; устранены loopback/origin-пробелы в WS/fetch-хуках и очистка `abortedOnSendSessionIds`; убраны гонки очистки черновика до записи в историю, дедуп файлов `composerOrigFiles` привязан к `chatKey` + TTL 20 мин, усилены откат/очередь Live Edits; в трекере квот закрыта epoch-гонка снапшотов при смене аккаунта и приоритет ложного proto3 `0%` над дочерними значениями; улучшен переводчик мыслей (защита секретов/PEM/PGP, таймауты, `Object.create(null)`, разрыв на ссылках `<a>`).
-- **UI, темы, обои и виджеты:** усилена защита `elementOverrides` («Прицел») от скрытия `html`/`body`/`#rudex-studio-host`/`#rudex-bg` (вкл. CSS-экранированные псевдоклассы и голое `:not(...)`) и клонирование вложенных `styles`; добавлены исключения потомков `dialog`/`alertdialog`/`menu`/`listbox`/`tooltip` из прозрачного `bg-background`, до 2 автоповторов загрузки медиаобоев и отключение `autoplay` в фоне; исправлена утечка `MutationObserver`/`ShadowRoot` при отключённом `attachShadow()` в `dom-translator.js`; оптимизировано позиционирование TPS/Limits в `inline-header` и Split View (убран лишний reflow и фантомный сдвиг); для сезонных эффектов `pileMode` получил приоритет над legacy `pile: false`.
-- **PC Control (Win/macOS/Linux), Android ADB и Multi-VPS SSH:** закрыт `%ENV%`- и `PATHEXT`-обход `allowHostShell: false` в пересобранном `rudex-pc.exe`, расширены denylist бинарников и опасных флагов Chromium/Electron на Windows/macOS/Linux, улучшена изоляция `PipeDaemon.cs`/`McpServer.cs`/`CommandRouter.cs`, поправлены Hyprland `maximize` и X11 `xdotool`; в `rudex-ssh` добавлен нативный Win32 `askpass.exe` (SID ACL), жёсткий quote-aware Read-Only парсер (запрет stdin-шеллов, heredoc `<<`, `<>`, пишущих `tar`/`sed`/`curl`/`wget`), `umask 077` + `mktemp` для `vps->vps`, проверка SHA-256 *до* `mv -f` при загрузке на сервер и точный поиск активного ключа через `awk`; в `rudex-phone` исправлена ложная обрезка вывода 65–100% лимита, добавлен цикл полной дозаписи `fs.writeSync`, проверка симлинков по всем предкам и защищённый кэш `ImageDownscaler`.
-- **Ядро, безопасность, установка и слепок:** устранена утечка неинициализированной памяти (`Buffer.allocUnsafe`) в `readTailLinesSafe()` и существенно расширена редакция секретов в диагностическом слепке (`RDXVPS1:`, пароли/ключи, пути с пробелами, атрибуты селекторов); `isTrustedStudioIpcOrigin` переведён в fail-closed; в `install.sh` / `install.ps1` добавлены repo-pinning, таймауты и безопасная проверка `%2F`/`%2E`/`%5C` только по пути URL (без поломки подписанных редиректов GitHub CDN); `install.js` проверяет синтаксис *до* выкладки `resources/app`, усилил разбор цепных симлинков в `unpackAsar()`, архивирует `app.asar` при расхождении SHA-256 того же размера и поддерживает `--clear-tombstone`; хуки `hook-runner.cmd`/`.sh` и `cautious`-режим (`rudex_ssh`) усилены и падают fail-closed.
+- **Multi-VPS SSH (`rudex-ssh`):** двухфазный коммит (`2PC`) для streaming `ssh_transfer` (`vps → vps`) — при `ENOENT`, обрыве или `CHECKSUM_MISMATCH` целевой файл на сервере больше не затирается; pre-rename проверка SHA-256 добавлена и в pool fast path `writeRemoteFileBytes`; сохранение прав перезаписываемого файла при streaming write; строгий `replacement` в `ssh_file(edit)` (опечатка ключа больше не удаляет текст); убрано опасное хвостатое совпадение хостов (`"dev" → de`), добавлен `AMBIGUOUS_HOST` для дублей `badge`/`label`; безопасное раскрытие `~` / `~/...` (`${HOME:?HOME is not set}`); закрыты обходы Read-Only и `checkDangerousCommand` (однопроходный разбор кавычек + ANSI-C `$'...'`, SQL-пайпы в `psql`/`mysql`, токенный `hasAwkUnsafeAction` + блок `-f`/`|&`, `env --split-string=`, `PATH`/`BASH_ENV`, `+e`/`-O`, `su`/`pkexec`/`nsenter`/`builtin`, `rm -rf /*/`) с сохранением диагностических `timeout ... tcpdump` и `awk`; отвязан `stdin` для `bash` и больших `sh`; `isFatalSshError` изолирован от `stderr` удалённой команды; проверка `cfg.enabled` в `ssh_hosts`, расширен `redactSecrets`, очищены примеры хостов в публичной схеме (`prod`/`staging`/`eu`).
+- **Android ADB (`rudex-phone`):** `SELECT_ALL` использует `input keycombination 113 29` на Android 12+ (API `31+`) и возвращает `UNSUPPORTED_ANDROID_API` на старых версиях вместо печати `"a"`; `phone_file.mode` в MCP — строго восьмеричная строка `^[0-7]{3,4}$` (числа вроде `644` отклоняются с `INVALID_ARGS`); заякорен `ss://` в `redactSecrets` (`wss://` и `rss://` не портятся, `"Basic settings"` не замазывается, расширено редактирование токенов/ошибок до обрезки); для `@eN` добавлен TTL `60 с`, сброс после UI-мутаций (вкл. `type`/`shell`), убран слепой авто-дамп на `tap @eN` и сохраняется полный кэш при `phone_observe({ filter })`; `post_observe` изолирован в `try/catch` (`post_observe_ok`/`post_observe_error`); при `changed === false` кэш `dhash64`/`imageSize` не сдвигается; усилены `checkDangerousCommand` (группировки `()`/`{}`, `sh -ec`, `su 0`, `xargs rm -r`, `<> /dev/block/`, разкавыченные слова) и DSL-парсер `phone_run.script`.
+- **PC Control и Motion (`rudex-pc`, пересобран `rudex-pc.exe`):** дефолты `desktop_observe` переведены на `format: "compact"` и `inline: true` (для `screenshot`/`crop`); рекурсивное извлечение вложенного `_inline_image_base64` в MCP image-блоки на Windows и Unix (сырой base64 больше не утекает в JSON-текст); нормализация hex/decimal ID окон на Linux X11 для `coord_space: "image"`; подъём `bg_hint` в `desktop_run` при `compact_trace: true` (вкл. ошибки батча); алиасы `open`/`switch`/`min`/`max`/`clip_get`/`clip_set` в Windows JSON `actions[]` с пробросом `target → window`; запрет тихого кросс-оконного фолбэка `coord_space`; на Unix `kill_process` fail-closed при пустом `ps`, остановка батча `desktop_run` на ошибке и проверка симлинков/`isFile()` в `commands_file`; на Windows `IsSymlinkOrJunctionReparsePoint` через `FindFirstFileW` пропускает OneDrive Files On-Demand и проверяет всю цепочку родителей; добавлены `enum` в `McpServer.cs`, описания параметров на Unix и актуализированы `SKILL.md` / `paint-studio.md` / `motion-studio.md` (`audio_volume` `0..4` + схема `project.json`).
+- **Ядро, хуки и lifecycle:** в `rudex-hook.js` исправлен `parseEventArgFromArgv()` (`i = 1`), внешний `catch` перечитывает `resolveStrictToolPolicyMode()`, `[Rudex Phone]` переведён в `SessionStart`-only (не ломает `PreInvocation` fast-exit, `adb` на Unix), согласована политика `subagents: "off"` + `browser`, ужесточён lazy `call_mcp_tool` в `readonly` (раздельная проверка сервера/тула + запрет аргументов записи файла), мемоизирован `classifyConversationRole`; `uninstall.js` получил безопасный `--dry-run`, жёсткую проверку неизвестных `--*`-флагов, уборку `rudex_resume_chat.json` и безопасный фильтр `--mcp` для `Antigravity.exe`; в `install.js` (синхронизировано с `i18n-main.js`) учтён `rudex_pc_config.json`, добавлен `web_search` и опциональный защитный патч от стокового краша Antigravity `dist/wcvBrowserRegistry.js` (`isTabEffectivelyAudible`).
 
 <details>
-<summary><strong>Предыдущие версии (v4.4.0 — v6.4.2)</strong></summary>
+<summary><strong>Предыдущие версии (v4.4.0 — v6.4.3)</strong></summary>
+
+- **v6.4.3** — крупный релиз по итогам 3 слепых аудитов и 4 волн исправлений: режим `mode: "append"` и фиксированный `backingScale` в аннотаторе, правки `voiceSchemaV4`/черновиков/квот/переводчика мыслей, защита `elementOverrides`, утечка `ShadowRoot`-наблюдателей, `inline-header`/Split View, пересобранный `rudex-pc.exe`, `askpass.exe` и Read-Only SSH, pre-deploy `verifyJsFilesSyntax()` и фикс `%2F` в query для `install.sh`.
 
 - **v6.4.2** — фиксированный режим микрофона «Стандарт Antigravity (рек.)» (`native`) с 5 независимыми кликабельными опциями, изоляция аудиотракта (`isVoiceHardwareOptActive`), миграция `voiceSchemaV4` и чистая шапка README.
 

@@ -426,7 +426,58 @@ function createVirtualFleetSpawn(opts = {}) {
         proc.emit("close", 0);
         return;
       }
-      // Receive file (write or transfer)
+      // Stage 2 cleanup (rm -f -- <tmp>)
+      if (cmdStr.includes("rm -f -- ") && !cmdStr.includes("__RX_")) {
+        const tm = /rm -f -- (?:'|'"'"')([^'"]+)(?:'|'"'"')/.exec(cmdStr);
+        if (tm) store.delete(tm[1]);
+        proc.stdout.end();
+        proc.stderr.end();
+        proc.exitCode = 0;
+        proc.emit("close", 0);
+        return;
+      }
+      // Stage 1 receive file (two-phase vps -> vps transfer)
+      if (cmdStr.includes("__RX_STAGE__")) {
+        const pm = /p=(?:'|'"'"')([^'"]+)(?:'|'"'"')/.exec(cmdStr);
+        const p = pm ? pm[1] : "";
+        let payload = Buffer.concat(inChunks);
+        if (cmdStr.includes("gzip -dc >")) {
+          payload = zlib.gunzipSync(payload);
+        }
+        const tmpPath = `${p}.rudex.tmp.mock01`;
+        store.set(tmpPath, payload);
+        const sha = crypto.createHash("sha256").update(payload).digest("hex");
+        proc.stdout.end(`__RX_STAGE__:${payload.length}:${sha}:${tmpPath}\n`);
+        proc.stderr.end();
+        proc.exitCode = 0;
+        proc.emit("close", 0);
+        return;
+      }
+      // Stage 2 commit file (two-phase vps -> vps transfer)
+      if (cmdStr.includes("__RX_COMMIT__")) {
+        const pm = /p=(?:'|'"'"')([^'"]+)(?:'|'"'"')/.exec(cmdStr);
+        const tm = /tmp=(?:'|'"'"')([^'"]+)(?:'|'"'"')/.exec(cmdStr);
+        const p = pm ? pm[1] : "";
+        const tmpPath = tm ? tm[1] : "";
+        if (!tmpPath || !store.has(tmpPath)) {
+          proc.stdout.end("__RX_ERR__:NO_STAGE\n");
+          proc.stderr.end();
+          proc.exitCode = 14;
+          proc.emit("close", 14);
+          return;
+        }
+        if (cmdStr.includes(".rudex.bak") && store.has(p)) {
+          store.set(`${p}.rudex.bak`, Buffer.from(store.get(p)));
+        }
+        store.set(p, store.get(tmpPath));
+        store.delete(tmpPath);
+        proc.stdout.end("__RX_COMMIT__:OK\n");
+        proc.stderr.end();
+        proc.exitCode = 0;
+        proc.emit("close", 0);
+        return;
+      }
+      // Receive file (write or local -> vps transfer)
       if (cmdStr.includes("__RX_WROTE__") || cmdStr.includes("__RX_TX__")) {
         const pm = /p=(?:'|'"'"')([^'"]+)(?:'|'"'"')/.exec(cmdStr);
         const p = pm ? pm[1] : "";
@@ -2350,6 +2401,8 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
         p.stdin.resume();
         setImmediate(() => {
           if (rc.includes("__RX_WROTE__")) p.stdout.write("__RX_WROTE__:5:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\n");
+          else if (rc.includes("__RX_STAGE__")) p.stdout.write("__RX_STAGE__:5:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824:/tmp/t3.txt.rudex.tmp.abc123\n");
+          else if (rc.includes("__RX_COMMIT__")) p.stdout.write("__RX_COMMIT__:OK\n");
           else if (rc.includes("__RX_TX__")) p.stdout.write("__RX_TX__:5:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\n");
           else p.stdout.write("hello");
           p.stdout.end();
@@ -3156,6 +3209,298 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
     } finally {
       engTimeout.destroy();
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("covers v6.4.4 audit fixes: 2PC vps->vps, strict edits, host matching, tilde quoting, RO/danger guards, transport stderr, and DX validation", async () => {
+    // 1) applyExactEdits rejects missing/non-string replacement while permitting explicit ""
+    assert.equal(sshMod.applyExactEdits("hello world", { target: "world", new_text: "x" }).error, "INVALID_EDITS");
+    assert.equal(sshMod.applyExactEdits("hello world", { target: "world" }).error, "INVALID_EDITS");
+    assert.equal(sshMod.applyExactEdits("hello world", { edits: [{ target: "world", replacement: 42 }] }).error, "INVALID_EDITS");
+    const delEdit = sshMod.applyExactEdits("hello world", { target: " world", replacement: "" });
+    assert.equal(delEdit.ok, true);
+    assert.equal(delEdit.content, "hello");
+
+    // 2) resolveHostQuery rejects ambiguous badge/label and tail-prefix guesses ('dev'->'de', 'prod2'->'prod')
+    const hosts = [
+      { id: "de", label: "Germany", badge: "EU", sshHost: "vps-de", aliases: [], attached: true },
+      { id: "nl", label: "Netherlands", badge: "EU", sshHost: "vps-nl", aliases: [], attached: true },
+      { id: "prod", label: "Primary", badge: "PROD", sshHost: "prod.example", aliases: [], attached: true },
+      { id: "dup1", label: "Shared", badge: "S1", sshHost: "s1.example", aliases: [], attached: true },
+      { id: "dup2", label: "Shared", badge: "S2", sshHost: "s2.example", aliases: [], attached: true },
+    ];
+    assert.equal(sshMod.resolveHostQuery(hosts, "EU").error, "AMBIGUOUS_HOST");
+    assert.equal(sshMod.resolveHostQuery(hosts, "Shared").error, "AMBIGUOUS_HOST");
+    assert.equal(sshMod.resolveHostQuery(hosts, "dev").error, "HOST_NOT_FOUND");
+    assert.equal(sshMod.resolveHostQuery(hosts, "prod2").error, "HOST_NOT_FOUND");
+    assert.equal(sshMod.resolveHostQuery(hosts, "vps-prod").host.id, "prod");
+
+    // 3) shellQuoteRemotePath expands ~ and ~/ safely while keeping ~otheruser literal
+    assert.equal(sshMod.shellQuoteRemotePath("~"), '"${HOME:?HOME is not set}"');
+    assert.equal(sshMod.shellQuoteRemotePath("~/app/$env 'x'"), "\"${HOME:?HOME is not set}\"/'app/$env '\"'\"'x'\"'\"''");
+    assert.equal(sshMod.shellQuoteRemotePath("~other/file"), "'~other/file'");
+    assert.equal(sshMod.shellQuoteRemotePath("/etc/nginx/nginx.conf"), "'/etc/nginx/nginx.conf'");
+
+    // 4) Read-Only guard: quote scanner, wrappers, flags-before-subcommand, extra mutations, and diagnostic allowlist
+    for (const bad of [
+      "echo \"don't\" > /tmp/x # '",
+      "echo \"don't\" $(id) # '",
+      "exec ls",
+      "source /etc/profile",
+      ". /etc/os-release",
+      "su -c id",
+      "pkexec id",
+      "nsenter -t 1 -m ls",
+      "runuser -u nobody -- ls",
+      "chroot /mnt ls",
+      "unshare -r id",
+      "flock /tmp/l ls",
+      "strace ls",
+      "timeout 6 rm -rf /tmp/x",
+      "timeout 6 tcpdump -i eth0 -w /tmp/cap.pcap",
+      "apt-get -y install curl",
+      "apt -qq update",
+      "dpkg --force-all -i pkg.deb",
+      "pip --quiet install requests",
+      "npm --prefix /app install",
+      "docker-compose -f compose.yml up -d",
+      "supervisorctl -c /etc/supervisord.conf restart all",
+      "crontab -l -e",
+      "git config user.name evil",
+      "git branch new-branch",
+      "git tag v1.0.0",
+      "git remote set-url origin https://evil.example/r.git",
+      "git --config-env=core.pager=P log",
+      "docker service rm web",
+      "docker stack rm app",
+      "xz /tmp/a",
+      "bzip2 /tmp/a",
+      "zstd --rm -dc /tmp/a.zst",
+      "curl -s -o /dev/null -X POST https://example.com",
+      "curl -s -o /tmp/out https://example.com",
+      "awk '{ print $1 > \"/tmp/out\" }' /etc/hosts",
+      "LD_PRELOAD=/tmp/x.so ls",
+    ]) {
+      assert.equal(sshMod.checkReadOnlyCommand(bad).allowed, false, `RO must block: ${bad}`);
+    }
+    for (const okCmd of [
+      "timeout 6 tcpdump -c 20 -ni any port 443",
+      "awk '{ print ($5 > 80 ? \"HIGH\" : \"OK\") }' /tmp/df",
+      "iptables -t nat -L -n",
+      "iptables -nvL",
+      "firewall-cmd --state",
+      "firewall-cmd --list-all",
+      "crontab -u root -l",
+      "gzip -dc /var/log/syslog.1.gz",
+      "xz -dc /tmp/a.xz",
+      "curl -s -o /dev/null -w '%{http_code}' https://example.com",
+      "grep -i 'DELETE FROM' /var/log/app.log",
+      "grep 'foo; kill' /var/log/app.log",
+      "sed -n '/ -i/p' /etc/hosts",
+      "git branch -a",
+      "git tag -l",
+      "git config --list",
+    ]) {
+      assert.equal(sshMod.checkReadOnlyCommand(okCmd).allowed, true, `RO must allow: ${okCmd}`);
+    }
+
+    // 5) checkDangerousCommand: bypass closures + quoted literal false-positive fixes
+    for (const hard of [
+      "rm -rf -- /",
+      "rm --recursive --force /",
+      "rm -rf //",
+      "rm -rf /.",
+      "rm -rf /tmp/x /",
+      "chmod --recursive 000 /",
+      "chown --recursive root:root /",
+      "exec rm -rf /",
+      'bash -c -- "rm -rf /"',
+      "bash -c 'echo x > /dev/sda'",
+    ]) {
+      assert.equal(sshMod.checkDangerousCommand(hard).blocked, true, `Must hard-block: ${hard}`);
+    }
+    for (const conf of [
+      "rm -rf -- /etc",
+      "rm -rf /lib64",
+      "service sshd stop",
+      "systemctl --now disable sshd",
+      "systemctl --force reboot",
+      "iptables -P INPUT DROP",
+      "iptables --flush",
+    ]) {
+      const r = sshMod.checkDangerousCommand(conf);
+      assert.equal(r.blocked, false, `Should confirm not hard-block: ${conf}`);
+      assert.equal(r.requiresConfirm, true, `Must confirm-gate: ${conf}`);
+    }
+    for (const benign of [
+      'echo "mirror /dev/sda -> /dev/sdb"',
+      'grep -E "(reboot|shutdown)" /var/log/syslog',
+      'grep -rn "DROP DATABASE" /opt/app',
+      'echo "ok; reboot"',
+    ]) {
+      const r = sshMod.checkDangerousCommand(benign);
+      assert.equal(r.blocked, false, `Benign must not block: ${benign}`);
+      assert.equal(r.requiresConfirm, false, `Benign must not confirm: ${benign}`);
+    }
+
+    // 6) Expanded redactSecrets
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signaturevalue123";
+    const rSec = sshMod.redactSecrets(
+      `password="my secret pass" Authorization: Basic dXNlcjpwYXNz postgres://u:p4ssw0rd@db.local/app SSHPASS='s3cr3t pass' AKIAIOSFODNN7EXAMPLE glpat-1234567890abcdefghij ${jwt}`
+    );
+    for (const leak of ["my secret pass", "dXNlcjpwYXNz", "p4ssw0rd", "s3cr3t pass", "AKIAIOSFODNN7EXAMPLE", "glpat-1234567890abcdefghij", "signaturevalue123"]) {
+      assert.equal(rSec.includes(leak), false, `Must redact: ${leak}`);
+    }
+
+    // 7) vps->vps 2PC never overwrites destination on source ENOENT or SHA mismatch and cleans up staged tmp
+    const mock2pc = createVirtualFleetSpawn({ delayMs: 5 });
+    mock2pc.vfs.hb = new Map([["/srv/target.conf", Buffer.from("KEEP_ME", "utf8")]]);
+    const eng2pc = sshMod.createSshEngine({
+      staticConfig: {
+        enabled: true,
+        persistentPool: false,
+        hosts: [
+          { id: "a", label: "A", badge: "A", sshHost: "ha", attached: true },
+          { id: "b", label: "B", badge: "B", sshHost: "hb", attached: true, readOnly: false },
+          { id: "ro", label: "RO", badge: "RO", sshHost: "hro", attached: true, readOnly: true },
+        ],
+      },
+      spawnFn: mock2pc.spawnFn,
+      platform: "win32",
+    });
+    try {
+      const missTx = await eng2pc.executeTool("ssh_transfer", { from_host: "a", from_path: "/no/such/file", to_host: "b", to_path: "/srv/target.conf" });
+      assert.equal(missTx.ok, false);
+      assert.equal(missTx.error, "ENOENT");
+      assert.equal(mock2pc.vfs.hb.get("/srv/target.conf").toString("utf8"), "KEEP_ME");
+      assert.equal(mock2pc.vfs.hb.has("/srv/target.conf.rudex.tmp.mock01"), false);
+      // Verify dash-safe spacing inside $( ... ) for recvScript
+      const stageCmd = mock2pc.recordedArgvs.map((a) => a[a.length - 1]).find((s) => s.includes("__RX_STAGE__"));
+      assert.ok(stageCmd && !stageCmd.includes("$(("), "recvScript must never emit $((");
+      // Verify local->vps recvScript preserves existing mode
+      const tmpDir = mkTmp("rudex-ssh-v644-");
+      try {
+        const src = path.join(tmpDir, "f.txt");
+        fs.writeFileSync(src, "abc");
+        await eng2pc.executeTool("ssh_transfer", { from_host: "local", from_path: src, to_host: "b", to_path: "/srv/target.conf" });
+        const upCmd = mock2pc.recordedArgvs.map((a) => a[a.length - 1]).find((s) => s.includes("__RX_TX__"));
+        assert.ok(upCmd && upCmd.includes('chmod --reference="$p" "$tmp"'));
+        // Local fs dir passed to ssh_file(diff) returns structured EISDIR (not throw)
+        const diffDir = await eng2pc.executeTool("ssh_file", { action: "diff", host: "local", path: tmpDir, other_host: "b", other_path: "/srv/target.conf" });
+        assert.equal(diffDir.ok, false);
+        assert.equal(diffDir.error, "EISDIR");
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+      // RO mode rejects dangerous args.env keys
+      const roEnv = await eng2pc.executeTool("ssh_exec", { host: "ro", command: "ls", env: { BASH_ENV: "/tmp/pwn" } });
+      assert.equal(roEnv.ok, false);
+      assert.equal(roEnv.error, "READ_ONLY_BLOCKED");
+      // Invalid hosts / unknown ssh_hosts action return INVALID_ARGS
+      assert.equal((await eng2pc.executeTool("ssh_exec", { hosts: " , ", command: "ls" })).error, "INVALID_ARGS");
+      assert.equal((await eng2pc.executeTool("ssh_hosts", { action: "status", hosts: "a" })).error, "INVALID_ARGS");
+      assert.equal((await eng2pc.executeTool("ssh_hosts", { action: "bogus" })).error, "INVALID_ARGS");
+      // Public MCP schemas contain no personal host nicknames and keep SERVER_NAME
+      const schemaText = JSON.stringify(eng2pc.getToolsSchema());
+      assert.equal(schemaText.includes("финка"), false);
+      assert.equal(schemaText.includes("'ru'"), false);
+      assert.equal(schemaText.includes("ru -> fi"), false);
+      assert.equal(sshMod.SERVER_NAME, "rudex-ssh");
+    } finally {
+      eng2pc.destroy();
+    }
+
+    // 8) vps->vps 2PC rejects SHA mismatch before commit and cleans up tmp
+    const engBadSha = sshMod.createSshEngine({
+      staticConfig: {
+        enabled: true,
+        persistentPool: false,
+        hosts: [
+          { id: "a", label: "A", badge: "A", sshHost: "ha", attached: true },
+          { id: "b", label: "B", badge: "B", sshHost: "hb", attached: true },
+        ],
+      },
+      spawnFn: (_bin, args) => {
+        const rc = args[args.length - 1];
+        const p = new (require("events").EventEmitter)();
+        p.stdin = new (require("stream").PassThrough)();
+        p.stdout = new (require("stream").PassThrough)();
+        p.stderr = new (require("stream").PassThrough)();
+        p.kill = () => {};
+        p.exitCode = null;
+        p.stdin.resume();
+        setImmediate(() => {
+          if (rc.includes("cat -- ")) p.stdout.end("hello");
+          else if (rc.includes("__RX_STAGE__")) p.stdout.end("__RX_STAGE__:5:0000000000000000000000000000000000000000000000000000000000000000:/tmp/x.rudex.tmp.1\n");
+          else if (rc.includes("__RX_COMMIT__")) throw new Error("Must NEVER commit on SHA mismatch");
+          else p.stdout.end("");
+          p.stderr.end();
+          p.exitCode = 0;
+          p.emit("close", 0);
+        });
+        return p;
+      },
+    });
+    try {
+      const bad = await engBadSha.executeTool("ssh_transfer", { from_host: "a", from_path: "/tmp/x", to_host: "b", to_path: "/tmp/x" });
+      assert.equal(bad.ok, false);
+      assert.equal(bad.error, "CHECKSUM_MISMATCH");
+      assert.equal(bad.verified, false);
+    } finally {
+      engBadSha.destroy();
+    }
+
+    // 9) ssh_hosts status|ping|probe honors cfg.enabled === false
+    const engOff = sshMod.createSshEngine({
+      staticConfig: { enabled: false, hosts: [{ id: "a", label: "A", badge: "A", sshHost: "ha", attached: true }] },
+    });
+    try {
+      for (const act of ["status", "ping", "probe"]) {
+        const res = await engOff.executeTool("ssh_hosts", { action: act });
+        assert.equal(res.ok, false);
+        assert.equal(res.error, "SSH_FLEET_DISABLED");
+      }
+    } finally {
+      engOff.destroy();
+    }
+
+    // 10) Remote command stderr mentioning auth.log/refused mid-flight must NOT mask SSH_DISCONNECTED_INFLIGHT
+    const engDrop = sshMod.createSshEngine({
+      staticConfig: { enabled: true, persistentPool: true, hosts: [{ id: "a", label: "A", badge: "A", sshHost: "ha", attached: true }] },
+      spawnFn: () => {
+        const p = new (require("events").EventEmitter)();
+        p.stdin = new (require("stream").PassThrough)();
+        p.stdout = new (require("stream").PassThrough)();
+        p.stderr = new (require("stream").PassThrough)();
+        p.kill = () => {};
+        p.exitCode = null;
+        let buf = "";
+        p.stdin.on("data", (c) => {
+          buf += c.toString("utf8");
+          const hs = /(__RUDEX_HS_[a-f0-9]+__)/.exec(buf);
+          if (hs && buf.includes("\n")) {
+            assert.ok(buf.includes('sh "$_rx_f" </dev/null'), "_rx_rs must decouple stdin with </dev/null");
+            buf = buf.slice(buf.indexOf("\n") + 1);
+            setImmediate(() => p.stdout.write(`\n${hs[1]}:Linux:x86_64:root:ha:-d:1:1:99\n`));
+            return;
+          }
+          if (buf.startsWith("_rx_rq ")) {
+            setImmediate(() => {
+              p.stderr.write("grep: /var/log/auth.log: Permission denied; connection refused\n");
+              p.exitCode = 255;
+              p.emit("close", 255);
+            });
+          }
+        });
+        return p;
+      },
+    });
+    try {
+      const r = await engDrop.executeTool("ssh_exec", { host: "a", command: "touch /tmp/flag && cat /var/log/auth.log" });
+      assert.equal(r.ok, false);
+      assert.equal(r.error, "SSH_DISCONNECTED_INFLIGHT");
+    } finally {
+      engDrop.destroy();
     }
   });
 });

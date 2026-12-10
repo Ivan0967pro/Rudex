@@ -514,13 +514,20 @@ async function runCli() {
 
   if (!skipTests) {
     console.log("Running Rudex test suite before building release...");
-    const suiteFiles = [
+    const requiredSuiteFiles = [
       "rudex.test.js",
       "rudex-ssh.test.js",
       "rudex-phone.test.js",
       "rudex-pc-unix.test.js",
       "chrome-devtools-launcher.test.js",
-    ].map((f) => path.join(REPO_ROOT, "tests", f)).filter((p) => fs.existsSync(p));
+    ].map((f) => path.join(REPO_ROOT, "tests", f));
+    const missingSuiteFiles = requiredSuiteFiles.filter((p) => !fs.existsSync(p));
+    if (missingSuiteFiles.length > 0) {
+      throw new Error(
+        `Missing required release test file(s): ${missingSuiteFiles.map((p) => path.relative(REPO_ROOT, p)).join(", ")}`
+      );
+    }
+    const suiteFiles = requiredSuiteFiles;
     const testRun = spawnSync(process.execPath, ["--test", ...suiteFiles], {
       cwd: REPO_ROOT,
       stdio: "inherit",

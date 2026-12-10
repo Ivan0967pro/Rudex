@@ -336,10 +336,8 @@ namespace WinPilot
                             execRes = router.Execute(name, args);
                         }
                         bool ok = JsonLite.GetBool(execRes, "ok", false);
-                        string inlineB64 = JsonLite.GetStr(execRes, "_inline_image_base64", null);
-                        string inlineMime = JsonLite.GetStr(execRes, "_inline_image_mime", "image/jpeg");
-                        if (execRes.ContainsKey("_inline_image_base64")) execRes.Remove("_inline_image_base64");
-                        if (execRes.ContainsKey("_inline_image_mime")) execRes.Remove("_inline_image_mime");
+                        List<KeyValuePair<string, string>> inlineImages = new List<KeyValuePair<string, string>>();
+                        ExtractInlineImagesRecursive(execRes, inlineImages, 0);
 
                         List<object> content = new List<object>();
                         Dictionary<string, object> textItem = new Dictionary<string, object>();
@@ -349,14 +347,16 @@ namespace WinPilot
                         content.Add(textItem);
 
                         int estCap = textJson.Length + 512;
-                        if (!string.IsNullOrEmpty(inlineB64))
+                        for (int imgIdx = 0; imgIdx < inlineImages.Count; imgIdx++)
                         {
+                            string b64 = inlineImages[imgIdx].Key;
+                            string mime = inlineImages[imgIdx].Value;
                             Dictionary<string, object> imgItem = new Dictionary<string, object>();
                             imgItem["type"] = "image";
-                            imgItem["data"] = inlineB64;
-                            imgItem["mimeType"] = string.IsNullOrEmpty(inlineMime) ? "image/jpeg" : inlineMime;
+                            imgItem["data"] = b64;
+                            imgItem["mimeType"] = string.IsNullOrEmpty(mime) ? "image/jpeg" : mime;
                             content.Add(imgItem);
-                            estCap += inlineB64.Length + 128;
+                            estCap += b64.Length + 128;
                         }
 
                         Dictionary<string, object> callResult = new Dictionary<string, object>();
@@ -455,9 +455,9 @@ namespace WinPilot
         private static string BuildServerInstructions()
         {
             return "Rudex PC v6.3.0 (Windows, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state, MS Paint/editors, and live local GUI E2E verification — never replace native CLI/code/browser/image-generator/animation tools. " +
-                   "Fast loop: (1) Call desktop_observe(format:'compact') once to get ultra-compact lines (e1 Btn Save 420,180) with short semantic @eN refs (~25-35% fewer bytes); " +
-                   "(2) Batch multiple actions + wait <ms> + wait_change + expect_text/expect_element/expect_window in ONE desktop_run call using @eN refs (prefers native UIA3 patterns, O(1) lookup, returns top-3 fuzzy @eN hints on miss); " +
-                   "(3) Re-check screenshots with only_if_changed:true (plus since_hash/frame_hash) to skip redundant JPEG encoding, and pass inline:true to receive the image in 1 call (no extra read_file turn); " +
+                   "Fast loop: (1) Call desktop_observe() once (format defaults to 'compact': e1 Btn Save 420,180) with short semantic @eN refs (~25-35% fewer bytes); " +
+                   "(2) Batch multiple actions + wait <ms> + wait_settle + expect_text/expect_element/expect_window in ONE desktop_run call using @eN refs (prefers native UIA3 patterns, O(1) lookup, returns top-3 fuzzy @eN hints on miss); " +
+                   "(3) Re-check screenshots with only_if_changed:true (plus since_hash/frame_hash) to skip redundant JPEG encoding; inline defaults to true on screenshot/crop (1 call, no extra read_file turn; pass inline:false to write temp disk file only); " +
                    "(4) Use annotated:true (SoM e1/e2 badges), zoom_rect:[x,y,w,h], max_width/quality, or coord_space:'norm1000'|'image' only when visual precision is required. " +
                    "Keep background:true (default); pass background:false with hwnd/window for modifier hotkeys (Ctrl+S/C/L), drag, move, hold, or unfocused Electron/Canvas/game/mirrored phone windows that ignore background input.";
         }
@@ -475,13 +475,14 @@ namespace WinPilot
             tools.Add(Tool("desktop_run",
                 "Execute a batched Windows GUI script (DSL `script` or JSON `actions`) with optional post-action verify (`after`). Background-first (UIA3 semantic patterns + Win32 PostMessage, zero cursor/focus hijack) unless `background: false`. Supports short `@eN` refs (`click @e12`, `dblclick @e12`, `rclick @e12`, `hover @e12`, `type @e12 \"text\"`, `focus @e12`, `toggle @e12`, `select @e12`, `read @e12`, `drag @e1 @e2`, `scroll @e5 -3`), adaptive `wait_change [ms]`, atomic assertions (`expect_text \"Saved\" [ms]`, `expect_element \"Submit\" [ms]`, `expect_window \"Notepad\" [ms]`), multi-space `coord_space`, and top-3 fuzzy recovery `@eN` suggestions on miss. Legacy verbs: switch, open, click_name, click_id, click_ocr, click, type, keys, hotkey, scroll, scroll_into_view, fill_dialog, goto, new_tab, explorer, select_file, media, volume, mute, clip_get, clip_set, wait, wait_ocr, wait_settle, wait_text_gone.",
                 Props(
-                    Prop("script", "string", "Semicolon-separated DSL script, e.g. click @e3; type @e4 \"hello\" enter; wait_change 2000; expect_text \"Sent\""),
+                    Prop("script", "string", "Semicolon-separated DSL script, e.g. click @e3; type @e4 \"hello\" enter; wait_settle 2000; expect_text \"Sent\""),
                     PropArray("actions", "object", "Optional structured JSON action batch: [{op, ref?, id?, name?, text?, x?, y?, x2?, y2?, delta_y?, timeout_ms?, coord_space?}]"),
                     Prop("window", "string", "Optional window title/process to bind before running"),
                     Prop("hwnd", "integer", "Optional exact window handle to bind before running"),
-                    Prop("coord_space", "string", "Coordinate space for raw x/y: screen (default) | window | image | norm1000"),
+                    PropEnum("coord_space", "Coordinate space for raw x/y: screen (default) | window | image | norm1000", "screen", "window", "image", "norm1000"),
                     Prop("background", "boolean", "Default true: background-only UIA3/PostMessage with zero cursor/focus hijack. Set false only if foreground physical input is explicitly required."),
-                    Prop("after", "string", "Optional post-action verify: none (default) | observe | colors | ocr | som | scan | screenshot | diff | snapshot"),
+                    PropEnum("after", "Optional post-action verify: none (default) | observe | colors | ocr | som | scan | screenshot | diff | snapshot", "none", "observe", "colors", "ocr", "som", "scan", "screenshot", "diff", "snapshot"),
+                    Prop("inline", "boolean", "For after='screenshot'/'som': attach base64 JPEG inline (default true)"),
                     Prop("after_wait_ms", "integer", "Max wait_visual_change ms before after-verify"),
                     Prop("compact_trace", "boolean", "Return compact summary + data step outputs (default true)")
                 ), null,
@@ -490,11 +491,11 @@ namespace WinPilot
             tools.Add(Tool("desktop_observe",
                 "Observe a Windows desktop window (works on covered/background windows without stealing focus), screen region, or OS state. Assigns short sequential `@e1`/`e1` refs per HWND snapshot and computes 64-bit perceptual `frame_hash` (dHash) on screenshots. Views: `uia` (default), `ocr` (WinRT RU/EN text with O1..On), `screenshot` (JPEG + frame_hash + scale), `crop` (1:1 region), `context`, `snapshot`, `clipboard`, `audio`, `system`.",
                 Props(
-                    Prop("view", "string", "uia (default) | ocr | screenshot | crop | context | snapshot | clipboard | audio | system"),
+                    PropEnum("view", "uia (default) | ocr | screenshot | crop | context | snapshot | clipboard | audio | system", "uia", "ocr", "screenshot", "crop", "context", "snapshot", "clipboard", "audio", "system"),
                     Prop("window", "string", "Window title or process substring (supports RU/EN aliases)"),
                     Prop("hwnd", "integer", "Exact window handle"),
                     Prop("mode", "string", "For uia: all | interactive_only"),
-                    Prop("format", "string", "For uia: full (default) | compact (ultra-low-token: e1 Btn Save 420,180, no WxH/quote bloat)"),
+                    PropEnum("format", "For uia: compact (default; e1 Btn Save 420,180) | full", "compact", "full"),
                     Prop("filter", "string", "Optional substring filter on element Name/Type/Value"),
                     Prop("diff", "boolean", "For uia: return only changed elements since last observe"),
                     Prop("fresh", "boolean", "For uia: bypass short 300ms UIA cache and force live tree walk (default false)"),
@@ -518,8 +519,9 @@ namespace WinPilot
                     Prop("since_hash", "string", "Optional previous 16-hex 64-bit dHash to compare against when only_if_changed=true"),
                     Prop("grid", "boolean", "For screenshot/crop: overlay coordinate grid (default false)"),
                     Prop("grid_step", "integer", "For crop: optional coordinate grid step in px (default 0 = off)"),
-                    Prop("inline", "boolean", "For screenshot/crop: attach base64 JPEG inline in 1 call (default false; skips temp disk write unless save_to_disk:true or path set)"),
-                    Prop("save_to_disk", "boolean", "For screenshot: force writing temp file even when inline:true (default: true when inline:false, false when inline:true)"),
+                    Prop("path", "string", "For screenshot/crop: optional output path inside TEMP (.png/.jpg/.jpeg); implies save_to_disk:true"),
+                    Prop("inline", "boolean", "For screenshot/crop: attach base64 JPEG inline in 1 call (default true; skips temp disk write unless save_to_disk:true or path set)"),
+                    Prop("save_to_disk", "boolean", "For screenshot/crop: force writing temp file even when inline:true (default: false when inline:true, true when inline:false)"),
                     Prop("save_image", "boolean", "For clipboard: save clipboard image to deduplicated temp PNG (default true; set false for instant metadata only)")
                 ), null,
                 Annotations("Observe Desktop Window / OS", true, false, true, false)));
@@ -527,7 +529,7 @@ namespace WinPilot
             tools.Add(Tool("desktop_windows",
                 "Manage Windows desktop windows, apps, processes, monitors, clipboard, and system audio cleanly in the background.",
                 Props(
-                    Prop("action", "string", "list (default) | find_app | launch | processes | kill_process | focus | minimize | maximize | restore | close | move | snap | monitors | clipboard | audio"),
+                    PropEnum("action", "list (default) | find_app | launch | processes | kill_process | focus | minimize | maximize | restore | close | move | snap | monitors | clipboard | audio", "list", "find_app", "launch", "processes", "kill_process", "focus", "minimize", "maximize", "restore", "close", "move", "snap", "monitors", "clipboard", "audio"),
                     Prop("window", "string", "Substring of window title or process name"),
                     Prop("hwnd", "integer", "Exact window handle"),
                     Prop("pid", "integer", "Process ID (for kill_process)"),
@@ -548,14 +550,14 @@ namespace WinPilot
                     Prop("clear", "boolean", "Clear clipboard contents (for clipboard)"),
                     PropArray("files", "string", "Clipboard file paths to set (for clipboard)"),
                     Prop("background", "boolean", "Keep focus on user's current window without stealing focus (default true)"),
-                    Prop("background_style", "string", "When background=true on launch: behind (default) | minimized")
+                    PropEnum("background_style", "When background=true on launch: behind (default) | minimized", "behind", "minimized")
                 ), null,
                 Annotations("Manage Desktop Windows & Apps", false, true, false, true)));
 
             tools.Add(Tool("desktop_paint",
                 "MS Paint & desktop graphics editor controller (Windows): render an image onto Paint canvas (action='paint'), open quietly in Paint or target_app (Krita/Photoshop/GIMP/Paint.NET/Clip Studio) (action='open'), feathered region replacement / layer blend (action='composite'), or vector primitives (action='draw'). Use only for MS Paint / desktop graphics apps or compositing.",
                 Props(
-                    Prop("action", "string", "paint (default) | composite | preview | status | open | draw | inspect | clear | setup"),
+                    PropEnum("action", "paint (default) | composite | preview | status | open | draw | inspect | clear | setup", "paint", "composite", "preview", "status", "open", "draw", "inspect", "clear", "setup"),
                     Prop("mode", "string", "auto (default: background) | background (zero mouse hijack) | live_strokes (physical cursor)"),
                     Prop("image_path", "string", "Input/overlay image path (or base layer when action='draw' & clear=false)"),
                     Prop("base_image_path", "string", "Frozen untouched base PNG for surgical regional edits or layer stacking"),
@@ -589,7 +591,7 @@ namespace WinPilot
             if (allowShell)
             {
                 tools.Add(Tool("desktop_shell",
-                    "Opt-in persistent Windows Host Shell (only exposed when allowHostShell is explicitly enabled in Rudex PC settings).",
+                    "Unsandboxed opt-in persistent Windows Host Shell (only exposed when allowHostShell is explicitly enabled in Rudex PC settings).",
                     Props(
                         Prop("command", "string", "PowerShell/CMD command to run"),
                         Prop("action", "string", "exec (default) | start | interact | read | list | kill"),
@@ -646,6 +648,40 @@ namespace WinPilot
         {
             Dictionary<string, object> p = new Dictionary<string, object>();
             p["type"] = type;
+            p["description"] = desc;
+            return new KeyValuePair<string, object>(name, p);
+        }
+
+        private static void ExtractInlineImagesRecursive(object node, List<KeyValuePair<string, string>> images, int depth)
+        {
+            if (node == null || depth > 12) return;
+            Dictionary<string, object> dict = node as Dictionary<string, object>;
+            if (dict != null)
+            {
+                string b64 = JsonLite.GetStr(dict, "_inline_image_base64", null);
+                string mime = JsonLite.GetStr(dict, "_inline_image_mime", "image/jpeg");
+                if (dict.ContainsKey("_inline_image_base64")) dict.Remove("_inline_image_base64");
+                if (dict.ContainsKey("_inline_image_mime")) dict.Remove("_inline_image_mime");
+                if (!string.IsNullOrEmpty(b64))
+                {
+                    images.Add(new KeyValuePair<string, string>(b64, string.IsNullOrEmpty(mime) ? "image/jpeg" : mime));
+                }
+                List<object> vals = new List<object>(dict.Values);
+                for (int i = 0; i < vals.Count; i++) ExtractInlineImagesRecursive(vals[i], images, depth + 1);
+                return;
+            }
+            System.Collections.IList list = node as System.Collections.IList;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++) ExtractInlineImagesRecursive(list[i], images, depth + 1);
+            }
+        }
+
+        private static KeyValuePair<string, object> PropEnum(string name, string desc, params string[] values)
+        {
+            Dictionary<string, object> p = new Dictionary<string, object>();
+            p["type"] = "string";
+            p["enum"] = values;
             p["description"] = desc;
             return new KeyValuePair<string, object>(name, p);
         }

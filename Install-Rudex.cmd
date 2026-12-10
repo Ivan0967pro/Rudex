@@ -51,7 +51,7 @@ goto scan_args
 :scan_args_done
 
 echo ========================================================
-echo   Rudex v6.4.3 -- Installer ^& Antigravity Patcher
+echo   Rudex v6.4.4 -- Installer ^& Antigravity Patcher
 echo ========================================================
 echo.
 
@@ -170,7 +170,7 @@ if not "%EXIT_CODE%"=="0" (
 
 if "%READONLY_MODE%"=="1" exit /b 0
 echo.
-echo Rudex v6.4.3 installed cleanly!
+echo Rudex v6.4.4 installed cleanly!
 if "%NO_RESTART%"=="1" (
   if defined ON_EXIT_FLAG (
     echo Close and reopen Antigravity once -- the passive on-exit activator will unlock app.asar automatically.

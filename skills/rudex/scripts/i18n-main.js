@@ -2889,7 +2889,7 @@ function profileNeedsShellGate(prof) {
 // Pure UI progress cosmetics (update_focus / update_steps) are never gated by PreToolUse.
 const PRE_TOOL_USE_MATCHER = "search_web|read_url_content|web_search|read_file|view_file|view_file_outline|view_code_item|grep_search|find_by_name|list_dir|list_resources|read_resource|invoke_subagent|send_message|swarm|post_message|read_board|swarm_wait|browser_.*|call_mcp_tool|write_file|edit_file|delete_file|move_file|notebook_edit|send_command_input|command_status|replace_file_content|multi_replace_file_content|write_to_file|schedule|manage_task|run_workflow|ask_question|mcp_.*";
 const PRE_TOOL_USE_WITH_SHELL_MATCHER = "search_web|read_url_content|web_search|read_file|view_file|view_file_outline|view_code_item|grep_search|find_by_name|list_dir|list_resources|read_resource|invoke_subagent|send_message|swarm|post_message|read_board|swarm_wait|browser_.*|call_mcp_tool|run_command|write_file|edit_file|delete_file|move_file|notebook_edit|send_command_input|command_status|replace_file_content|multi_replace_file_content|write_to_file|schedule|manage_task|run_workflow|ask_question|mcp_.*";
-const SEARCH_FRESHNESS_MATCHER = "search_web";
+const SEARCH_FRESHNESS_MATCHER = "search_web|web_search";
 const PRE_TOOL_USE_LIVE_EDIT_BLOCKING_TOKENS = ["swarm_wait", "invoke_subagent", "swarm", "run_workflow"];
 const PRE_TOOL_USE_READONLY_TOKENS = [
   "write_file",
@@ -2939,7 +2939,7 @@ function buildDynamicPreToolUseMatcher(gates) {
     if (gates.browserOff) addAll(PRE_TOOL_USE_BROWSER_OFF_TOKENS);
     if (gates.subagentsOff) addAll(PRE_TOOL_USE_SUBAGENTS_OFF_TOKENS);
     if (gates.mcpPolicy) addAll(PRE_TOOL_USE_MCP_POLICY_TOKENS);
-    if (gates.webSearchFreshness) add(SEARCH_FRESHNESS_MATCHER);
+    if (gates.webSearchFreshness) addAll(SEARCH_FRESHNESS_MATCHER.split("|"));
   }
   if (Array.isArray(gates.disabledTools)) {
     for (let i = 0; i < gates.disabledTools.length; i += 1) {
@@ -3258,7 +3258,16 @@ function syncAgentProfileFlags(settingsArg, chatsArg, storeArg) {
     let needAgent = Boolean(defProf && defProf.enabled && defProf.applyToNewChats);
     // allowHostShell:false is enforced natively inside rudex-pc.exe & rudex-pc-unix.js,
     // so the default setting alone must NOT arm agy_studio_tool_policy.flag or a global PreToolUse matcher.
+    let pcDisabledByFile = false;
+    try {
+      const pcCfgPath = path.join(userDataDir, "rudex_pc_config.json");
+      if (fs.existsSync(pcCfgPath)) {
+        const pcCfg = JSON.parse(fs.readFileSync(pcCfgPath, "utf8"));
+        if (pcCfg && pcCfg.enabled === false) pcDisabledByFile = true;
+      }
+    } catch {}
     const wantMcpPolicy = Boolean(
+      pcDisabledByFile ||
       (s && s.pcControl && s.pcControl.enabled === false) ||
       !isPhoneControlEnabledForMcp(s && s.phoneControl) ||
       wantChromeProtect
@@ -6030,7 +6039,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.3");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.4");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -11479,7 +11488,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.3",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.4",
         outPath,
       });
       return res;

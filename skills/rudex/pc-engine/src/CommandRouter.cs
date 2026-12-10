@@ -163,7 +163,7 @@ namespace WinPilot
                 PcConfigState cfg = PcConfig.Current;
                 if (!cfg.Enabled && lowTool != "desktop_status")
                 {
-                    return MakeError("Управление ПК (Rudex PC) отключено в настройках Rudex -> Управление ПК.", sw.ElapsedMilliseconds);
+                    return MakeError("Управление ПК (Rudex PC) отключено в настройках Rudex Studio -> Агент -> ПК и ADB.", sw.ElapsedMilliseconds);
                 }
 
                 _preferBackground = args.ContainsKey("background")
@@ -201,7 +201,7 @@ namespace WinPilot
                     case "desktop_shell":
                         if (!cfg.AllowHostShell)
                         {
-                            return MakeError("Host Shell (desktop_shell) отключён в настройках Rudex Studio -> Управление ПК.", sw.ElapsedMilliseconds);
+                            return MakeError("Host Shell (desktop_shell) отключён в настройках Rudex Studio -> Агент -> ПК и ADB.", sw.ElapsedMilliseconds);
                         }
                         data = HandleShell(args);
                         _radar.InvalidateObserve(0);
@@ -528,11 +528,21 @@ namespace WinPilot
                         el.Id, el.ShortType, el.Name ?? "", el.Cx, el.Cy);
                 }
                 res["after_dsl"] = somDsl.ToString();
-                CaptureResult somCap = ScreenCapture.SaveAnnotatedScreenshot(w.Hwnd, filteredSom, true, true, 1280, 76, null, false);
+                bool attachSomInline = JsonLite.GetBool(args, "inline", true);
+                CaptureResult somCap = ScreenCapture.SaveAnnotatedScreenshot(w.Hwnd, filteredSom, true, true, 1280, 76, null, attachSomInline);
                 res["path"] = somCap.Path;
                 res["image_path"] = somCap.Path;
                 res["origin"] = new int[] { somCap.OrigX, somCap.OrigY };
                 res["orig_size"] = new int[] { somCap.OrigWidth, somCap.OrigHeight };
+                if (attachSomInline)
+                {
+                    res["image_attached"] = true;
+                    if (!string.IsNullOrEmpty(somCap.Base64Jpeg))
+                    {
+                        res["_inline_image_base64"] = somCap.Base64Jpeg;
+                        if (!string.IsNullOrEmpty(somCap.MimeType)) res["_inline_image_mime"] = somCap.MimeType;
+                    }
+                }
                 return;
             }
 
@@ -562,7 +572,7 @@ namespace WinPilot
             }
             else if (after == "image" || after == "screenshot" || after == "shot")
             {
-                bool attachInline = (after == "image");
+                bool attachInline = JsonLite.GetBool(args, "inline", true);
                 bool showGrid = JsonLite.GetBool(args, "grid", false);
                 CaptureResult cap = ScreenCapture.SaveAnnotatedScreenshot(w.Hwnd, null, false, showGrid, attachInline ? 768 : 1280, attachInline ? 55 : 78, null, attachInline);
                 res["path"] = cap.Path;
@@ -571,7 +581,10 @@ namespace WinPilot
                 {
                     res["image_attached"] = true;
                     if (!string.IsNullOrEmpty(cap.Base64Jpeg))
+                    {
                         res["_inline_image_base64"] = cap.Base64Jpeg;
+                        if (!string.IsNullOrEmpty(cap.MimeType)) res["_inline_image_mime"] = cap.MimeType;
+                    }
                 }
             }
         }
@@ -770,7 +783,7 @@ namespace WinPilot
         {
             if (!PcConfig.Current.AllowHostShell)
             {
-                throw new InvalidOperationException("Мост Host Shell отключён пользователем в Rudex Studio -> Управление ПК.");
+                throw new InvalidOperationException("Мост Host Shell отключён пользователем в Rudex Studio -> Агент -> ПК и ADB.");
             }
             string act = JsonLite.GetStr(args, "action", "exec").ToLowerInvariant();
             if (PcConfig.Current.HudEnabled && JsonLite.GetBool(args, "hud", true) && act != "list" && act != "read")
@@ -1806,14 +1819,22 @@ namespace WinPilot
                     }
                 }
                 LastCaptureMeta cap;
-                if (_lastCapByHwnd.TryGetValue(hwnd, out cap) || (cap = _lastCapAny) != null)
+                bool hasNormCap = (hwnd != 0)
+                    ? _lastCapByHwnd.TryGetValue(hwnd, out cap)
+                    : (_lastCapByHwnd.TryGetValue(0, out cap) || (cap = _lastCapAny) != null);
+                if (hasNormCap && cap != null && cap.OrigW > 0 && cap.OrigH > 0)
                 {
-                    if (cap.OrigW > 0 && cap.OrigH > 0)
-                    {
-                        outX = cap.OrigX + (int)Math.Round(nx * cap.OrigW);
-                        outY = cap.OrigY + (int)Math.Round(ny * cap.OrigH);
-                        return;
-                    }
+                    outX = cap.OrigX + (int)Math.Round(nx * cap.OrigW);
+                    outY = cap.OrigY + (int)Math.Round(ny * cap.OrigH);
+                    return;
+                }
+                if (hwnd != 0)
+                {
+                    Dictionary<string, object> exNorm = new Dictionary<string, object>();
+                    exNorm["code"] = "NO_WINDOW_CAPTURE";
+                    exNorm["hwnd"] = hwnd;
+                    exNorm["coord_space"] = cs;
+                    throw new RichStepException("No window bounds or prior screenshot exists for target hwnd " + hwnd.ToString(CultureInfo.InvariantCulture) + " with coord_space:'" + cs + "'. Capture that window first via desktop_observe({ view: 'screenshot', hwnd: " + hwnd.ToString(CultureInfo.InvariantCulture) + " }).", exNorm);
                 }
                 int vx = NativeWin32.GetSystemMetrics(NativeWin32.SM_XVIRTUALSCREEN);
                 int vy = NativeWin32.GetSystemMetrics(NativeWin32.SM_YVIRTUALSCREEN);
@@ -1832,19 +1853,45 @@ namespace WinPilot
             if (cs == "image")
             {
                 LastCaptureMeta cap;
-                if ((_lastCapByHwnd.TryGetValue(hwnd, out cap) || (cap = _lastCapAny) != null) && cap.OutW > 0 && cap.OutH > 0)
+                bool hasImgCap = (hwnd != 0)
+                    ? _lastCapByHwnd.TryGetValue(hwnd, out cap)
+                    : (_lastCapByHwnd.TryGetValue(0, out cap) || (cap = _lastCapAny) != null);
+                if (hasImgCap && cap != null && cap.OutW > 0 && cap.OutH > 0)
                 {
                     outX = cap.OrigX + (int)Math.Round((rawX * cap.OrigW) / cap.OutW);
                     outY = cap.OrigY + (int)Math.Round((rawY * cap.OrigH) / cap.OutH);
                     return;
                 }
+                if (hwnd != 0)
+                {
+                    Dictionary<string, object> exImg = new Dictionary<string, object>();
+                    exImg["code"] = "NO_WINDOW_CAPTURE";
+                    exImg["hwnd"] = hwnd;
+                    exImg["coord_space"] = cs;
+                    throw new RichStepException("No prior screenshot/crop exists for target hwnd " + hwnd.ToString(CultureInfo.InvariantCulture) + " with coord_space:'image'. Capture that window first via desktop_observe({ view: 'screenshot', hwnd: " + hwnd.ToString(CultureInfo.InvariantCulture) + " }).", exImg);
+                }
             }
-            if (cs == "window" && hwnd != 0 && NativeWin32.IsWindow(new IntPtr(hwnd)))
+            if (cs == "window" && hwnd != 0)
             {
-                NativeWin32.RECT wr = NativeWin32.GetAccurateWindowRect(new IntPtr(hwnd));
-                outX = wr.Left + (int)Math.Round(rawX);
-                outY = wr.Top + (int)Math.Round(rawY);
-                return;
+                if (NativeWin32.IsWindow(new IntPtr(hwnd)))
+                {
+                    NativeWin32.RECT wr = NativeWin32.GetAccurateWindowRect(new IntPtr(hwnd));
+                    outX = wr.Left + (int)Math.Round(rawX);
+                    outY = wr.Top + (int)Math.Round(rawY);
+                    return;
+                }
+                LastCaptureMeta winCap;
+                if (_lastCapByHwnd.TryGetValue(hwnd, out winCap) && winCap != null)
+                {
+                    outX = winCap.OrigX + (int)Math.Round(rawX);
+                    outY = winCap.OrigY + (int)Math.Round(rawY);
+                    return;
+                }
+                Dictionary<string, object> exWin = new Dictionary<string, object>();
+                exWin["code"] = "NO_WINDOW_CAPTURE";
+                exWin["hwnd"] = hwnd;
+                exWin["coord_space"] = cs;
+                throw new RichStepException("No valid window handle or prior screenshot exists for target hwnd " + hwnd.ToString(CultureInfo.InvariantCulture) + " with coord_space:'window'. Capture that window first via desktop_observe({ view: 'screenshot', hwnd: " + hwnd.ToString(CultureInfo.InvariantCulture) + " }).", exWin);
             }
             outX = (int)Math.Round(rawX);
             outY = (int)Math.Round(rawY);
@@ -1876,11 +1923,11 @@ namespace WinPilot
 
         private Dictionary<string, object> HandleObserve(Dictionary<string, object> args)
         {
-            if (args != null && args.ContainsKey("path"))
+            if (args != null && (args.ContainsKey("path") || args.ContainsKey("save_path")))
             {
-                string rawObsPath = JsonLite.GetStr(args, "path", null);
+                string rawObsPath = JsonLite.GetStr(args, "path", JsonLite.GetStr(args, "save_path", null));
                 if (!string.IsNullOrWhiteSpace(rawObsPath))
-                    NativeWin32.ValidateSafeTempOutputPath(rawObsPath, AllowedObserveOutputExts, "path");
+                    NativeWin32.ValidateSafeTempOutputPath(rawObsPath, AllowedObserveOutputExts, args.ContainsKey("path") ? "path" : "save_path");
             }
             int zx, zy, zw, zh;
             if (TryParseZoomRect(args, out zx, out zy, out zw, out zh))
@@ -1896,6 +1943,7 @@ namespace WinPilot
             }
 
             string view = JsonLite.GetStr(args, "view", "uia").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(view)) view = "uia";
             if (view == "ocr") return HandleOcr(args);
             if (view == "screenshot" || view == "screen" || view == "image") return HandleScreenshot(args);
             if (view == "crop") return HandleCrop(args);
@@ -1904,12 +1952,20 @@ namespace WinPilot
             if (view == "clipboard") return NativeWin32.GetClipboardRichInfo(JsonLite.GetBool(args, "save_image", true));
             if (view == "audio") return NativeWin32.GetAudioState();
             if (view == "system") return NativeWin32.GetSystemInfo();
+            if (view != "uia")
+            {
+                Dictionary<string, object> badView = new Dictionary<string, object>();
+                badView["ok"] = false;
+                badView["error"] = "INVALID_ARGS";
+                badView["detail"] = "Unknown desktop_observe view '" + view + "'. Valid views: uia, ocr, screenshot, crop, context, snapshot, clipboard, audio, system.";
+                return badView;
+            }
 
             Stopwatch sw = Stopwatch.StartNew();
             WindowInfo win = ResolveTargetWindow(args, false);
             if (win == null) throw new InvalidOperationException("No target window found");
             string mode = JsonLite.GetStr(args, "mode", "all");
-            string format = JsonLite.GetStr(args, "format", "full").Trim().ToLowerInvariant();
+            string format = JsonLite.GetStr(args, "format", "compact").Trim().ToLowerInvariant();
             bool diff = JsonLite.GetBool(args, "diff", false);
             bool forceFresh = JsonLite.GetBool(args, "fresh", false);
             int maxEl = JsonLite.GetInt(args, "max_elements", 150);
@@ -2100,9 +2156,9 @@ namespace WinPilot
 
         private Dictionary<string, object> HandleScreenshot(Dictionary<string, object> args)
         {
-            string outPath = JsonLite.GetStr(args, "path", null);
+            string outPath = JsonLite.GetStr(args, "path", JsonLite.GetStr(args, "save_path", null));
             if (!string.IsNullOrWhiteSpace(outPath))
-                outPath = NativeWin32.ValidateSafeTempOutputPath(outPath, AllowedObserveOutputExts, "path");
+                outPath = NativeWin32.ValidateSafeTempOutputPath(outPath, AllowedObserveOutputExts, args.ContainsKey("path") ? "path" : "save_path");
             bool fullScreen = JsonLite.GetBool(args, "full_screen", false);
             long hwnd = 0;
             WindowInfo resolvedWin = null;
@@ -2127,7 +2183,7 @@ namespace WinPilot
             }
             int maxWidth = JsonLite.GetInt(args, "max_width", 1280);
             int quality = JsonLite.GetInt(args, "quality", 78);
-            bool inline = JsonLite.GetBool(args, "inline", false);
+            bool inline = JsonLite.GetBool(args, "inline", true);
             bool saveToDisk = !string.IsNullOrEmpty(outPath) || JsonLite.GetBool(args, "save_to_disk", !inline);
 
             List<ElementInfo> els = null;
@@ -2192,9 +2248,9 @@ namespace WinPilot
 
         private Dictionary<string, object> HandleCrop(Dictionary<string, object> args)
         {
-            string outPath = JsonLite.GetStr(args, "path", null);
+            string outPath = JsonLite.GetStr(args, "path", JsonLite.GetStr(args, "save_path", null));
             if (!string.IsNullOrWhiteSpace(outPath))
-                outPath = NativeWin32.ValidateSafeTempOutputPath(outPath, AllowedObserveOutputExts, "path");
+                outPath = NativeWin32.ValidateSafeTempOutputPath(outPath, AllowedObserveOutputExts, args.ContainsKey("path") ? "path" : "save_path");
             int x = JsonLite.GetInt(args, "x", 0);
             int y = JsonLite.GetInt(args, "y", 0);
             int w = JsonLite.GetInt(args, "width", 300);
@@ -2204,7 +2260,7 @@ namespace WinPilot
             int gridStep = hasGridStep
                 ? Math.Max(0, JsonLite.GetInt(args, "grid_step", 0))
                 : (showGrid ? 50 : 0);
-            bool inline = JsonLite.GetBool(args, "inline", false);
+            bool inline = JsonLite.GetBool(args, "inline", true);
             bool saveToDisk = !string.IsNullOrWhiteSpace(outPath) || JsonLite.GetBool(args, "save_to_disk", !inline);
 
             long hwnd = JsonLite.GetLong(args, "hwnd", 0);
@@ -2291,6 +2347,14 @@ namespace WinPilot
             if (hasRawXY && coordSpace != "screen" && coordSpace.Length > 0)
             {
                 long csHwnd = JsonLite.GetLong(args, "hwnd", _activeHwnd);
+                string csWinQ = JsonLite.GetStr(args, "window", null);
+                if (csHwnd == 0 && !string.IsNullOrEmpty(csWinQ))
+                {
+                    WindowInfo csWin = ResolveTargetWindow(args, false);
+                    if (csWin == null)
+                        throw new InvalidOperationException("Target window not found for coord_space:'" + coordSpace + "': " + csWinQ);
+                    csHwnd = csWin.Hwnd;
+                }
                 TranslateCoordPair(coordSpace, csHwnd, JsonLite.GetDouble(args, "x", x), JsonLite.GetDouble(args, "y", y), out x, out y);
             }
 
@@ -2560,6 +2624,14 @@ namespace WinPilot
                 else if (args.ContainsKey("x2") && args.ContainsKey("y2") && coordSpace != "screen" && coordSpace.Length > 0)
                 {
                     long csHwnd = JsonLite.GetLong(args, "hwnd", _activeHwnd);
+                    string csWinQ = JsonLite.GetStr(args, "window", null);
+                    if (csHwnd == 0 && !string.IsNullOrEmpty(csWinQ))
+                    {
+                        WindowInfo csWin = ResolveTargetWindow(args, false);
+                        if (csWin == null)
+                            throw new InvalidOperationException("Target window not found for coord_space:'" + coordSpace + "': " + csWinQ);
+                        csHwnd = csWin.Hwnd;
+                    }
                     TranslateCoordPair(coordSpace, csHwnd, JsonLite.GetDouble(args, "x2", x2), JsonLite.GetDouble(args, "y2", y2), out x2, out y2);
                 }
                 if (x == int.MinValue || y == int.MinValue || x2 == int.MinValue || y2 == int.MinValue)
@@ -3141,6 +3213,7 @@ namespace WinPilot
             List<object> trace = compactTrace ? null : new List<object>(steps.Count);
             List<object> dataResults = new List<object>();
             Dictionary<string, object> hoistedScanOut = null;
+            string hoistedBgHint = null;
             int completed = 0;
             int skipped = 0;
             long sumStepMs = 0;
@@ -3741,6 +3814,7 @@ namespace WinPilot
                                 foreach (KeyValuePair<string, object> kv in prevRich.Extras) partialExtras[kv.Key] = kv.Value;
                             }
                             partialExtras["steps_completed"] = completed;
+                            if (!string.IsNullOrEmpty(hoistedBgHint) && !partialExtras.ContainsKey("bg_hint")) partialExtras["bg_hint"] = hoistedBgHint;
                             if (!partialExtras.ContainsKey("failed_step")) partialExtras["failed_step"] = i + 1;
                             if (!partialExtras.ContainsKey("failed_op")) partialExtras["failed_op"] = op;
                             if (batchAfter != "none" && !string.IsNullOrEmpty(batchAfter) && _activeHwnd != 0)
@@ -3797,6 +3871,8 @@ namespace WinPilot
                 }
                 if (stepOut != null)
                 {
+                    string stepBgHint = JsonLite.GetStr(stepOut, "bg_hint", null);
+                    if (!string.IsNullOrEmpty(stepBgHint)) hoistedBgHint = stepBgHint;
                     if (trace != null)
                     {
                         stepOut["step_ms"] = ssw.ElapsedMilliseconds;
@@ -3820,7 +3896,11 @@ namespace WinPilot
             if (skipped > 0) res["steps_skipped"] = skipped;
             res["avg_step_ms"] = completed > 0 ? Math.Round((double)sumStepMs / completed, 2) : 0.0;
             if (trace != null) res["trace"] = trace;
-            else if (dataResults.Count > 0) res["results"] = dataResults;
+            else
+            {
+                if (dataResults.Count > 0) res["results"] = dataResults;
+                if (!string.IsNullOrEmpty(hoistedBgHint)) res["bg_hint"] = hoistedBgHint;
+            }
             if (returnObserve && _activeHwnd != 0)
             {
                 if (anyGlobalMutated) _radar.InvalidateObserve(0);
@@ -4638,10 +4718,21 @@ namespace WinPilot
                     string rawOp = JsonLite.GetStr(copy, "op", JsonLite.GetStr(copy, "type", JsonLite.GetStr(copy, "action", ""))).Trim().ToLowerInvariant();
                     if (rawOp == "dblclick" || rawOp == "dclick") rawOp = "double_click";
                     else if (rawOp == "rclick") rawOp = "right_click";
+                    else if (rawOp == "open") rawOp = "launch";
+                    else if (rawOp == "switch") rawOp = "focus";
+                    else if (rawOp == "min") rawOp = "minimize";
+                    else if (rawOp == "max") rawOp = "maximize";
+                    else if (rawOp == "clip_get") rawOp = "clipboard_get";
+                    else if (rawOp == "clip_set") rawOp = "clipboard_set";
                     else if (rawOp == "wait" && (copy.ContainsKey("ms") || (!copy.ContainsKey("window") && !copy.ContainsKey("query") && !copy.ContainsKey("target"))))
                     {
                         rawOp = "sleep";
                         if (!copy.ContainsKey("ms") && copy.ContainsKey("timeout_ms")) copy["ms"] = copy["timeout_ms"];
+                    }
+                    if ((rawOp == "focus" || rawOp == "minimize" || rawOp == "maximize" || rawOp == "restore" || rawOp == "close") &&
+                        !copy.ContainsKey("window") && !copy.ContainsKey("hwnd") && copy.ContainsKey("target"))
+                    {
+                        copy["window"] = copy["target"];
                     }
                     if (rawOp == "focus" && (copy.ContainsKey("ref") || copy.ContainsKey("id"))) rawOp = "focus_id";
                     copy["op"] = rawOp;
@@ -4672,7 +4763,7 @@ namespace WinPilot
             batchArgs["observe_diff"] = JsonLite.GetBool(args, "observe_diff", false);
             if (args.ContainsKey("grid")) batchArgs["grid"] = JsonLite.GetBool(args, "grid", false);
             if (args.ContainsKey("som")) batchArgs["som"] = JsonLite.GetBool(args, "som", false);
-            if (args.ContainsKey("inline")) batchArgs["inline"] = JsonLite.GetBool(args, "inline", false);
+            if (args.ContainsKey("inline")) batchArgs["inline"] = JsonLite.GetBool(args, "inline", true);
 
             string prevCs = _defaultCoordSpace;
             _defaultCoordSpace = JsonLite.GetStr(args, "coord_space", "screen").Trim().ToLowerInvariant();

@@ -17,17 +17,17 @@ description: >-
 
 ## High-Speed Low-Turn Workflow
 
-1. **Deeplink / Intent first (skip UI tapping!):** before opening screens or tapping menus, check if the target app exposes a URI scheme or component (`dumpsys package <pkg> | grep -A4 'Scheme:'`). Prefer `deeplink` (e.g. `myapp://open/<id>`, `myapp://action`, `https://...`) over multi-turn pixel hunting. Sensitive auth, token, and proxy/VPN URIs are automatically redacted in tool results.
+1. **Deeplink / Intent first (skip UI tapping!):** before opening screens or tapping menus, check if the target app exposes a URI scheme or component (`dumpsys package <pkg> | grep -A4 'Scheme:'`; note `shell` commands such as `dumpsys package` are unavailable when `readOnly: true`). Prefer `deeplink` (e.g. `myapp://open/<id>`, `myapp://action`, `https://...`) over multi-turn pixel hunting. Sensitive auth, token, and proxy/VPN URIs are automatically redacted in tool results.
 2. **One-call device info:** call `phone_devices({ action: "info" })` to fetch model, Android/SDK, `wm size`, density, battery, IP/VPN state, active IME, and focused activity in **1 batched shell call** (instead of 5–8 commands). Skip `serial` when only 1 online device is attached.
 3. **Use `phone_observe({ mode: "auto" })` (default):**
    - Tries compressed `uiautomator dump --compressed /dev/tty` with a fast timeout (`2500 ms`) and **explicit stderr reporting** (no silent empty dumps!).
-   - On animated screens (live timers, media players, videos, or games) or Compose/Flutter surfaces where `uiautomator` returns `uia_status: "idle_timeout"` or `"empty"`, it **automatically falls back** to an in-memory downscaled JPEG (`max_dim: 1200`, `quality: 75`, `~88%` smaller than raw `1220×2712` PNG) returned **inline** — zero extra `read_file` turn needed!
+   - Whenever `uiautomator` returns any `uia_status !== "ok"` (including `"idle_timeout"`, `"empty"`, `"error"`, or `"permission_denied"` — e.g. animated timers, media players, games, or Compose/Flutter surfaces), it **automatically falls back** to an in-memory downscaled JPEG (`max_dim: 1200`, `quality: 75`, `~88%` smaller than raw `1220×2712` PNG) returned **inline** — zero extra `read_file` turn needed!
    - Re-checking the same screen? Pass `only_if_changed: true` (64-bit dHash gate skips JPEG encode when unchanged).
 4. **Batch actions + verify in ONE call (`phone_run` + `post_observe`):**
-   - Chain actions in compact DSL (`script`) or structured `steps[]`. Consecutive input verbs (`tap`, `swipe`, `long_press`, `key`, `back`, `home`, `wait`, ASCII `type`) automatically **fuse into 1 shell round-trip**:
-     `phone_run({ script: "tap @e3; wait 350; swipe left; wait 250", post_observe: "screen", post_wait_ms: 400 })`
+   - Chain actions in compact DSL (`script`) or structured `steps[]`. Consecutive raw-coordinate input verbs (`tap <x> <y>`, `swipe`, `long_press <x> <y>`, `key` except `SELECT_ALL`, `back`, `home`, `recents`, `wake`, `wait`/`sleep`, ASCII `type`) automatically **fuse into 1 shell round-trip** (`tap @eN` / `long_press @eN` are resolved individually and **not** fused):
+     `phone_run({ script: "tap @e3; wait 350; swipe left; wait 250", post_observe: "screen", post_wait_ms: 400 })` *(here `tap @e3` runs first, then `wait 350; swipe left; wait 250` fuses into 1 round-trip)*
    - Clicking coordinates seen in a downscaled screenshot? Pass **`coord_space: "image"`** (or `"norm1000"`) so `rudex_phone` auto-scales to physical device pixels.
-5. **Cyrillic / Unicode text caveat:** Android's built-in `input text` only supports ASCII (silently drops Cyrillic). `phone_run`'s `type` detects non-ASCII automatically: uses **ADBKeyboard** (`ADB_INPUT_B64`) when it is **installed AND the active IME** (if installed but inactive, returns `ADB_KEYBOARD_INACTIVE` with `ime set com.android.adbkeyboard/.AdbIME`); otherwise returns `UNICODE_INPUT_UNSUPPORTED` — use `clipboard_set` + `key PASTE` (**Android 11+ / API 30+**; some OEM ROMs restrict `cmd clipboard`).
+5. **Cyrillic / Unicode text caveat:** Android's built-in `input text` only supports ASCII (silently drops Cyrillic). `phone_run`'s `type` detects non-ASCII automatically: uses **ADBKeyboard** (`ADB_INPUT_B64`) when it is **installed AND the active IME** (if installed but inactive, returns `ADB_KEYBOARD_INACTIVE` — run `ime enable com.android.adbkeyboard/.AdbIME && ime set com.android.adbkeyboard/.AdbIME`); otherwise returns `UNICODE_INPUT_UNSUPPORTED` — use `clipboard_set` + `key PASTE` (**Android 11+ / API 30+**; some OEM ROMs restrict `cmd clipboard`).
 6. **Xiaomi MIUI / HyperOS caveat:** if `input tap`/`swipe`/`type` fails with `PERMISSION_DENIED` (`INJECT_EVENTS` `SecurityException`), enable **Developer Options → «USB debugging (Security settings)»** on the phone.
 
 ## Available MCP Tools (`ServerName: "rudex_phone"`)
@@ -35,7 +35,7 @@ description: >-
 - **`phone_devices`** — `action: "list" | "info" | "connect" | "disconnect" | "pair" | "tcpip" | "warmup" | "mdns" | "adb_binaries"`.
 - **`phone_observe`** *(read-only)* — `mode: "auto" | "ui" | "screen" | "both"`, `format: "compact" | "json" | "both"`, `filter`, `uia_timeout_ms`, `max_nodes`, `max_dim`, `quality`, `only_if_changed`, `since_hash`, `inline` (default `true`), `save_path`.
 - **`phone_run`** — Batched `script` DSL or `steps[]` (`tap`, `long_press`, `tap_text`, `tap_desc`, `tap_id`, `swipe [left|right|up|down]`, `type`, `key`, `back`, `home`, `recents`, `wake`, `wait`/`sleep`, `open`, `stop`, `deeplink`, `clipboard_set`, `shell`, `observe`), `coord_space: "physical" | "image" | "norm1000"`, `stop_on_error`, `post_observe`, `post_wait_ms`, `confirm_dangerous`.
-- **`phone_file`** — Native ADB `sync:` protocol (zero `adb.exe` spawn): `action: "stat" | "ls" | "pull" | "push" | "rm"`. Supports `local_path` or inline `content_utf8` / `content_base64`.
+- **`phone_file`** — Native ADB `sync:` protocol (zero `adb.exe` spawn) for `action: "stat" | "ls" | "pull" | "push"` (with `mode` as a 3–4 digit octal string such as `"0644"` or `"0755"`); `action: "rm"` runs via device shell (`runShell`). Supports `local_path` or inline `content_utf8` / `content_base64`.
 
 ## Wi-Fi ADB, Android TV & Emulators
 

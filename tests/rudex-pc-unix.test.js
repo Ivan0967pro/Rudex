@@ -1056,3 +1056,269 @@ test("audit regressions: ocr skips full PNG decode, paint composite decodes firs
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("v644 regressions: desktop_observe defaults (compact/inline/path/invalid view), no cross-window coord_space hijack, kill_process fail-closed, batch abort, paint hardening, macOS dash guard, schema", () => {
+  const { spawn } = require("node:child_process");
+  const tmp = makeTmpDir("rudex-v644-");
+  try {
+    const cliCalls = [];
+    const eng = unixPc.createEngine({
+      platform: "darwin",
+      tmpdir: tmp,
+      env: { AGY_STUDIO_USER_DATA: tmp, PATH: "/opt/homebrew/bin:/usr/bin" },
+      execFileSync: (bin, args) => {
+        if (bin === "which") return `/opt/homebrew/bin/${args[0]}`;
+        if (bin === "osascript" && args.includes("JavaScript")) {
+          const code = args[args.indexOf("-e") + 1] || "";
+          if (code.includes("CGWindowListCopyWindowInfo")) {
+            return JSON.stringify([
+              { hwnd: 11, pid: 50, process: "WinA", title: "WinA", x: 100, y: 200, width: 400, height: 300 },
+              { hwnd: 22, pid: 51, process: "WinB", title: "WinB", x: 500, y: 600, width: 400, height: 300 },
+            ]);
+          }
+          return JSON.stringify([{ role: "button", axRole: "AXButton", name: "Save", x: 10, y: 20, width: 40, height: 20 }]);
+        }
+        if (bin === "screencapture") {
+          fs.writeFileSync(args[args.length - 1], makeTinyPng(200, 150));
+          return "";
+        }
+        if (bin === "cliclick") { cliCalls.push(args); return ""; }
+        if (bin === "ps") return "";
+        return "";
+      },
+    });
+
+    // 1. desktop_observe defaults: format="compact", explicit "full" preserved, invalid view -> INVALID_ARGS
+    const uiaDefault = eng.executeTool("desktop_observe", { view: "uia", window: "WinA" });
+    assert.equal(uiaDefault.ok, true);
+    assert.equal(uiaDefault.format, "compact");
+    assert.equal(uiaDefault.raw, undefined);
+    const uiaFull = eng.executeTool("desktop_observe", { view: "uia", window: "WinA", format: "full" });
+    assert.equal(uiaFull.ok, true);
+    assert.equal(uiaFull.format, "full");
+    assert.ok(typeof uiaFull.raw === "string");
+    const badView = eng.executeTool("desktop_observe", { view: "nonexistent_view" });
+    assert.equal(badView.ok, false);
+    assert.equal(badView.error, "INVALID_ARGS");
+    assert.match(String(badView.detail || ""), /screenshot/i);
+
+    // 2. inline defaults to true on screenshot & crop (unlinks temp file); inline:false persists; path alias works & rejects escape
+    const shotDef = eng.executeTool("desktop_observe", { view: "screenshot", window: "WinA" });
+    assert.equal(shotDef.ok, true);
+    assert.ok(shotDef._inline_image_base64 && shotDef._inline_image_base64.length > 0);
+    assert.equal(shotDef.path, "");
+    const shotDisk = eng.executeTool("desktop_observe", { view: "screenshot", window: "WinA", inline: false });
+    assert.equal(shotDisk.ok, true);
+    assert.equal(shotDisk._inline_image_base64, undefined);
+    assert.ok(shotDisk.path && fs.existsSync(shotDisk.path));
+    const customPath = path.join(tmp, "custom-shot.png");
+    const shotPath = eng.executeTool("desktop_observe", { view: "screenshot", path: customPath, inline: false });
+    assert.equal(shotPath.ok, true);
+    assert.equal(path.resolve(shotPath.path), path.resolve(customPath));
+    assert.ok(fs.existsSync(customPath));
+    const badShotPath = eng.executeTool("desktop_observe", { view: "screenshot", path: path.join(REPO_ROOT, "..", "outside.png") });
+    assert.equal(badShotPath.ok, false);
+    assert.equal(badShotPath.error, "INVALID_ARGS");
+
+    // 3. No cross-window coord_space silent hijack when targeting WinB (only WinA was captured)
+    cliCalls.length = 0;
+    const hijack = eng.executeTool("desktop_run", {
+      window: "WinB",
+      coord_space: "image",
+      background: false,
+      script: "click 50 50",
+    });
+    assert.equal(hijack.ok, false);
+    assert.equal(hijack.results[0].error, "NO_WINDOW_CAPTURE");
+    assert.equal(cliCalls.length, 0, "Must never click using another window's capture scale");
+    // Unbound image click falls back cleanly (full-screen shot recorded above)
+    const unboundClick = eng.executeTool("desktop_run", { coord_space: "image", background: false, script: "click 10 20" });
+    assert.equal(unboundClick.ok, true);
+    assert.equal(cliCalls.length, 1);
+
+    // 4. kill_process fail-closed when ps returns empty (live process stays alive -> PROCESS_LOOKUP_FAILED; dead PID -> NOT_FOUND)
+    const dummy = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "ignore", windowsHide: true });
+    try {
+      const kpLive = eng.executeTool("desktop_windows", { action: "kill_process", pid: dummy.pid });
+      assert.equal(kpLive.ok, false);
+      assert.equal(kpLive.error, "PROCESS_LOOKUP_FAILED");
+      assert.doesNotThrow(() => process.kill(dummy.pid, 0), "Dummy process must remain alive when ps lookup fails");
+    } finally {
+      try { dummy.kill("SIGKILL"); } catch (_e) {}
+    }
+    const kpMissing = eng.executeTool("desktop_windows", { action: "kill_process", pid: 999999999 });
+    assert.equal(kpMissing.ok, false);
+    assert.equal(kpMissing.error, "NOT_FOUND");
+
+    // 5. desktop_run aborts subsequent steps on failure when stop_on_error is omitted (default true), continues when false
+    const abortedRun = eng.executeTool("desktop_run", { script: "click 10 20; wait 0; wait 0", background: true });
+    assert.equal(abortedRun.ok, false);
+    assert.equal(abortedRun.stepsExecuted, 1);
+    const abortedWinOnly = eng.executeTool("desktop_run", { script: "toggle @e1; wait 0", background: true });
+    assert.equal(abortedWinOnly.ok, false);
+    assert.equal(abortedWinOnly.stepsExecuted, 1);
+    const contRun = eng.executeTool("desktop_run", { script: "toggle @e1; wait 0", background: true, stop_on_error: false });
+    assert.equal(contRun.ok, false);
+    assert.equal(contRun.stepsExecuted, 2);
+    assert.equal(contRun.steps_completed, 1);
+
+    // 6. desktop_paint commands_file rejects non-regular/symlink before reading & hides JSON snippet leaks
+    const secretFile = path.join(tmp, "notjson.json");
+    fs.writeFileSync(secretFile, "TOP_SECRET_TOKEN_XYZ_98765", "utf8");
+    const badJson = eng.executeTool("desktop_paint", { action: "draw", commands_file: secretFile, open_in_paint: false });
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.error, "Invalid JSON in commands_file");
+    assert.equal(badJson.error.includes("TOP_SECRET"), false);
+
+    let fifoRead = false;
+    const fifoEng = unixPc.createEngine({
+      platform: "linux",
+      tmpdir: tmp,
+      fs: Object.assign({}, fs, {
+        lstatSync: (p) => (path.resolve(String(p)) === path.resolve(secretFile)
+          ? { isSymbolicLink: () => false, isFile: () => false, size: 0 }
+          : fs.lstatSync(p)),
+        statSync: (p) => (path.resolve(String(p)) === path.resolve(secretFile)
+          ? { isSymbolicLink: () => false, isFile: () => false, size: 0 }
+          : fs.statSync(p)),
+        readFileSync: (p, ...rest) => {
+          if (path.resolve(String(p)) === path.resolve(secretFile)) fifoRead = true;
+          return fs.readFileSync(p, ...rest);
+        },
+      }),
+      env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: tmp, PATH: "/usr/bin" },
+      execFileSync: () => "",
+    });
+    const fifoRes = fifoEng.executeTool("desktop_paint", { action: "draw", commands_file: secretFile, open_in_paint: false });
+    assert.equal(fifoRes.ok, false);
+    assert.equal(fifoRead, false, "FIFO/non-regular commands_file must never be passed to readFileSync");
+
+    const symEng = unixPc.createEngine({
+      platform: "linux",
+      tmpdir: tmp,
+      fs: Object.assign({}, fs, {
+        lstatSync: (p) => (path.resolve(String(p)) === path.resolve(secretFile)
+          ? { isSymbolicLink: () => true, isFile: () => false, size: 0 }
+          : fs.lstatSync(p)),
+      }),
+      env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: tmp, PATH: "/usr/bin" },
+      execFileSync: () => "",
+    });
+    const symRes = symEng.executeTool("desktop_paint", { action: "draw", commands_file: secretFile, open_in_paint: false });
+    assert.equal(symRes.ok, false);
+    assert.match(String(symRes.error || ""), /symbolic link/i);
+
+    // 7. desktop_paint action="paint" with image_path without vector commands passes through cleanly with Windows-only CIELAB note
+    const paintPass = eng.executeTool("desktop_paint", { action: "paint", image_path: customPath, open_in_paint: false });
+    assert.equal(paintPass.ok, true);
+    assert.equal(paintPass.action, "paint");
+    assert.match(String(paintPass.note || ""), /Windows-only/i);
+
+    // loadImageRgbaUnix size cap guard (> 64 MiB rejected before readFileSync)
+    let bigImgRead = false;
+    const bigImgEng = unixPc.createEngine({
+      platform: "linux",
+      tmpdir: tmp,
+      fs: Object.assign({}, fs, {
+        statSync: (p) => (path.resolve(String(p)) === path.resolve(customPath)
+          ? { isFile: () => true, size: 65 * 1024 * 1024 }
+          : fs.statSync(p)),
+        readFileSync: (p, ...rest) => {
+          if (path.resolve(String(p)) === path.resolve(customPath)) bigImgRead = true;
+          return fs.readFileSync(p, ...rest);
+        },
+      }),
+      env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: tmp, PATH: "/usr/bin" },
+      execFileSync: () => "",
+    });
+    const bigRes = bigImgEng.executeTool("desktop_paint", { action: "composite", image_path: customPath, open_in_paint: false });
+    assert.equal(bigRes.ok, false);
+    assert.equal(bigImgRead, false);
+    assert.match(String(bigRes.error || ""), /64 MiB/i);
+
+    // 8. macOS launchTarget rejects leading '-' target; schema descriptions + listChanged: false
+    const dashLaunch = eng.executeTool("desktop_windows", { action: "launch", target: "-n" });
+    assert.equal(dashLaunch.ok, false);
+    assert.match(String(dashLaunch.error || ""), /starting with '-'/i);
+
+    const initMsg = eng.handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+    assert.equal(initMsg.result.capabilities.tools.listChanged, false);
+    const listMsg = eng.handleMcpRequest({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    for (const tool of listMsg.result.tools) {
+      for (const [k, v] of Object.entries(tool.inputSchema.properties)) {
+        assert.ok(typeof v.description === "string" && v.description.length > 0, `Unix schema ${tool.name}.${k} missing description`);
+      }
+    }
+
+    // 9. Disabled PC Control tab path updated
+    const disDir = makeTmpDir("rudex-dis-");
+    try {
+      fs.writeFileSync(path.join(disDir, "rudex_pc_config.json"), JSON.stringify({ enabled: false }), "utf8");
+      const disEng = unixPc.createEngine({ platform: "linux", env: { AGY_STUDIO_USER_DATA: disDir } });
+      const disRes = disEng.executeTool("desktop_observe", { view: "system" });
+      assert.equal(disRes.ok, false);
+      assert.ok(String(disRes.error || "").includes("Rudex Studio → Агент → ПК и ADB"));
+    } finally {
+      fs.rmSync(disDir, { recursive: true, force: true });
+    }
+
+    // 10. Windows rudex-pc.exe rebuilt binary smoke checks
+    const winExe = path.join(PC_ENGINE_DIR, "bin", "rudex-pc.exe");
+    if (process.platform === "win32" && fs.existsSync(winExe)) {
+      const envWin = Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmp });
+      const winBadView = spawnSync(winExe, ["--direct", "desktop_observe", "--stdin"], {
+        input: JSON.stringify({ view: "bogus_view" }),
+        env: envWin,
+        encoding: "utf8",
+        timeout: 8000,
+        windowsHide: true,
+      });
+      const bv = JSON.parse(String(winBadView.stdout || "{}").trim());
+      assert.equal(bv.ok, false);
+      assert.equal(bv.error, "INVALID_ARGS");
+
+      const winBadPaint = spawnSync(winExe, ["--direct", "desktop_paint", "--stdin"], {
+        input: JSON.stringify({ action: "paint", commands: [{ tool: "circle", cx: 10, cy: 10, r: 5 }] }),
+        env: envWin,
+        encoding: "utf8",
+        timeout: 8000,
+        windowsHide: true,
+      });
+      const bp = JSON.parse(String(winBadPaint.stdout || "{}").trim());
+      assert.equal(bp.ok, false);
+      assert.equal(bp.error, "INVALID_ARGS");
+      assert.match(String(bp.detail || ""), /draw/i);
+
+      const winClipAct = spawnSync(winExe, ["--direct", "desktop_run", "--stdin"], {
+        input: JSON.stringify({ actions: [{ op: "clip_get" }] }),
+        env: envWin,
+        encoding: "utf8",
+        timeout: 8000,
+        windowsHide: true,
+      });
+      const ca = JSON.parse(String(winClipAct.stdout || "{}").trim());
+      assert.equal(ca.ok, true, `Expected actions:[{op:'clip_get'}] to succeed, got: ${winClipAct.stdout}`);
+
+      const winMcp = spawnSync(winExe, ["--mcp"], {
+        input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n",
+        env: envWin,
+        encoding: "utf8",
+        timeout: 8000,
+        windowsHide: true,
+      });
+      const wm = JSON.parse(String(winMcp.stdout || "").trim().split(/\r?\n/).filter(Boolean)[0]);
+      const byName = Object.fromEntries(wm.result.tools.map((t) => [t.name, t.inputSchema.properties]));
+      assert.ok(Array.isArray(byName.desktop_observe.view.enum));
+      assert.ok(Array.isArray(byName.desktop_observe.format.enum));
+      assert.ok(byName.desktop_observe.path);
+      assert.ok(Array.isArray(byName.desktop_run.coord_space.enum));
+      assert.ok(Array.isArray(byName.desktop_run.after.enum));
+      assert.ok(byName.desktop_run.script.description.includes("wait_settle 2000"));
+      assert.ok(Array.isArray(byName.desktop_windows.action.enum));
+      assert.ok(Array.isArray(byName.desktop_windows.background_style.enum));
+      assert.ok(Array.isArray(byName.desktop_paint.action.enum));
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

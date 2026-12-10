@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.4.3");
+  assert.equal(pkg.version, "6.4.4");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -8588,7 +8588,7 @@ test("Security, Privacy & Supply-Chain Hardening: opt-in defaults, zero MyMemory
     assert.equal(i18nMain.syncDynamicPreToolUseHook(false, mockHooksPath, { webSearchFreshness: true }), true);
     const narrowedHooks = JSON.parse(fs.readFileSync(mockHooksPath, "utf8"));
     assert.ok(Array.isArray(narrowedHooks["rudex-studio"].PreToolUse) && narrowedHooks["rudex-studio"].PreToolUse.length === 1, "Opt-in webSearchFreshness: true must register lightweight search_web PreToolUse");
-    assert.equal(narrowedHooks["rudex-studio"].PreToolUse[0].matcher, "search_web");
+    assert.equal(narrowedHooks["rudex-studio"].PreToolUse[0].matcher, "search_web|web_search");
     assert.equal(narrowedHooks["rudex-studio"].PreToolUse[0].hooks[0].command, "sh ./skills/rudex/scripts/hook-runner.sh", "Narrowed search_web PreToolUse must preserve platform hook runner command");
 
     assert.equal(i18nMain.syncDynamicPreToolUseHook(false, mockHooksPath), true);
@@ -11503,7 +11503,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.4.3", "plugin.json must be bumped to 6.4.3");
+  assert.equal(pkg.version, "6.4.4", "plugin.json must be bumped to 6.4.4");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14704,7 +14704,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.4.3", "plugin.json must be bumped to 6.4.3");
+  assert.equal(pluginManifest.version, "6.4.4", "plugin.json must be bumped to 6.4.4");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15044,7 +15044,7 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const instSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "install.js"), "utf8");
   const uninstSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "uninstall.js"), "utf8");
   assert.ok(mainSrc.includes("PRE_TOOL_USE_WITH_SHELL_MATCHER") && mainSrc.includes("call_mcp_tool|run_command|write_file"), "i18n-main.js must support conditional run_command PreToolUse gating");
-  assert.ok(instSrc.includes("wantShellGate") && instSrc.includes("call_mcp_tool|run_command|write_file"), "install.js must support conditional run_command PreToolUse gating");
+  assert.ok(instSrc.includes("INSTALL_PRE_TOOL_USE_WITH_SHELL_MATCHER") && instSrc.includes("call_mcp_tool|run_command|write_file"), "install.js must support conditional run_command PreToolUse gating");
   assert.equal(mainSrc.includes("s.optimization.webSearchFreshness !== false"), false, "i18n-main.js must not invert opt-in webSearchFreshness default");
   assert.equal(mainSrc.includes("next.optimization.webSearchFreshness !== false"), false, "saveStudioSettings must not invert opt-in webSearchFreshness default");
   assert.ok(uninstSrc.includes('".gemini", "antigravity", "mcp", "rudex_pc"'), "uninstall.js must clean cached MCP rudex_pc schemas");
@@ -15338,11 +15338,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.3"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.3"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.3"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.3"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.3"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.4"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.4"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.4"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.4"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.4"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -18230,15 +18230,16 @@ test("Full-Audit PC Control (Windows rudex-pc.exe & Unix rudex-pc-unix.js): real
   const bgClick = engLinux.executeTool("desktop_run", { window: "Firefox", background: true, script: "click 100 200" });
   assert.equal(bgClick.ok, false, "Linux X11 bg coordinate click must fail clearly instead of ignoring x,y");
 
-  // desktop_paint with REAL existing image_path without vector commands returns explicit error (not 'not found'!)
+  // desktop_paint with REAL existing image_path without vector commands passes through to open with a Windows-only CIELAB note
   const tmpRefDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-unix-refpng-"));
   try {
     const existingRefPng = path.join(tmpRefDir, "ref.png");
     fs.writeFileSync(existingRefPng, unixPc.renderPureNodePng(16, 16, [], "#ffffff"));
-    const badPaint = engLinux.executeTool("desktop_paint", { action: "paint", image_path: existingRefPng });
-    assert.equal(badPaint.ok, false, "Unix desktop_paint must reject image_path without vector commands");
-    assert.match(String(badPaint.error || ""), /vector commands|Windows-only/i, `Expected explicit vector/Windows-only error, got: ${badPaint.error}`);
-    assert.equal(/not found/i.test(String(badPaint.error || "")), false, `Must NOT false-green on missing file error: ${badPaint.error}`);
+    const passPaint = engLinux.executeTool("desktop_paint", { action: "paint", image_path: existingRefPng, open_in_paint: false });
+    assert.equal(passPaint.ok, true, `Unix desktop_paint image_path pass-through must succeed: ${passPaint.error}`);
+    assert.equal(passPaint.action, "paint");
+    assert.match(String(passPaint.note || ""), /Windows-only/i, `Expected Windows-only CIELAB note, got: ${passPaint.note}`);
+    assert.match(String(passPaint.note || ""), /CIELAB|vector commands/i, `Expected CIELAB/vector guidance note, got: ${passPaint.note}`);
   } finally {
     fs.rmSync(tmpRefDir, { recursive: true, force: true });
   }
@@ -19060,7 +19061,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.4.3");
+  assert.equal(readiness.version, "6.4.4");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19068,7 +19069,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.4.3.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.4.4.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20710,7 +20711,7 @@ test("Rudex v6.0.3 SmartSelfCheck precision (3D+reference photo omits UI) & Turn
     const r1 = runHook({ hookEventName: "PreInvocation", conversationId: conv3d, initialNumSteps: 18, transcriptPath: trPath });
     assert.ok(Array.isArray(r1.injectSteps) && r1.injectSteps.length === 1);
     const msg1 = r1.injectSteps[0].systemMessage.systemMessage;
-    assert.ok(msg1.includes("3D / Canvas / SVG"), "3D scene prompt must inject scene3d check");
+    assert.ok(msg1.includes("3D-сцена"), "3D scene prompt must inject scene3d check");
     assert.equal(msg1.includes("Визуальная проверка UI"), false, "3D scene with reference photo must NOT unnecessarily inject UI layout check");
 
     // Normal forward progression (step 19 >= 18) must emit 0 redundant tokens
@@ -20883,7 +20884,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok(readmeRaw.includes("## Что нового в v6.4.3") && readmeRaw.includes("version-6.4.3"), "README.md must include v6.4.3 badge and changelog");
+  assert.ok(readmeRaw.includes("## Что нового в v6.4.4") && readmeRaw.includes("version-6.4.4"), "README.md must include v6.4.4 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -21260,7 +21261,7 @@ test("Rudex v6.1.0 Regression Guards — Zero UUID/__new__ disco ping-pong, hi-r
     fs.writeFileSync(tr3d, JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\nBuild a 3D Three.js pirate ship scene\n</USER_REQUEST>" }) + "\n", "utf8");
     const res3d = runHook({ hookEventName: "SessionStart", conversationId: "e5555555-5555-4555-8555-555555555555", initialNumSteps: 0, transcriptPath: tr3d });
     const s3d = (res3d.injectSteps || []).map((x) => x.systemMessage && x.systemMessage.systemMessage || "").join("\n");
-    assert.ok(s3d.includes("3D / Canvas / SVG") && s3d.includes("последовательным кадрам"), "scene3d self-check must remind to verify consecutive animation frames");
+    assert.ok(s3d.includes("3D-сцена") && s3d.includes("последовательным кадрам"), "scene3d self-check must remind to verify consecutive animation frames");
   } finally {
     fs.rmSync(tmpHookUd, { recursive: true, force: true });
   }
@@ -24774,7 +24775,7 @@ test("v6.2.0 Audit Remediation — rudex-pc-unix.js, rudex-motion.js & rudex-pc.
   macEng.executeTool("desktop_windows", { action: "minimize", window: "Safari" });
   assert.ok(macCalls.some((c) => c.bin === "osascript" && c.args.join(" ").includes("AXMinimized")), "macOS minimize must set AXMinimized attribute");
 
-  // 4) Unix MCP serverInfo.version === "6.3.0", listChanged: true, destructiveHint: true
+  // 4) Unix MCP serverInfo.version === "6.3.0", listChanged: false, destructiveHint: true
   const unixMcp = spawnSync(process.execPath, [path.join(SKILL_DIR, "pc-engine", "rudex-pc-unix.js"), "--mcp"], {
     input: [
       JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
@@ -24786,7 +24787,7 @@ test("v6.2.0 Audit Remediation — rudex-pc-unix.js, rudex-motion.js & rudex-pc.
   assert.equal(unixMcp.status, 0, unixMcp.stderr);
   const uLines = String(unixMcp.stdout || "").trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
   assert.equal(uLines[0].result.serverInfo.version, "6.3.0");
-  assert.equal(uLines[0].result.capabilities.tools.listChanged, true);
+  assert.equal(uLines[0].result.capabilities.tools.listChanged, false);
   for (const tName of ["desktop_run", "desktop_windows", "desktop_paint"]) {
     const tool = uLines[1].result.tools.find((t) => t.name === tName);
     assert.equal(tool && tool.annotations && tool.annotations.destructiveHint, true, `Unix ${tName} must declare destructiveHint: true`);
@@ -27526,7 +27527,7 @@ test("Dynamic minimal PreToolUse matcher, SSH fleet directive fix & incremental 
       [{}, ""],
       [{ liveEditBlocking: true }, "swarm_wait|invoke_subagent|swarm|run_workflow"],
       [{ mcpPolicy: true }, "call_mcp_tool|mcp_.*"],
-      [{ webSearchFreshness: true }, "search_web"],
+      [{ webSearchFreshness: true }, "search_web|web_search"],
       [{ webSearchOff: true }, "search_web|read_url_content|web_search"],
       [{ browserOff: true }, "invoke_subagent|browser_.*|call_mcp_tool|mcp_.*"],
       [{ subagentsOff: true }, "invoke_subagent|swarm|run_workflow"],
@@ -27636,7 +27637,7 @@ test("Dynamic minimal PreToolUse matcher, SSH fleet directive fix & incremental 
     assert.equal(fleetMsg.includes("or parallel tool calls"), false, "Misleading 'or parallel tool calls' must be removed");
     assert.ok(fleetMsg.includes("tasks:[{host,command,delay_ms?}]"), "Directive must document tasks:[...] for true concurrency");
     assert.ok(fleetMsg.includes("separate tool calls run sequentially"));
-    assert.ok(fleetMsg.includes("/bin/sh dash") && fleetMsg.includes('shell:"bash"'));
+    assert.ok(fleetMsg.includes("POSIX /bin/sh (dash on Debian/Ubuntu)") && fleetMsg.includes('shell:"bash"'));
 
     // False-positive guard: USER_INPUT mentioning "type":"CHECKPOINT" inside content must NOT re-inject
     fs.appendFileSync(trPath, JSON.stringify({

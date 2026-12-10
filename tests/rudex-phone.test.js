@@ -131,7 +131,18 @@ function createMockAdbServer(initialOpts = {}) {
 
   function evalShellCmd(cmd) {
     state.shellCommands.push(cmd);
+    if (cmd.includes("getprop ro.build.version.sdk") && !cmd.includes("MODEL=$(getprop")) {
+      return { out: `${state.sdkProp !== undefined ? state.sdkProp : "34"}\n`, rc: 0 };
+    }
+    if (cmd.includes("echo SECRET_SPAN_OUTPUT")) {
+      return { out: "P".repeat(260) + " vless://LEAK_HEAD_" + "Z".repeat(400) + "_LEAK_TAIL " + "Q".repeat(20) + "\n", rc: 0 };
+    }
+    if (cmd.includes("echo HANG_ONESHOT")) {
+      return { hang: true };
+    }
     if (cmd.includes("uiautomator dump")) {
+      if (state.uiaMode === "null_root") return { out: "ERROR: null root node returned by UiTestAutomationBridge.\n", rc: 1 };
+      if (state.uiaMode === "secret_err") return { out: "ERROR: failed dumping vless://uia-secret@1.2.3.4:443?token=tok123\n", rc: 1 };
       if (state.uiaMode === "idle_timeout") return { out: "ERROR: could not get idle state.\n", rc: 1 };
       if (state.uiaMode === "permission_denied") return { out: "java.lang.SecurityException: Permission denial: INJECT_EVENTS\n", rc: 1 };
       if (state.uiaMode === "empty") return { out: "<?xml version='1.0'?><hierarchy rotation=\"0\"><node class=\"android.view.View\" bounds=\"[0,0][1220,2712]\" /></hierarchy>\n", rc: 0 };
@@ -302,7 +313,7 @@ function createMockAdbServer(initialOpts = {}) {
           sendLenStr(sock, addr ? `disconnected ${addr}` : "disconnected everything");
           sock.end();
         } else if (cmd.startsWith("host:pair:")) {
-          sendLenStr(sock, "Successfully paired to 192.168.1.50:37123 [guid=abc]");
+          sendLenStr(sock, state.pairResponse || "Successfully paired to 192.168.1.50:37123 [guid=abc]");
           sock.end();
         } else if (cmd.startsWith("host:transport:")) {
           const ser = cmd.slice("host:transport:".length);
@@ -789,10 +800,10 @@ test("7. Native ADB `sync:` protocol: push, stat, ls, pull (inline + file), rm &
       (e) => e.code === "ADB_SYNC_FAIL"
     );
 
-    // Safe rm + protected path block
+    // Safe rm + protected path block (unconditionally protected roots return PROTECTED_PATH_BLOCKED)
     await assert.rejects(
       () => engine.executeTool("phone_file", { action: "rm", remote_path: "/system" }),
-      (e) => e.code === "CONFIRM_DANGEROUS_REQUIRED"
+      (e) => e.code === "PROTECTED_PATH_BLOCKED"
     );
     const rm = await engine.executeTool("phone_file", { action: "rm", remote_path: "/data/local/tmp/note.txt" });
     assert.equal(rm.ok, true);
@@ -1152,15 +1163,15 @@ test("15. Verifier #2: phone_file(rm) normalizes traversal/double-slash & reject
   try {
     await assert.rejects(
       () => engine.executeTool("phone_file", { action: "rm", remote_path: "/data/local/tmp/../../../system", recursive: true }),
-      (e) => e.code === "CONFIRM_DANGEROUS_REQUIRED"
+      (e) => e.code === "PROTECTED_PATH_BLOCKED"
     );
     await assert.rejects(
       () => engine.executeTool("phone_file", { action: "rm", remote_path: "//system" }),
-      (e) => e.code === "CONFIRM_DANGEROUS_REQUIRED"
+      (e) => e.code === "PROTECTED_PATH_BLOCKED"
     );
     await assert.rejects(
       () => engine.executeTool("phone_file", { action: "rm", remote_path: "/data/local/tmp/", recursive: true }),
-      (e) => e.code === "CONFIRM_DANGEROUS_REQUIRED"
+      (e) => e.code === "PROTECTED_PATH_BLOCKED"
     );
     await assert.rejects(
       () => engine.executeTool("phone_file", { action: "stat", remote_path: "/data/local/tmp/a\0b" }),
@@ -1569,10 +1580,12 @@ test("21. Android ROM/TV fallbacks, MIUI INJECT_EVENTS, ADBKeyboard inactive, ra
     assert.equal(fusedDenied.results[0].error_code, "PERMISSION_DENIED");
     assert.match(fusedDenied.results[0].error, /USB debugging \(Security settings\)/i);
 
+    await engine.executeTool("phone_observe", { mode: "ui" });
     const refDenied = await engine.executeTool("phone_run", { steps: [{ action: "tap", ref: "e1" }] });
     assert.equal(refDenied.ok, false);
     assert.equal(refDenied.results[0].error_code, "PERMISSION_DENIED");
 
+    await engine.executeTool("phone_observe", { mode: "ui" });
     const lpDenied = await engine.executeTool("phone_run", { steps: [{ action: "long_press", ref: "e1", duration_ms: 400 }] });
     assert.equal(lpDenied.ok, false);
     assert.equal(lpDenied.results[0].error_code, "PERMISSION_DENIED");
@@ -1961,5 +1974,290 @@ test("24. Daemon start coalescing, non-zero exit fast-fail, XML edge cases, shel
   } finally {
     child.stdin.end();
     await new Promise((r) => child.once("exit", r));
+  }
+});
+
+test("25. Audit Waves 1+2 regressions: SELECT_ALL SDK guard, octal mode, redaction, @eN lifecycle, post_observe, coord_space, shell safety, DSL & medium fixes", async () => {
+  // 1) SERVER_NAME preserved & SELECT_ALL blind alias removed
+  assert.equal(phone.SERVER_NAME, "rudex-phone");
+  assert.equal(phone.KEYCODE_ALIASES.SELECT_ALL, undefined);
+  assert.equal(phone.resolveKeycode("SELECT_ALL"), null);
+
+  // 2) phone_file.mode schema is strictly octal string
+  const fileTool = phone.getToolsSchema().find((t) => t.name === "phone_file");
+  assert.equal(fileTool.inputSchema.properties.mode.type, "string");
+  assert.equal(fileTool.inputSchema.properties.mode.pattern, "^[0-7]{3,4}$");
+
+  // 3) redactSecrets preserves wss:// & rss:// and masks new sensitive patterns
+  assert.equal(phone.redactSecrets("wss://example.com/socket"), "wss://example.com/socket");
+  assert.equal(phone.redactSecrets("rss://example.com/feed.xml"), "rss://example.com/feed.xml");
+  assert.equal(phone.redactSecrets("ss://YWVz@1.2.3.4:8388#tag"), "ss://REDACTED");
+  assert.equal(phone.redactSecrets("otpauth://totp/App:u?secret=ABC"), "otpauth://REDACTED");
+  assert.equal(phone.redactSecrets("happ://sub/secret-feed"), "happ://sub/REDACTED");
+  assert.equal(phone.redactSecrets("clash://install?url=https://x"), "clash://REDACTED");
+  assert.equal(phone.redactSecrets("sing-box://import?url=https://x"), "sing-box://REDACTED");
+  assert.equal(phone.redactSecrets("amnezia://vpn-blob"), "amnezia://REDACTED");
+  assert.equal(phone.redactSecrets("https://alice:pw123@example.com/p"), "https://REDACTED@example.com/p");
+  assert.equal(
+    phone.redactSecrets("https://example.com/a?access_token=1&token=2&api_key=3&secret=4&password=5&auth=6&ok=yes"),
+    "https://example.com/a?access_token=REDACTED&token=REDACTED&api_key=REDACTED&secret=REDACTED&password=REDACTED&auth=REDACTED&ok=yes"
+  );
+  assert.equal(phone.redactSecrets("Authorization: Basic dXNlcjpwYXNz"), "Authorization: Basic REDACTED");
+  assert.equal(phone.redactSecrets("Basic dXNlcjpwYXNz"), "Basic REDACTED");
+  assert.equal(phone.redactSecrets("Cookie: sid=topsecret; a=1\nnext"), "Cookie: REDACTED\nnext");
+  assert.equal(phone.redactSecrets("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sigValue123 end"), "jwt REDACTED end");
+
+  // 7) DANGEROUS_SHELL_PATTERNS coverage & reduced false positives
+  for (const bad of [
+    'rm -rf "/sdcard"',
+    "rm -r -f /sdcard",
+    "rm -r -- /data",
+    "rm -rf /sdcard/DCIM",
+    "rm -rf /sdcard/*",
+    "rm -rf /storage/emulated/0",
+    "rm -rf /product/app",
+    "rm -rf /system_ext",
+    "rm -rf /odm",
+    "rm -rf /apex",
+    "rm -rf /proc",
+    "rm -rf /sys",
+    "rm -rf /dev",
+    "rm -rf /etc/hosts",
+    "rm -rf /mnt/vendor",
+    "rm -rf /data/local/tmp2",
+    "rm -rf /data/local/tmp/../../data",
+    "rm -rf /data/local/tmp",
+    "cmd package uninstall com.example.app",
+    "cmd package clear com.example.app",
+    "reboot",
+    "svc power reboot",
+    "settings put global adb_wifi_enabled 0",
+    "settings put global development_settings_enabled 0",
+    "stop adbd",
+    "locksettings clear",
+    "locksettings set-pin 1234",
+    "echo x > /dev/block/sda1",
+    'echo "rm -rf /sdcard" | sh',
+    "sh -c 'rm -rf \"/sdcard\"'",
+  ]) {
+    assert.equal(phone.checkDangerousCommand(bad).dangerous, true, `expected dangerous: ${bad}`);
+  }
+  for (const okCmd of [
+    "logcat -d | grep -i wipe",
+    'logcat -d | grep -i "pm uninstall"',
+    'grep "pm clear" /data/local/tmp/out.log',
+    'echo "pm uninstall com.example.app"',
+    "rm -f /data/local/tmp/wipe.log",
+    "rm -rf /data/local/tmp/scratch_dir",
+  ]) {
+    assert.equal(phone.checkDangerousCommand(okCmd).dangerous, false, `expected safe: ${okCmd}`);
+  }
+
+  // 8) DSL parser: unclosed quotes, raw shell command preservation & unquoted intent://...#Intent;...;end
+  assert.throws(() => phone.parsePhoneDsl("type don't; key ENTER"), (e) => e.code === "INVALID_ARGS");
+  assert.throws(() => phone.parsePhoneDsl('type "unclosed'), (e) => e.code === "INVALID_ARGS");
+  const rawShellSteps = phone.parsePhoneDsl("shell grep   'foo bar' a.txt");
+  assert.deepEqual(rawShellSteps, [{ action: "shell", command: "grep   'foo bar' a.txt" }]);
+  const intentSteps = phone.parsePhoneDsl("deeplink intent://host/path#Intent;scheme=app;package=com.foo;end; tap 10 20");
+  assert.deepEqual(intentSteps, [
+    { action: "deeplink", uri: "intent://host/path#Intent;scheme=app;package=com.foo;end", package: undefined },
+    { action: "tap", x: 10, y: 20 },
+  ]);
+
+  // 9a) classifyUiaFailure checks "null root node" before generic "ERROR:"
+  assert.equal(phone.classifyUiaFailure("ERROR: null root node returned by UiTestAutomationBridge.").status, "empty");
+
+  const mock = createMockAdbServer({ pngBuffer: makeSyntheticPng(240, 480, 0) });
+  const port = await mock.start();
+  const engine = phone.createPhoneEngine({ adbPort: port, autoStartDaemon: false, imageBackend: "none" });
+  try {
+    // 1b) SELECT_ALL on API >= 31 uses input keycombination 113 29, not fused, caches st.sdk once
+    mock.state.sdkProp = "33";
+    mock.state.shellCommands = [];
+    const selOk = await engine.executeTool("phone_run", { script: "tap 10 20; key SELECT_ALL; key DEL" });
+    assert.equal(selOk.ok, true);
+    assert.equal(selOk.results[1].command, "input keycombination 113 29");
+    assert.ok(mock.state.shellCommands.includes("input keycombination 113 29"));
+    assert.equal(mock.state.shellCommands.some((c) => c.includes("KEYCODE_A")), false);
+    assert.equal(mock.state.shellCommands.filter((c) => c.includes("getprop ro.build.version.sdk")).length, 1);
+    await engine.executeTool("phone_run", { script: "key SELECT_ALL" });
+    assert.equal(mock.state.shellCommands.filter((c) => c.includes("getprop ro.build.version.sdk")).length, 1, "st.sdk must be cached");
+
+    // 1c) SELECT_ALL on API < 31 and unparseable SDK -> UNSUPPORTED_ANDROID_API
+    engine.deviceState.get("MOCKPHONE001").sdk = 30;
+    const selOld = await engine.executeTool("phone_run", { script: "key SELECT_ALL" });
+    assert.equal(selOld.ok, false);
+    assert.equal(selOld.results[0].error_code, "UNSUPPORTED_ANDROID_API");
+    assert.match(selOld.results[0].error, /Android 12\+/i);
+
+    engine.deviceState.get("MOCKPHONE001").sdk = undefined;
+    mock.state.sdkProp = "not-a-number";
+    const selBad = await engine.executeTool("phone_run", { script: "key SELECT_ALL" });
+    assert.equal(selBad.ok, false);
+    assert.equal(selBad.results[0].error_code, "UNSUPPORTED_ANDROID_API");
+
+    // 2b) phone_file.mode rejects numeric integer & invalid octal at MCP boundary; accepts "755" & syncPush numeric
+    const expectedModeErr = {
+      ok: false,
+      error: "INVALID_ARGS",
+      error_code: "INVALID_ARGS",
+      message: 'Invalid file mode: pass an octal string of 3-4 digits such as "0644" or "0755".',
+    };
+    assert.deepEqual(await engine.executeTool("phone_file", { action: "push", remote_path: "/data/local/tmp/m", content_utf8: "x", mode: 644 }), expectedModeErr);
+    assert.deepEqual(await engine.executeTool("phone_file", { action: "push", remote_path: "/data/local/tmp/m", content_utf8: "x", mode: "0999" }), expectedModeErr);
+    const push755 = await engine.executeTool("phone_file", { action: "push", remote_path: "/data/local/tmp/m", content_utf8: "x", mode: "755" });
+    assert.equal(push755.ok, true);
+    assert.equal(push755.modeOctal, "0755");
+    const directPush = await engine.client.syncPush("MOCKPHONE001", "/data/local/tmp/m2", Buffer.from("y"), { mode: 0o750 });
+    assert.equal(directPush.modeOctal, "0750");
+
+    // 3b) uia_error, err.detail.suggestions[].text, pairing code echo, and pre-truncation shell redaction
+    mock.state.uiaMode = "secret_err";
+    const obsErr = await engine.executeTool("phone_observe", { mode: "ui" });
+    assert.ok(!obsErr.uia_error.includes("uia-secret"));
+    assert.ok(!obsErr.uia_error.includes("tok123"));
+
+    mock.state.uiaMode = "null_root";
+    const obsNull = await engine.executeTool("phone_observe", { mode: "ui" });
+    assert.equal(obsNull.uia_status, "empty");
+    assert.ok(obsNull.ocr_hint);
+
+    mock.state.uiaMode = "ok";
+    mock.state.uiaXml = `<?xml version='1.0'?><hierarchy><node text="vless://node-secret@1.2.3.4:443" class="android.widget.Button" bounds="[0,0][100,100]" clickable="true" /></hierarchy>`;
+    const miss = await engine.executeTool("phone_run", { steps: [{ action: "tap_text", text: "nonexistent" }] });
+    assert.equal(miss.results[0].error_code, "NODE_NOT_FOUND");
+    assert.ok(!JSON.stringify(miss).includes("node-secret"));
+
+    mock.state.pairResponse = "Failed to pair using code 987654 on host:pair:987654:192.168.1.50:37123";
+    const pairFail = await engine.executeTool("phone_devices", { action: "pair", address: "192.168.1.50:37123", code: "987654" });
+    assert.ok(!pairFail.message.includes("987654"));
+
+    const poolRed = await engine.executeTool("phone_run", { steps: [{ action: "shell", command: "echo SECRET_SPAN_OUTPUT", max_output_bytes: 512 }] });
+    assert.ok(poolRed.results[0].stdout.includes("vless://REDACTED"));
+    assert.ok(!poolRed.results[0].stdout.includes("LEAK_HEAD_"));
+    assert.ok(!poolRed.results[0].stdout.includes("_LEAK_TAIL"));
+    const oneshotRed = await engine.client.shellOneshot("MOCKPHONE001", "echo SECRET_SPAN_OUTPUT", { maxBytes: 512 });
+    assert.ok(oneshotRed.stdout.includes("vless://REDACTED"));
+    assert.ok(!oneshotRed.stdout.includes("LEAK_HEAD_"));
+    assert.ok(!oneshotRed.stdout.includes("_LEAK_TAIL"));
+
+    // 4) @eN lifecycle: no blind auto-capture, TTL expiration -> REF_STALE, screen observe does not refresh UI TTL, mutation & failed captureUi invalidate, semantic miss refreshes once
+    engine.deviceState.get("MOCKPHONE001").nodes = [];
+    engine.deviceState.get("MOCKPHONE001").observedAt = 0;
+    const beforeBlind = mock.state.shellCommands.length;
+    const blindRef = await engine.executeTool("phone_run", { steps: [{ action: "tap", ref: "e1" }] });
+    assert.equal(blindRef.results[0].error_code, "REF_NOT_FOUND");
+    assert.equal(mock.state.shellCommands.slice(beforeBlind).some((c) => c.includes("uiautomator")), false, "tap @eN must not auto-capture UI");
+
+    await engine.executeTool("phone_observe", { mode: "ui" });
+    engine.deviceState.get("MOCKPHONE001").observedAt = Date.now() - 65_000;
+    await engine.executeTool("phone_observe", { mode: "screen", inline: false });
+    const staleRef = await engine.executeTool("phone_run", { steps: [{ action: "tap", ref: "e1" }] });
+    assert.equal(staleRef.results[0].error_code, "REF_STALE");
+
+    await engine.executeTool("phone_observe", { mode: "ui" });
+    await engine.executeTool("phone_run", { steps: [{ action: "tap", x: 5, y: 5 }] });
+    assert.equal(engine.deviceState.get("MOCKPHONE001").nodes.length, 0);
+
+    await engine.executeTool("phone_observe", { mode: "ui" });
+    mock.state.uiaMode = "idle_timeout";
+    await engine.executeTool("phone_observe", { mode: "ui" });
+    assert.equal(engine.deviceState.get("MOCKPHONE001").nodes.length, 0);
+
+    // Semantic selector refreshes once when cached snapshot misses updated screen
+    mock.state.uiaMode = "ok";
+    mock.state.uiaXml = `<?xml version='1.0'?><hierarchy><node text="OldButton" class="android.widget.Button" bounds="[0,0][100,100]" clickable="true" /></hierarchy>`;
+    await engine.executeTool("phone_observe", { mode: "ui" });
+    mock.state.uiaXml = `<?xml version='1.0'?><hierarchy><node text="NewButton" class="android.widget.Button" bounds="[10,20][110,120]" clickable="true" /></hierarchy>`;
+    const semHit = await engine.executeTool("phone_run", { steps: [{ action: "tap_text", text: "NewButton" }] });
+    assert.equal(semHit.ok, true);
+    assert.equal(semHit.results[0].x, 60);
+
+    // 5) post_observe isolated in try/catch + string "false" skipped
+    const origPng = mock.state.pngBuffer;
+    mock.state.pngBuffer = Buffer.from("NOT_A_PNG");
+    const postErr = await engine.executeTool("phone_run", { script: "tap 10 20", post_observe: "screen", post_wait_ms: 0 });
+    assert.equal(postErr.ok, true);
+    assert.equal(postErr.results.length, 1);
+    assert.equal(postErr.post_observe_error.error, "SCREENCAP_INVALID");
+
+    const postFalseStr = await engine.executeTool("phone_run", { script: "tap 10 20", post_observe: "false", post_wait_ms: 0 });
+    assert.equal(postFalseStr.ok, true);
+    assert.equal(postFalseStr.post_observe, undefined);
+    assert.equal(postFalseStr.post_observe_error, undefined);
+    mock.state.pngBuffer = origPng;
+
+    // 6) changed === false does not overwrite dhash64/imageSize/scale (incl. raw_png); info clears imageSize & scale
+    const firstScr = await engine.executeTool("phone_observe", { mode: "screen", inline: false, max_dim: 240 });
+    assert.equal(firstScr.screen.backend, "raw_png");
+    const devSt = engine.deviceState.get("MOCKPHONE001");
+    assert.deepEqual(devSt.imageSize, [240, 480]);
+    assert.equal(devSt.scale, 1);
+    const savedHash = devSt.dhash64;
+    mock.state.pngBuffer = makeSyntheticPng(240, 480, 1);
+    const sameScr = await engine.executeTool("phone_observe", { mode: "screen", only_if_changed: true, max_dim: 240 });
+    assert.equal(sameScr.screen.changed, false);
+    assert.equal(devSt.dhash64, savedHash);
+    assert.deepEqual(devSt.imageSize, [240, 480]);
+    assert.equal(devSt.scale, 1);
+
+    await engine.executeTool("phone_devices", { action: "info" });
+    assert.equal(devSt.imageSize, null);
+    assert.equal(devSt.scale, null);
+
+    // 9b) deeplink uses -n for pkg/Activity (both package field and bare component uri)
+    mock.state.shellCommands = [];
+    await engine.executeTool("phone_run", { steps: [{ action: "deeplink", uri: "https://example.com", package: "com.example.app/.MainActivity" }] });
+    assert.ok(mock.state.shellCommands.some((c) => c.includes(" -n 'com.example.app/.MainActivity' -d 'https://example.com'")));
+    mock.state.shellCommands = [];
+    await engine.executeTool("phone_run", { steps: [{ action: "deeplink", uri: "com.example.app/.MainActivity" }] });
+    assert.ok(mock.state.shellCommands.some((c) => c === "am start -n 'com.example.app/.MainActivity'"));
+
+    // 9c) phone_file(rm) protected root stays PROTECTED_PATH_BLOCKED even with confirm_dangerous:true; recursive non-root still CONFIRM_DANGEROUS_REQUIRED
+    await assert.rejects(
+      () => engine.executeTool("phone_file", { action: "rm", remote_path: "/system", confirm_dangerous: true }),
+      (e) => e.code === "PROTECTED_PATH_BLOCKED"
+    );
+    await assert.rejects(
+      () => engine.executeTool("phone_file", { action: "rm", remote_path: "/sdcard/some_folder", recursive: true }),
+      (e) => e.code === "CONFIRM_DANGEROUS_REQUIRED"
+    );
+
+    // 9d) invalid phone_observe.format -> INVALID_ARGS
+    await assert.rejects(
+      () => engine.executeTool("phone_observe", { mode: "ui", format: "xml" }),
+      (e) => e.code === "INVALID_ARGS"
+    );
+
+    // 9e) 8 missing DSL aliases work in steps[]
+    mock.state.shellCommands = [];
+    const aliasRes = await engine.executeTool("phone_run", {
+      steps: [
+        { action: "click", x: 1, y: 2 },
+        { action: "lpress", x: 3, y: 4, duration_ms: 200 },
+        { action: "text", text: "hi" },
+        { action: "keyevent", key: "ENTER" },
+        { action: "launch", package: "com.example.app" },
+        { action: "force_stop", package: "com.example.app" },
+        { action: "uri", uri: "https://example.com" },
+        { action: "clip", text: "abc" },
+      ],
+    });
+    assert.equal(aliasRes.ok, true);
+    assert.deepEqual(
+      aliasRes.results.map((r) => r.action),
+      ["tap", "long_press", "type", "key", "open", "stop", "deeplink", "clipboard_set"]
+    );
+
+    // 9f) Negative timeout_ms is clamped to 1000ms (never disables timeout forever)
+    const t0 = performance.now();
+    await assert.rejects(
+      () => engine.client.shellOneshot("MOCKPHONE001", "echo HANG_ONESHOT", { timeoutMs: -1 }),
+      (e) => e.code === "ADB_TIMEOUT"
+    );
+    assert.ok(performance.now() - t0 >= 850 && performance.now() - t0 < 4000);
+  } finally {
+    engine.destroy();
+    await mock.stop();
   }
 });

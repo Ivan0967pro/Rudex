@@ -2563,6 +2563,9 @@ function createEngine(deps) {
 
     if (platform === "darwin") {
       if (isUrl || (pcCfg.allowHostShell && isAnyUri)) {
+        if (cleanTarget.startsWith("-")) {
+          return { ok: false, platform, error: "Refused macOS launch target starting with '-'." };
+        }
         const openArgs = bg ? ["-g", cleanTarget] : [cleanTarget];
         const r = runCmd("open", openArgs, 6000);
         return { ok: r.ok, platform, launched: cleanTarget, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
@@ -2570,9 +2573,10 @@ function createEngine(deps) {
       if (/\.app$/i.test(cleanTarget.replace(/[\\/]+$/, "")) && fsMod.existsSync(cleanTarget)) {
         const directAppErr = checkShellLaunchPolicy(cleanTarget);
         if (directAppErr) return directAppErr;
-        const openArgs = (bg ? ["-g", "-a", cleanTarget] : ["-a", cleanTarget]).concat(argsArr.length ? ["--args"].concat(argsArr) : []);
+        const safeAppPath = cleanTarget.startsWith("-") ? path.resolve(cleanTarget) : cleanTarget;
+        const openArgs = (bg ? ["-g", "-a", safeAppPath] : ["-a", safeAppPath]).concat(argsArr.length ? ["--args"].concat(argsArr) : []);
         const r = runCmd("open", openArgs, 6000);
-        return { ok: r.ok, platform, launched: cleanTarget, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
+        return { ok: r.ok, platform, launched: safeAppPath, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
       }
       const matches = discoverApps(cleanTarget, Object.assign({ platform, homedir: homeDir, fs: fsMod, limit: 5 }, discoverOpts));
       const best = matches[0] || null;
@@ -2580,11 +2584,20 @@ function createEngine(deps) {
         if (!pcCfg.allowHostShell && !/^steam:\/\/rungameid\/\d+$/i.test(best.launchUri) && !/^https?:\/\//i.test(best.launchUri)) {
           return { ok: false, error: `Launching disallowed app URI '${best.launchUri}' requires allowHostShell: true.` };
         }
+        if (String(best.launchUri).startsWith("-")) {
+          return { ok: false, platform, error: "Refused macOS launch URI starting with '-'." };
+        }
         const openArgs = bg ? ["-g", best.launchUri] : [best.launchUri];
         const r = runCmd("open", openArgs, 6000);
         return { ok: r.ok, platform, matched: best.name, launched: best.launchUri, background: bg, command: ["open"].concat(openArgs), error: r.ok ? undefined : r.stderr };
       }
-      const appSpec = best && best.path ? best.path : cleanTarget;
+      const rawAppSpec = best && best.path ? best.path : cleanTarget;
+      const appSpec = String(rawAppSpec || "").startsWith("-")
+        ? (fsMod.existsSync(rawAppSpec) ? path.resolve(rawAppSpec) : "")
+        : rawAppSpec;
+      if (!appSpec) {
+        return { ok: false, platform, error: "Refused macOS application target starting with '-'." };
+      }
       const appErr = checkShellLaunchPolicy(appSpec) || (best && best.name ? checkShellLaunchPolicy(best.name) : null);
       if (appErr) return appErr;
       const openArgs = (bg ? ["-g", "-a", appSpec] : ["-a", appSpec]).concat(argsArr.length ? ["--args"].concat(argsArr) : []);
@@ -2935,15 +2948,33 @@ function createEngine(deps) {
           return { ok: false, error: "Refused to terminate protected/invalid PID." };
         }
         const psCheck = runCmd("ps", ["-p", String(pid), "-o", "comm="], 2000);
-        const procName = path.basename((psCheck.stdout || "").trim());
+        const rawComm = psCheck.ok ? String(psCheck.stdout || "").trim() : "";
+        if (!psCheck.ok || !rawComm) {
+          try {
+            process.kill(pid, 0);
+          } catch (probeErr) {
+            if (probeErr && probeErr.code === "ESRCH") {
+              return { ok: false, error: "NOT_FOUND", detail: `Process ${pid} does not exist.` };
+            }
+          }
+          return {
+            ok: false,
+            error: "PROCESS_LOOKUP_FAILED",
+            detail: `Refused to terminate PID ${pid}: unable to verify process name via ps (fail-closed).`,
+          };
+        }
+        const procName = path.basename(rawComm);
         const procBase = normalizeProcBase(procName);
-        if (procBase && (protectedRe.test(procBase) || /antigravity|language_server|rudex-pc/i.test(procName))) {
-          return { ok: false, error: `Refused to terminate protected host/system process: ${procName}` };
+        if (!procBase || protectedRe.test(procBase) || /antigravity|language_server|rudex-pc/i.test(procName)) {
+          return { ok: false, error: `Refused to terminate protected host/system process: ${procName || pid}` };
         }
         try {
           process.kill(pid, "SIGTERM");
           return { ok: true, platform, killedPid: pid, killed: 1 };
         } catch (err) {
+          if (err && err.code === "ESRCH") {
+            return { ok: false, error: "NOT_FOUND", detail: `Process ${pid} does not exist.` };
+          }
           return { ok: false, error: err && err.message ? err.message : String(err) };
         }
       }
@@ -3204,9 +3235,30 @@ function createEngine(deps) {
 
   // Fast bounded state caches for short @eN refs, perceptual 64-bit dHash, and last capture geometry
   const MAX_CACHE_KEYS = 32;
-  const refsByKey = new Map();
-  const lastHashByKey = new Map();
-  const lastCapByKey = new Map();
+  const normalizeWinCacheKey = (k) => {
+    const s = String(k == null ? "" : k).trim();
+    if (!s) return "";
+    if (/^(?:0x[0-9a-f]+|\d+)$/i.test(s)) {
+      try { return `0x${BigInt(s).toString(16).toLowerCase()}`; } catch { return s.toLowerCase(); }
+    }
+    return s;
+  };
+  const makeWinKeyMap = () => {
+    const inner = new Map();
+    return {
+      get: (k) => inner.get(normalizeWinCacheKey(k)),
+      set: (k, v) => { inner.set(normalizeWinCacheKey(k), v); return inner; },
+      has: (k) => inner.has(normalizeWinCacheKey(k)),
+      delete: (k) => inner.delete(normalizeWinCacheKey(k)),
+      clear: () => inner.clear(),
+      get size() { return inner.size; },
+      keys: () => inner.keys(),
+      entries: () => inner.entries(),
+    };
+  };
+  const refsByKey = makeWinKeyMap();
+  const lastHashByKey = makeWinKeyMap();
+  const lastCapByKey = makeWinKeyMap();
   let lastObservedKey = "__default__";
 
   const setBounded = (map, k, v) => {
@@ -3380,13 +3432,20 @@ function createEngine(deps) {
     return null;
   };
 
-  const translateCoordUnix = (rawX, rawY, coordSpace, winKey, winRect) => {
+  const translateCoordUnix = (rawX, rawY, coordSpace, winKey, winRect, hasBoundWindow) => {
     const cs = String(coordSpace || "screen").trim().toLowerCase();
+    const bound = Boolean(hasBoundWindow);
     const nx = Number(rawX);
     const ny = Number(rawY);
     if (!Number.isFinite(nx) || !Number.isFinite(ny)) return { x: 0, y: 0 };
     if (cs === "norm1000" || cs === "normalized" || cs === "norm") {
-      const cap = lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey);
+      const cap = bound ? lastCapByKey.get(winKey) : (lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey));
+      if (bound && !(winRect && winRect.width > 0 && winRect.height > 0) && !(cap && cap.origW > 0 && cap.origH > 0)) {
+        return {
+          error: "NO_WINDOW_CAPTURE",
+          detail: `No window bounds or prior screenshot exists for bound window '${winKey}' with coord_space:'${cs}'. Capture that window first via desktop_observe({ view: 'screenshot' }).`,
+        };
+      }
       const ox = winRect ? (winRect.x || 0) : (cap ? (cap.x || 0) : 0);
       const oy = winRect ? (winRect.y || 0) : (cap ? (cap.y || 0) : 0);
       const w = (winRect && winRect.width > 0) ? winRect.width : ((cap && cap.origW > 0) ? cap.origW : 1920);
@@ -3397,17 +3456,35 @@ function createEngine(deps) {
       };
     }
     if (cs === "image") {
-      const cap = lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey);
+      const cap = bound ? lastCapByKey.get(winKey) : (lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey));
       if (cap && cap.outW > 0 && cap.outH > 0) {
         return {
           x: Math.round((cap.x || 0) + (nx * cap.origW) / cap.outW),
           y: Math.round((cap.y || 0) + (ny * cap.origH) / cap.outH),
         };
       }
+      if (bound) {
+        return {
+          error: "NO_WINDOW_CAPTURE",
+          detail: `No prior screenshot/crop exists for bound window '${winKey}' with coord_space:'image'. Capture that window first via desktop_observe({ view: 'screenshot' }).`,
+        };
+      }
       return { x: Math.round(nx), y: Math.round(ny) };
     }
-    if (cs === "window" && winRect) {
-      return { x: Math.round((winRect.x || 0) + nx), y: Math.round((winRect.y || 0) + ny) };
+    if (cs === "window") {
+      if (winRect) {
+        return { x: Math.round((winRect.x || 0) + nx), y: Math.round((winRect.y || 0) + ny) };
+      }
+      if (bound) {
+        const cap = lastCapByKey.get(winKey);
+        if (cap) {
+          return { x: Math.round((cap.x || 0) + nx), y: Math.round((cap.y || 0) + ny) };
+        }
+        return {
+          error: "NO_WINDOW_CAPTURE",
+          detail: `No window bounds or prior screenshot exists for bound window '${winKey}' with coord_space:'window'. Capture that window first via desktop_observe({ view: 'screenshot' }).`,
+        };
+      }
     }
     return { x: Math.round(nx), y: Math.round(ny) };
   };
@@ -3447,10 +3524,20 @@ function createEngine(deps) {
 
   const handleObserve = (args) => {
     const zoom = parseZoomRect(args.zoom_rect);
-    const view = zoom ? "crop" : sanitizeStr(args.view || "uia", 30).toLowerCase();
+    const rawView = zoom ? "crop" : sanitizeStr(args.view === undefined || args.view === null ? "uia" : String(args.view), 30).toLowerCase();
+    const view = rawView || "uia";
+    const VALID_OBSERVE_VIEWS = ["uia", "ocr", "screenshot", "crop", "context", "snapshot", "clipboard", "audio", "system"];
+    if (!VALID_OBSERVE_VIEWS.includes(view)) {
+      return {
+        ok: false,
+        platform,
+        error: "INVALID_ARGS",
+        detail: `Unknown desktop_observe view '${view}'. Valid views: ${VALID_OBSERVE_VIEWS.join(", ")}.`,
+      };
+    }
     const targetWin = sanitizeStr(args.window || "", 120);
     const hwnd = sanitizeStr(args.hwnd != null ? String(args.hwnd) : "", 40);
-    const format = sanitizeStr(args.format || "full", 20).toLowerCase();
+    const format = sanitizeStr(args.format || "compact", 20).toLowerCase();
     const cacheKey = hwnd || targetWin.toLowerCase() || "__default__";
 
     if (view === "context") {
@@ -3496,8 +3583,19 @@ function createEngine(deps) {
       const maxWidth = Number.isFinite(maxWidthRaw) && maxWidthRaw > 0 ? Math.max(64, Math.min(8192, Math.round(maxWidthRaw))) : 0;
       const qualityRaw = Number(args.quality);
       const quality = Number.isFinite(qualityRaw) && qualityRaw > 0 ? Math.max(20, Math.min(100, Math.round(qualityRaw))) : 0;
-      const inline = Boolean(args.inline);
-      const saveToDisk = args.save_to_disk !== undefined ? Boolean(args.save_to_disk) : !inline;
+      const rawSavePath = args.save_path !== undefined && args.save_path !== null && String(args.save_path).trim() !== ""
+        ? args.save_path
+        : args.path;
+      let explicitSavePath = "";
+      if (rawSavePath !== undefined && rawSavePath !== null && String(rawSavePath).trim() !== "") {
+        const checkedSave = validatePaintOutputPath(rawSavePath);
+        if (!checkedSave.ok) {
+          return { ok: false, platform, view, error: "INVALID_ARGS", detail: checkedSave.error };
+        }
+        explicitSavePath = checkedSave.path;
+      }
+      const inline = args.inline !== undefined ? Boolean(args.inline) : true;
+      const saveToDisk = Boolean(explicitSavePath) || (args.save_to_disk !== undefined ? Boolean(args.save_to_disk) : !inline);
 
       let winHit = null;
       if (!isCrop && (targetWin || hwnd)) {
@@ -3711,7 +3809,25 @@ function createEngine(deps) {
         }
         if (frameHash) setBounded(lastHashByKey, cacheKey, frameHash);
         if (outW > 0 && outH > 0 && origW > 0 && origH > 0) {
-          setBounded(lastCapByKey, cacheKey, { x: originX, y: originY, origW, origH, outW, outH, scale });
+          const capMeta = { x: originX, y: originY, origW, origH, outW, outH, scale };
+          setBounded(lastCapByKey, cacheKey, capMeta);
+          if (winHit && winHit.hwnd) setBounded(lastCapByKey, String(winHit.hwnd), capMeta);
+        }
+        if (explicitSavePath && path.resolve(explicitSavePath) !== path.resolve(finalFile)) {
+          try {
+            if (typeof fsMod.lstatSync === "function" && fsMod.existsSync(explicitSavePath) && fsMod.lstatSync(explicitSavePath).isSymbolicLink()) {
+              try { fsMod.unlinkSync(finalFile); } catch (_u) {}
+              return { ok: false, platform, view, error: "INVALID_ARGS", detail: "Refused to overwrite symbolic link at save_path/path." };
+            }
+            fsMod.mkdirSync(path.dirname(explicitSavePath), { recursive: true });
+            const shotBytes = fsMod.readFileSync(finalFile);
+            fsMod.writeFileSync(explicitSavePath, shotBytes);
+            try { fsMod.unlinkSync(finalFile); } catch (_u) {}
+            finalFile = explicitSavePath;
+          } catch (saveErr) {
+            try { fsMod.unlinkSync(finalFile); } catch (_u) {}
+            return { ok: false, platform, view, error: `Failed to save screenshot to requested path: ${saveErr && saveErr.message ? saveErr.message : String(saveErr)}` };
+          }
         }
         if (inline) {
           try {
@@ -3785,6 +3901,8 @@ function createEngine(deps) {
         save_to_disk: true,
         max_width: 0,
         quality: 0,
+        path: undefined,
+        save_path: undefined,
         _skipHash: true,
       }));
       if (!shot.ok || !shot.image_path) return shot;
@@ -4195,7 +4313,8 @@ function createEngine(deps) {
       }
     }
     if (!hitBox) return { ok: false, error: `OCR text '${query}' not found on screen.` };
-    const mapped = translateCoordUnix(hitBox.x, hitBox.y, "image", cacheKey, null);
+    const mapped = translateCoordUnix(hitBox.x, hitBox.y, "image", cacheKey, null, false);
+    if (mapped.error) return { ok: false, error: mapped.detail || mapped.error };
     return { ok: true, x: mapped.x, y: mapped.y, text: hitBox.text };
   };
 
@@ -4314,11 +4433,17 @@ function createEngine(deps) {
     if (!bg && (boundWinName || (args && args.hwnd))) {
       handleWindows({ action: "focus", window: boundWinName, hwnd: args.hwnd });
     }
+    const hasBoundWindow = () => Boolean(boundWinId || boundHwndRaw || boundWinName);
     const results = [];
+    const stopOnError = args.stop_on_error !== false;
     let aborted = false;
     const WINDOWS_ONLY_OPS = new Set(["toggle", "select", "scroll_into_view", "fill_dialog", "click_id"]);
 
-    for (let i = 0; i < steps.length && !aborted; i += 1) {
+    for (let i = 0; i < steps.length && (!stopOnError || !aborted); i += 1) {
+      if (stopOnError && results.length > 0 && results[results.length - 1] && results[results.length - 1].ok === false) {
+        aborted = true;
+        break;
+      }
       const st = steps[i];
       const stepCs = st.coord_space || defaultCoordSpace;
       if (WINDOWS_ONLY_OPS.has(st.op)) {
@@ -4558,7 +4683,11 @@ function createEngine(deps) {
           y = hitRef.cy;
           usedRef = hitRef.ref;
         } else {
-          const mapped = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+          const mapped = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect(), hasBoundWindow());
+          if (mapped.error) {
+            results.push({ step: i + 1, op: normClickOp, ok: false, error: mapped.error, detail: mapped.detail });
+            continue;
+          }
           x = mapped.x;
           y = mapped.y;
         }
@@ -4594,7 +4723,11 @@ function createEngine(deps) {
           }
           x = hitRef.cx; y = hitRef.cy; usedRef = hitRef.ref;
         } else {
-          const mapped = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+          const mapped = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect(), hasBoundWindow());
+          if (mapped.error) {
+            results.push({ step: i + 1, op: "hover", ok: false, error: mapped.error, detail: mapped.detail });
+            continue;
+          }
           x = mapped.x; y = mapped.y;
         }
         if (bg) {
@@ -4633,12 +4766,20 @@ function createEngine(deps) {
           const n3 = Number(st.args[2]);
           const isLegacyDeltaFirst = !st.explicit_xy_delta && Number.isFinite(n1) && Number.isFinite(n3) && n1 !== 0 && Math.abs(n1) <= 60 && Math.abs(n3) > 60;
           if (!isLegacyDeltaFirst) {
-            const mapped = translateCoordUnix(st.args[0], st.args[1], stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+            const mapped = translateCoordUnix(st.args[0], st.args[1], stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect(), hasBoundWindow());
+            if (mapped.error) {
+              results.push({ step: i + 1, op: "scroll", ok: false, error: mapped.error, detail: mapped.detail });
+              continue;
+            }
             sx = mapped.x; sy = mapped.y;
             delta = Number.isFinite(n3) ? Math.round(n3) : -3;
           } else {
             delta = Math.round(n1);
-            const mapped = translateCoordUnix(st.args[1], st.args[2], stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect());
+            const mapped = translateCoordUnix(st.args[1], st.args[2], stepCs, cacheKey, stepCs === "screen" ? null : findBoundWinRect(), hasBoundWindow());
+            if (mapped.error) {
+              results.push({ step: i + 1, op: "scroll", ok: false, error: mapped.error, detail: mapped.detail });
+              continue;
+            }
             sx = mapped.x; sy = mapped.y;
           }
         } else {
@@ -4683,8 +4824,13 @@ function createEngine(deps) {
           x1 = r1.cx; y1 = r1.cy; x2 = r2.cx; y2 = r2.cy;
         } else {
           const wr = stepCs === "screen" ? null : findBoundWinRect();
-          const p1 = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, wr);
-          const p2 = translateCoordUnix(st.args[2] || 0, st.args[3] || 0, stepCs, cacheKey, wr);
+          const boundNow = hasBoundWindow();
+          const p1 = translateCoordUnix(st.args[0] || 0, st.args[1] || 0, stepCs, cacheKey, wr, boundNow);
+          const p2 = p1.error ? p1 : translateCoordUnix(st.args[2] || 0, st.args[3] || 0, stepCs, cacheKey, wr, boundNow);
+          if (p2.error) {
+            results.push({ step: i + 1, op: "drag", ok: false, error: p2.error, detail: p2.detail });
+            continue;
+          }
           x1 = p1.x; y1 = p1.y; x2 = p2.x; y2 = p2.y;
         }
         if (bg) {
@@ -4825,7 +4971,7 @@ function createEngine(deps) {
           results.push({ step: i + 1, op: "click_ocr", ok: false, background: true, query: q, error: `Background click_ocr refused physical cursor click on ${platform}. Pass background: false.` });
           continue;
         }
-        const shot = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, _skipHash: true });
+        const shot = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: true, _skipHash: true });
         refreshCacheKey();
         if (!shot.ok || !shot.image_path) {
           results.push({ step: i + 1, op: "click_ocr", ok: false, query: q, error: shot.error || "Screenshot failed for click_ocr." });
@@ -4848,7 +4994,7 @@ function createEngine(deps) {
         const startTs = Date.now();
         let baseHash = lastHashByKey.get(cacheKey) || "";
         if (!baseHash) {
-          const s0 = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false });
+          const s0 = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: true });
           refreshCacheKey();
           const s0Path = s0.image_path || s0.path;
           try { if (s0Path && fsMod.existsSync(s0Path)) fsMod.unlinkSync(s0Path); } catch (_e) {}
@@ -4863,7 +5009,7 @@ function createEngine(deps) {
           const delay = pollIdx < 4 ? 40 : (pollIdx < 10 ? 80 : 120);
           pollIdx += 1;
           sleepSyncMs(Math.min(delay, Math.max(1, timeoutMs - (Date.now() - startTs))));
-          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false });
+          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: true });
           const snPath = sn.image_path || sn.path;
           if (snPath) { try { if (fsMod.existsSync(snPath)) fsMod.unlinkSync(snPath); } catch (_e) {} }
           if (sn.ok && sn.frame_hash && dHashHamming(baseHash, sn.frame_hash) > 2) {
@@ -4881,7 +5027,7 @@ function createEngine(deps) {
         let settled = false;
         let canCapture = true;
         while (Date.now() - startTs <= timeoutMs) {
-          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false });
+          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: true });
           if (sn.path) { try { if (fsMod.existsSync(sn.path)) fsMod.unlinkSync(sn.path); } catch (_e) {} }
           if (!sn.ok || !sn.frame_hash) {
             canCapture = false;
@@ -5205,7 +5351,7 @@ function createEngine(deps) {
     if (!/\.json$/i.test(s)) {
       return { ok: false, error: "commands_file must have a .json extension." };
     }
-    return { ok: true, path: s };
+    return { ok: true, path: path.resolve(s) };
   };
 
   const openImageInAppUnix = (filePath, shouldOpen, targetApp) => {
@@ -5223,6 +5369,9 @@ function createEngine(deps) {
     const resolvedFile = path.resolve(String(filePath));
     if (platform === "darwin") {
       const appName = cleanApp && !/^(?:paint|mspaint|ms paint)$/i.test(cleanApp) ? cleanApp : "Preview";
+      if (appName.startsWith("-")) {
+        return { opened: false, app: "", error: "Refused macOS target_app starting with '-'." };
+      }
       const r = runCmd("open", ["-g", "-a", appName, "--", resolvedFile], 5000);
       if (r.ok) return { opened: true, app: appName };
       if (appName !== "Preview") {
@@ -5246,8 +5395,21 @@ function createEngine(deps) {
     if (isUnsafeImageMagickPath(imgPath)) {
       throw new Error(`Refused unsafe image path / coder prefix: ${imgPath}`);
     }
+    const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
     const resolvedImg = path.resolve(String(imgPath));
+    if (typeof fsMod.statSync === "function") {
+      const st = fsMod.statSync(resolvedImg);
+      if (st && typeof st.isFile === "function" && !st.isFile()) {
+        throw new Error(`Refused non-regular image file: ${imgPath}`);
+      }
+      if (st && Number.isFinite(st.size) && st.size > MAX_IMAGE_BYTES) {
+        throw new Error(`Image file exceeds 64 MiB limit (${st.size} bytes): ${imgPath}`);
+      }
+    }
     const raw = fsMod.readFileSync(resolvedImg);
+    if (raw.length > MAX_IMAGE_BYTES) {
+      throw new Error(`Image file exceeds 64 MiB limit (${raw.length} bytes): ${imgPath}`);
+    }
     if (raw.length >= 8 && raw[0] === 137 && raw[1] === 80 && raw[2] === 78 && raw[3] === 71) {
       return decodePngToRgba(raw);
     }
@@ -5339,15 +5501,16 @@ function createEngine(deps) {
     const hasVectorInputs = (Array.isArray(args.commands) && args.commands.length > 0)
       || Boolean(args.commands_file)
       || Boolean(typeof args.commands_json === "string" && args.commands_json.trim());
-    // Reject action="paint" with image_path and empty vector commands cleanly even when the file exists
-    // (CIELAB stroke stylization style/detail/palette_size is Windows-only)
+    // CIELAB stroke stylization (style/detail/palette_size) is Windows-only;
+    // pass through image_path without vector commands to open (or composite if output_path is specified) with a clear note.
     if (action === "paint" && args.image_path && !args.base_image_path && !args.base_path && !(Array.isArray(args.layers) && args.layers.length > 0) && !hasVectorInputs) {
-      return {
-        ok: false,
-        platform,
-        action,
-        error: `desktop_paint action='paint' requires vector commands on ${platform}; image_path without commands (CIELAB stroke stylization) is Windows-only. Use action='open' to display an image, action='composite' to blend layers/regions, or action='draw' with clear: false and commands.`,
-      };
+      const delegateAction = args.output_path ? "composite" : "open";
+      const delegated = handlePaint(Object.assign({}, args, { action: delegateAction }));
+      const outPaint = Object.assign({}, delegated, { action });
+      if (outPaint.ok) {
+        outPaint.note = `CIELAB stroke stylization (style/detail/palette_size) is Windows-only; ${delegateAction === "composite" ? "saved image_path via composite" : "opened image_path directly without stroke automation"}. Use action='draw' for vector commands.`;
+      }
+      return outPaint;
     }
 
     if (action === "composite" || action === "layer" || action === "merge" || ((action === "render" || action === "preview") && (args.image_path || args.base_image_path || Array.isArray(args.layers))) || (action === "paint" && (args.base_image_path || args.base_path || (Array.isArray(args.layers) && args.layers.length > 0)))) {
@@ -5436,26 +5599,76 @@ function createEngine(deps) {
       const cfCheck = validateCommandsFilePath(args.commands_file);
       if (!cfCheck.ok) return { ok: false, platform, action, error: cfCheck.error };
       const cmdFile = cfCheck.path;
-      if (!fsMod.existsSync(cmdFile)) {
-        return { ok: false, platform, action, error: `commands_file not found: ${cmdFile}` };
+      const normPath = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+      let readTarget = cmdFile;
+      try {
+        if (typeof fsMod.lstatSync === "function") {
+          const lst = fsMod.lstatSync(cmdFile);
+          if (lst && typeof lst.isSymbolicLink === "function" && lst.isSymbolicLink()) {
+            return { ok: false, platform, action, error: "commands_file must not be a symbolic link." };
+          }
+          if (lst && typeof lst.isFile === "function" && !lst.isFile()) {
+            return { ok: false, platform, action, error: "commands_file must be a regular file." };
+          }
+        } else if (!fsMod.existsSync(cmdFile)) {
+          return { ok: false, platform, action, error: `commands_file not found: ${cmdFile}` };
+        }
+      } catch (statErr) {
+        if (statErr && (statErr.code === "ENOENT" || statErr.code === "ENOTDIR")) {
+          return { ok: false, platform, action, error: `commands_file not found: ${cmdFile}` };
+        }
+        return { ok: false, platform, action, error: "Unable to inspect commands_file." };
+      }
+      if (typeof fsMod.realpathSync === "function") {
+        try {
+          const realFile = fsMod.realpathSync(cmdFile);
+          if (normPath(realFile) !== normPath(cmdFile)) {
+            const baseRoots = [getPrivateShotDir(), tmpDir, os.tmpdir(), homeDir].filter(Boolean);
+            const matchesCanonicalRootOnly = baseRoots.some((r) => {
+              try {
+                const resR = path.resolve(r);
+                if (!isPathInsideRoot(cmdFile, resR)) return false;
+                const realR = fsMod.realpathSync(resR);
+                const rel = path.relative(resR, cmdFile);
+                return normPath(path.join(realR, rel)) === normPath(realFile);
+              } catch (_e) {
+                return false;
+              }
+            });
+            if (!matchesCanonicalRootOnly) {
+              return { ok: false, platform, action, error: "commands_file path must not traverse symbolic links." };
+            }
+          }
+          readTarget = realFile;
+        } catch (_rpErr) {
+          return { ok: false, platform, action, error: "Unable to resolve commands_file path." };
+        }
       }
       const MAX_COMMANDS_FILE_BYTES = 16 * 1024 * 1024;
+      let rawCmdText;
       try {
         if (typeof fsMod.statSync === "function") {
-          const cfStat = fsMod.statSync(cmdFile);
+          const cfStat = fsMod.statSync(readTarget);
+          if (cfStat && typeof cfStat.isFile === "function" && !cfStat.isFile()) {
+            return { ok: false, platform, action, error: "commands_file must be a regular file." };
+          }
           if (cfStat && Number.isFinite(cfStat.size) && cfStat.size > MAX_COMMANDS_FILE_BYTES) {
             return { ok: false, platform, action, error: `commands_file exceeds 16 MiB limit (${cfStat.size} bytes): ${cmdFile}` };
           }
         }
-        const rawCmdText = fsMod.readFileSync(cmdFile, "utf8");
-        const rawCmdBytes = Buffer.byteLength(String(rawCmdText || ""), "utf8");
-        if (rawCmdBytes > MAX_COMMANDS_FILE_BYTES) {
-          return { ok: false, platform, action, error: `commands_file exceeds 16 MiB limit (${rawCmdBytes} bytes): ${cmdFile}` };
-        }
+        rawCmdText = fsMod.readFileSync(readTarget, "utf8");
+      } catch (_readErr) {
+        return { ok: false, platform, action, error: "Unable to read commands_file." };
+      }
+      const rawCmdBytes = Buffer.byteLength(String(rawCmdText || ""), "utf8");
+      if (rawCmdBytes > MAX_COMMANDS_FILE_BYTES) {
+        return { ok: false, platform, action, error: `commands_file exceeds 16 MiB limit (${rawCmdBytes} bytes): ${cmdFile}` };
+      }
+      try {
         const parsed = JSON.parse(String(rawCmdText || "").replace(/^\uFEFF/, ""));
         commands = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.commands) ? parsed.commands : []);
-      } catch (err) {
-        return { ok: false, platform, action, error: `Invalid JSON in commands_file (${cmdFile}): ${err && err.message ? err.message : String(err)}` };
+      } catch (_err) {
+        return { ok: false, platform, action, error: "Invalid JSON in commands_file" };
       }
     }
     if ((!commands || commands.length === 0) && typeof args.commands_json === "string" && args.commands_json.trim()) {
@@ -5530,46 +5743,49 @@ function createEngine(deps) {
       inputSchema: {
         type: "object",
         properties: {
-          script: { type: "string", description: "Semicolon-separated commands (e.g. 'open \"Prism Launcher\"', 'click @e1; wait_change 2000; expect_window \"Firefox\"')." },
+          script: { type: "string", description: "Semicolon-separated commands (e.g. 'open \"Prism Launcher\"', 'click @e1; wait_settle 2000; expect_window \"Firefox\"')." },
           actions: { type: "array", items: { type: "object" }, description: "Optional structured JSON action batch supporting ref ('e1'/'@e1') and coord_space." },
           window: { type: "string", description: "Optional window title/name to bind for targeted background actions on Linux X11." },
           hwnd: { type: "string", description: "Optional window ID to bind for targeted background actions." },
           coord_space: { type: "string", enum: ["screen", "window", "image", "norm1000"], description: "Coordinate space for raw x/y clicks (default screen)." },
           background: { type: "boolean", description: "Run in background without stealing mouse/focus (default true)." },
-          after: { type: "string", description: "Optional post-action observation view." },
+          stop_on_error: { type: "boolean", description: "Abort remaining batch steps after first step failure (default true)." },
+          after: { type: "string", enum: ["none", "observe", "ocr", "som", "screenshot", "diff", "snapshot"], description: "Optional post-action observation view." },
           lang: { type: "string", description: "Optional OCR language for wait_ocr / click_ocr / expect_text (e.g. 'ru', 'eng')." },
         },
       },
     },
     {
       name: "desktop_observe",
-      description: "Inspect desktop windows/Accessibility elements (macOS JXA AX tree / Linux window list with short `@eN` refs & `format: 'compact'`), clipboard context, or capture background screenshots with 64-bit dHash `frame_hash` & `only_if_changed` on macOS & Linux.",
+      description: "Inspect desktop windows/Accessibility elements (macOS JXA AX tree / Linux window list with short `@eN` refs; `format` defaults to `'compact'`), clipboard context, or capture background screenshots (`inline` defaults to `true`) with 64-bit dHash `frame_hash` & `only_if_changed` on macOS & Linux.",
       annotations: { title: "Observe Desktop Window / OS", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         type: "object",
         properties: {
-          view: { type: "string", enum: ["uia", "ocr", "screenshot", "crop", "context", "snapshot", "clipboard", "audio", "system"] },
-          window: { type: "string" },
-          hwnd: { type: "string" },
-          format: { type: "string", enum: ["full", "compact"] },
-          mode: { type: "string", enum: ["all", "interactive_only"] },
-          filter: { type: "string" },
-          fresh: { type: "boolean" },
-          max_elements: { type: "number" },
-          max_width: { type: "number" },
-          quality: { type: "number" },
-          lang: { type: "string" },
-          x: { type: "number" },
-          y: { type: "number" },
-          width: { type: "number" },
-          height: { type: "number" },
+          view: { type: "string", enum: ["uia", "ocr", "screenshot", "crop", "context", "snapshot", "clipboard", "audio", "system"], description: "Observation mode (default 'uia')." },
+          window: { type: "string", description: "Window title or process substring filter." },
+          hwnd: { type: "string", description: "Target window handle or numeric ID." },
+          format: { type: "string", enum: ["compact", "full"], description: "For uia: 'compact' (default) or verbose 'full'." },
+          mode: { type: "string", enum: ["all", "interactive_only"], description: "For uia: include all elements or interactive only." },
+          filter: { type: "string", description: "Substring filter on element name, role, or value." },
+          fresh: { type: "boolean", description: "Reserved compatibility flag for live tree refresh." },
+          max_elements: { type: "number", description: "Max accessibility elements to return (default 150)." },
+          max_width: { type: "number", description: "For screenshot: optional max output width in px." },
+          quality: { type: "number", description: "For screenshot: JPEG quality 20..100 (transcodes to JPEG when set)." },
+          lang: { type: "string", description: "For ocr: recognition language (e.g. 'ru', 'eng')." },
+          x: { type: "number", description: "Crop/OCR region X coordinate." },
+          y: { type: "number", description: "Crop/OCR region Y coordinate." },
+          width: { type: "number", description: "Crop/OCR region width in px." },
+          height: { type: "number", description: "Crop/OCR region height in px." },
           zoom_rect: { type: "array", items: { type: "number" }, description: "Optional high-detail crop region [x, y, w, h]." },
-          som: { type: "boolean" },
-          annotated: { type: "boolean" },
-          only_if_changed: { type: "boolean" },
-          since_hash: { type: "string" },
-          inline: { type: "boolean", description: "For screenshot/crop: attach base64 image directly in tool response (skips disk write unless save_to_disk: true)." },
-          save_to_disk: { type: "boolean", description: "For screenshot/crop: keep temp file on disk (default: true when inline: false, false when inline: true)." },
+          som: { type: "boolean", description: "Windows-only SoM overlay flag (no-op with warning on Unix)." },
+          annotated: { type: "boolean", description: "Alias for som (Windows-only; returns warning on Unix)." },
+          only_if_changed: { type: "boolean", description: "Skip image output when dHash Hamming distance <= 2." },
+          since_hash: { type: "string", description: "Previous 16-hex dHash to compare with only_if_changed." },
+          path: { type: "string", description: "For screenshot/crop: optional output path in temp dir (alias of save_path; implies save_to_disk: true)." },
+          save_path: { type: "string", description: "For screenshot/crop: optional output path in temp dir (implies save_to_disk: true)." },
+          inline: { type: "boolean", description: "For screenshot/crop: attach base64 image in tool response (default true; skips disk write unless save_to_disk: true or path set)." },
+          save_to_disk: { type: "boolean", description: "For screenshot/crop: keep image file on disk (default: false when inline: true, true when inline: false)." },
         },
       },
     },
@@ -5580,54 +5796,54 @@ function createEngine(deps) {
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["list", "find_app", "launch", "processes", "kill_process", "focus", "minimize", "maximize", "restore", "close", "move", "clipboard", "audio"] },
-          target: { type: "string" },
-          window: { type: "string" },
-          hwnd: { type: "string" },
-          pid: { type: "number" },
+          action: { type: "string", enum: ["list", "find_app", "launch", "processes", "kill_process", "focus", "minimize", "maximize", "restore", "close", "move", "clipboard", "audio"], description: "Window/app management action (default 'list')." },
+          target: { type: "string", description: "App name, bundle/path, URL, or process name." },
+          window: { type: "string", description: "Window title or process substring." },
+          hwnd: { type: "string", description: "Exact window handle or numeric ID." },
+          pid: { type: "number", description: "Process ID for kill_process." },
           args: { type: "string", description: "Optional launch arguments (command-line string; runtime also accepts array of strings)." },
-          limit: { type: "number" },
-          x: { type: "number" },
-          y: { type: "number" },
-          width: { type: "number" },
-          height: { type: "number" },
-          text: { type: "string" },
-          clear: { type: "boolean" },
-          volume: { type: "number" },
-          mute: { type: "boolean" },
-          toggle_mute: { type: "boolean" },
-          background: { type: "boolean" },
+          limit: { type: "number", description: "Max items for find_app or processes." },
+          x: { type: "number", description: "Target window X position (for move)." },
+          y: { type: "number", description: "Target window Y position (for move)." },
+          width: { type: "number", description: "Target window width in px (for move)." },
+          height: { type: "number", description: "Target window height in px (for move)." },
+          text: { type: "string", description: "Clipboard text to write (for clipboard)." },
+          clear: { type: "boolean", description: "Clear clipboard contents (for clipboard)." },
+          volume: { type: "number", description: "Master output volume 0..100 (for audio)." },
+          mute: { type: "boolean", description: "Set master mute state (for audio)." },
+          toggle_mute: { type: "boolean", description: "Toggle master mute state (for audio)." },
+          background: { type: "boolean", description: "Keep focus on current window when supported (default true)." },
         },
       },
     },
     {
       name: "desktop_paint",
-      description: "Desktop graphics editor & off-screen compositing helper (macOS/Linux): open an image quietly in Preview/target_app (open), composite layers/regions with feather & blend modes (composite), or render vector commands to PNG (draw). CIELAB stroke stylization (`paint` with image_path only) is Windows-only.",
+      description: "Desktop graphics editor & off-screen compositing helper (macOS/Linux): open an image quietly in Preview/target_app (open), composite layers/regions with feather & blend modes (composite), or render vector commands to PNG (draw). On Unix, `paint` with image_path opens/composites directly (CIELAB stroke stylization is Windows-only).",
       annotations: { title: "Desktop Paint & Layer Compositor", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["paint", "composite", "open", "draw", "preview", "status", "clear", "inspect", "setup"] },
-          width: { type: "number" },
-          height: { type: "number" },
-          background_color: { type: "string" },
-          background: { type: "string" },
-          clear: { type: "boolean" },
-          finish: { type: "string" },
-          image_path: { type: "string" },
-          base_image_path: { type: "string" },
-          layers: { type: "array", items: { type: "object" } },
-          region: { type: "array", items: { type: "number" } },
-          feather: { type: "number" },
-          mask_shape: { type: "string" },
-          blend_mode: { type: "string" },
-          opacity: { type: "number" },
-          target_app: { type: "string" },
-          output_path: { type: "string" },
-          open_in_paint: { type: "boolean" },
-          commands_file: { type: "string" },
-          commands_json: { type: "string" },
-          commands: { type: "array", items: { type: "object" } },
+          action: { type: "string", enum: ["paint", "composite", "open", "draw", "preview", "status", "clear", "inspect", "setup"], description: "Paint/compositor action (default 'paint')." },
+          width: { type: "number", description: "Canvas width in px (default 1280)." },
+          height: { type: "number", description: "Canvas height in px (default 760)." },
+          background_color: { type: "string", description: "Canvas fill hex color when clear is true." },
+          background: { type: "string", description: "Alias for background_color hex fill string." },
+          clear: { type: "boolean", description: "Clear canvas before draw (default true)." },
+          finish: { type: "string", enum: ["clean", "hand_drawn", "painterly"], description: "Stroke texture finish ('painterly' is Windows-only)." },
+          image_path: { type: "string", description: "Input or overlay image file path." },
+          base_image_path: { type: "string", description: "Base image path for regional composite." },
+          layers: { type: "array", items: { type: "object" }, description: "Layer descriptors for multi-layer composite." },
+          region: { type: "array", items: { type: "number" }, description: "Composite edit box [x, y, w, h] in px or 0..1 fractions." },
+          feather: { type: "number", description: "Soft edge feather radius in px." },
+          mask_shape: { type: "string", enum: ["rounded", "ellipse", "rect"], description: "Composite region mask shape (default 'rounded')." },
+          blend_mode: { type: "string", enum: ["normal", "multiply", "darken", "screen"], description: "Layer blend mode (default 'normal')." },
+          opacity: { type: "number", description: "Layer/stroke opacity 1..100." },
+          target_app: { type: "string", description: "Editor app name/binary to open result in." },
+          output_path: { type: "string", description: "Output path in temp dir (always written as PNG bytes)." },
+          open_in_paint: { type: "boolean", description: "Open finished PNG in editor (default true)." },
+          commands_file: { type: "string", description: "Path to regular non-symlink .json file of draw commands (<= 16 MiB)." },
+          commands_json: { type: "string", description: "Inline JSON string of draw commands." },
+          commands: { type: "array", items: { type: "object" }, description: "Array of vector draw command objects." },
         },
       },
     },
@@ -5636,7 +5852,7 @@ function createEngine(deps) {
   const executeTool = (name, argsObj) => {
     const cfg = readPcConfig(platform, envObj, homeDir, fsMod);
     if (!cfg.enabled) {
-      return { ok: false, error: "Управление ПК (Rudex PC) отключено в настройках Rudex → Управление ПК." };
+      return { ok: false, error: "Управление ПК (Rudex PC) отключено в настройках Rudex Studio → Агент → ПК и ADB." };
     }
     const a = argsObj && typeof argsObj === "object" ? argsObj : {};
     if (name === "desktop_windows") return handleWindows(a);
@@ -5667,9 +5883,9 @@ function createEngine(deps) {
         id,
         result: {
           protocolVersion: (msg.params && msg.params.protocolVersion) || "2024-11-05",
-          capabilities: { tools: { listChanged: true } },
+          capabilities: { tools: { listChanged: false } },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION, platform },
-          instructions: `Rudex PC (${platform}, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state, desktop graphics editors, and live local GUI E2E verification — never replace native CLI/code/browser/image-generator/animation tools. Fast loop: observe(format:'compact') once for @eN refs -> batch actions + wait_change + expect_text/expect_window in ONE desktop_run -> use only_if_changed:true with frame_hash/since_hash -> use zoom_rect/coord_space:'norm1000'|'image' only when visual precision is needed. Keep background:true by default.`,
+          instructions: `Rudex PC (${platform}, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state, desktop graphics editors, and live local GUI E2E verification — never replace native CLI/code/browser/image-generator/animation tools. Fast loop: observe() once (format defaults to 'compact') for @eN refs -> batch actions + wait_settle + expect_text/expect_window in ONE desktop_run -> use only_if_changed:true with frame_hash/since_hash (inline defaults to true on screenshot/crop) -> use zoom_rect/coord_space:'norm1000'|'image' only when visual precision is needed. Keep background:true by default.`,
         },
       };
     }
@@ -5683,19 +5899,27 @@ function createEngine(deps) {
       const p = msg.params && typeof msg.params === "object" ? msg.params : {};
       const res = executeTool(String(p.name || ""), p.arguments || {});
       const content = [];
-      let inlineB64 = "";
-      let inlineMime = "image/png";
-      let textPayload = res;
-      if (res && typeof res === "object" && typeof res._inline_image_base64 === "string" && res._inline_image_base64) {
-        inlineB64 = res._inline_image_base64;
-        inlineMime = String(res._inline_image_mime || "image/png");
-        textPayload = Object.assign({}, res);
-        delete textPayload._inline_image_base64;
-        delete textPayload._inline_image_mime;
-      }
+      const inlineImages = [];
+      const stripInlineImages = (node, depth) => {
+        if (!node || typeof node !== "object" || depth > 12) return node;
+        if (Array.isArray(node)) return node.map((item) => stripInlineImages(item, depth + 1));
+        const copy = {};
+        if (typeof node._inline_image_base64 === "string" && node._inline_image_base64) {
+          inlineImages.push({
+            data: node._inline_image_base64,
+            mimeType: String(node._inline_image_mime || "image/png"),
+          });
+        }
+        for (const [k, v] of Object.entries(node)) {
+          if (k === "_inline_image_base64" || k === "_inline_image_mime") continue;
+          copy[k] = stripInlineImages(v, depth + 1);
+        }
+        return copy;
+      };
+      const textPayload = stripInlineImages(res, 0);
       content.push({ type: "text", text: JSON.stringify(textPayload) });
-      if (inlineB64) {
-        content.push({ type: "image", data: inlineB64, mimeType: inlineMime });
+      for (const img of inlineImages) {
+        content.push({ type: "image", data: img.data, mimeType: img.mimeType });
       }
       return {
         jsonrpc: "2.0",

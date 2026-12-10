@@ -222,6 +222,19 @@ namespace WinPilot
             }
             if (action == "paint" || action == "render")
             {
+                string paintImg = JsonLite.GetStr(args, "image_path", JsonLite.GetStr(args, "src_path", JsonLite.GetStr(args, "path", "")));
+                List<object> rawCmds = JsonLite.GetList(args, "commands");
+                bool hasVec = (rawCmds != null && rawCmds.Count > 0) ||
+                              !string.IsNullOrWhiteSpace(JsonLite.GetStr(args, "commands_file", "")) ||
+                              !string.IsNullOrWhiteSpace(JsonLite.GetStr(args, "commands_json", ""));
+                if (string.IsNullOrEmpty(paintImg) && hasVec)
+                {
+                    Dictionary<string, object> badPaint = new Dictionary<string, object>();
+                    badPaint["ok"] = false;
+                    badPaint["error"] = "INVALID_ARGS";
+                    badPaint["detail"] = "desktop_paint action='" + action + "' requires image_path for CIELAB stroke rendering. Use action='draw' for vector commands or action='composite' for layer/region blending.";
+                    return badPaint;
+                }
                 bool previewOnly = JsonLite.GetBool(args, "preview_only", false);
                 return ExecutePreviewOrPaint(uia, args, previewOnly);
             }

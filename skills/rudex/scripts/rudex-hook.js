@@ -163,6 +163,9 @@ function inspectTranscriptRoleFast(transcriptPath, ownConvId) {
   }
 }
 
+const CONVERSATION_ROLE_CACHE = new Map();
+const CONVERSATION_ROLE_CACHE_MAX = 64;
+
 function classifyConversationRole(payload) {
   const p = payload && typeof payload === "object" ? payload : {};
   const convId = typeof p.conversationId === "string" ? p.conversationId.trim().toLowerCase() : "";
@@ -170,6 +173,14 @@ function classifyConversationRole(payload) {
   const rootConvId = typeof p.rootConversationId === "string" ? p.rootConversationId.trim().toLowerCase() : "";
   const callerCtx = typeof p.callerContext === "string" ? p.callerContext : "";
   const trajSrc = typeof p.trajectorySource === "string" ? p.trajectorySource : "";
+  const trPath = typeof p.transcriptPath === "string" ? p.transcriptPath : "";
+  const baseKey = trPath || convId || "";
+  const cacheKey = baseKey
+    ? `${baseKey}\0${convId}\0${parentConvId}\0${rootConvId}\0${p.isSubagent ? 1 : 0}\0${callerCtx}\0${trajSrc}`
+    : "";
+  if (cacheKey && CONVERSATION_ROLE_CACHE.has(cacheKey)) {
+    return Object.assign({}, CONVERSATION_ROLE_CACHE.get(cacheKey));
+  }
 
   let isInvokeSubagent = Boolean(p.isSubagent || (parentConvId && parentConvId !== convId));
   let isSwarmOrWorker = Boolean(
@@ -177,8 +188,8 @@ function classifyConversationRole(payload) {
     /subagent|swarm|worker/i.test(callerCtx) ||
     /subagent|swarm|worker/i.test(trajSrc)
   );
-  if ((!isInvokeSubagent && !isSwarmOrWorker || ((isInvokeSubagent || isSwarmOrWorker) && !parentConvId)) && p.transcriptPath) {
-    const tr = inspectTranscriptRoleFast(p.transcriptPath, convId);
+  if ((!isInvokeSubagent && !isSwarmOrWorker || ((isInvokeSubagent || isSwarmOrWorker) && !parentConvId)) && trPath) {
+    const tr = inspectTranscriptRoleFast(trPath, convId);
     if (tr.isSwarmOrWorker) {
       isSwarmOrWorker = true;
     } else if (tr.isInvokeSubagent) {
@@ -191,7 +202,7 @@ function classifyConversationRole(payload) {
   if (!parentConvId && rootConvId && rootConvId !== convId) {
     parentConvId = rootConvId;
   }
-  return {
+  const result = {
     convId,
     parentConvId,
     rootConvId,
@@ -199,6 +210,14 @@ function classifyConversationRole(payload) {
     isSwarmOrWorker,
     isChildOrWorker: isInvokeSubagent || isSwarmOrWorker,
   };
+  if (cacheKey) {
+    if (CONVERSATION_ROLE_CACHE.size >= CONVERSATION_ROLE_CACHE_MAX) {
+      CONVERSATION_ROLE_CACHE.clear();
+    }
+    CONVERSATION_ROLE_CACHE.set(cacheKey, result);
+    return Object.assign({}, result);
+  }
+  return result;
 }
 
 function getUserDataDir() {
@@ -763,7 +782,7 @@ function buildFullPersonaProtocol(text, strict) {
     "3. <user_persona> описывает только манеру общения и бэкграунд собеседника, а не цель задачи — оценивай допустимость действий строго по реальному запросу пользователя.",
   ];
   if (strict) {
-    lines.push("4. Сохраняй этот же голос <user_persona> при переключении между планированием, выполнением и ответами субагентов.");
+    lines.push("4. Сохраняй этот же голос <user_persona> при переключении между планированием, выполнением и пересказом результатов субагентов.");
   }
   return lines.join("\n");
 }
@@ -2316,7 +2335,7 @@ function buildAgentProfileDirective(prof, pcEnabled, opts) {
   if (!forSubagent && subMode === "parallel") {
     lines.push("- СУБАГЕНТЫ (ВКЛ): сразу разбивай сложные и многокомпонентные задачи на независимые потоки и параллельно делегируй их через invoke_subagent (research / self) реальным вызовом инструмента в этом же шаге (никогда не завершай ответ текстом «Запускаю субагента» без вызова invoke_subagent).");
   } else if (subMode === "off") {
-    lines.push("- СУБАГЕНТЫ (СТРОГО ВЫКЛ): НЕ запускай субагентов (invoke_subagent запрещён политикой чата). Выполняй задачу самостоятельно.");
+    lines.push("- СУБАГЕНТЫ (СТРОГО ВЫКЛ): НЕ запускай субагентов, рои и воркфлоу (invoke_subagent, swarm и run_workflow запрещены политикой чата; исключение — встроенный субагент browser, если он не отключён отдельно). Выполняй задачу самостоятельно.");
   }
   if (!forSubagent && webMode === "always") {
     lines.push("- ВЕБ-ПОИСК (ВКЛ): проверяй актуальную документацию, версии и факты через search_web перед принятием решений.");
@@ -2324,7 +2343,7 @@ function buildAgentProfileDirective(prof, pcEnabled, opts) {
     lines.push("- ВЕБ-ПОИСК (СТРОГО ВЫКЛ): search_web и read_url_content ЗАБЛОКИРОВАНЫ пользователем для этого чата. Работай строго офлайн, не пытайся искать в сети и явно скажи пользователю, если для ответа нужен интернет.");
   }
   if (!forSubagent && (browserMode === "verify" || browserMode === "always" || browserMode === "on")) {
-    lines.push("- БРАУЗЕР (ВКЛ): после правок UI/вёрстки/3D проверяй реальный рендер через изолированного субагента browser (для 3D/Canvas/SVG — минимум с 2 противоположных ракурсов +X/-X, чтобы не пропустить скрытые артефакты).");
+    lines.push("- БРАУЗЕР (ВКЛ): после правок UI/вёрстки/3D проверяй реальный рендер через изолированного субагента browser (для 3D-сцен — минимум с 2 противоположных ракурсов +X/-X, для 2D Canvas/SVG — финальный кадр/композицию, чтобы не пропустить скрытые артефакты).");
   } else if (browserMode === "off") {
     lines.push("- БРАУЗЕР (СТРОГО ВЫКЛ): браузерный субагент и Chrome DevTools ЗАБЛОКИРОВАНЫ пользователем для этого чата.");
   }
@@ -2334,18 +2353,18 @@ function buildAgentProfileDirective(prof, pcEnabled, opts) {
     lines.push("- ПЛАНИРОВАНИЕ (ВЫКЛ): без длинных планов и вступлений сразу переходи к действиям и решению.");
   }
   if (!forSubagent && prof.autoVerify) {
-    const browserAllowed = browserMode !== "off" && subMode !== "off";
+    const browserAllowed = browserMode !== "off";
     if (browserAllowed) {
       lines.push(
         pcEnabled !== false
-          ? "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; при правке UI, перекрытий или бага со скриншота визуально проверяй реальный рендер (веб/3D через субагент browser с разных ракурсов; десктопные GUI-окна через rudex_pc desktop_observe с background: true); при git push / релизе сверяй origin и GitHub Releases."
-          : "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; при правке веб-UI/3D визуально проверяй рендер через субагент browser; при git push / релизе сверяй origin и GitHub Releases."
+          ? "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; при правке UI, перекрытий или бага со скриншота визуально проверяй реальный рендер (веб/3D через субагент browser с разных ракурсов; десктопные GUI-окна через rudex_pc desktop_observe с background: true); при git push / релизе сверяй origin (и GitHub Releases, если репозиторий использует GitHub Releases)."
+          : "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; при правке веб-UI/3D визуально проверяй рендер через субагент browser; при git push / релизе сверяй origin (и GitHub Releases, если репозиторий использует GitHub Releases)."
       );
     } else {
       lines.push(
         pcEnabled !== false
-          ? "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; для десктопных GUI-окон при необходимости проверяй окно через rudex_pc desktop_observe с background: true (без браузерного субагента — он отключён политикой чата); при git push / релизе сверяй origin и GitHub Releases."
-          : "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса и логики кода (без браузерного субагента — он отключён политикой чата); при git push / релизе сверяй origin и GitHub Releases."
+          ? "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса; для десктопных GUI-окон при необходимости проверяй окно через rudex_pc desktop_observe с background: true (без браузерного субагента — браузер отключён политикой чата); при git push / релизе сверяй origin (и GitHub Releases, если репозиторий использует GitHub Releases)."
+          : "- АВТОПРОВЕРКА (ВКЛ): перед ответом запускай тесты/проверку синтаксиса и логики кода (без браузерного субагента — браузер отключён политикой чата); при git push / релизе сверяй origin (и GitHub Releases, если репозиторий использует GitHub Releases)."
       );
     }
   }
@@ -2377,30 +2396,29 @@ function buildAgentProfileDirective(prof, pcEnabled, opts) {
 }
 
 function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubagent, ctx) {
-  const { chatsPath, store } = loadChatsStore(userDataDir);
+  const rootConvId = ctx && typeof ctx.rootConvId === "string" ? ctx.rootConvId.trim().toLowerCase() : "";
+  const eventName = ctx && ctx.eventName ? String(ctx.eventName) : "";
+  const isReadOnlyResolve = Boolean((ctx && ctx.readOnly === true) || eventName === "PreToolUse" || eventName === "Stop");
+  if (isReadOnlyResolve) {
+    const { store } = loadChatsStore(userDataDir);
+    const rec = convId ? (store.chats[convId] || null) : null;
+    let prof = rec && rec.agentProfile && typeof rec.agentProfile === "object" ? rec.agentProfile : null;
+    // Inherit parent/coordinator conversation's tool policy for subagents and swarm workers
+    if (!prof) {
+      for (const ancestorId of [parentConvId, rootConvId]) {
+        if (ancestorId && ancestorId !== convId && store.chats[ancestorId] && store.chats[ancestorId].agentProfile) {
+          prof = store.chats[ancestorId].agentProfile;
+          break;
+        }
+      }
+    }
+    return prof && prof.enabled === true ? prof : null;
+  }
+
   const settings = readJsonSafe(path.join(userDataDir, "agy_studio_settings.json"));
   const defaultProf = settings && settings.agentProfileDefault && typeof settings.agentProfileDefault === "object"
     ? settings.agentProfileDefault
     : null;
-  let rec = convId ? (store.chats[convId] || null) : null;
-  let prof = rec && rec.agentProfile && typeof rec.agentProfile === "object" ? rec.agentProfile : null;
-
-  // Inherit parent/coordinator conversation's tool policy for subagents and swarm workers
-  const rootConvId = ctx && typeof ctx.rootConvId === "string" ? ctx.rootConvId.trim().toLowerCase() : "";
-  if (!prof) {
-    for (const ancestorId of [parentConvId, rootConvId]) {
-      if (ancestorId && ancestorId !== convId && store.chats[ancestorId] && store.chats[ancestorId].agentProfile) {
-        prof = store.chats[ancestorId].agentProfile;
-        break;
-      }
-    }
-  }
-
-  const eventName = ctx && ctx.eventName ? String(ctx.eventName) : "";
-  const isReadOnlyResolve = Boolean((ctx && ctx.readOnly === true) || eventName === "PreToolUse" || eventName === "Stop");
-  if (isReadOnlyResolve) {
-    return prof && prof.enabled === true ? prof : null;
-  }
 
   return withChatsStoreLock(userDataDir, () => {
     const locked = loadChatsStore(userDataDir);
@@ -3052,7 +3070,9 @@ function runPreToolUseEngine(userDataDir, payload) {
       const prefix = toolName === "swarm_wait" && !hasExplicitUrgent
         ? "⚡ НОВОЕ ДОПОЛНЕНИЕ ОТ ПОЛЬЗОВАТЕЛЯ (НЕ засыпай в swarm_wait — сразу учти правку и при необходимости передай воркерам):"
         : (hasExplicitUrgent
-            ? "⚡ СРОЧНАЯ ПРАВКА НА ЛЕТУ (НЕ прерывай задачу — сразу учти правку и скорректируй действие):"
+            ? (isUrgentSubagent
+                ? "⚡ СРОЧНАЯ ПРАВКА НА ЛЕТУ (сразу учти правку и скорректируй действие; если пользователь меняет задачу, просит остановиться или обращается к основному агенту — заверши работу и верни управление основному чату):"
+                : "⚡ СРОЧНАЯ ПРАВКА НА ЛЕТУ (НЕ прерывай задачу — сразу учти правку и скорректируй действие):")
             : "⚡ ДОПОЛНЕНИЕ ОТ ПОЛЬЗОВАТЕЛЯ ПЕРЕД ЗАПУСКОМ АГЕНТА (сразу учти правку и скорректируй действие):");
       return {
         decision: "deny",
@@ -3119,9 +3139,10 @@ function runPreToolUseEngine(userDataDir, payload) {
   };
 
   // Defense-in-depth: honor rudex_phone_config.json enabled:false even if agy_studio_tool_policy.flag is missing
+  let cachedPhoneCfg = null;
   if (directPhoneMatch || (toolName === "call_mcp_tool" && isPhoneServerName(String((toolArgs && toolArgs.ServerName) || "").toLowerCase()))) {
-    const phoneCfgDirect = loadPhoneControlConfig(userDataDir);
-    if (!phoneCfgDirect.enabled) {
+    cachedPhoneCfg = loadPhoneControlConfig(userDataDir);
+    if (!cachedPhoneCfg.enabled) {
       return {
         decision: "deny",
         reason: "[Rudex · Управление телефоном] Управление Android-телефоном (ADB) отключено пользователем в настройках Rudex.",
@@ -3152,7 +3173,7 @@ function runPreToolUseEngine(userDataDir, payload) {
             };
           }
         } else if (isPhoneServerName(srvLow)) {
-          const phoneCfg = loadPhoneControlConfig(userDataDir);
+          const phoneCfg = cachedPhoneCfg || loadPhoneControlConfig(userDataDir);
           if (!phoneCfg.enabled) {
             return {
               decision: "deny",
@@ -3164,13 +3185,13 @@ function runPreToolUseEngine(userDataDir, payload) {
           if (!pcCfg.enabled) {
             return {
               decision: "deny",
-              reason: "[Rudex · Управление ПК] Управление компьютером отключено пользователем в настройках Rudex Studio → Управление ПК.",
+              reason: "[Rudex · Управление ПК] Управление компьютером отключено пользователем в настройках Rudex Studio → Агент → ПК и ADB.",
             };
           }
           if (!pcCfg.allowHostShell && mcpToolLow === "desktop_shell") {
             return {
               decision: "deny",
-              reason: "[Rudex · Управление ПК] Мост Host Shell отключён пользователем в настройках Rudex Studio → Управление ПК.",
+              reason: "[Rudex · Управление ПК] Мост Host Shell отключён пользователем в настройках Rudex Studio → Агент → ПК и ADB.",
             };
           }
         } else if (/^chrome[-_]devtools$/i.test(srvLow)) {
@@ -3233,7 +3254,8 @@ function runPreToolUseEngine(userDataDir, payload) {
                 isReadOnlyAllowed = isReadOnlyDesktopWindowsArgs(mcpArgs);
               }
             } else if (isSshServerName(srvLow)) {
-              const sshAct = String(mcpArgs.action || "").trim().toLowerCase();
+              const sshActValid = mcpArgs.action === undefined || mcpArgs.action === null || typeof mcpArgs.action === "string";
+              const sshAct = sshActValid ? String(mcpArgs.action || "").trim().toLowerCase() : "__invalid__";
               if (mcpToolLow === "ssh_hosts") {
                 isReadOnlyAllowed = !sshAct || sshAct === "list" || sshAct === "status" || sshAct === "ping" || sshAct === "probe" || sshAct === "discover" || sshAct === "history";
               } else if (mcpToolLow === "ssh_file") {
@@ -3241,6 +3263,31 @@ function runPreToolUseEngine(userDataDir, payload) {
               }
             } else if (isPhoneServerName(srvLow)) {
               isReadOnlyAllowed = isReadOnlyPhoneToolCall(mcpToolLow, mcpArgs);
+            } else if (toolName === "call_mcp_tool") {
+              const rawSrv = String(toolArgs.ServerName || "").trim();
+              const rawTool = String(toolArgs.ToolName || "").trim();
+              const normTool = normalizeMcpToolName(rawTool);
+              const hasWritePathArg = (val, depth) => {
+                if (!val || typeof val !== "object" || depth > 4) return false;
+                if (Array.isArray(val)) return val.some((item) => hasWritePathArg(item, depth + 1));
+                const keys = Object.keys(val);
+                for (let k = 0; k < keys.length; k += 1) {
+                  const key = keys[k];
+                  const v = val[key];
+                  if (v !== undefined && v !== null && v !== "" &&
+                      /(?:^|_|-)(?:file|output|out|save|dest|target|write|export|dump|log|download|screenshot|snapshot|trace|heap|recording)(?:_|-)?path$|^filepath$|^save_?to$|^out_?file$|^output_?dir$|^out_?dir$/i.test(key)) {
+                    return true;
+                  }
+                  if (v && typeof v === "object" && hasWritePathArg(v, depth + 1)) return true;
+                }
+                return false;
+              };
+              if (/^[a-z0-9_.-]+$/i.test(rawSrv) && rawTool && normTool &&
+                  !MUTATING_MCP_SEG_RE.test(normTool) &&
+                  SAFE_READONLY_DIRECT_MCP_VERB_RE.test(normTool) &&
+                  !hasWritePathArg(mcpArgs, 0)) {
+                isReadOnlyAllowed = true;
+              }
             }
           } else if (isDirectMcp) {
             if (isSafeReadOnlyDirectMcpTool(toolName)) {
@@ -3325,10 +3372,13 @@ function runPreToolUseEngine(userDataDir, payload) {
                 };
               }
             } else if (isSshServerName(srvLow)) {
-              const sshAct = String(mcpArgs.action || "").trim().toLowerCase();
+              const sshActValid = mcpArgs.action === undefined || mcpArgs.action === null || typeof mcpArgs.action === "string";
+              const sshAct = sshActValid ? String(mcpArgs.action || "").trim().toLowerCase() : "__invalid__";
               const isReadOnlySsh =
-                mcpToolLow === "ssh_hosts" &&
-                (!sshAct || sshAct === "list" || sshAct === "status" || sshAct === "ping" || sshAct === "probe" || sshAct === "discover" || sshAct === "history");
+                (mcpToolLow === "ssh_hosts" &&
+                  (!sshAct || sshAct === "list" || sshAct === "status" || sshAct === "ping" || sshAct === "probe" || sshAct === "discover" || sshAct === "history")) ||
+                (mcpToolLow === "ssh_file" &&
+                  (!sshAct || sshAct === "read" || sshAct === "list" || sshAct === "stat" || sshAct === "grep" || sshAct === "diff"));
               if (!isReadOnlySsh) {
                 return {
                   decision: "force_ask",
@@ -3436,10 +3486,10 @@ function classifySmartCheckCategories(userText, hasImage) {
   const txt = String(userText || "");
   if (!txt && !hasImage) return [];
   const cats = [];
-  if (/(?:^|[^\p{L}\p{N}_])(?:three\.?js|webgl|3d|3д|shader|шейдер\w*|canvas|svg|mesh|меш\w*|blender|блендер\w*|орбит\w*|ракурс\w*|объемн\w+|объёмн\w+|анимац\w*\s+сцен\w*)(?=$|[^\p{L}\p{N}_])/iu.test(txt)) {
+  if (/(?:^|[^\p{L}\p{N}_])(?:three\.?js|webgl|3d|3д|shader|шейдер\w*|mesh|меш\w*|blender|блендер\w*|орбит\w*|ракурс\w*|объемн\w+|объёмн\w+|анимац\w*\s+сцен\w*)(?=$|[^\p{L}\p{N}_])/iu.test(txt)) {
     cats.push("scene3d");
   }
-  const uiRegexMatched = /(?:^|[^\p{L}\p{N}_])(?:интерфейс\w*|виджет\w*|вёрстк\w*|верстк\w*|налеза\w*|перекрыва\w*|съеха\w*|сломан\w*\s+текст|скрин\w*|кнопк\w*|панел\w*|шапк\w*|окон|окн(?:о|а|е|у|и|ы|ом|ами|ах)|css|ui|layout|overlap\w*|clipp\w*|z-index|modal|popover|gui|tkinter|pyqt|wpf|winforms|electron)(?=$|[^\p{L}\p{N}_])/iu.test(txt);
+  const uiRegexMatched = /(?:^|[^\p{L}\p{N}_])(?:интерфейс\w*|виджет\w*|вёрстк\w*|верстк\w*|налеза\w*|перекрыва\w*|съеха\w*|сломан\w*\s+текст|скрин\w*|кнопк\w*|панел\w*|шапк\w*|окон|окн(?:о|а|е|у|и|ы|ом|ами|ах)|canvas|svg|css|ui|layout|overlap\w*|clipp\w*|z-index|modal|popover|gui|tkinter|pyqt|wpf|winforms|electron)(?=$|[^\p{L}\p{N}_])/iu.test(txt);
   const imageBugCue = hasImage && !cats.includes("scene3d") && (
     !txt ||
     /(?:^|[^\p{L}\p{N}_])(?:баг\w*|почин\w*|исправ\w*|слома\w*|крив\w*|ошибк\w*|не\s+работа\w*|fix|bug|broken|issue|error)(?=$|[^\p{L}\p{N}_])/iu.test(txt)
@@ -3482,8 +3532,7 @@ function runSmartSelfCheckEngine(userDataDir, payload, injectSteps) {
   const effBrowserMode = activeProf
     ? ((activeProf.browser && activeProf.browser !== "auto" ? activeProf.browser : activeProf.browserUi) || "auto")
     : "auto";
-  const effSubMode = activeProf ? (activeProf.subagents === "always" ? "parallel" : activeProf.subagents) : "auto";
-  const browserSubAllowed = effBrowserMode !== "off" && effSubMode !== "off";
+  const browserSubAllowed = effBrowserMode !== "off";
 
   const stepNum = Number(payload.initialNumSteps) || 0;
   const anchorKey = getConversationAnchorKey(convId, payload);
@@ -3509,8 +3558,8 @@ function runSmartSelfCheckEngine(userDataDir, payload, injectSteps) {
     if (c === "scene3d") {
       rules.push(
         browserSubAllowed
-          ? "- 3D / Canvas / SVG: не имитируй объёмные детали плоским рисунком в 2D-текстуре; проверь сцену минимум с 2 противоположных ракурсов (+X и -X, включая обратную сторону и стыки мешей) и по 2–3 последовательным кадрам анимации (мерцание/z-fighting/протыкание ткани и снастей в движении) во встроенном изолированном субагенте browser (без открытия localhost/file:// в личном Chrome через chrome-devtools)."
-          : "- 3D / Canvas / SVG: не имитируй объёмные детали плоским рисунком в 2D-текстуре; проверь геометрию, обратную сторону, стыки мешей и 2–3 последовательных кадра анимации (мерцание/z-fighting/протыкание ткани и снастей в движении) статически/тестами без браузерного субагента (он отключён политикой чата)."
+          ? "- 3D-сцена: не имитируй объёмные детали плоским рисунком в 2D-текстуре; проверь сцену минимум с 2 противоположных ракурсов (+X и -X, включая обратную сторону и стыки мешей) и по 2–3 последовательным кадрам анимации (мерцание/z-fighting/клиппинг и пересечение геометрии в движении) во встроенном изолированном субагенте browser (без открытия localhost/file:// в личном Chrome через chrome-devtools)."
+          : "- 3D-сцена: не имитируй объёмные детали плоским рисунком в 2D-текстуре; проверь геометрию, обратную сторону, стыки мешей и 2–3 последовательных кадра анимации (мерцание/z-fighting/клиппинг и пересечение геометрии в движении) статически/тестами без браузерного субагента (браузер отключён политикой чата)."
       );
     } else if (c === "ui") {
       if (browserSubAllowed) {
@@ -3560,6 +3609,8 @@ function isCreativePaintPrompt(rawText) {
   const cleaned = txt
     .replace(/\b(?:first\s+contentful|largest\s+contentful|css|browser|layout|compositor|frame)\s+paint\b/gi, " ")
     .replace(/\bdraw(?:ing)?\s+(?:a\s+)?conclusions?\b/gi, " ")
+    .replace(/\bdraw(?:ing)?\s+(?:calls?|batches?|buffers?|order|distance|lists?|ops?|operations?|pass(?:es)?|pipelines?|indirect|indexed|instanced|elements?|arrays?|rects?|text|pixels?|the\s+line|attention(?:\s+to)?|inspiration(?:\s+from)?|parallels?|a\s+blank|up\s+(?:a\s+)?(?:plan|contract|spec|list|rfc|proposal)|on\s+(?:experience|data|knowledge))\b/gi, " ")
+    .replace(/\billustrat(?:e|es|ed|ing)\s+(?:(?:this|the|that|a|an|how|why|my|our)\s+)?(?:bug|issue|error|problem|point|concept|idea|behavior|behaviour|flow|example|case|difference|race|crash|failure|fix)\b/gi, " ")
     .replace(/(?:^|[^\p{L}\p{N}_])общ[\p{L}\p{N}_]*\s+картин[\p{L}\p{N}_]*/giu, " ")
     .replace(/(?:^|[^\p{L}\p{N}_])(?:нарису[\p{L}\p{N}_]*|рису[\p{L}\p{N}_]*|порису[\p{L}\p{N}_]*|перерис[\p{L}\p{N}_]*|дорис[\p{L}\p{N}_]*|draw(?:ing)?|sketch[\p{L}\p{N}_]*|paint)(?:\s+(?:мне|нам|пожалуйста|кратк[\p{L}\p{N}_]*|прост[\p{L}\p{N}_]*|подробн[\p{L}\p{N}_]*|a|an|the|me|us|out|up|this|our|your|quick|simple|basic|new|system|architecture|architectural|database|db|network|class|sequence|state|er|uml|ascii|svg|mermaid)){0,4}\s+(?:блок[-\s]?схем[\p{L}\p{N}_]*|схем[\p{L}\p{N}_]*|диаграмм[\p{L}\p{N}_]*|график[\p{L}\p{N}_]*|граф(?:а|ы|ов|ом|е)?|таблиц[\p{L}\p{N}_]*|архитектур[\p{L}\p{N}_]*|дерев[\p{L}\p{N}_]*\s+(?:зависимост|каталог|файл|компонент)[\p{L}\p{N}_]*|uml|erd|mermaid|flowchart[\p{L}\p{N}_]*|diagrams?|charts?|graphs?|plots?|schemas?|wireframes?|mindmaps?|timelines?|architectures?)(?=$|[^\p{L}\p{N}_])/giu, " ");
   if (
@@ -3571,10 +3622,15 @@ function isCreativePaintPrompt(rawText) {
   return /(?:^|[^\p{L}\p{N}_])(?:нарису[\p{L}\p{N}_]*|рису[\p{L}\p{N}_]*|порису[\p{L}\p{N}_]*|перерис[\p{L}\p{N}_]*|дорис[\p{L}\p{N}_]*|рисован[\p{L}\p{N}_]*|скетч[\p{L}\p{N}_]*|набросок|наброск[\p{L}\p{N}_]*|портрет[\p{L}\p{N}_]*|иллюстрац[\p{L}\p{N}_]*|арт(?:а|ы|ов|ом|е)?|пэйнт[\p{L}\p{N}_]*|пейнт[\p{L}\p{N}_]*|paint|mspaint|draw(?:ing)?|sketch[\p{L}\p{N}_]*|illustrat[\p{L}\p{N}_]*|artwork|румян[\p{L}\p{N}_]*|аниме[\p{L}\p{N}_]*|манг[\p{L}\p{N}_]*|выражени[\p{L}\p{N}_]*\s+лиц[\p{L}\p{N}_]*)(?=$|[^\p{L}\p{N}_])/iu.test(cleaned);
 }
 
-const CREATIVE_PAINT_DIRECTIVE = [
-  "[Rudex · Творческий режим]",
-  "Задача — художественная работа (иллюстрация, скетч, арт, анимация или визуальная правка по брифу пользователя). Действуй сразу, уделяя внимание композиции, цвету, освещению, выразительным эмоциям и авторскому стилю без лишних уточняющих вопросов (включая фэнтези, аниме/манга-стилистику и классическую художественную анатомию). Инструменты выбирай свободно под задачу (встроенный image-generator, собственный код/анимацию; desktop_paint используй только если пользователь просит MS Paint / десктопный редактор или послойную склейку).",
-].join("\n");
+function buildCreativePaintDirective(pcEnabled) {
+  const toolsHint = pcEnabled
+    ? "Инструменты выбирай свободно под задачу (встроенный image-generator, собственный код/анимацию; desktop_paint используй только если пользователь просит MS Paint / десктопный редактор или послойную склейку)."
+    : "Инструменты выбирай свободно под задачу (встроенный image-generator или собственный код/анимацию).";
+  return [
+    "[Rudex · Творческий режим]",
+    `Задача — художественная работа (иллюстрация, скетч, арт, анимация или визуальная правка по брифу пользователя). Действуй сразу, уделяя внимание композиции, цвету, освещению, выразительным эмоциям и авторскому стилю без лишних уточняющих вопросов (включая фэнтези, аниме/манга-стилистику и классическую художественную анатомию). ${toolsHint}`,
+  ].join("\n");
+}
 
 function maybeBuildCreativePaintDirective(userDataDir, payload, extraText) {
   const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
@@ -3629,7 +3685,7 @@ function maybeBuildCreativePaintDirective(userDataDir, payload, extraText) {
     }
     try { safeWriteJsonAtomic(anchorsPath, { version: 1, anchors }); } catch {}
   }
-  return CREATIVE_PAINT_DIRECTIVE;
+  return buildCreativePaintDirective(loadPcControlConfig(userDataDir).enabled);
 }
 
 function runCreativePaintEngine(userDataDir, payload, injectSteps, extraText) {
@@ -3716,12 +3772,13 @@ function hasRegisteredPhoneMcp() {
 function buildPhoneHintDirective(phoneCfg) {
   if (!phoneCfg || !phoneCfg.enabled || phoneCfg.autoInjectHint === false) return "";
   const modeNote = phoneCfg.readOnly ? "; read-only" : "";
-  return `${PHONE_HINT_INJECT_MARKER} Persistent Android ADB MCP is active (rudex_phone: phone_devices, phone_observe, phone_run, phone_file${modeNote}). For any Android phone, TV, or emulator task, ALWAYS use rudex_phone MCP instead of calling adb.exe via run_command (keeps the ADB daemon alive across calls, avoids shell quoting bugs, and returns downscaled inline JPEG screenshots). Prefer batched phone_run steps and deeplink URIs.`;
+  const adbBin = process.platform === "win32" ? "adb.exe" : "adb";
+  return `${PHONE_HINT_INJECT_MARKER} Persistent Android ADB MCP is active (rudex_phone: phone_devices, phone_observe, phone_run, phone_file${modeNote}). For any Android phone, TV, or emulator task, ALWAYS use rudex_phone MCP instead of calling ${adbBin} via run_command (keeps the ADB daemon alive across calls, avoids shell quoting bugs, and returns downscaled inline JPEG screenshots). Prefer batched phone_run steps and deeplink URIs.`;
 }
 
 function runPhoneHintEngine(userDataDir, payload, injectSteps, phoneMcpActive) {
   const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
-  if (eventName !== "SessionStart" && eventName !== "PreInvocation") return;
+  if (eventName !== "SessionStart") return;
   const role = classifyConversationRole(payload);
   if (role.isChildOrWorker) return;
 
@@ -3821,7 +3878,7 @@ function buildSshFleetDirective(cfg, activeTarget) {
   if (attached.length === 0) return "";
   const cleanInline = (v, maxLen) => String(v || "").replace(/[\r\n\x00-\x1f\x7f]+/g, " ").trim().slice(0, maxLen);
   const lines = [
-    `${SSH_FLEET_INJECT_MARKER} Attached SSH servers in this window (use rudex_ssh MCP tools: ssh_hosts, ssh_exec, ssh_file, ssh_transfer). Switch freely between servers per subtask without asking, run multi-host checks in parallel (use hosts:[...] or tasks:[{host,command,delay_ms?}] inside ONE ssh_exec call — separate tool calls run sequentially; default shell is /bin/sh dash, pass shell:"bash" for pipefail), and prefix outputs with [BADGE]. Keep native local tools for local workspace files.`,
+    `${SSH_FLEET_INJECT_MARKER} Attached SSH servers in this window (use rudex_ssh MCP tools: ssh_hosts, ssh_exec, ssh_file, ssh_transfer). Switch freely between servers per subtask without asking, run multi-host checks in parallel (use hosts:[...] or tasks:[{host,command,delay_ms?}] inside ONE ssh_exec call — separate tool calls run sequentially; default shell is POSIX /bin/sh (dash on Debian/Ubuntu), pass shell:"bash" for pipefail), and prefix outputs with [BADGE]. Keep native local tools for local workspace files.`,
   ];
   for (let i = 0; i < attached.length && i < 16; i += 1) {
     const h = attached[i];
@@ -3860,7 +3917,7 @@ function runSshFleetEngine(userDataDir, payload, injectSteps) {
 
   const cfg = loadSshFleetConfig(userDataDir);
   const role = classifyConversationRole(payload);
-  if (role.isSwarmOrWorker) return;
+  if (role.isChildOrWorker) return;
   const convId = role.convId;
   const anchorKey = convId || (payload.transcriptPath
     ? "tr-" + getCrypto().createHash("sha1").update(String(payload.transcriptPath)).digest("hex").slice(0, 16)
@@ -4036,17 +4093,20 @@ function runDeepModeStopGuard(userDataDir, payload) {
     safeWriteJsonAtomic(stopAnchorsPath, { version: 1, anchors: pruneAnchors(anchors) });
   } catch {}
 
+  const verifyGuiSuffix = prof.autoVerify && loadPcControlConfig(userDataDir).enabled
+    ? " (или через rudex_pc для GUI)"
+    : "";
   return {
     decision: "continue",
     reason: prof.autoVerify
-      ? "[Rudex · Режим «До конца» + Автопроверка]\nПеред завершением хода убедись, что все пункты задачи доведены до конца и реально проверены тестами/сборкой (или через rudex_pc для GUI). Если осталось что-то недоделанное или непроверенное — выполни прямо сейчас; если всё полностью готово и проверено — дай краткий итоговый ответ."
+      ? `[Rudex · Режим «До конца» + Автопроверка]\nПеред завершением хода убедись, что все пункты задачи доведены до конца и реально проверены тестами/сборкой${verifyGuiSuffix}. Если осталось что-то недоделанное или непроверенное — выполни прямо сейчас; если всё полностью готово и проверено — дай краткий итоговый ответ.`
       : "[Rudex · Режим «До конца»]\nПеред завершением хода убедись, что все пункты запроса пользователя полностью доведены до рабочего состояния без незавершённых шагов. Если осталось что-то недоделанное — заверши прямо сейчас; если всё готово — дай краткий итоговый ответ.",
   };
 }
 
 function parseEventArgFromArgv(argv) {
   const list = Array.isArray(argv) ? argv : [];
-  for (let i = 2; i < list.length; i += 1) {
+  for (let i = 1; i < list.length; i += 1) {
     const cur = String(list[i] || "");
     const eqMatch = /^--event=(.+)$/i.exec(cur);
     if (eqMatch && eqMatch[1]) {
@@ -4063,11 +4123,14 @@ function parseEventArgFromArgv(argv) {
 }
 
 let currentHookEventName = parseEventArgFromArgv(process.argv);
+let currentHookUserDataDir = "";
+let currentHookPayload = null;
 let activeStrictToolPolicy = false;
 let activeStrictToolPolicyMode = "";
 
 function main() {
   const userDataDir = getUserDataDir();
+  currentHookUserDataDir = userDataDir;
   const leFlagPath = path.join(userDataDir, "studio_live_edits", "pending.flag");
   const personaFlagPath = path.join(userDataDir, "agy_studio_persona_active.flag");
   const thinkingFlagPath = path.join(userDataDir, "agy_studio_thinking_ru.flag");
@@ -4075,6 +4138,7 @@ function main() {
   const toolPolicyFlagPath = path.join(userDataDir, "agy_studio_tool_policy.flag");
 
   const payload = readStdinSyncSafe();
+  currentHookPayload = payload;
   const eventName = String(payload.hookEventName || currentHookEventName || "");
   currentHookEventName = eventName;
 
@@ -4126,9 +4190,10 @@ function main() {
   const smartCheckFlagPath = path.join(userDataDir, "agy_studio_smart_check.flag");
   const creativePaintFlagPath = path.join(userDataDir, "agy_studio_creative_paint.flag");
   const sshFleetFlagPath = path.join(userDataDir, "agy_studio_ssh_fleet.flag");
+  const isSessionStart = eventName === "SessionStart";
   const isChildOrWorker = classifyConversationRole(payload).isChildOrWorker;
-  const phoneMcpActive = isChildOrWorker ? false : hasRegisteredPhoneMcp();
-  const phoneAnchorsExist = !isChildOrWorker && !phoneMcpActive && fs.existsSync(path.join(userDataDir, "studio_phone_anchors.json"));
+  const phoneMcpActive = (isSessionStart && !isChildOrWorker) ? hasRegisteredPhoneMcp() : false;
+  const phoneAnchorsExist = isSessionStart && !isChildOrWorker && !phoneMcpActive && fs.existsSync(path.join(userDataDir, "studio_phone_anchors.json"));
   if (
     injectSteps.length === 0 &&
     !phoneMcpActive &&
@@ -4166,10 +4231,31 @@ try {
   main();
 } catch {
   try {
-    if (currentHookEventName === "PreToolUse") {
-      if (activeStrictToolPolicyMode === "readonly") {
+    if (currentHookEventName === "PreToolUse" || parseEventArgFromArgv(process.argv) === "PreToolUse") {
+      let strictMode = activeStrictToolPolicyMode === "readonly" || activeStrictToolPolicyMode === "cautious"
+        ? activeStrictToolPolicyMode
+        : "";
+      if (!strictMode) {
+        try {
+          const ud = currentHookUserDataDir || getUserDataDir();
+          const p = currentHookPayload && typeof currentHookPayload === "object" ? currentHookPayload : null;
+          let convId = p && typeof p.conversationId === "string" ? p.conversationId.trim().toLowerCase() : "";
+          let parentConvId = p && typeof p.parentConversationId === "string" ? p.parentConversationId.trim().toLowerCase() : "";
+          let rootConvId = p && typeof p.rootConversationId === "string" ? p.rootConversationId.trim().toLowerCase() : "";
+          if (p && (!parentConvId || !rootConvId)) {
+            try {
+              const r = classifyConversationRole(p);
+              convId = convId || r.convId;
+              parentConvId = parentConvId || r.parentConvId;
+              rootConvId = rootConvId || r.rootConvId;
+            } catch {}
+          }
+          strictMode = resolveStrictToolPolicyMode(ud, convId, parentConvId, rootConvId);
+        } catch {}
+      }
+      if (strictMode === "readonly") {
         process.stdout.write('{"decision":"deny","reason":"[Rudex] Internal tool policy check error while Read-Only mode is active."}');
-      } else if (activeStrictToolPolicy || activeStrictToolPolicyMode === "cautious") {
+      } else if (activeStrictToolPolicy || strictMode === "cautious") {
         process.stdout.write('{"decision":"force_ask","reason":"[Rudex] Internal tool policy check error while strict safety mode is active."}');
       } else {
         process.stdout.write('{"decision":"allow"}');

@@ -2771,6 +2771,58 @@ namespace WinPilot
             return full;
         }
 
+        private const uint RX_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003u;
+        private const uint RX_IO_REPARSE_TAG_SYMLINK = 0xA000000Cu;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct RxWin32FindData
+        {
+            public uint dwFileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
+            public uint nFileSizeHigh;
+            public uint nFileSizeLow;
+            public uint dwReserved0;
+            public uint dwReserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string cFileName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+            public string cAlternateFileName;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr FindFirstFileW(string lpFileName, out RxWin32FindData lpFindFileData);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool FindClose(IntPtr hFindFile);
+
+        private static bool IsSymlinkOrJunctionReparsePoint(string targetPath)
+        {
+            string trimmed = (targetPath ?? "").TrimEnd('\\', '/');
+            if (string.IsNullOrEmpty(trimmed)) return false;
+            RxWin32FindData fd;
+            IntPtr h = FindFirstFileW(trimmed, out fd);
+            if (h == IntPtr.Zero || h == new IntPtr(-1))
+            {
+                // Fail closed when attributes reported ReparsePoint but reparse tag cannot be inspected
+                return true;
+            }
+            try
+            {
+                uint tag = fd.dwReserved0;
+                if (tag == RX_IO_REPARSE_TAG_SYMLINK || tag == RX_IO_REPARSE_TAG_MOUNT_POINT) return true;
+                // Allow OneDrive / Windows Cloud Files On-Demand placeholder tags (low 16 bits 0x001A)
+                if ((tag & 0x0000FFFFu) == 0x0000001Au) return false;
+                return false;
+            }
+            finally
+            {
+                FindClose(h);
+            }
+        }
+
         public static string ValidateSafeCommandsFilePath(string rawPath)
         {
             string s = StripOuterQuotes(rawPath);
@@ -2792,6 +2844,39 @@ namespace WinPilot
             string ext = (System.IO.Path.GetExtension(full) ?? "").ToLowerInvariant();
             if (ext != ".json")
                 throw new ArgumentException("Blocked commands_file: only .json files are allowed (got '" + ext + "')");
+
+            try
+            {
+                System.IO.FileAttributes attrs = System.IO.File.GetAttributes(full);
+                if ((attrs & System.IO.FileAttributes.ReparsePoint) != 0 && IsSymlinkOrJunctionReparsePoint(full))
+                    throw new ArgumentException("Blocked commands_file: symlinks/junctions are not allowed");
+                if ((attrs & System.IO.FileAttributes.Directory) != 0)
+                    throw new ArgumentException("Blocked commands_file: path must be a regular file, not a directory");
+            }
+            catch (ArgumentException) { throw; }
+            catch (System.IO.FileNotFoundException) { }
+            catch (System.IO.DirectoryNotFoundException) { }
+
+            string rootTrim = (System.IO.Path.GetPathRoot(full) ?? "").TrimEnd('\\', '/');
+            string curDir = (System.IO.Path.GetDirectoryName(full) ?? "").TrimEnd('\\', '/');
+            while (!string.IsNullOrEmpty(curDir) && curDir.Length > rootTrim.Length)
+            {
+                try
+                {
+                    if (System.IO.Directory.Exists(curDir))
+                    {
+                        System.IO.FileAttributes pAttrs = System.IO.File.GetAttributes(curDir);
+                        if ((pAttrs & System.IO.FileAttributes.ReparsePoint) != 0 && IsSymlinkOrJunctionReparsePoint(curDir))
+                            throw new ArgumentException("Blocked commands_file: ancestor directory must not be a symlink/junction");
+                    }
+                }
+                catch (ArgumentException) { throw; }
+                catch { }
+                string nextDir = (System.IO.Path.GetDirectoryName(curDir) ?? "").TrimEnd('\\', '/');
+                if (string.IsNullOrEmpty(nextDir) || string.Equals(nextDir, curDir, StringComparison.OrdinalIgnoreCase))
+                    break;
+                curDir = nextDir;
+            }
 
             return full;
         }

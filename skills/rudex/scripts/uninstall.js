@@ -169,6 +169,7 @@ function stripRudexMcpEntries(mcpJsonPath, opts) {
       }
     }
     if (!dirty) return false;
+    if (opts && opts.dryRun) return true;
     const tmpPath = `${mcpJsonPath}.rudex-tmp-${process.pid}-${Date.now()}`;
     const serialized = JSON.stringify(obj, null, 2) + "\n";
     try {
@@ -247,6 +248,160 @@ function runUninstall(options = {}) {
   const shouldRemovePlugin = options.keepPlugin === true
     ? false
     : (typeof options.removePlugin === "boolean" ? options.removePlugin : true);
+  const isDryRun = Boolean(options.dryRun);
+  const voiceFlagKeys = ["enable-audio-transcription", "enable-dictation-rework", "__rudexVoiceStt", "streamingAudioFeature"];
+  const runtimeFlags = [
+    path.join(userDataDir, "agy_studio_persona_active.flag"),
+    path.join(userDataDir, "agy_studio_thinking_ru.flag"),
+    path.join(userDataDir, "agy_studio_agent_profile.flag"),
+    path.join(userDataDir, "agy_studio_tool_policy.flag"),
+    path.join(userDataDir, "agy_studio_smart_check.flag"),
+    path.join(userDataDir, "agy_studio_creative_paint.flag"),
+    path.join(userDataDir, "agy_studio_perf_agent.flag"),
+    path.join(userDataDir, "agy_studio_ssh_fleet.flag"),
+    path.join(userDataDir, "rudex_pc_config.json"),
+    path.join(userDataDir, "rudex_ssh_config.json"),
+    path.join(userDataDir, "rudex_ssh_chat_targets.json"),
+    path.join(userDataDir, "rudex_phone_config.json"),
+    path.join(userDataDir, "rudex_resume_chat.json"),
+    path.join(userDataDir, "studio_phone_anchors.json"),
+    path.join(userDataDir, "studio_ssh_anchors.json"),
+    path.join(userDataDir, "rudex_os_summon.json"),
+    path.join(userDataDir, "rudex_os_summon_agent.json"),
+    path.join(userDataDir, "rudex_auto_repatch.json"),
+    path.join(userDataDir, "rudex_repatch_state.json"),
+    path.join(userDataDir, "studio_os_anchors.json"),
+    path.join(userDataDir, "studio_persona_anchors.json"),
+    path.join(userDataDir, "studio_agent_anchors.json"),
+    path.join(userDataDir, "studio_smart_check_anchors.json"),
+    path.join(userDataDir, "studio_creative_paint_anchors.json"),
+    path.join(userDataDir, "studio_thinking_anchors.json"),
+    path.join(userDataDir, "studio_deep_stop_anchors.json"),
+    path.join(userDataDir, "studio_live_edits", "pending.flag"),
+    path.join(userDataDir, "rudex-quota-notify.js"),
+    path.join(userDataDir, "rudex-quota-notify-payload.json"),
+    path.join(userDataDir, "rudex-quota-notify.sh"),
+  ];
+  const ruleFiles = [
+    path.join(pluginsBase, "rudex", "rules", "AGENTS.md"),
+    path.join(pluginsBase, "rudex", "rules", "rudex-pc.md"),
+    path.join(pluginsBase, "rudex", "hooks.json"),
+    path.join(pluginsBase, "rudex", "mcp_config.json"),
+    path.join(pluginsBase, "antigravity-ru", "rules", "AGENTS.md"),
+    path.join(pluginsBase, "antigravity-ru", "hooks.json"),
+    path.join(pluginsBase, "antigravity-ru", "mcp_config.json"),
+    path.join(geminiConfigDir, "rules", "antigravity-ru-persona.md"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_pc"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_ssh"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_phone"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "winpilot_winpilot-desktop"),
+  ];
+  if (isDryRun) {
+    const actions = [];
+    const note = (msg) => {
+      actions.push(msg);
+      console.log(`[dry-run] ${msg}`);
+    };
+    const scanWatchers = (dirPath) => {
+      if (!dirPath || !fs.existsSync(dirPath)) return;
+      try {
+        for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+          if ((ent.isFile() || ent.isSymbolicLink()) && WATCHER_FILE_PATTERNS.some((re) => re.test(ent.name))) {
+            note(`Would remove watcher artifact: ${path.join(dirPath, ent.name)}`);
+          }
+        }
+      } catch (_e) {}
+    };
+    if (info.found) {
+      const backups = findBackups(info.resourcesDir);
+      if (!fs.existsSync(info.asarPath) && backups.length > 0) {
+        note(`Would verify and restore stock app.asar from backup ${backups[0].name} -> ${info.asarPath}`);
+      } else if (fs.existsSync(info.asarPath)) {
+        note(`Would keep verified stock app.asar: ${info.asarPath}`);
+      }
+      if (fs.existsSync(info.appDir)) note(`Would remove patched app dir: ${info.appDir}`);
+      try {
+        for (const name of fs.readdirSync(info.resourcesDir)) {
+          if (STALE_RESOURCE_ARTIFACT_RE.test(name)) {
+            note(`Would remove stale artifact: ${path.join(info.resourcesDir, name)}`);
+          }
+        }
+      } catch (_e) {}
+      for (const b of backups) note(`Would remove backup: ${b.name}`);
+    } else {
+      note("Antigravity installation directory not detected; would clean flags & rules only.");
+    }
+    if (!options.resourcesOnly) {
+      scanWatchers(effTmp);
+      scanWatchers(userDataDir);
+      scanWatchers(path.join(userDataDir, "rudex-watchers"));
+      try {
+        if (fs.existsSync(effTmp)) {
+          for (const ent of fs.readdirSync(effTmp, { withFileTypes: true })) {
+            if (ent.isDirectory() && /^(?:rudex-act-|rudex-post-upd-)/.test(ent.name)) {
+              scanWatchers(path.join(effTmp, ent.name));
+            }
+          }
+        }
+      } catch (_e) {}
+      const desktopCmd = path.join(effHome, "Desktop", "Rudex-Apply-Restart.cmd");
+      if (fs.existsSync(desktopCmd)) note(`Would remove desktop restart shortcut: ${desktopCmd}`);
+      if (!options.skipProcessKill) {
+        note("Would stop lingering Rudex watcher, dictation, PC engine, and rudex-ssh/rudex-phone helper processes.");
+        note("Would remove offline quota-reset scheduled task/unit if registered.");
+      }
+      for (const f of runtimeFlags) {
+        if (fs.existsSync(f)) note(`Would remove runtime flag: ${f}`);
+      }
+      try {
+        const appStoragePath = path.join(userDataDir, "app_storage.json");
+        if (fs.existsSync(appStoragePath)) {
+          const storageObj = JSON.parse(fs.readFileSync(appStoragePath, "utf8"));
+          const rawOverrides = storageObj && typeof storageObj === "object" && !Array.isArray(storageObj)
+            ? storageObj["jetski.developer.customFlagOverrides"]
+            : "";
+          if (typeof rawOverrides === "string") {
+            const parsedFlags = JSON.parse(rawOverrides);
+            if (parsedFlags && typeof parsedFlags === "object" && !Array.isArray(parsedFlags) && voiceFlagKeys.some((k) => Object.prototype.hasOwnProperty.call(parsedFlags, k))) {
+              note(`Would clean voice flag override in ${appStoragePath}`);
+            }
+          }
+        }
+      } catch (_e) {}
+      for (const r of ruleFiles) {
+        if (fs.existsSync(r)) note(`Would remove persona rule/cache: ${r}`);
+      }
+      for (const mcpFile of [
+        path.join(effHome, ".gemini", "antigravity", "mcp_config.json"),
+        path.join(geminiConfigDir, "mcp_config.json"),
+      ]) {
+        if (stripRudexMcpEntries(mcpFile, { platform: effPlatform, dryRun: true })) {
+          note(`Would clean Rudex MCP entries in ${mcpFile}`);
+        }
+      }
+      if (shouldRemovePlugin) {
+        for (const name of ["rudex", "antigravity-ru"]) {
+          const p = path.join(pluginsBase, name);
+          if (fs.existsSync(p)) note(`Would remove plugin: ${p}`);
+        }
+        for (const extraDir of [
+          path.join(effHome, ".gemini", "antigravity", "plugin_data", "rudex"),
+          path.join(effHome, ".gemini", "antigravity", "plugin_data", "antigravity-ru"),
+        ]) {
+          if (fs.existsSync(extraDir)) note(`Would remove plugin data: ${extraDir}`);
+        }
+      } else {
+        const legacyDir = path.join(pluginsBase, "antigravity-ru");
+        if (fs.existsSync(legacyDir)) note(`Would remove legacy plugin: ${legacyDir}`);
+      }
+      if (userDataDir && fs.existsSync(userDataDir)) {
+        note(`Would write uninstall tombstone: ${path.join(userDataDir, "rudex_uninstalled.flag")}`);
+      }
+    }
+    if (actions.length === 0) note("No Rudex files or runtime artifacts detected to remove.");
+    console.log("STATUS=DRY_RUN_OK");
+    return { ok: true, dryRun: true, restored: false, actions };
+  }
   const writeUninstallTombstones = (reason) => {
     const payload = JSON.stringify({ uninstalledAt: new Date().toISOString(), reason: reason || "uninstall" }) + "\n";
     const rudexPluginDir = path.join(pluginsBase, "rudex");
@@ -537,7 +692,7 @@ function runUninstall(options = {}) {
               "-NoProfile",
               "-NonInteractive",
               "-Command",
-              "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='cscript.exe' OR Name='node.exe'\" -ErrorAction SilentlyContinue | Where-Object { ($_.Name -ne 'node.exe' -and $_.CommandLine -match 'rudex-(on-exit-activate|post-app-update)') -or ($_.Name -eq 'node.exe' -and $_.CommandLine -match 'rudex-(ssh|phone)\\.js') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+              "Get-CimInstance Win32_Process -Filter \"Name='wscript.exe' OR Name='cscript.exe' OR Name='node.exe' OR Name='Antigravity.exe'\" -ErrorAction SilentlyContinue | Where-Object { (($_.Name -eq 'wscript.exe' -or $_.Name -eq 'cscript.exe') -and $_.CommandLine -match 'rudex-(on-exit-activate|post-app-update)') -or ($_.Name -eq 'node.exe' -and $_.CommandLine -match '(?:^|[\\s\\x22\\x27\\\\/])rudex-(ssh|phone)\\.js(?:$|[\\s\\x22\\x27])') -or ($_.Name -eq 'Antigravity.exe' -and $_.CommandLine -notmatch '--type=' -and $_.CommandLine -match '(?:^|\\s)--mcp(?:$|\\s)' -and $_.CommandLine -match '(?:^|[\\s\\x22\\x27\\\\/])rudex-(ssh|phone)\\.js(?:$|[\\s\\x22\\x27])') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
             ],
             { stdio: "ignore", windowsHide: true, timeout: 4000 }
           );
@@ -560,37 +715,6 @@ function runUninstall(options = {}) {
   }
 
   // Clean transient persona, agent-profile, tool-policy, PC control, pending live-edit flags, auto-repatch & offline quota alerts
-  const runtimeFlags = [
-    path.join(userDataDir, "agy_studio_persona_active.flag"),
-    path.join(userDataDir, "agy_studio_thinking_ru.flag"),
-    path.join(userDataDir, "agy_studio_agent_profile.flag"),
-    path.join(userDataDir, "agy_studio_tool_policy.flag"),
-    path.join(userDataDir, "agy_studio_smart_check.flag"),
-    path.join(userDataDir, "agy_studio_creative_paint.flag"),
-    path.join(userDataDir, "agy_studio_perf_agent.flag"),
-    path.join(userDataDir, "agy_studio_ssh_fleet.flag"),
-    path.join(userDataDir, "rudex_pc_config.json"),
-    path.join(userDataDir, "rudex_ssh_config.json"),
-    path.join(userDataDir, "rudex_ssh_chat_targets.json"),
-    path.join(userDataDir, "rudex_phone_config.json"),
-    path.join(userDataDir, "studio_phone_anchors.json"),
-    path.join(userDataDir, "studio_ssh_anchors.json"),
-    path.join(userDataDir, "rudex_os_summon.json"),
-    path.join(userDataDir, "rudex_os_summon_agent.json"),
-    path.join(userDataDir, "rudex_auto_repatch.json"),
-    path.join(userDataDir, "rudex_repatch_state.json"),
-    path.join(userDataDir, "studio_os_anchors.json"),
-    path.join(userDataDir, "studio_persona_anchors.json"),
-    path.join(userDataDir, "studio_agent_anchors.json"),
-    path.join(userDataDir, "studio_smart_check_anchors.json"),
-    path.join(userDataDir, "studio_creative_paint_anchors.json"),
-    path.join(userDataDir, "studio_thinking_anchors.json"),
-    path.join(userDataDir, "studio_deep_stop_anchors.json"),
-    path.join(userDataDir, "studio_live_edits", "pending.flag"),
-    path.join(userDataDir, "rudex-quota-notify.js"),
-    path.join(userDataDir, "rudex-quota-notify-payload.json"),
-    path.join(userDataDir, "rudex-quota-notify.sh"),
-  ];
   for (const f of runtimeFlags) {
     if (safeRemove(f)) console.log(`Removed runtime flag: ${f}`);
   }
@@ -604,7 +728,7 @@ function runUninstall(options = {}) {
         const parsedFlags = JSON.parse(storageObj[key]);
         if (parsedFlags && typeof parsedFlags === "object" && !Array.isArray(parsedFlags)) {
           let dirty = false;
-          for (const k of ["enable-audio-transcription", "enable-dictation-rework", "__rudexVoiceStt", "streamingAudioFeature"]) {
+          for (const k of voiceFlagKeys) {
             if (Object.prototype.hasOwnProperty.call(parsedFlags, k)) {
               delete parsedFlags[k];
               dirty = true;
@@ -663,20 +787,6 @@ function runUninstall(options = {}) {
   }
 
   // Clean active persona rule files, hooks.json (prevents SessionStart auto-repatch after uninstall!), MCP config & cached MCP schemas
-  const ruleFiles = [
-    path.join(pluginsBase, "rudex", "rules", "AGENTS.md"),
-    path.join(pluginsBase, "rudex", "rules", "rudex-pc.md"),
-    path.join(pluginsBase, "rudex", "hooks.json"),
-    path.join(pluginsBase, "rudex", "mcp_config.json"),
-    path.join(pluginsBase, "antigravity-ru", "rules", "AGENTS.md"),
-    path.join(pluginsBase, "antigravity-ru", "hooks.json"),
-    path.join(pluginsBase, "antigravity-ru", "mcp_config.json"),
-    path.join(geminiConfigDir, "rules", "antigravity-ru-persona.md"),
-    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_pc"),
-    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_ssh"),
-    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_phone"),
-    path.join(effHome, ".gemini", "antigravity", "mcp", "winpilot_winpilot-desktop"),
-  ];
   for (const r of ruleFiles) {
     if (safeRemove(r)) console.log(`Removed persona rule: ${r}`);
   }
@@ -727,20 +837,61 @@ function runUninstall(options = {}) {
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
+  const allowedFlags = new Set(["--keep-plugin", "--remove-plugin", "--resources-only", "--relaunch", "--dry-run"]);
+  let delaySec = 5;
+  for (let i = 0; i < argv.length; i += 1) {
+    const tok = String(argv[i] || "");
+    if (!tok) continue;
+    if (allowedFlags.has(tok)) continue;
+    if (tok === "--delay") {
+      const next = argv[i + 1];
+      const parsed = next !== undefined ? Number(next) : NaN;
+      if (next === undefined || String(next).startsWith("--") || !Number.isFinite(parsed) || parsed < 0) {
+        console.error(`Invalid or missing value for --delay.`);
+        console.log("STATUS=ERROR");
+        process.exit(1);
+      }
+      delaySec = parsed;
+      i += 1;
+      continue;
+    }
+    if (tok.startsWith("--delay=")) {
+      const rawVal = tok.slice("--delay=".length);
+      const parsed = rawVal !== "" ? Number(rawVal) : NaN;
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        console.error(`Invalid value for --delay: ${rawVal}`);
+        console.log("STATUS=ERROR");
+        process.exit(1);
+      }
+      delaySec = parsed;
+      continue;
+    }
+    if (tok.startsWith("--")) {
+      console.error(`Unknown option: ${tok}. Allowed options: --keep-plugin, --remove-plugin, --resources-only, --relaunch, --delay <sec>, --dry-run`);
+      console.log("STATUS=ERROR");
+      process.exit(1);
+    }
+  }
   const args = new Set(argv);
   const keepPlugin = args.has("--keep-plugin");
   const wantRelaunch = args.has("--relaunch");
-  const delayIdx = argv.indexOf("--delay");
-  const delaySec = delayIdx !== -1 && argv[delayIdx + 1] ? Number(argv[delayIdx + 1]) : 5;
+  const dryRun = args.has("--dry-run");
   // --remove-plugin is accepted as a backwards-compatible no-op alias (full removal is now the default)
   const removePlugin = !keepPlugin;
   const res = runUninstall({
     removePlugin,
     keepPlugin,
     resourcesOnly: args.has("--resources-only"),
+    dryRun,
   });
   if (res && res.ok === false) {
     process.exit(1);
+  }
+  if (dryRun) {
+    if (wantRelaunch) {
+      console.log(`[dry-run] Would schedule detached relaunch (delay ${delaySec}s).`);
+    }
+    process.exit(0);
   }
   if (wantRelaunch && typeof scheduleDetachedRelaunch === "function") {
     const rel = scheduleDetachedRelaunch({ delaySec });

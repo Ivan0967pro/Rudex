@@ -749,7 +749,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.4.3";
+  const versionStr = pkg.version || "6.4.4";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -1214,7 +1214,7 @@ function buildDynamicPreToolUseMatcher(gates) {
     if (gates.browserOff) addAll(INSTALL_PRE_TOOL_USE_BROWSER_OFF_TOKENS);
     if (gates.subagentsOff) addAll(INSTALL_PRE_TOOL_USE_SUBAGENTS_OFF_TOKENS);
     if (gates.mcpPolicy) addAll(INSTALL_PRE_TOOL_USE_MCP_POLICY_TOKENS);
-    if (gates.webSearchFreshness) add("search_web");
+    if (gates.webSearchFreshness) addAll(["search_web", "web_search"]);
   }
   if (Array.isArray(gates.disabledTools)) {
     for (let i = 0; i < gates.disabledTools.length; i += 1) {
@@ -1579,7 +1579,18 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       } catch (_le) {}
       return false;
     })();
-    const wantPcDisabledGate = Boolean(parsedSt && parsedSt.pcControl && parsedSt.pcControl.enabled === false);
+    const wantPcDisabledGate = (() => {
+      try {
+        const pcCfgPath = path.join(userDataDir, "rudex_pc_config.json");
+        if (fs.existsSync(pcCfgPath)) {
+          const parsedPc = JSON.parse(fs.readFileSync(pcCfgPath, "utf8"));
+          if (parsedPc && typeof parsedPc.enabled === "boolean") {
+            return parsedPc.enabled === false;
+          }
+        }
+      } catch (_pce) {}
+      return Boolean(parsedSt && parsedSt.pcControl && parsedSt.pcControl.enabled === false);
+    })();
     const wantPhoneDisabledGate = (() => {
       try {
         const phoneCfgPath = path.join(userDataDir, "rudex_phone_config.json");
@@ -1600,14 +1611,6 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     const wantFreshSearch = Boolean(parsedSt && parsedSt.optimization && parsedSt.optimization.webSearchFreshness === true);
     const smartCheckFlag = path.join(userDataDir, "agy_studio_smart_check.flag");
     const creativePaintFlag = path.join(userDataDir, "agy_studio_creative_paint.flag");
-    const apNeedsShell = (ap) => Boolean(
-      ap && ap.enabled && (
-        ap.readOnly === true ||
-        ap.safetyMode === "readonly" ||
-        ap.safetyMode === "cautious" ||
-        (Array.isArray(ap.disabledTools) && ap.disabledTools.some((t) => String(t || "").trim() === "run_command"))
-      )
-    );
     const extraDisabledTools = new Set();
     const wantMcpGate = Boolean(wantChromeProtect || wantPcDisabledGate || wantPhoneDisabledGate);
     let needPolicy = wantMcpGate;
@@ -1616,7 +1619,6 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     let needWebSearchOff = false;
     let needBrowserOff = false;
     let needSubagentsOff = false;
-    let wantShellGate = Boolean(wantUrgent);
     const inspectActiveProfile = (ap) => {
       if (!ap || !ap.enabled) return;
       const effBrowser = (ap.browser && ap.browser !== "auto" ? ap.browser : ap.browserUi) || "auto";
@@ -1631,7 +1633,6 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       ) {
         needPolicy = true;
       }
-      if (apNeedsShell(ap)) wantShellGate = true;
       if (ap.readOnly === true || ap.safetyMode === "readonly") needReadonly = true;
       else if (ap.safetyMode === "cautious") needCautious = true;
       if (ap.webSearch === "off") needWebSearchOff = true;
@@ -1868,7 +1869,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.4.3";
+    let pkgVer = "6.4.4";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -2488,6 +2489,24 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
   const patchResult = patchElectronShell(stagingDir, preloadSnippet, { stampVersion });
 
   const distDir = path.join(stagingDir, "dist");
+  // Optional idempotent defensive guard for stock Antigravity 2.39.0 crash when entry.view.webContents is undefined during tab/app close
+  const wcvPath = path.join(distDir, "wcvBrowserRegistry.js");
+  if (fs.existsSync(wcvPath)) {
+    const wcvOrig = fs.readFileSync(wcvPath, "utf8");
+    const wcvGuardRe = /(isTabEffectivelyAudible\(entry\)\s*\{\r?\n(?:[ \t]*\/\/[^\r\n]*\r?\n)?[ \t]*)const wc = entry\.view\.webContents;(\r?\n[ \t]*)return Boolean\(!wc\.isDestroyed\(\)\s*&&/;
+    if (!wcvOrig.includes("const wc = entry && entry.view && entry.view.webContents;")) {
+      const wcvUpdated = wcvOrig.replace(
+        wcvGuardRe,
+        '$1const wc = entry && entry.view && entry.view.webContents;$2return Boolean(wc && (typeof wc.isDestroyed !== "function" || !wc.isDestroyed()) &&'
+      );
+      if (wcvUpdated !== wcvOrig) {
+        fs.writeFileSync(wcvPath, wcvUpdated, "utf8");
+        if (patchResult && Array.isArray(patchResult.patchedFiles) && !patchResult.patchedFiles.includes("wcvBrowserRegistry.js")) {
+          patchResult.patchedFiles.push("wcvBrowserRegistry.js");
+        }
+      }
+    }
+  }
   copyI18nDataFiles(distDir, RESOURCES_SRC_DIR, SCRIPTS_SRC_DIR);
   syncProductJsonChecksums(stagingDir);
 
@@ -2536,6 +2555,7 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
 function runDryRun() {
   const info = detectAntigravity();
   if (!info.found) {
+    console.error("STATUS=ERROR");
     console.error("Antigravity installation not detected.");
     process.exit(1);
   }
@@ -3511,6 +3531,7 @@ function runInstall(options = {}) {
     ? detectAntigravity({ env: options.env, platform: effPlatform, skipPathLookup: Boolean(options.skipPathLookup) })
     : detectAntigravity();
   if (!info.found) {
+    console.error("STATUS=ERROR");
     console.error("Antigravity installation directory not found.");
     process.exit(1);
   }
@@ -4020,7 +4041,7 @@ function main() {
       force: args.has("--force") || args.has("-f"),
     });
   }
-  if (wantRelaunch) {
+  if (wantRelaunch && !(installResult && installResult.status === "SKIPPED_UNINSTALLED")) {
     const rel = scheduleDetachedRelaunch(Object.assign({}, relaunchOpts, installResult ? {
       exePath: installResult.exePath,
       appBundlePath: installResult.appBundlePath,

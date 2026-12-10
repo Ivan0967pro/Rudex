@@ -1282,7 +1282,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.4.3",
+    pluginVersion = "6.4.4",
     outPath = "",
   } = options;
 

@@ -2034,7 +2034,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.4.3", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.4.4", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -6448,7 +6448,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.3";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.4";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6486,6 +6486,20 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.4.4": {
+      ru: [
+        { icon: "sparkles", title: "Надёжнее SSH, Android и PC MCP", desc: "Двухфазный коммит vps → vps и pre-rename SHA-256 в rudex-ssh, строгий replacement в edit, раскрытие ~ и очистка схем от лишних примеров." },
+        { icon: "bolt", title: "Компактные ответы и без утечек base64", desc: "desktop_observe по умолчанию использует format: compact и inline: true; вложенный base64 больше не утекает в JSON-текст на Windows и Unix." },
+        { icon: "sliders", title: "Безопасный Android ADB и хуки", desc: "SELECT_ALL под Android 12+, строгая восьмеричная строка phone_file.mode, сохранный кэш @eN при filter, wss:///Basic без ложной редакции и быстрый fast-exit хуков." },
+        { icon: "monitor", title: "Безопасный uninstall и фикс браузерного краша", desc: "Добавлен uninstall.js --dry-run (с отказом на неизвестные флаги) и опциональная защита от стокового краша wcvBrowserRegistry.js при закрытии вкладок." },
+      ],
+      en: [
+        { icon: "sparkles", title: "Harder & Safer SSH, Android and PC MCP", desc: "Two-phase vps → vps commit and pre-rename SHA-256 in rudex-ssh, strict edit replacement, safe ~ expansion, and tightened Read-Only / danger guards." },
+        { icon: "bolt", title: "Compact Defaults & Zero Base64 Text Leaks", desc: "desktop_observe now defaults to format: compact and inline: true; nested inline images are recursively hoisted out of JSON text into MCP image blocks." },
+        { icon: "sliders", title: "Safer Android ADB & Faster Hooks", desc: "API 31+ aware SELECT_ALL, strict octal string phone_file.mode, preserved @eN cache under filter, fixed wss:///Basic redaction, and restored PreInvocation fast-exit." },
+        { icon: "monitor", title: "Safe Uninstall & Stock Browser Crash Guard", desc: "Added read-only uninstall.js --dry-run (rejecting unknown flags) and an optional defensive guard for Antigravity's stock wcvBrowserRegistry.js tab-close error." },
+      ],
+    },
     "6.4.3": {
       ru: [
         { icon: "sparkles", title: "Большой аудит стабильности и защиты", desc: "Закрыты десятки багов и уязвимостей по итогам 3 слепых аудитов и 4 волн исправлений во всех модулях Rudex (226/226 тестов)." },
@@ -6613,7 +6627,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.4.3").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.4.4").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6655,9 +6669,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.4.3" },
+          installed: realU.installed || { version: pluginMeta.version || "6.4.4" },
           remote: {
-            version: pluginMeta.version || "6.4.3",
+            version: pluginMeta.version || "6.4.4",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6669,7 +6683,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.3").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.4").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -11528,7 +11542,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.4.3";
+    const ver = inst.version || pluginMeta.version || "6.4.4";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -12059,7 +12073,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.3")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.4")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -27515,7 +27529,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.3").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.4").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
