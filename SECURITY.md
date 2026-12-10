@@ -1,69 +1,71 @@
-# Безопасность и прозрачность Rudex
+# Rudex Security & Transparency
 
-Этот документ описывает модель угроз, сетевые обращения, локальные файлы, механизм патчинга Antigravity, бинарные компоненты и способы независимой проверки Rudex.
+> **English** · [Русский](SECURITY.ru.md)
+
+This document covers the Rudex threat model, outbound network hosts, local storage, `app.asar` patching & rollback, the decoded `hooks.json` loader, bundled Windows binaries, and how to verify everything independently.
 
 ---
 
-## 1. Строгий opt-in для MCP-мостов (`0` серверов из коробки)
+## 1. Strict Opt-In for MCP Bridges (`0` Servers Out of the Box)
 
-Начиная с **`v6.4.5`**, все три MCP-моста с системным доступом **выключены по умолчанию** при чистой установке:
+Starting with **`v6.4.5`**, all three system-level MCP bridges are **disabled by default** on a fresh install:
 
-| MCP-сервер | Область доступа | По умолчанию (новая установка) | Дополнительная защита |
+| MCP Server | Scope | Default (Fresh Install) | Additional Safeguards |
 |---|---|---|---|
-| `rudex_pc` | Окна, UI Automation, мышь/клавиатура, буфер обмена | **Выключен** (`enabled: false`) | `allowHostShell: false` по умолчанию (`desktop_shell` отключён), denylist интерпретаторов и опасных флагов Chromium/Electron, ACL на Named Pipe (Windows), рекурсивная проверка симлинков/junction |
-| `rudex_phone` | Android / TV / эмуляторы по ADB | **Выключен** (`enabled: false`) | Режим `readOnly`, только loopback ADB (`127.0.0.1:5037`), блок опасных shell-команд, строгая восьмеричная строка `mode`, редактирование токенов/VPN URI, TTL `60 с` на `@eN` |
-| `rudex_ssh` | Подключённые VPS по системному OpenSSH | **Выключен** (`enabled: false`) | Пароли не сохраняются (одноразовый `SSH_ASKPASS` с ACL или pairing-токен `RDXVPS1:`), `StrictHostKeyChecking` ограничен `yes`/`accept-new`, per-host и глобальный Read-Only, подтверждение опасных команд, 2-фазный `vps → vps` с pre-rename SHA-256 |
+| `rudex_pc` | Windows, UI Automation, input, clipboard, audio | **Disabled** (`enabled: false`) | `allowHostShell: false` by default (`desktop_shell` off), interpreter & unsafe Chromium/Electron flag denylist, Named Pipe ACL (Windows), recursive symlink/junction checks |
+| `rudex_phone` | Android / Android TV / emulators via ADB | **Disabled** (`enabled: false`) | `readOnly` mode, loopback-only ADB (`127.0.0.1:5037`), dangerous shell command guard, strict octal `mode` string, token/VPN URI redaction, `60 s` TTL on `@eN` refs |
+| `rudex_ssh` | Attached VPS servers via system OpenSSH | **Disabled** (`enabled: false`) | Passwords are never saved (one-shot ACL-locked `SSH_ASKPASS` or `RDXVPS1:` pairing token), `StrictHostKeyChecking` restricted to `yes`/`accept-new`, per-host & global Read-Only, dangerous command confirmation, two-phase `vps → vps` commit with pre-rename `SHA-256` |
 
-- Если все 3 моста выключены, файл `~/.gemini/config/plugins/rudex/mcp_config.json` **не создаётся**.
-- Включить или выключить любой мост (или перевести в Read-Only) можно в **Rudex Studio → Агент**.
-- Существующие пользовательские конфиги (`agy_studio_settings.json`, где явно записано `enabled: true`) при обновлении сохраняются.
-- Для принудительного отключения всех трёх MCP-мостов при установке (только локализация, темы, обои, виджеты, Live Edits и голос) предусмотрен флаг:
+- When all three bridges are disabled, `~/.gemini/config/plugins/rudex/mcp_config.json` is **not created**.
+- Enable/disable any bridge (or switch it to Read-Only) inside **Rudex Studio → Agent**.
+- Existing user configs (`agy_studio_settings.json` with explicit `enabled: true`) are preserved on upgrade.
+- To force all three MCP bridges off even when upgrading (UI studio, themes, widgets, Live Edits, localization, and voice only):
   ```bash
   node skills/rudex/scripts/install.js --ui-only
   ```
 
 ---
 
-## 2. Все внешние сетевые обращения
+## 2. All Outbound Network Requests
 
-Rudex **не содержит** внешней аналитики, рекламы, трекинга или скрытых серверов. Телеметрия TPS (`skills/rudex/resources/telemetry-engine.js`) работает полностью локально в окне IDE.
+Rudex contains **no** analytics, ads, tracking, or third-party telemetry servers. TPS metrics (`skills/rudex/resources/telemetry-engine.js`) are computed entirely locally inside the IDE window.
 
-| Хост / назначение | Когда вызывается | Ограничения |
+| Host / Target | When Contacted | Constraints |
 |---|---|---|
-| `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com` | Установка/обновление, проверка `releases/latest` (Atom fallback) | Строгий allowlist, привязка к репозиторию `Ivan0967pro/Rudex`, запрет HTTP-даунгрейда и path traversal |
-| `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Редирект скачивания `rudex-v<версия>.zip` и `SHA256SUMS.txt` | Только HTTPS, проверка SHA-256 архива, снятие заголовков при кросс-доменном редиректе |
-| `clients5.google.com` | **Только** если вручную включён перевод мыслей агента | HTTPS без редиректов/даунгрейда, лимит ответа `2 MB`, предварительное маскирование секретов, токенов, PEM/PGP, путей и блоков кода |
-| Внешний IP-echo внутри одноразового pairing-скрипта | **Только** если пользователь вручную запускает на своём VPS сгенерированную команду pairing-онбординга `RDXVPS1:` | Запускается вручную пользователем на сервере, не вызывается в фоне из Antigravity |
-| Локальный loopback (`127.0.0.1` / `localhost` / `[::1]`) | Чтение локального языка/квот, локальный прокси переводчика, ADB smartsocket `127.0.0.1:5037` | Проверка через `new URL()` с запретом userinfo и non-loopback хостов |
+| `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com` | Install/update and `releases/latest` checks (with Atom fallback) | Strict allowlist pinned to `Ivan0967pro/Rudex`, no HTTP downgrade, path traversal rejected |
+| `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Redirect targets when downloading `rudex-v<version>.zip` and `SHA256SUMS.txt` | HTTPS only, full archive `SHA-256` verification, sensitive headers stripped on cross-origin redirect |
+| `clients5.google.com` | **Only** if the user manually enables `Thinking` block translation | HTTPS with no redirects/downgrade, `2 MB` response cap, pre-send masking of secrets, tokens, PEM/PGP blocks, paths, and code blocks |
+| Public IP echo inside one-shot pairing script | **Only** if the user manually pastes and runs the generated `RDXVPS1:` pairing snippet on their own VPS | Never invoked in the background by Antigravity |
+| Local loopback (`127.0.0.1` / `localhost` / `[::1]`) | Local locale/quota reads, optional local LibreTranslate proxy, ADB smartsocket `127.0.0.1:5037` | Validated via `new URL()` rejecting userinfo and non-loopback hosts |
 
 ---
 
-## 3. Патчинг `app.asar`, предпросмотр (`--dry-run`) и откат
+## 3. `app.asar` Patching, Dry-Run & Rollback
 
-У Google Antigravity 2.0 пока нет официального API для локализации интерфейса, кастомных тем/обоев, HUD-виджетов и встроенных Live Edits, поэтому установщик распаковывает `resources/app.asar` в `resources/app` и сохраняет нетронутый оригинал рядом как `resources/app.asar.orig-<версия>`.
+Google Antigravity 2.0 does not yet provide an official extension API for full UI theming/wallpapers, custom header HUD widgets, inline Live Edits, or interface localization. The installer unpacks `resources/app.asar` into `resources/app` while preserving the untouched original beside it as `resources/app.asar.orig-<version>`.
 
-- **Затрагиваемые файлы внутри `resources/app/dist/` (16 основных + 1 опциональный):**
-  `main.js`, `preload.js`, `i18nMain.js` *(добавляемый модуль Rudex)*, `customScheme.js`, `tray.js`, `updater.js`, `menu.js`, `ipcHandlers.js`, `provisionSplash.js`, `ideInstall/wizardHtml.js`, `remote/disconnectedPage.js`, `remote/sshPrompts.js`, `deviceChooser.js`, `webviewPopupSecurity.js`, `webauthn.js`, `remote/remoteManager.js`, а также опциональный нуль-чек в `wcvBrowserRegistry.js` *(обход стокового `TypeError: isDestroyed` при закрытии вкладки браузера; пропускается без предупреждений, если исправлено в новой версии Antigravity)*.
-- **Проверка до выкладки:** патч собирается во временную директорию `stagingDir`, все пропатченные JS-файлы проходят синтаксическую проверку `vm.Script`, и только после успеха обновляется `resources/app`.
-- **Защита обновлений IDE (`versionGuard`):** при официальном обновлении Antigravity проверяется заголовок ASAR и SHA-256 бэкапа; битый архив не используется для удаления рабочей папки.
-- **Предпросмотр без изменений на диске:**
+- **Files touched under `resources/app/dist/` (16 core + 1 optional):**
+  `main.js`, `preload.js`, `i18nMain.js` *(added Rudex module)*, `customScheme.js`, `tray.js`, `updater.js`, `menu.js`, `ipcHandlers.js`, `provisionSplash.js`, `ideInstall/wizardHtml.js`, `remote/disconnectedPage.js`, `remote/sshPrompts.js`, `deviceChooser.js`, `webviewPopupSecurity.js`, `webauthn.js`, `remote/remoteManager.js`, plus an optional null check in `wcvBrowserRegistry.js` *(guards against stock `TypeError: isDestroyed` when closing a browser tab; silently skipped if already fixed upstream)*.
+- **Pre-deploy validation:** patches are staged into a temporary directory, every modified JS file is parsed with `vm.Script`, and `resources/app` is updated only if all checks succeed.
+- **IDE update safety (`versionGuard`):** validates ASAR header and backup `SHA-256` before retiring or swapping directories so a corrupt archive never bricks the install.
+- **Read-only preview (zero disk changes):**
   ```bash
   node skills/rudex/scripts/install.js --dry-run
   node skills/rudex/scripts/uninstall.js --dry-run
   ```
-- **Полный откат к оригинальному английскому Antigravity:**
+- **Full rollback to stock Antigravity:**
   ```bash
   node skills/rudex/scripts/uninstall.js
   ```
-  Восстанавливает стоковый `app.asar`, удаляет `resources/app`, снимает переопределения флагов, очищает MCP-записи/хуки/кэш схем Rudex и записывает tombstone-флаг (`rudex_uninstalled.flag`), предотвращая повторный автопатч.
+  Restores stock `app.asar`, deletes `resources/app`, clears flag overrides, cleans Rudex MCP entries/hooks/schema caches, and writes `rudex_uninstalled.flag` to prevent automatic re-patching.
 
 ---
 
-## 4. Почему в `hooks.json` используется `node --import=data:text/javascript,...`
+## 4. Why `hooks.json` Uses `node --import=data:text/javascript,...`
 
-Antigravity запускает команды из стокового [hooks.json](hooks.json) **из рабочей директории текущего проекта пользователя** (а не из папки плагина), на Windows под `cmd /c` (где кавычки `"` и `'` ломаются при экранировании), и без единого кросс-платформенного синтаксиса домашнего каталога (`%USERPROFILE%` vs `$HOME`). Чтобы хук работал без кавычек и никогда не загружал код из недоверенного `process.cwd()`, в стоковом `hooks.json` используется URL-кодированный ESM-загрузчик.
+Antigravity invokes commands from stock [hooks.json](hooks.json) **with `cwd` set to the user's open workspace** (not the plugin directory), under Windows `cmd /c` (where quoting with `"` and `'` breaks across escaping modes), and without a single cross-OS home-directory syntax (`%USERPROFILE%` vs `$HOME`). Using a quote-free URL-encoded ESM loader lets the hook run consistently on Windows, macOS, and Linux while **never** loading code from an untrusted `process.cwd()`.
 
-**Точный декодированный код этой строки:**
+**Exact decoded source of that command:**
 
 ```js
 import { existsSync, readFileSync } from "fs";
@@ -103,36 +105,36 @@ if (!ok) {
 }
 ```
 
-- Стоковый `hooks.json` регистрирует **только** `SessionStart`, `PreInvocation` и `Stop` (`PreToolUse` добавляется установщиком/ядром **только** при включении политик ограничений или проверки свежести поиска, и при деплое заменяется на прямой запуск с привязанным путём).
-- Проверить соответствие в одну команду:
+- Stock `hooks.json` registers **only** `SessionStart`, `PreInvocation`, and `Stop` (`PreToolUse` is added dynamically only when policy restrictions or web-search freshness checks are enabled, and deployed hooks resolve directly to the pinned script path).
+- Verify it matches verbatim in one command:
   ```bash
   node -e 'const h=require("./hooks.json"); console.log(decodeURIComponent(h["rudex-studio"].SessionStart[0].command));'
   ```
 
 ---
 
-## 5. Бинарные файлы в `skills/rudex/pc-engine/bin/`
+## 5. Binaries Under `skills/rudex/pc-engine/bin/`
 
-В репозитории находятся только два скомпилированных файла (используются исключительно на Windows и **только** при ручном включении `rudex_pc`):
+The repository contains only two compiled files, used exclusively on **Windows** and **only** when `rudex_pc` is manually enabled:
 
-1. **`rudex-pc.exe`** — собирается из 17 открытых исходных файлов `skills/rudex/pc-engine/src/*.cs` встроенным в Windows компилятором .NET Framework `csc.exe` (без сторонних SDK). Вы можете пересобрать его локально и проверить в [CI](.github/workflows/ci.yml):
+1. **`rudex-pc.exe`** — compiled from 17 open C# source files in `skills/rudex/pc-engine/src/*.cs` using Windows' built-in .NET Framework `csc.exe` (no external SDK required). Rebuild locally and cross-check against [GitHub Actions CI](.github/workflows/ci.yml):
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File skills/rudex/pc-engine/src/build.ps1
    Get-FileHash skills/rudex/pc-engine/bin/rudex-pc.exe -Algorithm SHA256
    ```
-2. **`Interop.UIAutomationClient.dll`** — стандартная COM interop-сборка (RCW-обёртка) к системной библиотеке Windows `UIAutomationCore.dll` для доступа к UI Automation 3 из .NET Framework. В дорожной карте — замена на встроенные `[ComImport]`-объявления в `.cs`, чтобы убрать последние бинарники из git.
+2. **`Interop.UIAutomationClient.dll`** — standard COM interop Runtime Callable Wrapper (RCW) targeting Windows' built-in `UIAutomationCore.dll` for UI Automation 3 access from .NET Framework. On the roadmap: replace it with inline C# `[ComImport]` declarations and move `rudex-pc.exe` out of git into CI-built release assets.
 
-На **macOS** и **Linux** оба файла не выполняются — вместо них используется открытый Node.js-модуль `skills/rudex/pc-engine/rudex-pc-unix.js`.
-
----
-
-## 6. Локальные данные и диагностический слепок
-
-- Настройки, черновики и история хранятся локально в каталоге `userData` Antigravity (на Windows — `%APPDATA%\Antigravity\agy_studio_*.json`).
-- В режиме диагностического слепка (`Rudex Studio → Настройки → Система и язык`) перед выгрузкой автоматически вырезаются токены (вкл. `RDXVPS1:`, `Bearer`, API-ключи, JWT), `scheme://userinfo@`, PEM-блоки, пути пользователей, `data:`-URL, имена медиафайлов, строковые значения селекторов и данные SSH-хостов.
+Neither file executes on **macOS** or **Linux**, which use the pure-Node script `skills/rudex/pc-engine/rudex-pc-unix.js`.
 
 ---
 
-## 7. Сообщить об уязвимости
+## 6. Local Data & Diagnostic Snapshot Redaction
 
-Если вы нашли проблему безопасности, пожалуйста, не публикуйте рабочий эксплойт публично — откройте private security advisory во вкладке **Security → Advisories** репозитория [Ivan0967pro/Rudex](https://github.com/Ivan0967pro/Rudex) (или создайте Issue без чувствительных деталей, чтобы связаться с мейнтейнером).
+- Settings, per-chat drafts, and send history live strictly locally under Antigravity's `userData` folder (e.g., `%APPDATA%\Antigravity\agy_studio_*.json` on Windows).
+- Diagnostic snapshots (**Rudex Studio → Settings → System & Language**) automatically strip tokens (including `RDXVPS1:`, `Bearer`, API keys, JWTs), `scheme://userinfo@`, PEM blocks, user home paths, `data:` URLs, media filenames, selector literal values, and SSH host metadata before export.
+
+---
+
+## 7. Reporting a Vulnerability
+
+Please do not publish an active exploit in public issues. Open a private advisory under **Security → Advisories** on [Ivan0967pro/Rudex](https://github.com/Ivan0967pro/Rudex) (or open a minimal Issue without sensitive details to coordinate disclosure).

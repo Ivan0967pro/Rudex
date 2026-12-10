@@ -2034,7 +2034,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.4.5", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.4.6", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -6448,7 +6448,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.5";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.6";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6486,6 +6486,18 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.4.6": {
+      ru: [
+        { icon: "sparkles", title: "Английская витрина + переключение RU/EN", desc: "Основной README.md и SECURITY.md переведены на английский с переключателем на README.ru.md и SECURITY.ru.md; обновлён description в plugin.json, About и теги GitHub. Стартовый язык UI по-прежнему автоопределяется по локали ОС." },
+        { icon: "bolt", title: "Фикс WAV без ffmpeg в rudex-motion.js", desc: "Передан явный offset totalRead в fs.readSync после чтения 12-байтового заголовка RIFF/WAVE — офлайн-анализ битов и WAV теперь работает без установленного ffmpeg." },
+        { icon: "monitor", title: "Кроссплатформенность и зелёный CI", desc: "detectSshBinary использует path.win32.join для Windows; все проверки GitHub Actions CI стабильно зелёные на Windows и Ubuntu." },
+      ],
+      en: [
+        { icon: "sparkles", title: "English-First Storefront & RU Switcher", desc: "Promoted English README.md and SECURITY.md as defaults with 1-click links to README.ru.md and SECURITY.ru.md, updated plugin.json, GitHub About & Topics, and bilingual changelog parsing in install.js / release.js." },
+        { icon: "bolt", title: "Pure-Node WAV Fix Without ffmpeg", desc: "Fixed fs.readSync offset (null → totalRead) after the 12-byte RIFF/WAVE probe in rudex-motion.js so offline beat/WAV analysis works even when ffmpeg is not in PATH." },
+        { icon: "monitor", title: "Cross-OS Polish & Green GitHub CI", desc: "Switched Windows path candidates in rudex-ssh.js detectSshBinary to path.win32.join and hardened CI test isolation across Windows and Ubuntu runners." },
+      ],
+    },
     "6.4.5": {
       ru: [
         { icon: "sliders", title: "Строгий opt-in для MCP (0 из коробки)", desc: "На чистой установке все три MCP-моста (rudex_pc, rudex_phone, rudex_ssh) теперь выключены по умолчанию — включаются вручную в Rudex Studio → Агент. Существующие настройки с enabled: true сохраняются." },
@@ -6641,7 +6653,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.4.5").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.4.6").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6683,9 +6695,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.4.5" },
+          installed: realU.installed || { version: pluginMeta.version || "6.4.6" },
           remote: {
-            version: pluginMeta.version || "6.4.5",
+            version: pluginMeta.version || "6.4.6",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6697,7 +6709,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.5").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.6").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -11556,7 +11568,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.4.5";
+    const ver = inst.version || pluginMeta.version || "6.4.6";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -12087,7 +12099,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.5")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.6")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -27543,7 +27555,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.5").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.6").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;

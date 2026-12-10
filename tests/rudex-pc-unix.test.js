@@ -68,7 +68,7 @@ test("macOS cliclick formats negative multi-monitor coordinates with '=' prefix"
   const calls = [];
   const eng = unixPc.createEngine({
     platform: "darwin",
-    env: { AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/opt/homebrew/bin:/usr/bin" },
+    env: { AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/opt/homebrew/bin:/usr/bin" },
     execFileSync: (bin, args) => {
       calls.push([bin, args]);
       if (bin === "which") return `/opt/homebrew/bin/${args[0]}`;
@@ -108,7 +108,7 @@ test("Linux X11/Wayland hotkey normalization (xdotool, wtype, ydotool fallback)"
   const xCalls = [];
   const xEng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       xCalls.push([bin, args]);
       if (bin === "which") return `/usr/bin/${args[0]}`;
@@ -125,7 +125,7 @@ test("Linux X11/Wayland hotkey normalization (xdotool, wtype, ydotool fallback)"
   const wCalls = [];
   const wEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       wCalls.push([bin, args]);
       if (bin === "which" && args[0] === "wtype") return "/usr/bin/wtype";
@@ -142,7 +142,7 @@ test("Linux X11/Wayland hotkey normalization (xdotool, wtype, ydotool fallback)"
   const yCalls = [];
   const yEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       yCalls.push([bin, args]);
       if (bin === "which" && args[0] === "ydotool") return "/usr/bin/ydotool";
@@ -204,7 +204,7 @@ test("Linux Cyrillic typing uses clipboard paste + restore on X11 & Wayland ydot
   const xCalls = [];
   const xEng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args, opts) => {
       xCalls.push({ bin, args, input: opts && opts.input });
       if (bin === "which") return `/usr/bin/${args[0]}`;
@@ -225,7 +225,7 @@ test("Linux Cyrillic typing uses clipboard paste + restore on X11 & Wayland ydot
   const yCalls = [];
   const yEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args, opts) => {
       yCalls.push({ bin, args, input: opts && opts.input });
       if (bin === "which") return args[0] === "wtype" ? "" : `/usr/bin/${args[0]}`;
@@ -244,7 +244,7 @@ test("Linux Cyrillic typing uses clipboard paste + restore on X11 & Wayland ydot
 test("macOS hotkeys use layout-independent ANSI key codes (incl. Cyrillic) with keystroke fallback", () => {
   const eng = unixPc.createEngine({
     platform: "darwin",
-    env: { AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: () => "",
   });
   const r = eng.executeTool("desktop_run", {
@@ -316,7 +316,7 @@ test("wait 80ms / wait 0 / sleep 0 / wait -5 / wait_text_gone 0 / wait_window ed
 
   const eng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which") return `/usr/bin/${args[0]}`;
       if (bin === "wmctrl") return "0x01000001 0 100 0 0 800 600 Navigator.firefox host LoadingPage\n";
@@ -398,7 +398,7 @@ test("Wayland ydotool drag always releases button 0x80 even when mousemove fails
   const yCalls = [];
   const eng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which" && args[0] === "ydotool") return "/usr/bin/ydotool";
       if (bin === "ydotool") {
@@ -418,7 +418,7 @@ test("Linux pactl runs under LC_ALL=C and listProcesses preserves spaces in comm
   const envsSeen = [];
   const eng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", LANG: "ru_RU.UTF-8", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", LANG: "ru_RU.UTF-8", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args, opts) => {
       if (bin === "which" && args[0] === "pactl") return "/usr/bin/pactl";
       if (bin === "which") throw new Error("missing");
@@ -457,7 +457,7 @@ test("Linux pactl runs under LC_ALL=C and listProcesses preserves spaces in comm
     platform: "linux",
     useProcFs: true,
     fs: fakeFs,
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: () => { throw new Error("should read /proc first"); },
   });
   const pr = procEng.executeTool("desktop_windows", { action: "processes" });
@@ -468,7 +468,7 @@ test("Linux pactl runs under LC_ALL=C and listProcesses preserves spaces in comm
 test("wmctrl -lpxG extracts process name and stays compatible with 9-col -lpG", () => {
   const eng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which") return "/usr/bin/wmctrl";
       if (bin === "wmctrl" && args[0] === "-lpxG") {
@@ -598,7 +598,7 @@ test("hyprctl resolves comma-containing titles to address & swaymsg uses fullscr
   const hCalls = [];
   const hEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-1", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-1", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       hCalls.push([bin, args]);
       if (bin === "which" && args[0] === "hyprctl") return "/usr/bin/hyprctl";
@@ -615,7 +615,7 @@ test("hyprctl resolves comma-containing titles to address & swaymsg uses fullscr
   const sCalls = [];
   const sEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-1", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-1", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       sCalls.push([bin, args]);
       if (bin === "which" && args[0] === "swaymsg") return "/usr/bin/swaymsg";
@@ -667,7 +667,7 @@ test("macOS multi-window title matching via hwnd + PC-3 empty-tree hint", () => 
   const calls = [];
   const eng = unixPc.createEngine({
     platform: "darwin",
-    env: { AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       calls.push([bin, args]);
       if (bin === "osascript" && args.includes("JavaScript")) {
@@ -735,7 +735,7 @@ test("#78 regressions: Linux Cyrillic clipboard non-text guard, failed-write gua
   const writeInputs = [];
   const failEng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args, opts) => {
       if (bin === "which") return `/usr/bin/${args[0]}`;
       if (bin === "xclip" && args.includes("-o")) throw new Error("Error: target STRING not available");
@@ -754,7 +754,7 @@ test("#78 regressions: Linux Cyrillic clipboard non-text guard, failed-write gua
   const writes2 = [];
   const imgEng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args, opts) => {
       if (bin === "which") return `/usr/bin/${args[0]}`;
       if (bin === "xclip" && args.includes("-o")) throw new Error("image/png only");
@@ -771,7 +771,7 @@ test("#78 regressions: Linux Cyrillic clipboard non-text guard, failed-write gua
   const wlPasteArgs = [];
   const wlEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which") return args[0] === "wtype" ? "" : `/usr/bin/${args[0]}`;
       if (bin === "wl-paste") { wlPasteArgs.push(args); return "OLD"; }
@@ -803,7 +803,7 @@ test("#78 regressions: splitHotkeyTokens spaced '+', Ctrl++, Command+C on wtype,
   const wCalls = [];
   const wEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which" && args[0] === "wtype") return "/usr/bin/wtype";
       if (bin === "wtype") wCalls.push(args);
@@ -825,7 +825,7 @@ test("#78 regressions: splitHotkeyTokens spaced '+', Ctrl++, Command+C on wtype,
   const ySpaced = [];
   const yEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which" && args[0] === "ydotool") return "/usr/bin/ydotool";
       if (bin === "ydotool") ySpaced.push(args);
@@ -890,7 +890,7 @@ test("#78 regressions: hyprctl unmatched comma title refuses raw dispatch, wmctr
   const hDispatches = [];
   const hEng = unixPc.createEngine({
     platform: "linux",
-    env: { WAYLAND_DISPLAY: "wayland-1", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { WAYLAND_DISPLAY: "wayland-1", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which" && args[0] === "hyprctl") return "/usr/bin/hyprctl";
       if (bin === "hyprctl" && args[0] === "clients") return JSON.stringify([{ address: "0x1", pid: 10, class: "term", title: "Other", at: [0, 0], size: [500, 400] }]);
@@ -905,7 +905,7 @@ test("#78 regressions: hyprctl unmatched comma title refuses raw dispatch, wmctr
   // wmctrl -lpxG empty window title preserves process name
   const wEng = unixPc.createEngine({
     platform: "linux",
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin, args) => {
       if (bin === "which") return "/usr/bin/wmctrl";
       if (bin === "wmctrl" && args[0] === "-lpxG") return "0x02000001  0 1234  0 0 800 600  code.Code myhost \n";
@@ -926,7 +926,7 @@ test("#78 regressions: hyprctl unmatched comma title refuses raw dispatch, wmctr
       readdirSync: () => ["100"],
       readFileSync: (p) => (p.endsWith("/comm") ? "bash\n" : "/bin/bash\0"),
     },
-    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: os.tmpdir(), PATH: "/usr/bin" },
+    env: { DISPLAY: ":0", AGY_STUDIO_USER_DATA: path.join(os.tmpdir(), "rudex-pc-unix-iso-ud"), PATH: "/usr/bin" },
     execFileSync: (bin) => { if (bin === "ps") psCalled = true; return ""; },
   });
   const pr = pEng.executeTool("desktop_windows", { action: "processes", target: "does_not_exist_xyz" });

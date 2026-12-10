@@ -106,8 +106,8 @@ function validateReleaseReadiness(repoRoot = REPO_ROOT, opts = {}) {
     if (!readme.includes(`version-${version}-`)) {
       errors.push(`README.md badge does not match version ${version}`);
     }
-    if (!readme.includes(`## Что нового в v${version}`)) {
-      errors.push(`README.md is missing changelog section "## Что нового в v${version}"`);
+    if (!readme.includes(`## What's New in v${version}`) && !readme.includes(`## Что нового в v${version}`)) {
+      errors.push(`README.md is missing changelog section "## What's New in v${version}" (or "## Что нового в v${version}")`);
     }
   } else {
     errors.push("README.md not found");
@@ -277,9 +277,10 @@ function extractChangelogNotes(repoRoot, version) {
   const readmePath = path.join(repoRoot, "README.md");
   if (!fs.existsSync(readmePath)) return `Rudex v${version}`;
   const text = fs.readFileSync(readmePath, "utf8");
-  const header = `## Что нового в v${version}`;
+  const headers = [`## What's New in v${version}`, `## Что нового в v${version}`];
+  const header = headers.find((h) => text.includes(h));
+  if (!header) return `Rudex v${version}`;
   const idx = text.indexOf(header);
-  if (idx === -1) return `Rudex v${version}`;
   const rest = text.slice(idx + header.length);
   const nextSec = rest.search(/\r?\n---\r?\n|\r?\n##\s+/);
   const body = (nextSec === -1 ? rest : rest.slice(0, nextSec)).trim();
@@ -397,7 +398,7 @@ async function buildAndVerifyReleaseArtifacts(options = {}) {
 
     const changelogBody = extractChangelogNotes(repoRoot, readiness.version);
     const releaseNotes = [
-      `## Что нового в Rudex ${readiness.tagName}`,
+      `## What's New in Rudex ${readiness.tagName}`,
       "",
       changelogBody,
       "",

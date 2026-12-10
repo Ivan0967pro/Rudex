@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "rudex",
   "displayName": "Rudex",
-  "version": "6.4.5",
-  "description": "Русский интерфейс и тюнинг Google Antigravity 2.0 (Windows, macOS, Linux): 19 тем, стили Claude/Codex/OpenCode, обои, «Прицел», лимиты, диктовка, черновики, правки на лету, аннотатор, Характер чата, контроль ПК, Android ADB и мульти-VPS SSH.",
+  "version": "6.4.6",
+  "description": "All-in-one Studio for Google Antigravity 2.0 (Windows, macOS, Linux): 19 themes, Claude/Codex/OpenCode UI styles, wallpapers, Element Inspector, real Quota/TPS widgets, Live Edits, drafts, screenshot annotator, RU/EN i18n & opt-in MCP.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Ivan0967pro",
