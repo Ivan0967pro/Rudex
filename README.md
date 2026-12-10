@@ -352,4 +352,4 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-<sub>Лицензия [MIT](LICENSE). Независимый open-source проект, не связанный с Google LLC.</sub>
+<sub>Лицензия [MIT](LICENSE) · Идея и руководство: [Ivan0967pro](https://github.com/Ivan0967pro) · Код и аудит при участии <strong>Gemini</strong> (Google Antigravity). Независимый open-source проект, не связанный с Google LLC.</sub>

@@ -9,3 +9,4 @@
    node skills/rudex/scripts/release.js
    ```
 4. После публикации убедись, что `git status -sb` чист (`HEAD === origin/main`), а релиз `v<версия>` помечен `Latest` на GitHub и проходит `checkRemoteRelease({ bypassCache: true })`.
+5. В коммитах, подготовленных с участием Gemini в Google Antigravity, добавляй в конец сообщения трейлеры `Co-authored-by: Gemini <gemini@google.com>` и `Co-authored-by: Google Antigravity <antigravity@google.com>`.
