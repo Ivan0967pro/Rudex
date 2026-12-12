@@ -5,7 +5,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.4.7-d97757?style=flat-square" alt="Version 6.4.7" height="20" />
+    <img src="https://img.shields.io/badge/version-6.4.8-d97757?style=flat-square" alt="Version 6.4.8" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -24,7 +24,7 @@
     <a href="#удаление-и-cli">CLI и удаление</a> ·
     <a href="SECURITY.ru.md">Безопасность</a> ·
     <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
-    <a href="#что-нового-в-v647">v6.4.7</a>
+    <a href="#что-нового-в-v648">v6.4.8</a>
   </p>
 </div>
 
@@ -325,19 +325,19 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-## Что нового в v6.4.7
+## Что нового в v6.4.8
 
-Живое обновление квот во время работы модели, возврат текста при отмене Live Edit, устранение лагов UI/скролла/эффектов, поддержка Antigravity `v2.40.0` + `install.ps1` и усиленная надёжность Studio/MCP:
+Честное живое автообновление лимитов без устаревшего кэша и ложных скачков вверх, постоянное скрытие карточки «Быстрый старт» и совместимость обновлений Rudex с DePatch:
 
-- **Живые квоты во время долгой работы модели (`rudex-optimizer.js`, `studio-panel.js`):** убран 2-минутный TTL, убивавший живые Connect-WS слоты (теперь живут до закрытия сокета; loopback `fetch` — скользящие 60 мин); снята блокировка тихого read-only RPC-реплея во время `isGenerating` — лимиты обновляются каждые ~25 с без ручного открытия контекста и без траты токенов.
-- **Надёжная отмена и изоляция Live Edits (`i18n-main.js`, `rudex-hook.js`, `studio-panel.js`):** отмена дополнения (`✕`, Стоп, `Escape`) гидрирует вложения до удаления, снимает post-send охранники и возвращает текст + файлы в поле ввода (или в черновик). Исправлена критическая изоляция очередей (`normalizeChatKey(undefined) === "__new__"` больше не очищает соседние чаты) и сохранность активных вложений при заполнении архива >40 записей; добавлен счётчик `0 / 8000` и защита от перезаписи набранного второго дополнения.
-- **Устранение лагов интерфейса, скролла и эффектов (`telemetry-engine.js`, `theme-engine.js`, `rudex-seasonal.js`, `dom-translator.js`, `studio-panel.js`):** починен WeakMap-кэш завершённых сообщений, убран тяжёлый `backdrop-filter` со скроллящихся сообщений, добавлена автопауза анимированного градиента обоев при скролле/стриминге, `imageSmoothingQuality = "low"` и точный фазовый планировщик кадров (`nextFrameAt`), `indexLiveFields` и кэш `lastCssInputs`.
-- **Обновлённый Studio, характер и честная обработка ошибок записи (`studio-styles.js`, `studio-panel.js`, `i18n-main.js`, `rudex-v5-ui.js`):** SVG-миниатюры всех 19 тем с точками палитры, быстрый доступ `ПК / VPS / ADB` со статус-точками в сайдбаре, адаптивная вёрстка узких окон (`≤700px`), кнопка «Отменить правки» и прогресс-бар байтов характера, раздельные несохранённые черновики по чатам, откат кэша и сохранение редактора открытым при ошибке записи на диск.
-- **Ускоренный MCP stdio (`mcp-stdio.js`) и правки мостов (`rudex-pc-unix.js`, `rudex-phone.js`, `rudex-ssh.js`):** выделен общий инкрементальный байтовый декодер (4–6× быстрее на 4 МБ сообщениях), `hashOnly` для внутренних visual-waits на Unix, сброс старого скриншота перед UI-only `observe`/`post_observe` и параллельный `warmup` в `rudex-phone`, дедуп одновременных `status`/`probe` в `rudex-ssh`.
-- **Antigravity `v2.40.0` и `install.ps1`:** исправлено падение `[uint32]$entry.ExternalAttributes` на отрицательном `Int32` (Unix-права в ZIP) в Windows PowerShell 5.1 и обновлён патч `remote/disconnectedPage.js` под `v2.40.0` (`0` предупреждений).
+- **Живые квоты без залипания кэша (`rudex-optimizer.js`, `studio-panel.js`):** реплей `RetrieveUserQuotaSummary` теперь передаёт `forceRefresh: true` по `/connect-websocket` и HTTP `fetch` (включая Connect/gRPC-Web JSON-фреймы), обходя внутренний кэш `language_server`. Сессии с одним `GetUserStatus` автоматически повышаются до `RetrieveUserQuotaSummary`, открытые WS-слоты переживают переключение аккаунта, убран deadlock холодного старта и задержка post-turn опроса.
+- **Защита от ложных скачков лимита вверх (`i18n-main.js`):** неавторитетный кэшированный ответ `GetUserStatus` больше не может откатывать `5ч` или `Неделю` вверх внутри того же окна (например, `71% → 72%` при реальных `69%`), при этом реальные сбросы окна до `100%` и переходы в новый цикл применяются мгновенно.
+- **Постоянное скрытие «Быстрого старта» (`studio-panel.js`, `i18n-main.js`):** закрытие карточки «Быстрый старт» теперь сохраняется в `agy_studio_settings.json` (`quickStartDismissed`) и не сбрасывается после перезапуска Antigravity на новом случайном порту `127.0.0.1:<port>`.
+- **Бережная совместимость с DePatch (`install.js`):** обновления Rudex на той же сборке Antigravity сохраняют пропатченные DePatch файлы `dist/remote/bootstrapScript.js`, `dist/remote/sshConnection.js` и их чистые `.depatchbak` бэкапы (со строгой проверкой неизменности стока и `vm.Script`-синтаксиса), чтобы SSH Host не сбрасывался после каждого апдейта.
 
 <details>
-<summary><strong>Предыдущие версии (v4.4.0 — v6.4.6)</strong></summary>
+<summary><strong>Предыдущие версии (v4.4.0 — v6.4.7)</strong></summary>
+
+- **v6.4.7** — живые квоты во время долгой работы модели, возврат текста и вложений при отмене Live Edit, устранение лагов UI/скролла/эффектов, SVG-превью 19 тем, ускоренный в 4–6× общий `mcp-stdio.js` и полная поддержка Antigravity `v2.40.0` + фикс `install.ps1` для PowerShell 5.1.
 
 - **v6.4.6** — двуязычная документация (`RU` + `EN`), фикс декодирования WAV без `ffmpeg` в `rudex-motion.js` и полностью зелёный кроссплатформенный CI.
 

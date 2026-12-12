@@ -749,7 +749,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.4.7";
+  const versionStr = pkg.version || "6.4.8";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -1901,7 +1901,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.4.7";
+    let pkgVer = "6.4.8";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -2459,6 +2459,102 @@ function hashFileSha256(filePath) {
 }
 
 /**
+ * Preserve third-party DePatch AG2 SSH Host patches (dist/remote/bootstrapScript.js & sshConnection.js
+ * plus their clean .depatchbak backups) across Rudex updates on the same Antigravity build, so updating
+ * Rudex never silently wipes DePatch's unpacked SSH Host patches or triggers Update Guard races.
+ * Strictly verifies that the underlying stock file is byte-identical (via .depatchbak match or matching
+ * sourceAsarHash) and passes CJS syntax validation so an Antigravity version upgrade never carries stale JS.
+ */
+function preserveDePatchRemoteFiles(existingAppDir, stagingDir, sourceAsarHash = "") {
+  const preserved = [];
+  if (!existingAppDir || !stagingDir) return preserved;
+  let existingDirSt = null;
+  try {
+    existingDirSt = fs.lstatSync(existingAppDir);
+  } catch (_e) {
+    return preserved;
+  }
+  if (!existingDirSt || existingDirSt.isSymbolicLink() || !existingDirSt.isDirectory()) {
+    return preserved;
+  }
+
+  let prevSourceAsarHash = "";
+  try {
+    const prevMetaPath = path.join(existingAppDir, PATCH_META_FILENAME);
+    if (fs.existsSync(prevMetaPath)) {
+      const prevMeta = JSON.parse(fs.readFileSync(prevMetaPath, "utf8"));
+      if (prevMeta && typeof prevMeta.sourceAsarHash === "string" && /^[a-f0-9]{64}$/i.test(prevMeta.sourceAsarHash.trim())) {
+        prevSourceAsarHash = prevMeta.sourceAsarHash.trim().toLowerCase();
+      }
+    }
+  } catch (_me) {}
+  const curHash = typeof sourceAsarHash === "string" && /^[a-f0-9]{64}$/i.test(sourceAsarHash.trim())
+    ? sourceAsarHash.trim().toLowerCase()
+    : "";
+  const sameSourceAsarHash = Boolean(curHash && prevSourceAsarHash && curHash === prevSourceAsarHash);
+
+  const MAX_REMOTE_JS_BYTES = 10 * 1024 * 1024;
+  const targets = [
+    {
+      rel: path.join("dist", "remote", "bootstrapScript.js"),
+      markerRe: /# DEPATCH_AG2_(?:REMOTE|BIN|ATTACH|FAST|LOG)_V\d+/,
+    },
+    {
+      rel: path.join("dist", "remote", "sshConnection.js"),
+      markerRe: /\/\*DEPATCH_AG2_SSH_(?:RELAY|STDIN|LOG)_V\d+\*\//,
+    },
+  ];
+
+  const readRegularFileBuf = (fp) => {
+    try {
+      const st = fs.lstatSync(fp);
+      if (!st.isFile() || st.isSymbolicLink() || st.size <= 0 || st.size > MAX_REMOTE_JS_BYTES) return null;
+      return fs.readFileSync(fp);
+    } catch (_e) {
+      return null;
+    }
+  };
+
+  for (const item of targets) {
+    const stagedPath = path.join(stagingDir, item.rel);
+    const existingPath = path.join(existingAppDir, item.rel);
+    const stagedBuf = readRegularFileBuf(stagedPath);
+    const existingBuf = readRegularFileBuf(existingPath);
+    if (!stagedBuf || !existingBuf) continue;
+    if (Buffer.compare(existingBuf, stagedBuf) === 0) continue;
+
+    const existingText = existingBuf.toString("utf8");
+    if (!item.markerRe.test(existingText)) continue;
+
+    const existingBakPath = `${existingPath}.depatchbak`;
+    const bakBuf = readRegularFileBuf(existingBakPath);
+    const bakExists = Boolean(bakBuf);
+    const bakMatchesStaged = Boolean(bakBuf && Buffer.compare(bakBuf, stagedBuf) === 0);
+    const stockUnchanged = bakExists ? bakMatchesStaged : sameSourceAsarHash;
+    if (!stockUnchanged) continue;
+
+    // Validate CJS syntax before copying so a corrupted file can never break Rudex staging
+    try {
+      const clean = existingText.replace(/^\uFEFF/, "").replace(/^#!.*\r?\n/, "");
+      new vm.Script(`(function (exports, require, module, __filename, __dirname) {\n${clean}\n});`, {
+        filename: path.basename(item.rel),
+      });
+    } catch (_synErr) {
+      continue;
+    }
+
+    fs.writeFileSync(stagedPath, existingBuf);
+    if (bakExists && bakMatchesStaged) {
+      try {
+        fs.writeFileSync(`${stagedPath}.depatchbak`, bakBuf);
+      } catch (_be) {}
+    }
+    preserved.push(item.rel.replace(/\\/g, "/"));
+  }
+  return preserved;
+}
+
+/**
  * Prepare unpatched clean source ASAR and build patched app in a staging directory.
  * Always detects content changes (via SHA-256) so third-party patches (e.g. region unblockers)
  * applied to app.asar — even same-byte-length in-place patches — are faithfully preserved.
@@ -2540,6 +2636,7 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
     }
   }
   copyI18nDataFiles(distDir, RESOURCES_SRC_DIR, SCRIPTS_SRC_DIR);
+  const preservedDePatchFiles = preserveDePatchRemoteFiles(info && info.appDir ? info.appDir : "", stagingDir, sourceAsarHash);
   syncProductJsonChecksums(stagingDir);
 
   const syntaxTargets = [
@@ -2553,6 +2650,11 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
     path.join(distDir, "i18nData", "agy-workshop.js"),
     path.join(distDir, "i18nData", "perf-cache-engine.js"),
   ];
+  for (const rel of preservedDePatchFiles) {
+    if (typeof rel === "string" && rel.endsWith(".js")) {
+      syntaxTargets.push(path.join(stagingDir, rel));
+    }
+  }
   for (const rel of (patchResult && Array.isArray(patchResult.patchedFiles) ? patchResult.patchedFiles : [])) {
     if (typeof rel === "string" && rel.endsWith(".js")) {
       syntaxTargets.push(path.join(distDir, rel));
@@ -2573,6 +2675,7 @@ function buildPatchedStaging(info, preloadSnippet, pluginMeta, stagingDir, opts 
   return {
     unpackedCount,
     patchResult,
+    preservedDePatchFiles,
     cleanAsarPath,
     stampVersion,
     asarLocked,
@@ -4118,6 +4221,7 @@ module.exports = {
   buildDynamicPreToolUseMatcher,
   buildPluginMcpConfig,
   syncProductJsonChecksums,
+  preserveDePatchRemoteFiles,
   readPluginMeta,
   hashFileSha256,
   posixShellQuote,

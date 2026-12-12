@@ -1920,7 +1920,17 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       try { abortedOnSendSessionIds.clear(); } catch (_e) {}
       try { passiveVoiceStreamIds.clear(); } catch (_e) {}
       try { syntheticQuotaWsStreamIds.clear(); } catch (_e) {}
+      try { derivedQuotaWsStreamIds.clear(); } catch (_e) {}
+      try {
+        for (const settle of syntheticQuotaWsResolvers.values()) {
+          try { settle(false); } catch (_sr) {}
+        }
+        syntheticQuotaWsResolvers.clear();
+        for (const tid of syntheticQuotaWsCleanupTimers) safeClearTimeout(tid);
+        syntheticQuotaWsCleanupTimers.clear();
+      } catch (_e) {}
       try { quotaWsStreamIds.clear(); } catch (_e) {}
+      lastActiveConnectWs = null;
       try {
         const UrlObj = typeof URL !== "undefined" && URL ? URL : (_win && _win.URL ? _win.URL : null);
         if (UrlObj && typeof UrlObj.revokeObjectURL === "function") {
@@ -1987,6 +1997,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
 
   let lastQuotaRpcSig = "";
   let lastQuotaRpcAt = 0;
+  let lastAuthoritativeQuotaAt = 0;
   let quotaRpcSeq = 0;
   let quotaPayloadObservedSeq = 0;
   let forceNextQuotaEmit = false;
@@ -1995,13 +2006,20 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   const QUOTA_REQ_TTL_MS = 60 * 60 * 1000;
   const WS_PENDING_TTL_MS = 2 * 60 * 1000;
   let quotaSlotEpoch = 0;
+  let derivedQuotaSummaryUnsupportedEpoch = -1;
   const MAX_SAFE_HEADERS = 24;
   const MAX_HEADER_VAL_LEN = 4096;
+  const RETRIEVE_QUOTA_SUMMARY_PROC = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
+  const LS_SERVICE_PROC_RE = /(\\/exa\\.language_server_pb\\.LanguageServerService\\/)([A-Za-z0-9_]+)(?:\\?.*)?$/;
   const observedQuotaFetchReqs = Object.create(null);
   const observedQuotaWsReqs = Object.create(null);
+  let lastActiveConnectWs = null;
   const wsPendingRpcByStreamId = new Map();
   const quotaWsStreamIds = new Set();
   const syntheticQuotaWsStreamIds = new Set();
+  const derivedQuotaWsStreamIds = new Set();
+  const syntheticQuotaWsResolvers = new Map();
+  const syntheticQuotaWsCleanupTimers = new Set();
   let syntheticQuotaWsSeq = 0;
   let origFetchRef = null;
   let rawOrigFetchRef = null;
@@ -2065,14 +2083,32 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     if (QUOTA_PAYLOAD_RE.test(str)) return true;
     return str.length < 32768 && (str.indexOf('"email"') !== -1 || str.indexOf('"signedIn"') !== -1 || str.indexOf('"signed_in"') !== -1);
   }
-  function clearObservedQuotaFetchReqs() {
+  function clearObservedQuotaFetchReqs(opts) {
+    const preserveLiveWs = Boolean(opts && opts.preserveLiveWs);
     quotaSlotEpoch += 1;
+    derivedQuotaSummaryUnsupportedEpoch = -1;
     try {
       for (const k of Object.keys(observedQuotaFetchReqs)) {
         wipeQuotaReqSnap(observedQuotaFetchReqs[k]);
         delete observedQuotaFetchReqs[k];
       }
-      for (const k of Object.keys(observedQuotaWsReqs)) delete observedQuotaWsReqs[k];
+      if (preserveLiveWs) {
+        for (const k of Object.keys(observedQuotaWsReqs)) {
+          const rec = observedQuotaWsReqs[k];
+          if (!rec || !rec.ws || rec.ws.readyState === 2 || rec.ws.readyState === 3) {
+            delete observedQuotaWsReqs[k];
+          } else {
+            // Strip any prior-account payload metadata while keeping the open loopback socket alive
+            rec.payload = {};
+          }
+        }
+        if (lastActiveConnectWs && (lastActiveConnectWs.readyState === 2 || lastActiveConnectWs.readyState === 3)) {
+          lastActiveConnectWs = null;
+        }
+      } else {
+        for (const k of Object.keys(observedQuotaWsReqs)) delete observedQuotaWsReqs[k];
+        lastActiveConnectWs = null;
+      }
       wsPendingRpcByStreamId.clear();
       quotaWsStreamIds.clear();
     } catch (_e) {}
@@ -2089,6 +2125,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         lastObservedAccountEmail = "";
         lastQuotaRpcSig = "";
         lastQuotaRpcAt = 0;
+        lastAuthoritativeQuotaAt = 0;
         lastAccountEventAt = now;
         clearObservedQuotaFetchReqs();
         postToPreload("account-changed", { email: "", signedOut: true, prevEmail: prev });
@@ -2100,17 +2137,18 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       lastObservedAccountEmail = cleanEmail;
       lastQuotaRpcSig = "";
       lastQuotaRpcAt = 0;
+      lastAuthoritativeQuotaAt = 0;
       lastAccountEventAt = now;
       forceNextQuotaEmit = true;
       if (prev) {
-        clearObservedQuotaFetchReqs();
+        clearObservedQuotaFetchReqs({ preserveLiveWs: true });
       }
       postToPreload("account-changed", { email: cleanEmail, signedOut: false, prevEmail: prev });
       if (prev) {
         const switchedAt = now;
         const switchEpoch = quotaSlotEpoch;
         safeSetTimeout(() => {
-          if (!isPatchDisabled() && switchEpoch === quotaSlotEpoch && lastQuotaRpcAt < switchedAt) replayObservedQuotaRpc(false);
+          if (!isPatchDisabled() && switchEpoch === quotaSlotEpoch && lastAuthoritativeQuotaAt < switchedAt) replayObservedQuotaRpc(false);
         }, 850);
       }
     }
@@ -2228,19 +2266,160 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       return null;
     }
   }
+  function getHeaderCaseInsensitive(hdrs, targetLower) {
+    if (!hdrs || typeof hdrs !== "object") return "";
+    for (const k of Object.keys(hdrs)) {
+      if (String(k).toLowerCase() === targetLower) return String(hdrs[k] || "");
+    }
+    return "";
+  }
+  function stripHeaderCaseInsensitive(hdrs, targetLower) {
+    if (!hdrs || typeof hdrs !== "object") return;
+    for (const k of Object.keys(hdrs)) {
+      if (String(k).toLowerCase() === targetLower) delete hdrs[k];
+    }
+  }
+  function buildForceRefreshFetchInit(req, targetUrl, isDerived) {
+    const headers = Object.assign({}, req.headers || {});
+    const reqInit = { method: isDerived ? "POST" : req.method, headers };
+    if (req.credentials !== undefined) reqInit.credentials = req.credentials;
+    const ct = getHeaderCaseInsensitive(headers, "content-type").toLowerCase();
+    const isBinaryProto = Boolean(ct && ct.indexOf("proto") !== -1 && ct.indexOf("json") === -1);
+    const wantsForceRefresh = /\\/RetrieveUserQuotaSummary(?:\\?|$)/i.test(String(targetUrl || ""));
+    if (isDerived && isBinaryProto) return null;
+    if (!wantsForceRefresh || isBinaryProto) {
+      if (!isDerived && req.body !== undefined) reqInit.body = req.body;
+      return reqInit;
+    }
+    const isFramedJson = ct.indexOf("connect+json") !== -1 || ct.indexOf("grpc-web+json") !== -1;
+    let payloadObj = {};
+    let useFramed = isFramedJson;
+    if (!isDerived && req.body !== undefined) {
+      if (typeof req.body === "string") {
+        const trimmed = req.body.trim();
+        if (trimmed && trimmed[0] === "{") {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) payloadObj = Object.assign({}, parsed);
+          } catch (_je) {
+            reqInit.body = req.body;
+            return reqInit;
+          }
+        }
+      } else if (req.body instanceof Uint8Array) {
+        if (req.body.byteLength >= 7 && req.body[0] === 0) {
+          const dv = new DataView(req.body.buffer, req.body.byteOffset, req.body.byteLength);
+          const fLen = dv.getUint32(1, false);
+          if (5 + fLen === req.body.byteLength) {
+            const dec = getUtf8Decoder();
+            const txt = dec ? dec.decode(req.body.subarray(5, 5 + fLen)).trim() : "";
+            if (txt && txt[0] === "{") {
+              try {
+                const parsed = JSON.parse(txt);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                  payloadObj = Object.assign({}, parsed);
+                  useFramed = true;
+                }
+              } catch (_fe) {
+                reqInit.body = req.body;
+                return reqInit;
+              }
+            } else {
+              reqInit.body = req.body;
+              return reqInit;
+            }
+          } else {
+            reqInit.body = req.body;
+            return reqInit;
+          }
+        } else {
+          reqInit.body = req.body;
+          return reqInit;
+        }
+      }
+    }
+    payloadObj.forceRefresh = true;
+    const jsonStr = JSON.stringify(payloadObj);
+    stripHeaderCaseInsensitive(headers, "content-length");
+    if (useFramed && typeof TextEncoder === "function" && typeof Uint8Array === "function") {
+      const enc = new TextEncoder().encode(jsonStr);
+      const out = new Uint8Array(5 + enc.byteLength);
+      out[0] = 0;
+      new DataView(out.buffer).setUint32(1, enc.byteLength >>> 0, false);
+      out.set(enc, 5);
+      reqInit.body = out;
+    } else {
+      if (!ct) headers["content-type"] = "application/json";
+      reqInit.body = jsonStr;
+    }
+    return reqInit;
+  }
+  function buildWsQuotaPayload(procedure, rawPayload) {
+    const base = rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+      ? Object.assign({}, rawPayload)
+      : {};
+    if (/\\/RetrieveUserQuotaSummary$/i.test(String(procedure || ""))) {
+      base.forceRefresh = true;
+    }
+    return base;
+  }
+  function hasWrappedWsMessageFilter(ws) {
+    return Boolean(ws && (wsRawOnMsgMap.has(ws) || (wsMessageListenersMap.has(ws) && wsMessageListenersMap.get(ws).size > 0)));
+  }
   function replayObservedQuotaRpc(notifyResult) {
     pruneExpiredQuotaReqs();
     const fn = origFetchRef;
+    const replayEpoch = quotaSlotEpoch;
     const fetchTargets = [];
-    if (observedQuotaFetchReqs.summary) fetchTargets.push({ slot: "summary", req: observedQuotaFetchReqs.summary });
-    if (observedQuotaFetchReqs.status) fetchTargets.push({ slot: "status", req: observedQuotaFetchReqs.status });
-    if (fetchTargets.length === 0 && observedQuotaFetchReqs.models) fetchTargets.push({ slot: "models", req: observedQuotaFetchReqs.models });
+    if (observedQuotaFetchReqs.summary) fetchTargets.push({ slot: "summary", req: observedQuotaFetchReqs.summary, targetUrl: observedQuotaFetchReqs.summary.url, derived: false });
+    if (observedQuotaFetchReqs.status) fetchTargets.push({ slot: "status", req: observedQuotaFetchReqs.status, targetUrl: observedQuotaFetchReqs.status.url, derived: false });
+    if (fetchTargets.length === 0 && observedQuotaFetchReqs.models) fetchTargets.push({ slot: "models", req: observedQuotaFetchReqs.models, targetUrl: observedQuotaFetchReqs.models.url, derived: false });
 
     const wsTargets = [];
+    let hasWsRetrieveSummary = false;
     for (const slot of ["summary", "status", "models"]) {
       const rec = observedQuotaWsReqs[slot];
-      if (rec && rec.ws && rec.ws.readyState === 1 && rec.procedure) {
-        wsTargets.push(rec);
+      if (rec && rec.ws && rec.ws.readyState === 1 && rec.procedure && hasWrappedWsMessageFilter(rec.ws)) {
+        if (/\\/RetrieveUserQuotaSummary$/i.test(rec.procedure)) hasWsRetrieveSummary = true;
+        wsTargets.push({ slot, rec, derived: false });
+      }
+    }
+    // Upgrade GetUserStatus-only or GetUserQuotaSummary sessions to also call sibling official read-only
+    // RetrieveUserQuotaSummary({ forceRefresh: true }) on the exact same open loopback socket so LanguageServer's
+    // retrieveUserQuotaSummaryCache / FetchAvailableModelsCache never serves stale cached % for minutes.
+    if (!hasWsRetrieveSummary && derivedQuotaSummaryUnsupportedEpoch !== replayEpoch && typeof origWsSendRef === "function") {
+      let baseWs = null;
+      for (let i = 0; i < wsTargets.length; i += 1) {
+        const cand = wsTargets[i].rec;
+        if (cand && cand.ws && cand.ws.readyState === 1 && LS_SERVICE_PROC_RE.test(cand.procedure || "")) {
+          baseWs = cand.ws;
+          break;
+        }
+      }
+      if (!baseWs && lastActiveConnectWs && lastActiveConnectWs.readyState === 1 && hasWrappedWsMessageFilter(lastActiveConnectWs)) {
+        baseWs = lastActiveConnectWs;
+      }
+      if (baseWs) {
+        wsTargets.unshift({
+          slot: "summary",
+          rec: { ws: baseWs, procedure: RETRIEVE_QUOTA_SUMMARY_PROC, payload: { forceRefresh: true }, savedAt: Date.now() },
+          derived: true,
+        });
+        hasWsRetrieveSummary = true;
+      }
+    }
+
+    const hasFetchRetrieveSummary = fetchTargets.some((t) => /\\/RetrieveUserQuotaSummary(?:\\?|$)/i.test(String(t.targetUrl || "")));
+    if (typeof fn === "function" && !hasWsRetrieveSummary && !hasFetchRetrieveSummary && derivedQuotaSummaryUnsupportedEpoch !== replayEpoch && fetchTargets.length > 0) {
+      for (let i = 0; i < fetchTargets.length; i += 1) {
+        const baseReq = fetchTargets[i].req;
+        if (baseReq && typeof baseReq.url === "string" && isLoopbackHttpOrWsUrl(baseReq.url) && LS_SERVICE_PROC_RE.test(baseReq.url)) {
+          const derivedUrl = baseReq.url.replace(LS_SERVICE_PROC_RE, "$1RetrieveUserQuotaSummary");
+          if (derivedUrl !== baseReq.url) {
+            fetchTargets.unshift({ slot: fetchTargets[i].slot, req: baseReq, targetUrl: derivedUrl, derived: true });
+            break;
+          }
+        }
       }
     }
 
@@ -2249,93 +2428,152 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       return;
     }
     forceNextQuotaEmit = true;
-    const tasks = [];
+    const isRetrieveSummaryTarget = (urlOrProc) => /\\/RetrieveUserQuotaSummary(?:\\?|$)/i.test(String(urlOrProc || ""));
+    const primaryFetchTargets = fetchTargets.filter((t) => isRetrieveSummaryTarget(t.targetUrl));
+    const fallbackFetchTargets = fetchTargets.filter((t) => !isRetrieveSummaryTarget(t.targetUrl));
+    const primaryWsTargets = wsTargets.filter((t) => isRetrieveSummaryTarget(t.rec && t.rec.procedure));
+    const fallbackWsTargets = wsTargets.filter((t) => !isRetrieveSummaryTarget(t.rec && t.rec.procedure));
 
-    if (typeof fn === "function" && fetchTargets.length > 0) {
-      const replayEpoch = quotaSlotEpoch;
-      for (let i = 0; i < fetchTargets.length; i += 1) {
-        const { slot, req } = fetchTargets[i];
-        const pendingBody = req && req.bodyPending ? req.bodyPending : null;
-        tasks.push(
-          Promise.resolve(pendingBody).then(() => {
-            if (isPatchDisabled() || replayEpoch !== quotaSlotEpoch || observedQuotaFetchReqs[slot] !== req || !req.headers) {
-              return false;
-            }
-            if (!isQuotaReqFresh(req, Date.now())) {
-              wipeQuotaReqSnap(req);
-              delete observedQuotaFetchReqs[slot];
-              return false;
-            }
-            const reqInit = { method: req.method, headers: Object.assign({}, req.headers) };
-            if (req.body !== undefined) reqInit.body = req.body;
-            if (req.credentials !== undefined) reqInit.credentials = req.credentials;
-            return fn(req.url, reqInit);
-          }).then((res) => {
-            if (!res || !res.ok || typeof res.clone !== "function") {
-              if (res && (res.status === 401 || res.status === 403)) {
-                wipeQuotaReqSnap(observedQuotaFetchReqs[slot]);
-                delete observedQuotaFetchReqs[slot];
+    const runFetchTarget = (entry) => {
+      const { slot, req, targetUrl, derived } = entry;
+      const pendingBody = !derived && req && req.bodyPending ? req.bodyPending : null;
+      return Promise.resolve(pendingBody).then(() => {
+        if (isPatchDisabled() || replayEpoch !== quotaSlotEpoch || observedQuotaFetchReqs[slot] !== req || !req.headers) {
+          return false;
+        }
+        if (!isQuotaReqFresh(req, Date.now())) {
+          wipeQuotaReqSnap(req);
+          delete observedQuotaFetchReqs[slot];
+          return false;
+        }
+        const reqInit = buildForceRefreshFetchInit(req, targetUrl, derived);
+        if (!reqInit) return false;
+        return fn(targetUrl, reqInit);
+      }).then((res) => {
+        if (!res || !res.ok || typeof res.clone !== "function") {
+          if (derived && res && (res.status === 400 || res.status === 404 || res.status === 501)) {
+            derivedQuotaSummaryUnsupportedEpoch = replayEpoch;
+          } else if (!derived && res && (res.status === 401 || res.status === 403)) {
+            wipeQuotaReqSnap(observedQuotaFetchReqs[slot]);
+            delete observedQuotaFetchReqs[slot];
+          }
+          return false;
+        }
+        if (observedQuotaFetchReqs[slot] === req) req.savedAt = Date.now();
+        const beforeObsSeq = quotaPayloadObservedSeq;
+        const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "").toLowerCase() : "";
+        const cloned = res.clone();
+        if ((ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1) && typeof cloned.arrayBuffer === "function") {
+          return cloned.arrayBuffer().then((ab) => { observeQuotaBuffer(ab); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
+        }
+        return cloned.text().then((txt) => { observeQuotaJsonText(txt); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
+      }).catch(() => false);
+    };
+
+    const runWsTarget = (entry) => {
+      const { rec, derived } = entry;
+      if (!hasWrappedWsMessageFilter(rec.ws)) return null;
+      return new Promise((resolve) => {
+        try {
+          const beforeObsSeq = quotaPayloadObservedSeq;
+          const sid = "rudex-q-" + Date.now() + "-" + (++syntheticQuotaWsSeq);
+          addBoundedSet(syntheticQuotaWsStreamIds, sid, 64);
+          addBoundedSet(quotaWsStreamIds, sid, 64);
+          if (derived) addBoundedSet(derivedQuotaWsStreamIds, sid, 32);
+          let settled = false;
+          let finishTimer = null;
+          const finish = (erroredUnsupported) => {
+            if (settled) return;
+            settled = true;
+            if (finishTimer != null) safeClearTimeout(finishTimer);
+            syntheticQuotaWsResolvers.delete(sid);
+            const ok = quotaPayloadObservedSeq > beforeObsSeq;
+            if (ok) {
+              rec.savedAt = Date.now();
+              if (derived && replayEpoch === quotaSlotEpoch && rec.ws && rec.ws.readyState === 1) {
+                observedQuotaWsReqs.summary = {
+                  ws: rec.ws,
+                  procedure: RETRIEVE_QUOTA_SUMMARY_PROC,
+                  payload: { forceRefresh: true },
+                  savedAt: Date.now(),
+                };
               }
-              return false;
+            } else if (derived && erroredUnsupported && replayEpoch === quotaSlotEpoch) {
+              derivedQuotaSummaryUnsupportedEpoch = replayEpoch;
             }
-            // Sliding TTL refresh for valid loopback session token
-            if (observedQuotaFetchReqs[slot] === req) req.savedAt = Date.now();
-            const beforeObsSeq = quotaPayloadObservedSeq;
-            const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "").toLowerCase() : "";
-            const cloned = res.clone();
-            if ((ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1) && typeof cloned.arrayBuffer === "function") {
-              return cloned.arrayBuffer().then((ab) => { observeQuotaBuffer(ab); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
-            }
-            return cloned.text().then((txt) => { observeQuotaJsonText(txt); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
-          }).catch(() => false)
-        );
+            resolve(ok);
+          };
+          const startFrame = JSON.stringify({
+            streamId: sid,
+            type: "start",
+            procedure: rec.procedure,
+            payload: buildWsQuotaPayload(rec.procedure, rec.payload),
+          });
+          if (_setTimeout) {
+            syntheticQuotaWsResolvers.set(sid, finish);
+            finishTimer = safeSetTimeout(() => finish(false), 1800);
+            const cleanupTid = safeSetTimeout(() => {
+              syntheticQuotaWsCleanupTimers.delete(cleanupTid);
+              syntheticQuotaWsStreamIds.delete(sid);
+              derivedQuotaWsStreamIds.delete(sid);
+              quotaWsStreamIds.delete(sid);
+              syntheticQuotaWsResolvers.delete(sid);
+            }, 15000);
+            if (cleanupTid != null) syntheticQuotaWsCleanupTimers.add(cleanupTid);
+            origWsSendRef.call(rec.ws, startFrame);
+          } else {
+            origWsSendRef.call(rec.ws, startFrame);
+            finish(false);
+          }
+        } catch (_wsErr) {
+          resolve(false);
+        }
+      });
+    };
+
+    const runBatch = (fList, wList) => {
+      const batch = [];
+      if (typeof fn === "function") {
+        for (let i = 0; i < fList.length; i += 1) batch.push(runFetchTarget(fList[i]));
       }
+      if (typeof origWsSendRef === "function") {
+        for (let i = 0; i < wList.length; i += 1) {
+          const p = runWsTarget(wList[i]);
+          if (p) batch.push(p);
+        }
+      }
+      return batch;
+    };
+
+    // Run authoritative RetrieveUserQuotaSummary({ forceRefresh: true }) FIRST without racing stale cached GetUserStatus.
+    // Only fall back to GetUserStatus / ModelConfigs if RetrieveUserQuotaSummary failed or is unavailable.
+    const primaryBatch = runBatch(primaryFetchTargets, primaryWsTargets);
+    if (primaryBatch.length > 0) {
+      Promise.all(primaryBatch).then((primaryResults) => {
+        if (primaryResults.some(Boolean)) {
+          if (notifyResult) postToPreload("quota-refresh-result", { ok: true, usedRpc: true });
+          return;
+        }
+        const fbBatch = runBatch(fallbackFetchTargets, fallbackWsTargets);
+        if (fbBatch.length === 0) {
+          if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: true });
+          return;
+        }
+        return Promise.all(fbBatch).then((fbResults) => {
+          if (notifyResult) postToPreload("quota-refresh-result", { ok: fbResults.some(Boolean), usedRpc: true });
+        });
+      }).catch(() => {
+        if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: true });
+      });
+      return;
     }
 
-    if (wsTargets.length > 0 && typeof origWsSendRef === "function") {
-      for (let i = 0; i < wsTargets.length; i += 1) {
-        const rec = wsTargets[i];
-        const hasMsgFilter = wsRawOnMsgMap.has(rec.ws) || (wsMessageListenersMap.has(rec.ws) && wsMessageListenersMap.get(rec.ws).size > 0);
-        if (!hasMsgFilter) continue;
-        tasks.push(
-          new Promise((resolve) => {
-            try {
-              const beforeObsSeq = quotaPayloadObservedSeq;
-              const sid = "rudex-q-" + Date.now() + "-" + (++syntheticQuotaWsSeq);
-              addBoundedSet(syntheticQuotaWsStreamIds, sid, 64);
-              addBoundedSet(quotaWsStreamIds, sid, 64);
-              const startFrame = JSON.stringify({
-                streamId: sid,
-                type: "start",
-                procedure: rec.procedure,
-                payload: rec.payload && typeof rec.payload === "object" ? rec.payload : {},
-              });
-              origWsSendRef.call(rec.ws, startFrame);
-              if (_setTimeout) {
-                safeSetTimeout(() => {
-                  const ok = quotaPayloadObservedSeq > beforeObsSeq;
-                  if (ok) rec.savedAt = Date.now();
-                  resolve(ok);
-                }, 1400);
-                // Retain synthetic streamId longer so slow (>1400ms) server replies never leak into host WS router
-                safeSetTimeout(() => {
-                  syntheticQuotaWsStreamIds.delete(sid);
-                  quotaWsStreamIds.delete(sid);
-                }, 15000);
-              } else {
-                const ok = quotaPayloadObservedSeq > beforeObsSeq;
-                if (ok) rec.savedAt = Date.now();
-                resolve(ok);
-              }
-            } catch (_wsErr) {
-              resolve(false);
-            }
-          })
-        );
-      }
+    const fallbackBatch = runBatch(fallbackFetchTargets, fallbackWsTargets);
+    if (fallbackBatch.length === 0) {
+      if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: false });
+      return;
     }
-
-    Promise.all(tasks).then((results) => {
+    Promise.all(fallbackBatch).then((results) => {
       if (notifyResult) {
         postToPreload("quota-refresh-result", { ok: results.some(Boolean), usedRpc: true });
       }
@@ -2356,6 +2594,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     }
     const sig = JSON.stringify(extracted);
     const now = Date.now();
+    if (extracted.isAuthoritative) lastAuthoritativeQuotaAt = now;
     if (!forceNextQuotaEmit && sig === lastQuotaRpcSig && now - lastQuotaRpcAt < 1200) return;
     forceNextQuotaEmit = false;
     lastQuotaRpcSig = sig;
@@ -3478,6 +3717,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         ws.__rudexMsgWrapped = true;
         ws.addEventListener("close", () => {
           try {
+            if (lastActiveConnectWs === ws) lastActiveConnectWs = null;
             for (const k of Object.keys(observedQuotaWsReqs)) {
               if (observedQuotaWsReqs[k] && observedQuotaWsReqs[k].ws === ws) {
                 delete observedQuotaWsReqs[k];
@@ -3546,9 +3786,16 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (!sid) return;
         const isTrackedQuota = quotaWsStreamIds.has(sid) || syntheticQuotaWsStreamIds.has(sid) || wsPendingRpcByStreamId.has(sid);
         if (!isTrackedQuota) return;
-        if (rawStr.length < 256 && (rawStr.indexOf('"type":"end"') !== -1 || rawStr.indexOf('"type":"error"') !== -1)) {
+        if (rawStr.length < 512 && (/"type"\\s*:\\s*"end"/.test(rawStr) || /"type"\\s*:\\s*"error"/.test(rawStr))) {
+          const isUnsupportedErr = derivedQuotaWsStreamIds.has(sid) && /unimplemented|not[_\\s-]*found|unknown\\s+method|404/i.test(rawStr);
           quotaWsStreamIds.delete(sid);
           wsPendingRpcByStreamId.delete(sid);
+          derivedQuotaWsStreamIds.delete(sid);
+          const settleFn = syntheticQuotaWsResolvers.get(sid);
+          if (settleFn) {
+            syntheticQuotaWsResolvers.delete(sid);
+            safeSetTimeout(() => settleFn(isUnsupportedErr), 20);
+          }
           return;
         }
         const beforeObsSeq = quotaPayloadObservedSeq;
@@ -3592,6 +3839,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             if (fastSid && fastSid.indexOf("rudex-q-") === 0) {
               if (ev.data.indexOf('"end"') !== -1 || ev.data.indexOf('"error"') !== -1) {
                 syntheticQuotaWsStreamIds.delete(fastSid);
+                derivedQuotaWsStreamIds.delete(fastSid);
                 quotaWsStreamIds.delete(fastSid);
               }
               return finishOutcome(true, null);
@@ -3875,6 +4123,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         attachPassiveQuotaListener(this);
         try {
           if (typeof data === "string" && isConnectWs(this)) {
+            wrapOnMessage(this);
+            if (this.readyState === 1 || this.readyState === undefined) {
+              lastActiveConnectWs = this;
+            }
             if (isVoiceOptActive() && data.indexOf("SendAudioChunk") !== -1) {
               if (abortedOnSendSessionIds.size > 0 || cloudStreamsById.size > 0) {
                 const sessId = extractWsSessionIdFast(data);

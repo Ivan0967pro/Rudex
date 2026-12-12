@@ -2038,7 +2038,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.4.7", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.4.8", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -2322,6 +2322,7 @@ function createStudioPanel(options) {
       composerDraftsEnabled: true,
       inputHistoryEnabled: true,
       autoCheckUpdates: true,
+      quickStartDismissed: false,
       customPresets: [],
       appearance: spCloneAppearance(spDefaultAppearance()),
       appearanceProfiles: [],
@@ -4632,6 +4633,16 @@ function createStudioPanel(options) {
       if (typeof rawSettings.composerDraftsEnabled === "boolean") state.settings.composerDraftsEnabled = rawSettings.composerDraftsEnabled;
       if (typeof rawSettings.inputHistoryEnabled === "boolean") state.settings.inputHistoryEnabled = rawSettings.inputHistoryEnabled;
       if (typeof rawSettings.autoCheckUpdates === "boolean") state.settings.autoCheckUpdates = rawSettings.autoCheckUpdates;
+      if (typeof rawSettings.quickStartDismissed === "boolean") {
+        state.settings.quickStartDismissed = rawSettings.quickStartDismissed;
+        if (rawSettings.quickStartDismissed) {
+          state.quickStartDismissed = true;
+        } else {
+          let lsDismissed = false;
+          try { lsDismissed = Boolean(win && win.localStorage && win.localStorage.getItem("rudex.quickStartDismissed") === "1"); } catch (_e) {}
+          if (!lsDismissed) state.quickStartDismissed = false;
+        }
+      }
       if (Array.isArray(rawSettings.customPresets)) state.settings.customPresets = normalizeCustomPresets(rawSettings.customPresets);
       if (rawSettings.greeting && typeof rawSettings.greeting === "object") {
         state.settings.greeting = spCloneGreeting(rawSettings.greeting);
@@ -6562,7 +6573,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.7";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.8";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6600,6 +6611,20 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.4.8": {
+      ru: [
+        { icon: "bolt", title: "Живые квоты без залипания кэша", desc: "Реплей RetrieveUserQuotaSummary теперь передаёт forceRefresh: true по Connect-WS и HTTP fetch, обходя кэш language_server. Сессии с GetUserStatus повышаются автоматически, а WS-слоты переживают смену аккаунта." },
+        { icon: "sliders", title: "Защита от ложных скачков лимита вверх", desc: "Устаревший кэш GetUserStatus больше не откатывает 5ч или неделю вверх внутри того же окна (например, 71% → 72% при реальных 69%), при этом честный сброс цикла до 100% применяется сразу." },
+        { icon: "sparkles", title: "Постоянное скрытие «Быстрого старта»", desc: "Закрытие карточки «Быстрый старт» сохраняется в agy_studio_settings.json и больше не сбрасывается после перезапуска Antigravity на новом локальном порту." },
+        { icon: "monitor", title: "Бережная совместимость с DePatch", desc: "Обновления Rudex на той же версии Antigravity сохраняют патчи DePatch для SSH Host (bootstrapScript.js и sshConnection.js + .depatchbak) без лишних сбросов." },
+      ],
+      en: [
+        { icon: "bolt", title: "Fresh live quotas without cache stale-lock", desc: "RetrieveUserQuotaSummary replays now inject forceRefresh: true over Connect-WS and HTTP fetch to bypass language_server caching. GetUserStatus-only sessions auto-upgrade and open WS slots survive account switches." },
+        { icon: "sliders", title: "Anti-stale upward quota jump guard", desc: "Passive cached GetUserStatus frames can no longer push 5h or Weekly limits upward within the same reset window (e.g., 71% → 72% when real quota is 69%), while real 100% cycle resets still apply immediately." },
+        { icon: "sparkles", title: "Persistent Quick Start dismissal", desc: "Dismissing the Quick Start card now persists quickStartDismissed in agy_studio_settings.json so it never reappears after Antigravity restarts on a new random localhost port." },
+        { icon: "monitor", title: "Seamless DePatch SSH Host preservation", desc: "Rudex updates on the same Antigravity build now preserve unpacked DePatch SSH Host patches (bootstrapScript.js, sshConnection.js & .depatchbak) without wiping them on update." },
+      ],
+    },
     "6.4.7": {
       ru: [
         { icon: "bolt", title: "Живые квоты и отмена дополнений", desc: "Лимиты обновляются тихим RPC-реплеем каждые 25 с прямо во время долгой работы агента. Отмена дополнения (крестик, Стоп, Escape) возвращает текст и вложения в поле ввода." },
@@ -6781,7 +6806,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.4.7").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.4.8").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6823,9 +6848,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.4.7" },
+          installed: realU.installed || { version: pluginMeta.version || "6.4.8" },
           remote: {
-            version: pluginMeta.version || "6.4.7",
+            version: pluginMeta.version || "6.4.8",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6837,7 +6862,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.7").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.8").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -7184,7 +7209,8 @@ function createStudioPanel(options) {
         (state.activeTab === "settings" && state.settingsSubTab === "export")
       )
     );
-    const intervalMs = state.telemetry.isGenerating
+    const isBusyForInterval = Boolean(state.telemetry.isGenerating || isAgentRunningNow());
+    const intervalMs = isBusyForInterval
       ? 12000
       : (limUiVisible ? 25000 : 60000);
     if (now - (state.lastAutoQuotaPollAt || 0) < intervalMs) return;
@@ -7222,34 +7248,36 @@ function createStudioPanel(options) {
           state._lastMissingWeeklySyncTurn !== turnMarker &&
           now - (state.lastSilentQuotaSyncAt || 0) >= 45000
         );
-        // Active long-running generation: silently replay read-only quota RPC every 25s (zero DOM clicks, zero tokens)
-        // so users see real quota drain live during 10-15 minute agent runs without opening the Context Window popup!
+        const coldBootSync = Boolean(
+          !isBusyNow &&
+          latestSnapAt === 0 &&
+          now - (state.lastSilentQuotaSyncAt || 0) >= 20000
+        );
+        // Active long-running generation: silently replay read-only quota RPC (with forceRefresh:true) every 25s
+        // so users see real quota drain live during agent runs without opening the Context Window popup!
         const activeGeneratingSync = Boolean(
           isBusyNow &&
-          (state.hasObservedQuotaRpc || latestSnapAt > 0) &&
           now - latestSnapAt >= 25000 &&
           now - (state.lastSilentQuotaSyncAt || 0) >= 25000
         );
         const turnPendingSync = Boolean(
           !isBusyNow &&
-          (state.hasObservedQuotaRpc || latestSnapAt > 0) &&
           state.lastTurnFinishedAt > 0 &&
           state.lastTurnFinishedAt > (state.lastRpcQuotaAt || 0) &&
-          now - state.lastTurnFinishedAt >= 3500 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 12000
+          now - state.lastTurnFinishedAt >= 2500 &&
+          now - (state.lastSilentQuotaSyncAt || 0) >= 10000
         );
         const staleWhileVisible = Boolean(
           !isBusyNow &&
-          (state.hasObservedQuotaRpc || latestSnapAt > 0) &&
           latestSnapAt > 0 &&
           now - latestSnapAt >= 60000 &&
           now - (state.lastSilentQuotaSyncAt || 0) >= 45000
         );
-        if (activeGeneratingSync || turnPendingSync || staleWhileVisible || missingGeminiWeekly) {
+        if (activeGeneratingSync || turnPendingSync || coldBootSync || staleWhileVisible || missingGeminiWeekly) {
           if (missingGeminiWeekly) state._lastMissingWeeklySyncTurn = turnMarker;
           const reason = activeGeneratingSync
             ? "live-generating"
-            : (turnPendingSync ? "post-turn-catchup" : (missingGeminiWeekly ? "missing-weekly-catchup" : "stale-poll"));
+            : (turnPendingSync ? "post-turn-catchup" : (coldBootSync ? "cold-boot" : (missingGeminiWeekly ? "missing-weekly-catchup" : "stale-poll")));
           triggerQuotaSyncClick({ silent: true, reason });
         }
       }
@@ -11732,7 +11760,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.4.7";
+    const ver = inst.version || pluginMeta.version || "6.4.8";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -12293,7 +12321,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 19)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.7")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.8")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -24986,8 +25014,8 @@ button[data-rudex-local-rec-mic="1"] svg {
     silentQuotaSyncTimer = win.setTimeout(() => {
       silentQuotaSyncTimer = null;
       if (state.destroyed) return;
-      // If official passive RPC already delivered a fresh quota snapshot after this turn, skip DOM trigger!
-      if (o.reason === "post-turn" && turnRefAt > 0 && (state.lastRpcQuotaAt || 0) >= turnRefAt - 2000) {
+      // Only skip post-turn refresh if an official RPC genuinely arrived AFTER this turn finished (not mid-turn right before finish!)
+      if (o.reason === "post-turn" && turnRefAt > 0 && (state.lastRpcQuotaAt || 0) >= turnRefAt + 400) {
         return;
       }
       if (!isLimitsUiVisibleNow()) return;
@@ -24999,7 +25027,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         silentQuotaFollowupTimer = win.setTimeout(() => {
           silentQuotaFollowupTimer = null;
           if (state.destroyed) return;
-          if (turnRefAt > 0 && (state.lastRpcQuotaAt || 0) >= turnRefAt - 2000) return;
+          if (turnRefAt > 0 && (state.lastRpcQuotaAt || 0) >= turnRefAt + 400) return;
           if (!isLimitsUiVisibleNow()) return;
           triggerQuotaSyncClick({ silent: true, reason: "post-turn-followup", allowDefer: false });
         }, 6500);
@@ -25626,7 +25654,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       try {
         if (win && win.localStorage) win.localStorage.setItem("rudex.quickStartDismissed", "1");
       } catch (_e) {}
-      renderStructure();
+      saveSettingsPatch({ quickStartDismissed: true }, { preserveAppearanceDraft: true });
       return;
     }
     if (action === "set-history-subtab") {
@@ -28264,7 +28292,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.7").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.8").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -31401,7 +31429,12 @@ button[data-rudex-local-rec-mic="1"] svg {
               requestDirectQuotaRpcRefresh();
               if (win && typeof win.setTimeout === "function") {
                 win.setTimeout(() => {
-                  if (!state.destroyed && (state.lastRpcQuotaAt || 0) === 0) {
+                  const famsNow = state.quotaSummary && state.quotaSummary.families;
+                  const missingWeeklyAfterSwitch = !famsNow || (
+                    !(famsNow.gemini && typeof famsNow.gemini.weeklyRem === "number" && Number.isFinite(famsNow.gemini.weeklyRem)) &&
+                    !(famsNow.claudeGpt && typeof famsNow.claudeGpt.weeklyRem === "number" && Number.isFinite(famsNow.claudeGpt.weeklyRem))
+                  );
+                  if (!state.destroyed && ((state.lastRpcQuotaAt || 0) === 0 || missingWeeklyAfterSwitch)) {
                     triggerQuotaSyncClick({ silent: true, reason: "account-switch" });
                   }
                 }, 1500);
@@ -33110,6 +33143,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (typeof ib.composerDraftsEnabled === "boolean") {
       state.settings.composerDraftsEnabled = ib.composerDraftsEnabled;
+    }
+    if (typeof ib.quickStartDismissed === "boolean") {
+      state.settings.quickStartDismissed = ib.quickStartDismissed;
+      if (ib.quickStartDismissed) state.quickStartDismissed = true;
     }
     if (typeof ib.nativeContextIndicatorHost === "boolean") {
       reconcileHostContextIndicator(

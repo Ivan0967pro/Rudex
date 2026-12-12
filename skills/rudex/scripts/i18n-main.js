@@ -3571,6 +3571,7 @@ function sanitizeStudioSettings(raw) {
     composerDraftsEnabled: src.composerDraftsEnabled !== false,
     inputHistoryEnabled: src.inputHistoryEnabled !== false,
     autoCheckUpdates: src.autoCheckUpdates !== false,
+    quickStartDismissed: src.quickStartDismissed === true,
     customPresets: presets,
     appearance: sanitizeAppearance(src.appearance),
     appearanceProfiles: sanitizeAppearanceProfiles(src.appearanceProfiles),
@@ -6061,7 +6062,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.7");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.8");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -10351,6 +10352,7 @@ const KNOWN_IMPORT_SETTINGS_KEYS = new Set([
   "composerDraftsEnabled",
   "inputHistoryEnabled",
   "autoCheckUpdates",
+  "quickStartDismissed",
   "customPresets",
   "appearance",
   "appearanceProfiles",
@@ -10801,6 +10803,7 @@ function registerI18nIpc() {
         optimization: s.optimization,
         zenMode: Boolean(s.zenMode),
         composerDraftsEnabled: s.composerDraftsEnabled !== false,
+        quickStartDismissed: s.quickStartDismissed === true,
         nativeContextIndicatorHost: Boolean(hostCtxInd && hostCtxInd.enabled),
         nativeContextIndicatorSource: (hostCtxInd && hostCtxInd.source) || "default",
         draftTexts,
@@ -11539,7 +11542,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.7",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.8",
         outPath,
       });
       return res;
@@ -11743,13 +11746,70 @@ function registerI18nIpc() {
       }
     }
 
+    let anyFamUpdated = false;
     for (const famId of ["gemini", "claudeGpt"]) {
       const snapFam = p[famId];
       if (!snapFam || typeof snapFam !== "object") continue;
       const famState = store.families[famId];
-      const next5h = toNullableRemPct(snapFam.fiveHourRem);
-      const nextWeek = toNullableRemPct(snapFam.weeklyRem);
+      const rawNext5h = toNullableRemPct(snapFam.fiveHourRem);
+      const rawNextWeek = toNullableRemPct(snapFam.weeklyRem);
       const ds = diskStats[famId];
+      const famAuthoritative = Boolean(isAuthoritative || snapFam.isAuthoritative);
+      const isSingleBucketSnap = (rawNext5h === null) !== (rawNextWeek === null);
+      const isNonAuthRpc = p.source === "official-rpc" && !famAuthoritative && (p.isAuthoritative === false || isSingleBucketSnap);
+
+      const explicit5hResetAt = toNonNegInt(snapFam.fiveHourResetAtMs);
+      const raw5hResetStr = typeof snapFam.fiveHourReset === "string" && snapFam.fiveHourReset.trim()
+        ? snapFam.fiveHourReset.trim().slice(0, 80)
+        : "";
+      const parsed5Ms = raw5hResetStr ? parseResetDurationMs(raw5hResetStr) : 0;
+      const incoming5hResetAt = explicit5hResetAt > now - 60000 ? explicit5hResetAt : (parsed5Ms > 0 ? now + parsed5Ms : 0);
+
+      const explicitWkResetAt = toNonNegInt(snapFam.weeklyResetAtMs);
+      const rawWkResetStr = typeof snapFam.weeklyReset === "string" && snapFam.weeklyReset.trim()
+        ? snapFam.weeklyReset.trim().slice(0, 80)
+        : "";
+      const parsedWMs = rawWkResetStr ? parseResetDurationMs(rawWkResetStr) : 0;
+      const incomingWkResetAt = explicitWkResetAt > now - 60000 ? explicitWkResetAt : (parsedWMs > 0 ? now + parsedWMs : 0);
+
+      // Guard against stale GetUserStatus (FetchAvailableModelsResponse cache) overwriting a fresher
+      // RetrieveUserQuotaSummary snapshot upward (e.g. 71% -> 72% while real quota is 69%) within the same cycle.
+      const prev5hLive = formatWindowResetLive(famState.fiveHourReset, famState.fiveHourResetAtMs, famState.fiveHourUpdatedAt, famState.updatedAt, now, "en");
+      const prev5hResetAtEff = prev5hLive.resetAtMs || famState.fiveHourResetAtMs || 0;
+      const prev5hExpired = Boolean(prev5hLive.expired || (prev5hResetAtEff > 0 && now >= prev5hResetAtEff - 60000));
+      const next5hNewCycle = incoming5hResetAt > 0 && prev5hResetAtEff > 0 && incoming5hResetAt > prev5hResetAtEff + 15 * 60 * 1000;
+      const next5hFullRefill = rawNext5h !== null && rawNext5h >= 99 && famState.fiveHourRem !== null && famState.fiveHourRem <= 80;
+      const rejectStale5h = Boolean(
+        isNonAuthRpc &&
+        rawNext5h !== null &&
+        famState.fiveHourRem !== null &&
+        rawNext5h > famState.fiveHourRem + 0.05 &&
+        !prev5hExpired &&
+        !next5hNewCycle &&
+        !next5hFullRefill
+      );
+
+      const prevWkLive = formatWindowResetLive(famState.weeklyReset, famState.weeklyResetAtMs, famState.weeklyUpdatedAt, famState.updatedAt, now, "en");
+      const prevWkResetAtEff = prevWkLive.resetAtMs || famState.weeklyResetAtMs || 0;
+      const prevWkExpired = Boolean(prevWkLive.expired || (prevWkResetAtEff > 0 && now >= prevWkResetAtEff - 60000));
+      const nextWkNewCycle = incomingWkResetAt > 0 && prevWkResetAtEff > 0 && incomingWkResetAt > prevWkResetAtEff + 60 * 60 * 1000;
+      const nextWkFullRefill = rawNextWeek !== null && rawNextWeek >= 99 && famState.weeklyRem !== null && famState.weeklyRem <= 80;
+      const rejectStaleWeek = Boolean(
+        isNonAuthRpc &&
+        rawNextWeek !== null &&
+        famState.weeklyRem !== null &&
+        rawNextWeek > famState.weeklyRem + 0.05 &&
+        !prevWkExpired &&
+        !nextWkNewCycle &&
+        !nextWkFullRefill
+      );
+
+      const next5h = rejectStale5h ? null : rawNext5h;
+      const nextWeek = rejectStaleWeek ? null : rawNextWeek;
+      if (next5h === null && nextWeek === null && (rejectStale5h || rejectStaleWeek)) {
+        continue;
+      }
+      anyFamUpdated = true;
 
       if (next5h !== null) {
         let deltaCal5 = false;
@@ -11787,7 +11847,7 @@ function registerI18nIpc() {
           }
         }
         famState.fiveHourRem = next5h;
-      } else if (nextWeek !== null && (isAuthoritative || p.source !== "official-rpc")) {
+      } else if (!rejectStale5h && nextWeek !== null && (famAuthoritative || p.source !== "official-rpc")) {
         // Full QuotaSummary RPC or Usage settings page explicitly omitted 5h bucket: clear stale 5h value so it never shows fake 100%,
         // while partial GetUserStatus (clientModelConfigs, source="official-rpc", isAuthoritative=false) NEVER wipes sibling 5h bucket!
         famState.fiveHourRem = null;
@@ -11832,7 +11892,7 @@ function registerI18nIpc() {
           }
         }
         famState.weeklyRem = nextWeek;
-      } else if (next5h !== null && isAuthoritative) {
+      } else if (!rejectStaleWeek && next5h !== null && famAuthoritative) {
         famState.weeklyRem = null;
         famState.weeklyReset = "";
         famState.weeklyResetAtMs = 0;
@@ -11845,35 +11905,33 @@ function registerI18nIpc() {
         if (!famState.fiveHourUpdatedAt && famState.fiveHourReset) famState.fiveHourUpdatedAt = famState.updatedAt;
         if (!famState.weeklyUpdatedAt && famState.weeklyReset) famState.weeklyUpdatedAt = famState.updatedAt;
       }
-      const explicit5hResetAt = toNonNegInt(snapFam.fiveHourResetAtMs);
-      if (typeof snapFam.fiveHourReset === "string" && snapFam.fiveHourReset.trim()) {
-        const r5 = snapFam.fiveHourReset.trim().slice(0, 80);
-        famState.fiveHourReset = r5;
-        famState.fiveHourUpdatedAt = now;
-        const parsed5 = parseResetDurationMs(r5);
-        famState.fiveHourResetAtMs = explicit5hResetAt > now - 60000 ? explicit5hResetAt : (parsed5 > 0 ? now + parsed5 : 0);
-      } else if (explicit5hResetAt > now) {
-        famState.fiveHourResetAtMs = explicit5hResetAt;
-        famState.fiveHourUpdatedAt = now;
-      } else if (next5h === 100) {
-        famState.fiveHourReset = "";
-        famState.fiveHourResetAtMs = 0;
-        famState.fiveHourUpdatedAt = now;
+      if (!rejectStale5h) {
+        if (raw5hResetStr) {
+          famState.fiveHourReset = raw5hResetStr;
+          famState.fiveHourUpdatedAt = now;
+          famState.fiveHourResetAtMs = incoming5hResetAt;
+        } else if (explicit5hResetAt > now) {
+          famState.fiveHourResetAtMs = explicit5hResetAt;
+          famState.fiveHourUpdatedAt = now;
+        } else if (next5h === 100) {
+          famState.fiveHourReset = "";
+          famState.fiveHourResetAtMs = 0;
+          famState.fiveHourUpdatedAt = now;
+        }
       }
-      const explicitWkResetAt = toNonNegInt(snapFam.weeklyResetAtMs);
-      if (typeof snapFam.weeklyReset === "string" && snapFam.weeklyReset.trim()) {
-        const rW = snapFam.weeklyReset.trim().slice(0, 80);
-        famState.weeklyReset = rW;
-        famState.weeklyUpdatedAt = now;
-        const parsedW = parseResetDurationMs(rW);
-        famState.weeklyResetAtMs = explicitWkResetAt > now - 60000 ? explicitWkResetAt : (parsedW > 0 ? now + parsedW : 0);
-      } else if (explicitWkResetAt > now) {
-        famState.weeklyResetAtMs = explicitWkResetAt;
-        famState.weeklyUpdatedAt = now;
-      } else if (nextWeek === 100) {
-        famState.weeklyReset = "";
-        famState.weeklyResetAtMs = 0;
-        famState.weeklyUpdatedAt = now;
+      if (!rejectStaleWeek) {
+        if (rawWkResetStr) {
+          famState.weeklyReset = rawWkResetStr;
+          famState.weeklyUpdatedAt = now;
+          famState.weeklyResetAtMs = incomingWkResetAt;
+        } else if (explicitWkResetAt > now) {
+          famState.weeklyResetAtMs = explicitWkResetAt;
+          famState.weeklyUpdatedAt = now;
+        } else if (nextWeek === 100) {
+          famState.weeklyReset = "";
+          famState.weeklyResetAtMs = 0;
+          famState.weeklyUpdatedAt = now;
+        }
       }
       if (p.source === "official-rpc") {
         famState.lastRpcSyncAt = now;
@@ -11882,13 +11940,15 @@ function registerI18nIpc() {
     }
 
     if (chatsDirty) saveStudioChats(chats);
-    saveQuotaStore(store);
-    invalidateQuotaSummaryCache(false);
-    try { syncWindowsOfflineQuotaTask(false); } catch {}
+    if (anyFamUpdated || incomingEmail) {
+      saveQuotaStore(store);
+      invalidateQuotaSummaryCache(false);
+      try { syncWindowsOfflineQuotaTask(false); } catch {}
+    }
     const nextSummary = lwQuota
       ? buildQuotaSummary(activeKey, false, { lightweight: true })
       : buildQuotaSummary(activeKey, true, scannedDiskByChat ? { diskByChat: scannedDiskByChat, cacheResult: true } : undefined);
-    broadcastQuotaSummary(nextSummary);
+    if (anyFamUpdated || incomingEmail) broadcastQuotaSummary(nextSummary);
     return { ok: true, summary: nextSummary };
   });
   handleTrustedStudioIpc("agy-studio:test-quota-notification", () => {
@@ -14140,6 +14200,7 @@ function sanitizeSettingsForDiagnostic(rawSettings, mediaDir, redactOpts) {
     composerDraftsEnabled: norm.composerDraftsEnabled,
     inputHistoryEnabled: norm.inputHistoryEnabled,
     autoCheckUpdates: norm.autoCheckUpdates,
+    quickStartDismissed: norm.quickStartDismissed,
     thinkingInRussian: norm.thinkingInRussian,
     workLogInRussian: norm.workLogInRussian,
     thinkingTranslatorUrl: safeTranslatorOrigin,

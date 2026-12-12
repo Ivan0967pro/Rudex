@@ -5,7 +5,7 @@
   <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.4.7-d97757?style=flat-square" alt="Version 6.4.7" height="20" />
+    <img src="https://img.shields.io/badge/version-6.4.8-d97757?style=flat-square" alt="Version 6.4.8" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -23,7 +23,7 @@
     <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v647">v6.4.7</a>
+    <a href="#whats-new-in-v648">v6.4.8</a>
   </p>
 </div>
 
@@ -242,19 +242,19 @@ Before touching anything, the installer preserves `app.asar.orig-<version>`. Run
 
 ---
 
-## What's New in v6.4.7
+## What's New in v6.4.8
 
-Live quota refreshes during long agent runs, Live Edit cancel-and-restore, major UI/scroll/effects lag fixes, Studio & MCP reliability polish, and Antigravity `v2.40.0` + `install.ps1` fixes:
+True cache-bypassing live quota auto-refresh without stale upward jumps, persistent Quick Start dismissal across random ports, and seamless DePatch compatibility during Rudex updates:
 
-- **Live Quotas During Generation (`rudex-optimizer.js`, `studio-panel.js`):** removed the 2-minute TTL deadlock on open Connect-WS slots (now alive for the socket lifetime; 60-min sliding TTL on loopback `fetch`) and enabled silent read-only RPC replay every ~25s during active runs without touching the DOM or spending tokens.
-- **Live Edit Cancel Restore & Queue Isolation (`i18n-main.js`, `rudex-hook.js`, `studio-panel.js`):** cancelling a supplement (`✕`, Stop, `Escape`) hydrates attachments before pruning, disarms post-send clear guards, and restores text + files to the composer (or draft). Fixed cross-chat queue clearing (`normalizeChatKey(undefined) === "__new__"`), protected pending media when archive exceeds 40 entries, and added an `8,000`-char meter and non-clobbering send while typing.
-- **UI, Scroll & Seasonal Performance (`telemetry-engine.js`, `theme-engine.js`, `rudex-seasonal.js`, `dom-translator.js`, `studio-panel.js`):** fixed completed-message WeakMap caching, stripped heavy `backdrop-filter` from scrolling message bubbles, paused animated gradient wallpapers while scrolling/streaming, switched seasonal rendering to `low` smoothing with phase-accurate `nextFrameAt` pacing, and added `indexLiveFields` + `lastCssInputs` caching.
-- **Studio UX & Durable Disk Writes (`studio-styles.js`, `studio-panel.js`, `i18n-main.js`, `rudex-v5-ui.js`):** SVG palette previews for all 19 themes, sidebar `PC / VPS / ADB` shortcuts with live indicators, narrow-window (`≤700px`) responsive layout, character `Revert edits` + byte progress bar, per-chat unsaved drafts, and cache rollback keeping editors open on write failures.
-- **Shared Fast MCP Stdio (`mcp-stdio.js`) & Bridge Fixes (`rudex-pc-unix.js`, `rudex-phone.js`, `rudex-ssh.js`):** extracted an incremental byte decoder (4–6× faster on 4 MiB frames), added `hashOnly` internal visual waits on Unix, cleared stale screenshots before UI-only `observe`/`post_observe` + parallel `warmup` in `rudex-phone`, and coalesced concurrent `status`/`probe` checks in `rudex-ssh`.
-- **Antigravity `v2.40.0` & `install.ps1`:** fixed Windows PowerShell 5.1 `[uint32]$entry.ExternalAttributes` cast crash on negative `Int32` Unix modes in ZIP entries and updated `remote/disconnectedPage.js` patching for `v2.40.0` (`0` warnings).
+- **Fresh Live Quotas Without Cache Stale-Lock (`rudex-optimizer.js`, `studio-panel.js`):** `RetrieveUserQuotaSummary` replays now inject `forceRefresh: true` over both `/connect-websocket` and HTTP `fetch` (including Connect/gRPC-Web JSON frames) to bypass `language_server` caching. `GetUserStatus`-only sessions auto-upgrade to `RetrieveUserQuotaSummary`, open WS slots survive account switches, and cold-boot polling + post-turn refresh windows no longer stall.
+- **Anti-Stale Upward Quota Guard (`i18n-main.js`):** passive non-authoritative cached `GetUserStatus` frames can no longer push `5h` or `Weekly` remaining quota **upward** within the same reset cycle (preventing fake `71% → 72%` jumps when real quota is `69%`), while genuine window resets (`100%`) and new cycles still apply immediately.
+- **Persistent Quick Start Dismissal (`studio-panel.js`, `i18n-main.js`):** dismissing the Studio Quick Start card now persists `quickStartDismissed: true` in `agy_studio_settings.json` so it stays hidden after Antigravity restarts on a fresh random `127.0.0.1:<port>`.
+- **DePatch SSH Host Preservation (`install.js`):** Rudex updates on the same Antigravity build now preserve unpacked DePatch patches in `dist/remote/bootstrapScript.js`, `dist/remote/sshConnection.js`, and their `.depatchbak` backups (strictly verified against stock bytes / `sourceAsarHash` + `vm.Script` syntax check), eliminating SSH Host resets after updates.
 
 <details>
-<summary><strong>Previous releases (v4.4.0 — v6.4.6)</strong></summary>
+<summary><strong>Previous releases (v4.4.0 — v6.4.7)</strong></summary>
+
+- **v6.4.7** — live quota refreshes during long agent runs, Live Edit cancel-and-restore with attachments, UI/scroll/seasonal lag fixes, SVG palette previews for 19 themes, 4–6× faster shared `mcp-stdio.js`, and full Antigravity `v2.40.0` + PowerShell 5.1 `install.ps1` fix.
 
 - **v6.4.6** — bilingual `README` & `SECURITY` storefront (`RU` + `EN`), pure-Node WAV decoding fix without `ffmpeg` (`rudex-motion.js`), and green cross-OS CI.
 

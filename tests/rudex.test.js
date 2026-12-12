@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.4.7");
+  assert.equal(pkg.version, "6.4.8");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11504,7 +11504,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.4.7", "plugin.json must be bumped to 6.4.7");
+  assert.equal(pkg.version, "6.4.8", "plugin.json must be bumped to 6.4.8");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14706,7 +14706,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.4.7", "plugin.json must be bumped to 6.4.7");
+  assert.equal(pluginManifest.version, "6.4.8", "plugin.json must be bumped to 6.4.8");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15341,11 +15341,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.7"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.7"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.7"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.7"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.7"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.8"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.8"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.8"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.8"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.8"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19064,7 +19064,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.4.7");
+  assert.equal(readiness.version, "6.4.8");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19072,7 +19072,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.4.7.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.4.8.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20887,7 +20887,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.4.7") || readmeRaw.includes("## Что нового в v6.4.7")) && readmeRaw.includes("version-6.4.7"), "README.md must include v6.4.7 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.4.8") || readmeRaw.includes("## Что нового в v6.4.8")) && readmeRaw.includes("version-6.4.8"), "README.md must include v6.4.8 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -29937,4 +29937,395 @@ test("6.4.8 Return to unsaved character and supplement after switching between t
     await flush();
   }
   assert.deepEqual(saved, [[chat648A, "character A"], [chat648A, "edit A"], [chat648B, "character B"], [chat648B, "edit B"]]);
+});
+
+test("6.4.8 Live quota RPC forceRefresh, GetUserStatus->RetrieveUserQuotaSummary upgrade, account-switch survival & unwrapped WS guard", async t => {
+  const optMod = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const mwSrc = optMod.buildMainWorldVoicePatchScript({ locale: "ru", voiceEnabled: false });
+
+  // 1) Connect-WS: observing ONLY GetUserStatus (never opening View Usage) upgrades replay to RetrieveUserQuotaSummary({ forceRefresh: true }),
+  //    survives account switch (Account A -> Account B), and wipes cleanly on explicit Logout.
+  const wsSent = [];
+  const hostSeenFrames = [];
+  const posted = [];
+  const msgHandlers = [];
+  class MockWS {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this._listeners = new Map();
+    }
+    send(data) {
+      wsSent.push(JSON.parse(data));
+      const frame = JSON.parse(data);
+      if (frame.streamId && frame.streamId.startsWith("rudex-q-") && /RetrieveUserQuotaSummary$/i.test(frame.procedure || "")) {
+        const respFrame = JSON.stringify({
+          streamId: frame.streamId,
+          type: "data",
+          payload: {
+            response: {
+              groups: [
+                {
+                  displayName: "Gemini",
+                  buckets: [
+                    { refreshWindowLabel: "5 hours", remainingFraction: 0.64, resetTime: new Date(Date.now() + 3 * 3600000).toISOString() },
+                    { refreshWindowLabel: "7 days", remainingFraction: 0.38, resetTime: new Date(Date.now() + 4 * 86400000).toISOString() },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+        const endFrame = JSON.stringify({ streamId: frame.streamId, type: "end" });
+        this._emit("message", { data: respFrame });
+        this._emit("message", { data: endFrame });
+      } else if (frame.streamId && frame.streamId.startsWith("rudex-q-")) {
+        this._emit("message", { data: JSON.stringify({ streamId: frame.streamId, type: "end" }) });
+      }
+    }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      if (this._listeners.has(type)) this._listeners.get(type).delete(fn);
+    }
+    _emit(type, ev) {
+      const set = this._listeners.get(type);
+      if (set) for (const fn of set) fn.call(this, ev);
+    }
+  }
+
+  const fetchCalls = [];
+  const fakeWin = {
+    location: { href: "https://127.0.0.1:45555/", origin: "https://127.0.0.1:45555", protocol: "https:" },
+    WebSocket: MockWS,
+    Response,
+    Headers,
+    Uint8Array,
+    DataView,
+    TextEncoder,
+    TextDecoder,
+    URL,
+    setTimeout: global.setTimeout.bind(global),
+    clearTimeout: global.clearTimeout.bind(global),
+    setInterval: () => 1,
+    clearInterval: () => {},
+    addEventListener: (type, fn) => { if (type === "message") msgHandlers.push(fn); },
+    removeEventListener: () => {},
+    postMessage: (msg) => { posted.push(msg); },
+    fetch: async (url, init) => {
+      fetchCalls.push({ url: String(url), init });
+      if (String(url).includes("/RetrieveUserQuotaSummary")) {
+        return new Response(JSON.stringify({
+          response: {
+            groups: [
+              {
+                displayName: "Gemini",
+                buckets: [
+                  { refreshWindowLabel: "5 hours", remainingFraction: 0.55, resetTime: new Date(Date.now() + 2 * 3600000).toISOString() },
+                  { refreshWindowLabel: "Weekly", remainingFraction: 0.31, resetTime: new Date(Date.now() + 5 * 86400000).toISOString() },
+                ],
+              },
+            ],
+          },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        userStatus: {
+          email: "acc-fetch@example.com",
+          cascadeModelConfigData: {
+            clientModelConfigs: [
+              { label: "Gemini 4", quotaInfo: { remainingFraction: 0.81, resetTime: new Date(Date.now() + 3 * 3600000).toISOString() } },
+            ],
+          },
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  };
+  fakeWin.window = fakeWin;
+  fakeWin.globalThis = fakeWin;
+  vm.createContext(fakeWin);
+  vm.runInContext(mwSrc, fakeWin);
+  t.after(() => { try { fakeWin.__RUDEX_VOICE_PATCH__ && fakeWin.__RUDEX_VOICE_PATCH__.disable(); } catch {} });
+  const vmWin = vm.runInContext("window", fakeWin);
+
+  const ws = new fakeWin.WebSocket("wss://127.0.0.1:45555/connect-websocket");
+  ws.addEventListener("message", (ev) => hostSeenFrames.push(ev.data));
+  // Host ONLY sends GetUserStatus (no manual View Usage open!)
+  ws.send(JSON.stringify({ streamId: "host-status-1", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/GetUserStatus", payload: {} }));
+  ws._emit("message", {
+    data: JSON.stringify({
+      streamId: "host-status-1",
+      type: "data",
+      payload: {
+        userStatus: {
+          email: "account-a@example.com",
+          cascadeModelConfigData: {
+            clientModelConfigs: [
+              { label: "Gemini 4", quotaInfo: { remainingFraction: 0.72, resetTime: new Date(Date.now() + 3 * 3600000).toISOString() } },
+            ],
+          },
+        },
+      },
+    }),
+  });
+
+  // Trigger live refresh via preload postMessage
+  wsSent.length = 0;
+  posted.length = 0;
+  for (const fn of msgHandlers) {
+    fn({ source: vmWin, origin: "https://127.0.0.1:45555", data: { __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } } });
+  }
+  await new Promise((r) => setTimeout(r, 90));
+
+  const synthRetrieve = wsSent.find((f) => f.procedure === "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary");
+  assert.ok(synthRetrieve, "GetUserStatus-only WS session must upgrade refresh to RetrieveUserQuotaSummary");
+  assert.equal(synthRetrieve.payload && synthRetrieve.payload.forceRefresh, true, "RetrieveUserQuotaSummary WS replay must pass forceRefresh:true to bypass LanguageServer cache");
+  assert.equal(wsSent.some((f) => /GetUserStatus$/i.test(f.procedure || "")), false, "Successful RetrieveUserQuotaSummary must NOT race stale cached GetUserStatus in parallel");
+  assert.equal(hostSeenFrames.some((s) => s.includes("rudex-q-")), false, "Synthetic rudex-q- frames must never leak to host WS listener");
+
+  const rpcEvt = posted.find((m) => m && m.__rudexVoice === "quota-rpc" && m.payload && m.payload.gemini && m.payload.gemini.weeklyRem === 38);
+  assert.ok(rpcEvt && rpcEvt.payload.gemini.fiveHourRem === 64 && rpcEvt.payload.isAuthoritative === true, "Derived RetrieveUserQuotaSummary must deliver both fresh 5h & Weekly quotas");
+  const resEvt = posted.find((m) => m && m.__rudexVoice === "quota-refresh-result");
+  assert.ok(resEvt && resEvt.payload.ok === true && resEvt.payload.usedRpc === true, "WS refresh must settle promptly with ok:true, usedRpc:true");
+
+  // Account switch on the same live WS (Account A -> Account B): WS slot MUST stay alive for immediate refresh!
+  wsSent.length = 0;
+  posted.length = 0;
+  ws.send(JSON.stringify({ streamId: "host-status-2", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/GetUserStatus", payload: {} }));
+  ws._emit("message", {
+    data: JSON.stringify({
+      streamId: "host-status-2",
+      type: "data",
+      payload: { userStatus: { email: "account-b@example.com" } },
+    }),
+  });
+  wsSent.length = 0;
+  for (const fn of msgHandlers) {
+    fn({ source: vmWin, origin: "https://127.0.0.1:45555", data: { __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } } });
+  }
+  await new Promise((r) => setTimeout(r, 90));
+  const afterSwitchRetrieve = wsSent.find((f) => f.procedure === "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary");
+  assert.ok(afterSwitchRetrieve && afterSwitchRetrieve.payload.forceRefresh === true, "Live Connect-WS RetrieveUserQuotaSummary replay must survive account switch");
+
+  // Explicit Logout wipes all slots -> refresh reports usedRpc:false
+  await fakeWin.fetch("https://127.0.0.1:45555/exa.language_server_pb.LanguageServerService/Logout", { method: "POST" });
+  posted.length = 0;
+  for (const fn of msgHandlers) {
+    fn({ source: vmWin, origin: "https://127.0.0.1:45555", data: { __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } } });
+  }
+  await new Promise((r) => setTimeout(r, 50));
+  const afterLogoutRes = posted.find((m) => m && m.__rudexVoice === "quota-refresh-result");
+  assert.ok(afterLogoutRes && afterLogoutRes.payload.usedRpc === false, "Explicit Logout must clear all replay slots and report usedRpc:false");
+
+  // 2) HTTP fetch path: GetUserStatus fetch derives RetrieveUserQuotaSummary with forceRefresh:true & strips stale content-length
+  fetchCalls.length = 0;
+  posted.length = 0;
+  await fakeWin.fetch("https://127.0.0.1:45555/exa.language_server_pb.LanguageServerService/GetUserStatus", {
+    method: "POST",
+    headers: { "content-type": "application/json", "content-length": "2", "x-codeium-csrf-token": "csrf-123" },
+    body: "{}",
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  fetchCalls.length = 0;
+  for (const fn of msgHandlers) {
+    fn({ source: vmWin, origin: "https://127.0.0.1:45555", data: { __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } } });
+  }
+  await new Promise((r) => setTimeout(r, 90));
+  const derivedFetch = fetchCalls.find((c) => c.url.endsWith("/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"));
+  assert.ok(derivedFetch, "HTTP GetUserStatus fetch must derive sibling RetrieveUserQuotaSummary refresh");
+  assert.equal(JSON.parse(derivedFetch.init.body).forceRefresh, true, "Derived HTTP RetrieveUserQuotaSummary must send forceRefresh:true");
+  assert.equal(derivedFetch.init.headers["content-length"], undefined, "Mutated HTTP body must strip stale content-length");
+  assert.equal(derivedFetch.init.headers["x-codeium-csrf-token"], "csrf-123", "Derived loopback fetch must preserve session CSRF header");
+  assert.ok(posted.some((m) => m && m.__rudexVoice === "quota-rpc" && m.payload.gemini && m.payload.gemini.weeklyRem === 31), "Derived HTTP RetrieveUserQuotaSummary must emit fresh Weekly + 5h quotas");
+
+  // 3) Pre-attached WS with unwrapped addEventListener (hasMsgFilter=false) must report usedRpc:false instead of fake usedRpc:true
+  const unpatchedProtoSend = MockWS.prototype.send;
+  const msgHandlers2 = [];
+  const posted2 = [];
+  class UnwrappedWS {
+    constructor(url) { this.url = url; this.readyState = 1; }
+    send() {}
+    addEventListener() {}
+    removeEventListener() {}
+  }
+  const preWs = new UnwrappedWS("wss://127.0.0.1:45556/connect-websocket");
+  preWs.addEventListener("message", () => {});
+  const fakeWin2 = {
+    location: { href: "https://127.0.0.1:45556/", origin: "https://127.0.0.1:45556", protocol: "https:" },
+    WebSocket: UnwrappedWS, Response, Headers, Uint8Array, DataView, TextEncoder, TextDecoder, URL,
+    setTimeout: global.setTimeout.bind(global), clearTimeout: global.clearTimeout.bind(global),
+    setInterval: () => 1, clearInterval: () => {},
+    addEventListener: (type, fn) => { if (type === "message") msgHandlers2.push(fn); },
+    removeEventListener: () => {},
+    postMessage: (m) => { posted2.push(m); },
+    fetch: async () => new Response("{}", { status: 200 }),
+  };
+  fakeWin2.window = fakeWin2;
+  fakeWin2.globalThis = fakeWin2;
+  vm.createContext(fakeWin2);
+  vm.runInContext(mwSrc, fakeWin2);
+  t.after(() => { try { fakeWin2.__RUDEX_VOICE_PATCH__ && fakeWin2.__RUDEX_VOICE_PATCH__.disable(); } catch {} });
+  const vmWin2 = vm.runInContext("window", fakeWin2);
+  preWs.send(JSON.stringify({ streamId: "pre-1", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/GetUserStatus", payload: {} }));
+  for (const fn of msgHandlers2) {
+    fn({ source: vmWin2, origin: "https://127.0.0.1:45556", data: { __rudexVoice: "request-quota-refresh", payload: { ts: Date.now() } } });
+  }
+  await new Promise((r) => setTimeout(r, 40));
+  const unwrappedRes = posted2.find((m) => m && m.__rudexVoice === "quota-refresh-result");
+  assert.ok(unwrappedRes && unwrappedRes.payload.usedRpc === false && unwrappedRes.payload.ok === false, "Unwrapped WS with 0 runnable tasks must report usedRpc:false");
+  assert.ok(typeof unpatchedProtoSend === "function");
+});
+
+test("6.4.8 Quick Start card dismissal persists in agy_studio_settings.json across restarts & random LS ports", async t => {
+  const { main, call, dir } = await studioStorage648(t);
+  assert.equal(main.loadStudioSettings().quickStartDismissed, false, "quickStartDismissed defaults to false");
+
+  // Click "Dismiss ×" in Studio Panel -> persists via agy-studio:save-settings
+  const savedPatches = [];
+  const { panel, fire, flush, html } = await studioPanel648(t, async (key, payload) => {
+    if (key === "get-state") return { locale: "ru", settings: main.loadStudioSettings() };
+    if (key === "save-settings") {
+      savedPatches.push(payload);
+      return await call("save-settings", payload);
+    }
+  });
+  panel.setOpen(true, { tab: "appearance", appSubTab: "theme", dockedRight: false });
+  assert.ok(html().includes('data-role="quickStartCard"'), "Quick Start card is visible initially");
+  fire("click", "dismiss-quickstart");
+  await flush();
+  assert.equal(html().includes('data-role="quickStartCard"'), false, "Quick Start card hides immediately on dismiss");
+  assert.ok(savedPatches.some((p) => p && p.quickStartDismissed === true), "dismiss-quickstart must persist quickStartDismissed:true via save-settings");
+
+  // Simulate full Antigravity restart on a brand-new random 127.0.0.1:<port> with completely empty localStorage!
+  const freshMain = loadI18nMainFresh(dir);
+  assert.equal(freshMain.loadStudioSettings().quickStartDismissed, true, "quickStartDismissed must survive fresh main-process reload");
+
+  const { doc: doc2, win: win2 } = createMockDom();
+  win2.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  const panel2 = createStudioPanel({
+    document: doc2,
+    window: win2,
+    initialBoot: { quickStartDismissed: freshMain.loadStudioSettings().quickStartDismissed },
+    ipcRenderer: {
+      on() {}, removeListener() {},
+      async invoke(ch) {
+        if (ch === "agy-studio:get-state") return { locale: "ru", settings: freshMain.loadStudioSettings() };
+        return { ok: true, items: [], allItems: [] };
+      },
+    },
+  });
+  t.after(() => panel2.destroy());
+  panel2.init();
+  await flush();
+  panel2.setOpen(true, { tab: "appearance", appSubTab: "theme", dockedRight: false });
+  const html2 = doc2.getElementById("rudex-studio-host").shadowRoot.querySelector(".modal-mount").innerHTML;
+  assert.equal(html2.includes('data-role="quickStartCard"'), false, "Dismissed Quick Start card must NOT reappear on restart with empty localStorage");
+});
+
+test("6.4.8 Stale cached GetUserStatus cannot jump remaining quota UP (71% -> 72%) while real window resets still apply", async t => {
+  const { call } = await studioStorage648(t);
+  const now = Date.now();
+  const cycleEnd = now + 4 * 3600000;
+  const weekEnd = now + 5 * 86400000;
+
+  // 1) Authoritative RetrieveUserQuotaSummary: Weekly 32%, 5h 71%
+  const s1 = await call("sync-quota-snapshot", {
+    source: "official-rpc",
+    isAuthoritative: true,
+    activeChatKey: chat648A,
+    gemini: { fiveHourRem: 71, weeklyRem: 32, fiveHourReset: "4 ч", weeklyReset: "5 д", fiveHourResetAtMs: cycleEnd, weeklyResetAtMs: weekEnd },
+  });
+  assert.equal(s1.summary.families.gemini.fiveHourRem, 71);
+  assert.equal(s1.summary.families.gemini.weeklyRem, 32);
+  const authUpdatedAt = s1.summary.families.gemini.updatedAt;
+
+  // 2) Passive non-authoritative GetUserStatus arrives later with stale cached 72% (same 5h cycle!) -> MUST be rejected (stays 71%, no fake jump up!)
+  const s2 = await call("sync-quota-snapshot", {
+    source: "official-rpc",
+    isAuthoritative: false,
+    activeChatKey: chat648A,
+    gemini: { fiveHourRem: 72, weeklyRem: null, fiveHourReset: "3 ч 55 мин", fiveHourResetAtMs: cycleEnd },
+  });
+  assert.equal(s2.summary.families.gemini.fiveHourRem, 71, "Stale GetUserStatus cache MUST NOT push 5h quota UP from 71% to 72% in same window");
+  assert.equal(s2.summary.families.gemini.weeklyRem, 32, "Weekly quota must stay intact at 32%");
+  assert.equal(s2.summary.families.gemini.updatedAt, authUpdatedAt, "Rejected stale GetUserStatus must not advance updatedAt");
+
+  // 3) Authoritative RetrieveUserQuotaSummary arrives with real 69% -> applies cleanly
+  const s3 = await call("sync-quota-snapshot", {
+    source: "official-rpc",
+    isAuthoritative: true,
+    activeChatKey: chat648A,
+    gemini: { fiveHourRem: 69, weeklyRem: 32, fiveHourReset: "3 ч 55 мин", weeklyReset: "5 д", fiveHourResetAtMs: cycleEnd, weeklyResetAtMs: weekEnd },
+  });
+  assert.equal(s3.summary.families.gemini.fiveHourRem, 69);
+
+  // 4) Real 5h cycle reset (non-authoritative GetUserStatus with 100% AND new cycle resetAt +5h) -> MUST apply!
+  const s4 = await call("sync-quota-snapshot", {
+    source: "official-rpc",
+    isAuthoritative: false,
+    activeChatKey: chat648A,
+    gemini: { fiveHourRem: 100, weeklyRem: null, fiveHourReset: "5 ч", fiveHourResetAtMs: cycleEnd + 5 * 3600000 },
+  });
+  assert.equal(s4.summary.families.gemini.fiveHourRem, 100, "Genuine 5h window reset to 100% must still apply");
+});
+
+test("6.4.8 Rudex updates preserve DePatch AG2 SSH Host patches on same Antigravity build and never carry stale JS across AGY upgrades", (t) => {
+  const { preserveDePatchRemoteFiles } = require(path.join(SCRIPTS_DIR, "install.js"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-depatch-compat-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const existingApp = path.join(root, "existing_app");
+  const stagingApp = path.join(root, "staging_app");
+  const existingRemote = path.join(existingApp, "dist", "remote");
+  const stagingRemote = path.join(stagingApp, "dist", "remote");
+  fs.mkdirSync(existingRemote, { recursive: true });
+  fs.mkdirSync(stagingRemote, { recursive: true });
+
+  const stockBootV1 = 'exports.build = () => "boot-v1";\n';
+  const stockConnV1 = 'exports.connect = () => "conn-v1";\n';
+  const patchedBootV1 = 'exports.build = () => "# DEPATCH_AG2_REMOTE_V1\\nboot-v1";\n';
+  const patchedConnV1 = '/*DEPATCH_AG2_SSH_RELAY_V1*/exports.connect = () => "conn-v1";\n';
+  const sameHash = "a".repeat(64);
+  const nextHash = "b".repeat(64);
+
+  // Case 1: Same stock build (verified by .depatchbak === staged stock) -> preserve BOTH files + .depatchbak!
+  fs.writeFileSync(path.join(existingRemote, "bootstrapScript.js"), patchedBootV1, "utf8");
+  fs.writeFileSync(path.join(existingRemote, "bootstrapScript.js.depatchbak"), stockBootV1, "utf8");
+  fs.writeFileSync(path.join(existingRemote, "sshConnection.js"), patchedConnV1, "utf8");
+  fs.writeFileSync(path.join(existingRemote, "sshConnection.js.depatchbak"), stockConnV1, "utf8");
+  fs.writeFileSync(path.join(stagingRemote, "bootstrapScript.js"), stockBootV1, "utf8");
+  fs.writeFileSync(path.join(stagingRemote, "sshConnection.js"), stockConnV1, "utf8");
+
+  const kept1 = preserveDePatchRemoteFiles(existingApp, stagingApp, sameHash);
+  assert.deepEqual(kept1.sort(), ["dist/remote/bootstrapScript.js", "dist/remote/sshConnection.js"]);
+  assert.equal(fs.readFileSync(path.join(stagingRemote, "bootstrapScript.js"), "utf8"), patchedBootV1);
+  assert.equal(fs.readFileSync(path.join(stagingRemote, "bootstrapScript.js.depatchbak"), "utf8"), stockBootV1);
+  assert.equal(fs.readFileSync(path.join(stagingRemote, "sshConnection.js"), "utf8"), patchedConnV1);
+  assert.equal(fs.readFileSync(path.join(stagingRemote, "sshConnection.js.depatchbak"), "utf8"), stockConnV1);
+
+  // Case 2: Antigravity upgraded stock bootstrapScript.js -> .depatchbak no longer matches -> MUST NOT carry stale JS!
+  const stockBootV2 = 'exports.build = () => "boot-v2-upgraded";\n';
+  fs.writeFileSync(path.join(stagingRemote, "bootstrapScript.js"), stockBootV2, "utf8");
+  try { fs.unlinkSync(path.join(stagingRemote, "bootstrapScript.js.depatchbak")); } catch {}
+  fs.writeFileSync(path.join(stagingRemote, "sshConnection.js"), stockConnV1, "utf8");
+  const kept2 = preserveDePatchRemoteFiles(existingApp, stagingApp, nextHash);
+  assert.deepEqual(kept2, ["dist/remote/sshConnection.js"], "Upgraded bootstrapScript.js must stay clean stock v2 while unchanged sshConnection.js still preserves");
+  assert.equal(fs.readFileSync(path.join(stagingRemote, "bootstrapScript.js"), "utf8"), stockBootV2);
+
+  // Case 3: No .depatchbak (e.g. V2->V3 upgrade after ASAR unpack), verified via matching sourceAsarHash
+  fs.unlinkSync(path.join(existingRemote, "bootstrapScript.js.depatchbak"));
+  fs.writeFileSync(path.join(existingApp, "rudex-patch-meta.json"), JSON.stringify({ sourceAsarHash: sameHash }), "utf8");
+  fs.writeFileSync(path.join(stagingRemote, "bootstrapScript.js"), stockBootV1, "utf8");
+  const kept3 = preserveDePatchRemoteFiles(existingApp, stagingApp, sameHash);
+  assert.ok(kept3.includes("dist/remote/bootstrapScript.js"), "Matching sourceAsarHash must preserve DePatch file even without .depatchbak");
+  assert.equal(fs.readFileSync(path.join(stagingRemote, "bootstrapScript.js"), "utf8"), patchedBootV1);
+
+  // Case 4: Broken JS syntax in existing DePatch file must be safely skipped instead of breaking staging
+  fs.writeFileSync(path.join(existingRemote, "bootstrapScript.js"), '/* broken # DEPATCH_AG2_REMOTE_V1 */ function ( {', "utf8");
+  fs.writeFileSync(path.join(stagingRemote, "bootstrapScript.js"), stockBootV1, "utf8");
+  const kept4 = preserveDePatchRemoteFiles(existingApp, stagingApp, sameHash);
+  assert.equal(kept4.includes("dist/remote/bootstrapScript.js"), false, "Syntax-invalid existing file must be skipped safely");
+  assert.equal(fs.readFileSync(path.join(stagingRemote, "bootstrapScript.js"), "utf8"), stockBootV1);
 });
