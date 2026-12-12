@@ -15,6 +15,10 @@ description: >-
 > - **Lazy MCP schema rule:** read `<appDataDir>/mcp/rudex_phone/<ToolName>.json` once via `read_file` before your first call to `ServerName: "rudex_phone"`.
 > - **Only mutate when requested:** do not tap, swipe, unlock, install, or switch apps unprompted; once the user requests a phone task, execute the necessary steps smoothly (only pausing on `CONFIRM_DANGEROUS_REQUIRED` or irreversible actions).
 
+## Verify progress
+
+Keep the same explicit serial throughout a task. Inspect both the action results and `post_observe_ok`. If verification failed, request one fresh observation before deciding whether any action needs repeating. Only the most recent observation can supply the inline image.
+
 ## High-Speed Low-Turn Workflow
 
 1. **Deeplink / Intent first (skip UI tapping!):** before opening screens or tapping menus, check if the target app exposes a URI scheme or component (`dumpsys package <pkg> | grep -A4 'Scheme:'`; note `shell` commands such as `dumpsys package` are unavailable when `readOnly: true`). Prefer `deeplink` (e.g. `myapp://open/<id>`, `myapp://action`, `https://...`) over multi-turn pixel hunting. Sensitive auth, token, and proxy/VPN URIs are automatically redacted in tool results.

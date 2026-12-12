@@ -1350,7 +1350,7 @@ let _rv5ComposerCacheDoc = null;
 let _rv5ComposerCacheActiveEl = null;
 let _rv5ComposerCacheAt = 0;
 let _rv5ComposerCacheVal = null;
-const RV5_COMPOSER_CACHE_TTL_MS = 80;
+const RV5_COMPOSER_CACHE_TTL_MS = 900;
 const RV5_BLOCK_TEXT_TAGS = new Set(["P", "DIV", "LI", "BLOCKQUOTE", "PRE", "H1", "H2", "H3", "H4", "H5", "H6", "TR"]);
 
 function rv5IsNativeComposerContainer(cont) {

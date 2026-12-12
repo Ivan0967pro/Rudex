@@ -646,8 +646,10 @@ function createDomTranslator(options) {
   }
 
   const negDynCache = new Set();
-  const NEG_DYN_CACHE_LIMIT = 600;
+  const NEG_DYN_CACHE_LIMIT = 4000;
   function applyDynamicCached(str) {
+    // None of the 512 UI dynamic regex rules match long prose/logs (>180 chars)
+    if (!str || str.length > 180) return null;
     if (negDynCache.has(str)) {
       // Refresh recency (LRU)
       negDynCache.delete(str);
@@ -985,7 +987,7 @@ function createDomTranslator(options) {
     return false;
   }
 
-  function processTextNode(node, skipSplitCheck) {
+  function processTextNode(node, skipSplitCheck, ancestorVerified) {
     if (!node || node.nodeType !== 3) return;
 
     const parent = node.parentElement || node.parentNode;
@@ -997,7 +999,7 @@ function createDomTranslator(options) {
       splitTranslatedParents.delete(parent);
     }
 
-    if (isExcludedForText(node)) return;
+    if (!ancestorVerified && isExcludedForText(node)) return;
     const orig = getOriginalText(node);
     const wasCollapsed = collapsedSplitNodes.has(node);
     if (wasCollapsed) {
@@ -1053,9 +1055,9 @@ function createDomTranslator(options) {
     }
   }
 
-  function processElementAttributes(el) {
+  function processElementAttributes(el, ancestorVerified) {
     if (!el || el.nodeType !== 1) return;
-    if (isExcludedForAttributes(el)) return;
+    if (!ancestorVerified && isExcludedForAttributes(el)) return;
 
     let origMap = attrOriginals.get(el);
     let lastMap = attrLastWritten.get(el);
@@ -1365,17 +1367,18 @@ function createDomTranslator(options) {
     }
   }
 
-  function walkSubtree(root, inContent, skipSplitCheck) {
+  function walkSubtree(root, inContent, skipSplitCheck, ancestorVerified) {
     if (!root) return;
     const insideContent = Boolean(inContent);
     if (root.nodeType === 3) {
       if (insideContent) return;
-      processTextNode(root, skipSplitCheck);
+      processTextNode(root, skipSplitCheck, Boolean(ancestorVerified));
       return;
     }
     if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
 
     let checkedSplit = false;
+    let verifiedForChildren = Boolean(ancestorVerified);
 
     if (root.nodeType === 1) {
       // Never descend into excluded subtrees or their ShadowRoot (e.g. #rudex-studio-host, code/pre, monaco, xterm)
@@ -1390,7 +1393,7 @@ function createDomTranslator(options) {
           (typeof ce === "string" && ce.toLowerCase() !== "false") ||
           getAttrSafe(root, "role") === "textbox"
         ) {
-          processElementAttributes(root);
+          processElementAttributes(root, false);
         }
         return;
       }
@@ -1399,7 +1402,12 @@ function createDomTranslator(options) {
         walkContentContainerChrome(root);
         return;
       }
-      processElementAttributes(root);
+      // Verify ancestor chain ONCE at subtree root (after content-container check so buttons inside markdown are still translated!)
+      if (!verifiedForChildren && !isChrome && isExcludedForText(root)) {
+        return;
+      }
+      verifiedForChildren = true;
+      processElementAttributes(root, true);
       const rTag = root.tagName ? root.tagName.toUpperCase() : "";
       if (rTag === "IFRAME") {
         if (!isDestroying) registerIframeElement(root);
@@ -1412,7 +1420,7 @@ function createDomTranslator(options) {
         }
         if (!activeVisitedRoots || !activeVisitedRoots.has(root.shadowRoot)) {
           if (activeVisitedRoots) activeVisitedRoots.add(root.shadowRoot);
-          walkSubtree(root.shadowRoot, false);
+          walkSubtree(root.shadowRoot, false, false, true);
         }
       }
       if (root.childNodes && root.childNodes.length >= 2) {
@@ -1426,7 +1434,7 @@ function createDomTranslator(options) {
     const children = root.childNodes;
     if (!children) return;
     for (let i = 0; i < children.length; i++) {
-      walkSubtree(children[i], false, checkedSplit);
+      walkSubtree(children[i], false, checkedSplit, verifiedForChildren);
     }
   }
 
@@ -1570,7 +1578,7 @@ function createDomTranslator(options) {
     }
     flushScheduled = true;
     const gen = lifecycleGen;
-    const inBurst = (now - flushBurstWindowStart) < FLUSH_BURST_WINDOW_MS && flushBurstCount >= 8;
+    const inBurst = (now - flushBurstWindowStart) < FLUSH_BURST_WINDOW_MS && flushBurstCount >= 3;
     if (inBurst || isDocDictating()) {
       const setT = (win && typeof win.setTimeout === "function" && win.setTimeout.bind(win)) || (typeof setTimeout === "function" ? setTimeout : null);
       if (setT) {
@@ -1669,7 +1677,9 @@ function createDomTranslator(options) {
               if (an.nodeType === 1) {
                 const isChrome = isChromeInsideContent(an);
                 if (!isChrome) {
-                  if ((an.childElementCount > 0 || (an.childElementCount === undefined && an.children && an.children.length > 0)) && typeof an.querySelectorAll === "function") {
+                  const anTag = an.tagName ? an.tagName.toUpperCase() : "";
+                  const isSimpleInlineMd = anTag === "SPAN" || anTag === "P" || anTag === "STRONG" || anTag === "EM" || anTag === "CODE" || anTag === "A" || anTag === "LI" || anTag === "B" || anTag === "I" || anTag === "BR" || anTag === "HR";
+                  if (!isSimpleInlineMd && (an.childElementCount > 0 || (an.childElementCount === undefined && an.children && an.children.length > 0)) && typeof an.querySelectorAll === "function") {
                     const chromeNodes = an.querySelectorAll(CHROME_INSIDE_CONTENT_QUERY);
                     for (let ci = 0; chromeNodes && ci < chromeNodes.length; ci += 1) {
                       if (chromeNodes[ci]) pendingNodes.add(chromeNodes[ci]);

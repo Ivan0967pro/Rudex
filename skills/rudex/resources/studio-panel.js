@@ -18,6 +18,7 @@ if (typeof createScreenshotAnnotator === "undefined" && typeof require === "func
 }
 
 const MAX_PERSONA_BODY_BYTES = 23000;
+const STUDIO_LIVE_EDIT_LIMIT = 8000;
 const DOCK_POSITIONS = ["inline-header", "top-left", "top-center", "top-right", "bottom-right", "bottom-left", "middle-right", "hidden"];
 const MINI_FIELD_KEYS = [
   "status",
@@ -159,6 +160,8 @@ const ICON_PATHS = {
   bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
   send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  handset: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+  servers: '<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
   panelRight: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>',
   panelCenter: '<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="10" height="10" rx="1"/>',
@@ -411,7 +414,7 @@ const TEXT = {
     hkSupplement: "Открыть панель дополнений",
     personaStrictLabel: "Строгое удержание характера",
     personaStrictDesc: "Фиксирует стиль с первого ответа, удерживает на длинных задачах и не смешивает соседние чаты",
-    personaHookBadge: "Активен",
+    personaHookBadge: "Для этого чата",
     quotaSectionTitle: "Лимиты моделей (Неделя / 5ч)",
     quotaGeminiLabel: "Модели Gemini",
     quotaClaudeLabel: "Модели Claude и GPT",
@@ -511,7 +514,7 @@ const TEXT = {
     dockBottomLeft: "Левый низ",
     dockHidden: "Скрыт",
     dockHiddenHint: "При скрытом виджете панель всегда открывается по Ctrl+Alt+P.",
-    personaMasterTitle: "Характер активен в этом чате",
+    personaMasterTitle: "Характер агента",
     personaMasterDesc: "Автоматически переключается при смене чата",
     personaActiveTag: "Активен",
     personaUnsavedTag: "Не применено",
@@ -525,12 +528,12 @@ const TEXT = {
     personaAddPresetBtn: "Сохранить",
     personaApplyBtn: "Применить для чата",
     personaClearBtn: "Очистить",
-    personaRulePathLabel: "Файл правила:",
+    personaRulePathLabel: "Хранилище чатов",
     personaSavedMsg: "Применено для текущего чата",
     personaDisabledMsg: "Характер отключён (текст сохранён)",
     personaEmptyWarn: "Введите текст инструкции",
     personaPresetEmptyWarn: "Укажите название шаблона и текст",
-    personaWriteErr: "Ошибка записи файла правила",
+    personaWriteErr: "Не удалось сохранить характер",
     personaTooLargeErr: "Превышен лимит (23 000 байт)",
     personaClearedMsg: "Очищено",
     personaDeletedPreset: "Шаблон удалён",
@@ -831,7 +834,7 @@ const TEXT = {
     hkSupplement: "Toggle supplements popover",
     personaStrictLabel: "Strict Persona Lock",
     personaStrictDesc: "Anchors turn 1, stays consistent across long tool chains, isolates sibling chats",
-    personaHookBadge: "Active",
+    personaHookBadge: "This chat",
     quotaSectionTitle: "Model Quotas (Weekly / 5h)",
     quotaGeminiLabel: "Gemini Models",
     quotaClaudeLabel: "Claude & GPT Models",
@@ -931,7 +934,7 @@ const TEXT = {
     dockBottomLeft: "Bottom left",
     dockHidden: "Hidden",
     dockHiddenHint: "Press Ctrl+Alt+P anytime to open Rudex even when hidden.",
-    personaMasterTitle: "Persona enabled in this chat",
+    personaMasterTitle: "Agent character",
     personaMasterDesc: "Automatically switches per chat",
     personaActiveTag: "Active",
     personaUnsavedTag: "Unsaved",
@@ -945,12 +948,12 @@ const TEXT = {
     personaAddPresetBtn: "Save",
     personaApplyBtn: "Apply to chat",
     personaClearBtn: "Clear",
-    personaRulePathLabel: "Rule file:",
+    personaRulePathLabel: "Chat storage",
     personaSavedMsg: "Applied to active chat",
     personaDisabledMsg: "Persona disabled (draft kept)",
     personaEmptyWarn: "Enter a persona instruction first",
     personaPresetEmptyWarn: "Provide both template title and instruction text",
-    personaWriteErr: "Failed to write rule file",
+    personaWriteErr: "Could not save character",
     personaTooLargeErr: "Rule exceeds 23,000 bytes",
     personaClearedMsg: "Cleared",
     personaDeletedPreset: "Template deleted",
@@ -1957,7 +1960,7 @@ function buildSparklineMarkup(samples, width, height, idPrefix, isGenerating) {
   return `<svg class="spark-svg${isIdle ? " is-idle" : ""}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true" style="width:100%;height:100%;display:block">
     <defs>
       <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${strokeColor}" stop-opacity="${isIdle ? "0" : "0.20"}"/>
+        <stop offset="0%" stop-color="${strokeColor}" stop-opacity="${isIdle ? "0" : "0.34"}"/>
         <stop offset="70%" stop-color="${strokeColor}" stop-opacity="${isIdle ? "0" : "0.04"}"/>
         <stop offset="100%" stop-color="${strokeColor}" stop-opacity="0"/>
       </linearGradient>
@@ -1966,6 +1969,7 @@ function buildSparklineMarkup(samples, width, height, idPrefix, isGenerating) {
     <line x1="${padX}" y1="${guideBotY}" x2="${width - padX}" y2="${guideBotY}" stroke="var(--rx-border)" stroke-dasharray="2 4" stroke-width="1"/>
     <path d="${areaD}" fill="url(#${gradId})"/>`}
     <path d="${lineD}" fill="none" stroke="${strokeColor}" stroke-opacity="${isIdle ? "1" : "0.95"}" stroke-width="${isIdle ? "1.25" : "1.7"}" stroke-linecap="round" stroke-linejoin="round"/>
+    ${isIdle ? "" : `<circle cx="${last[0]}" cy="${last[1]}" r="5" fill="${strokeColor}" opacity=".16"/>`}
     <circle cx="${last[0]}" cy="${last[1]}" r="${isIdle ? "2" : "2.4"}" fill="var(--rx-surface, #131317)" stroke="${strokeColor}" stroke-width="${isIdle ? "1.35" : "1.6"}"/>
   </svg>`;
 }
@@ -2034,7 +2038,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.4.6", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.4.7", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -3172,7 +3176,10 @@ function createStudioPanel(options) {
   let cachedHostMetricsAt = 0;
   let cachedHostMetricsDrawerOpen = false;
   let lastDetectedSidebarEl = null;
-  const HOST_METRICS_CACHE_TTL_MS = 80;
+  let lastChatDockPosAt = 0;
+  let scrollBusyHandler = null;
+  let scrollBusyClearTimer = null;
+  const HOST_METRICS_CACHE_TTL_MS = 900;
   function invalidateHostMetricsCache() {
     cachedHostMetrics = null;
     cachedHostMetricsAt = 0;
@@ -3819,7 +3826,14 @@ function createStudioPanel(options) {
       const vh = (win && Number(win.innerHeight)) || 800;
       const isDrawer = isRightDrawerOpenNow();
       const drawerTop = isDrawer ? syncDrawerTopOffsetVar() : 0;
-      const maxStudioEffZoom = Math.max(0.62, Math.min(2.0, (vw - (isDrawer ? 24 : 32)) / (isDrawer ? 470 : 940), (vh - (isDrawer ? (drawerTop + 14) : 36)) / (isDrawer ? 540 : 660)));
+      // The narrow layout moves navigation to a second row. Sizing it as a
+      // desktop sidebar would shrink the entire panel, even on a tall screen.
+      const narrow = !isDrawer && vw <= 700;
+      const referenceWidth = isDrawer ? 470 : narrow ? 498 : 940;
+      const referenceHeight = isDrawer ? 540 : narrow ? 524 : 660;
+      const maxStudioEffZoom = Math.max(0.62, Math.min(2.0,
+        (vw - (isDrawer ? 24 : narrow ? 16 : 32)) / referenceWidth,
+        (vh - (isDrawer ? (drawerTop + 14) : 36)) / referenceHeight));
       const rawStudioZoom = (sui.studioScale / 100) / appFactor;
       const studioZoom = Math.max(0.62, Math.min(maxStudioEffZoom, rawStudioZoom));
 
@@ -4025,8 +4039,8 @@ function createStudioPanel(options) {
         accent = "#e4e4e7";
       }
       rootEl.style.setProperty("--rx-accent", accent);
-      const accentFg = typeof tePickContrastFg === "function"
-        ? tePickContrastFg(accent, "#141413", "#ffffff")
+      const accentFg = typeof teButtonInk === "function"
+        ? teButtonInk(accent, "#141413")
         : (parseColorLightness(accent) !== null && parseColorLightness(accent) > 0.58 ? "#141413" : "#ffffff");
       rootEl.style.setProperty("--rx-accent-fg", accentFg);
 
@@ -4127,6 +4141,7 @@ function createStudioPanel(options) {
         ncs: remote && remote.nativeContextIndicatorSource,
         ck,
         cp,
+        agentProfile: rc && rc.agentProfile,
         s,
         qa,
       });
@@ -4282,6 +4297,7 @@ function createStudioPanel(options) {
       else restoreThinkingNodesByKind("worklog");
     }
     const reloadAfterSaveFailure = () => {
+      if (saveOpts && typeof saveOpts.onFailure === "function") saveOpts.onFailure();
       setToast(state.locale !== "en" ? "Не удалось сохранить настройки" : "Failed to save settings", true);
       Promise.resolve(invokeIpc("agy-studio:get-state", { chatKey: state.activeChatKey || "__new__", lightweightQuota: !needsFullQuotaTableNow() }))
         .then((remote) => {
@@ -4292,11 +4308,25 @@ function createStudioPanel(options) {
         .catch(() => {});
     };
     return Promise.resolve(invokeIpc("agy-studio:save-settings", outPatch)).then((res) => {
-      if (state.destroyed || seq !== state.settingsSaveSeq) return res;
-      if (res && res.ok === false) {
+      if (state.destroyed) return res;
+      if (seq !== state.settingsSaveSeq) {
+        // Unrelated saves (e.g. toggling a widget) do not cancel a pending
+        // appearance commit. The callback also verifies the editor revision.
+        if (saveOpts && typeof saveOpts.onSaved === "function") {
+          if (res && res.ok !== false) saveOpts.onSaved(res);
+          else {
+            if (typeof saveOpts.onFailure === "function") saveOpts.onFailure();
+            setToast(state.locale === "en" ? "Could not save settings" : "Не удалось сохранить настройки", true);
+          }
+        }
+        return res;
+      }
+      if ((res && res.ok === false) || (!res && ipc && typeof ipc.invoke === "function")) {
         reloadAfterSaveFailure();
         return res;
       }
+      if (saveOpts && typeof saveOpts.onSaved === "function") saveOpts.onSaved(res);
+      if (seq !== state.settingsSaveSeq || state.destroyed) return res;
       if (res && res.settings) {
         const sig = computeSettingsStateSig(res);
         if (sig && sig !== state.lastRemoteStateSig) {
@@ -4475,6 +4505,10 @@ function createStudioPanel(options) {
     const seq = ++state.settingsSaveSeq;
     return invokeIpc("agy-studio:save-settings", outPatch).then((res) => {
       if (state.destroyed || seq !== state.settingsSaveSeq) return res;
+      if ((res && res.ok === false) || (!res && ipc && typeof ipc.invoke === "function")) {
+        setToast(state.locale === "en" ? "Could not save settings" : "Не удалось сохранить настройки", true);
+        return res;
+      }
       if (res && res.settings) {
         const sig = computeSettingsStateSig(res);
         if (sig) state.lastRemoteStateSig = sig;
@@ -4754,11 +4788,11 @@ function createStudioPanel(options) {
         state.draftPersonaText = state.chatPersona.text;
       }
     }
-    if (remote.chat && remote.chat.agentProfile && typeof remote.chat.agentProfile === "object") {
+    if ((remoteMatchesActiveChat || (!state.hasActivatedChat && !hasRemoteChatKey)) && remote.chat && remote.chat.agentProfile && typeof remote.chat.agentProfile === "object") {
       state.chatAgentProfile = typeof rv5NormalizeAgentProfile === "function"
         ? rv5NormalizeAgentProfile(remote.chat.agentProfile)
         : Object.assign({}, remote.chat.agentProfile);
-    } else if (!state.chatAgentProfile || !state.chatAgentProfile.enabled) {
+    } else if (state.activeChatKey === "__new__" && !remote.chat && (!state.chatAgentProfile || !state.chatAgentProfile.enabled)) {
       if (state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats && state.settings.agentProfileDefault.enabled) {
         state.chatAgentProfile = Object.assign({}, state.settings.agentProfileDefault);
       }
@@ -5565,6 +5599,9 @@ function createStudioPanel(options) {
       }
     } else {
       if (!stayingInNew) {
+        if (state.draftDirty) setCappedMapEntry(unsavedCharacters, normalizePersonaChatKey(prevKey), state.draftPersonaText, 24);
+        else unsavedCharacters.delete(normalizePersonaChatKey(prevKey));
+        switchStudioDrafts(prevKey, detected.key);
         state.newChatDraftPersona = null;
         state.newChatDraftAgentProfile = null;
       }
@@ -5611,8 +5648,10 @@ function createStudioPanel(options) {
       state.telemetry = freshTel;
       if (!stayingInNew) {
         state.chatPersona = { enabled: false, activePreset: "custom", text: "", strict: state.settings.personaStrictMode !== false };
-        state.draftPersonaText = "";
-        state.draftDirty = false;
+        const incomingKey = normalizePersonaChatKey(detected.key);
+        state.draftPersonaText = unsavedCharacters.get(incomingKey) || "";
+        state.draftDirty = unsavedCharacters.has(incomingKey);
+        unsavedCharacters.delete(incomingKey);
       }
       state.toastMsg = "";
       state.toastError = false;
@@ -5942,13 +5981,14 @@ function createStudioPanel(options) {
       return;
     }
     if (streamSampleTimer) return;
+    const sampleDelay = state.telemetry && state.telemetry.isGenerating ? 180 : 110;
     streamSampleTimer = win.setTimeout(() => {
       streamSampleTimer = null;
       if (state.destroyed || !state.mounted) return;
       if ((doc && doc.hidden) || isVoiceHeavyUiPausedNow()) return;
       sampleStreamTick();
       scheduleRepaint();
-    }, 95);
+    }, sampleDelay);
   }
 
   function scheduleRepaint() {
@@ -5961,12 +6001,16 @@ function createStudioPanel(options) {
       repaintTimer = null;
       if (!state.destroyed && state.mounted) {
         updateLiveDom();
-        positionChatDock();
+        const nowRp = Date.now();
+        if (nowRp - lastChatDockPosAt >= 350) {
+          lastChatDockPosAt = nowRp;
+          positionChatDock();
+        }
         if (countPendingLiveEdits() > 0 && !liveEditIdleFlushTimer && !isAgentRunningNow()) {
           scheduleOrphanLiveEditFlush(1850);
         }
       }
-    }, 95);
+    }, 120);
   }
 
   function syncHostTitleBarOverlay(appCfg, force) {
@@ -6149,29 +6193,70 @@ function createStudioPanel(options) {
     scheduleTitleBarOverlayFast(cfg);
   }
 
+  let liveEditViewRevision = 0;
+  let liveEditPopoverRequest = 0;
+  const unsentSupplements = new Map();
+  const unsavedCharacters = new Map();
+
+  function liveEditOwnerKey(item) {
+    return normalizePersonaChatKey(item.deliveredConversationId || item.chatKey || item.conversationId || "__new__");
+  }
+
+  function switchStudioDrafts(previous, next) {
+    const from = normalizePersonaChatKey(previous);
+    const to = normalizePersonaChatKey(next);
+    if (from === to) return;
+    if (state.liveEditDraftText || state.liveEditDraftImages.length) {
+      // Only keep a small number of unsent drafts in this editor session.
+      setCappedMapEntry(unsentSupplements, from, {
+        text: state.liveEditDraftText, images: state.liveEditDraftImages.slice(),
+      }, 6);
+    } else unsentSupplements.delete(from);
+    const incoming = unsentSupplements.get(to);
+    unsentSupplements.delete(to);
+    state.liveEditDraftText = incoming ? incoming.text : "";
+    state.liveEditDraftImages = incoming ? incoming.images : [];
+    state.liveEditError = "";
+    state.liveEditBusy = false;
+    state.liveEdits = [];
+    liveEditViewRevision++;
+    liveEditPopoverRequest++;
+    state.liveEditOpen = false;
+    renderPopoverStructure();
+  }
+
+  function liveEditErrorMessage(error) {
+    const ru = state.locale !== "en";
+    if (error === "LIVE_EDIT_TOO_LONG") return ru ? "Дополнение слишком длинное. Разделите его на части до 8 000 знаков." : "Split the edit into parts of up to 8,000 characters.";
+    if (error === "TOO_MANY_ATTACHMENTS") return ru ? "За раз можно отправить до 6 картинок и 6 файлов." : "Send up to 6 images and 6 files at a time.";
+    if (error === "ATTACHMENT_UNAVAILABLE") return ru ? "Вложение недоступно. Проверьте файл и повторите отправку." : "An attachment is unavailable. Check the file and retry.";
+    return ru ? "Не удалось отправить дополнение. Попробуйте ещё раз." : "Could not queue the edit. Try again.";
+  }
+
   function applyLiveEditsPayload(payload) {
     if (!payload || typeof payload !== "object") return;
-    const all = Array.isArray(payload.allItems)
-      ? payload.allItems
-      : (Array.isArray(payload.items) ? payload.items : (Array.isArray(payload.liveEdits) ? payload.liveEdits : []));
-    const curKey = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
+    const curKey = normalizePersonaChatKey(resolveComposerConversationId(null, null) || state.activeChatKey || "__new__");
+    // A reply from the previous chat is not an authoritative list for this one.
+    if (payload.chatKey && normalizePersonaChatKey(payload.chatKey) !== curKey) return;
+    liveEditViewRevision++;
+    const all = payload.chatKey && Array.isArray(payload.items) ? payload.items
+      : Array.isArray(payload.allItems) ? payload.allItems
+      : Array.isArray(payload.items) ? payload.items : (Array.isArray(payload.liveEdits) ? payload.liveEdits : []);
     const nowTs = Date.now();
-    const mapped = all.filter((x) => {
+    // Older builds emitted the first message as __new__ before a temporary
+    // chat key existed. Allow a visual preview only for an exact local anchor.
+    let anchor;
+    const own = all.filter(x => {
       if (!x) return false;
-      const xKey = String(x.chatKey || x.conversationId || "");
-      const delivKey = String(x.deliveredConversationId || "");
-      if (curKey === "__new__") return xKey === "__new__" || x.fallbackAny;
-      return xKey === curKey || xKey === state.activeChatKey || delivKey === curKey || (x.fallbackAny && x.status === "pending");
-    }).slice(-20).map((it) => {
-      let cached = liveEditLocalPreviews.get(it.id);
-      if (!cached && it.text) {
-        for (const [, val] of liveEditLocalPreviews.entries()) {
-          if (val && val.text === it.text && Math.abs((Number(it.createdAt) || nowTs) - (val.createdAt || 0)) < 15000) {
-            cached = val;
-            break;
-          }
-        }
-      }
+      const owner = liveEditOwnerKey(x);
+      if (owner === curKey) return true;
+      if (!curKey.startsWith("chat-") || owner !== "__new__" || x.status !== "pending" || !x.fallbackAny || !x.anchorUserText) return false;
+      if (anchor === undefined) anchor = String(countHostUserMessages().lastText || "").replace(/\s+/g, " ").trim().slice(0, 140);
+      return Boolean(anchor && anchor === x.anchorUserText);
+    });
+    const mapped = own.filter((x, i) => x.status === "pending" || i >= own.length - 20).map((it) => {
+      // Text alone does not identify an attachment (two chats can say "see screenshot").
+      const cached = liveEditLocalPreviews.get(it.id);
       const rawImgs = Array.isArray(it.images) && it.images.length > 0 ? it.images : ((cached && cached.images) || []);
       const mergedImgs = rawImgs.map((im, idx) => {
         const localIm = cached && cached.images && cached.images[idx] ? cached.images[idx] : null;
@@ -6196,10 +6281,10 @@ function createStudioPanel(options) {
     // Preserve any optimistic in-flight "pending-*" bubbles submitted moments ago that haven't echoed in payload yet
     const inflightOptimistic = (state.liveEdits || []).filter((prev) => {
       if (!prev || typeof prev.id !== "string" || !prev.id.startsWith("pending-")) return false;
-      if (nowTs - (Number(prev.createdAt) || 0) > 6000) return false;
+      if (liveEditOwnerKey(prev) !== curKey || nowTs - (Number(prev.createdAt) || 0) > 6000) return false;
       return !mapped.some((m) => m.id === prev.id || (m.text === prev.text && Math.abs((Number(m.createdAt) || nowTs) - (Number(prev.createdAt) || 0)) < 5000));
     });
-    state.liveEdits = mapped.concat(inflightOptimistic).slice(-20);
+    state.liveEdits = mapped.concat(inflightOptimistic);
     syncLiveChatBubbles(false);
     if (countPendingLiveEdits() > 0) {
       scheduleOrphanLiveEditFlush(1900);
@@ -6215,8 +6300,9 @@ function createStudioPanel(options) {
   }
 
   function refreshLiveEdits() {
+    const revision = ++liveEditViewRevision;
     return invokeIpc("agy-studio:get-live-edits", { chatKey: state.activeChatKey || "__new__" }).then((res) => {
-      if (state.destroyed || !res || !res.ok) return res;
+      if (state.destroyed || revision !== liveEditViewRevision || !res || !res.ok) return res;
       applyLiveEditsPayload(res);
       renderPopoverStructure();
       updateLiveDom();
@@ -6261,8 +6347,13 @@ function createStudioPanel(options) {
     const imgs = Array.isArray(state.liveEditDraftImages) ? state.liveEditDraftImages.slice(0, 4) : [];
     if (!text && imgs.length === 0) return;
 
+    if (text.length > STUDIO_LIVE_EDIT_LIMIT) {
+      setToast(liveEditErrorMessage("LIVE_EDIT_TOO_LONG"), true);
+      return;
+    }
     const now = Date.now();
-    const sig = text + "|" + imgs.map((x) => x.name).join(",");
+    const draftChatKey = normalizePersonaChatKey(resolveComposerConversationId(null, null) || state.activeChatKey);
+    const sig = JSON.stringify([draftChatKey, text, imgs.map(im => im.sourcePath || draftSigForDataUrl(im.dataUrl) || im.name)]);
     if (sig === state.lastSupplementSendSig && now - state.lastSupplementSendAt < 1500) {
       return;
     }
@@ -6273,8 +6364,9 @@ function createStudioPanel(options) {
     state.liveEditError = "";
     renderPopoverStructure();
     if (state.isOpen && state.activeTab === "live-edits") renderStructure();
-    const rawDraftChatKey = resolveComposerConversationId(null, null) || state.activeChatKey || "__new__";
-    const draftChatKey = UUID_RE.test(String(rawDraftChatKey)) ? String(rawDraftChatKey).toLowerCase() : rawDraftChatKey;
+    const request = ++liveEditPopoverRequest;
+    const unchanged = () => state.liveEditDraftText.trim() === text && state.liveEditDraftImages.length === imgs.length &&
+      imgs.every((im, i) => state.liveEditDraftImages[i] === im);
     const msgSnap = countHostUserMessages();
     const rememberedDraftAnchor = lastSubmittedUserTextByChat.get(draftChatKey) || lastSubmittedUserTextByChat.get(state.activeChatKey || "") || "";
     const respCount = doc && typeof doc.querySelectorAll === "function" ? doc.querySelectorAll('[data-testid="agent-response"]').length : 0;
@@ -6292,16 +6384,26 @@ function createStudioPanel(options) {
       fallbackAny: !UUID_RE.test(String(draftChatKey || "")),
     }).then((res) => {
       if (state.destroyed) return;
+      if (request !== liveEditPopoverRequest) {
+        const old = unsentSupplements.get(draftChatKey);
+        if (res && res.ok && old && old.text.trim() === text && old.images.length === imgs.length && imgs.every((im, i) => old.images[i] === im)) {
+          unsentSupplements.delete(draftChatKey);
+        }
+        return;
+      }
       state.liveEditBusy = false;
       if (res && res.ok) {
-        state.liveEditDraftText = "";
-        state.liveEditDraftImages = [];
+        if (unchanged()) {
+          state.liveEditDraftText = "";
+          state.liveEditDraftImages = [];
+        }
         state.liveEditError = "";
         applyLiveEditsPayload(res);
       } else {
-        state.liveEditError = (res && res.error) || "SEND_FAILED";
+        state.lastSupplementSendSig = "";
+        state.liveEditError = liveEditErrorMessage(res && res.error);
       }
-      renderPopoverStructure();
+      renderPopoverStructure(true);
       updateLiveDom();
       if (state.isOpen && state.activeTab === "live-edits") renderStructure();
     });
@@ -6364,7 +6466,8 @@ function createStudioPanel(options) {
     const tr = t();
     const list = state.liveEdits || [];
     const draftImgs = state.liveEditDraftImages || [];
-    const canSend = Boolean((state.liveEditDraftText && state.liveEditDraftText.trim()) || draftImgs.length > 0) && !state.liveEditBusy;
+    const length = state.liveEditDraftText.trim().length;
+    const canSend = length <= STUDIO_LIVE_EDIT_LIMIT && Boolean((state.liveEditDraftText && state.liveEditDraftText.trim()) || draftImgs.length > 0) && !state.liveEditBusy;
     const isBusy = state.telemetry.isGenerating;
 
     return `
@@ -6381,6 +6484,10 @@ function createStudioPanel(options) {
         </div>
         <div class="le-body">
           <textarea class="le-textarea" data-role="liveEditInput" placeholder="${escAttr(tr.suppPlaceholder)}">${escHtml(state.liveEditDraftText)}</textarea>
+          <div class="rx-editor-meter" data-role="liveEditMeter" data-over="${length > STUDIO_LIVE_EDIT_LIMIT}">
+            <span>${state.locale === "en" ? "Shift + Enter for a new line" : "Shift + Enter для новой строки"}</span>
+            <span class="num" data-role="liveEditCount">${length} / ${STUDIO_LIVE_EDIT_LIMIT}</span>
+          </div>
           ${draftImgs.length > 0 ? `
             <div class="le-thumbs">
               ${draftImgs.map((im, idx) => `
@@ -6428,10 +6535,10 @@ function createStudioPanel(options) {
     `;
   }
 
-  function renderPopoverStructure() {
+  function renderPopoverStructure(force = false) {
     if (!popoverMountEl || state.destroyed) return;
     const tr = t();
-    if (state.liveEditOpen && shadowRoot && shadowRoot.activeElement && popoverMountEl.contains(shadowRoot.activeElement) && shadowRoot.activeElement.getAttribute("data-role") === "liveEditInput") {
+    if (!force && state.liveEditOpen && shadowRoot && shadowRoot.activeElement && popoverMountEl.contains(shadowRoot.activeElement) && shadowRoot.activeElement.getAttribute("data-role") === "liveEditInput") {
       const feedEl = popoverMountEl.querySelector('[data-live="leFeed"]');
       if (feedEl && state.liveEdits.length > 0) {
         const tmp = doc.createElement("div");
@@ -6441,14 +6548,21 @@ function createStudioPanel(options) {
       positionPopover();
       return;
     }
+    const active = force && shadowRoot && shadowRoot.activeElement;
+    const keepFocus = active && active.getAttribute && active.getAttribute("data-role") === "liveEditInput";
+    const caret = keepFocus ? [active.selectionStart, active.selectionEnd] : null;
     popoverMountEl.innerHTML = renderLiveEditPopoverMarkup();
+    if (caret) {
+      const field = popoverMountEl.querySelector('[data-role="liveEditInput"]');
+      if (field) { field.focus(); field.setSelectionRange(caret[0], caret[1]); }
+    }
     positionPopover();
   }
 
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.6";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.7";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6486,6 +6600,20 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.4.7": {
+      ru: [
+        { icon: "bolt", title: "Живые квоты и отмена дополнений", desc: "Лимиты обновляются тихим RPC-реплеем каждые 25 с прямо во время долгой работы агента. Отмена дополнения (крестик, Стоп, Escape) возвращает текст и вложения в поле ввода." },
+        { icon: "sliders", title: "Плавность UI, скролла и эффектов", desc: "Починен WeakMap-кэш телеметрии, убран тяжёлый blur со скроллящихся сообщений, добавлена автопауза обоев и адаптивный FPS снега/листьев с точным фазовым планировщиком." },
+        { icon: "persona", title: "Надёжность Live Edits, характера и записи", desc: "Очистка нового чата больше не затрагивает очереди других бесед; ошибки записи не теряют правки темы/характера; добавлены кнопка «Отменить правки», счётчики лимитов и разделение черновиков по чатам." },
+        { icon: "sparkles", title: "Обновлённый Studio, MCP stdio и Antigravity 2.40", desc: "Новые SVG-превью 19 тем, быстрый доступ ПК/VPS/ADB в сайдбаре, ускоренный в 4–6× общий MCP-декодер, фикс установщика Windows PowerShell 5.1 и полная поддержка Antigravity v2.40.0." },
+      ],
+      en: [
+        { icon: "bolt", title: "Live quotas & Live Edit cancel restore", desc: "Quotas silently refresh every 25s via read-only RPC replay during long agent runs. Cancelling a supplement (✕, Stop, Escape) restores text and attachments back into the composer." },
+        { icon: "sliders", title: "Smooth UI, scroll & seasonal effects", desc: "Fixed telemetry WeakMap cache, stripped heavy blur from scrolling message bubbles, paused animated wallpapers while scrolling/streaming, and added phase-accurate frame pacing." },
+        { icon: "persona", title: "Live Edits, character & disk safety", desc: "Clearing a new chat no longer touches sibling queues; failed writes keep edits open for retry; added Revert edits, size meters, and per-chat unsaved drafts." },
+        { icon: "sparkles", title: "Polished Studio, fast MCP stdio & Antigravity 2.40", desc: "New SVG previews for all 19 themes, sidebar PC/VPS/ADB shortcuts, 4–6× faster shared MCP decoder, Windows PowerShell 5.1 installer fix, and full Antigravity v2.40.0 support." },
+      ],
+    },
     "6.4.6": {
       ru: [
         { icon: "sparkles", title: "Английская витрина + переключение RU/EN", desc: "Основной README.md и SECURITY.md переведены на английский с переключателем на README.ru.md и SECURITY.ru.md; обновлён description в plugin.json, About и теги GitHub. Стартовый язык UI по-прежнему автоопределяется по локали ОС." },
@@ -6653,7 +6781,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.4.6").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.4.7").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6695,9 +6823,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.4.6" },
+          installed: realU.installed || { version: pluginMeta.version || "6.4.7" },
           remote: {
-            version: pluginMeta.version || "6.4.6",
+            version: pluginMeta.version || "6.4.7",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6709,7 +6837,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.6").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.7").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -7057,8 +7185,8 @@ function createStudioPanel(options) {
       )
     );
     const intervalMs = state.telemetry.isGenerating
-      ? 15000
-      : (limUiVisible ? 30000 : 60000);
+      ? 12000
+      : (limUiVisible ? 25000 : 60000);
     if (now - (state.lastAutoQuotaPollAt || 0) < intervalMs) return;
     state.lastAutoQuotaPollAt = now;
     state.quotaPollInflight = true;
@@ -7075,38 +7203,54 @@ function createStudioPanel(options) {
       } else {
         state.quotaSummary = qs;
       }
-      if (limUiVisible && !state.telemetry.isGenerating && !quotaSilentSyncInflight) {
+      const rpcCooldownActive = (state.quotaRpcUnavailableUntil || 0) > now;
+      if (limUiVisible && !quotaSilentSyncInflight && !rpcCooldownActive && !(doc && doc.hidden)) {
         const fams = qs.families || {};
         const latestSnapAt = Math.max(
           Number(fams.gemini && fams.gemini.updatedAt) || 0,
           Number(fams.claudeGpt && fams.claudeGpt.updatedAt) || 0,
           Number(state.lastRpcQuotaAt) || 0
         );
+        const isBusyNow = Boolean(state.telemetry.isGenerating || isAgentRunningNow());
         const turnMarker = state.lastTurnFinishedAt || 1;
         const missingGeminiWeekly = Boolean(
           state.hasObservedQuotaRpc &&
+          !isBusyNow &&
           fams.gemini &&
           typeof fams.gemini.fiveHourRem === "number" && Number.isFinite(fams.gemini.fiveHourRem) &&
           !(typeof fams.gemini.weeklyRem === "number" && Number.isFinite(fams.gemini.weeklyRem)) &&
           state._lastMissingWeeklySyncTurn !== turnMarker &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 60000
+          now - (state.lastSilentQuotaSyncAt || 0) >= 45000
+        );
+        // Active long-running generation: silently replay read-only quota RPC every 25s (zero DOM clicks, zero tokens)
+        // so users see real quota drain live during 10-15 minute agent runs without opening the Context Window popup!
+        const activeGeneratingSync = Boolean(
+          isBusyNow &&
+          (state.hasObservedQuotaRpc || latestSnapAt > 0) &&
+          now - latestSnapAt >= 25000 &&
+          now - (state.lastSilentQuotaSyncAt || 0) >= 25000
         );
         const turnPendingSync = Boolean(
-          state.hasObservedQuotaRpc &&
+          !isBusyNow &&
+          (state.hasObservedQuotaRpc || latestSnapAt > 0) &&
           state.lastTurnFinishedAt > 0 &&
           state.lastTurnFinishedAt > (state.lastRpcQuotaAt || 0) &&
           now - state.lastTurnFinishedAt >= 3500 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 30000
+          now - (state.lastSilentQuotaSyncAt || 0) >= 12000
         );
         const staleWhileVisible = Boolean(
-          state.hasObservedQuotaRpc &&
+          !isBusyNow &&
+          (state.hasObservedQuotaRpc || latestSnapAt > 0) &&
           latestSnapAt > 0 &&
-          now - latestSnapAt >= 180000 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 120000
+          now - latestSnapAt >= 60000 &&
+          now - (state.lastSilentQuotaSyncAt || 0) >= 45000
         );
-        if (turnPendingSync || staleWhileVisible || missingGeminiWeekly) {
+        if (activeGeneratingSync || turnPendingSync || staleWhileVisible || missingGeminiWeekly) {
           if (missingGeminiWeekly) state._lastMissingWeeklySyncTurn = turnMarker;
-          triggerQuotaSyncClick({ silent: true, reason: turnPendingSync ? "post-turn-catchup" : (missingGeminiWeekly ? "missing-weekly-catchup" : "stale-poll") });
+          const reason = activeGeneratingSync
+            ? "live-generating"
+            : (turnPendingSync ? "post-turn-catchup" : (missingGeminiWeekly ? "missing-weekly-catchup" : "stale-poll"));
+          triggerQuotaSyncClick({ silent: true, reason });
         }
       }
     }).catch(() => {
@@ -7268,6 +7412,8 @@ function createStudioPanel(options) {
   function scrapeDomQuotaSnapshot(force) {
     if (!doc || !doc.body) return false;
     const now = Date.now();
+    // Fast pre-check before touching DOM with querySelectorAll (avoids 4x/sec full-DOM queries while idle/streaming)
+    if (!force && now - state.lastQuotaScrapeAt < 450) return false;
     try {
       const circles = typeof doc.querySelectorAll === "function"
         ? doc.querySelectorAll('[data-testid="quota-progress-circle"]')
@@ -7996,6 +8142,13 @@ function createStudioPanel(options) {
       try {
         if (pauseForVoice) doc.documentElement.setAttribute("data-rudex-dictating", "1");
         else if (!dictatingNow) doc.documentElement.removeAttribute("data-rudex-dictating");
+        if (state.telemetry && state.telemetry.isGenerating) {
+          if (doc.documentElement.getAttribute("data-rudex-streaming") !== "1") {
+            doc.documentElement.setAttribute("data-rudex-streaming", "1");
+          }
+        } else if (doc.documentElement.hasAttribute("data-rudex-streaming")) {
+          doc.documentElement.removeAttribute("data-rudex-streaming");
+        }
       } catch (_e) {}
     }
     if (pauseForVoice) {
@@ -8020,7 +8173,7 @@ function createStudioPanel(options) {
       if (themeEngine && typeof themeEngine.syncEmptyAgentResponsesNow === "function") {
         try { themeEngine.syncEmptyAgentResponsesNow(); } catch (_e) {}
       }
-      if (!dictNow && themeEngine && typeof themeEngine.syncSeasonalNow === "function" && (urlChg || toolsDet || nowRef - (state.lastSeasonalSyncAt || 0) >= 500)) {
+      if (!dictNow && themeEngine && typeof themeEngine.syncSeasonalNow === "function" && (urlChg || toolsDet || nowRef - (state.lastSeasonalSyncAt || 0) >= 2500)) {
         state.lastSeasonalSyncAt = nowRef;
         try { themeEngine.syncSeasonalNow(); } catch (_e) {}
       }
@@ -8811,7 +8964,7 @@ function createStudioPanel(options) {
           </div>
           <button type="button" class="btn btn-sm btn-ghost" data-action="reset-telemetry">${iconSvg("reset", 12)}${escHtml(tr.resetStats)}</button>
         </div>
-        <div class="modal-spark-box" data-live="sparkModal">${buildSparklineMarkup(tel.samples, 560, 102, "modal")}</div>
+        <div class="modal-spark-box" data-live="sparkModal" role="img" aria-label="${escAttr(tr.kpiTps)}" data-empty-label="${escAttr(state.locale !== "en" ? "График появится с первым ответом" : "The graph starts with the first response")}">${buildSparklineMarkup(tel.samples, 560, 102, "modal", tel.isGenerating)}</div>
         <div class="spark-card-foot">
           <span class="spark-chat-label" data-live="chatBadge">${escHtml(formatChatBadgeLabel())}</span>
           <span class="num" style="flex-shrink:0" data-live="sparkFootMeta">${escHtml(footMeta)}</span>
@@ -9201,6 +9354,28 @@ function createStudioPanel(options) {
     `;
   }
 
+  function renderPalettePreview(v) {
+    const palette = [v.canvasBg, v.sidebarBg || v.canvasBg, v.cardBg, v.mutedColor, v.fgColor, v.accentColor];
+    const colors = palette.map((x) => /^#[0-9a-f]{6}$/i.test(x || "") ? x : "#9195a0");
+    // All miniature colors are drawn from the actual preset, including the accent.
+    const [bg, side, surface, muted, ink, accent] = colors;
+    return `<span aria-hidden="true" class="theme-swatch-mini" style="--sw-bg:${bg};--sw-ink:${ink};--sw-accent:${accent}">
+      <svg viewBox="0 0 96 58" width="100%" height="100%" preserveAspectRatio="xMidYMid slice">
+        <circle cx="74" cy="12" r="6" fill="${ink}" opacity=".72"/>
+        <path d="M0 26 20 18 42 21 55 10 69 22 82 18 96 23V58H0Z" fill="${accent}" opacity=".65"/>
+        <path d="M0 18 16 11 31 16 56 33 75 29 96 17V58H0Z" fill="${side}" opacity=".84"/>
+        <rect x="9" y="8" width="67" height="46" rx="5" fill="${bg}" stroke="${ink}" stroke-opacity=".22"/>
+        <path d="M14 8H29V54H14Q9 54 9 49V13Q9 8 14 8" fill="${surface}"/>
+        <g fill="${muted}"><circle cx="14" cy="13" r="1"/><circle cx="18" cy="13" r="1"/><circle cx="22" cy="13" r="1"/></g>
+        <rect x="12" y="19" width="14" height="4" rx="1.5" fill="${accent}" opacity=".84"/>
+        <path d="M14 27h10M14 31h7M14 35h9M35 32h21M35 35h14" stroke="${muted}" stroke-linecap="round" stroke-width="1.5" opacity=".7"/>
+        <rect x="47" y="15" width="23" height="6" rx="3" fill="${accent}" opacity=".95"/>
+        <path d="M35 27h28" stroke="${ink}" stroke-linecap="round" stroke-width="2"/>
+        <rect x="34" y="40" width="37" height="9" rx="4" fill="${surface}" stroke="${muted}" stroke-opacity=".28"/>
+        <circle cx="66" cy="44.5" r="2.6" fill="${accent}"/>
+      </svg></span>`;
+  }
+
   function renderAppearanceThemeSub(tr, isRu) {
     const draft = spNormalizeAppearance(state.appearanceDraft);
     const presets = spGetThemePresets();
@@ -9258,39 +9433,27 @@ function createStudioPanel(options) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span class="section-label">${escHtml(tr.appThemesTitle)}</span>
           <div class="theme-filter-pills">
-            <button type="button" class="theme-filter-pill${modeFilter === "all" ? " is-active" : ""}" data-action="set-theme-filter" data-val="all">${escHtml(isRu ? "Все" : "All")} (${presets.length})</button>
-            <button type="button" class="theme-filter-pill${modeFilter === "dark" ? " is-active" : ""}" data-action="set-theme-filter" data-val="dark">${escHtml(tr.themeTagDark)}</button>
-            <button type="button" class="theme-filter-pill${modeFilter === "light" ? " is-active" : ""}" data-action="set-theme-filter" data-val="light">${escHtml(tr.themeTagLight)}</button>
+            <button type="button" class="theme-filter-pill${modeFilter === "all" ? " is-active" : ""}" data-action="set-theme-filter" data-val="all" aria-pressed="${modeFilter === "all"}">${escHtml(isRu ? "Все" : "All")} (${presets.length})</button>
+            <button type="button" class="theme-filter-pill${modeFilter === "dark" ? " is-active" : ""}" data-action="set-theme-filter" data-val="dark" aria-pressed="${modeFilter === "dark"}">${escHtml(tr.themeTagDark)}</button>
+            <button type="button" class="theme-filter-pill${modeFilter === "light" ? " is-active" : ""}" data-action="set-theme-filter" data-val="light" aria-pressed="${modeFilter === "light"}">${escHtml(tr.themeTagLight)}</button>
           </div>
         </div>
         <div class="theme-grid">
           ${visiblePresets.map((pr) => {
             const sel = draft.presetId === pr.id;
-            const sw = pr.vars;
+            const sw = sel ? {
+              ...pr.vars, ...(pr.id === "custom" ? draft : {}),
+              accentColor: effAccent, sidebarBg: effSidebarBg,
+            } : pr.vars;
             const tagText = pr.badge || (pr.mode === "light" ? tr.themeTagLight : (pr.mode === "native" ? tr.themeTagNative : tr.themeTagDark));
             return `
-              <button type="button" class="theme-card${sel ? " is-selected" : ""}" data-action="select-theme-preset" data-id="${escAttr(pr.id)}">
-                <span class="theme-swatch-mini" style="background:${escAttr(sw.canvasBg)};border-color:${escAttr(sw.borderColor || "rgba(128,128,128,0.24)")}">
-                  <span class="theme-swatch-side" style="background:${escAttr(sw.sidebarBg || sw.canvasBg)}">
-                    <span class="theme-swatch-sline" style="background:${escAttr(sw.fgColor || "#e4e4e7")};width:100%"></span>
-                    <span class="theme-swatch-sline" style="background:${escAttr(sw.accentColor)};width:78%;opacity:0.9"></span>
-                    <span class="theme-swatch-sline" style="background:${escAttr(sw.fgColor || "#e4e4e7")};width:64%"></span>
-                  </span>
-                  <span class="theme-swatch-body">
-                    <span class="theme-swatch-chat">
-                      <span class="theme-swatch-msg" style="background:${escAttr(sw.cardBg)}"></span>
-                      <span class="theme-swatch-reply" style="background:${escAttr(sw.fgColor || "#e4e4e7")}"></span>
-                    </span>
-                    <span class="theme-swatch-card" style="background:${escAttr(sw.cardBg)};border-color:${escAttr(sw.borderColor || "rgba(128,128,128,0.22)")}">
-                      <span class="theme-swatch-accent" style="background:${escAttr(sw.accentColor)}"></span>
-                    </span>
-                  </span>
-                </span>
+              <button type="button" class="theme-card${sel ? " is-selected" : ""}" data-action="select-theme-preset" data-id="${escAttr(pr.id)}" aria-pressed="${sel}" title="${escAttr((isRu ? pr.descRu : pr.descEn) || tagText)}">
+                ${renderPalettePreview(sw)}
                 <span class="theme-card-meta">
                   <span class="theme-card-name">${escHtml(isRu ? pr.nameRu : pr.nameEn)}</span>
-                  <span class="theme-card-tag">${escHtml(tagText)}</span>
+                  <span class="theme-card-tag"><span class="rx-palette-dots" aria-hidden="true">${[sw.canvasBg, sw.cardBg, sw.mutedColor, sw.fgColor, sw.accentColor].map(c => `<i style="background:${escAttr(c)}"></i>`).join("")}</span>${escHtml(tagText)}</span>
                 </span>
-                ${sel ? `<span class="theme-check">${iconSvg("check", 13)}</span>` : ""}
+                <span class="theme-check">${iconSvg("check", 12)}</span>
               </button>
             `;
           }).join("")}
@@ -9412,10 +9575,10 @@ function createStudioPanel(options) {
               <span class="row-title">${escHtml(isRu ? "Атмосфера над окном ввода" : "Composer Atmosphere")}</span>
               <span class="row-desc">${escHtml(isRu ? "Зимний снег (круглый год с движком Rudex) или осенние листья с физикой скапливания на кромке и реакцией на курсор." : "Winter snow (year-round via Rudex engine) or falling autumn leaves with top-rim accumulation and fluid cursor repulsion.")}</span>
             </div>
-            <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Сезонный эффект поля ввода" : "Seasonal Composer Effect")}">
-              <button type="button" class="subtab-btn${eff === "none" ? " is-active" : ""}" data-action="set-composer-effect" data-val="none">${escHtml(isRu ? "Выкл" : "Off")}</button>
-              <button type="button" class="subtab-btn${eff === "snow" ? " is-active" : ""}" data-action="set-composer-effect" data-val="snow">${escHtml(isRu ? "Зима (снег)" : "Winter (Snow)")}</button>
-              <button type="button" class="subtab-btn${eff === "autumn" ? " is-active" : ""}" data-action="set-composer-effect" data-val="autumn">${escHtml(isRu ? "Осень (листья)" : "Autumn (Leaves)")}</button>
+            <div class="subtab-bar is-segmented rx-seasons" role="group" aria-label="${escAttr(isRu ? "Сезонный эффект поля ввода" : "Seasonal Composer Effect")}">
+              <button type="button" class="subtab-btn${eff === "none" ? " is-active" : ""}" data-action="set-composer-effect" data-val="none" aria-pressed="${eff === "none"}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="m6 6 12 12"/></svg>${escHtml(isRu ? "Выкл" : "Off")}</button>
+              <button type="button" class="subtab-btn${eff === "snow" ? " is-active" : ""}" data-action="set-composer-effect" data-val="snow" aria-pressed="${eff === "snow"}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3M9 20l3-3 3 3M4 10l4-.5L7 6M20 14l-4 .5L17 18M17 6l-1 3.5 4 .5M7 18l1-3.5-4-.5"/></svg>${escHtml(isRu ? "Зима (снег)" : "Winter (Snow)")}</button>
+              <button type="button" class="subtab-btn${eff === "autumn" ? " is-active" : ""}" data-action="set-composer-effect" data-val="autumn" aria-pressed="${eff === "autumn"}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 3C13 7 3 4 4 14c1 10 19 8 16-11Z"/><path d="m3 21 12-11m-5 5v-4m0 4h5"/></svg>${escHtml(isRu ? "Осень (листья)" : "Autumn (Leaves)")}</button>
             </div>
           </div>
           ${eff === "snow" && !snowAvail ? `
@@ -10551,7 +10714,7 @@ function createStudioPanel(options) {
               <span class="row-desc">${escHtml(tr.personaMasterDesc)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
-              ${hasUnsaved ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${escHtml(tr.personaUnsavedTag)}</span>` : ""}
+              <span class="nav-badge" data-role="personaUnsaved" style="display:${hasUnsaved ? "inline-flex" : "none"};color:var(--rx-warning);border-color:var(--rx-warning)">${escHtml(tr.personaUnsavedTag)}</span>
               <span class="${isPersonaOn ? "badge-active" : "nav-badge"}">${escHtml(isPersonaOn ? tr.personaActiveTag : tr.personaOffTag)}</span>
               <button type="button" class="switch${isPersonaOn ? " is-on" : ""}" role="switch" aria-checked="${isPersonaOn ? "true" : "false"}" data-action="toggle-persona-enabled" aria-label="${escAttr(tr.personaMasterTitle)}"><span class="switch-thumb"></span></button>
             </div>
@@ -10570,12 +10733,14 @@ function createStudioPanel(options) {
             <span class="section-label">${escHtml(tr.personaEditorLabel)}</span>
             <span class="num" data-role="byteCounter" style="color:${overWarn ? "var(--rx-warning)" : "var(--rx-muted)"}">${bytes.toLocaleString()} / ${MAX_PERSONA_BODY_BYTES.toLocaleString()} ${escHtml(tr.personaBytes)} · ~${estTok.toLocaleString()} ${escHtml(tr.tokShort)}${overWarn ? " · " + escHtml(tr.personaLimitWarn) : ""}</span>
           </div>
-          <textarea class="editor-box" data-role="personaEditor" spellcheck="false" placeholder="${escAttr(tr.personaEditorPlaceholder)}">${escHtml(state.draftPersonaText)}</textarea>
+          <div class="rx-persona-progress" aria-hidden="true"><i data-role="personaFill" data-warn="${overWarn}" style="width:${Math.min(100, bytes * 100 / MAX_PERSONA_BODY_BYTES)}%"></i></div>
+          <textarea class="editor-box" data-role="personaEditor" aria-label="${escAttr(tr.personaEditorLabel)}" spellcheck="false" placeholder="${escAttr(tr.personaEditorPlaceholder)}">${escHtml(state.draftPersonaText)}</textarea>
         </div>
 
         <div class="action-bar">
           <div class="action-btns">
-            <button type="button" class="btn btn-primary" data-action="save-persona">${iconSvg("check", 13)}${escHtml(tr.personaApplyBtn)}</button>
+            <button type="button" class="btn btn-primary" data-action="save-persona" ${utf8ByteLength(state.draftPersonaText.trim()) > MAX_PERSONA_BODY_BYTES ? "disabled" : ""}>${iconSvg("check", 13)}${escHtml(tr.personaApplyBtn)}</button>
+            <button type="button" class="btn btn-ghost" data-action="revert-persona-draft" style="display:${hasUnsaved ? "inline-flex" : "none"}">${iconSvg("undo", 13)}${state.locale === "en" ? "Revert edits" : "Отменить правки"}</button>
             ${state.pendingConfirmKey === "clear-persona"
               ? `<span class="rx-inline-confirm-row"><button type="button" class="btn btn-sm btn-danger" data-action="clear-persona" data-confirmed="1">${escHtml(state.locale !== "en" ? "Точно очистить" : "Confirm clear")}</button><button type="button" class="btn btn-sm btn-ghost" data-action="cancel-inline-confirm">${escHtml(state.locale !== "en" ? "Отмена" : "Cancel")}</button></span>`
               : `<button type="button" class="btn" data-action="clear-persona">${escHtml(tr.personaClearBtn)}</button>`}
@@ -10584,7 +10749,7 @@ function createStudioPanel(options) {
         </div>
 
         <div class="section-group">
-          <span class="section-label">${escHtml(tr.personaPresetsLabel)}</span>
+          <div class="rx-editor-meter"><span class="section-label">${escHtml(tr.personaPresetsLabel)}</span><span class="num">${customs.length} / 20</span></div>
           ${customs.length > 0 ? `
             <div class="preset-strip">
               ${customs.map((item) => `
@@ -10593,7 +10758,7 @@ function createStudioPanel(options) {
                     <span class="preset-name">${escHtml(item.title)}</span>
                     <button type="button" class="preset-del-btn" data-action="delete-custom-preset" data-id="${escAttr(item.id)}" title="${escAttr(tr.tooltipDelete)}">${iconSvg("trash", 12)}</button>
                   </div>
-                  <span class="choice-desc">${escHtml(tr.personaCustomLabel)}</span>
+                  <span class="choice-desc rx-persona-excerpt">${escHtml(String(item.body || "").trim().replace(/\s+/g, " ").slice(0, 110) || tr.personaCustomLabel)}</span>
                 </div>
               `).join("")}
             </div>
@@ -10604,9 +10769,7 @@ function createStudioPanel(options) {
           </div>
         </div>
 
-        <div class="row-desc" style="font-family:var(--rx-mono);font-size:11px;word-break:break-all">
-          ${escHtml(tr.personaRulePathLabel)} ${escHtml(state.personaFilePath)}
-        </div>
+        ${state.personaFilePath ? `<details class="rx-persona-path"><summary>${escHtml(tr.personaRulePathLabel)}</summary><code>${escHtml(state.personaFilePath)}</code></details>` : ""}
       </div>
     `;
   }
@@ -10790,7 +10953,9 @@ function createStudioPanel(options) {
     };
     state.widgetPreviewMode = patch.viewMode;
     state.inlineUrgent = false;
-    saveSettingsPatch(patch);
+    saveSettingsPatch(patch, {
+      onSaved() { setToast(state.locale !== "en" ? `Применён пресет «${found.name}»` : `Applied preset "${found.name}"`, false); },
+    });
     applyThemeToHost(nextApp);
     syncHostSeasonalSnowStorage(wantsNativeHostSnow(nextApp));
     syncTranslatorGreeting(nextGr);
@@ -10812,7 +10977,6 @@ function createStudioPanel(options) {
       }
       invokeIpc("agy-i18n:set-locale", snap.locale);
     }
-    setToast(state.locale !== "en" ? `Применён пресет «${found.name}»` : `Applied preset "${found.name}"`, false);
     renderStructure();
     return true;
   }
@@ -11568,7 +11732,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.4.6";
+    const ver = inst.version || pluginMeta.version || "6.4.7";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -11757,10 +11921,20 @@ function createStudioPanel(options) {
     `;
   }
 
+  // Build once per locale. Entries describe navigation only and contain no user data.
+  const searchIndexes = new Map();
+  const searchKey = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/[-_·/]+/g, " ").trim();
   function getSearchQuickHits(queryStr, isRu) {
-    const searchQ = String(queryStr || "").trim().toLowerCase();
+    const searchQ = searchKey(queryStr);
     if (!searchQ) return [];
     const tokens = searchQ.split(/\s+/).filter(Boolean);
+    if (!searchIndexes.has(isRu)) searchIndexes.set(isRu, makeSearchIndex(isRu));
+    const hits = searchIndexes.get(isRu).filter((entry) => tokens.every((tok) => entry.hay.includes(tok)));
+    const score = (entry) => entry.key === searchQ ? 0 : (entry.key.startsWith(searchQ) ? 1 : (entry.key.includes(searchQ) ? 2 : 3));
+    return hits.sort((a, b) => score(a) - score(b));
+  }
+
+  function makeSearchIndex(isRu) {
     const baseEntries = [
       { k: "тема палитра цвет акцент темная светлая claude codex opencode сайдбар боковая панель проекты черный фон карточк линии границ профил вида theme palette accent dark light sidebar projects border profile", label: isRu ? "Темы, цвета, профили и границы" : "Themes, Colors, Profiles & Borders", path: isRu ? "Оформление → Тема" : "Appearance → Theme", tab: "appearance", appSub: "theme" },
       { k: "стиль ui композер ввод чат модел claude code codex opencode antigravity светофор скроллбар style composer bubble model traffic lights scrollbar", label: isRu ? "Стиль UI (Claude Code / Codex / OpenCode)" : "UI Style (Claude Code / Codex / OpenCode)", path: isRu ? "Оформление → Стиль UI" : "Appearance → UI Style", tab: "appearance", appSub: "uistyle" },
@@ -11776,8 +11950,8 @@ function createStudioPanel(options) {
       { k: "инструмент субагент тумблер браузер поиск веб актуальн год на лету правк контекст модел только чтение readonly слепых зон самопроверк chrome localhost стилизац арт рисован творч tool subagent browser web search freshness year live edit experimental blind-spot self-check art creative paint", label: isRu ? "Инструменты агента, веб-поиск и правки на лету" : "Agent Tools, Web Search & Live Edits", path: isRu ? "Агент → Инструменты" : "Agent → Tools", tab: "persona", agentSub: "tools" },
       { k: "характер персона промпт инструкц agents.md persona system prompt", label: isRu ? "Характер агента (для текущего чата)" : "Chat Agent Persona", path: isRu ? "Агент → Характер чата" : "Agent → Chat Persona", tab: "persona", agentSub: "persona" },
       { k: "пресет профиль режим агент preset profile mode", label: isRu ? "Профили поведения агента" : "Agent Behavior Profiles", path: isRu ? "Агент → Профили" : "Agent → Profiles", tab: "persona", agentSub: "presets" },
-      { k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват gui тест capcut after effects биты звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (фон, GUI-тесты, Paint, CapCut / AE)" : "PC Control (Background, GUI Tests, Paint, CapCut / AE)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
-      { k: "телефон смартфон андроид android adb rudex_phone phone mobile device выключить отключить управление телефоном", label: isRu ? "Управление телефоном (Android / ADB)" : "Phone Control (Android / ADB)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
+      { jump: "pc", k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват gui тест capcut after effects биты звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (фон, GUI-тесты, Paint, CapCut / AE)" : "PC Control (Background, GUI Tests, Paint, CapCut / AE)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
+      { jump: "phone", k: "телефон смартфон андроид android adb rudex_phone phone mobile device выключить отключить управление телефоном", label: isRu ? "Управление телефоном (Android / ADB)" : "Phone Control (Android / ADB)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
       { k: "сервер серверы vps ssh флот удаленн хост финка германия proxyjump sftp diff передач файл мульти мульти-впс servers fleet remote host multi-vps", label: isRu ? "Серверы (Мульти-VPS / SSH-флот)" : "Servers (Multi-VPS / SSH Fleet)", path: isRu ? "Агент → Серверы (VPS)" : "Agent → Servers (VPS)", tab: "persona", agentSub: "ssh-fleet" },
       { k: "история черновик сообщен буфер навсегда бессрочно draft history last 20 permanent", label: isRu ? "Черновики и история последних 20 сообщений" : "Drafts & Last 20 Messages History", path: isRu ? "История → Черновики и история" : "History → Drafts & History", tab: "history", historySub: "input" },
       { k: "экспорт скачать контекст чата zip архив export download chat context archive", label: isRu ? "Экспорт контекста чата в ZIP" : "Export Chat Context to ZIP", path: isRu ? "История → Экспорт ZIP" : "History → Export ZIP", tab: "history", historySub: "export" },
@@ -11796,6 +11970,7 @@ function createStudioPanel(options) {
       const tp = themePresets[i];
       if (!tp || !tp.id) continue;
       baseEntries.push({
+        themeId: tp.id,
         k: `тема theme preset палитра ${tp.id} ${tp.nameRu || ""} ${tp.nameEn || ""} ${tp.mode || ""} ${tp.badge || ""}`,
         label: isRu ? `Тема: ${tp.nameRu || tp.nameEn || tp.id}` : `Theme: ${tp.nameEn || tp.nameRu || tp.id}`,
         path: isRu ? "Оформление → Тема" : "Appearance → Theme",
@@ -11803,10 +11978,9 @@ function createStudioPanel(options) {
         appSub: "theme",
       });
     }
-    return baseEntries.filter((it) => {
-      const hay = `${it.k} ${it.label} ${it.path || ""}`.toLowerCase();
-      return tokens.every((tok) => hay.includes(tok));
-    });
+    return baseEntries.map((it) => ({
+      ...it, key: searchKey(it.label), hay: searchKey(`${it.k} ${it.label} ${it.path || ""}`),
+    }));
   }
 
   function buildSearchHitsHtml(queryStr, isRu) {
@@ -11824,8 +11998,28 @@ function createStudioPanel(options) {
       ? `<div class="rx-search-more">${escHtml(isRu ? `Ещё +${hits.length - 12}… уточните запрос` : `+${hits.length - 12} more… refine query`)}</div>`
       : "";
     return `<div class="rx-search-hits">${shown.map((q, idx) =>
-      `<button type="button" class="btn btn-sm rx-search-hit-btn rx-search-hit${idx === activeIdx ? " is-kb-active" : ""}" data-action="jump-search-hit" data-tab="${escAttr(q.tab)}" data-app-sub="${escAttr(q.appSub || "")}" data-set-sub="${escAttr(q.setSub || "")}" data-widget-sub="${escAttr(q.widgetSub || "")}" data-agent-sub="${escAttr(q.agentSub || "")}" data-history-sub="${escAttr(q.historySub || "")}" data-ws-sub="${escAttr(q.wsSub || "")}"><span class="rx-search-hit-label">${escHtml(q.label)}</span>${q.path ? `<span class="rx-search-hit-path">${escHtml(q.path)}</span>` : ""}</button>`
+      `<button type="button" class="btn btn-sm rx-search-hit-btn rx-search-hit${idx === activeIdx ? " is-kb-active" : ""}" data-action="jump-search-hit" data-tab="${escAttr(q.tab)}" data-app-sub="${escAttr(q.appSub || "")}" data-set-sub="${escAttr(q.setSub || "")}" data-widget-sub="${escAttr(q.widgetSub || "")}" data-agent-sub="${escAttr(q.agentSub || "")}" data-history-sub="${escAttr(q.historySub || "")}" data-ws-sub="${escAttr(q.wsSub || "")}" data-jump="${escAttr(q.jump || "")}" data-theme-target="${escAttr(q.themeId || "")}"><span class="rx-search-hit-label">${escHtml(q.label)}</span>${q.path ? `<span class="rx-search-hit-path">${escHtml(q.path)}</span>` : ""}</button>`
     ).join("")}${moreHtml}</div>`;
+  }
+
+  function renderBridgeShortcuts(isRu, pcOn, phoneOn) {
+    const sshOn = Boolean(state.settings.sshFleet && state.settings.sshFleet.enabled === true);
+    const entries = [
+      ["pc", "monitor", isRu ? "ПК" : "PC", pcOn],
+      ["ssh", "servers", "VPS", sshOn],
+      ["phone", "handset", "ADB", phoneOn],
+    ];
+    const label = isRu ? "Управление" : "Control";
+    return `<div class="rx-bridges" role="group" aria-label="${label}">
+      <div class="nav-group-label">${label}</div>
+      <div class="rx-bridge-row">${entries.map(([key, icon, name, on]) => {
+        const status = isRu ? (on ? "включено" : "выключено") : (on ? "enabled" : "disabled");
+        const tip = (isRu ? "Настройки " : "Settings · ") + name + " · " + status;
+        return `<button type="button" class="rx-bridge${on ? " is-enabled" : ""}" data-action="jump-search-hit" data-tab="persona" data-agent-sub="${key === "ssh" ? "ssh-fleet" : "pc-control"}" data-jump="${key}" aria-label="${tip}" title="${tip}">
+          ${iconSvg(icon, 16)}<span>${name}</span><i aria-hidden="true"></i>
+        </button>`;
+      }).join("")}</div>
+    </div>`;
   }
 
   function renderModalShell(skipAnim) {
@@ -12096,15 +12290,15 @@ function createStudioPanel(options) {
             <aside class="modal-sidebar">
               <div class="sidebar-brand">
                 <span class="brand-title-wrap">
-                  <span class="brand-logo-dot">${iconSvg("rudexMark", 13)}</span>
+                  <span class="brand-logo-dot">${iconSvg("rudexMark", 19)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.6")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.7")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
                   <div class="rx-search-box">
-                    <input type="text" class="rx-search-input" data-role="settingsSearch" value="${escAttr(state.settingsSearchQuery || "")}" placeholder="${isRu ? "Поиск настроек…" : "Search settings…"}"/>
+                    <span class="rx-search-glyph">${iconSvg("search", 14)}</span><input type="text" class="rx-search-input" data-role="settingsSearch" aria-label="${isRu ? "Поиск настроек" : "Search settings"}" value="${escAttr(state.settingsSearchQuery || "")}" placeholder="${win && win.innerWidth < 540 ? (isRu ? "Поиск…" : "Search…") : (isRu ? "Поиск настроек…" : "Search settings…")}"/>
                     <button type="button" class="rx-search-clear${hasSearchVal ? " is-shown" : ""}" data-action="clear-search" data-role="searchClear" aria-label="${isRu ? "Очистить" : "Clear"}">×</button>
                   </div>
                   <div data-role="searchHits">${searchHitsHtml}</div>
@@ -12114,8 +12308,8 @@ function createStudioPanel(options) {
                 ${navGroups.map((grp) => `
                   <div class="nav-group-label">${escHtml(grp.label)}</div>
                   ${grp.items.map((tb) => `
-                    <button type="button" class="nav-item${tb.id === current.id ? " is-active" : ""}" data-action="switch-tab" data-tab="${tb.id}" title="${escAttr(tb.label)}">
-                      <span class="nav-ic">${iconSvg(tb.ic, 15)}</span>
+                    <button type="button" class="nav-item${tb.id === current.id ? " is-active" : ""}" data-action="switch-tab" data-tab="${tb.id}" aria-current="${tb.id === current.id ? "page" : "false"}" title="${escAttr(tb.label)}">
+                      <span class="nav-ic">${iconSvg(tb.ic, 16)}</span>
                       <span class="nav-label">${escHtml(tb.label)}</span>
                       ${tb.dot ? '<span class="nav-dot"></span>' : ""}
                       ${tb.badge ? `<span class="nav-badge">${escHtml(tb.badge)}</span>` : ""}
@@ -12123,6 +12317,7 @@ function createStudioPanel(options) {
                   `).join("")}
                 `).join("")}
               </nav>
+              ${renderBridgeShortcuts(isRu, pcOn, phoneOn)}
               <div class="sidebar-foot">
                 ${(() => {
                   const spList = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets : [];
@@ -12161,7 +12356,7 @@ function createStudioPanel(options) {
                 ${showHeaderSearch ? `
                   <div class="modal-header-search">
                     <div class="rx-search-box">
-                      <input type="text" class="rx-search-input" data-role="settingsSearch" value="${escAttr(state.settingsSearchQuery || "")}" placeholder="${isRu ? "Поиск…" : "Search…"}"/>
+                      <span class="rx-search-glyph">${iconSvg("search", 14)}</span><input type="text" class="rx-search-input" data-role="settingsSearch" aria-label="${isRu ? "Поиск настроек" : "Search settings"}" value="${escAttr(state.settingsSearchQuery || "")}" placeholder="${isRu ? "Поиск…" : "Search…"}"/>
                       <button type="button" class="rx-search-clear${hasSearchVal ? " is-shown" : ""}" data-action="clear-search" data-role="searchClear" aria-label="${isRu ? "Очистить" : "Clear"}">×</button>
                     </div>
                     <div data-role="searchHits">${searchHitsHtml}</div>
@@ -12179,7 +12374,7 @@ function createStudioPanel(options) {
             ${isAppearanceDrawer ? `
               <div class="rx-drawer-search-wrap">
                 <div class="rx-search-box">
-                  <input type="text" class="rx-search-input" data-role="settingsSearch" value="${escAttr(state.settingsSearchQuery || "")}" placeholder="${isRu ? "Поиск настроек… (Ctrl+F)" : "Search settings… (Ctrl+F)"}"/>
+                  <span class="rx-search-glyph">${iconSvg("search", 14)}</span><input type="text" class="rx-search-input" data-role="settingsSearch" aria-label="${isRu ? "Поиск настроек" : "Search settings"}" value="${escAttr(state.settingsSearchQuery || "")}" placeholder="${isRu ? "Поиск настроек… (Ctrl+F)" : "Search settings… (Ctrl+F)"}"/>
                   <button type="button" class="rx-search-clear${hasSearchVal ? " is-shown" : ""}" data-action="clear-search" data-role="searchClear" aria-label="${isRu ? "Очистить" : "Clear"}">×</button>
                 </div>
                 <div data-role="searchHits">${searchHitsHtml}</div>
@@ -14137,6 +14332,18 @@ function createStudioPanel(options) {
     }
   }
 
+  // One DOM scan per mounted surface per tick, independent of how many live
+  // fields are visible. Never retain nodes across rerenders or tab changes.
+  function indexLiveFields(container) {
+    const slots = Object.create(null);
+    const nodes = container && container.querySelectorAll ? container.querySelectorAll("[data-live]") : [];
+    for (let i = 0; i < nodes.length; ++i) {
+      const field = nodes[i].getAttribute("data-live");
+      (slots[field] || (slots[field] = [])).push(nodes[i]);
+    }
+    return slots;
+  }
+
   function updateLiveDom() {
     const tr = t();
     const tel = state.telemetry;
@@ -14161,45 +14368,57 @@ function createStudioPanel(options) {
     const qChatSpendText = qDispLive.chatSpendText;
 
     const hasPendingLe = countPendingLiveEdits() > 0;
-    const containers = [widgetMountEl, modalMountEl].filter(Boolean);
+    const liveWidget = indexLiveFields(widgetMountEl);
+    const liveModal = indexLiveFields(state.isOpen ? modalMountEl : null);
+    const containers = [liveWidget, liveModal];
+    const setField = (fields, name, value, html) => {
+      const nodes = fields[name];
+      if (!nodes) return;
+      for (const el of nodes) {
+        if (html) {
+          if (el.__rudexLastHtml === value) continue;
+          el.innerHTML = value;
+          el.__rudexLastHtml = value;
+        } else if (el.textContent !== value) el.textContent = value;
+      }
+    };
     for (let i = 0; i < containers.length; i += 1) {
       const box = containers[i];
-      if (typeof box.querySelectorAll !== "function") continue;
-      const dots = box.querySelectorAll('[data-live="dot"]');
+      const dots = box.dot || [];
       for (let d = 0; d < dots.length; d += 1) {
         const cls = "status-dot" + (tel.isGenerating ? " is-live" : "");
         if (dots[d].className !== cls) dots[d].className = cls;
       }
-      const leDots = box.querySelectorAll('[data-live="liveEditDot"]');
+      const leDots = box.liveEditDot || [];
       for (let ld = 0; ld < leDots.length; ld += 1) {
         leDots[ld].style.display = hasPendingLe ? "" : "none";
       }
-      setLiveSlot(box, '[data-live="tps"]', tpsText, false);
-      setLiveSlot(box, '[data-live="tpsUnit"]', tpsUnitText, false);
-      setLiveSlot(box, '[data-live="statusText"]', statusText, false);
-      setLiveSlot(box, '[data-live="phase"]', phaseText, false);
-      setLiveSlot(box, '[data-live="peak"]', String(getDisplayedPeakTps(tel)), false);
-      setLiveSlot(box, '[data-live="chatBadge"]', chatBadgeText, false);
+      setField(box, "tps", tpsText, false);
+      setField(box, "tpsUnit", tpsUnitText, false);
+      setField(box, "statusText", statusText, false);
+      setField(box, "phase", phaseText, false);
+      setField(box, "peak", String(getDisplayedPeakTps(tel)), false);
+      setField(box, "chatBadge", chatBadgeText, false);
     }
     syncMultiWindowTelemetryDom();
     reportSelfWindowTelemetryThrottled();
 
     if (widgetMountEl) {
-      setLiveSlot(widgetMountEl, '[data-live="resp"]', state.settings.viewMode === "mini" ? miniRespText : respText, false);
-      setLiveSlot(widgetMountEl, '[data-live="chat"]', state.settings.viewMode === "mini" ? chatText : fullChatText, false);
-      setLiveSlot(widgetMountEl, '[data-live="model"]', tel.modelName || (state.settings.viewMode === "mini" ? "AI" : "—"), false);
+      setField(liveWidget, "resp", state.settings.viewMode === "mini" ? miniRespText : respText, false);
+      setField(liveWidget, "chat", state.settings.viewMode === "mini" ? chatText : fullChatText, false);
+      setField(liveWidget, "model", tel.modelName || (state.settings.viewMode === "mini" ? "AI" : "—"), false);
       const medCardEl = typeof widgetMountEl.querySelector === "function" ? widgetMountEl.querySelector(".med-card") : null;
       if (medCardEl && medCardEl.classList) {
         medCardEl.classList.toggle("is-live", Boolean(tel.isGenerating));
       }
       const sparkSig = `${tel.isGenerating ? 1 : 0}|${(tel.samples || []).join(",")}`;
-      if (sparkSig !== state.lastSparkMedSig) {
+      if (liveWidget.sparkMed && sparkSig !== state.lastSparkMedSig) {
         state.lastSparkMedSig = sparkSig;
-        setLiveSlot(widgetMountEl, '[data-live="sparkMed"]', buildSparklineMarkup(tel.samples, 112, 28, "med", tel.isGenerating), true);
+        setField(liveWidget, "sparkMed", buildSparklineMarkup(tel.samples, 112, 28, "med", tel.isGenerating), true);
       }
-      setLiveSlot(widgetMountEl, '[data-live="quotaMini"]', qMiniText, false);
-      setLiveSlot(widgetMountEl, '[data-live="quotaMed"]', qMiniText, false);
-      setLiveSlot(widgetMountEl, '[data-live="chatQuotaMed"]', qChatSpendText, false);
+      setField(liveWidget, "quotaMini", qMiniText, false);
+      setField(liveWidget, "quotaMed", qMiniText, false);
+      setField(liveWidget, "chatQuotaMed", qChatSpendText, false);
       if (state.settings.layoutMode === "floating" && !dragState && win) {
         const vpSig = `${Number(win.innerWidth) || 0}x${Number(win.innerHeight) || 0}`;
         if (vpSig !== state.lastClampVpSig) {
@@ -14224,28 +14443,29 @@ function createStudioPanel(options) {
       renderChatDockMount();
     }
     if (modalMountEl && state.isOpen) {
-      setLiveSlot(modalMountEl, '[data-live="resp"]', respText, false);
-      setLiveSlot(modalMountEl, '[data-live="respNum"]', respNumText, false);
-      setLiveSlot(modalMountEl, '[data-live="respSub"]', hasExactR ? tr.kpiSubExact : tr.kpiSubEst, false);
-      setLiveSlot(modalMountEl, '[data-live="chat"]', fullChatText, false);
-      setLiveSlot(modalMountEl, '[data-live="chatNum"]', chatNumText, false);
+      setField(liveModal, "resp", respText, false);
+      setField(liveModal, "respNum", respNumText, false);
+      setField(liveModal, "respSub", hasExactR ? tr.kpiSubExact : tr.kpiSubEst, false);
+      setField(liveModal, "chat", fullChatText, false);
+      setField(liveModal, "chatNum", chatNumText, false);
       if (typeof modalMountEl.querySelectorAll === "function") {
-        const unitEls = modalMountEl.querySelectorAll('[data-live="chatUnit"]');
+        const unitEls = liveModal.chatUnit || [];
         for (let u = 0; u < unitEls.length; u += 1) {
           unitEls[u].style.display = tel.contextLabel ? "none" : "";
         }
       }
-      setLiveSlot(modalMountEl, '[data-live="chatSub"]', hasExactC ? tr.kpiSubExact : tr.kpiSubEst, false);
-      setLiveSlot(modalMountEl, '[data-live="kpiState"]', tel.isGenerating ? tr.kpiSubLive : tr.kpiSubReady, false);
-      setLiveSlot(modalMountEl, '[data-live="model"]', modelText, false);
-      setLiveSlot(modalMountEl, '[data-live="sparkFootMeta"]', formatSparkFootMeta(tel, tr), false);
+      setField(liveModal, "chatSub", hasExactC ? tr.kpiSubExact : tr.kpiSubEst, false);
+      setField(liveModal, "kpiState", tel.isGenerating ? tr.kpiSubLive : tr.kpiSubReady, false);
+      setField(liveModal, "model", modelText, false);
+      setField(liveModal, "sparkFootMeta", formatSparkFootMeta(tel, tr), false);
       const sparkModalSig = `${tel.isGenerating ? 1 : 0}|${(tel.samples || []).join(",")}`;
-      if (sparkModalSig !== state.lastSparkModalSig) {
+      if (liveModal.sparkModal && sparkModalSig !== state.lastSparkModalSig) {
         state.lastSparkModalSig = sparkModalSig;
-        setLiveSlot(modalMountEl, '[data-live="sparkModal"]', buildSparklineMarkup(tel.samples, 560, 102, "modal", tel.isGenerating), true);
+        if (liveModal.sparkMed) setField(liveModal, "sparkMed", buildSparklineMarkup(tel.samples, 112, 28, "medPrev", tel.isGenerating), true);
+        setField(liveModal, "sparkModal", buildSparklineMarkup(tel.samples, 560, 102, "modal", tel.isGenerating), true);
       }
-      setLiveSlot(modalMountEl, '[data-live="quotaMed"]', qMiniText, false);
-      setLiveSlot(modalMountEl, '[data-live="chatQuotaMed"]', qChatSpendText, false);
+      setField(liveModal, "quotaMed", qMiniText, false);
+      setField(liveModal, "chatQuotaMed", qChatSpendText, false);
       if (state.activeTab === "widgets") {
         if (state.widgetSubSection === "limits") {
           const prevStage = typeof modalMountEl.querySelector === "function" ? modalMountEl.querySelector('[data-role="limitsPreviewStage"]') : null;
@@ -15323,8 +15543,12 @@ function createStudioPanel(options) {
 
   function saveChatAgentProfile(nextProf, extraOpts) {
     const norm = typeof rv5NormalizeAgentProfile === "function" ? rv5NormalizeAgentProfile(nextProf) : Object.assign({}, nextProf);
+    const previousProfile = state.chatAgentProfile;
+    const previousDefault = state.settings.agentProfileDefault;
+    const previousDraft = state.newChatDraftAgentProfile;
+    const request = ++state.agentProfileSaveSeq;
+    const switchSeq = state.activeChatSwitchSeq;
     state.chatAgentProfile = norm;
-    state.agentProfileSaveSeq += 1;
     const triggerComp = inlineToolsTriggerEl ? resolveComposerFromNode(inlineToolsTriggerEl) : { container: null, editable: null };
     const effChatKey = resolveEffectiveActiveChatKey(triggerComp.container, triggerComp.editable);
     if (effChatKey === "__new__" && state.activeChatKey !== "__new__") {
@@ -15348,7 +15572,15 @@ function createStudioPanel(options) {
       profile: norm,
       setAsDefault: Boolean(optsObj.setAsDefault),
     }).then((res) => {
-      if (!state.destroyed && res && res.state) applyRemoteState(res.state, false);
+      if (state.destroyed || request !== state.agentProfileSaveSeq || switchSeq !== state.activeChatSwitchSeq ||
+          normalizePersonaChatKey(state.activeChatKey) !== normalizePersonaChatKey(effChatKey)) return res;
+      if ((res && res.ok === false) || (!res && ipc && typeof ipc.invoke === "function")) {
+        state.chatAgentProfile = previousProfile;
+        if (optsObj.setAsDefault) state.settings.agentProfileDefault = previousDefault;
+        if (effChatKey === "__new__") state.newChatDraftAgentProfile = previousDraft;
+        setToast(state.locale === "en" ? "Agent profile could not be saved" : "Не удалось сохранить профиль агента", true);
+        renderStructure();
+      } else if (res && res.state) applyRemoteState(res.state, false);
       return res;
     });
   }
@@ -16418,10 +16650,9 @@ function createStudioPanel(options) {
       const useIdleCache = Boolean(
         opts && opts.allowIdleFallbackCache === true &&
         idleFallbackRunCache.at > 0 &&
-        (nowScanMs - idleFallbackRunCache.at) < 1000 &&
+        (nowScanMs - idleFallbackRunCache.at) < 1200 &&
         idleFallbackRunCache.chatKey === scanChatKey &&
-        idleFallbackRunCache.scope === (activeScope || null) &&
-        (!domObserver || idleFallbackRunCache.domVer === domMutationVersion)
+        idleFallbackRunCache.scope === (activeScope || null)
       );
       if (useIdleCache) {
         if (idleFallbackRunCache.isRunning) { out.isRunning = true; return out; }
@@ -16618,7 +16849,6 @@ function createStudioPanel(options) {
       !(voiceMemoRecState && voiceMemoRecState.active) &&
       readNormCurKey() === curKey
     );
-    const activeFallback = UUID_RE.test(String(state.activeChatKey || "")) ? String(state.activeChatKey).toLowerCase() : String(state.activeChatKey || "__new__");
     const candidates = (state.liveEdits || [])
       .filter((x) => {
         if (!x || x.status !== "pending" || !x.id) return false;
@@ -16626,10 +16856,7 @@ function createStudioPanel(options) {
         const originId = String(x.originId || orphanLiveEditOriginById.get(idStr) || idStr);
         if (idStr.startsWith("pending-") || autoFlushedLiveEditIds.has(idStr) || autoFlushedLiveEditIds.has(originId)) return false;
         if ((orphanLiveEditRetryCounts.get(originId) || 0) > 1) return false;
-        const rk = String(x.chatKey || x.conversationId || "");
-        const xKey = UUID_RE.test(rk) ? rk.toLowerCase() : rk;
-        if (curKey === "__new__") return xKey === "__new__" || Boolean(x.fallbackAny);
-        return xKey === curKey || xKey === activeFallback || Boolean(x.fallbackAny);
+        return liveEditOwnerKey(x) === curKey;
       })
       .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
     if (candidates.length === 0) return false;
@@ -17752,6 +17979,390 @@ function createStudioPanel(options) {
     }
   }
 
+  const cancelledOptimisticLiveEditIds = new Set();
+  let turnCancelEpoch = 0;
+  let pendingTurnCancelRestore = null;
+  let pendingTurnCancelRestoreTimer = null;
+
+  function disarmPostLiveEditGuards(chatKey) {
+    try {
+      liveEditClearToken += 1;
+      if (typeof stopLiveEditRehydrateGuard === "function") stopLiveEditRehydrateGuard();
+      userTypedAfterLiveEdit = true;
+      lastLiveEditSendText = "";
+      lastLiveEditPayloadSig = "";
+      lastLiveEditSendAt = 0;
+      liveEditSentAtMs = 0;
+      lastLiveEditHadAttachmentsAt = 0;
+      if (typeof lastLiveEditSentSigs !== "undefined" && lastLiveEditSentSigs && typeof lastLiveEditSentSigs.clear === "function") {
+        lastLiveEditSentSigs.clear();
+      }
+      const normKey = normalizeDraftChatKey(chatKey || resolveEffectiveActiveChatKey(null, null));
+      setDraftSubmittedUntil(normKey, 0, false);
+      setDraftSubmittedUntil("__new__", 0, false);
+      if (lastClearedDraftByChat) {
+        lastClearedDraftByChat.delete(normKey);
+        lastClearedDraftByChat.delete("__new__");
+      }
+    } catch (_dg) {}
+  }
+
+  function collectCancelledItemAttachments(itemObj, targetArr) {
+    if (!itemObj || !Array.isArray(targetArr)) return;
+    const cMeta = itemObj.id ? (liveEditLocalPreviews.get(itemObj.id) || null) : null;
+    const imgs = Array.isArray(itemObj.images) && itemObj.images.length > 0 ? itemObj.images : ((cMeta && cMeta.images) || []);
+    for (let i = 0; i < imgs.length; i += 1) {
+      const im = imgs[i] || {};
+      const cim = cMeta && Array.isArray(cMeta.images) ? cMeta.images[i] : null;
+      const dUrl = String(im.dataUrl || im.previewDataUrl || (cim && (cim.dataUrl || cim.previewDataUrl)) || "");
+      if (!dUrl.startsWith("data:")) continue;
+      targetArr.push({
+        name: im.name || (cim && cim.name) || `screenshot-${i + 1}.png`,
+        mime: im.mime || (cim && cim.mime) || "image/png",
+        isImage: true,
+        dataUrl: dUrl,
+      });
+    }
+    const fls = Array.isArray(itemObj.files) && itemObj.files.length > 0 ? itemObj.files : ((cMeta && cMeta.files) || []);
+    for (let i = 0; i < fls.length; i += 1) {
+      const fl = fls[i] || {};
+      const cfl = cMeta && Array.isArray(cMeta.files) ? cMeta.files[i] : null;
+      const dUrl = String(fl.dataUrl || fl.previewDataUrl || (cfl && (cfl.dataUrl || cfl.previewDataUrl)) || "");
+      if (!dUrl.startsWith("data:")) continue;
+      targetArr.push({
+        name: fl.name || (cfl && cfl.name) || `file-${i + 1}.bin`,
+        mime: fl.mime || (cfl && cfl.mime) || "application/octet-stream",
+        isImage: false,
+        dataUrl: dUrl,
+      });
+    }
+  }
+
+  async function restoreCancelledLiveEditPayloadToComposer(texts, rawAtts, targetChatKey, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const normTarget = normalizeDraftChatKey(targetChatKey || resolveEffectiveActiveChatKey(null, null));
+    disarmPostLiveEditGuards(normTarget);
+    const cleanTexts = [];
+    const seenNormTexts = new Set();
+    for (let i = 0; i < (texts || []).length; i += 1) {
+      const s = typeof texts[i] === "string" ? texts[i].trim() : "";
+      if (!s) continue;
+      const sn = s.replace(/\s+/g, " ").toLowerCase();
+      if (seenNormTexts.has(sn)) continue;
+      seenNormTexts.add(sn);
+      cleanTexts.push(s);
+    }
+    const dedupedAtts = [];
+    const seenAttSigs = new Set();
+    for (let i = 0; i < (rawAtts || []).length && dedupedAtts.length < 6; i += 1) {
+      const att = rawAtts[i];
+      if (!att || !att.dataUrl || !String(att.dataUrl).startsWith("data:")) continue;
+      const sig = draftSigForDataUrl(att.dataUrl);
+      if (sig && seenAttSigs.has(sig)) continue;
+      if (sig) seenAttSigs.add(sig);
+      dedupedAtts.push(att);
+    }
+    if (cleanTexts.length === 0 && dedupedAtts.length === 0) return false;
+
+    const isCompatibleChat = () => {
+      if (state.destroyed || !state.mounted) return false;
+      const curKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null));
+      if (curKey === normTarget) return true;
+      if (o.allowTurn1Promotion && ((normTarget === "__new__" && UUID_RE.test(curKey)) || (curKey === "__new__" && UUID_RE.test(normTarget)))) {
+        return true;
+      }
+      return false;
+    };
+    const isDictNow = () => Boolean(isVoiceDictationActive() || (voiceMemoRecState && voiceMemoRecState.active));
+    const externalAbort = typeof o.shouldAbort === "function" ? o.shouldAbort : null;
+    const shouldAbortInsert = () => Boolean(!isCompatibleChat() || isDictNow() || (externalAbort && externalAbort()));
+
+    let restoredToComposer = false;
+    let combinedForDraft = cleanTexts.join("\n\n");
+    try {
+      if (!shouldAbortInsert() && typeof rv5FindNativeComposer === "function") {
+        const fNow = rv5FindNativeComposer(resolveActiveConversationScope() || doc) || rv5FindNativeComposer(doc);
+        const ed = fNow && fNow.editable;
+        if (ed && ed.isConnected !== false) {
+          const curTxt = typeof rv5ReadEditableText === "function" ? String(rv5ReadEditableText(ed) || "") : "";
+          const curNorm = curTxt.replace(/\s+/g, " ").trim().toLowerCase();
+          const missing = cleanTexts.filter((seg) => {
+            const sn = seg.replace(/\s+/g, " ").trim().toLowerCase();
+            return sn && (!curNorm || !curNorm.includes(sn));
+          });
+          if (missing.length === 0 && dedupedAtts.length === 0) {
+            return true;
+          }
+          if (missing.length > 0) {
+            const appendStr = missing.join("\n\n");
+            combinedForDraft = curTxt.trim() ? `${curTxt.replace(/\s+$/, "")}\n\n${appendStr}` : appendStr;
+            if (!curTxt.trim()) {
+              restoredToComposer = Boolean(await insertTextIntoNativeComposerRich(ed, appendStr, shouldAbortInsert));
+            } else {
+              await clearEditableRobust(ed, curTxt, { allowRaw: "initial", forceKeystroke: false, resetComposition: false });
+              const afterClear = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(ed).trim() : "";
+              if (!afterClear && isCompatibleChat()) {
+                restoredToComposer = !shouldAbortInsert()
+                  ? Boolean(await insertTextIntoNativeComposerRich(ed, combinedForDraft, shouldAbortInsert))
+                  : false;
+                if (!restoredToComposer && isCompatibleChat() && typeof rv5ReadEditableText === "function" && !rv5ReadEditableText(ed).trim()) {
+                  await insertTextIntoNativeComposerRich(ed, curTxt, () => !isCompatibleChat());
+                }
+              }
+            }
+          }
+          if (dedupedAtts.length > 0 && !shouldAbortInsert() && typeof insertAttachmentsIntoNativeComposer === "function") {
+            const attAdded = await insertAttachmentsIntoNativeComposer(dedupedAtts, fNow.container, ed, shouldAbortInsert, { mode: "append" });
+            if (attAdded > 0) restoredToComposer = true;
+          }
+          if (restoredToComposer) {
+            state.hasComposerText = true;
+            state.userEditedComposerInChat = true;
+            scheduleComposerDraftSave(120);
+          }
+        }
+      }
+    } catch (_rcErr) {
+      restoredToComposer = false;
+    }
+
+    if (!restoredToComposer && !state.destroyed) {
+      if (combinedForDraft.trim()) {
+        setCappedMapEntry(draftTextCacheByChat, normTarget, combinedForDraft, MAX_DRAFT_CACHE_ENTRIES);
+      }
+      Promise.resolve(invokeIpc("agy-studio:save-composer-draft", {
+        chatKey: normTarget,
+        title: state.activeChatTitle || "",
+        text: combinedForDraft,
+        attachments: dedupedAtts,
+        rev: ++draftClientRev,
+        clientTs: Date.now(),
+      })).catch(() => {});
+      if (o.showToast !== false) {
+        setToast(
+          state.locale !== "en"
+            ? "Дополнение отменено — текст сохранён в черновик"
+            : "Live edit cancelled — saved to draft",
+          false
+        );
+      }
+      return false;
+    }
+    if (restoredToComposer && o.showToast === true) {
+      setToast(
+        state.locale !== "en"
+          ? "Дополнение отменено — текст возвращён в поле ввода"
+          : "Live edit cancelled — text restored to composer",
+        false
+      );
+    }
+    return restoredToComposer;
+  }
+
+  function cancelQueuedLiveEditAndRestore(eid) {
+    if (!eid || state.destroyed) return;
+    const effKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null));
+    const localItem = (state.liveEdits || []).find((x) => x && x.id === eid) || null;
+    const localPreview = liveEditLocalPreviews.get(eid) || null;
+    disarmPostLiveEditGuards(effKey);
+
+    if (String(eid).startsWith("pending-")) {
+      addCappedSetEntry(cancelledOptimisticLiveEditIds, eid, 64);
+      state.liveEdits = (state.liveEdits || []).filter((x) => x && x.id !== eid);
+      addCappedSetEntry(state.dismissedLiveEditIds, eid, MAX_DISMISSED_LIVE_EDIT_IDS);
+      renderChatDockMount();
+      syncLiveChatBubbles(false);
+      const restoreTexts = [];
+      const restoreAtts = [];
+      const txt = String((localItem && localItem.text) || (localPreview && localPreview.text) || "").trim();
+      if (txt) restoreTexts.push(txt);
+      collectCancelledItemAttachments(localItem || (localPreview ? Object.assign({ id: eid }, localPreview) : null), restoreAtts);
+      liveEditLocalPreviews.delete(eid);
+      if (restoreTexts.length > 0 || restoreAtts.length > 0) {
+        restoreCancelledLiveEditPayloadToComposer(restoreTexts, restoreAtts, effKey, { showToast: true, allowTurn1Promotion: true });
+      }
+      return;
+    }
+
+    invokeIpc("agy-studio:cancel-live-edit", { id: eid, chatKey: effKey }).then((res) => {
+      if (state.destroyed || !res || !res.ok) return;
+      applyLiveEditsPayload(res);
+      renderChatDockMount();
+      if (res.removed) {
+        const srcItem = res.cancelledItem || localItem || (localPreview ? Object.assign({ id: eid }, localPreview) : null);
+        const restoreTexts = [];
+        const restoreAtts = [];
+        const txt = String((srcItem && srcItem.text) || (localItem && localItem.text) || (localPreview && localPreview.text) || "").trim();
+        if (txt) restoreTexts.push(txt);
+        collectCancelledItemAttachments(srcItem, restoreAtts);
+        if (restoreAtts.length === 0 && localItem && srcItem !== localItem) {
+          collectCancelledItemAttachments(localItem, restoreAtts);
+        }
+        liveEditLocalPreviews.delete(eid);
+        if (restoreTexts.length > 0 || restoreAtts.length > 0) {
+          restoreCancelledLiveEditPayloadToComposer(restoreTexts, restoreAtts, effKey, { showToast: true, allowTurn1Promotion: true });
+        }
+      }
+    });
+  }
+
+  function handleTurnCancelledLiveEdits(effCancelKey) {
+    turnCancelEpoch += 1;
+    disarmPostLiveEditGuards(effCancelKey);
+    const cancelWallMs = Date.now();
+    const curMsgs = countHostUserMessages();
+    const curMsgCount = curMsgs && typeof curMsgs.count === "number" ? curMsgs.count : 0;
+    const isVirtCancel = isChatUserListLikelyVirtualized(curMsgs);
+    const latestUserText = curMsgs && curMsgs.lastText ? String(curMsgs.lastText).trim() : "";
+    const normLatest = latestUserText.replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
+    const minAnchorOnCancel = Math.max(1, curMsgCount);
+
+    const reuseBuf = Boolean(
+      pendingTurnCancelRestore &&
+      (pendingTurnCancelRestore.effCancelKey === effCancelKey ||
+        ((pendingTurnCancelRestore.effCancelKey === "__new__" && UUID_RE.test(effCancelKey)) ||
+          (effCancelKey === "__new__" && UUID_RE.test(pendingTurnCancelRestore.effCancelKey)))) &&
+      cancelWallMs - pendingTurnCancelRestore.startedAt < 4000
+    );
+    const buf = reuseBuf ? pendingTurnCancelRestore : {
+      effCancelKey,
+      startedAt: cancelWallMs,
+      curMsgCount,
+      pendingRestoreTexts: [],
+      deliveredRestoreTexts: [],
+      pendingRestoreAtts: [],
+      deliveredRestoreAtts: [],
+      token: 0,
+    };
+    buf.effCancelKey = effCancelKey;
+    buf.startedAt = cancelWallMs;
+    buf.token += 1;
+    pendingTurnCancelRestore = buf;
+
+    const cancelledIds = [];
+    let hadMatchingLiveEdits = false;
+    let hasUnpromotedPending = false;
+    const nextLiveEdits = (state.liveEdits || []).filter((it) => {
+      if (!it) return false;
+      if (it.status === "pending") {
+        hadMatchingLiveEdits = true;
+        if (it.id) {
+          cancelledIds.push(it.id);
+          if (String(it.id).startsWith("pending-")) addCappedSetEntry(cancelledOptimisticLiveEditIds, it.id, 64);
+        }
+        if (it.fallbackAny === true || !UUID_RE.test(String(it.chatKey || ""))) hasUnpromotedPending = true;
+        const pt = typeof it.text === "string" ? it.text.trim() : "";
+        if (pt) buf.pendingRestoreTexts.push(pt);
+        collectCancelledItemAttachments(it, buf.pendingRestoreAtts);
+        addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
+        return false;
+      }
+      const itAncCount = typeof it.anchorUserCount === "number" && Number.isFinite(it.anchorUserCount) ? it.anchorUserCount : -1;
+      const slotMatches = !isVirtCancel && itAncCount >= minAnchorOnCancel && (curMsgCount === 0 || itAncCount > curMsgCount || itAncCount === curMsgCount);
+      let textMatches = false;
+      if (normLatest) {
+        const itAnc = String(it.anchorUserText || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
+        if (itAnc && (itAnc === normLatest || (Math.min(itAnc.length, normLatest.length) >= 16 && (itAnc.startsWith(normLatest) || normLatest.startsWith(itAnc))))) {
+          textMatches = true;
+        }
+      }
+      if (textMatches || (!isVirtCancel && itAncCount > curMsgCount) || (slotMatches && !it.anchorUserText)) {
+        hadMatchingLiveEdits = true;
+        if (it.id) cancelledIds.push(it.id);
+        const dt = typeof it.text === "string" ? it.text.trim() : "";
+        if (dt) buf.deliveredRestoreTexts.push(dt);
+        collectCancelledItemAttachments(it, buf.deliveredRestoreAtts);
+        addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
+        return false;
+      }
+      return true;
+    });
+
+    if (hadMatchingLiveEdits || (state.liveEdits || []).length > 0) {
+      state.liveEdits = nextLiveEdits;
+      renderChatDockMount();
+      invokeIpc("agy-studio:clear-chat-live-edits", {
+        chatKey: effCancelKey,
+        reason: "turn-cancelled",
+        includeUnpromoted: hasUnpromotedPending || !UUID_RE.test(effCancelKey),
+        anchorUserText: latestUserText,
+        cancelIds: cancelledIds,
+        minSupersededAnchorCount: isVirtCancel ? undefined : (curMsgCount === 0 ? 1 : (curMsgCount + 1)),
+        supersedeRecentDelivered: Boolean(!isVirtCancel || buf.deliveredRestoreTexts.length > 0 || latestUserText),
+      }).then((res) => {
+        if (state.destroyed || !res || !res.ok) return;
+        applyLiveEditsPayload(res);
+        renderChatDockMount();
+        if (Array.isArray(res.cancelledItems) && res.cancelledItems.length > 0 && pendingTurnCancelRestore === buf) {
+          for (let ci = 0; ci < res.cancelledItems.length; ci += 1) {
+            const cIt = res.cancelledItems[ci];
+            if (!cIt) continue;
+            const ct = typeof cIt.text === "string" ? cIt.text.trim() : "";
+            if (ct) buf.pendingRestoreTexts.push(ct);
+            collectCancelledItemAttachments(cIt, buf.pendingRestoreAtts);
+          }
+        }
+      });
+    }
+
+    const hasAnythingToRestore = () => Boolean(
+      buf.pendingRestoreTexts.length > 0 ||
+      buf.deliveredRestoreTexts.length > 0 ||
+      buf.pendingRestoreAtts.length > 0 ||
+      buf.deliveredRestoreAtts.length > 0
+    );
+
+    if (hasAnythingToRestore() && win && typeof win.setTimeout === "function") {
+      if (pendingTurnCancelRestoreTimer && typeof win.clearTimeout === "function") {
+        win.clearTimeout(pendingTurnCancelRestoreTimer);
+        pendingTurnCancelRestoreTimer = null;
+      }
+      const scheduledToken = buf.token;
+      pendingTurnCancelRestoreTimer = win.setTimeout(async () => {
+        pendingTurnCancelRestoreTimer = null;
+        try {
+          if (state.destroyed || !state.mounted || pendingTurnCancelRestore !== buf || buf.token !== scheduledToken) return;
+          const afterMsgs = countHostUserMessages();
+          const afterCount = afterMsgs && typeof afterMsgs.count === "number" ? afterMsgs.count : 0;
+          const turnRolledBack = afterCount < buf.curMsgCount || buf.curMsgCount === 0;
+          const pool = turnRolledBack ? buf.pendingRestoreTexts.concat(buf.deliveredRestoreTexts) : buf.pendingRestoreTexts;
+          const rawAttPool = turnRolledBack ? buf.pendingRestoreAtts.concat(buf.deliveredRestoreAtts) : buf.pendingRestoreAtts;
+          pendingTurnCancelRestore = null;
+          if (pool.length === 0 && rawAttPool.length === 0) return;
+          const ok = await restoreCancelledLiveEditPayloadToComposer(pool, rawAttPool, buf.effCancelKey, {
+            allowTurn1Promotion: true,
+            showToast: false,
+          });
+          // Short safety stickiness check: if Antigravity's async cancel RPC overwrites Lexical with its own rolled-back prompt at t+500ms, re-append missing supplement text unless user typed manually.
+          if (ok && pool.length > 0 && win && typeof win.setTimeout === "function") {
+            const restoreDoneAt = Date.now();
+            win.setTimeout(() => {
+              try {
+                if (state.destroyed || !state.mounted || (state.lastUserTypingAt || 0) > restoreDoneAt) return;
+                if (typeof rv5FindNativeComposer !== "function" || typeof rv5ReadEditableText !== "function") return;
+                const fCheck = rv5FindNativeComposer(resolveActiveConversationScope() || doc) || rv5FindNativeComposer(doc);
+                const edCheck = fCheck && fCheck.editable;
+                if (!edCheck || edCheck.isConnected === false) return;
+                const curCheckNorm = String(rv5ReadEditableText(edCheck) || "").replace(/\s+/g, " ").trim().toLowerCase();
+                const stillMissing = pool.filter((seg) => {
+                  const sn = seg.replace(/\s+/g, " ").trim().toLowerCase();
+                  return sn && (!curCheckNorm || !curCheckNorm.includes(sn));
+                });
+                if (stillMissing.length > 0) {
+                  restoreCancelledLiveEditPayloadToComposer(stillMissing, [], buf.effCancelKey, {
+                    allowTurn1Promotion: true,
+                    showToast: false,
+                    shouldAbort: () => (state.lastUserTypingAt || 0) > restoreDoneAt,
+                  });
+                }
+              } catch (_stErr) {}
+            }, 620);
+          }
+        } catch (_re) {}
+      }, 240);
+    }
+  }
+
   function syncLiveChatBubbles(scrollAfter) {
     if (!doc || typeof rv5SyncLiveChatBubbles !== "function") return;
     if (state.settings.zenMode) {
@@ -17767,12 +18378,7 @@ function createStudioPanel(options) {
       isLight: detectAppTheme() === "light",
       accentColor: (app && app.accentColor) || "#d97757",
       onCancel: (eid) => {
-        invokeIpc("agy-studio:cancel-live-edit", { id: eid, chatKey: state.activeChatKey || "__new__" }).then((res) => {
-          if (!state.destroyed && res && res.ok) {
-            applyLiveEditsPayload(res);
-            renderChatDockMount();
-          }
-        });
+        cancelQueuedLiveEditAndRestore(eid);
       },
       onDismiss: (eid) => {
         addCappedSetEntry(state.dismissedLiveEditIds, eid, MAX_DISMISSED_LIVE_EDIT_IDS);
@@ -20624,6 +21230,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       } = await harvestComposerLiveEditAttachments(scope, container, editable, files, usedAudioFiles, seenAttachmentSigs);
 
       if (!text && images.length === 0 && files.length === 0) return false;
+      if (String(text || "").trim().length > STUDIO_LIVE_EDIT_LIMIT || images.length > 6 || files.length > 6) {
+        setToast(liveEditErrorMessage(String(text || "").trim().length > STUDIO_LIVE_EDIT_LIMIT ? "LIVE_EDIT_TOO_LONG" : "TOO_MANY_ATTACHMENTS"), true);
+        return false;
+      }
       const sendNowMs = Date.now();
       const dedupeChatKey = resolveComposerConversationId(container, editable) || state.activeChatKey || "__new__";
       if (shouldSuppressDuplicateLiveEdit(text, images, files, sendNowMs, dedupeChatKey)) {
@@ -20857,7 +21467,12 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
       } catch (_e) {}
       const previewImgs = images.map((im) => ({ name: im.name, previewDataUrl: im.dataUrl }));
-      const previewFiles = files.map((fl) => ({ name: fl.name, mime: fl.mime, previewDataUrl: fl.dataUrl && String(fl.dataUrl).startsWith("data:audio/") ? fl.dataUrl : "" }));
+      const previewFiles = files.map((fl) => ({
+        name: fl.name,
+        mime: fl.mime,
+        previewDataUrl: fl.dataUrl && String(fl.dataUrl).startsWith("data:") && String(fl.dataUrl).length <= 5600000 ? fl.dataUrl : "",
+      }));
+      const sendTurnCancelEpoch = turnCancelEpoch;
       const tempId = "pending-" + sendNowMs + "-" + Math.random().toString(36).slice(2, 6);
       const localMeta = {
         images: previewImgs,
@@ -20884,7 +21499,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         anchorUserCount,
         anchorUserText,
         createdAt: sendNowMs,
-      }]).slice(-20);
+      }]);
       if (!localVoiceFinalized && images.length === 0 && files.length === 0 && mwClearP && typeof mwClearP.then === "function") {
         await new Promise((resolve) => {
           let settled = false;
@@ -20915,6 +21530,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           lastLiveEditSendChatKey = "";
           lastLiveEditSendText = "";
           lastLiveEditPayloadSig = "";
+          lastLiveEditSentSigs.clear();
         }
         setDraftSubmittedUntil(normLeSubmitKey, prevDraftGuardUntil, false);
         state.liveEdits = (state.liveEdits || []).filter((x) => x && x.id !== tempId);
@@ -21014,6 +21630,24 @@ button[data-rudex-local-rec-mic="1"] svg {
         fallbackAny: !UUID_RE.test(String(submitKey || "")),
       })).then((res) => {
         if (!state.destroyed && res && res.ok) {
+          const savedEntry = res.entry || res.item || null;
+          const wasCancelledInFlight = cancelledOptimisticLiveEditIds.has(tempId) || turnCancelEpoch !== sendTurnCancelEpoch;
+          if (wasCancelledInFlight) {
+            cancelledOptimisticLiveEditIds.delete(tempId);
+            liveEditLocalPreviews.delete(tempId);
+            state.liveEdits = (state.liveEdits || []).filter((x) => x && x.id !== tempId && (!savedEntry || x.id !== savedEntry.id));
+            if (savedEntry && savedEntry.id) {
+              invokeIpc("agy-studio:cancel-live-edit", { id: savedEntry.id, chatKey: submitKey }).then((cRes) => {
+                if (!state.destroyed && cRes && cRes.ok) {
+                  applyLiveEditsPayload(cRes);
+                  renderChatDockMount();
+                }
+              }).catch(() => {});
+            } else {
+              renderChatDockMount();
+            }
+            return;
+          }
           clearDraftFileNamesForChat(normLeSubmitKey);
           if (isTempLeKey) clearDraftFileNamesForChat("__new__");
           if (submitKey !== normLeSubmitKey) clearDraftFileNamesForChat(submitKey);
@@ -21031,7 +21665,6 @@ button[data-rudex-local-rec-mic="1"] svg {
               }
             }).catch(() => {});
           }
-          const savedEntry = res.entry || res.item || null;
           if (savedEntry && savedEntry.id) {
             liveEditLocalPreviews.set(savedEntry.id, localMeta);
             liveEditLocalPreviews.delete(tempId);
@@ -21067,13 +21700,18 @@ button[data-rudex-local-rec-mic="1"] svg {
   }
 
   // === COMPOSER DRAFTS (PER-CHAT AUTO-SAVE & RESTORE) + INPUT HISTORY (LAST 20) ===
+  const dataUrlSigCache = new Map();
   function draftSigForDataUrl(dataUrl) {
     const s = String(dataUrl || "");
     const len = s.length;
     if (!len) return "";
+    const cached = dataUrlSigCache.get(s);
+    if (cached !== undefined) return cached;
     let h1 = 0x811c9dc5;
     let h2 = 0x811c9dc5 ^ (len >>> 0);
-    const step = len > 4096 ? Math.max(1, Math.floor(len / 2048)) : 1;
+    // Full exact FNV-1a up to 512 KiB (collision-free even for 1-byte mid-file diffs);
+    // high-density 8192-step sampling above 512 KiB to avoid blocking the Electron UI thread on huge media.
+    const step = len > 524288 ? Math.max(1, Math.floor(len / 8192)) : 1;
     for (let i = 0; i < len; i += step) {
       const c = s.charCodeAt(i);
       h1 ^= c;
@@ -21099,7 +21737,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     const q1 = Math.floor(len * 0.25);
     const mid = Math.floor(len * 0.5);
     const q3 = Math.floor(len * 0.75);
-    return `${len}:${h1.toString(16)}:${h2.toString(16)}:${s.slice(0, 32)}|${sliceAt(q1)}|${sliceAt(mid)}|${sliceAt(q3)}|${s.slice(-32)}`;
+    const sig = `${len}:${h1.toString(16)}:${h2.toString(16)}:${s.slice(0, 32)}|${sliceAt(q1)}|${sliceAt(mid)}|${sliceAt(q3)}|${s.slice(-32)}`;
+    if (len <= 2048 * 1024) {
+      if (dataUrlSigCache.size >= 16) dataUrlSigCache.delete(dataUrlSigCache.keys().next().value);
+      dataUrlSigCache.set(s, sig);
+    }
+    return sig;
   }
 
   function draftDataUrlToBlob(dataUrl, fallbackMime) {
@@ -21176,9 +21819,10 @@ button[data-rudex-local-rec-mic="1"] svg {
             }
           } catch (_e) {}
         };
-        // Guard: never inject if text is already present (prevents 2x duplication!)
         if (readTxt().length > 0) return { ok: true, method: "already-present" };
+        const nf = document.activeElement !== ed;
         placeCaret();
+        if (nf) { await new Promise((r) => setTimeout(r, 16)); placeCaret(); }
         // 0. Blink execCommand("insertText") for single-line drafts — ALWAYS await Lexical commit frame before trying fallbacks!
         if (!text.includes("\\n")) {
           try {
@@ -21576,6 +22220,9 @@ button[data-rudex-local-rec-mic="1"] svg {
     try {
       if (isAborted()) return false;
       if (readCur().trim().length > 0) return true;
+      // Never write raw textContent on a live Lexical editor — DOM desyncs from EditorState and text disappears on next focus/keystroke
+      const isRealLexical = Boolean(typeof editable.getAttribute === "function" && editable.getAttribute("data-lexical-editor") === "true");
+      if (isRealLexical) return false;
       editable.textContent = text;
       const Evt = (win && typeof win.Event === "function" ? win.Event : (typeof Event === "function" ? Event : null));
       if (Evt) editable.dispatchEvent(new Evt("input", { bubbles: true }));
@@ -22543,8 +23190,14 @@ button[data-rudex-local-rec-mic="1"] svg {
     } catch (_e) {}
     const sOpts = submitOpts && typeof submitOpts === "object" ? submitOpts : {};
     const viaStopAndSendButton = Boolean(sOpts.viaStopAndSendButton);
+    const prevActiveBeforeSubmit = state.activeChatKey;
     const rawChatKey = resolveEffectiveActiveChatKey(container, editable);
-    if (UUID_RE.test(String(rawChatKey)) && state.activeChatKey && !UUID_RE.test(String(state.activeChatKey))) {
+    const promotedDuringSubmit = Boolean(
+      UUID_RE.test(String(rawChatKey)) &&
+      prevActiveBeforeSubmit &&
+      !UUID_RE.test(String(prevActiveBeforeSubmit))
+    );
+    if (promotedDuringSubmit) {
       state.activeChatKey = rawChatKey;
     }
     const chatKey = rawChatKey || state.activeChatKey || "__new__";
@@ -22556,12 +23209,12 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (!snap.text.trim() && snap.items.length === 0) {
       // Even if React cleared the editable right before click capture fired, still arm pending submitted persona handoff!
       if (
-        (chatKey === "__new__" || String(chatKey).startsWith("chat-")) &&
+        (chatKey === "__new__" || String(chatKey).startsWith("chat-") || promotedDuringSubmit) &&
         state.chatPersona &&
         state.chatPersona.enabled &&
         String(state.draftPersonaText || state.chatPersona.text || "").trim()
       ) {
-        persistPersona(true, { markSubmitted: true, promptText: "" });
+        persistPersona(true, { markSubmitted: true, promptText: "", chatKey });
       }
       return;
     }
@@ -22657,15 +23310,15 @@ button[data-rudex-local-rec-mic="1"] svg {
       invokeIpc("agy-studio:clear-composer-draft", { chatKey: normSubKey, rev: submitClearRev, clientTs: normalSubmitAtMs });
     }
 
-    // Auto-flush dirty Persona edits (or arm an in-flight submitted handoff for New/temp chats so switching chats mid-turn never drops Persona)
-    const isUnpromotedPersonaChat = chatKey === "__new__" || String(chatKey).startsWith("chat-");
+    // Auto-flush dirty Persona edits (or arm an in-flight submitted handoff for New/temp chats, including instant __new__->UUID promotion on send)
+    const isUnpromotedPersonaChat = chatKey === "__new__" || String(chatKey).startsWith("chat-") || promotedDuringSubmit;
     if (
       state.chatPersona &&
       state.chatPersona.enabled &&
       String(state.draftPersonaText || state.chatPersona.text || "").trim() &&
       (state.draftDirty || isUnpromotedPersonaChat)
     ) {
-      persistPersona(true, isUnpromotedPersonaChat ? { markSubmitted: true, promptText: sentText } : undefined);
+      persistPersona(true, isUnpromotedPersonaChat ? { markSubmitted: true, promptText: sentText, chatKey } : { chatKey });
     }
 
     // Remember latest submitted user message text for this chat so live-edit anchoring survives virtual-scroll unmounts!
@@ -24372,18 +25025,20 @@ button[data-rudex-local-rec-mic="1"] svg {
     const silent = Boolean(o.silent);
     const now = Date.now();
     if (state.destroyed) return false;
+    const isPostTurnReason = o.reason === "post-turn" || o.reason === "post-turn-catchup" || o.reason === "post-turn-followup";
+    const isBusyNow = Boolean(isAgentRunningNow() || state.telemetry.isGenerating);
     if (silent) {
-      if (quotaSilentSyncInflight || isAgentRunningNow() || state.telemetry.isGenerating || isVoiceDictationActive()) return false;
+      if (quotaSilentSyncInflight || isVoiceDictationActive()) return false;
       if (doc && doc.hidden) return false;
-      if (now - (state.lastSilentQuotaSyncAt || 0) < 15000) return false;
+      const minGapMs = isPostTurnReason ? 4000 : (isBusyNow ? 20000 : 12000);
+      if (now - (state.lastSilentQuotaSyncAt || 0) < minGapMs) return false;
       quotaSilentSyncInflight = true;
     }
 
     let asyncDispatched = false;
     try {
       // Pure background refresh via direct read-only RPC replay + DOM/IPC snapshot:
-      // NEVER auto-clicks [data-testid="model-selector-trigger"], eliminating "Tools · Auto" flicker
-      // and unwanted native "Select model" popups.
+      // NEVER touches native popups or steals focus — safe to run even during active generation!
       state.lastSilentQuotaSyncAt = now;
       const spinBtns = [];
       if (!silent && rootEl && typeof rootEl.querySelectorAll === "function") {
@@ -24410,8 +25065,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         state.pendingManualQuotaToastAt = now;
       }
 
-      const scrapedImmediately = scrapeDomQuotaSnapshot(true);
-      const bannerZeroSynced = syncZeroQuotaFromDomBanner(true);
+      // Skip DOM scrape during silent in-flight generation refresh so streaming layout stays untouched
+      const scrapedImmediately = (silent && isBusyNow) ? false : scrapeDomQuotaSnapshot(true);
+      const bannerZeroSynced = (silent && isBusyNow) ? false : syncZeroQuotaFromDomBanner(true);
       const summaryPromise = Promise.resolve(invokeIpc("agy-studio:get-quota-summary", { chatKey: state.activeChatKey || "__new__", forceFresh: true }));
       asyncDispatched = true;
       summaryPromise.then((qs) => {
@@ -24646,6 +25302,8 @@ button[data-rudex-local-rec-mic="1"] svg {
       prevText: state.chatPersona && typeof state.chatPersona.text === "string" ? state.chatPersona.text : "",
       prevPreset: (state.chatPersona && state.chatPersona.activePreset) || "custom",
       prevDirty: Boolean(state.draftDirty),
+      prevDraft: state.draftPersonaText,
+      prevStrict: state.chatPersona.strict !== false,
       prevNewDraft: state.newChatDraftPersona ? Object.assign({}, state.newChatDraftPersona) : null,
     };
   }
@@ -24702,7 +25360,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const nextEnabled = typeof enabledOverride === "boolean" ? enabledOverride : state.chatPersona.enabled;
     const pOpts = opts && typeof opts === "object" ? opts : {};
     const presetId = state.chatPersona.activePreset || "custom";
-    const textVal = state.draftDirty
+    const textVal = pOpts.strictOnly ? pOpts.prevText : state.draftDirty
       ? state.draftPersonaText
       : (state.draftPersonaText || (state.chatPersona && state.chatPersona.text) || "");
     const resolvedKey = typeof pOpts.chatKey === "string" && pOpts.chatKey
@@ -24720,6 +25378,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const targetChatTitle = state.activeChatTitle || "";
     const tr = t();
     const saveSeq = ++state.personaSaveSeq;
+    const switchSeq = state.activeChatSwitchSeq;
     state.personaSaveInFlight += 1;
 
     if (!nextEnabled || !textVal.trim()) {
@@ -24748,11 +25407,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       const failed = Boolean((res && res.ok === false) || (hasIpcInvoke && !res));
       const isLatest = saveSeq === state.personaSaveSeq;
       const sameChat = targetChatKey === normalizePersonaChatKey(state.activeChatKey);
-      if (!failed && isLatest) {
-        state.draftDirty = false;
-      }
-      if (res && res.state) applyRemoteState(isLatest ? res.state : Object.assign({}, res.state, { chat: null, chatKey: "" }), false);
-      if (res && res.chat && sameChat && isLatest) {
+      if (!sameChat || !isLatest || switchSeq !== state.activeChatSwitchSeq) return res;
+      if (!failed && !pOpts.strictOnly) state.draftDirty = false;
+      if (!failed && res && res.state) applyRemoteState(res.state, false);
+      if (!failed && res && res.chat) {
         state.chatPersona = {
           enabled: Boolean(res.chat.personaEnabled),
           activePreset: res.chat.personaActivePreset || presetId,
@@ -24769,18 +25427,20 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         if (typeof res.rulePath === "string" && res.rulePath) state.personaFilePath = res.rulePath;
         renderStructure();
-      } else if (failed && sameChat && isLatest && typeof pOpts.prevEnabled === "boolean") {
+      } else if (failed && typeof pOpts.prevEnabled === "boolean") {
         state.chatPersona.enabled = pOpts.prevEnabled;
         if (typeof pOpts.prevText === "string") state.chatPersona.text = pOpts.prevText;
         if (typeof pOpts.prevPreset === "string") state.chatPersona.activePreset = pOpts.prevPreset;
         if (typeof pOpts.prevDirty === "boolean") state.draftDirty = pOpts.prevDirty;
+        if (typeof pOpts.prevDraft === "string") state.draftPersonaText = pOpts.prevDraft;
+        if (typeof pOpts.prevStrict === "boolean") state.chatPersona.strict = pOpts.prevStrict;
         if (targetChatKey === "__new__" && "prevNewDraft" in pOpts) {
           state.newChatDraftPersona = pOpts.prevNewDraft ? Object.assign({}, pOpts.prevNewDraft) : null;
         }
         renderStructure();
       }
       if (failed) {
-        setToast(res && res.error === "EXCEEDS_BYTE_LIMIT" ? tr.personaTooLargeErr : ((res && res.error) || tr.personaWriteErr), true);
+        setToast(res && res.error === "EXCEEDS_BYTE_LIMIT" ? tr.personaTooLargeErr : tr.personaWriteErr, true);
       } else if (nextEnabled) {
         setToast(res && res.exists ? tr.personaSavedMsg : tr.personaWriteErr, !(res && res.exists));
       } else {
@@ -24828,6 +25488,48 @@ button[data-rudex-local-rec-mic="1"] svg {
       subEl.style.display = gd.enabled && preview.subtitle ? "" : "none";
     }
     setLiveSlot(modalMountEl, '[data-live="greetPreviewComposer"]', gd.enabled && gd.placeholder.trim() ? gd.placeholder.trim() : tr.greetPreviewInputFallback, false);
+  }
+
+  let appearanceCommit = 0;
+  function commitAppearance(nav) {
+    if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(inspSaveTimer);
+      inspSaveTimer = null;
+    }
+    const token = ++appearanceCommit;
+    const next = spCloneAppearance(state.appearanceDraft);
+    const greeting = spCloneGreeting(state.greetingDraft);
+    const signature = serializeAppearanceUndoSnapshot();
+    const previous = state.settings.appearance;
+    const previousGreeting = state.settings.greeting;
+    const previousPreset = state.settings.activeSettingsPresetId;
+    const onFailure = () => {
+      if (token !== appearanceCommit) return;
+      state.settings.appearance = previous;
+      state.settings.greeting = previousGreeting;
+      state.settings.activeSettingsPresetId = previousPreset;
+      state.pendingDirtyNav = null;
+      state.appearanceDirty = recomputeAppearanceDirty();
+      state.appearanceLivePreview = true;
+      applyThemeToHost(state.appearanceDraft);
+      syncTranslatorGreeting(state.greetingDraft);
+      renderStructure();
+    };
+    return saveSettingsPatch({ appearance: next, greeting }, {
+      preserveAppearanceDraft: true, onFailure,
+      onSaved() {
+        if (token !== appearanceCommit || signature !== serializeAppearanceUndoSnapshot()) return;
+        const stillLeaving = nav && state.pendingDirtyNav === nav;
+        const newSavedFile = next.wallpaper && next.wallpaper.mediaFile;
+        state.tempUploadedMediaFiles = (state.tempUploadedMediaFiles || []).filter((f) => f && f !== newSavedFile);
+        state.appearanceDirty = false;
+        state.pendingDirtyNav = null;
+        cleanupTempUploadedMedia();
+        setToast(t().appAppliedMsg, false);
+        if (stillLeaving) executePendingDirtyNav(nav);
+        else renderStructure();
+      },
+    });
   }
 
   function executePendingDirtyNav(nav) {
@@ -24896,23 +25598,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "dirty-nav-save") {
-      const nav = state.pendingDirtyNav;
-      state.pendingDirtyNav = null;
-      if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
-        win.clearTimeout(inspSaveTimer);
-        inspSaveTimer = null;
-      }
-      const newSavedFile = state.appearanceDraft.wallpaper && state.appearanceDraft.wallpaper.mediaFile;
-      state.tempUploadedMediaFiles = (state.tempUploadedMediaFiles || []).filter((f) => f && f !== newSavedFile);
-      state.appearanceDirty = false;
-      saveSettingsPatch({
-        appearance: spCloneAppearance(state.appearanceDraft),
-        greeting: spCloneGreeting(state.greetingDraft),
-      });
-      cleanupTempUploadedMedia();
-      state.tempUploadedMediaFiles = [];
-      setToast(tr.appAppliedMsg, false);
-      if (nav) executePendingDirtyNav(nav);
+      commitAppearance(state.pendingDirtyNav);
       return;
     }
     if (action === "dirty-nav-discard") {
@@ -25000,6 +25686,8 @@ button[data-rudex-local-rec-mic="1"] svg {
         widgetSub: widgetSub || undefined,
         agentSub: agentSub || undefined,
         historySub: historySub || undefined,
+        jump: actionEl.getAttribute("data-jump") || "",
+        themeTarget: actionEl.getAttribute("data-theme-target") || "",
       };
       requestLeaveAppearance({ type: "open", opts: navOpts, wsSub });
       return;
@@ -25714,14 +26402,19 @@ button[data-rudex-local-rec-mic="1"] svg {
         const keepDef = Boolean(state.settings.agentProfileDefault && state.settings.agentProfileDefault.applyToNewChats);
         saveChatAgentProfile(Object.assign({}, state.chatAgentProfile, { presetId: "custom", presetLabel: "" }), { setAsDefault: keepDef });
       }
-      saveSettingsPatch({ customAgentPresets: next });
-      setToast(tr.personaDeletedPreset, false);
+      saveSettingsPatch({ customAgentPresets: next }, {
+        onSaved() { setToast(tr.personaDeletedPreset, false); },
+      });
       return;
     }
     if (action === "save-custom-agent-preset") {
       const name = String(state.newAgentPresetName || "").trim().slice(0, 44);
       if (!name) {
         setToast(state.locale !== "en" ? "Введите название пресета" : "Enter a preset name", true);
+        return;
+      }
+      if ((state.settings.customAgentPresets || []).length >= 20) {
+        setToast(state.locale === "en" ? "20 agent presets saved. Remove one to add another." : "Сохранено 20 пресетов агента. Удалите один, чтобы добавить новый.", true);
         return;
       }
       const id = "ap-" + Date.now();
@@ -25733,8 +26426,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         profile: Object.assign({}, state.chatAgentProfile, { presetId: id, presetLabel: name, enabled: true }),
       }]).slice(-20);
       state.newAgentPresetName = "";
-      saveSettingsPatch({ customAgentPresets: next });
-      setToast(state.locale !== "en" ? `Пресет «${name}» сохранён` : `Preset "${name}" saved`, false);
+      saveSettingsPatch({ customAgentPresets: next }, {
+        onSaved() { setToast(state.locale !== "en" ? `Пресет «${name}» сохранён` : `Preset "${name}" saved`, false); },
+      });
       return;
     }
     if (action === "set-agent-field") {
@@ -26026,12 +26720,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "cancel-live-edit") {
       const eid = actionEl.getAttribute("data-id");
       if (eid) {
-        invokeIpc("agy-studio:cancel-live-edit", { id: eid, chatKey: state.activeChatKey || "__new__" }).then((res) => {
-          if (!state.destroyed && res && res.ok) {
-            applyLiveEditsPayload(res);
-            renderChatDockMount();
-          }
-        });
+        cancelQueuedLiveEditAndRestore(eid);
       }
       return;
     }
@@ -27230,6 +27919,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets.slice(0, 24) : [];
       const existingIdx = list.findIndex((x) => x && x.name.toLowerCase() === cleanName.toLowerCase());
+      if (existingIdx < 0 && list.length >= 24) {
+        setToast(state.locale === "en" ? "24 presets saved. Update an existing one or remove one." : "Сохранено 24 пресета. Обновите существующий или удалите один.", true);
+        return;
+      }
       const existingId = existingIdx >= 0 ? list[existingIdx].id : "";
       const entry = buildCurrentSettingsPresetEntry(cleanName, existingId);
       if (!entry) return;
@@ -27240,8 +27933,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         list.unshift(entry);
       }
       state.newSettingsPresetName = "";
-      saveSettingsPatch({ settingsPresets: list.slice(0, 24), activeSettingsPresetId: entry.id });
-      setToast(state.locale !== "en" ? `Пресет «${entry.name}» сохранён` : `Preset "${entry.name}" saved`, false);
+      saveSettingsPatch({ settingsPresets: list.slice(0, 24), activeSettingsPresetId: entry.id }, {
+        onSaved() { setToast(state.locale !== "en" ? `Пресет «${entry.name}» сохранён` : `Preset "${entry.name}" saved`, false); },
+      });
       return;
     }
     if (action === "apply-settings-preset") {
@@ -27277,12 +27971,17 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       const list = Array.isArray(state.settings.settingsPresets) ? state.settings.settingsPresets.slice() : [];
       const idx = list.findIndex((x) => x && x.id === pid);
+      if (list.some(x => x && x.id !== pid && x.name.toLowerCase() === nextName.toLowerCase())) {
+        setToast(state.locale === "en" ? "This preset name is already in use" : "Пресет с таким названием уже есть", true);
+        return;
+      }
       if (idx >= 0) {
         list[idx] = Object.assign({}, list[idx], { name: nextName, updatedAt: Date.now() });
         state.renamingSettingsPresetId = "";
         state.renameSettingsPresetDraft = "";
-        saveSettingsPatch({ settingsPresets: list });
-        setToast(state.locale !== "en" ? `Пресет переименован в «${nextName}»` : `Renamed preset to "${nextName}"`, false);
+        saveSettingsPatch({ settingsPresets: list }, {
+          onSaved() { setToast(state.locale !== "en" ? `Пресет переименован в «${nextName}»` : `Renamed preset to "${nextName}"`, false); },
+        });
       }
       return;
     }
@@ -27296,8 +27995,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (updated) {
           updated.createdAt = list[idx].createdAt || updated.createdAt;
           list[idx] = updated;
-          saveSettingsPatch({ settingsPresets: list, activeSettingsPresetId: updated.id });
-          setToast(state.locale !== "en" ? `Пресет «${updated.name}» обновлён текущими настройками` : `Updated preset "${updated.name}" with current settings`, false);
+          saveSettingsPatch({ settingsPresets: list, activeSettingsPresetId: updated.id }, {
+            onSaved() { setToast(state.locale !== "en" ? `Пресет «${updated.name}» обновлён текущими настройками` : `Updated preset "${updated.name}" with current settings`, false); },
+          });
         }
       }
       return;
@@ -27313,10 +28013,11 @@ button[data-rudex-local-rec-mic="1"] svg {
         state.renamingSettingsPresetId = "";
         state.renameSettingsPresetDraft = "";
       }
-      saveSettingsPatch({ settingsPresets: nextList, activeSettingsPresetId: nextActive });
-      if (removed) {
-        setToast(state.locale !== "en" ? `Пресет «${removed.name}» удалён` : `Deleted preset "${removed.name}"`, false);
-      }
+      saveSettingsPatch({ settingsPresets: nextList, activeSettingsPresetId: nextActive }, {
+        onSaved() {
+          if (removed) setToast(state.locale !== "en" ? `Пресет «${removed.name}» удалён` : `Deleted preset "${removed.name}"`, false);
+        },
+      });
       return;
     }
     if (action === "set-settings-subtab") {
@@ -27372,6 +28073,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (!requireInlineConfirm(actionEl, "clear-input-history")) return;
       invokeIpc("agy-studio:clear-input-history").then((res) => {
         if (state.destroyed) return;
+        if (!res || !res.ok) {
+          setToast(state.locale === "en" ? "Could not clear input history" : "Не удалось очистить историю ввода", true);
+          return;
+        }
         state.inputHistory = {
           loading: false,
           items: res && Array.isArray(res.items) ? res.items : [],
@@ -27387,6 +28092,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (id) {
         invokeIpc("agy-studio:delete-input-history-item", { id }).then((res) => {
           if (state.destroyed) return;
+          if (!res || !res.ok) {
+            setToast(state.locale === "en" ? "Could not delete the entry" : "Не удалось удалить запись", true);
+            return;
+          }
           if (res && Array.isArray(res.items)) {
             state.inputHistory = {
               loading: false,
@@ -27555,7 +28264,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.6").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.7").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -27710,11 +28419,12 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "toggle-persona-strict") {
-      const nextStrict = state.chatPersona.strict === false;
+      const rb = snapshotPersonaRollback();
+      const nextStrict = !rb.prevStrict;
       state.chatPersona.strict = nextStrict;
+      // Changing the mode must not commit an unfinished character.
+      if (rb.prevEnabled && rb.prevText.trim()) persistPersona(true, { ...rb, strictOnly: true });
       saveSettingsPatch({ personaStrictMode: nextStrict });
-      if (state.chatPersona.enabled && state.draftPersonaText.trim()) persistPersona(true);
-      else renderStructure();
       return;
     }
     if (action === "select-preset") {
@@ -27726,8 +28436,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       const id = actionEl.getAttribute("data-id");
       const next = (state.settings.customPresets || []).filter((p) => p.id !== id);
       if (state.chatPersona.activePreset === id) state.chatPersona.activePreset = "custom";
-      saveSettingsPatch({ customPresets: next });
-      setToast(tr.personaDeletedPreset, false);
+      saveSettingsPatch({ customPresets: next }, {
+        onSaved() { setToast(tr.personaDeletedPreset, false); },
+      });
       return;
     }
     if (action === "save-custom-preset") {
@@ -27741,15 +28452,31 @@ button[data-rudex-local-rec-mic="1"] svg {
         setToast(tr.personaTooLargeErr, true);
         return;
       }
+      if ((state.settings.customPresets || []).length >= 20) {
+        setToast(state.locale === "en" ? "20 characters saved. Remove one to add another." : "Сохранено 20 характеров. Удалите один, чтобы добавить новый.", true);
+        return;
+      }
       const id = "custom-" + Date.now();
       const next = (state.settings.customPresets || []).concat([{ id, title, body: rawBody }]).slice(-20);
       state.newPresetName = "";
       state.chatPersona.activePreset = id;
-      saveSettingsPatch({ customPresets: next });
-      setToast(tr.personaSavedPreset, false);
+      saveSettingsPatch({ customPresets: next }, {
+        onSaved() { setToast(tr.personaSavedPreset, false); },
+      });
+      return;
+    }
+    if (action === "revert-persona-draft") {
+      state.draftPersonaText = state.chatPersona.text || "";
+      state.draftDirty = false;
+      state.personaSaveSeq++;
+      renderStructure();
       return;
     }
     if (action === "save-persona") {
+      if (utf8ByteLength(state.draftPersonaText.trim()) > MAX_PERSONA_BODY_BYTES) {
+        setToast(tr.personaTooLargeErr, true);
+        return;
+      }
       const rb = snapshotPersonaRollback();
       const hasText = Boolean(state.draftPersonaText.trim());
       state.chatPersona.enabled = hasText;
@@ -27832,7 +28559,11 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "clear-live-edits") {
       invokeIpc("agy-studio:clear-live-edits", { chatKey: state.activeChatKey || "__new__" }).then((res) => {
-        if (state.destroyed || !res) return;
+        if (state.destroyed) return;
+        if (!res || res.ok === false) {
+          setToast(state.locale === "en" ? "Could not clear all edits for this chat" : "Не удалось очистить все дополнения этого чата", true);
+          if (!res || !Array.isArray(res.items)) return;
+        }
         applyLiveEditsPayload(res);
         renderPopoverStructure();
         updateLiveDom();
@@ -28514,14 +29245,19 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "delete-appearance-profile") {
       const pid = actionEl.getAttribute("data-id");
       const next = (state.settings.appearanceProfiles || []).filter((p) => p.id !== pid);
-      saveSettingsPatch({ appearanceProfiles: next });
-      setToast(tr.appProfileDeletedMsg || (state.locale !== "en" ? "Профиль оформления удалён" : "Appearance profile deleted"), false);
+      saveSettingsPatch({ appearanceProfiles: next }, {
+        onSaved() { setToast(tr.appProfileDeletedMsg || (state.locale !== "en" ? "Профиль оформления удалён" : "Appearance profile deleted"), false); },
+      });
       return;
     }
     if (action === "save-appearance-profile") {
       const name = String(state.newProfileName || "").trim().slice(0, 44);
       if (!name) {
         setToast(state.locale !== "en" ? "Введите название профиля" : "Enter a profile name", true);
+        return;
+      }
+      if ((state.settings.appearanceProfiles || []).length >= 12) {
+        setToast(state.locale === "en" ? "12 profiles saved. Remove one to add another." : "Сохранено 12 профилей. Удалите один, чтобы добавить новый.", true);
         return;
       }
       const id = "prof-" + Date.now();
@@ -28533,27 +29269,13 @@ button[data-rudex-local-rec-mic="1"] svg {
         createdAt: Date.now(),
       }]).slice(-12);
       state.newProfileName = "";
-      saveSettingsPatch({ appearanceProfiles: next });
-      setToast(tr.appProfileSavedMsg || (state.locale !== "en" ? `Профиль «${name}» сохранён` : `Profile "${name}" saved`), false);
+      saveSettingsPatch({ appearanceProfiles: next }, {
+        onSaved() { setToast(tr.appProfileSavedMsg || (state.locale !== "en" ? `Профиль «${name}» сохранён` : `Profile "${name}" saved`), false); },
+      });
       return;
     }
     if (action === "apply-appearance") {
-      state.pendingDirtyNav = null;
-      if (inspSaveTimer && win && typeof win.clearTimeout === "function") {
-        win.clearTimeout(inspSaveTimer);
-        inspSaveTimer = null;
-      }
-      const newSavedFile = state.appearanceDraft.wallpaper && state.appearanceDraft.wallpaper.mediaFile;
-      state.tempUploadedMediaFiles = (state.tempUploadedMediaFiles || []).filter((f) => f && f !== newSavedFile);
-      state.appearanceDirty = false;
-      state.appearanceLivePreview = state.isOpen && state.activeTab === "appearance";
-      saveSettingsPatch({
-        appearance: spCloneAppearance(state.appearanceDraft),
-        greeting: spCloneGreeting(state.greetingDraft),
-      });
-      cleanupTempUploadedMedia();
-      state.tempUploadedMediaFiles = [];
-      setToast(tr.appAppliedMsg, false);
+      commitAppearance(null);
       return;
     }
     if (action === "discard-appearance") {
@@ -29124,7 +29846,9 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (needsRerenderThemeCards && modalMountEl) {
       const cards = modalMountEl.querySelectorAll(".theme-card");
       for (let i = 0; i < cards.length; i += 1) {
-        cards[i].classList.toggle("is-selected", cards[i].getAttribute("data-id") === draft.presetId);
+        const selected = cards[i].getAttribute("data-id") === draft.presetId;
+        cards[i].classList.toggle("is-selected", selected);
+        cards[i].setAttribute("aria-pressed", String(selected));
       }
     }
     if (needsRerenderAccentDots && modalMountEl) {
@@ -29677,6 +30401,18 @@ button[data-rudex-local-rec-mic="1"] svg {
           const tr = t();
           counter.textContent = `${bytes.toLocaleString()} / ${MAX_PERSONA_BODY_BYTES.toLocaleString()} ${tr.personaBytes} · ~${estTok.toLocaleString()} ${tr.tokShort}${warn ? " · " + tr.personaLimitWarn : ""}`;
           counter.style.color = warn ? "var(--rx-warning)" : "var(--rx-muted)";
+          const fill = modalMountEl.querySelector('[data-role="personaFill"]');
+          if (fill) {
+            fill.style.width = Math.min(100, bytes * 100 / MAX_PERSONA_BODY_BYTES) + "%";
+            fill.setAttribute("data-warn", String(warn));
+          }
+          const changed = state.draftPersonaText.trim() !== String(state.chatPersona.text || "").trim();
+          for (const selector of ['[data-role="personaUnsaved"]', '[data-action="revert-persona-draft"]']) {
+            const node = modalMountEl.querySelector(selector);
+            if (node) node.style.display = changed ? "inline-flex" : "none";
+          }
+          const save = modalMountEl.querySelector('[data-action="save-persona"]');
+          if (save) save.disabled = utf8ByteLength(state.draftPersonaText.trim()) > MAX_PERSONA_BODY_BYTES;
         }
       } else if (role === "newPresetInput") {
         state.newPresetName = target.value || "";
@@ -29733,7 +30469,12 @@ button[data-rudex-local-rec-mic="1"] svg {
         state.newAgentPresetName = target.value || "";
       } else if (role === "liveEditInput") {
         state.liveEditDraftText = target.value || "";
-        const canSend = Boolean(state.liveEditDraftText.trim() || (state.liveEditDraftImages && state.liveEditDraftImages.length > 0)) && !state.liveEditBusy;
+        const length = state.liveEditDraftText.trim().length;
+        const meter = rootEl.querySelector('[data-role="liveEditMeter"]');
+        const count = rootEl.querySelector('[data-role="liveEditCount"]');
+        if (meter) meter.setAttribute("data-over", String(length > STUDIO_LIVE_EDIT_LIMIT));
+        if (count) count.textContent = length + " / " + STUDIO_LIVE_EDIT_LIMIT;
+        const canSend = length <= STUDIO_LIVE_EDIT_LIMIT && Boolean(state.liveEditDraftText.trim() || (state.liveEditDraftImages && state.liveEditDraftImages.length > 0)) && !state.liveEditBusy;
         const sendBtns = rootEl.querySelectorAll('[data-action="send-live-edit"]');
         for (let b = 0; b < sendBtns.length; b += 1) {
           sendBtns[b].disabled = !canSend;
@@ -29942,7 +30683,9 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (modalMountEl) {
             const cards = modalMountEl.querySelectorAll(".theme-card");
             for (let i = 0; i < cards.length; i += 1) {
-              cards[i].classList.toggle("is-selected", cards[i].getAttribute("data-id") === state.appearanceDraft.presetId);
+              const selected = cards[i].getAttribute("data-id") === state.appearanceDraft.presetId;
+              cards[i].classList.toggle("is-selected", selected);
+              cards[i].setAttribute("aria-pressed", String(selected));
             }
             const dots = modalMountEl.querySelectorAll(".accent-dot-btn");
             for (let i = 0; i < dots.length; i += 1) {
@@ -30668,16 +31411,32 @@ button[data-rudex-local-rec-mic="1"] svg {
           return;
         }
         if (kind === "quota-refresh-result") {
-          if (p.usedRpc) state.hasObservedQuotaRpc = true;
-          if (p.ok && state.pendingManualQuotaToastAt && Date.now() - state.pendingManualQuotaToastAt < 4000) {
+          if (p.usedRpc) {
+            state.hasObservedQuotaRpc = true;
+            state.quotaRpcUnavailableUntil = 0;
+          } else {
+            state.hasObservedQuotaRpc = false;
+            state.quotaRpcUnavailableUntil = Date.now() + 60000;
+          }
+          if (state.pendingManualQuotaToastAt && Date.now() - state.pendingManualQuotaToastAt < 4000) {
             state.pendingManualQuotaToastAt = 0;
-            setToast(state.locale !== "en" ? "Лимиты синхронизированы с Antigravity" : "Limits synced with Antigravity", false);
+            if (p.ok) {
+              setToast(state.locale !== "en" ? "Лимиты синхронизированы с Antigravity" : "Limits synced with Antigravity", false);
+            } else if (!p.usedRpc) {
+              setToast(
+                state.locale !== "en"
+                  ? "Откройте 1 раз «Контекстное окно» или Настройки → Модели для привязки живых квот"
+                  : "Open Context Window or Settings → Models once to bind live quota sync",
+                false
+              );
+            }
           }
           return;
         }
         if (kind === "quota-rpc") {
           if (!p.gemini && !p.claudeGpt) return;
           state.hasObservedQuotaRpc = true;
+          state.quotaRpcUnavailableUntil = 0;
           state.lastRpcQuotaAt = Date.now();
           invokeIpc("agy-studio:sync-quota-snapshot", {
             gemini: p.gemini || null,
@@ -30928,12 +31687,15 @@ button[data-rudex-local-rec-mic="1"] svg {
             consumeEsc();
             requestLeaveAppearance({ type: "close" });
           } else if (isAgentRunningNow()) {
-            // Native Escape-to-stop during active generation: suppress draft resurrection & keep cancelled UUID without consuming Escape!
+            // Native Escape-to-stop during active generation: suppress draft resurrection, keep cancelled UUID, and restore pending live edits without consuming Escape!
             cancelDraftRestoreForUserEdit();
-            setDraftRestoreSuppressedUntil(state.activeChatKey, Date.now() + 2600);
+            const effEscCancelKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null));
+            setDraftRestoreSuppressedUntil(effEscCancelKey, Date.now() + 2600);
             state.lastCancelClickAt = nowHiRes();
             clearEmptyComposerCancelLatch();
-            if (state.activeChatKey && UUID_RE.test(state.activeChatKey)) {
+            if (UUID_RE.test(effEscCancelKey)) {
+              state.cancelledEmptyChatUuid = effEscCancelKey;
+            } else if (state.activeChatKey && UUID_RE.test(state.activeChatKey)) {
               state.cancelledEmptyChatUuid = String(state.activeChatKey).toLowerCase();
             }
             if (typeof rv5FindNativeComposer === "function") {
@@ -30941,9 +31703,10 @@ button[data-rudex-local-rec-mic="1"] svg {
               const cTxt = cf && cf.editable && typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(cf.editable) : "";
               const cAtt = cf && cf.editable ? hasComposerAttachments(cf.container, cf.editable) : false;
               if (!cTxt && !cAtt) {
-                clearActiveDraftImmediately(resolveEffectiveActiveChatKey(cf && cf.container, cf && cf.editable));
+                clearActiveDraftImmediately(effEscCancelKey);
               }
             }
+            handleTurnCancelledLiveEdits(effEscCancelKey);
           }
           return;
         }
@@ -31356,174 +32119,7 @@ button[data-rudex-local-rec-mic="1"] svg {
               clearActiveDraftImmediately(effCancelKey);
             }
           }
-          const cancelStamp = state.lastCancelClickAt;
-          const curMsgs = countHostUserMessages();
-          const curMsgCount = curMsgs && typeof curMsgs.count === "number" ? curMsgs.count : 0;
-          const isVirtCancel = isChatUserListLikelyVirtualized(curMsgs);
-          const latestUserText = curMsgs && curMsgs.lastText ? String(curMsgs.lastText).trim() : "";
-          const normLatest = latestUserText.replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
-          const minAnchorOnCancel = Math.max(1, curMsgCount);
-          const pendingRestoreTexts = [];
-          const deliveredRestoreTexts = [];
-          const pendingRestoreAtts = [];
-          const deliveredRestoreAtts = [];
-          const collectCancelledItemAtts = (itemObj, targetArr) => {
-            if (!itemObj) return;
-            const cMeta = liveEditLocalPreviews.get(itemObj.id) || null;
-            const imgs = Array.isArray(itemObj.images) && itemObj.images.length > 0 ? itemObj.images : ((cMeta && cMeta.images) || []);
-            for (let i = 0; i < imgs.length; i += 1) {
-              const im = imgs[i] || {};
-              const cim = cMeta && Array.isArray(cMeta.images) ? cMeta.images[i] : null;
-              const dUrl = String(im.dataUrl || im.previewDataUrl || (cim && (cim.dataUrl || cim.previewDataUrl)) || "");
-              if (!dUrl.startsWith("data:")) continue;
-              targetArr.push({
-                name: im.name || (cim && cim.name) || `screenshot-${i + 1}.png`,
-                mime: im.mime || (cim && cim.mime) || "image/png",
-                isImage: true,
-                dataUrl: dUrl,
-              });
-            }
-            const fls = Array.isArray(itemObj.files) && itemObj.files.length > 0 ? itemObj.files : ((cMeta && cMeta.files) || []);
-            for (let i = 0; i < fls.length; i += 1) {
-              const fl = fls[i] || {};
-              const cfl = cMeta && Array.isArray(cMeta.files) ? cMeta.files[i] : null;
-              const dUrl = String(fl.dataUrl || fl.previewDataUrl || (cfl && (cfl.dataUrl || cfl.previewDataUrl)) || "");
-              if (!dUrl.startsWith("data:")) continue;
-              targetArr.push({
-                name: fl.name || (cfl && cfl.name) || `file-${i + 1}.bin`,
-                mime: fl.mime || (cfl && cfl.mime) || "application/octet-stream",
-                isImage: false,
-                dataUrl: dUrl,
-              });
-            }
-          };
-          const cancelledIds = [];
-          let hadMatchingLiveEdits = false;
-          const nextLiveEdits = (state.liveEdits || []).filter((it) => {
-            if (!it) return false;
-            if (it.status === "pending") {
-              hadMatchingLiveEdits = true;
-              cancelledIds.push(it.id);
-              const pt = typeof it.text === "string" ? it.text.trim() : "";
-              if (pt) pendingRestoreTexts.push(pt);
-              collectCancelledItemAtts(it, pendingRestoreAtts);
-              addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
-              return false;
-            }
-            const itAncCount = typeof it.anchorUserCount === "number" && Number.isFinite(it.anchorUserCount) ? it.anchorUserCount : -1;
-            const slotMatches = !isVirtCancel && itAncCount >= minAnchorOnCancel && (curMsgCount === 0 || itAncCount > curMsgCount || itAncCount === curMsgCount);
-            let textMatches = false;
-            if (normLatest) {
-              const itAnc = String(it.anchorUserText || "").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
-              if (itAnc && (itAnc === normLatest || (Math.min(itAnc.length, normLatest.length) >= 16 && (itAnc.startsWith(normLatest) || normLatest.startsWith(itAnc))))) {
-                textMatches = true;
-              }
-            }
-            if (textMatches || (!isVirtCancel && itAncCount > curMsgCount) || (slotMatches && !it.anchorUserText)) {
-              hadMatchingLiveEdits = true;
-              cancelledIds.push(it.id);
-              const dt = typeof it.text === "string" ? it.text.trim() : "";
-              if (dt) deliveredRestoreTexts.push(dt);
-              collectCancelledItemAtts(it, deliveredRestoreAtts);
-              addCappedSetEntry(state.dismissedLiveEditIds, it.id, MAX_DISMISSED_LIVE_EDIT_IDS);
-              return false;
-            }
-            return true;
-          });
-          if (hadMatchingLiveEdits || (state.liveEdits || []).length > 0) {
-            state.liveEdits = nextLiveEdits;
-            renderChatDockMount();
-            invokeIpc("agy-studio:clear-chat-live-edits", {
-              chatKey: state.activeChatKey || "__new__",
-              reason: "turn-cancelled",
-              anchorUserText: latestUserText,
-              cancelIds: cancelledIds,
-              minSupersededAnchorCount: isVirtCancel ? undefined : (curMsgCount === 0 ? 1 : (curMsgCount + 1)),
-              supersedeRecentDelivered: Boolean(!isVirtCancel || deliveredRestoreTexts.length > 0 || latestUserText),
-            }).then((res) => {
-              if (!state.destroyed && res && res.ok) {
-                applyLiveEditsPayload(res);
-                renderChatDockMount();
-              }
-            });
-          }
-          // Return cancelled undelivered pending live edits (plus delivered ones whose user message was rolled back by Antigravity) into the composer so text & cached media are never silently dropped.
-          if ((pendingRestoreTexts.length > 0 || deliveredRestoreTexts.length > 0 || pendingRestoreAtts.length > 0 || deliveredRestoreAtts.length > 0) && win && typeof win.setTimeout === "function" && typeof rv5FindNativeComposer === "function") {
-            win.setTimeout(async () => {
-              try {
-                if (state.destroyed || !state.mounted || state.lastCancelClickAt !== cancelStamp) return;
-                const nowKey = normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null));
-                if (nowKey !== effCancelKey) return;
-                const afterMsgs = countHostUserMessages();
-                const afterCount = afterMsgs && typeof afterMsgs.count === "number" ? afterMsgs.count : 0;
-                const turnRolledBack = afterCount < curMsgCount || curMsgCount === 0;
-                const pool = turnRolledBack ? pendingRestoreTexts.concat(deliveredRestoreTexts) : pendingRestoreTexts;
-                const rawAttPool = turnRolledBack ? pendingRestoreAtts.concat(deliveredRestoreAtts) : pendingRestoreAtts;
-                const dedupedAtts = [];
-                const seenRestoreSigs = new Set();
-                for (let ai = 0; ai < rawAttPool.length && dedupedAtts.length < 6; ai += 1) {
-                  const att = rawAttPool[ai];
-                  if (!att || !att.dataUrl) continue;
-                  const aSig = draftSigForDataUrl(att.dataUrl);
-                  if (aSig && seenRestoreSigs.has(aSig)) continue;
-                  if (aSig) seenRestoreSigs.add(aSig);
-                  dedupedAtts.push(att);
-                }
-                if (pool.length === 0 && dedupedAtts.length === 0) return;
-                const fNow = rv5FindNativeComposer(doc);
-                const ed = fNow && fNow.editable;
-                if (!ed || ed.isConnected === false) return;
-                const curTxt = typeof rv5ReadEditableText === "function" ? String(rv5ReadEditableText(ed) || "") : "";
-                const curNorm = curTxt.replace(/\s+/g, " ").trim().toLowerCase();
-                const missing = [];
-                for (let ri = 0; ri < pool.length; ri += 1) {
-                  const seg = pool[ri];
-                  const segNorm = seg.replace(/\s+/g, " ").trim().toLowerCase();
-                  if (!segNorm) continue;
-                  if (curNorm && curNorm.includes(segNorm)) continue;
-                  if (missing.some((m) => m.replace(/\s+/g, " ").trim().toLowerCase() === segNorm)) continue;
-                  missing.push(seg);
-                }
-                if (missing.length === 0 && dedupedAtts.length === 0) return;
-                const isSameRestoreChat = () => Boolean(!state.destroyed && state.mounted && normalizeDraftChatKey(resolveEffectiveActiveChatKey(null, null)) === effCancelKey);
-                const shouldAbort = () => Boolean(
-                  !isSameRestoreChat() ||
-                  state.lastCancelClickAt !== cancelStamp ||
-                  (state.lastUserTypingAt || 0) > cancelWallMs ||
-                  isVoiceDictationActive() ||
-                  Boolean(voiceMemoRecState && voiceMemoRecState.active)
-                );
-                if (shouldAbort()) return;
-                let restored = false;
-                if (missing.length > 0) {
-                  const appendStr = missing.join("\n\n");
-                  if (!curTxt.trim()) {
-                    restored = await insertTextIntoNativeComposerRich(ed, appendStr, shouldAbort);
-                  } else {
-                    const combined = `${curTxt.replace(/\s+$/, "")}\n\n${appendStr}`;
-                    await clearEditableRobust(ed, curTxt, { allowRaw: true, forceKeystroke: false, resetComposition: false });
-                    const afterClear = typeof rv5ReadEditableText === "function" ? rv5ReadEditableText(ed).trim() : "";
-                    if (!afterClear && isSameRestoreChat()) {
-                      restored = !shouldAbort()
-                        ? await insertTextIntoNativeComposerRich(ed, combined, shouldAbort)
-                        : false;
-                      if (!restored && isSameRestoreChat() && typeof rv5ReadEditableText === "function" && !rv5ReadEditableText(ed).trim()) {
-                        await insertTextIntoNativeComposerRich(ed, curTxt, () => !isSameRestoreChat());
-                      }
-                    }
-                  }
-                }
-                if (dedupedAtts.length > 0 && !shouldAbort() && typeof insertAttachmentsIntoNativeComposer === "function") {
-                  const attAdded = await insertAttachmentsIntoNativeComposer(dedupedAtts, fNow.container, ed, shouldAbort, { mode: "append" });
-                  if (attAdded > 0) restored = true;
-                }
-                if (restored && !shouldAbort()) {
-                  state.userEditedComposerInChat = true;
-                  scheduleComposerDraftSave(120);
-                }
-              } catch (_re) {}
-            }, 240);
-          }
+          handleTurnCancelledLiveEdits(effCancelKey);
         }
       };
       doc.addEventListener("click", cancelClickHandler, true);
@@ -32346,7 +32942,8 @@ button[data-rudex-local-rec-mic="1"] svg {
               const el = node && node.nodeType === 1 ? node : (node && node.parentElement);
               if (!el || typeof el.closest !== "function") return false;
               try {
-                return Boolean(el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [contenteditable="true"], [role="textbox"], [role="tooltip"], [data-testid*="holiday-snow"]'));
+                if (el.closest('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]')) return false;
+                return Boolean(el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-index], [data-testid*="step-group"], [data-testid*="tool-call"], [data-testid*="thought"], [data-testid*="thinking"], [contenteditable="true"], [role="textbox"], [role="tooltip"], [data-testid*="holiday-snow"]'));
               } catch (_e) { return false; }
             };
             for (let mi = 0; mi < muts.length; mi += 1) {
@@ -32399,6 +32996,30 @@ button[data-rudex-local-rec-mic="1"] svg {
           }
         });
         domObserver.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-hidden"] });
+        // Lightweight passive scroll detector: temporarily pauses heavy 200% gradient animation and eases high-FPS effects during active chat scrolling (zero reflow!)
+        if (!scrollBusyHandler && doc && typeof doc.addEventListener === "function") {
+          scrollBusyHandler = (ev) => {
+            if (state.destroyed || !doc || !doc.documentElement) return;
+            if (hostEl && ev && ev.target && (ev.target === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(ev.target)))) return;
+            try {
+              if (doc.documentElement.getAttribute("data-rudex-scrolling") !== "1") {
+                doc.documentElement.setAttribute("data-rudex-scrolling", "1");
+              }
+            } catch (_sa) {}
+            if (scrollBusyClearTimer && win && typeof win.clearTimeout === "function") {
+              win.clearTimeout(scrollBusyClearTimer);
+            }
+            if (win && typeof win.setTimeout === "function") {
+              scrollBusyClearTimer = win.setTimeout(() => {
+                scrollBusyClearTimer = null;
+                try {
+                  if (doc && doc.documentElement) doc.documentElement.removeAttribute("data-rudex-scrolling");
+                } catch (_sr) {}
+              }, 260);
+            }
+          };
+          doc.addEventListener("scroll", scrollBusyHandler, { capture: true, passive: true });
+        }
       } catch (_e) {}
     }
 
@@ -32427,6 +33048,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           }
         } catch (_e) {}
         if (isAnyWidgetVisibleForDodge()) {
+          invalidateHostMetricsCache();
           scheduleOverlayDodgeSync(120);
         }
       };
@@ -32749,6 +33371,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       if (opts.widgetSub) state.widgetSubSection = normalizeWidgetSubSection(opts.widgetSub);
       if (opts.agentSub) state.agentSubTab = ["tools", "persona", "presets", "ssh-fleet", "pc-control"].indexOf(String(opts.agentSub)) >= 0 ? String(opts.agentSub) : "tools";
+      if (opts.themeTarget && reqTab === "appearance") state.themeModeFilter = "all";
       if (opts.appSubTab) state.appearanceSubTab = normalizeAppearanceSubTab(opts.appSubTab);
       if (opts.historySub) state.historySubTab = String(opts.historySub) === "export" ? "export" : "input";
       if (typeof opts.dockedRight === "boolean") state.appearanceDockedRight = opts.dockedRight;
@@ -32865,6 +33488,25 @@ button[data-rudex-local-rec-mic="1"] svg {
       sampleStreamTick();
     }
     renderStructure(isOpeningCentered ? { skipWidgetLayout: true } : undefined);
+    if (next && opts && (opts.themeTarget || opts.jump) && modalMountEl) {
+      // Navigation never enables a service or changes the appearance draft.
+      const focusResult = () => {
+        if (state.destroyed || !state.isOpen || !modalMountEl) return;
+        const id = String(opts.themeTarget || "");
+        const selector = /^[a-z0-9-]+$/.test(id)
+          ? `.theme-card[data-id="${id}"]`
+          : (opts.jump === "phone" ? '[data-action="phone-toggle-field"][data-field="enabled"]'
+            : (opts.jump === "pc" ? '[data-action="pc-toggle-field"][data-field="enabled"]' : (opts.jump === "ssh" ? '[data-action="ssh-toggle-enabled"]' : "")));
+        const hit = selector && modalMountEl.querySelector(selector);
+        if (!hit) return;
+        try {
+          hit.focus({ preventScroll: true });
+          hit.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        } catch (_e) {}
+      };
+      if (win && typeof win.requestAnimationFrame === "function") win.requestAnimationFrame(focusResult);
+      else focusResult();
+    }
     if (next) {
       if (state.activeTab === "history") {
         refreshInputHistory();
@@ -32924,6 +33566,9 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function destroy() {
     state.destroyed = true;
+    dataUrlSigCache.clear();
+    unsentSupplements.clear();
+    unsavedCharacters.clear();
     if (voiceMemoRecState.active || voiceMemoRecState.starting) {
       try { stopLocalVoiceMemoRecording({ cancel: true }); } catch (_e) {}
     } else {
@@ -33099,6 +33744,18 @@ button[data-rudex-local-rec-mic="1"] svg {
       if (composerSendPointerHandler) doc.removeEventListener("pointerdown", composerSendPointerHandler, true);
       if (composerSendClickHandler) doc.removeEventListener("click", composerSendClickHandler, true);
       if (cancelClickHandler) doc.removeEventListener("click", cancelClickHandler, true);
+      if (scrollBusyHandler) doc.removeEventListener("scroll", scrollBusyHandler, true);
+      scrollBusyHandler = null;
+      if (scrollBusyClearTimer && win && typeof win.clearTimeout === "function") {
+        win.clearTimeout(scrollBusyClearTimer);
+      }
+      scrollBusyClearTimer = null;
+      try {
+        if (doc && doc.documentElement) {
+          doc.documentElement.removeAttribute("data-rudex-scrolling");
+          doc.documentElement.removeAttribute("data-rudex-streaming");
+        }
+      } catch (_ds) {}
       if (docComposerFocusHandler) doc.removeEventListener("focusin", docComposerFocusHandler, true);
       docComposerFocusHandler = null;
       if (dockComposerRafId && win && typeof win.cancelAnimationFrame === "function") {

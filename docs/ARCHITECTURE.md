@@ -39,6 +39,7 @@
 | `thinking-translator.js` | ~1.2k строк | Опциональный перевод мыслей агента (`clients5.google.com` по HTTPS, маскирование секретов/кода, LRU-кэш) |
 | `updater-core.js` | ~1.6k строк | Проверка релизов GitHub (`allowlist` + Atom fallback), SHA-256, pure-Node распаковка ZIP с защитой от Zip-Slip и zip-bomb |
 | `zip-builder.js` | ~1.3k строк | Сборка потоковых ZIP32-архивов с CRC-32 и Unix `+x` битами (релиз и экспорт чатов) |
+| `mcp-stdio.js` | ~150 строк | Общий инкрементальный байтовый декодер MCP stdio (NDJSON и `Content-Length`, защита от превышения 16 МБ / 64 КБ заголовка) для `pc-engine`, `phone-engine` и `ssh-engine` |
 | `release.js` | ~0.7k строк | Валидация готовности релиза (`validateReleaseReadiness`), прогон тестов, упаковка `rudex-v<ver>.zip` + `SHA256SUMS.txt` и публикация в GitHub Releases |
 | `agy-workshop.js` | ~1.2k строк | Вспомогательные операции Мастерской AGY (канонизация путей, `0o600` при записи конфигов) |
 | `perf-cache-engine.js` | ~0.4k строк | Диагностика и очистка кэша `app_storage.json` |

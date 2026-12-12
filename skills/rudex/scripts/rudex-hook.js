@@ -1536,7 +1536,7 @@ function recoverStaleQueueClaims(queueDir, nowMs) {
       try {
         const st = fs.statSync(claimFull);
         if (nowMs - (st.mtimeMs || 0) < CLAIM_STALE_MS) continue;
-        if (fs.existsSync(baseFull)) {
+        if (/\.json\.claim-cancel-/i.test(name) || fs.existsSync(baseFull)) {
           fs.unlinkSync(claimFull);
         } else {
           fs.renameSync(claimFull, baseFull);
@@ -1702,7 +1702,7 @@ function runLiveEditsEngine(userDataDir, payload, injectSteps) {
     const age = effectiveTs > 0 ? Math.max(0, now - effectiveTs) : 0;
     if (it.status && it.status !== "pending") {
       if (!isChildOrWorker) {
-        const targetDir = it.status === "expired" ? expiredDir : deliveredDir;
+        const targetDir = (it.status === "expired" || it.status === "cancelled") ? expiredDir : deliveredDir;
         moveQueueFileTo(fullPath, targetDir, fileName);
       }
       continue;

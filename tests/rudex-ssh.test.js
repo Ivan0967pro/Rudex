@@ -114,6 +114,7 @@ function createVirtualFleetSpawn(opts = {}) {
     ]),
   };
   const spawnCounts = {};
+  const healthCalls = [];
   const recordedArgvs = [];
 
   const getStore = (target) => {
@@ -152,6 +153,7 @@ function createVirtualFleetSpawn(opts = {}) {
       return { rc: 0, out: "HEAD_MARK\n" + "X".repeat(20000) + "\nTAIL_MARK\n", err: "" };
     }
     if (s.includes("os=$(") && (s.includes("load=$(") || s.includes("/proc/loadavg"))) {
+      healthCalls.push(target);
       return {
         rc: 0,
         out: `OS=Ubuntu 24.04.1 LTS\nARCH=x86_64\nHOST=${target}\nUSER=root\nLOAD=0.14 0.11 0.08\nUP=up 12 days\nMEM=640/4096 MB (16%)\nDISK=8.2G/40G (21%)\n`,
@@ -525,7 +527,7 @@ function createVirtualFleetSpawn(opts = {}) {
     return proc;
   };
 
-  return { spawnFn, vfs, spawnCounts, recordedArgvs };
+  return { spawnFn, vfs, spawnCounts, recordedArgvs, healthCalls };
 }
 
 describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
@@ -1032,7 +1034,16 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
       assert.ok(wu.results.every((x) => x.alreadyWarm === true));
 
       // 6) Parallel status probe across all 3 servers + audit history + live config reload (disable without restart!)
-      const probe = await eng.executeTool("ssh_hosts", { action: "status" });
+      const count = mock.healthCalls.length;
+      const [probe, overlap] = await Promise.all([
+        eng.executeTool("ssh_hosts", { action: "status" }),
+        eng.executeTool("ssh_hosts", { action: "ping", host: "ru" }),
+      ]);
+      assert.equal(mock.healthCalls.length - count, 3, "overlapping dashboards share one status call per VPS");
+      assert.equal(overlap.online, 1);
+      assert.notEqual(overlap.results[0], probe.results.find(h => h.id === overlap.results[0].id));
+      await eng.executeTool("ssh_hosts", { action: "ping", host: "ru" });
+      assert.equal(mock.healthCalls.length - count, 4, "no stale status after completion");
       assert.equal(probe.ok, true);
       assert.equal(probe.online, 3);
       assert.ok(probe.summary.includes("Ubuntu 24.04.1 LTS"));

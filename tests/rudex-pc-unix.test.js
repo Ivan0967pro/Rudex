@@ -1322,3 +1322,99 @@ test("v644 regressions: desktop_observe defaults (compact/inline/path/invalid vi
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("PC screenshot reuses captured bytes and internal waits avoid screenshot history maintenance", () => {
+  const tmp = makeTmpDir("rudex-fast-shot-");
+  let reads = 0, scans = 0;
+  try {
+    const eng = unixPc.createEngine({
+      platform: "darwin", tmpdir: tmp,
+      env: { AGY_STUDIO_USER_DATA: tmp, PATH: "/usr/bin" },
+      fs: Object.assign({}, fs, {
+        readFileSync(file, ...args) {
+          if (String(file).endsWith(".png")) reads++;
+          return fs.readFileSync(file, ...args);
+        },
+        readdirSync(...args) { scans++; return fs.readdirSync(...args); },
+      }),
+      execFileSync(bin, args) {
+        if (bin === "screencapture") fs.writeFileSync(args.at(-1), makeTinyPng(100, 50));
+        return "";
+      },
+    });
+    const res = eng.executeTool("desktop_observe", { view: "screenshot", inline: true });
+    assert.equal(res.ok, true);
+    assert.equal(reads, 1);
+    assert.equal(res._inline_image_base64, makeTinyPng(100, 50).toString("base64"));
+    const previous = scans;
+    const r = eng.executeTool("desktop_run", { script: "wait_settle 15" });
+    assert.ok(r.ok);
+    assert.ok(reads > 1);
+    assert.equal(scans, previous);
+    assert.equal(fs.readdirSync(tmp, {recursive:true}).some(x => String(x).endsWith(".png")), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("MCP byte decoder accepts arbitrary UTF-8 fragmentation, LF/CRLF, mixed frames and final JSON without LF", () => {
+  const {createDecoder} = require("../skills/rudex/scripts/mcp-stdio.js");
+  const a = JSON.stringify({id:1, text:"Ёж 🦊"});
+  const b = JSON.stringify({id:2, text:"東京"});
+  const stream = Buffer.from(a + "\r\nContent-Type: application/json\r\nContent-Length: " + Buffer.byteLength(b) +
+    "\r\n\r\n" + b + "content-length: " + Buffer.byteLength(a) + "\n\n" + a + b);
+  for (const n of [1,2,3,7,15,16,24,64,stream.length]) {
+    const found = [];
+    const reader = createDecoder((s, framed) => found.push([JSON.parse(s).id,framed]), assert.fail);
+    for(let i=0;i<stream.length;i+=n) reader.push(stream.subarray(i,i+n));
+    reader.end();
+    assert.deepEqual(found, [[1,false],[2,true],[1,true],[2,false]]);
+  }
+});
+
+test("MCP decoder rejects ambiguous/truncated frames and recovers after oversized NDJSON", () => {
+  const {createDecoder} = require("../skills/rudex/scripts/mcp-stdio.js");
+  for (const header of ["Content-Length: 3\nContent-Length: 4\n\n", "Content-Length: 2x\n\n",
+    "Content-Type: json\n\n", "Content-Length: 500\n\n", "Content-Type: " + "x".repeat(65537)]) {
+    const errors = [];
+    const reader = createDecoder(assert.fail, (e) => errors.push(e));
+    reader.push(Buffer.from(header + "{}\n")); reader.end();
+    assert.equal(errors.length, 1);
+  }
+  const lines = [];
+  const reader = createDecoder(line => lines.push(line), () => lines.push("error"));
+  const unit = Buffer.alloc(65536, 97);
+  for (let i=0;i<257;i++) reader.push(unit);
+  reader.push(Buffer.from('\n{}\n')); reader.end();
+  assert.deepEqual(lines, ["error", "{}"]);
+});
+
+test("All Node MCP bridges preserve per-request framing through EOF and flush final output", () => {
+  const body = JSON.stringify({jsonrpc:"2.0",id:2,method:"ping"});
+  for(const entry of ["pc-engine/rudex-pc-unix.js","phone-engine/rudex-phone.js","ssh-engine/rudex-ssh.js"]) {
+    const r = spawnSync(process.execPath,[path.join(PC_ENGINE_DIR,"..",entry),"--mcp"],{
+      input: body.replace('"id":2','"id":1') + '\nContent-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body +
+        body.replace('"id":2','"id":3'), encoding:"utf8", timeout:8000,
+    });
+    assert.equal(r.status,0,entry + r.stderr);
+    assert.equal((r.stdout.match(/Content-Length:/g)||[]).length,1);
+    assert.match(r.stdout,/Content-Length: \d+\r\n\r\n\{[^}]*"id":2/);
+    for(const id of [1,2,3]) assert.ok(r.stdout.includes('"id":'+id), entry);
+  }
+});
+
+test("MCP decoder discards exactly one oversized framed message and rejects an overlong header", () => {
+  const { createDecoder } = require("../skills/rudex/scripts/mcp-stdio.js");
+  const huge = Buffer.alloc(16 * 1024 * 1024 + 8, 97);
+  const events = [];
+  const reader = createDecoder(s => events.push(s), (e, framed) => events.push(framed));
+  reader.push(Buffer.from("Content-Length: " + huge.length + "\n\n"));
+  reader.push(huge.subarray(0, huge.length - 1));
+  reader.push(Buffer.from("a{}\n"));
+  reader.end();
+  assert.deepEqual(events, [true, "{}"]);
+  const bad = createDecoder(assert.fail, (e, framed, fatal) => events.push(fatal));
+  huge.write("Content-Type: ");
+  bad.push(huge);
+  bad.push(Buffer.from("\n{}\n"));
+  bad.end();
+  assert.deepEqual(events, [true, "{}", true]);
+});

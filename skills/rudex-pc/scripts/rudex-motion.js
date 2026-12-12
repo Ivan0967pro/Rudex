@@ -254,12 +254,12 @@ function decodeWavPcm16Mono(buf) {
   return { sampleRate, samples };
 }
 
-function loadAudioMonoFloat(audioPath, targetSr = 44100) {
+function loadAudioMonoFloat(audioPath, targetSr = 44100, useFfmpeg = true) {
   if (!audioPath || !fs.existsSync(audioPath)) {
     throw new Error(`Audio file not found: ${audioPath}`);
   }
   const resolvedAudioPath = path.resolve(String(audioPath));
-  const ffmpegBin = resolveBinary("ffmpeg");
+  const ffmpegBin = useFfmpeg ? resolveBinary("ffmpeg") : "";
   const ffmpegAvailable = Boolean(ffmpegBin);
   let lastFfmpegErr = "";
   if (ffmpegAvailable) {
@@ -334,7 +334,7 @@ function analyzeAudioFile(audioPath, opts = {}) {
   const fps = Math.max(12, Math.min(120, Number(opts.fps) || 60));
   const sensitivity = Math.max(0.6, Math.min(2.5, Number(opts.sensitivity) || 1.32));
   const minIntervalSec = Math.max(0.12, (Number(opts.min_interval_ms) || 210) / 1000);
-  const { sampleRate, samples } = loadAudioMonoFloat(audioPath, 44100);
+  const { sampleRate, samples } = loadAudioMonoFloat(audioPath, 44100, opts.useFfmpeg !== false);
   const duration = samples.length / sampleRate;
 
   // 2-stage low-pass filter (~155 Hz) to isolate kick / sub-bass transients

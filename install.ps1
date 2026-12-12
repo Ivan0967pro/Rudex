@@ -171,8 +171,9 @@ function Expand-RudexZipSafe([string]$ZipPath, [string]$DestDir) {
           throw "Blocked unsafe ZIP entry path: $rawName"
         }
       }
-      $unixType = (([uint32]$entry.ExternalAttributes) -shr 16) -band 0xF000
-      $winAttrs = ([uint32]$entry.ExternalAttributes) -band 0xFFFF
+      $extAttrs = ([int64]$entry.ExternalAttributes) -band [int64]4294967295
+      $unixType = ($extAttrs -shr 16) -band 0xF000
+      $winAttrs = $extAttrs -band 0xFFFF
       if (($unixType -eq 0xA000) -or (($winAttrs -band 0x0400) -ne 0)) {
         continue
       }
@@ -844,7 +845,7 @@ function Invoke-RudexUninstallAction([string]$UninstallJsPath, [bool]$ShouldRemo
   }
 }
 
-Write-Host "Rudex v6.4.6 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.4.7 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-RudexPath $LocalRepoRoot @("skills", "rudex", "scripts", "install.js")

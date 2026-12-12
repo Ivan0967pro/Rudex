@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.4.6");
+  assert.equal(pkg.version, "6.4.7");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11504,7 +11504,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.4.6", "plugin.json must be bumped to 6.4.6");
+  assert.equal(pkg.version, "6.4.7", "plugin.json must be bumped to 6.4.7");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -13112,7 +13112,7 @@ test("Rudex v5.7.0: exact QuotaSummary & instant account switch, green/red mic i
   // 4) Responsive viewport scaling & auto-hide on narrow Antigravity windows + Studio modal media breakpoint
   {
     const studioCss = buildStudioStyles();
-    assert.ok(studioCss.includes("@media (max-width: 860px)"), "Studio CSS must include intermediate responsive breakpoint for compact windows");
+    assert.ok(studioCss.includes("(max-width: 860px)") && studioCss.includes("(max-width:700px)"), "Studio CSS must include intermediate and narrow responsive breakpoints for compact windows");
 
     const { doc, win } = createMockDom();
     const resizeListeners = [];
@@ -14370,6 +14370,7 @@ test("Rudex v5.9.0 UI & Controls: Rudex window naming, unified pins, theme-match
     delPrConfirmBtn.setAttribute("data-confirmed", "1");
     root.appendChild(delPrConfirmBtn);
     root.dispatchEvent({ type: "click", target: delPrConfirmBtn });
+    await new Promise((r) => setImmediate(r));
     assert.equal(modalMount.innerHTML.includes(`data-id="${presetId}"`), false, "Confirmed delete must remove settings preset card");
     assert.ok(toastProbe.textContent.includes("удалён") || modalMount.innerHTML.includes("удалён"), "Deleting preset must show confirmation toast");
   } finally {
@@ -14705,7 +14706,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.4.6", "plugin.json must be bumped to 6.4.6");
+  assert.equal(pluginManifest.version, "6.4.7", "plugin.json must be bumped to 6.4.7");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15340,11 +15341,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.6"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.6"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.6"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.6"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.6"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.7"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.7"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.7"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.7"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.7"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19063,7 +19064,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.4.6");
+  assert.equal(readiness.version, "6.4.7");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19071,7 +19072,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.4.6.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.4.7.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20886,7 +20887,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.4.6") || readmeRaw.includes("## Что нового в v6.4.6")) && readmeRaw.includes("version-6.4.6"), "README.md must include v6.4.6 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.4.7") || readmeRaw.includes("## Что нового в v6.4.7")) && readmeRaw.includes("version-6.4.7"), "README.md must include v6.4.7 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -24665,8 +24666,9 @@ test("v6.2.0 Audit Remediation — install.js, updater-core.js, electron-shell.j
   assert.equal(updaterCore.extractCommitShaFromReleaseBody(body), "abcdef1234567890abcdef1234567890abcdef12");
   assert.equal(updaterCore.extractCommitShaFromReleaseBody("Only random 1111111111111111111111111111111111111111 hash"), "");
 
-  // 5) Slim release ZIP < 2 MB + 50 REQUIRED_RELEASE_REL_PATHS (including rudex-seasonal.js, rudex-ssh, rudex-phone & chrome-devtools-launcher.mjs)
-  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 50, "REQUIRED_RELEASE_REL_PATHS must track all 50 core runtime files");
+  // 5) Slim release ZIP < 2 MB + 51 REQUIRED_RELEASE_REL_PATHS (including rudex-seasonal.js, mcp-stdio.js, rudex-ssh, rudex-phone & chrome-devtools-launcher.mjs)
+  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 51, "REQUIRED_RELEASE_REL_PATHS must track all 51 core runtime files");
+  assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/scripts/mcp-stdio.js"), "mcp-stdio.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/resources/rudex-seasonal.js"), "rudex-seasonal.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/ssh-engine/rudex-ssh.js"), "rudex-ssh.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex-ssh/SKILL.md"), "skills/rudex-ssh/SKILL.md must be required in release ZIP");
@@ -29320,4 +29322,619 @@ test("v6.4.1 Cross-OS fast uninstall (win32/darwin/linux), SKILL.md 1-step direc
   assert.ok(panelSrc.includes("hasAsymmetricRightPane") && panelSrc.includes("dodgeOpts.headerLeftBound") && panelSrc.includes("placeInlineHeaderFallbackSlot()"), "Split View inline-header must stay inside chat header or invoke Tier 2 fallback");
 });
 
+test("v6.4.7 regressions: live quota RPC during generation + WS lifetime TTL, Live Edit cancel-and-restore + stale draft clear guard, and UI/scroll/effects perf fixes", async () => {
+  // 1) Quota RPC replay stays alive across open Connect-WS lifetime (no 2-min self-destruction) & runs read-only during active generation
+  const optSrc = fs.readFileSync(path.join(RES_DIR, "rudex-optimizer.js"), "utf8");
+  assert.ok(optSrc.includes("const QUOTA_REQ_TTL_MS = 60 * 60 * 1000;"), "Loopback fetch quota replay must use 60-min sliding TTL");
+  assert.ok(optSrc.includes("let quotaPayloadObservedSeq = 0;"), "Slot capture must track quotaPayloadObservedSeq independent of 1200ms UI dedupe");
+  assert.ok(!optSrc.includes("will-change: opacity, transform;"), "animMode smooth/snappy must not leave permanent will-change on slide/overview classes");
 
+  const panelSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+  assert.ok(panelSrc.includes("const activeGeneratingSync = Boolean(") && panelSrc.includes('reason = activeGeneratingSync'), "pollQuotaSummaryIfDue must schedule read-only RPC refresh during active generation");
+  assert.ok(panelSrc.includes("function cancelQueuedLiveEditAndRestore(") && panelSrc.includes("function disarmPostLiveEditGuards(") && panelSrc.includes("function handleTurnCancelledLiveEdits("), "Live Edit cancel/Stop/Escape must share cancel-and-restore helpers with post-send guard disarming");
+  assert.ok(panelSrc.includes('data-rudex-scrolling') && panelSrc.includes('data-rudex-streaming'), "studio-panel must expose scrolling/streaming root attributes to pause heavy background animations");
+
+  // 2) Live Edit cancel IPC returns hydrated cancelledItem (text + media dataUrl) BEFORE pruning media, and clearComposerDraft rejects stale reqRev
+  const tmpUd = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v647-le-"));
+  const handlers = new Map();
+  const fakeElectron = {
+    app: { getPath: () => tmpUd, getAppPath: () => tmpUd, getVersion: () => "2.39.0", isReady: () => true, whenReady: () => Promise.resolve(), on: () => {} },
+    BrowserWindow: { getAllWindows: () => [] },
+    webContents: { getAllWebContents: () => [] },
+    ipcMain: {
+      handle: (ch, fn) => handlers.set(ch, fn),
+      removeHandler: (ch) => handlers.delete(ch),
+      on: () => {},
+    },
+    Menu: {}, dialog: {}, shell: {}, protocol: {}, clipboard: {},
+    nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+  };
+  const Module = require("module");
+  const origLoad = Module._load;
+  try {
+    Module._load = function (req) {
+      if (req === "electron") return fakeElectron;
+      return origLoad.apply(this, arguments);
+    };
+    const mainPath = path.join(SCRIPTS_DIR, "i18n-main.js");
+    delete require.cache[require.resolve(mainPath)];
+    const i18nMain = require(mainPath);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const trustedUrl = require("url").pathToFileURL(path.join(tmpUd, "index.html")).href;
+    const fakeEv = { senderFrame: { url: trustedUrl }, sender: { getURL: () => trustedUrl } };
+    const sendFn = handlers.get("agy-studio:send-live-edit");
+    const cancelFn = handlers.get("agy-studio:cancel-live-edit");
+    assert.ok(typeof sendFn === "function" && typeof cancelFn === "function", "Live Edit send/cancel IPC handlers must be registered");
+    {
+      const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+      const sent = await sendFn(fakeEv, {
+        chatKey: "11111111-2222-4333-8444-555555555555",
+        text: "Не забудь проверить кэш",
+        images: [{ name: "shot.png", mime: "image/png", dataUrl: tinyPng }],
+      });
+      assert.equal(sent.ok, true);
+      const savedId = (sent.entry && sent.entry.id) || (sent.item && sent.item.id);
+      assert.ok(savedId, "send-live-edit must return entry id");
+      const cancelled = await cancelFn(fakeEv, { id: savedId, chatKey: "11111111-2222-4333-8444-555555555555" });
+      assert.equal(cancelled.ok, true);
+      assert.equal(cancelled.removed, true);
+      assert.ok(cancelled.cancelledItem && cancelled.cancelledItem.text === "Не забудь проверить кэш", "cancel-live-edit must return cancelledItem text");
+      assert.ok(Array.isArray(cancelled.cancelledItem.images) && cancelled.cancelledItem.images[0] && String(cancelled.cancelledItem.images[0].dataUrl || "").startsWith("data:image/png;base64,"), "cancel-live-edit must hydrate image dataUrl before pruning media");
+    }
+
+    // Stale clearComposerDraft with lower reqRev must NOT wipe a newer saved draft
+    const chatK = "22222222-3333-4444-8555-666666666666";
+    const savedDraft = i18nMain.saveComposerDraft({ chatKey: chatK, text: "Восстановленный текст", rev: 10, clientTs: Date.now() });
+    assert.equal(savedDraft.ok, true);
+    const staleClear = i18nMain.clearComposerDraft({ chatKey: chatK, rev: 9, clientTs: Date.now() - 500 });
+    assert.equal(staleClear.stale, true, "clearComposerDraft with rev < lastRev must return stale:true without deleting newer draft");
+    const loadedDraft = i18nMain.getComposerDraftWithData(chatK);
+    assert.equal(loadedDraft && loadedDraft.draft && loadedDraft.draft.text, "Восстановленный текст", "Newer restored draft must survive stale clearComposerDraft");
+  } finally {
+    Module._load = origLoad;
+    fs.rmSync(tmpUd, { recursive: true, force: true });
+  }
+
+  // 3) rudex-hook.js must delete stale .claim-cancel-* instead of resurrecting cancelled edits, and move status:"cancelled" to expiredDir
+  const hookSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "rudex-hook.js"), "utf8");
+  assert.ok(hookSrc.includes('/\\.json\\.claim-cancel-/i.test(name)'), "rudex-hook recoverStaleQueueClaims must unlink stale .claim-cancel-*");
+  assert.ok(hookSrc.includes('it.status === "expired" || it.status === "cancelled"'), "rudex-hook must route status:cancelled to expiredDir");
+
+  // 4) telemetry-engine WeakMap cache hits on completed multi-child messages even when global domVer increments every tick
+  let domVerCounter = 1;
+  let fakeClock = 10_000;
+  const { createTelemetryEngine } = require(path.join(RES_DIR, "telemetry-engine.js"));
+  const teEng = createTelemetryEngine({ getDomVersion: () => domVerCounter, now: () => fakeClock });
+  const prevGlobalNode = global.Node;
+  class FakeDomNode {}
+  global.Node = FakeDomNode;
+  try {
+    let extractReads = 0;
+    const p1 = { nodeType: 1, tagName: "P", childNodes: [{ nodeType: 3, nodeValue: "Completed response paragraph one." }], getAttribute: () => null };
+    const p2 = { nodeType: 1, tagName: "P", childNodes: [{ nodeType: 3, nodeValue: "Completed response paragraph two." }], getAttribute: () => null };
+    const completedMsg = Object.assign(new FakeDomNode(), {
+      nodeType: 1,
+      tagName: "DIV",
+      childNodes: [p1, p2],
+      firstChild: p1,
+      lastChild: p2,
+      getAttribute: () => null,
+      querySelectorAll: () => [],
+    });
+    Object.defineProperty(completedMsg, "textContent", {
+      get() {
+        extractReads += 1;
+        return "Completed response paragraph one. Completed response paragraph two.";
+      },
+    });
+    const streamingMsg = Object.assign(new FakeDomNode(), {
+      nodeType: 1,
+      tagName: "DIV",
+      childNodes: [{ nodeType: 3, nodeValue: "Streaming chunk 1" }],
+      textContent: "Streaming chunk 1",
+      getAttribute: () => null,
+      querySelectorAll: () => [],
+    });
+    const t1 = teEng.countChatTokens([], [completedMsg, streamingMsg], streamingMsg);
+    const readsAfterFirst = extractReads;
+    assert.ok(t1 > 0 && readsAfterFirst >= 1, `Initial count should populate cache (t1=${t1}, reads=${readsAfterFirst})`);
+    // Simulate 5 streaming ticks incrementing global domVer while completedMsg stays unchanged
+    for (let step = 0; step < 5; step += 1) {
+      domVerCounter += 1;
+      fakeClock += 180;
+      streamingMsg.childNodes[0].nodeValue += " more tokens";
+      streamingMsg.textContent += " more tokens";
+      teEng.countChatTokens([], [completedMsg, streamingMsg], streamingMsg);
+    }
+    assert.equal(extractReads, readsAfterFirst, `Completed message must hit WeakMap cache with 0 extra textContent reads despite domVer increments (reads=${extractReads}, first=${readsAfterFirst})`);
+  } finally {
+    if (prevGlobalNode === undefined) delete global.Node;
+    else global.Node = prevGlobalNode;
+  }
+
+  // 5) theme-engine strips backdrop-filter from scrolling chat message bubbles & pauses gradient animation during scroll/streaming
+  const teMod = require(path.join(RES_DIR, "theme-engine.js"));
+  const wpGlassCss = teMod.buildThemeCss({
+    presetId: "claude-code-dark",
+    glassBlur: 20,
+    messageStyle: "glass",
+    wallpaper: { type: "gradient", gradAnimated: true, gradSpeed: 18 },
+  }, { hostIsLight: false });
+  assert.ok(wpGlassCss.includes('html[data-rudex-scrolling="1"] #rudex-bg [data-role="bg-gradient-flow"]'), "Animated gradient must pause during scroll");
+  assert.ok(wpGlassCss.includes('html[data-rudex-streaming="1"] #rudex-bg [data-role="bg-gradient-flow"]'), "Animated gradient must pause during streaming");
+  const respRuleM = wpGlassCss.match(/\[data-testid="agent-response"\]\s*\{([^}]*)\}/);
+  assert.ok(respRuleM && !respRuleM[1].includes("backdrop-filter: blur("), "Scrolling agent-response cards must not apply GPU-heavy backdrop-filter blur");
+
+  // 6) rudex-seasonal uses low smoothing quality in the per-frame render loop and adaptive scroll/stream throttle
+  const seasonalSrc = fs.readFileSync(path.join(RES_DIR, "rudex-seasonal.js"), "utf8");
+  assert.ok(seasonalSrc.includes('if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "low"') && !seasonalSrc.includes('if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high"'), "rudex-seasonal render loop must use low smoothing quality for mipmapped sprites");
+  assert.ok(seasonalSrc.includes('data-rudex-scrolling') && seasonalSrc.includes('data-rudex-streaming'), "rudex-seasonal must adaptively ease high-FPS redraws while scrolling/streaming");
+});
+
+test("v2.40.0 compatibility & install.ps1 negative Int32 ExternalAttributes fix", () => {
+  // 1) install.ps1 must never cast signed Int32 ExternalAttributes directly to [uint32] (fails in PS 5.1 on Unix file modes)
+  const ps1Path = path.resolve(__dirname, "..", "install.ps1");
+  const ps1Src = fs.readFileSync(ps1Path, "utf8");
+  assert.ok(!/\[uint32\]\s*\$entry\.ExternalAttributes/.test(ps1Src), "install.ps1 must not cast negative Int32 ExternalAttributes to [uint32]");
+  assert.ok(ps1Src.includes("([int64]$entry.ExternalAttributes) -band [int64]4294967295"), "install.ps1 must mask ExternalAttributes as unsigned 32-bit int64");
+
+  if (process.platform === "win32") {
+    const { createZipBuffer } = require(path.join(SCRIPTS_DIR, "zip-builder.js"));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-ps1-extattr-"));
+    try {
+      const zipPath = path.join(tmpDir, "test-unix-attrs.zip");
+      const outDir = path.join(tmpDir, "out");
+      const zipBuf = createZipBuffer([
+        { name: "Rudex/plugin.json", data: Buffer.from('{"name":"rudex"}', "utf8") },
+        { name: "Rudex/install.sh", data: Buffer.from("#!/bin/sh\n", "utf8"), executable: true },
+        { name: "Rudex/evil-link", data: Buffer.from("/etc/passwd", "utf8") },
+      ]);
+      // Mark "Rudex/evil-link" Central Directory externalAttributes as Unix symlink (0o120777 << 16 = 0xA1FF0000, negative Int32)
+      const cdIdx = zipBuf.lastIndexOf(Buffer.from("Rudex/evil-link", "utf8"));
+      assert.ok(cdIdx >= 46 && zipBuf.readUInt32LE(cdIdx - 46) === 0x02014b50, "Expected Central Directory header before evil-link");
+      zipBuf.writeUInt32LE((0o120777 << 16) >>> 0, cdIdx - 8);
+      fs.writeFileSync(zipPath, zipBuf);
+      // Extract function definitions (Join-RudexPath, Assert-NoReparsePointUnderRoot, Expand-RudexZipSafe) and invoke Expand-RudexZipSafe directly in Windows PowerShell 5.1
+      const fnBlock = ps1Src.slice(ps1Src.indexOf("function Join-RudexPath"), ps1Src.indexOf("function Find-VerifiedRudexPluginDir"));
+      const harness = path.join(tmpDir, "run.ps1");
+      fs.writeFileSync(
+        harness,
+        `Add-Type -AssemblyName System.IO.Compression.FileSystem\r\n${fnBlock}\r\nExpand-RudexZipSafe -ZipPath '${zipPath.replace(/'/g, "''")}' -DestDir '${outDir.replace(/'/g, "''")}'\r\n`,
+        "utf8"
+      );
+      const res = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", harness], {
+        encoding: "utf8",
+        timeout: 15000,
+      });
+      assert.equal(res.status, 0, `Expand-RudexZipSafe failed in PS 5.1: ${res.stderr || res.stdout}`);
+      assert.equal(fs.readFileSync(path.join(outDir, "Rudex", "plugin.json"), "utf8"), '{"name":"rudex"}');
+      assert.equal(fs.readFileSync(path.join(outDir, "Rudex", "install.sh"), "utf8"), "#!/bin/sh\n");
+      assert.equal(fs.existsSync(path.join(outDir, "Rudex", "evil-link")), false, "Unix symlink entry (0xA000) must still be skipped");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  // 2) patchDisconnectedPageJs cleanly patches both Antigravity v2.39 (BUTTON_LABELS / actionsOf) and v2.40 (BODY_BUTTON_LABELS / bodyActionsOf / windowControlsHtml) with 0 warnings
+  const { patchDisconnectedPageJs, verifyCjsSyntax } = require(path.join(SCRIPTS_DIR, "electron-shell.js"));
+  const v240Sample = `"use strict";
+const crypto = __importStar(require("crypto"));
+const customWindowControls_1 = require("../customWindowControls");
+const ACTION_ORIGIN = 'https://agy-ssh.invalid';
+const BODY_BUTTON_LABELS = {
+    reconnect: 'Reconnect',
+    stop: 'Stop Server',
+    close: 'Close',
+};
+function disconnectedPageUrl(page, token) {
+    const title = restarting
+        ? 'Restarting…'
+        : connecting
+            ? 'Reconnecting…'
+            : 'Disconnected';
+    const heading = restarting
+        ? \`Restarting the Antigravity server on \${host}…\`
+        : connecting
+            ? \`Reconnecting to \${host}…\`
+            : \`Disconnected from \${host}\`;
+    const details = connecting
+        ? []
+        : (page.detail ?? '').split('\\n').filter((l) => l.trim());
+    const body = restarting
+        ? 'This window opens it again once it has started.'
+        : connecting
+            ? page.serverStopped
+                ? \`Its server on \${host} stopped, and its agents with it.\`
+                : \`Agents keep running on \${host}.\`
+            : page.serverStopped
+                ? \`Its agents on \${host} stopped with it.\`
+                : \`Agents keep running on \${host} unless its server stopped.\`;
+    const action = (name) => \`\${ACTION_ORIGIN}/\${name}?page=\${encodeURIComponent(token)}\`;
+    const spinner = connecting ? '<div class="spinner"></div>' : '';
+    const buttons = bodyActionsOf(page)
+        .map((name) => \`<a class="button\${name === 'reconnect' ? ' primary' : ''}" href="\${action(name)}">\${BODY_BUTTON_LABELS[name]}</a>\`)
+        .join('');
+    const { style: windowControlsStyle, markup: windowControlsMarkup } = hasWindowControls(page)
+        ? (0, customWindowControls_1.windowControlsHtml)(fg, action)
+        : { style: '', markup: '' };
+    const html = \`<!DOCTYPE html>
+<html lang="en"></html>\`;
+    return html;
+}`;
+  const warns240 = [];
+  const patched240 = patchDisconnectedPageJs(v240Sample, warns240);
+  assert.deepEqual(warns240, [], "v2.40 disconnectedPage.js must patch with 0 warnings");
+  assert.ok(patched240.includes("Переподключиться") && patched240.includes("bodyActionsOf(page)") && patched240.includes("windowControlsHtml"));
+  verifyCjsSyntax(patched240, "disconnectedPage-v240.js");
+});
+
+test("6.4.7 Studio selects readable button text across presets and grey levels", () => {
+  const { teButtonInk, teRelativeLuminance } = require(path.join(RES_DIR, "theme-engine.js"));
+  const grey = Array.from({ length: 256 }, (_, i) => "#" + i.toString(16).padStart(2, "0").repeat(3));
+  const accents = THEME_PRESETS.map(p => p.vars?.accentColor).filter(Boolean);
+  assert.ok(accents.length >= 15);
+  for (const bg of [...accents, ...grey]) {
+    for (const dark of ["#141413", "#111216"]) {
+      const fg = teButtonInk(bg, dark);
+      const a = teRelativeLuminance(bg);
+      const b = teRelativeLuminance(fg);
+      assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, bg + " / " + fg);
+    }
+  }
+});
+
+test("6.4.7 Studio shows palette previews, one selected theme and three navigation buttons", () => {
+  const { doc, win } = createMockDom();
+  const panel = createStudioPanel({ document: doc, window: win, initialLocale: "ru", buildStyles: buildStudioStyles });
+  try {
+    panel.init();
+    panel.setOpen(true, { tab: "appearance", appSubTab: "theme", dockedRight: false });
+    const mount = doc.getElementById("rudex-studio-host").shadowRoot.querySelector(".modal-mount");
+    for (const locale of ["ru", "en"]) {
+      panel.setLocale(locale);
+      const html = mount.innerHTML;
+      assert.equal((html.match(/class="theme-swatch-mini"/g) || []).length, THEME_PRESETS.length);
+      assert.equal((html.match(/class="theme-card is-selected"[^>]+aria-pressed="true"/g) || []).length, 1);
+      const buttons = html.match(/<button[^>]+class="rx-bridge[^"]*"[^>]+>/g) || [];
+      assert.equal(buttons.length, 3);
+      for (const id of ["pc", "ssh", "phone"]) {
+        assert.ok(buttons.some(b => b.includes('data-jump="' + id + '"') && b.includes('data-action="jump-search-hit"')), id);
+      }
+    }
+  } finally { panel.destroy(); }
+});
+
+test("6.4.7 Studio restores a detached theme stylesheet and invalidates it on preset change", () => {
+  const { doc, win } = createMockDom();
+  const engine = createThemeEngine({ document: doc, window: win });
+  const style = () => doc.getElementById("rudex-studio-theme");
+  try {
+    engine.apply({ presetId: "nordic-frost" });
+    const first = style().textContent;
+    assert.ok(first.length > 100);
+    style().remove();
+    engine.apply({ presetId: "nordic-frost" });
+    assert.equal(style().textContent, first);
+    engine.apply({ presetId: "claude-code-dark" });
+    assert.notEqual(style().textContent, first);
+    engine.apply({ presetId: "native" });
+    // Native can still have CSS for the seasonal effect.
+    assert.equal(style()?.textContent || "", buildThemeCss({ presetId: "native" }, { forceNativeSnow: true }));
+    engine.apply({ presetId: "nordic-frost" });
+    assert.equal(style().textContent, first);
+  } finally { engine.destroy(); }
+});
+
+// Feature regressions. Use real file stores and IPC handlers in disposable profiles.
+const chat648A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const chat648B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+async function studioStorage648(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-studio-648-"));
+  const handlers = new Map();
+  const url = "vscode-file://vscode-app/index.html";
+  const event = { senderFrame: { url }, sender: { getURL: () => url } };
+  const main = loadI18nMainFresh(dir, {
+    handle: (name, fn) => handlers.set(name, fn), removeHandler: name => handlers.delete(name), on() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const call = (name, payload) => handlers.get("agy-studio:" + name)(event, payload);
+  t.after(async () => {
+    if (fs.existsSync(path.join(dir, "studio_live_edits"))) await call("clear-live-edits", { all: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, main, call };
+}
+
+test("6.4.8 Live Edits clearing a new chat must not delete other queues", async t => {
+  const { call } = await studioStorage648(t);
+  for (const action of ["clear-live-edits", "clear-chat-live-edits"]) {
+    await call("send-live-edit", { chatKey: chat648A, text: "keep me" });
+    await call("send-live-edit", { chatKey: "__new__", text: "clear me" });
+    await call(action, { chatKey: "__new__", reason: "turn-cancelled" });
+    const res = await call("get-live-edits", { chatKey: chat648A });
+    assert.deepEqual(res.items.filter(x => x.status === "pending").map(x => x.text), ["keep me"], action);
+    await call("clear-live-edits", { all: true });
+  }
+});
+
+test("6.4.8 Live Edits keep pending files when an unrelated archive fills up", async t => {
+  const { call, dir } = await studioStorage648(t);
+  const a = await call("send-live-edit", { chatKey: chat648A, text: "first", files: [
+    { name: "notes.txt", dataUrl: "data:text/plain;base64,YWJj" },
+  ] });
+  assert.equal(a.entry.files.length, 1);
+  const archive = path.join(dir, "studio_live_edits", "delivered");
+  fs.mkdirSync(archive, { recursive: true });
+  for (let i = 0; i < 40; i++) {
+    fs.writeFileSync(path.join(archive, "other" + i + ".json"), JSON.stringify({
+      id: "other" + i, status: "delivered", chatKey: chat648B, createdAt: a.entry.createdAt + 1 + i,
+    }));
+  }
+  await call("clear-live-edits", { chatKey: "__new__" });
+  const result = await call("get-live-edits", { chatKey: chat648A });
+  assert.equal(result.items[0]?.id, a.entry.id);
+  assert.equal(fs.readFileSync(a.entry.files[0].path, "utf8"), "abc");
+});
+
+test("6.4.8 Live Edits report oversize or unavailable content before changing the queue", async t => {
+  const { call } = await studioStorage648(t);
+  const raw = "а".repeat(7999) + "📎";
+  const send = (text, files) => call("send-live-edit", { chatKey: chat648A, text, files });
+  assert.equal((await send(raw)).ok, false);
+  assert.equal((await send("missing", [{ name: "unavailable.txt" }])).ok, false);
+  const good = await send("original");
+  assert.equal((await call("update-live-edit", { chatKey: chat648A, id: good.entry.id, text: raw })).ok, false);
+  const { items } = await call("get-live-edits", { chatKey: chat648A });
+  assert.deepEqual(items.map(item => item.text), ["original"]);
+});
+
+test("6.4.8 History deduplication keeps identical text in separate chats", async t => {
+  const { main } = await studioStorage648(t);
+  const record = chatKey => main.recordInputHistoryItem({ chatKey, text: "Ещё раз" });
+  record(chat648A);
+  assert.equal(record(chat648A.toUpperCase()).deduplicated, true);
+  record(chat648B);
+  assert.deepEqual(main.getInputHistoryForUi().items.map(i => i.chatKey), [chat648B, chat648A]);
+});
+
+test("6.4.8 Preserve different attachments with matching names, sizes, headers and tails", async t => {
+  const { main, call } = await studioStorage648(t);
+  const files = [0, 1].map(n => {
+    const bytes = Buffer.alloc(512, 46);
+    bytes[256] = 65 + n;
+    return { name: "file.txt", dataUrl: "data:text/plain;base64," + bytes.toString("base64") };
+  });
+  const draft = main.saveComposerDraft({ chatKey: chat648A, text: "files", attachments: files });
+  assert.equal(draft.draft.attachments.length, 2);
+  const edit = await call("send-live-edit", { chatKey: chat648A, files: [...files, files[1]] });
+  assert.equal(edit.entry.files.length, 2);
+  for (const file of files) main.recordInputHistoryItem({ chatKey: chat648A, text: "files", attachments: [file] });
+  assert.equal(main.getInputHistoryForUi().items.length, 2);
+});
+
+test("6.4.8 Settings and history must not acknowledge failed writes", async t => {
+  const { main, call, dir } = await studioStorage648(t);
+  const preset = main.loadStudioSettings().appearance.presetId;
+  fs.mkdirSync(path.join(dir, "agy_studio_settings.json"));
+  const res = await call("save-settings", { appearance: { presetId: "nordic-frost" } });
+  assert.equal(res.ok, false);
+  assert.equal(main.loadStudioSettings().appearance.presetId, preset);
+  fs.mkdirSync(path.join(dir, "agy_studio_input_history.json"));
+  assert.equal(main.clearInputHistory().ok, false);
+  assert.equal(main.deleteInputHistoryItem("some-id").ok, false);
+});
+
+test("6.4.8 Character and agent profile saves must report a blocked chat store", async t => {
+  const { call, dir } = await studioStorage648(t);
+  fs.mkdirSync(path.join(dir, "agy_studio_chats.json"));
+  const res = await call("save-persona", { chatKey: chat648A, personaEnabled: true, personaText: "Кратко" });
+  assert.equal(res.ok, false);
+  const profile = await call("save-chat-agent-profile", { chatKey: chat648A, profile: { enabled: true } });
+  assert.equal(profile.ok, false);
+});
+
+test("6.4.8 Incomplete attachment-only input cannot implicitly erase a previous draft", async t => {
+  const { main } = await studioStorage648(t);
+  const chatKey = chat648A;
+  main.saveComposerDraft({ chatKey, text: "keep me" });
+  for (const extra of [{ hasUnresolvedAttachments: true }, { attachments: [{ name: "lost.txt" }] }]) {
+    const result = main.saveComposerDraft({ chatKey, text: "", ...extra });
+    assert.equal(result.ok, false);
+    assert.equal(main.getComposerDraftWithData(chatKey).draft.text, "keep me");
+  }
+  assert.equal(main.saveComposerDraft({ chatKey, text: "", attachments: [] }).ok, true);
+  assert.equal(main.getComposerDraftWithData(chatKey).draft, null);
+});
+
+test("6.4.8 Chat characters, strictness, drafts and pending edits survive loading a fresh instance", async t => {
+  const { main, call, dir } = await studioStorage648(t);
+  main.saveStudioSettings({ personaStrictMode: false });
+  for (const [chatKey, text, strict] of [[chat648A, "Кратко", undefined], [chat648B, "Подробно", true]]) {
+    const saved = await call("save-persona", { chatKey, personaEnabled: true, personaText: text, strict });
+    assert.equal(saved.ok, true);
+    assert.equal(main.saveComposerDraft({ chatKey, text }).ok, true);
+    assert.equal((await call("send-live-edit", { chatKey, text })).ok, true);
+  }
+  const handlers = new Map();
+  const fresh = loadI18nMainFresh(dir, { handle: (name, fn) => handlers.set(name, fn), removeHandler() {}, on() {} });
+  const freshUrl = "vscode-file://vscode-app/index.html";
+  const freshEv = { senderFrame: { url: freshUrl }, sender: { getURL: () => freshUrl } };
+  t.after(async () => { const clr = handlers.get("agy-studio:clear-live-edits"); if (clr) await clr(freshEv, { all: true }); });
+  await new Promise(resolve => setImmediate(resolve));
+  for (const [chatKey, expected, strict] of [[chat648B, "Подробно", true], [chat648A, "Кратко", false]]) {
+    const { chat } = await handlers.get("agy-studio:activate-chat")(undefined, { chatKey, skipQuota: true });
+    assert.equal(chat.personaEnabled, true);
+    assert.equal(chat.personaText, expected);
+    assert.equal(chat.personaStrict, strict);
+    assert.equal(fresh.getComposerDraftWithData(chatKey).draft.text, expected);
+    const { items } = await handlers.get("agy-studio:get-live-edits")(undefined, { chatKey });
+    assert.deepEqual(items.map(i => i.text), [expected]);
+  }
+});
+
+test("6.4.8 Reopen settings presets with all themes, gradients, fonts, corner presets and UI styles", async t => {
+  const { main, dir } = await studioStorage648(t);
+  const styles = require("../skills/rudex/resources/theme-engine").UI_STYLE_PRESETS;
+  const settingsPresets = THEME_PRESETS.map(({ id }, i) => ({
+    name: id, id: "p" + i, snapshot: {
+      dockPosition: "bottom-left", pinned: false, floatX: 0, floatY: 0, layoutMode: "floating",
+      appearance: {
+        presetId: id,
+        corners: { ...CORNER_PRESETS[i % CORNER_PRESETS.length] },
+        wallpaper: { type: "gradient", gradientPreset: GRADIENT_PRESETS[i % GRADIENT_PRESETS.length].id, posX: 0, posY: 100 },
+        typography: { uiFont: FONT_PRESETS.ui[i % FONT_PRESETS.ui.length].id, monoFont: FONT_PRESETS.mono[i % FONT_PRESETS.mono.length].id },
+        uiStyle: { preset: styles[i % styles.length].id },
+      },
+    },
+  }));
+  main.saveStudioSettings({ settingsPresets, activeSettingsPresetId: "p3" });
+  const fresh = loadI18nMainFresh(dir).loadStudioSettings();
+  assert.equal(fresh.activeSettingsPresetId, "p3");
+  assert.equal(fresh.settingsPresets.length, settingsPresets.length);
+  for (const { id, snapshot } of settingsPresets) {
+    const saved = fresh.settingsPresets.find(p => p.id === id).snapshot;
+    for (const key of ["dockPosition", "pinned", "floatX", "floatY", "layoutMode"]) assert.equal(saved[key], snapshot[key], key);
+    const a = saved.appearance;
+    assert.equal(a.presetId, snapshot.appearance.presetId);
+    for (const key of ["typography", "uiStyle", "wallpaper", "corners"]) {
+      for (const [field, value] of Object.entries(snapshot.appearance[key])) {
+        if (["id", "nameRu", "nameEn"].includes(field)) continue;
+        assert.equal(a[key][field], value, id + "." + key + "." + field);
+      }
+    }
+  }
+});
+
+async function studioPanel648(t, invoke) {
+  const { doc, win } = createMockDom();
+  const panel = createStudioPanel({
+    document: doc, window: win,
+    ipcRenderer: {
+      on() {}, removeListener() {},
+      async invoke(channel, payload) {
+        const response = invoke(channel.replace(/^agy-studio:/, ""), payload);
+        if (response !== undefined) return response;
+        return { ok: true, items: [], allItems: [] };
+      },
+    },
+  });
+  t.after(() => panel.destroy());
+  panel.init();
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  const root = doc.getElementById("rudex-studio-host").shadowRoot.querySelector(".studio-root");
+  function fire(type, id, value) {
+    const input = type === "input";
+    const el = doc.createElement(input ? "textarea" : "button");
+    el.setAttribute(input ? "data-role" : "data-action", id);
+    if (input) el.value = value;
+    else if (value) el.setAttribute("data-id", value);
+    root.appendChild(el);
+    try { root.dispatchEvent({ type, target: el }); } finally { root.removeChild(el); }
+  }
+  return { panel, fire, flush, win, html: () => root.querySelector(".modal-mount").innerHTML };
+}
+
+test("6.4.8 Delayed persona acknowledgement cannot replace newer edits", async t => {
+  const attempts = [];
+  let release;
+  const { panel, fire, flush } = await studioPanel648(t, (key, payload) => {
+    if (key !== "save-persona") return;
+    attempts.push(payload.personaText);
+    if (attempts.length === 1) return new Promise(resolve => { release = () => resolve({ ok: true, chat: payload }); });
+    return { ok: true, chat: payload };
+  });
+  panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+  fire("input", "personaEditor", "Короче");
+  fire("click", "save-persona");
+  fire("input", "personaEditor", "Ещё короче");
+  release();
+  await flush();
+  fire("click", "save-persona");
+  await flush();
+  assert.deepEqual(attempts, ["Короче", "Ещё короче"]);
+});
+
+test("6.4.8 Live edit popover keeps a new message typed during send and allows immediate retry on failure", async t => {
+  const sent = [];
+  let release;
+  const { panel, fire, flush } = await studioPanel648(t, (key, payload) => {
+    if (key !== "send-live-edit") return;
+    sent.push(payload.text);
+    if (sent.length === 1) return new Promise(resolve => { release = () => resolve({ ok: true, items: [] }); });
+    return { ok: sent.length > 2, items: [] };
+  });
+  panel.toggleLiveEditPopover();
+  fire("input", "liveEditInput", "первое");
+  fire("click", "send-live-edit");
+  fire("input", "liveEditInput", "второе");
+  release();
+  await flush();
+  fire("click", "send-live-edit");
+  await flush();
+  fire("click", "send-live-edit");
+  await flush();
+  assert.deepEqual(sent, ["первое", "второе", "второе"]);
+});
+
+test("6.4.8 Saving during navigation keeps the theme draft for retry if persistence fails", async t => {
+  const saved = [];
+  const { panel, fire, flush, html } = await studioPanel648(t, (key, payload) => {
+    if (key === "save-settings" && payload.appearance) {
+      saved.push(payload.appearance.presetId);
+      return { ok: saved.length > 1 };
+    }
+  });
+  panel.setOpen(true, { tab: "appearance", appSubTab: "theme", dockedRight: false });
+  fire("click", "select-theme-preset", "nordic-frost");
+  fire("click", "close-modal");
+  assert.ok(html().includes('data-action="dirty-nav-save"'));
+  fire("click", "dirty-nav-save");
+  await flush();
+  assert.ok(html().includes('data-id="nordic-frost"'));
+  fire("click", "close-modal");
+  assert.ok(html().includes('data-action="dirty-nav-save"'));
+  fire("click", "dirty-nav-save");
+  await flush();
+  assert.deepEqual(saved, ["nordic-frost", "nordic-frost"]);
+});
+
+test("6.4.8 No global clear without an explicit request and no updates from another chat", async t => {
+  const { call } = await studioStorage648(t);
+  const { entry } = await call("send-live-edit", { chatKey: chat648A, text: "original" });
+  assert.equal((await call("clear-live-edits", {})).ok, false);
+  assert.equal((await call("update-live-edit", { id: entry.id, text: "other", chatKey: chat648B })).ok, false);
+  assert.equal((await call("cancel-live-edit", { id: entry.id, chatKey: chat648B })).ok, false);
+  assert.deepEqual((await call("get-live-edits", { chatKey: chat648A })).items.map(i => i.text), ["original"]);
+  assert.equal((await call("clear-live-edits", { all: true })).ok, true);
+  assert.equal((await call("get-live-edits", { chatKey: chat648A })).items.length, 0);
+});
+
+test("6.4.8 Return to unsaved character and supplement after switching between two chats", async t => {
+  const saved = [];
+  const { panel, fire, flush, win } = await studioPanel648(t, (key, p) => {
+    if (key === "activate-chat") return { ok: true, chat: { personaText: "saved" } };
+    if (key === "save-persona" || key === "send-live-edit") saved.push([p.chatKey, p.personaText || p.text]);
+  });
+  const switchTo = async key => {
+    win.location.pathname = "/chat/" + key;
+    panel.pollStream();
+    await flush();
+  };
+  panel.setOpen(true, { tab: "persona", agentSub: "persona" });
+  for (const [key, name] of [[chat648A, "A"], [chat648B, "B"]]) {
+    await switchTo(key);
+    fire("input", "personaEditor", "character " + name);
+    fire("input", "liveEditInput", "edit " + name);
+  }
+  for (const key of [chat648A, chat648B]) {
+    await switchTo(key);
+    fire("click", "save-persona");
+    fire("click", "send-live-edit");
+    await flush();
+  }
+  assert.deepEqual(saved, [[chat648A, "character A"], [chat648A, "edit A"], [chat648B, "character B"], [chat648B, "edit B"]]);
+});

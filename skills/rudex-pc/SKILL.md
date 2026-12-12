@@ -21,6 +21,10 @@ description: >-
 > - **Zero hijack by default:** keep `background: true` (default). Pass **`background: false`** (always bound to `hwnd`/`window`) for **modifier hotkeys (`Ctrl+S`/`Ctrl+C`/`Ctrl+L`/`Alt+Tab`), `drag`, `move`, `hold`**, or when an unfocused Electron/Canvas/game/mirrored window ignores background `PostMessage` (watch for `bg_hint` in result).
 > - **Lazy MCP schema rule:** read `<appDataDir>/mcp/rudex_pc/<ToolName>.json` once via `read_file` before your first `call_mcp_tool` to `ServerName: "rudex_pc"`.
 
+## Verify progress
+
+After a partial batch, use the completed step count and a fresh observation to resume from the first unfinished action. A settled picture alone cannot confirm success. Check the expected window or text. On Unix, internal visual waits keep the coordinate scale of your last explicit screenshot.
+
 ## High-Speed Token-Efficient Loop
 
 1. **Observe compact once:** call `desktop_observe({ window: "<app>" })` (`format: "compact"` is now default; pass `format: "full"` for verbose lines) to get ultra-compact lines (`e1 Btn Save 420,180` — **~25–35% fewer wire bytes/tokens** than `full`, no quote/`WxH` bloat, cached 300ms; pass `fresh: true` to force live UIA3 walk). If `total_elements == 0`, check the returned `is_minimized`/`window_rect`/`hint` instead of retrying blindly.

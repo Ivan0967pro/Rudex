@@ -1465,26 +1465,30 @@ function patchDisconnectedPageJs(src, warnings) {
     `const crypto = __importStar(require("crypto"));\nconst i18nMain_1 = require("../i18nMain");`,
     "disconnectedPage.js require i18nMain",
     (text, warns) => {
-      const btnStep = tryReplaceExact(
-        text,
-        `const BUTTON_LABELS = {
-    reconnect: 'Reconnect',
-    stop: 'Stop Server',
-    close: 'Close',
-};`,
+      const btnRe = /const (BODY_BUTTON_LABELS|BUTTON_LABELS) = \{\r?\n    reconnect: 'Reconnect',\r?\n    stop: 'Stop Server',\r?\n    close: 'Close',\r?\n\};/;
+      const btnMatch = text.match(btnRe);
+      if (!btnMatch) {
+        warns.push("Optional patch target not found [disconnectedPage.js button labels]");
+        return text;
+      }
+      const btnConstName = btnMatch[1];
+      const withBtn = text.replace(
+        btnMatch[0],
         `function getButtonLabels() {
     return {
         reconnect: i18nMain_1.tr('Переподключиться', 'Reconnect'),
         stop: i18nMain_1.tr('Остановить сервер', 'Stop Server'),
         close: i18nMain_1.tr('Закрыть', 'Close'),
     };
-}`,
-        "disconnectedPage.js button labels",
-        warns
+}`
       );
-      if (!btnStep.applied) return text;
+      const isV240Body = btnConstName === "BODY_BUTTON_LABELS";
+      const actionsCall = isV240Body ? "bodyActionsOf(page)" : "actionsOf(page)";
+      const winCtrlBlock = isV240Body
+        ? `\n    const { style: windowControlsStyle, markup: windowControlsMarkup } = hasWindowControls(page)\n        ? (0, customWindowControls_1.windowControlsHtml)(fg, action)\n        : { style: '', markup: '' };`
+        : "";
       const bodyStep = tryReplaceExact(
-        btnStep.text,
+        withBtn,
         `    const title = restarting
         ? 'Restarting…'
         : connecting
@@ -1509,9 +1513,9 @@ function patchDisconnectedPageJs(src, warnings) {
                 : \`Agents keep running on \${host} unless its server stopped.\`;
     const action = (name) => \`\${ACTION_ORIGIN}/\${name}?page=\${encodeURIComponent(token)}\`;
     const spinner = connecting ? '<div class="spinner"></div>' : '';
-    const buttons = actionsOf(page)
-        .map((name) => \`<a class="button\${name === 'reconnect' ? ' primary' : ''}" href="\${action(name)}">\${BUTTON_LABELS[name]}</a>\`)
-        .join('');
+    const buttons = ${actionsCall}
+        .map((name) => \`<a class="button\${name === 'reconnect' ? ' primary' : ''}" href="\${action(name)}">\${${btnConstName}[name]}</a>\`)
+        .join('');${winCtrlBlock}
     const html = \`<!DOCTYPE html>
 <html lang="en">`,
         `    const title = restarting
@@ -1539,9 +1543,9 @@ function patchDisconnectedPageJs(src, warnings) {
     const action = (name) => \`\${ACTION_ORIGIN}/\${name}?page=\${encodeURIComponent(token)}\`;
     const spinner = connecting ? '<div class="spinner"></div>' : '';
     const buttonLabels = getButtonLabels();
-    const buttons = actionsOf(page)
+    const buttons = ${actionsCall}
         .map((name) => \`<a class="button\${name === 'reconnect' ? ' primary' : ''}" href="\${action(name)}">\${buttonLabels[name]}</a>\`)
-        .join('');
+        .join('');${winCtrlBlock}
     const html = \`<!DOCTYPE html>
 <html lang="\${i18nMain_1.getLocale()}">`,
         "disconnectedPage.js body + lang",
@@ -2200,4 +2204,5 @@ module.exports = {
   patchTrayJs,
   patchUpdaterJs,
   patchIpcHandlersJs,
+  patchDisconnectedPageJs,
 };

@@ -987,11 +987,9 @@ function buildAnimationPolishCss(rawOpt) {
 }
 .animate-slideIn {
   transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 170ms cubic-bezier(0.16, 1, 0.3, 1) !important;
-  will-change: opacity, transform;
 }
 .animate-overview-panel {
   transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1), transform 240ms cubic-bezier(0.16, 1, 0.3, 1) !important;
-  will-change: opacity, transform;
 }
 .agy-overlay, [data-hover-card-popup] {
   backface-visibility: hidden;
@@ -1006,7 +1004,6 @@ function buildAnimationPolishCss(rawOpt) {
 }
 .animate-slideIn, .animate-overview-panel {
   transition-duration: 100ms !important;
-  will-change: opacity, transform;
 }`);
   } else if (opt.animMode === "reduced") {
     lines.push(`
@@ -1991,10 +1988,12 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   let lastQuotaRpcSig = "";
   let lastQuotaRpcAt = 0;
   let quotaRpcSeq = 0;
+  let quotaPayloadObservedSeq = 0;
   let forceNextQuotaEmit = false;
   let lastObservedAccountEmail = "";
   let lastAccountEventAt = 0;
-  const QUOTA_REQ_TTL_MS = 2 * 60 * 1000;
+  const QUOTA_REQ_TTL_MS = 60 * 60 * 1000;
+  const WS_PENDING_TTL_MS = 2 * 60 * 1000;
   let quotaSlotEpoch = 0;
   const MAX_SAFE_HEADERS = 24;
   const MAX_HEADER_VAL_LEN = 4096;
@@ -2018,23 +2017,24 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       snap.bodyPending = null;
     } catch (_we) {}
   };
-  const isQuotaReqFresh = (rec, nowMs) => Boolean(rec && typeof rec.savedAt === "number" && (nowMs - rec.savedAt) <= QUOTA_REQ_TTL_MS);
+  const isQuotaReqFresh = (rec, nowMs, ttlMs) => Boolean(rec && typeof rec.savedAt === "number" && (nowMs - rec.savedAt) <= (ttlMs || QUOTA_REQ_TTL_MS));
   const pruneExpiredQuotaReqs = () => {
     const now = Date.now();
     for (const k of Object.keys(observedQuotaFetchReqs)) {
-      if (!isQuotaReqFresh(observedQuotaFetchReqs[k], now)) {
+      if (!isQuotaReqFresh(observedQuotaFetchReqs[k], now, QUOTA_REQ_TTL_MS)) {
         wipeQuotaReqSnap(observedQuotaFetchReqs[k]);
         delete observedQuotaFetchReqs[k];
       }
     }
     for (const k of Object.keys(observedQuotaWsReqs)) {
       const rec = observedQuotaWsReqs[k];
-      if (!isQuotaReqFresh(rec, now) || !rec.ws || rec.ws.readyState === 2 || rec.ws.readyState === 3) {
+      // Connect-WS slot holds no HTTP auth headers (only live loopback socket + procedure) and stays valid for the whole open socket lifetime until close or account switch.
+      if (!rec || !rec.ws || rec.ws.readyState === 2 || rec.ws.readyState === 3) {
         delete observedQuotaWsReqs[k];
       }
     }
     for (const [sid, rec] of wsPendingRpcByStreamId.entries()) {
-      if (!isQuotaReqFresh(rec, now)) wsPendingRpcByStreamId.delete(sid);
+      if (!isQuotaReqFresh(rec, now, WS_PENDING_TTL_MS)) wsPendingRpcByStreamId.delete(sid);
     }
   };
   const QUOTA_PAYLOAD_RE = /remaining(?:Fraction|_fraction|Percentage|_percentage|Percent|_percent|Pct|_pct)|percent(?:Remaining|_remaining)|used(?:Percentage|_percentage|Percent|_percent|Fraction|_fraction)|quota(?:Info|_info|Pools|_pools|Buckets|_buckets|Status|_status|Summary|_summary)|refreshWindowLabel|refresh_window_label|bucketId|bucket_id|rateLimits|rate_limits|modelQuotas|model_quotas|clientModelConfigs|client_model_configs|cascadeModelConfigData|cascade_model_config_data|availableModels|available_models|usageLimits|usage_limits|userStatus|user_status|authStatus|auth_status/;
@@ -2278,13 +2278,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               }
               return false;
             }
-            const beforeSeq = quotaRpcSeq;
+            // Sliding TTL refresh for valid loopback session token
+            if (observedQuotaFetchReqs[slot] === req) req.savedAt = Date.now();
+            const beforeObsSeq = quotaPayloadObservedSeq;
             const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "").toLowerCase() : "";
             const cloned = res.clone();
             if ((ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1) && typeof cloned.arrayBuffer === "function") {
-              return cloned.arrayBuffer().then((ab) => { observeQuotaBuffer(ab); return quotaRpcSeq > beforeSeq; }).catch(() => false);
+              return cloned.arrayBuffer().then((ab) => { observeQuotaBuffer(ab); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
             }
-            return cloned.text().then((txt) => { observeQuotaJsonText(txt); return quotaRpcSeq > beforeSeq; }).catch(() => false);
+            return cloned.text().then((txt) => { observeQuotaJsonText(txt); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
           }).catch(() => false)
         );
       }
@@ -2298,7 +2300,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         tasks.push(
           new Promise((resolve) => {
             try {
-              const beforeSeq = quotaRpcSeq;
+              const beforeObsSeq = quotaPayloadObservedSeq;
               const sid = "rudex-q-" + Date.now() + "-" + (++syntheticQuotaWsSeq);
               addBoundedSet(syntheticQuotaWsStreamIds, sid, 64);
               addBoundedSet(quotaWsStreamIds, sid, 64);
@@ -2311,15 +2313,19 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               origWsSendRef.call(rec.ws, startFrame);
               if (_setTimeout) {
                 safeSetTimeout(() => {
-                  resolve(quotaRpcSeq > beforeSeq);
-                }, 900);
-                // Retain synthetic streamId longer so slow (>900ms) server replies never leak into host WS router
+                  const ok = quotaPayloadObservedSeq > beforeObsSeq;
+                  if (ok) rec.savedAt = Date.now();
+                  resolve(ok);
+                }, 1400);
+                // Retain synthetic streamId longer so slow (>1400ms) server replies never leak into host WS router
                 safeSetTimeout(() => {
                   syntheticQuotaWsStreamIds.delete(sid);
                   quotaWsStreamIds.delete(sid);
                 }, 15000);
               } else {
-                resolve(quotaRpcSeq > beforeSeq);
+                const ok = quotaPayloadObservedSeq > beforeObsSeq;
+                if (ok) rec.savedAt = Date.now();
+                resolve(ok);
               }
             } catch (_wsErr) {
               resolve(false);
@@ -2344,6 +2350,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     }
     const extracted = extractQuotaFromRpcPayload(parsed, Date.now(), cfg.locale || "ru");
     if (!extracted) return;
+    quotaPayloadObservedSeq += 1;
     if (!extracted.accountEmail && lastObservedAccountEmail) {
       extracted.accountEmail = lastObservedAccountEmail;
     }
@@ -2450,13 +2457,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         }
         return out;
       };
-      const maybeSaveSnap = (beforeSeq, sampleTxt) => {
+      const maybeSaveSnap = (beforeObsSeq, sampleTxt) => {
         if (!pendingSnap) return;
         if (isPatchDisabled() || pendingSnap.epoch !== quotaSlotEpoch) {
           wipeQuotaReqSnap(pendingSnap);
           return;
         }
-        if (quotaRpcSeq > beforeSeq) {
+        if (quotaPayloadObservedSeq > beforeObsSeq) {
           const isFull = typeof sampleTxt === "string" && sampleTxt.indexOf("buckets") !== -1 && sampleTxt.indexOf("groups") !== -1;
           saveObservedQuotaFetchSnap(isFull ? "summary" : "status", pendingSnap, false);
         }
@@ -2511,10 +2518,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                       if (len > 2500000) { malformed = true; break; }
                       if (offset + 5 + len > merged.byteLength) break;
                       if ((flags & 1) === 0) {
-                        const beforeSeq = quotaRpcSeq;
+                        const beforeObsSeq = quotaPayloadObservedSeq;
                         const frameTxt = dec.decode(merged.subarray(offset + 5, offset + 5 + len));
                         observeQuotaJsonText(frameTxt);
-                        maybeSaveSnap(beforeSeq, frameTxt);
+                        maybeSaveSnap(beforeObsSeq, frameTxt);
                       }
                       offset += 5 + len;
                       frames += 1;
@@ -2550,9 +2557,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 if (nlIdx !== -1) {
                   const ready = txtBuf.slice(0, nlIdx);
                   txtBuf = txtBuf.slice(nlIdx + 1);
-                  const beforeSeq = quotaRpcSeq;
+                  const beforeObsSeq = quotaPayloadObservedSeq;
                   observeQuotaJsonText(ready);
-                  maybeSaveSnap(beforeSeq, ready);
+                  maybeSaveSnap(beforeObsSeq, ready);
                 }
               }
             }
@@ -2560,13 +2567,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               if (isFramed && binTotalBytes >= 12) {
                 const finalBuf = mergeBinChunks();
                 resetBinBuf();
-                const beforeSeq = quotaRpcSeq;
+                const beforeObsSeq = quotaPayloadObservedSeq;
                 observeQuotaBuffer(finalBuf);
-                maybeSaveSnap(beforeSeq, "");
+                maybeSaveSnap(beforeObsSeq, "");
               } else if (!isFramed && txtBuf.trim()) {
-                const beforeSeq = quotaRpcSeq;
+                const beforeObsSeq = quotaPayloadObservedSeq;
                 observeQuotaJsonText(txtBuf);
-                maybeSaveSnap(beforeSeq, txtBuf);
+                maybeSaveSnap(beforeObsSeq, txtBuf);
               }
               return;
             }
@@ -3470,6 +3477,16 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (!ws || ws.__rudexMsgWrapped) return;
         ws.__rudexMsgWrapped = true;
         ws.addEventListener("close", () => {
+          try {
+            for (const k of Object.keys(observedQuotaWsReqs)) {
+              if (observedQuotaWsReqs[k] && observedQuotaWsReqs[k].ws === ws) {
+                delete observedQuotaWsReqs[k];
+              }
+            }
+            for (const [sid, rec] of wsPendingRpcByStreamId.entries()) {
+              if (rec && rec.ws === ws) wsPendingRpcByStreamId.delete(sid);
+            }
+          } catch (_cw) {}
           let shouldResume = false;
           if (cloudStreamsById.size > 0) {
             for (const st of Array.from(cloudStreamsById.values())) {
@@ -3534,9 +3551,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           wsPendingRpcByStreamId.delete(sid);
           return;
         }
-        const beforeSeq = quotaRpcSeq;
+        const beforeObsSeq = quotaPayloadObservedSeq;
         observeQuotaJsonText(rawStr);
-        if (wsPendingRpcByStreamId.size > 0 && quotaRpcSeq > beforeSeq) {
+        if (wsPendingRpcByStreamId.size > 0 && quotaPayloadObservedSeq > beforeObsSeq) {
           try {
             const pend = wsPendingRpcByStreamId.get(sid);
             if (pend) {
@@ -4273,9 +4290,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                       if (rudexPendingFetchSnap) wipeQuotaReqSnap(rudexPendingFetchSnap);
                       return;
                     }
-                    const beforeSeq = quotaRpcSeq;
+                    const beforeObsSeq = quotaPayloadObservedSeq;
                     observeQuotaBuffer(ab);
-                    if (rudexPendingFetchSnap && quotaRpcSeq > beforeSeq) {
+                    if (rudexPendingFetchSnap && quotaPayloadObservedSeq > beforeObsSeq) {
                       saveObservedQuotaFetchSnap("summary", rudexPendingFetchSnap, true);
                     }
                   }).catch(() => {});
@@ -4285,9 +4302,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                       if (rudexPendingFetchSnap) wipeQuotaReqSnap(rudexPendingFetchSnap);
                       return;
                     }
-                    const beforeSeq = quotaRpcSeq;
+                    const beforeObsSeq = quotaPayloadObservedSeq;
                     observeQuotaJsonText(txt);
-                    if (rudexPendingFetchSnap && quotaRpcSeq > beforeSeq) {
+                    if (rudexPendingFetchSnap && quotaPayloadObservedSeq > beforeObsSeq) {
                       const isFullSummary = txt.indexOf("buckets") !== -1 && txt.indexOf("groups") !== -1;
                       saveObservedQuotaFetchSnap(isFullSummary ? "summary" : "status", rudexPendingFetchSnap, false);
                     }

@@ -3719,13 +3719,17 @@ function saveStudioSettings(patch) {
     });
   }
   const next = sanitizeStudioSettings(Object.assign({}, current, pObj));
-  studioSettingsCache = next;
   try {
     const sp = getStudioSettingsPath();
     writeJsonAtomic(sp, next);
+    studioSettingsCache = next;
     try { studioSettingsMtimeMs = fs.statSync(sp).mtimeMs || Date.now(); } catch { studioSettingsMtimeMs = Date.now(); }
   } catch (err) {
+    // Only durable settings may drive broadcasts, runtime flags or media cleanup.
+    studioSettingsCache = current;
+    studioSettingsMtimeMs = -1;
     console.warn("[Rudex] Failed to persist studio settings:", err && err.message ? err.message : err);
+    return null;
   }
   if (Object.prototype.hasOwnProperty.call(pObj, "thinkingTranslatorUrl")) {
     thinkingTranslatorInstance = null;
@@ -4270,10 +4274,10 @@ function saveStudioChatsStore(storeObj) {
     activeAgentsMdChatKey: typeof s.activeAgentsMdChatKey === "string" ? s.activeAgentsMdChatKey : "",
     lastActiveChatKey: effLastActive,
   };
-  studioChatsCache = payload;
   try {
     const p = getStudioChatsPath();
     writeJsonAtomic(p, payload);
+    studioChatsCache = payload;
     try {
       const st = fs.statSync(p);
       studioChatsMtimeMs = st.mtimeMs;
@@ -4285,7 +4289,12 @@ function saveStudioChatsStore(storeObj) {
       studioChatsSize = -1;
     }
   } catch (err) {
+    // Callers can mutate the cached record before writing. Drop the whole
+    // snapshot on failure so reloading never confirms a phantom character.
+    studioChatsCache = null;
+    studioChatsMtimeMs = studioChatsCtimeMs = studioChatsSize = -1;
     console.warn("[Rudex] Failed to persist studio chats:", err && err.message ? err.message : err);
+    return null;
   }
   syncPersonaActiveFlag(payload);
   invalidateQuotaSummaryCache(false);
@@ -4349,7 +4358,7 @@ function saveStudioChats(chatsMap) {
     }
   }
   baseStore.chats = merged;
-  return saveStudioChatsStore(baseStore).chats;
+  return (saveStudioChatsStore(baseStore) || loadStudioChatsStore()).chats;
 }
 
 function formatPersonaRuleContent(trimmed, usePlugin, strictMode) {
@@ -6052,7 +6061,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.6");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.7");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -7970,6 +7979,7 @@ function readLiveEditDir(dirPath) {
 }
 
 function pruneUnreferencedLiveEditMedia(items) {
+  if (hasInflightLiveEditQueueClaims(getLiveEditsQueueDir())) return;
   const mediaDir = getLiveEditsMediaDir();
   if (!fs.existsSync(mediaDir)) return;
   const used = new Set();
@@ -7998,6 +8008,7 @@ function pruneUnreferencedLiveEditMedia(items) {
 
 function hydrateLiveEditAudioPreviews(items) {
   const MAX_AUDIO_PREVIEW_BYTES = 5 * 1024 * 1024;
+  let previewBudget = 12 * 1024 * 1024;
   return (Array.isArray(items) ? items : []).map((it) => {
     if (!it || !Array.isArray(it.files) || it.files.length === 0) return it;
     let changed = false;
@@ -8009,7 +8020,8 @@ function hydrateLiveEditAudioPreviews(items) {
       try {
         if (!fs.existsSync(fl.path)) return fl;
         const st = fs.statSync(fl.path);
-        if (!st.isFile() || st.size <= 0 || st.size > MAX_AUDIO_PREVIEW_BYTES) return fl;
+        if (!st.isFile() || st.size <= 0 || st.size > MAX_AUDIO_PREVIEW_BYTES || st.size > previewBudget) return fl;
+        previewBudget -= st.size;
         const effMime = inferLiveEditAudioMime(fl.name || fl.path, mime);
         const b64 = fs.readFileSync(fl.path).toString("base64");
         changed = true;
@@ -8042,17 +8054,18 @@ function recoverStaleLiveEditPromotes(queueDir, nowMs = Date.now(), staleMs = LI
     const names = fs.readdirSync(queueDir);
     for (let i = 0; i < names.length; i += 1) {
       const name = names[i];
-      const m = /^(.+\.json)\.(?:promote|claim-expire|tmp-edit)-(\d+)-[a-z0-9]+$/i.exec(name);
+      const m = /^(.+\.json)\.(?:promote|claim-expire|claim-cancel|claim-edit|tmp-edit)-(\d+)-[a-z0-9]+$/i.exec(name);
       if (!m) continue;
       const claimFull = path.join(queueDir, name);
       const baseFull = path.join(queueDir, m[1]);
       const ownerPid = Number(m[2]);
+      const isCancelClaim = /\.json\.claim-cancel-/i.test(name);
       try {
         const st = fs.statSync(claimFull);
         const ageMs = nowMs - (st.mtimeMs || 0);
         const ownerDead = ownerPid > 0 && ownerPid !== process.pid && !isProcessAliveSafe(ownerPid);
         if (!ownerDead && ageMs < staleMs) continue;
-        if (fs.existsSync(baseFull)) {
+        if (isCancelClaim || fs.existsSync(baseFull)) {
           fs.unlinkSync(claimFull);
         } else {
           fs.renameSync(claimFull, baseFull);
@@ -8072,7 +8085,7 @@ function hasInflightLiveEditQueueClaims(queueDir) {
   try {
     const names = fs.readdirSync(queueDir);
     for (let i = 0; i < names.length; i += 1) {
-      if (/\.json\.(?:claim|claim-expire|promote|tmp-edit)-\d+-[a-z0-9]+$/i.test(names[i])) return true;
+      if (/\.json\.(?:claim|claim-expire|claim-cancel|claim-edit|promote|tmp-edit)-\d+-[a-z0-9]+$/i.test(names[i])) return true;
     }
   } catch {}
   return false;
@@ -8142,29 +8155,38 @@ function loadAllLiveEdits() {
   if (!hasAnyPendingOrClaimed) {
     stopLiveEditWatchers();
   }
-  return { items: hydrateLiveEditAudioPreviews(all.slice(-40)), hasPending: pendingItems.length > 0 };
+  // Archive limits are independent from the queue. The cleanup pass must
+  // always see every outstanding media reference, even in a very busy chat.
+  return { items: all, hasPending: pendingItems.length > 0 };
+}
+
+function liveEditOwner(item) {
+  // normalizeChatKey("") is "__new__". Empty delivery IDs are not owners!
+  const delivered = typeof item.deliveredConversationId === "string" ? item.deliveredConversationId.trim() : "";
+  return normalizeChatKey(delivered || item.chatKey || item.conversationId);
+}
+
+function recentLiveEdits(items, limit) {
+  const all = Array.isArray(items) ? items : [];
+  return all.filter((x, i) => x && (x.status === "pending" || i >= all.length - limit));
 }
 
 function filterLiveEditsForChat(items, chatKey) {
   const norm = normalizeChatKey(chatKey);
-  const all = Array.isArray(items) ? items : [];
-  if (!norm || norm === "__new__") {
-    return all.filter((x) => x && (x.chatKey === "__new__" || x.fallbackAny)).slice(-20);
-  }
-  return all.filter((x) => {
-    if (!x) return false;
-    const xk = normalizeChatKey(x.chatKey);
-    const dk = normalizeChatKey(x.deliveredConversationId);
-    return xk === norm || dk === norm || (x.fallbackAny && x.status === "pending");
-  }).slice(-20);
+  const own = (Array.isArray(items) ? items : []).filter(x => x && liveEditOwner(x) === norm);
+  return hydrateLiveEditAudioPreviews(recentLiveEdits(own, 20));
+}
+
+function liveEditView(items, key) {
+  return { chatKey: key, items: filterLiveEditsForChat(items, key), allItems: recentLiveEdits(items, 30) };
 }
 
 function broadcastLiveEditsChanged(items) {
-  const list = Array.isArray(items) ? items.slice(-30) : [];
+  const list = recentLiveEdits(items, 30);
   const sig = list.map((x) => `${x.id}:${x.chatKey || ""}:${x.status}:${x.urgent ? 1 : 0}:${x.superseded ? 1 : 0}:${(x.text || "").length}:${x.deliveredAt || 0}:${x.updatedAt || 0}`).join("|");
   if (sig === liveEditLastBroadcastSig) return;
   liveEditLastBroadcastSig = sig;
-  const payload = { items: list };
+  const payload = { items: hydrateLiveEditAudioPreviews(list) };
   try {
     for (const wc of webContents.getAllWebContents()) {
       if (wc && !wc.isDestroyed()) {
@@ -8755,7 +8777,7 @@ function saveComposerDraft(payload) {
   for (let i = 0; i < rawAtts.length; i += 1) {
     const att = rawAtts[i];
     const du = att && typeof att.dataUrl === "string" ? att.dataUrl : "";
-    const duSig = du.length > 0 ? `${du.length}:${du.slice(0, 64)}:${du.slice(-48)}` : "";
+    const duSig = du ? `${att.name || ""}:${du}` : "";
     if (duSig) {
       if (seenDataUrlSigs.has(duSig)) continue;
       seenDataUrlSigs.add(duSig);
@@ -8786,6 +8808,10 @@ function saveComposerDraft(payload) {
     }
   }
   if (!hasMeaningfulDraftText(text) && savedAtts.length === 0) {
+    // A still-loading or failed attachment is not an explicit clear.
+    if (!isEmptyInput) {
+      return { ok: false, error: "DRAFT_ATTACHMENTS_UNAVAILABLE", draft: store.drafts[key] || null };
+    }
     const hadAny = deleteDraftKeyAndAliases(store.drafts, key);
     if (hadAny) {
       const delRes = persistComposerDraftsStore(store);
@@ -8938,6 +8964,9 @@ function clearComposerDraft(payload) {
   }
   const key = normalizeChatKey(p.chatKey);
   const prevMeta = composerDraftMetaByKey.get(key) || null;
+  if (reqRev !== null && prevMeta && prevMeta.lastRev !== null && reqRev < prevMeta.lastRev) {
+    return { ok: true, stale: true, draftCount: Object.keys(store.drafts || {}).length };
+  }
   if (deleteDraftKeyAndAliases(store.drafts, key)) {
     const res = persistComposerDraftsStore(store);
     if (!res || res.ok === false) {
@@ -9007,13 +9036,22 @@ function recordInputHistoryItem(payload) {
   const store = loadInputHistoryStore();
   const now = Date.now();
 
-  // Deduplicate rapid double-capture (e.g. Enter + click or live-edit) within 2.5s
+  if (store._readFailed) return { ok: false, error: "HISTORY_STORE_READ_FAILED" };
+  // Only deduplicate the same capture within one chat. Filenames alone
+  // cannot distinguish two screenshots or two edits of the same file.
+  const key = normalizeChatKey(p.chatKey);
+  const source = p.source === "live-edit" ? "live-edit" : "chat";
+  const signatures = rawAtts.map(a => a && a.dataUrl && typeof a.dataUrl === "string"
+    ? crypto.createHash("sha256").update(a.dataUrl).digest("hex") : "");
   const head = store.items[0];
-  if (head && now - (Number(head.createdAt) || 0) < 2500) {
+  const age = head ? now - (Number(head.createdAt) || 0) : -1;
+  if (head && head.chatKey === key && head.source === source && age >= 0 && age < 2500) {
     const sameText = String(head.text || "") === text;
     const headNames = (Array.isArray(head.attachments) ? head.attachments : []).map((a) => a.name).join("|");
     const newNames = rawAtts.map((a) => sanitizeAttachmentFileName(a && a.name, "")).join("|");
-    if (sameText && (headNames === newNames || (!headNames && !newNames))) {
+    const sameFiles = (head.attachments || []).length === rawAtts.length &&
+      signatures.every((sig, i) => sig && head.attachments[i].captureHash === sig);
+    if (sameText && headNames === newNames && sameFiles) {
       return { ok: true, deduplicated: true, item: head };
     }
   }
@@ -9023,7 +9061,7 @@ function recordInputHistoryItem(payload) {
   const savedAtts = [];
   for (let i = 0; i < rawAtts.length; i += 1) {
     const saved = saveAttachmentPayloadToDir(rawAtts[i], histDir, "ih", i, [draftDir]);
-    if (saved) savedAtts.push(saved);
+    if (saved) savedAtts.push(signatures[i] ? { ...saved, captureHash: signatures[i] } : saved);
   }
   if (!text && savedAtts.length === 0) {
     return { ok: false, error: "EMPTY_HISTORY_ITEM" };
@@ -9114,13 +9152,13 @@ function deleteInputHistoryItem(id) {
   const store = loadInputHistoryStore();
   if (!targetId) return { ok: false };
   store.items = (store.items || []).filter((it) => it && it.id !== targetId);
-  persistInputHistoryStore(store);
-  return getInputHistoryForUi();
+  const saved = persistInputHistoryStore(store);
+  return saved.ok ? getInputHistoryForUi() : { ok: false, error: saved.error };
 }
 
 function clearInputHistory() {
-  persistInputHistoryStore({ version: 1, items: [] });
-  return getInputHistoryForUi();
+  const saved = persistInputHistoryStore({ version: 1, items: [] });
+  return saved.ok ? getInputHistoryForUi() : { ok: false, error: saved.error };
 }
 
 function copyFileToWindowsClipboard(fullPath) {
@@ -10780,7 +10818,7 @@ function registerI18nIpc() {
     return getStudioState(key, lwQuota ? { lightweightQuota: true } : undefined);
   });
   handleTrustedStudioIpc("agy-studio:save-settings", (_event, patch) => {
-    saveStudioSettings(patch);
+    if (!saveStudioSettings(patch)) return { ok: false, error: "SETTINGS_WRITE_FAILED" };
     if (patch && patch.quotaAutomation) {
       try { syncWindowsOfflineQuotaTask(false); } catch {}
     }
@@ -10863,7 +10901,7 @@ function registerI18nIpc() {
         : (existingPendingPersona && typeof existingPendingPersona.activePreset === "string" && existingPendingPersona.activePreset ? existingPendingPersona.activePreset : "custom");
       const effPersonaStrict = dpEnabled
         ? dp.personaStrict !== false
-        : (existingPendingPersona ? existingPendingPersona.strict !== false : true);
+        : (existingPendingPersona ? existingPendingPersona.strict !== false : loadStudioSettings().personaStrictMode !== false);
       const dap = p.clearDraftAgentProfile === true
         ? null
         : (p.draftAgentProfile && typeof p.draftAgentProfile === "object" ? sanitizeAgentProfile(p.draftAgentProfile) : null);
@@ -11163,9 +11201,9 @@ function registerI18nIpc() {
     const titleStr = typeof p.title === "string" ? p.title.trim().slice(0, 80) : "";
     const enabled = Boolean(p.personaEnabled);
     let text = typeof p.personaText === "string" ? p.personaText : "";
-    const strictMode = p.strict !== false;
     const presetId = typeof p.personaActivePreset === "string" && p.personaActivePreset ? p.personaActivePreset : "custom";
     const curGlobal = loadStudioSettings();
+    const strictMode = typeof p.strict === "boolean" ? p.strict : curGlobal.personaStrictMode !== false;
     if (enabled && !text.trim() && presetId !== "custom") {
       const presetPool = Array.isArray(p.customPresets) && p.customPresets.length > 0
         ? p.customPresets
@@ -11183,12 +11221,12 @@ function registerI18nIpc() {
       settingsPatch.personaEnabled = false;
       settingsPatch.personaText = "";
     }
-    if (Object.keys(settingsPatch).length > 0) {
-      saveStudioSettings(settingsPatch);
-    }
     const syncRes = syncPersonaRuleFile(enabled, text, strictMode);
     if (!syncRes.ok) {
       return { ok: false, error: syncRes.error || "SAVE_FAILED", byteLength: syncRes.byteLength, exists: syncRes.exists, rulePath: syncRes.rulePath, state: getStudioState(key) };
+    }
+    if (Object.keys(settingsPatch).length > 0 && !saveStudioSettings(settingsPatch)) {
+      return { ok: false, error: "SETTINGS_WRITE_FAILED" };
     }
     const activeEnabled = enabled && syncRes.exists;
     // Bypass mtime cache so concurrent writes from rudex-hook.js are never clobbered
@@ -11273,7 +11311,7 @@ function registerI18nIpc() {
     }
     store.activeAgentsMdChatKey = activeEnabled && text.trim() ? key : "";
     store.lastActiveChatKey = key;
-    saveStudioChatsStore(store);
+    if (!saveStudioChatsStore(store)) return { ok: false, error: "CHAT_WRITE_FAILED" };
     const state = getStudioState(key);
     broadcastStudioSettings(state);
     return { ok: true, exists: syncRes.exists, byteLength: syncRes.byteLength, rulePath: syncRes.rulePath, chatKey: key, chat: chatRec, state };
@@ -11501,7 +11539,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.6",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.7",
         outPath,
       });
       return res;
@@ -11992,31 +12030,37 @@ function registerI18nIpc() {
     const key = normalizeChatKey(p.chatKey);
     return {
       ok: true,
-      chatKey: key,
-      items: filterLiveEditsForChat(items, key),
-      allItems: items.slice(-30),
+      ...liveEditView(items, key),
     };
   });
   handleTrustedStudioIpc("agy-studio:send-live-edit", (_event, payload) => {
+    const staged = [];
+    let committed = false;
     try {
       const p = payload && typeof payload === "object" ? payload : {};
       const hasExplicitChatKey = typeof p.chatKey === "string" && p.chatKey.trim().length > 0;
       const key = hasExplicitChatKey
         ? normalizeChatKey(p.chatKey)
         : normalizeChatKey(lastActiveChatKey);
-      const text = typeof p.text === "string" ? p.text.trim().slice(0, 8000) : "";
+      const text = typeof p.text === "string" ? p.text.trim() : "";
+      if (text.length > 8000) return { ok: false, error: "LIVE_EDIT_TOO_LONG" };
+      if ((Array.isArray(p.images) && p.images.length > 6) || (Array.isArray(p.files) && p.files.length > 6)) {
+        return { ok: false, error: "TOO_MANY_ATTACHMENTS" };
+      }
       const rawImgs = Array.isArray(p.images) ? p.images.slice(0, 6) : [];
       const savedImgs = [];
       const seenImgSigs = new Set();
       for (let i = 0; i < rawImgs.length; i += 1) {
         const ri = rawImgs[i];
         const sig = ri && typeof ri === "object"
-          ? (typeof ri.sourcePath === "string" && ri.sourcePath ? `src:${ri.sourcePath}` : (typeof ri.dataUrl === "string" ? `du:${ri.dataUrl.length}:${ri.dataUrl.slice(0, 128)}:${ri.dataUrl.slice(-64)}` : ""))
+          ? (typeof ri.sourcePath === "string" && ri.sourcePath ? `src:${ri.sourcePath}` : (typeof ri.dataUrl === "string" ? ri.dataUrl : ""))
           : "";
         if (sig && seenImgSigs.has(sig)) continue;
         if (sig) seenImgSigs.add(sig);
         const saved = saveLiveEditImagePayload(ri, i);
-        if (saved) savedImgs.push(saved);
+        if (!saved) return { ok: false, error: "ATTACHMENT_UNAVAILABLE" };
+        staged.push(saved.path);
+        savedImgs.push(saved);
       }
       const rawFiles = Array.isArray(p.files) ? p.files.slice(0, 6) : [];
       const savedFiles = [];
@@ -12024,12 +12068,14 @@ function registerI18nIpc() {
       for (let i = 0; i < rawFiles.length; i += 1) {
         const rf = rawFiles[i];
         const sig = rf && typeof rf === "object" && typeof rf.dataUrl === "string"
-          ? `fdu:${rf.name || ""}:${rf.dataUrl.length}:${rf.dataUrl.slice(0, 128)}:${rf.dataUrl.slice(-64)}`
+          ? `fdu:${rf.name || ""}:${rf.dataUrl}`
           : "";
         if (sig && seenFileSigs.has(sig)) continue;
         if (sig) seenFileSigs.add(sig);
         const saved = saveLiveEditFilePayload(rf, i);
-        if (saved) savedFiles.push(saved);
+        if (!saved) return { ok: false, error: "ATTACHMENT_UNAVAILABLE" };
+        staged.push(saved.path);
+        savedFiles.push(saved);
       }
       if (!text && savedImgs.length === 0 && savedFiles.length === 0) {
         return { ok: false, error: "EMPTY_LIVE_EDIT" };
@@ -12063,6 +12109,7 @@ function registerI18nIpc() {
       const queueDir = getLiveEditsQueueDir();
       fs.mkdirSync(queueDir, { recursive: true });
       writeJsonAtomic(path.join(queueDir, editId + ".json"), entry);
+      committed = true;
       // Touch pending.flag synchronously BEFORE archive hydration so concurrent PreToolUse/PreInvocation hooks see the edit immediately
       try {
         const flagPath = getLiveEditsFlagPath();
@@ -12075,11 +12122,14 @@ function registerI18nIpc() {
       return {
         ok: true,
         entry,
-        items: filterLiveEditsForChat(items, key),
-        allItems: items.slice(-30),
+        ...liveEditView(items, key),
       };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : "SEND_LIVE_EDIT_FAILED" };
+    } finally {
+      if (!committed) for (const file of staged) {
+        try { fs.unlinkSync(file); } catch {}
+      }
     }
   });
   handleTrustedStudioIpc("agy-studio:pick-live-edit-images", async () => {
@@ -12130,26 +12180,26 @@ function registerI18nIpc() {
   handleTrustedStudioIpc("agy-studio:clear-live-edits", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
     const key = normalizeChatKey(p.chatKey);
-    const clearAll = p.all === true || !p.chatKey;
+    const clearAll = p.all === true;
+    if (!clearAll && (typeof p.chatKey !== "string" || !p.chatKey.trim())) {
+      return { ok: false, error: "CHAT_REQUIRED" };
+    }
+    let failed = false;
     const dirs = [getLiveEditsQueueDir(), getLiveEditsDeliveredDir(), getLiveEditsExpiredDir()];
-    const isUnpromotedTarget = !key || key === "__new__" || key.startsWith("chat-");
     for (const dir of dirs) {
       const ents = readLiveEditDir(dir);
       for (const ent of ents) {
         const x = ent.item;
-        const xk = normalizeChatKey(x.chatKey);
-        const dk = normalizeChatKey(x.deliveredConversationId);
-        const isUnpromoted = !xk || xk === "__new__" || xk.startsWith("chat-");
-        const matchChat = xk === key || dk === key || (isUnpromotedTarget && x.fallbackAny === true && isUnpromoted && x.status === "pending");
+        const matchChat = liveEditOwner(x) === key;
         if (clearAll || matchChat) {
-          try { fs.unlinkSync(ent.fullPath); } catch {}
+          try { fs.unlinkSync(ent.fullPath); } catch (err) { if (!err || err.code !== "ENOENT") failed = true; }
         }
       }
     }
     const { items } = loadAllLiveEdits();
     pruneUnreferencedLiveEditMedia(items);
     broadcastLiveEditsChanged(items);
-    return { ok: true, items: filterLiveEditsForChat(items, key), allItems: items.slice(-30) };
+    return { ok: !failed, error: failed ? "CLEAR_FAILED" : "", ...liveEditView(items, key) };
   });
   handleTrustedStudioIpc("agy-studio:get-update-state", () => getPublicUpdateState());
   handleTrustedStudioIpc("agy-studio:check-updates", async (_event, payload) => {
@@ -12322,30 +12372,80 @@ function registerI18nIpc() {
       };
     }
   });
+  const hydrateLiveEditForRestore = (rawItem) => {
+    if (!rawItem || typeof rawItem !== "object") return null;
+    const out = Object.assign({}, rawItem);
+    const mediaDir = path.resolve(getLiveEditsMediaDir());
+    let totalBytes = 0;
+    const MAX_RESTORE_BYTES = 12 * 1024 * 1024;
+    const hydrateArr = (arr, isImg) => {
+      if (!Array.isArray(arr) || arr.length === 0) return [];
+      const resArr = [];
+      for (let i = 0; i < arr.length; i += 1) {
+        const entry = arr[i];
+        if (!entry || typeof entry !== "object") continue;
+        const copy = Object.assign({}, entry);
+        if (!copy.dataUrl && !copy.previewDataUrl && typeof copy.path === "string" && copy.path) {
+          try {
+            const abs = path.resolve(copy.path);
+            const rel = path.relative(mediaDir, abs);
+            if (rel && !rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(abs)) {
+              const st = fs.statSync(abs);
+              if (st && st.isFile() && st.size > 0 && totalBytes + st.size <= MAX_RESTORE_BYTES) {
+                const buf = fs.readFileSync(abs);
+                totalBytes += buf.length;
+                const mime = typeof copy.mime === "string" && copy.mime ? copy.mime : (isImg ? "image/png" : "application/octet-stream");
+                copy.dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
+              }
+            }
+          } catch {}
+        }
+        resArr.push(copy);
+      }
+      return resArr;
+    };
+    out.images = hydrateArr(rawItem.images, true);
+    out.files = hydrateArr(rawItem.files, false);
+    return out;
+  };
   handleTrustedStudioIpc("agy-studio:cancel-live-edit", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
     const editId = typeof p.id === "string" ? p.id.trim() : "";
     const key = normalizeChatKey(p.chatKey || lastActiveChatKey);
     if (!editId || /[^a-zA-Z0-9._-]/.test(editId)) return { ok: false, error: "INVALID_ID" };
     const queueFile = path.join(getLiveEditsQueueDir(), `${editId}.json`);
+    const claimPath = `${queueFile}.claim-cancel-${process.pid}-${Math.random().toString(36).slice(2, 6)}`;
     let removed = false;
+    let cancelledItem = null;
     try {
       if (fs.existsSync(queueFile)) {
-        fs.unlinkSync(queueFile);
-        removed = true;
+        // Atomically claim before reading/unlinking so rudex-hook.js cannot simultaneously deliver it
+        fs.renameSync(queueFile, claimPath);
+        try {
+          const parsed = JSON.parse(fs.readFileSync(claimPath, "utf8"));
+          if (p.chatKey && liveEditOwner(parsed) !== key) {
+            fs.renameSync(claimPath, queueFile);
+            return { ok: false, error: "CHAT_CHANGED" };
+          }
+          cancelledItem = hydrateLiveEditForRestore(parsed);
+          fs.unlinkSync(claimPath);
+          removed = true;
+        } catch {
+          try { if (!fs.existsSync(queueFile)) fs.renameSync(claimPath, queueFile); } catch {}
+          return { ok: false, error: "CANCEL_FAILED" };
+        }
       }
     } catch {}
     const { items } = loadAllLiveEdits();
     pruneUnreferencedLiveEditMedia(items);
     broadcastLiveEditsChanged(items);
-    return { ok: true, removed, items: filterLiveEditsForChat(items, key), allItems: items.slice(-30) };
+    return { ok: true, removed, cancelledItem, ...liveEditView(items, key) };
   });
   handleTrustedStudioIpc("agy-studio:clear-chat-live-edits", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
     const key = normalizeChatKey(p.chatKey || lastActiveChatKey);
     const reason = typeof p.reason === "string" && p.reason.trim() ? p.reason.trim().slice(0, 40) : "turn-cancelled";
-    const isUnpromotedKey = !key || key === "__new__" || key.startsWith("chat-");
-    const includeUnpromoted = p.includeUnpromoted === true || (p.includeUnpromoted !== false && isUnpromotedKey);
+    const includeUnpromoted = p.includeUnpromoted === true;
     const supersedeRecentDelivered = Boolean(p.supersedeRecentDelivered);
     const cancelIdSet = new Set(Array.isArray(p.cancelIds) ? p.cancelIds.map((v) => String(v || "").trim()).filter(Boolean) : []);
     const rawMinAnchor = Number(p.minSupersededAnchorCount);
@@ -12357,13 +12457,13 @@ function registerI18nIpc() {
     const expiredDir = getLiveEditsExpiredDir();
     const deliveredDir = getLiveEditsDeliveredDir();
     let clearedCount = 0;
+    const cancelledItems = [];
 
     const matchesChat = (it) => {
       if (!it || typeof it !== "object") return false;
-      const xk = normalizeChatKey(it.chatKey);
-      const dk = normalizeChatKey(it.deliveredConversationId);
-      if (xk === key || dk === key) return true;
-      if (includeUnpromoted && (xk === "__new__" || xk.startsWith("chat-") || it.fallbackAny === true)) return true;
+      const owner = liveEditOwner(it);
+      if (owner === key) return true;
+      if (includeUnpromoted && cancelIdSet.has(it.id) && (owner === "__new__" || owner.startsWith("chat-"))) return true;
       return false;
     };
 
@@ -12379,6 +12479,7 @@ function registerI18nIpc() {
         } catch {
           continue;
         }
+        const hydrated = hydrateLiveEditForRestore(ent.item);
         const nextIt = Object.assign({}, ent.item, {
           status: "cancelled",
           cancelledAt: now,
@@ -12387,6 +12488,7 @@ function registerI18nIpc() {
         try {
           writeJsonAtomic(path.join(expiredDir, ent.fileName), nextIt);
           try { fs.unlinkSync(claimPath); } catch {}
+          if (hydrated) cancelledItems.push(hydrated);
           clearedCount += 1;
         } catch {
           try { if (fs.existsSync(claimPath) && !fs.existsSync(ent.fullPath)) fs.renameSync(claimPath, ent.fullPath); } catch {}
@@ -12426,12 +12528,13 @@ function registerI18nIpc() {
     const { items } = loadAllLiveEdits();
     pruneUnreferencedLiveEditMedia(items);
     broadcastLiveEditsChanged(items);
-    return { ok: true, clearedCount, items: filterLiveEditsForChat(items, key), allItems: items.slice(-30) };
+    return { ok: true, clearedCount, cancelledItems, ...liveEditView(items, key) };
   });
   handleTrustedStudioIpc("agy-studio:update-live-edit", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
     const editId = typeof p.id === "string" ? p.id.trim() : "";
-    const nextText = typeof p.text === "string" ? p.text.trim().slice(0, 8000) : "";
+    const nextText = typeof p.text === "string" ? p.text.trim() : "";
+    if (nextText.length > 8000) return { ok: false, error: "LIVE_EDIT_TOO_LONG" };
     const key = normalizeChatKey(p.chatKey || lastActiveChatKey);
     if (!editId || /[^a-zA-Z0-9._-]/.test(editId) || !nextText) return { ok: false, error: "INVALID_ARGS" };
     const queueFile = path.join(getLiveEditsQueueDir(), `${editId}.json`);
@@ -12443,10 +12546,14 @@ function registerI18nIpc() {
     }
     try {
       const cur = JSON.parse(fs.readFileSync(claimFile, "utf8"));
+      if (p.chatKey && liveEditOwner(cur) !== key) {
+        fs.renameSync(claimFile, queueFile);
+        return { ok: false, error: "CHAT_CHANGED" };
+      }
       cur.text = nextText;
       if (typeof p.urgent === "boolean") cur.urgent = p.urgent;
       cur.updatedAt = Date.now();
-      fs.writeFileSync(claimFile, JSON.stringify(cur, null, 2), "utf8");
+      writeJsonAtomic(claimFile, cur);
       fs.renameSync(claimFile, queueFile);
     } catch {
       try { if (fs.existsSync(claimFile) && !fs.existsSync(queueFile)) fs.renameSync(claimFile, queueFile); } catch {}
@@ -12458,7 +12565,7 @@ function registerI18nIpc() {
     }
     const { items } = loadAllLiveEdits();
     broadcastLiveEditsChanged(items);
-    return { ok: true, items: filterLiveEditsForChat(items, key), allItems: items.slice(-30) };
+    return { ok: true, ...liveEditView(items, key) };
   });
   handleTrustedStudioIpc("agy-studio:save-chat-agent-profile", (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
@@ -12466,17 +12573,17 @@ function registerI18nIpc() {
     const prof = sanitizeAgentProfile(p.profile);
     const hasExplicitApply = Boolean(p.profile && Object.prototype.hasOwnProperty.call(p.profile, "applyToNewChats"));
     if (p.setAsDefault === true) {
-      saveStudioSettings({
+      if (!saveStudioSettings({
         agentProfileDefault: Object.assign({}, prof, {
           applyToNewChats: hasExplicitApply ? Boolean(prof.applyToNewChats) : true,
         }),
-      });
+      })) return { ok: false, error: "SETTINGS_WRITE_FAILED" };
     } else if (prof.applyToNewChats === true) {
-      saveStudioSettings({ agentProfileDefault: Object.assign({}, prof, { applyToNewChats: true }) });
+      if (!saveStudioSettings({ agentProfileDefault: Object.assign({}, prof, { applyToNewChats: true }) })) return { ok: false, error: "SETTINGS_WRITE_FAILED" };
     } else if (hasExplicitApply && p.profile.applyToNewChats === false) {
       const curDef = loadStudioSettings().agentProfileDefault || DEFAULT_AGENT_PROFILE;
       if (curDef.applyToNewChats) {
-        saveStudioSettings({ agentProfileDefault: Object.assign({}, curDef, { applyToNewChats: false }) });
+        if (!saveStudioSettings({ agentProfileDefault: Object.assign({}, curDef, { applyToNewChats: false }) })) return { ok: false, error: "SETTINGS_WRITE_FAILED" };
       }
     }
     const store = loadStudioChatsStore();
@@ -12505,7 +12612,7 @@ function registerI18nIpc() {
     }
     lastActiveChatKey = key;
     store.lastActiveChatKey = key;
-    saveStudioChatsStore(store);
+    if (!saveStudioChatsStore(store)) return { ok: false, error: "CHAT_WRITE_FAILED" };
     syncAgentProfileFlags(loadStudioSettings(), store.chats, store);
     const state = getStudioState(key);
     broadcastStudioSettings(state);
@@ -13125,6 +13232,7 @@ function registerI18nIpc() {
       }
       const importedLocale = settingsToSave.locale === "en" || settingsToSave.locale === "ru" ? settingsToSave.locale : "";
       const nextSettings = saveStudioSettings(settingsToSave);
+      if (!nextSettings) return { ok: false, error: "SETTINGS_WRITE_FAILED" };
       if (importedLocale) {
         setLocale(importedLocale);
       }

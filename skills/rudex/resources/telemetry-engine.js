@@ -837,7 +837,7 @@ function createTelemetryEngine(options = {}) {
           return cached.tok;
         }
       }
-      if (!hasDomVer && cached.internalVer === internalDomVersion && isLiveBrowserNode(node) && COMPLETED_RECHECK_MS > 0) {
+      if (cached.internalVer === internalDomVersion && isLiveBrowserNode(node) && COMPLETED_RECHECK_MS > 0) {
         const s = getShape();
         if (
           s.childLen === cached.childLen &&
@@ -846,16 +846,16 @@ function createTelemetryEngine(options = {}) {
           s.visSig === cached.visSig &&
           (nowMs - cached.checkedAt) < COMPLETED_RECHECK_MS
         ) {
+          if (hasDomVer) cached.domVer = domVer;
           return cached.tok;
         }
       }
     }
     const rawLen = readCheapTextLen(node);
     const s = getShape();
-    const textEdge = !hasDomVer ? readCheapTextEdge(node) : undefined;
+    const textEdge = readCheapTextEdge(node);
     if (
       cached !== undefined &&
-      !hasDomVer &&
       rawLen >= 0 &&
       cached.len === rawLen &&
       cached.internalVer === internalDomVersion &&
@@ -866,6 +866,7 @@ function createTelemetryEngine(options = {}) {
       textEdge === cached.textEdge
     ) {
       cached.checkedAt = nowMs;
+      if (hasDomVer) cached.domVer = domVer;
       return cached.tok;
     }
     const tok = estimateTokens(extractFn(node));

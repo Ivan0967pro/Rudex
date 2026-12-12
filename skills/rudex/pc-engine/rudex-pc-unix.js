@@ -3313,7 +3313,7 @@ function createEngine(deps) {
     return pop32(dHi) + pop32(dLo);
   };
 
-  const probePngFileHashAndSize = (filePath, skipHash = false) => {
+  const probePngFileHashAndSize = (filePath, skipHash = false, reuseBytes = null) => {
     try {
       if (skipHash && typeof fsMod.openSync === "function" && typeof fsMod.readSync === "function" && typeof fsMod.closeSync === "function") {
         const fd = fsMod.openSync(filePath, "r");
@@ -3328,6 +3328,7 @@ function createEngine(deps) {
         }
       }
       const raw = fsMod.readFileSync(filePath);
+      if (reuseBytes) reuseBytes.raw = raw;
       if (raw.length >= 24 && raw[0] === 137 && raw[1] === 80 && raw[2] === 78 && raw[3] === 71) {
         const w = raw.readUInt32BE(16);
         const h = raw.readUInt32BE(20);
@@ -3522,7 +3523,7 @@ function createEngine(deps) {
     return null;
   };
 
-  const handleObserve = (args) => {
+  const handleObserve = (args, hashOnly = false) => {
     const zoom = parseZoomRect(args.zoom_rect);
     const rawView = zoom ? "crop" : sanitizeStr(args.view === undefined || args.view === null ? "uia" : String(args.view), 30).toLowerCase();
     const view = rawView || "uia";
@@ -3703,8 +3704,15 @@ function createEngine(deps) {
       let origH = outH;
 
       if (exists) {
-        const probed = probePngFileHashAndSize(outFile, Boolean(args._skipHash));
+        const image = {};
+        const probed = probePngFileHashAndSize(outFile, Boolean(args._skipHash), inline || explicitSavePath ? image : null);
         frameHash = probed.frame_hash;
+        // Internal waits need a hash, never a new coordinate transform or a saved shot.
+        if (hashOnly) {
+          try { fsMod.unlinkSync(outFile); } catch (_e) {}
+          if (frameHash) setBounded(lastHashByKey, cacheKey, frameHash);
+          return { ok: Boolean(frameHash), platform, view, frame_hash: frameHash || undefined };
+        }
         if (probed.width > 0) outW = probed.width;
         if (probed.height > 0) outH = probed.height;
         if (platform === "darwin") {
@@ -3796,6 +3804,7 @@ function createEngine(deps) {
                 if (origW > 0 && outW > 0) scale = Number((outW / origW).toFixed(4));
                 mimeType = wantJpeg ? "image/jpeg" : "image/png";
                 try { fsMod.unlinkSync(outFile); } catch (_e) {}
+                image.raw = cBuf;
                 finalFile = convFile;
                 swapped = true;
               }
@@ -3820,7 +3829,7 @@ function createEngine(deps) {
               return { ok: false, platform, view, error: "INVALID_ARGS", detail: "Refused to overwrite symbolic link at save_path/path." };
             }
             fsMod.mkdirSync(path.dirname(explicitSavePath), { recursive: true });
-            const shotBytes = fsMod.readFileSync(finalFile);
+            const shotBytes = image.raw || fsMod.readFileSync(finalFile);
             fsMod.writeFileSync(explicitSavePath, shotBytes);
             try { fsMod.unlinkSync(finalFile); } catch (_u) {}
             finalFile = explicitSavePath;
@@ -3831,7 +3840,7 @@ function createEngine(deps) {
         }
         if (inline) {
           try {
-            const rawImg = fsMod.readFileSync(finalFile);
+            const rawImg = image.raw || fsMod.readFileSync(finalFile);
             inlineB64 = rawImg.toString("base64");
             if (!saveToDisk) {
               try { fsMod.unlinkSync(finalFile); } catch (_e) {}
@@ -4994,10 +5003,8 @@ function createEngine(deps) {
         const startTs = Date.now();
         let baseHash = lastHashByKey.get(cacheKey) || "";
         if (!baseHash) {
-          const s0 = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: true });
+          const s0 = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: false }, true);
           refreshCacheKey();
-          const s0Path = s0.image_path || s0.path;
-          try { if (s0Path && fsMod.existsSync(s0Path)) fsMod.unlinkSync(s0Path); } catch (_e) {}
           if (s0.ok && s0.frame_hash) {
             baseHash = s0.frame_hash;
           }
@@ -5009,9 +5016,8 @@ function createEngine(deps) {
           const delay = pollIdx < 4 ? 40 : (pollIdx < 10 ? 80 : 120);
           pollIdx += 1;
           sleepSyncMs(Math.min(delay, Math.max(1, timeoutMs - (Date.now() - startTs))));
-          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: true });
-          const snPath = sn.image_path || sn.path;
-          if (snPath) { try { if (fsMod.existsSync(snPath)) fsMod.unlinkSync(snPath); } catch (_e) {} }
+          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: false }, true);
+          if (!sn.ok || !sn.frame_hash) break;
           if (sn.ok && sn.frame_hash && dHashHamming(baseHash, sn.frame_hash) > 2) {
             changed = true;
             curHash = sn.frame_hash;
@@ -5027,8 +5033,7 @@ function createEngine(deps) {
         let settled = false;
         let canCapture = true;
         while (Date.now() - startTs <= timeoutMs) {
-          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: true });
-          if (sn.path) { try { if (fsMod.existsSync(sn.path)) fsMod.unlinkSync(sn.path); } catch (_e) {} }
+          const sn = handleObserve({ view: "screenshot", window: boundWinName, hwnd: boundWinId || boundHwndRaw || undefined, only_if_changed: false, inline: false, save_to_disk: false }, true);
           if (!sn.ok || !sn.frame_hash) {
             canCapture = false;
             break;
@@ -5045,7 +5050,7 @@ function createEngine(deps) {
           sleepSyncMs(Math.min(120, rem));
         }
         if (!canCapture) {
-          const fbWait = Math.min(timeoutMs, 150);
+          const fbWait = Math.max(0, Math.min(timeoutMs - (Date.now() - startTs), 150));
           sleepSyncMs(fbWait);
           results.push({ step: i + 1, op: "wait_settle", ok: true, settled: false, waitedMs: Date.now() - startTs, note: "Screenshot backend unavailable; waited fallback interval." });
         } else {
@@ -5951,8 +5956,6 @@ function createEngine(deps) {
 
 function startStdioMcpServer() {
   const engine = createEngine();
-  let buffer = Buffer.alloc(0);
-  let useContentLengthFraming = false;
   let stdoutClosed = false;
 
   if (process.stdout && typeof process.stdout.on === "function") {
@@ -5973,7 +5976,7 @@ function startStdioMcpServer() {
   process.on("SIGTERM", () => process.exit(0));
   process.on("SIGINT", () => process.exit(0));
 
-  const writeMsg = (obj) => {
+  const writeResponse = (obj, useContentLengthFraming) => {
     if (stdoutClosed) return;
     const json = JSON.stringify(obj);
     try {
@@ -5989,11 +5992,8 @@ function startStdioMcpServer() {
     }
   };
 
-  const MAX_MCP_BYTES = 16 * 1024 * 1024;
-  let discardBytesRemaining = 0;
-  let discardingOversizedLine = false;
 
-  const processPayload = (rawStr) => {
+  const processPayload = (rawStr, writeMsg) => {
     const trimmed = String(rawStr || "").trim();
     if (!trimmed) return;
     let msg;
@@ -6003,7 +6003,7 @@ function startStdioMcpServer() {
       writeMsg({
         jsonrpc: "2.0",
         id: null,
-        error: { code: -32700, message: err && err.message ? err.message : "Parse error" },
+        error: { code: -32700, message: "Parse error" },
       });
       return;
     }
@@ -6021,120 +6021,7 @@ function startStdioMcpServer() {
     }
   };
 
-  process.stdin.on("data", (chunk) => {
-    buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8")]);
-    while (buffer.length > 0) {
-      if (discardBytesRemaining > 0) {
-        const drop = Math.min(buffer.length, discardBytesRemaining);
-        buffer = buffer.subarray(drop);
-        discardBytesRemaining -= drop;
-        if (discardBytesRemaining === 0) {
-          writeMsg({
-            jsonrpc: "2.0",
-            id: null,
-            error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
-          });
-        }
-        continue;
-      }
-      if (discardingOversizedLine) {
-        const nlDrop = buffer.indexOf("\n");
-        if (nlDrop < 0) {
-          buffer = Buffer.alloc(0);
-          break;
-        }
-        buffer = buffer.subarray(nlDrop + 1);
-        discardingOversizedLine = false;
-        writeMsg({
-          jsonrpc: "2.0",
-          id: null,
-          error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
-        });
-        continue;
-      }
-      let lead = 0;
-      while (lead < buffer.length && (buffer[lead] === 13 || buffer[lead] === 10)) lead += 1;
-      if (lead > 0) {
-        buffer = buffer.subarray(lead);
-        if (buffer.length === 0) break;
-      }
-      const headStr = buffer.toString("utf8", 0, Math.min(buffer.length, 64));
-      if (/^(?:Content-Length|Content-Type):/i.test(headStr)) {
-        useContentLengthFraming = true;
-        let sepIdx = buffer.indexOf("\r\n\r\n");
-        let sepLen = 4;
-        const lfSep = buffer.indexOf("\n\n");
-        if (lfSep >= 0 && (sepIdx < 0 || lfSep < sepIdx)) {
-          sepIdx = lfSep;
-          sepLen = 2;
-        }
-        if (sepIdx < 0) {
-          if (buffer.length > 65536) {
-            buffer = Buffer.alloc(0);
-            writeMsg({
-              jsonrpc: "2.0",
-              id: null,
-              error: { code: -32600, message: "Invalid Request: MCP header exceeds 64 KiB limit" },
-            });
-          }
-          break;
-        }
-        const hdr = buffer.toString("utf8", 0, sepIdx);
-        const m = /(?:^|\r?\n)Content-Length:\s*(\d+)/i.exec(hdr);
-        if (!m) { buffer = buffer.subarray(sepIdx + sepLen); continue; }
-        const bodyLen = parseInt(m[1], 10);
-        if (!Number.isFinite(bodyLen) || bodyLen <= 0) {
-          buffer = buffer.subarray(sepIdx + sepLen);
-          continue;
-        }
-        if (bodyLen > MAX_MCP_BYTES) {
-          buffer = buffer.subarray(sepIdx + sepLen);
-          discardBytesRemaining = bodyLen;
-          continue;
-        }
-        const total = sepIdx + sepLen + bodyLen;
-        if (buffer.length < total) break;
-        const body = buffer.toString("utf8", sepIdx + sepLen, total);
-        buffer = buffer.subarray(total);
-        processPayload(body);
-      } else {
-        const nlIdx = buffer.indexOf("\n");
-        if (nlIdx < 0) {
-          if (buffer.length > MAX_MCP_BYTES) {
-            discardingOversizedLine = true;
-            buffer = Buffer.alloc(0);
-          }
-          break;
-        }
-        if (nlIdx > MAX_MCP_BYTES) {
-          buffer = buffer.subarray(nlIdx + 1);
-          writeMsg({
-            jsonrpc: "2.0",
-            id: null,
-            error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
-          });
-          continue;
-        }
-        const line = buffer.toString("utf8", 0, nlIdx);
-        buffer = buffer.subarray(nlIdx + 1);
-        processPayload(line);
-      }
-    }
-  });
-  process.stdin.on("end", () => {
-    if (!useContentLengthFraming && !discardingOversizedLine && discardBytesRemaining === 0 && buffer.length > 0) {
-      if (buffer.length > MAX_MCP_BYTES) {
-        writeMsg({
-          jsonrpc: "2.0",
-          id: null,
-          error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" },
-        });
-      } else {
-        const tail = buffer.toString("utf8");
-        buffer = Buffer.alloc(0);
-        processPayload(tail);
-      }
-    }
+  require("../scripts/mcp-stdio.js").attachStdio(processPayload, writeResponse, () => {
     if (stdoutClosed) process.exit(0);
     else process.stdout.write("", () => process.exit(0));
   });

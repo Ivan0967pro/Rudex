@@ -37,7 +37,6 @@ const { StringDecoder } = require("string_decoder");
 
 const SERVER_NAME = "rudex-ssh";
 const SERVER_VERSION = "1.1.0";
-const MAX_MCP_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_OUTPUT_BYTES = 8500;
 const HARD_MAX_OUTPUT_BYTES = 512 * 1024;
 const DEFAULT_READ_LINES = 400;
@@ -3173,6 +3172,7 @@ function createSshEngine(opts = {}) {
   let cachedMtime = -1;
   let sessionDefaultHost = ""; // in-memory override from ssh_hosts(action:"use")
   let destroyed = false;
+  const pendingHealth = new Map();
   const workersByHost = new Map(); // hostId -> PersistentSshWorker[]
   const detachedWorkers = new Set(); // busy workers retired on hostSignature change
   const waitQueuesByHost = new Map(); // hostId -> Array<waiter>
@@ -3308,6 +3308,7 @@ function createSshEngine(opts = {}) {
   };
 
   const disconnectHost = (hostId) => {
+    pendingHealth.clear();
     let closed = 0;
     if (!hostId || hostId === "all" || hostId === "*") {
       for (const hid of Array.from(waitQueuesByHost.keys())) flushWaiters(hid, "disconnect");
@@ -3999,6 +4000,22 @@ function createSshEngine(opts = {}) {
     };
   };
 
+  // Only share simultaneous status requests. No TTL, no cached shell results.
+  // Include all effective connection options to isolate reloads of the same host ID.
+  const readHealth = async (host, cfg, timeoutMs) => {
+    const key = JSON.stringify([host, { ...cfg, hosts: undefined }, timeoutMs]);
+    let job = pendingHealth.get(key);
+    if (!job) {
+      job = probeSingleHost(host, cfg, timeoutMs);
+      pendingHealth.set(key, job);
+    }
+    try {
+      return { ...await job };
+    } finally {
+      if (pendingHealth.get(key) === job) pendingHealth.delete(key);
+    }
+  };
+
   const handleSshHosts = async (args = {}) => {
     const cfg = loadConfig();
     const action = String(args.action || "list").trim().toLowerCase();
@@ -4082,17 +4099,18 @@ function createSshEngine(opts = {}) {
       if (!tr.ok) return tr;
       const targets = tr.targets;
       if (targets.length === 0) {
-        return { ok: true, warmed: 0, total: 0, results: [], summary: "No attached VPS hosts configured." };
+        return { ok: true, warmed: 0, skipped: 0, total: 0, results: [], summary: "No attached VPS hosts configured." };
       }
       const timeoutMs = clampInt(args.timeout_ms, 2000, 30000, Math.max(8000, (cfg.connectTimeoutSec + 3) * 1000));
       const results = await Promise.all(targets.map((h) => warmupSingleHost(h, cfg, timeoutMs)));
-      const warmed = results.filter((r) => r.ok).length;
+      const warmed = results.filter((r) => r.ok && !r.skipped).length;
+      const skipped = results.filter((r) => r.skipped).length;
       const summary = results.map((r) => (
         r.ok
           ? `[${r.badge}] ${r.alreadyWarm ? "WARM" : (r.skipped ? "SKIP" : `READY ${r.latencyMs}ms`)}`
           : `[${r.badge}] FAIL ${r.latencyMs}ms · ${r.error}`
       )).join("\n");
-      return { ok: warmed === results.length, warmed, total: results.length, results, summary };
+      return { ok: results.every((r) => r.ok), warmed, skipped, total: results.length, results, summary };
     }
 
     if (action === "status" || action === "ping" || action === "probe") {
@@ -4103,10 +4121,10 @@ function createSshEngine(opts = {}) {
       if (!tr.ok) return tr;
       const targets = tr.targets;
       if (targets.length === 0) {
-        return { ok: true, enabled: cfg.enabled, results: [], summary: "No attached VPS hosts configured." };
+        return { ok: true, enabled: cfg.enabled, online: 0, total: 0, results: [], summary: "No attached VPS hosts configured." };
       }
       const timeoutMs = clampInt(args.timeout_ms, 2000, 30000, Math.max(8000, (cfg.connectTimeoutSec + 3) * 1000));
-      const results = await Promise.all(targets.map((h) => probeSingleHost(h, cfg, timeoutMs)));
+      const results = await Promise.all(targets.map((h) => readHealth(h, cfg, timeoutMs)));
       const online = results.filter((r) => r.ok).length;
       const summary = results.map((r) => (
         r.ok
@@ -8090,10 +8108,6 @@ async function onboardWithKey(payload, opts = {}) {
 
 function startStdioMcpServer(opts = {}) {
   const engine = createSshEngine(opts);
-  let buffer = Buffer.alloc(0);
-  let useContentLengthFraming = false;
-  let discardBytesRemaining = 0;
-  let discardingOversizedLine = false;
   let inflight = 0;
   let stdinEnded = false;
   let stdoutClosed = false;
@@ -8127,7 +8141,7 @@ function startStdioMcpServer(opts = {}) {
     }
   };
 
-  const writeMsg = (obj) => {
+  const writeResponse = (obj, useContentLengthFraming) => {
     if (stdoutClosed) return;
     const json = JSON.stringify(obj);
     try {
@@ -8143,7 +8157,7 @@ function startStdioMcpServer(opts = {}) {
     }
   };
 
-  const processPayload = (rawStr) => {
+  const processPayload = (rawStr, writeMsg) => {
     const trimmed = String(rawStr || "").trim();
     if (!trimmed) return;
     let msg;
@@ -8152,7 +8166,7 @@ function startStdioMcpServer(opts = {}) {
     } catch (err) {
       inflight += 1;
       Promise.resolve()
-        .then(() => writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32700, message: err && err.message ? err.message : "Parse error" } }))
+        .then(() => writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }))
         .finally(() => { inflight -= 1; maybeExit(); });
       return;
     }
@@ -8179,92 +8193,7 @@ function startStdioMcpServer(opts = {}) {
       });
   };
 
-  process.stdin.on("data", (chunk) => {
-    buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8")]);
-    while (buffer.length > 0) {
-      if (discardBytesRemaining > 0) {
-        const drop = Math.min(buffer.length, discardBytesRemaining);
-        buffer = buffer.subarray(drop);
-        discardBytesRemaining -= drop;
-        if (discardBytesRemaining === 0) {
-          writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" } });
-        }
-        continue;
-      }
-      if (discardingOversizedLine) {
-        const nlDrop = buffer.indexOf("\n");
-        if (nlDrop < 0) { buffer = Buffer.alloc(0); break; }
-        buffer = buffer.subarray(nlDrop + 1);
-        discardingOversizedLine = false;
-        writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" } });
-        continue;
-      }
-      let lead = 0;
-      while (lead < buffer.length && (buffer[lead] === 13 || buffer[lead] === 10)) lead += 1;
-      if (lead > 0) {
-        buffer = buffer.subarray(lead);
-        if (buffer.length === 0) break;
-      }
-      const headStr = buffer.toString("utf8", 0, Math.min(buffer.length, 64));
-      if (/^(?:Content-Length|Content-Type):/i.test(headStr)) {
-        useContentLengthFraming = true;
-        let sepIdx = buffer.indexOf("\r\n\r\n");
-        let sepLen = 4;
-        const lfSep = buffer.indexOf("\n\n");
-        if (lfSep >= 0 && (sepIdx < 0 || lfSep < sepIdx)) { sepIdx = lfSep; sepLen = 2; }
-        if (sepIdx < 0) {
-          if (buffer.length > 65536) {
-            buffer = Buffer.alloc(0);
-            writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: MCP header exceeds 64 KiB limit" } });
-          }
-          break;
-        }
-        const hdr = buffer.toString("utf8", 0, sepIdx);
-        const m = /Content-Length:\s*(\d+)/i.exec(hdr);
-        if (!m) { buffer = buffer.subarray(sepIdx + sepLen); continue; }
-        const bodyLen = parseInt(m[1], 10);
-        if (!Number.isFinite(bodyLen) || bodyLen <= 0) { buffer = buffer.subarray(sepIdx + sepLen); continue; }
-        if (bodyLen > MAX_MCP_BYTES) {
-          buffer = buffer.subarray(sepIdx + sepLen);
-          discardBytesRemaining = bodyLen;
-          continue;
-        }
-        const total = sepIdx + sepLen + bodyLen;
-        if (buffer.length < total) break;
-        const body = buffer.toString("utf8", sepIdx + sepLen, total);
-        buffer = buffer.subarray(total);
-        processPayload(body);
-      } else {
-        const nlIdx = buffer.indexOf("\n");
-        if (nlIdx < 0) {
-          if (buffer.length > MAX_MCP_BYTES) {
-            discardingOversizedLine = true;
-            buffer = Buffer.alloc(0);
-          }
-          break;
-        }
-        if (nlIdx > MAX_MCP_BYTES) {
-          buffer = buffer.subarray(nlIdx + 1);
-          writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" } });
-          continue;
-        }
-        const line = buffer.toString("utf8", 0, nlIdx);
-        buffer = buffer.subarray(nlIdx + 1);
-        processPayload(line);
-      }
-    }
-  });
-
-  process.stdin.on("end", () => {
-    if (!useContentLengthFraming && !discardingOversizedLine && discardBytesRemaining === 0 && buffer.length > 0) {
-      if (buffer.length > MAX_MCP_BYTES) {
-        writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" } });
-      } else {
-        const tail = buffer.toString("utf8");
-        buffer = Buffer.alloc(0);
-        processPayload(tail);
-      }
-    }
+  require("../scripts/mcp-stdio.js").attachStdio(processPayload, writeResponse, () => {
     stdinEnded = true;
     maybeExit();
   });

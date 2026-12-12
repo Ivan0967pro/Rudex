@@ -1643,6 +1643,16 @@ function tePickContrastFg(bgHex, darkFg, lightFg) {
   return contrastRatio(lb, teRelativeLuminance(dk)) > contrastRatio(lb, teRelativeLuminance(lt)) ? dk : lt;
 }
 
+// Keep the preset's softer ink when it is legible. In the mid-tone gap
+// use the higher-contrast black/white endpoint for small text and toggles.
+function teButtonInk(bg, preferredDark = "#111216") {
+  const ink = tePickContrastFg(bg, preferredDark, "#ffffff");
+  const a = teRelativeLuminance(bg);
+  const b = teRelativeLuminance(ink);
+  if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5) return ink;
+  return tePickContrastFg(bg, "#000000", "#ffffff");
+}
+
 function teIsLightColor(hex) {
   return teGetYiq(hex) > 145;
 }
@@ -1969,7 +1979,7 @@ function teBuildUiStyleCss(cfg, vars, isLight, hasThemeOverride, hasWallpaper, e
   const composerAccent = resolveStyleAccent(us.composer);
   const chatAccent = resolveStyleAccent(us.chat);
   const modelAccent = resolveStyleAccent(us.modelSelector);
-  const compAccentFg = tePickContrastFg(composerAccent);
+  const compAccentFg = teButtonInk(composerAccent);
   const isGlassPreset = Boolean(cfg && (cfg.presetId === "liquid-glass" || cfg.presetId === "obsidian-glass" || cfg.presetId === "midnight-neon"));
 
   // === 1. COMPOSER (Message Input — True Structural Platform Layouts) ===
@@ -4424,7 +4434,7 @@ function buildThemeCss(rawAppearance, options) {
     ? "0 16px 40px -10px rgba(15, 23, 42, 0.14), 0 4px 12px -4px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.90)"
     : "0 20px 48px -12px rgba(0, 0, 0, 0.58), 0 6px 16px -4px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08)";
   const overlayRadiusPx = hasCornersOverride ? cRadii.overlays : 14;
-  const primaryFg = tePickContrastFg(vars.accentColor);
+  const primaryFg = teButtonInk(vars.accentColor);
   const sidebarItemBg = isLight
     ? "rgba(15, 23, 42, 0.045)"
     : "rgba(255, 255, 255, 0.055)";
@@ -5103,7 +5113,6 @@ header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"]
   border-radius: ${cRadii.messages}px !important;
   padding: 16px 18px !important;
   box-shadow: ${glassFresnelShadow};
-  ${opticalGlassFilter}
 }
 [data-testid="user-message-bubble"],
 [data-testid="user-message-content"]:not([data-testid="user-message-bubble"] *) {
@@ -5112,7 +5121,6 @@ header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"]
   border: 1px solid ${glassSpecBorder} !important;
   border-radius: ${cRadii.messages}px !important;
   box-shadow: ${glassFresnelShadow};
-  ${opticalGlassFilter}
 }
 [data-testid="user-message-bubble"] [data-testid="user-message-content"] {
   background: transparent !important;
@@ -5378,7 +5386,9 @@ ${sidebarFlattenCss}`);
   50% { transform: translate3d(16%, 14%, 0); }
   100% { transform: translate3d(-16%, -14%, 0); }
 }
-#rudex-bg[data-hidden="1"] [data-role="bg-gradient-flow"] {
+#rudex-bg[data-hidden="1"] [data-role="bg-gradient-flow"],
+html[data-rudex-scrolling="1"] #rudex-bg [data-role="bg-gradient-flow"],
+html[data-rudex-streaming="1"] #rudex-bg [data-role="bg-gradient-flow"] {
   animation-play-state: paused !important;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -5537,7 +5547,6 @@ header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"]
   border-radius: ${cRadii.messages}px !important;
   ${msgAlpha > 0 ? "padding-inline: 14px !important;" : ""}
   ${msgShadowCss}
-  ${msgBlurCss}
   ${msgAlpha <= 0 && cfg.highContrastText !== false ? `text-shadow: ${isLight ? "0 1px 2px rgba(255,255,255,0.85)" : "0 1px 3px rgba(0,0,0,0.85)"};` : ""}
 }
 [data-testid="user-message-bubble"],
@@ -5547,7 +5556,6 @@ header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"]
   border: ${cfg.borderStrength > 0 ? `1px solid ${msgBorderCol}` : "none"} !important;
   border-radius: ${cRadii.messages}px !important;
   ${msgShadowCss}
-  ${msgStyle !== "solid" ? glassBlurCss : ""}
 }
 [data-testid="user-message-bubble"] [data-testid="user-message-content"] {
   background: transparent !important;
@@ -6515,6 +6523,7 @@ function createThemeEngine(options = {}) {
   let activeThemeIsLight = false;
   let activeSidebarYiq = 20;
   let lastCssText = "";
+  let lastCssInputs = "";
   let lastHadThemeOverride = false;
   let prevAppliedPresetId = null;
   let prevAppliedIsLight = null;
@@ -10068,22 +10077,49 @@ function createThemeEngine(options = {}) {
             if ((!wallpaperActive && !themeScanActive && !emptyRespWatchActive) || isWritingInternalStyle || isSyncingComposer || isSyncingSidebar) return;
             let needsComposerSync = false;
             let needsSidebarSync = false;
+            let needsSidebarImmediate = false;
             let needsFullShellScan = false;
             let needsEmptyRespSync = false;
             let sawChildListOutsideEditor = false;
             let needsPromptPaneScan = false;
             const fullWatchActive = wallpaperActive || themeScanActive;
+            let sidebarSyncTimer = null;
+            const scheduleDebouncedSidebarSync = (fast) => {
+              if (!win || typeof win.setTimeout !== "function") {
+                syncSidebarSurfacesNow();
+                return;
+              }
+              if (sidebarSyncTimer) {
+                if (!fast) return;
+                win.clearTimeout(sidebarSyncTimer);
+                sidebarSyncTimer = null;
+              }
+              sidebarSyncTimer = win.setTimeout(() => {
+                sidebarSyncTimer = null;
+                if ((wallpaperActive || themeScanActive) && !isDictationActiveInDoc()) {
+                  syncSidebarSurfacesNow();
+                }
+              }, fast ? 16 : 120);
+            };
             const isStructuralPaneNode = (el) => {
               if (!el || el.nodeType !== 1) return false;
               const tag = String(el.tagName || "").toUpperCase();
               if (tag === "ASIDE" || tag === "MAIN") return true;
               if (tag !== "DIV" && tag !== "SECTION") return false;
+              // Never misclassify virtualized chat rows / agent step cards inside the scrollable chat feed as structural chrome panes
+              if (typeof el.closest === "function") {
+                try {
+                  if (el.closest('[data-index], [data-testid="agent-response"], [data-testid="user-message-bubble"], [data-testid*="step-group"], [data-testid*="tool-call"]')) {
+                    return false;
+                  }
+                } catch (_sc) {}
+              }
               const tid = typeof el.getAttribute === "function" ? String(el.getAttribute("data-testid") || "") : "";
               if (tid && /(?:pane|panel|overlay|drawer|modal|subagent|aux|full-?view|conversation-view)/i.test(tid)) return true;
               const cls = typeof el.className === "string" ? el.className : "";
-              if (cls && /(?:^|\s)(?:fixed|absolute|inset-|h-full|w-full|h-screen|w-screen)/.test(cls)) return true;
+              if (cls && /(?:^|\s)(?:fixed|inset-|h-screen|w-screen)/.test(cls)) return true;
               const stAttr = typeof el.getAttribute === "function" ? String(el.getAttribute("style") || "") : "";
-              return Boolean(stAttr && /position\s*:\s*(?:fixed|absolute)/i.test(stAttr));
+              return Boolean(stAttr && /position\s*:\s*fixed/i.test(stAttr));
             };
             for (let i = 0; i < muts.length; i += 1) {
               const m = muts[i];
@@ -10138,10 +10174,12 @@ function createThemeEngine(options = {}) {
               const isStateAttr = isSideActiveAttr || (m.type === "attributes" && (m.attributeName === "aria-label" || m.attributeName === "aria-pressed" || m.attributeName === "type"));
               const tTag = m.target && m.target.tagName ? String(m.target.tagName).toUpperCase() : "";
               if (!isStateAttr && tTag && DICTATION_ANIM_TAGS.has(tTag)) continue;
-              // Skip pure style/animation mutations (virtualizer translateY, shimmers, spinners, progress bars) that never change shell structure
-              if (m.type === "attributes" && m.attributeName === "style" && m.target && typeof m.target.closest === "function") {
+              // Skip pure style/class/state mutations inside scrolling chat rows, step cards, tool calls, shimmers & spinners
+              if (m.type === "attributes" && hasPaintedShellScan && m.target && typeof m.target.closest === "function") {
                 try {
-                  if (m.target.closest('[data-testid="agent-response"], [data-testid="user-message-bubble"], [data-index], [role="progressbar"], .animate-spin, .animate-pulse')) continue;
+                  if (m.target.closest('[data-testid="agent-response"], [data-testid="user-message-bubble"], [data-index], [data-testid*="step-group"], [data-testid*="tool-call"], [role="progressbar"], .animate-spin, .animate-pulse')) {
+                    if (!m.target.closest('[role="dialog"], [role="alertdialog"], [data-rudex-theme-composer="1"]')) continue;
+                  }
                 } catch (_se) {}
               }
               if (m.target && typeof m.target.closest === "function") {
@@ -10171,6 +10209,10 @@ function createThemeEngine(options = {}) {
                     }
                     if (isSideActiveAttr || m.attributeName === "class") {
                       needsSidebarSync = true;
+                      const mCls = typeof m.target.className === "string" ? m.target.className : "";
+                      if (isSideActiveAttr || !/\banimate-spin\b|\banimate-pulse\b/.test(mCls)) {
+                        needsSidebarImmediate = true;
+                      }
                       continue;
                     }
                     if (m.type === "childList") {
@@ -10251,8 +10293,8 @@ function createThemeEngine(options = {}) {
               scheduleDeferredComposerSync();
             }
             if (needsSidebarSync && fullWatchActive && !isDictationActiveInDoc()) {
-              // Sync active chat highlight & sidebar panels synchronously inside microtask (0ms switch, zero stuck highlights!)
-              syncSidebarSurfacesNow();
+              if (needsSidebarImmediate) syncSidebarSurfacesNow();
+              else scheduleDebouncedSidebarSync(false);
             } else if (needsSidebarSync && fullWatchActive) {
               ensureDictationResumeWatcher();
             }
@@ -11547,6 +11589,7 @@ function createThemeEngine(options = {}) {
         clearWallpaperShells();
       }
       lastCssText = "";
+      lastCssInputs = "";
       lastHadThemeOverride = false;
       cachedHostThemeSig = "";
       cachedHostIsLight = null;
@@ -11566,7 +11609,13 @@ function createThemeEngine(options = {}) {
       ensureFontLinkNode(fontUrl);
       lastFastFontUrl = fontUrl;
     }
-    const cssText = buildThemeCss(effectiveConfig, { hostIsLight, forceNativeSnow: !hasSeasonalFactory });
+    // Keep only the most recent normalized input. DOM repair, fonts, media,
+    // shell discovery and seasonal state still run on a CSS cache hit.
+    const cssInputs = JSON.stringify([hostIsLight, !hasSeasonalFactory, effectiveConfig]);
+    const cssText = lastCssText && cssInputs === lastCssInputs
+      ? lastCssText
+      : buildThemeCss(effectiveConfig, { hostIsLight, forceNativeSnow: !hasSeasonalFactory });
+    lastCssInputs = cssInputs;
     const existingStyle = doc && typeof doc.getElementById === "function"
       ? doc.getElementById(STYLE_ID)
       : styleNode;
@@ -11846,6 +11895,7 @@ function createThemeEngine(options = {}) {
       resetMediaFailureState();
       lastAttemptedMediaSrc = "";
       lastCssText = "";
+      lastCssInputs = "";
       lastHadThemeOverride = false;
       cachedHostThemeSig = "";
       cachedHostIsLight = null;
@@ -11887,6 +11937,8 @@ if (typeof module !== "undefined" && module.exports) {
     FONT_PRESETS,
     DEFAULT_APPEARANCE,
     normalizeAppearance,
+    teButtonInk,
+    teRelativeLuminance,
     teNormalizeUiStyle,
     teHasCustomUiStyle,
     teHasCustomContextWindow,

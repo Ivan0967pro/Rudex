@@ -3041,7 +3041,7 @@ function rv5RenderPcControlTabHtml(ctx) {
   const pc = typeof rv5NormalizePcControl === "function"
     ? rv5NormalizePcControl(c.pcControl)
     : Object.assign({
-        enabled: true,
+        enabled: false,
         backgroundMode: true,
         zeroTurnTelemetry: false,
         allowHostShell: false,
@@ -3127,7 +3127,7 @@ function rv5RenderPcControlTabHtml(ctx) {
   const phone = typeof rv5NormalizePhoneControl === "function"
     ? rv5NormalizePhoneControl(c.phoneControl)
     : {
-        enabled: !(c.phoneControl && c.phoneControl.enabled === false),
+        enabled: Boolean(c.phoneControl && c.phoneControl.enabled === true),
         readOnly: Boolean(c.phoneControl && c.phoneControl.readOnly === true),
         autoInjectHint: !(c.phoneControl && c.phoneControl.autoInjectHint === false),
       };
@@ -3142,16 +3142,17 @@ function rv5RenderPcControlTabHtml(ctx) {
 
   return `
     <div class="section-group">
-      <div class="card">
+      <div class="card rx-engine-card" data-engine="monitor">
         <div class="row-item">
+          <span class="rx-engine-icon" aria-hidden="true">${typeof iconSvg === "function" ? iconSvg("monitor", 21) : ""}</span>
           <div class="row-info">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="row-title">${isRu ? "Продвинутое управление ПК" : "Advanced PC Control"}</span>
               ${statusBadge}
             </div>
             <span class="row-desc">${isRu
-              ? "Включено по умолчанию. Даёт агенту возможность открывать и проверять обычные программы, окна, буфер обмена, звук и MS Paint в фоновом режиме без перехвата мыши. Дополняет встроенные инструменты агента (никогда не заменяет терминал, браузер или генерацию картинок) и не тратит токены в обычных чатах."
-              : "Enabled by default. Lets the agent launch and drive desktop apps, windows, clipboard, audio, and MS Paint in background mode without hijacking your mouse. Strictly supplements native agent tools (never overrides terminal, browser, or image generation) and adds zero token overhead to normal chats."}</span>
+              ? "Выключено по умолчанию. Позволяет агенту работать с приложениями, окнами, буфером обмена и звуком. Когда приложение поддерживает это, агент работает в фоновом режиме без перехвата мыши. Этот режим никогда не заменяет терминал или браузер."
+              : "Off by default. Lets the agent work with desktop apps, windows, the clipboard and audio. Where supported, the agent works in the background without moving your pointer. Strictly supplements native agent tools."}</span>
           </div>
           <button type="button" class="switch${pc.enabled ? " is-on" : ""}" role="switch" aria-checked="${pc.enabled ? "true" : "false"}" data-action="pc-toggle-field" data-field="enabled" aria-label="${rv5EscapeHtml(isRu ? "Продвинутое управление ПК" : "Advanced PC Control")}"><span class="switch-thumb"></span></button>
         </div>
@@ -3168,9 +3169,9 @@ function rv5RenderPcControlTabHtml(ctx) {
     </div>
 
     <div class="section-group">
-      <span class="section-label">${isRu ? "Android и телефон (ADB)" : "Android & Phone (ADB)"}</span>
-      <div class="card">
+      <div class="card rx-engine-card" data-engine="handset">
         <div class="row-item">
+          <span class="rx-engine-icon" aria-hidden="true">${typeof iconSvg === "function" ? iconSvg("handset", 21) : ""}</span>
           <div class="row-info">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="row-title">${isRu ? "Улучшенное управление Android (ADB)" : "Enhanced Android Control (ADB)"}</span>
@@ -3223,8 +3224,8 @@ function rv5RenderPcControlTabHtml(ctx) {
       </div>
     </div>
 
-    <div class="section-group"${pc.enabled ? "" : ' style="opacity:0.58"'}>
-      <span class="section-label">${isRu ? "Что позволяет эта функция" : "What This Enables"}</span>
+    <div class="section-group rx-capabilities">
+      <span class="section-label">${isRu ? "Возможности управления ПК" : "Desktop capabilities"}</span>
       <div class="card">
         ${caps.map((cap) => `
           <div class="row-item">
@@ -3661,8 +3662,9 @@ function rv5RenderSshFleetTabHtml(ctx) {
 
   return `
     <div class="section-group">
-      <div class="card">
+      <div class="card rx-engine-card" data-engine="servers">
         <div class="row-item">
+          <span class="rx-engine-icon" aria-hidden="true">${typeof iconSvg === "function" ? iconSvg("servers", 21) : ""}</span>
           <div class="row-info">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="row-title">${isRu ? "Мульти-VPS (SSH-флот в одном окне)" : "Multi-VPS (SSH Fleet in One Window)"}</span>

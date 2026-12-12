@@ -837,6 +837,16 @@ function createAutumnLeavesEngine(opts) {
   };
   const getTargetFrameIntervalMs = (wallNow) => {
     const mode = config.fpsMode || "auto";
+    // Adaptively ease high-FPS canvas redraws to 30fps while actively scrolling or agent-streaming
+    // (unless pointer is directly interacting with the composer), eliminating compositor & GPU contention.
+    const root = doc && doc.documentElement;
+    const isBusyUi = Boolean(
+      root &&
+      typeof root.getAttribute === "function" &&
+      (root.getAttribute("data-rudex-scrolling") === "1" || root.getAttribute("data-rudex-streaming") === "1")
+    );
+    const pointerRecentlyMoved = pointer.active && pointer.lastMoveMs > 0 && (wallNow - pointer.lastMoveMs) < 550;
+    if (isBusyUi && !pointerRecentlyMoved) return IDLE_FRAME_MS;
     if (mode === "120") return 0; // Native display refresh rate (120/144/240 Hz)
     if (mode === "60") return BOOST_FRAME_MS;
     if (mode === "30") return IDLE_FRAME_MS;
@@ -851,8 +861,8 @@ function createAutumnLeavesEngine(opts) {
   const SPECIES_LIST = ["maple", "birch", "oak", "ginkgo", "aspen"];
   const REPEL_RADIUS = 88;
   const REPEL_RADIUS_COMPACT = 64;
-  const RECT_REFRESH_MS = 160;
-  const MODAL_CHECK_MS = 140;
+  const RECT_REFRESH_MS = 450;
+  const MODAL_CHECK_MS = 900;
   const SNOW_THEMES = SNOW_PALETTES.classic;
 
   const smoothstep = (e0, e1, x) => {
@@ -913,6 +923,9 @@ function createAutumnLeavesEngine(opts) {
   let windowBlurred = doc && typeof doc.hasFocus === "function" ? !doc.hasFocus() : false;
   let rafId = null;
   let lastFrameMs = 0;
+  let nextFrameAt = 0;
+  let previousInterval = 0;
+  let renderedFrames = 0;
   let lastTickMs = 0;
   let simTime = 0;
   let boostUntilMs = 0;
@@ -2813,7 +2826,7 @@ function createAutumnLeavesEngine(opts) {
   const stepCornerFade = (entry, dt, staticOnly, wallNow) => {
     if (!entry.cornerEl || !entry.cornerEl.style) return;
     const tNow = Number.isFinite(wallNow) ? wallNow : nowMs();
-    if (!entry.lastCornerLenCheckAt || tNow - entry.lastCornerLenCheckAt >= 90) {
+    if (!entry.lastCornerLenCheckAt || tNow - entry.lastCornerLenCheckAt >= 280) {
       const tm = readComposerTextMetrics(entry);
       entry.lastCornerLenCheckAt = tNow;
       if (tm.chars === 0 && tm.extraLines === 0 && entry.metrics && (entry.metrics.cardInnerH || entry.metrics.cardH) > 0) {
@@ -4390,7 +4403,7 @@ function createAutumnLeavesEngine(opts) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
     ctx.imageSmoothingEnabled = true;
-    try { if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high"; } catch (_e) {}
+    try { if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "low"; } catch (_e) {}
 
     const puffSprite = getSoftGlowSprite(snowTheme.puff, "snowpuff");
 
@@ -6091,7 +6104,13 @@ function createAutumnLeavesEngine(opts) {
       lastTickMs = 0;
     }
     const minInterval = getTargetFrameIntervalMs(wallNow);
-    if (minInterval > 0 && lastFrameMs > 0 && (now - lastFrameMs) < minInterval * 0.85) {
+    // Account for fractional refresh intervals (e.g. 60 fps on a 144 Hz panel).
+    // Keep phase between callbacks, reset after a pause instead of catching up.
+    if (!lastFrameMs || previousInterval !== minInterval || now - nextFrameAt > minInterval) {
+      nextFrameAt = now;
+      previousInterval = minInterval;
+    }
+    if (minInterval > 0 && now + 0.5 < nextFrameAt) {
       rafId = win.requestAnimationFrame(frameTick);
       return;
     }
@@ -6124,6 +6143,8 @@ function createAutumnLeavesEngine(opts) {
     const dt = lastTickMs > 0
       ? Math.min(MAX_DT_SEC, Math.max(0.001, (now - lastTickMs) / 1000))
       : 0.032;
+    nextFrameAt = minInterval > 0 ? Math.max(now + 0.5, nextFrameAt + minInterval) : now;
+    renderedFrames++;
     lastFrameMs = now;
     lastTickMs = now;
     simTime += dt;
@@ -6631,6 +6652,7 @@ function createAutumnLeavesEngine(opts) {
       active,
       mode: config.mode,
       count: targets.size,
+      renderedFrames,
       reducedMotion,
       pausedByBlur: isBlurPaused(),
       rafRunning: rafId !== null,

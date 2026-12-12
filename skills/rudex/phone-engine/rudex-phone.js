@@ -44,7 +44,6 @@ const { StringDecoder } = require("string_decoder");
 
 const SERVER_NAME = "rudex-phone";
 const SERVER_VERSION = "1.0.0";
-const MAX_MCP_BYTES = 16 * 1024 * 1024;
 const DEFAULT_ADB_HOST = "127.0.0.1";
 const DEFAULT_ADB_PORT = 5037;
 const DEFAULT_SHELL_TIMEOUT_MS = 30000;
@@ -4006,15 +4005,23 @@ function createPhoneEngine(opts = {}) {
       const t0 = performance.now();
       const devices = await client.listDevices(3000);
       const online = devices.filter((d) => d.online);
-      const warmed = [];
-      for (const d of online) {
-        try {
-          const r = await runShell(d.serial, "echo ok", { timeoutMs: 3000, idempotent: true });
-          warmed.push({ serial: d.serial, ok: r.ok, transport: r.transport, ms: r.durationMs });
-        } catch (err) {
-          warmed.push({ serial: d.serial, ok: false, error: redactSecrets(err.message) });
+      // Warm independent devices concurrently without an unbounded burst of shells.
+      const warmed = new Array(online.length);
+      let next = 0;
+      const warmNext = async () => {
+        while (!destroyed && next < online.length) {
+          const index = next++;
+          const d = online[index];
+          try {
+            const r = await runShell(d.serial, "echo ok", { timeoutMs: 3000, idempotent: true });
+            warmed[index] = { serial: d.serial, ok: r.ok, transport: r.transport, ms: r.durationMs };
+          } catch (err) {
+            warmed[index] = { serial: d.serial, ok: false, error: redactSecrets(err.message) };
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, online.length) }, warmNext));
+      if (destroyed) throw new AdbProtocolError("Phone engine has been destroyed", "ENGINE_DESTROYED");
       return { ok: true, action, daemon, devices, warmed, elapsedMs: +(performance.now() - t0).toFixed(2) };
     }
 
@@ -4355,11 +4362,13 @@ function createPhoneEngine(opts = {}) {
     };
   }
 
-  async function handlePhoneObserve(args = {}) {
+  async function handlePhoneObserve(args = {}, batchSerial = null) {
     assertEnabledAndWritable(false);
-    await ensureAdbServer();
+    // A nested observation stays on the device selected at the start of phone_run.
+    // Reuse only the live batch, never cache a daemon/device between tool calls.
+    if (!batchSerial) await ensureAdbServer();
     const t0 = performance.now();
-    const serial = await resolveSerial(args.serial);
+    const serial = batchSerial || await resolveSerial(args.serial);
     const mode = cleanStr(args.mode || "auto", 16).toLowerCase();
     if (!["auto", "ui", "screen", "both"].includes(mode)) {
       throw new AdbProtocolError(`Invalid observe mode '${mode}'. Use "auto" | "ui" | "screen" | "both".`, "INVALID_ARGS");
@@ -4875,6 +4884,7 @@ function createPhoneEngine(opts = {}) {
           });
           if (!r.ok && stopOnError) { failed = true; break; }
         } else if (act === "observe") {
+          inlineImage = null;
           const obs = await handlePhoneObserve({
             serial,
             mode: step.mode || "auto",
@@ -4882,7 +4892,8 @@ function createPhoneEngine(opts = {}) {
             max_dim: args.max_dim,
             quality: args.quality,
             only_if_changed: step.only_if_changed,
-          });
+            uia_timeout_ms: step.uia_timeout_ms ?? args.uia_timeout_ms,
+          }, serial);
           if (obs && obs._mcpContent) {
             inlineImage = obs._mcpContent[1];
             results.push({ step: i, ok: true, action: "observe", observe: obs._data });
@@ -4914,6 +4925,8 @@ function createPhoneEngine(opts = {}) {
       rawPostObserve === false ||
       (typeof rawPostObserve === "string" && (rawPostObserve.trim() === "" || rawPostObserve.trim().toLowerCase() === "false"));
     if (!skipPostObserve) {
+      // A stale pre-action screenshot must never accompany a later UI-only result.
+      inlineImage = null;
       try {
         let postMode;
         if (rawPostObserve === true) {
@@ -4935,7 +4948,7 @@ function createPhoneEngine(opts = {}) {
           only_if_changed: args.only_if_changed,
           uia_timeout_ms: args.uia_timeout_ms,
           save_path: args.save_path,
-        });
+        }, serial);
         if (obs && obs._mcpContent) {
           inlineImage = obs._mcpContent[1];
           postObserveData = obs._data;
@@ -4959,7 +4972,7 @@ function createPhoneEngine(opts = {}) {
       fused_batches: fusedBatches || undefined,
       results,
       post_observe: postObserveData || undefined,
-      post_observe_ok: args.post_observe && args.post_observe !== "false" ? !postObserveError : undefined,
+      post_observe_ok: skipPostObserve ? undefined : !postObserveError,
       post_observe_error: postObserveError || undefined,
       elapsedMs: +(performance.now() - t0).toFixed(2),
     };
@@ -5242,10 +5255,6 @@ function getToolsSchema() {
 function startStdioMcpServer(engineOpts = {}) {
   const engine = createPhoneEngine(engineOpts);
   const tools = getToolsSchema();
-  let useContentLengthFraming = false;
-  let buffer = Buffer.alloc(0);
-  let discardBytesRemaining = 0;
-  let discardingOversizedLine = false;
   let inFlight = 0;
   let stdinEnded = false;
   let exiting = false;
@@ -5286,11 +5295,12 @@ function startStdioMcpServer(engineOpts = {}) {
 
   function maybeExit() {
     if (stdinEnded && inFlight === 0) {
-      shutdownAndExit(0);
+      if (stdoutClosed) shutdownAndExit(0);
+      else process.stdout.write("", () => shutdownAndExit(0));
     }
   }
 
-  function writeMsg(obj) {
+  function writeResponse(obj, useContentLengthFraming) {
     if (stdoutClosed) return;
     const json = JSON.stringify(obj);
     try {
@@ -5306,7 +5316,7 @@ function startStdioMcpServer(engineOpts = {}) {
     }
   }
 
-  function processPayload(rawText) {
+  function processPayload(rawText, writeMsg) {
     const text = String(rawText || "").trim();
     if (!text) return;
     let req;
@@ -5382,93 +5392,7 @@ function startStdioMcpServer(engineOpts = {}) {
     }
   }
 
-  process.stdin.on("data", (chunk) => {
-    if (!chunk || chunk.length === 0) return;
-    buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
-    while (buffer.length > 0) {
-      if (discardBytesRemaining > 0) {
-        if (buffer.length < discardBytesRemaining) {
-          discardBytesRemaining -= buffer.length;
-          buffer = Buffer.alloc(0);
-          break;
-        }
-        buffer = buffer.subarray(discardBytesRemaining);
-        discardBytesRemaining = 0;
-        writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" } });
-        continue;
-      }
-      if (discardingOversizedLine) {
-        const nl = buffer.indexOf("\n");
-        if (nl < 0) { buffer = Buffer.alloc(0); break; }
-        buffer = buffer.subarray(nl + 1);
-        discardingOversizedLine = false;
-        writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: message exceeds 16 MiB limit" } });
-        continue;
-      }
-      let lead = 0;
-      while (lead < buffer.length && (buffer[lead] === 13 || buffer[lead] === 10)) lead += 1;
-      if (lead > 0) {
-        buffer = buffer.subarray(lead);
-        if (buffer.length === 0) break;
-      }
-      const headStr = buffer.toString("utf8", 0, Math.min(buffer.length, 64));
-      if (/^(?:Content-Length|Content-Type):/i.test(headStr)) {
-        useContentLengthFraming = true;
-        let sepIdx = buffer.indexOf("\r\n\r\n");
-        let sepLen = 4;
-        const lfSep = buffer.indexOf("\n\n");
-        if (lfSep >= 0 && (sepIdx < 0 || lfSep < sepIdx)) { sepIdx = lfSep; sepLen = 2; }
-        if (sepIdx < 0) {
-          if (buffer.length > 65536) {
-            buffer = Buffer.alloc(0);
-            writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "MCP header exceeds 64 KiB" } });
-          }
-          break;
-        }
-        const hdr = buffer.toString("utf8", 0, sepIdx);
-        const m = /Content-Length:\s*(\d+)/i.exec(hdr);
-        if (!m) { buffer = buffer.subarray(sepIdx + sepLen); continue; }
-        const bodyLen = parseInt(m[1], 10);
-        if (!Number.isFinite(bodyLen) || bodyLen <= 0) { buffer = buffer.subarray(sepIdx + sepLen); continue; }
-        if (bodyLen > MAX_MCP_BYTES) {
-          buffer = buffer.subarray(sepIdx + sepLen);
-          discardBytesRemaining = bodyLen;
-          continue;
-        }
-        const total = sepIdx + sepLen + bodyLen;
-        if (buffer.length < total) break;
-        const body = buffer.toString("utf8", sepIdx + sepLen, total);
-        buffer = buffer.subarray(total);
-        processPayload(body);
-      } else {
-        const nlIdx = buffer.indexOf("\n");
-        if (nlIdx < 0) {
-          if (buffer.length > MAX_MCP_BYTES) {
-            discardingOversizedLine = true;
-            buffer = Buffer.alloc(0);
-          }
-          break;
-        }
-        if (nlIdx > MAX_MCP_BYTES) {
-          buffer = buffer.subarray(nlIdx + 1);
-          writeMsg({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Message exceeds 16 MiB limit" } });
-          continue;
-        }
-        const line = buffer.toString("utf8", 0, nlIdx);
-        buffer = buffer.subarray(nlIdx + 1);
-        processPayload(line);
-      }
-    }
-  });
-
-  process.stdin.on("end", () => {
-    if (!useContentLengthFraming && !discardingOversizedLine && discardBytesRemaining === 0 && buffer.length > 0) {
-      if (buffer.length <= MAX_MCP_BYTES) {
-        const tail = buffer.toString("utf8");
-        buffer = Buffer.alloc(0);
-        processPayload(tail);
-      }
-    }
+  require("../scripts/mcp-stdio.js").attachStdio(processPayload, writeResponse, () => {
     stdinEnded = true;
     maybeExit();
   });

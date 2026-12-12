@@ -291,6 +291,7 @@ function createMockAdbServer(initialOpts = {}) {
           return;
         }
         if (cmd === "host:version") {
+          state.versionRequests = (state.versionRequests || 0) + 1;
           sendLenStr(sock, state.versionHex);
           sock.end();
         } else if (cmd === "host:kill") {
@@ -403,7 +404,14 @@ function createMockAdbServer(initialOpts = {}) {
         const r = evalShellCmd(inner);
         if (r.drop) { sock.destroy(); return; }
         if (r.hang) continue;
+        const warmup = initialOpts.warmDelayMs && inner.includes("echo ok");
+        if (warmup) {
+          r.delayMs = initialOpts.warmDelayMs;
+          state.activeWarm = (state.activeWarm || 0) + 1;
+          state.maxWarm = Math.max(state.maxWarm || 0, state.activeWarm);
+        }
         const emit = () => {
+          if (warmup) state.activeWarm--;
           if (sock.destroyed) return;
           const fullBuf = Buffer.from(`${r.out}\n${marker}:${r.rc}\n`, "utf8");
           if (r.splitUtf8 || state.splitCyrillicChunks) {
@@ -2258,6 +2266,49 @@ test("25. Audit Waves 1+2 regressions: SELECT_ALL SDK guard, octal mode, redacti
     assert.ok(performance.now() - t0 >= 850 && performance.now() - t0 < 4000);
   } finally {
     engine.destroy();
+    await mock.stop();
+  }
+});
+
+test("phone_run reuses daemon check and never returns an old screenshot after UI-only confirmation", async () => {
+  const mock = createMockAdbServer({ pngBuffer: makeSyntheticPng(240, 540, 0) });
+  const port = await mock.start();
+  const engine = phone.createPhoneEngine({ adbPort: port, autoStartDaemon: false, imageBackend: "none" });
+  try {
+    const res = await engine.executeTool("phone_run", {
+      steps: [{ action: "observe", mode: "screen" }, { action: "observe", mode: "ui" }],
+      post_observe: "ui", post_wait_ms: 0,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.results[0].observe.screen.physical_size[0], 240);
+    assert.equal(res.post_observe.uia_status, "ok");
+    assert.equal(res._mcpContent, undefined);
+    assert.equal(mock.state.versionRequests, 1);
+    const independent = await engine.executeTool("phone_run", { steps: [{ action: "observe", mode: "ui" }], post_observe: " FALSE " });
+    assert.equal(independent.post_observe_ok, undefined);
+    assert.equal(mock.state.versionRequests, 2);
+  } finally {
+    await engine.destroy();
+    await mock.stop();
+  }
+});
+
+test("phone_devices warms at most three online devices concurrently and preserves list order", async () => {
+  const devices = Array.from({ length: 8 }, (_, i) => ({
+    serial: "TEST_" + i, transport_id: i + 1, state: i === 3 ? "offline" : "device",
+    product: "test", model: "test", device: "test",
+  }));
+  const mock = createMockAdbServer({ devices, warmDelayMs: 65 });
+  const port = await mock.start();
+  const engine = phone.createPhoneEngine({ adbPort: port, autoStartDaemon: false });
+  try {
+    const res = await engine.executeTool("phone_devices", { action: "warmup" });
+    assert.ok(res.warmed.every(r => r.ok));
+    assert.deepEqual(res.warmed.map(r => r.serial), devices.filter(d => d.state === "device").map(d => d.serial));
+    assert.equal(mock.state.maxWarm, 3);
+    assert.equal(mock.state.activeWarm, 0);
+  } finally {
+    await engine.destroy();
     await mock.stop();
   }
 });

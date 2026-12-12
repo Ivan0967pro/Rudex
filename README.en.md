@@ -5,7 +5,7 @@
   <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.4.6-d97757?style=flat-square" alt="Version 6.4.6" height="20" />
+    <img src="https://img.shields.io/badge/version-6.4.7-d97757?style=flat-square" alt="Version 6.4.7" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -23,7 +23,7 @@
     <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v646">v6.4.6</a>
+    <a href="#whats-new-in-v647">v6.4.7</a>
   </p>
 </div>
 
@@ -242,16 +242,21 @@ Before touching anything, the installer preserves `app.asar.orig-<version>`. Run
 
 ---
 
-## What's New in v6.4.6
+## What's New in v6.4.7
 
-English-first storefront, offline WAV fallback fix (no `ffmpeg`), and green cross-OS CI:
+Live quota refreshes during long agent runs, Live Edit cancel-and-restore, major UI/scroll/effects lag fixes, Studio & MCP reliability polish, and Antigravity `v2.40.0` + `install.ps1` fixes:
 
-- **English-first `README.md` & `SECURITY.md`:** made English the default repo storefront with a 1-click language switcher to [README.md](README.md) and [SECURITY.ru.md](SECURITY.ru.md), updated `plugin.json` description, repo About line, and GitHub Topics, and taught `install.js` / `release.js` changelog parsers to accept both `## What's New in v…` and `## Что нового в v…`. *(Fresh installs already match the OS/Electron locale automatically via `detectDefaultLocale()`: `en` by default, `ru` on `ru*` systems.)*
-- **Fixed pure-Node WAV decoding without `ffmpeg` (`rudex-motion.js`):** passed an explicit `totalRead` offset to `fs.readSync()` after probing the 12-byte `RIFF/WAVE` header so the header bytes are no longer duplicated when `ffmpeg` is absent from `PATH`.
-- **Cross-OS `detectSshBinary` & green CI (`windows-latest` + `ubuntu-latest`):** switched Windows candidate paths in `rudex-ssh.js` to `path.win32.join`, and hardened test isolation across CI runners (case-insensitive Windows `PATH`/`Path` deduplication, `bash -n` for `#!/usr/bin/env bash` installers, `skipAcl: true` for the POSIX win32 askpass test, offline loopback proxy in the pairing-token test, explicit UTF-8 ZIP extraction on `en-US` Windows, explicit `ru` locale fixture in the quota timer test, and a wider poll budget for detached auto-repatch).
+- **Live Quotas During Generation (`rudex-optimizer.js`, `studio-panel.js`):** removed the 2-minute TTL deadlock on open Connect-WS slots (now alive for the socket lifetime; 60-min sliding TTL on loopback `fetch`) and enabled silent read-only RPC replay every ~25s during active runs without touching the DOM or spending tokens.
+- **Live Edit Cancel Restore & Queue Isolation (`i18n-main.js`, `rudex-hook.js`, `studio-panel.js`):** cancelling a supplement (`✕`, Stop, `Escape`) hydrates attachments before pruning, disarms post-send clear guards, and restores text + files to the composer (or draft). Fixed cross-chat queue clearing (`normalizeChatKey(undefined) === "__new__"`), protected pending media when archive exceeds 40 entries, and added an `8,000`-char meter and non-clobbering send while typing.
+- **UI, Scroll & Seasonal Performance (`telemetry-engine.js`, `theme-engine.js`, `rudex-seasonal.js`, `dom-translator.js`, `studio-panel.js`):** fixed completed-message WeakMap caching, stripped heavy `backdrop-filter` from scrolling message bubbles, paused animated gradient wallpapers while scrolling/streaming, switched seasonal rendering to `low` smoothing with phase-accurate `nextFrameAt` pacing, and added `indexLiveFields` + `lastCssInputs` caching.
+- **Studio UX & Durable Disk Writes (`studio-styles.js`, `studio-panel.js`, `i18n-main.js`, `rudex-v5-ui.js`):** SVG palette previews for all 19 themes, sidebar `PC / VPS / ADB` shortcuts with live indicators, narrow-window (`≤700px`) responsive layout, character `Revert edits` + byte progress bar, per-chat unsaved drafts, and cache rollback keeping editors open on write failures.
+- **Shared Fast MCP Stdio (`mcp-stdio.js`) & Bridge Fixes (`rudex-pc-unix.js`, `rudex-phone.js`, `rudex-ssh.js`):** extracted an incremental byte decoder (4–6× faster on 4 MiB frames), added `hashOnly` internal visual waits on Unix, cleared stale screenshots before UI-only `observe`/`post_observe` + parallel `warmup` in `rudex-phone`, and coalesced concurrent `status`/`probe` checks in `rudex-ssh`.
+- **Antigravity `v2.40.0` & `install.ps1`:** fixed Windows PowerShell 5.1 `[uint32]$entry.ExternalAttributes` cast crash on negative `Int32` Unix modes in ZIP entries and updated `remote/disconnectedPage.js` patching for `v2.40.0` (`0` warnings).
 
 <details>
-<summary><strong>Previous releases (v4.4.0 — v6.4.5)</strong></summary>
+<summary><strong>Previous releases (v4.4.0 — v6.4.6)</strong></summary>
+
+- **v6.4.6** — bilingual `README` & `SECURITY` storefront (`RU` + `EN`), pure-Node WAV decoding fix without `ffmpeg` (`rudex-motion.js`), and green cross-OS CI.
 
 - **v6.4.5** — strict opt-in MCP defaults (`0` servers enabled on fresh install for `rudex_pc`, `rudex_phone`, `rudex_ssh`), `install.js --ui-only` flag, `SECURITY.md`, `docs/ARCHITECTURE.md`, and public GitHub Actions CI.
 - **v6.4.4** — agent-contract & security audit across all bridges (`229/229` tests): two-phase streaming `vps → vps` with pre-rename `SHA-256` and stricter RO/danger guards in `rudex-ssh`, API `31+` `SELECT_ALL` and strict octal `phone_file.mode` in `rudex-phone`, compact `desktop_observe` defaults with recursive inline image hoisting in `rudex-pc`, restored hook fast-exit & tightened `readonly` lazy `call_mcp_tool`, `uninstall.js --dry-run`, and optional guard for stock `wcvBrowserRegistry.js` tab-close crash.

@@ -17,6 +17,10 @@ description: >-
 > - **Lazy MCP schema rule:** read `<appDataDir>/mcp/rudex_ssh/<ToolName>.json` once via `read_file` before your first call to that tool if schemas are lazy-loaded.
 > - **Never invent credentials or read private keys:** runtime authentication uses system OpenSSH (`~/.ssh/config`, `IdentityFile`, `~/.ssh/rudex/` managed keys, `ProxyJump`, `ssh-agent`). Servers can be onboarded in **Rudex Studio → Агент → Серверы (VPS)** via login+password (one-time `SSH_ASKPASS` key install; passwords are never stored), guided `RDXVPS1:` pairing token, or SSH key import/path.
 
+## Verify progress
+
+Use a single status request for the relevant attached hosts. Report each host separately. In warmup results, `skipped` counts hosts for which no worker was opened. If a batch partially completes, verify the state of unfinished tasks before any retry and never repeat successful writes.
+
 ## Autonomous Multi-VPS Switching Workflow
 
 When the user connects multiple VPS hosts in **Rudex Studio → Агент → Серверы (VPS)** and writes a combined request (for example: *«почини сервис на prod и проверь баг с БД на staging»*):

@@ -1282,7 +1282,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.4.6",
+    pluginVersion = "6.4.7",
     outPath = "",
   } = options;
 
@@ -1636,6 +1636,7 @@ const REQUIRED_RELEASE_REL_PATHS = [
   "skills/rudex/scripts/chrome-devtools-launcher.mjs",
   "skills/rudex/scripts/i18n-main.js",
   "skills/rudex/scripts/install.js",
+  "skills/rudex/scripts/mcp-stdio.js",
   "skills/rudex/scripts/perf-cache-engine.js",
   "skills/rudex/scripts/release.js",
   "skills/rudex/scripts/rudex-hook.js",
