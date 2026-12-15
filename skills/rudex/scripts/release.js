@@ -352,6 +352,8 @@ async function buildAndVerifyReleaseArtifacts(options = {}) {
       "skills/rudex/ssh-engine/rudex-ssh.js",
       "skills/rudex/phone-engine/rudex-phone.js",
       "skills/rudex-pc/scripts/rudex-motion.js",
+      "skills/rudex-edit/scripts/rudex-edit-cli.js",
+      "skills/rudex-edit/scripts/nb3-layers.js",
     ]);
 
     // Extract into temp dir and verify plugin structure, preload bundle assembly, + strict LF (.sh) / CRLF (.cmd, .ps1)
@@ -517,8 +519,10 @@ async function runCli() {
     console.log("Running Rudex test suite before building release...");
     const requiredSuiteFiles = [
       "rudex.test.js",
+      "rudex-next.test.js",
       "rudex-ssh.test.js",
       "rudex-phone.test.js",
+      "rudex-edit.test.js",
       "rudex-pc-unix.test.js",
       "chrome-devtools-launcher.test.js",
     ].map((f) => path.join(REPO_ROOT, "tests", f));

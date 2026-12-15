@@ -47,7 +47,7 @@ After a partial batch, use the completed step count and a fresh observation to r
   - **Chrome 144+ hidden consent prompt recovery:** if `chrome-devtools` `list_pages` hangs/times out when Chrome is covered behind Antigravity, Chrome is waiting for the user to click **Allow** on its in-browser remote-debugging prompt! Bring Chrome forward briefly or ask the user to click **Allow**, then retry `chrome-devtools` instead of abandoning CDP for slow GUI clicking.
   - Fallback only if remote debugging is off: find the URL via `search_web` and launch quietly (`desktop_windows({ action: "launch", target: "<url>", background: true, background_style: "behind" })`), or have the user enable `chrome://inspect/#remote-debugging`.
 - **MS Paint / graphics editors (`desktop_paint`):** load [paint-studio.md](references/paint-studio.md) only when needed.
-- **CapCut / After Effects export & beat probe (`scripts/rudex-motion.js`):** load [motion-studio.md](references/motion-studio.md) only when exporting drafts/JSX or running `analyze-audio`.
+- **CapCut / After Effects export & beat probe (`scripts/rudex-motion.js`):** load [motion-studio.md](references/motion-studio.md) only when exporting drafts/JSX or running the standalone `analyze-audio` utility. If rudex-edit is active, use its beatmap for the edit. Avoid a second independent tempo estimate. Inspect the exported draft against the confirmed musical cues.
 
 ## Available MCP Tools (`ServerName: "rudex_pc"`)
 

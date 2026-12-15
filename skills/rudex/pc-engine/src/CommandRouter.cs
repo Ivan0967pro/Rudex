@@ -1813,8 +1813,8 @@ namespace WinPilot
                     int rh = wr.Bottom - wr.Top;
                     if (rw > 0 && rh > 0)
                     {
-                        outX = wr.Left + (int)Math.Round(nx * rw);
-                        outY = wr.Top + (int)Math.Round(ny * rh);
+                        outX = wr.Left + Math.Min(rw - 1, Math.Max(0, (int)Math.Round(nx * rw)));
+                        outY = wr.Top + Math.Min(rh - 1, Math.Max(0, (int)Math.Round(ny * rh)));
                         return;
                     }
                 }
@@ -1824,8 +1824,8 @@ namespace WinPilot
                     : (_lastCapByHwnd.TryGetValue(0, out cap) || (cap = _lastCapAny) != null);
                 if (hasNormCap && cap != null && cap.OrigW > 0 && cap.OrigH > 0)
                 {
-                    outX = cap.OrigX + (int)Math.Round(nx * cap.OrigW);
-                    outY = cap.OrigY + (int)Math.Round(ny * cap.OrigH);
+                    outX = cap.OrigX + Math.Min(cap.OrigW - 1, Math.Max(0, (int)Math.Round(nx * cap.OrigW)));
+                    outY = cap.OrigY + Math.Min(cap.OrigH - 1, Math.Max(0, (int)Math.Round(ny * cap.OrigH)));
                     return;
                 }
                 if (hwnd != 0)
@@ -1846,8 +1846,10 @@ namespace WinPilot
                     vw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXSCREEN);
                     vh = NativeWin32.GetSystemMetrics(NativeWin32.SM_CYSCREEN);
                 }
-                outX = vx + (int)Math.Round(nx * Math.Max(1, vw));
-                outY = vy + (int)Math.Round(ny * Math.Max(1, vh));
+                int safeVw = Math.Max(1, vw);
+                int safeVh = Math.Max(1, vh);
+                outX = vx + Math.Min(safeVw - 1, Math.Max(0, (int)Math.Round(nx * safeVw)));
+                outY = vy + Math.Min(safeVh - 1, Math.Max(0, (int)Math.Round(ny * safeVh)));
                 return;
             }
             if (cs == "image")
@@ -1858,8 +1860,8 @@ namespace WinPilot
                     : (_lastCapByHwnd.TryGetValue(0, out cap) || (cap = _lastCapAny) != null);
                 if (hasImgCap && cap != null && cap.OutW > 0 && cap.OutH > 0)
                 {
-                    outX = cap.OrigX + (int)Math.Round((rawX * cap.OrigW) / cap.OutW);
-                    outY = cap.OrigY + (int)Math.Round((rawY * cap.OrigH) / cap.OutH);
+                    outX = cap.OrigX + Math.Min(cap.OrigW - 1, Math.Max(0, (int)Math.Round((rawX * cap.OrigW) / cap.OutW)));
+                    outY = cap.OrigY + Math.Min(cap.OrigH - 1, Math.Max(0, (int)Math.Round((rawY * cap.OrigH) / cap.OutH)));
                     return;
                 }
                 if (hwnd != 0)

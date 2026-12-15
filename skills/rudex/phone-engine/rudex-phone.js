@@ -2200,10 +2200,40 @@ function hammingDistanceHex64(a, b) {
   return pop32(hi) + pop32(lo);
 }
 
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
 function readPngDimensions(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 24) return null;
   if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) return null;
-  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  if (width <= 0 || height <= 0 || width > 32768 || height > 32768) return null;
+  return { width, height };
+}
+
+// Check PNG framing before offering a screenshot. Width and height can
+// already be present in a truncated stream. Decoding stays in the image backend.
+function extractValidPngBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 45) return null;
+  const start = buf.subarray(0, 4096 + PNG_SIG.length - 1).indexOf(PNG_SIG);
+  if (start < 0) return null;
+  const image = buf.subarray(start);
+  if (!readPngDimensions(image) || image.readUInt32BE(8) !== 13 || image.toString("latin1", 12, 16) !== "IHDR") return null;
+  let dataBytes = 0;
+  for (let offset = 33; offset + 12 <= image.length;) {
+    const length = image.readUInt32BE(offset);
+    const end = offset + length + 12;
+    if (end > image.length) return null;
+    const type = image.toString("latin1", offset + 4, offset + 8);
+    if (type === "IHDR") return null;
+    if (type === "IDAT") dataBytes += length;
+    if (type === "IEND") {
+      if (length || !dataBytes || image.readUInt32BE(end - 4) !== 0xae426082) return null;
+      return { buf: image.subarray(0, end), trimmedBytes: start };
+    }
+    offset = end;
+  }
+  return null;
 }
 
 function paethPredictor(a, b, c) {
@@ -3372,7 +3402,7 @@ function parsePhoneDsl(script) {
         steps.push({ action: "observe", mode: toks[1] || "auto" });
         break;
       default:
-        throw new Error(`Unknown phone_run DSL verb: '${verb}'`);
+        throw new Error(`Unknown phone_run DSL verb: '${verb}'. Semicolons separate DSL actions. For shell use steps with action and command.`);
     }
   }
   return steps;
@@ -3415,26 +3445,21 @@ function scaleCoord(x, y, coordSpace, state, explicitImageSize) {
     return { x: Math.round(nx), y: Math.round(ny) };
   }
   const phys = state && state.physicalSize;
-  if (!phys || phys[0] <= 0 || phys[1] <= 0) {
+  const goodSize = (s) => Array.isArray(s) && s.length === 2 && s.every(n => Number.isSafeInteger(n) && n > 0);
+  if (!goodSize(phys)) {
     throw new Error(`Cannot convert coord_space="${space}" without known physical screen size — call phone_observe or phone_devices(info) first.`);
   }
+  // Screen coordinates are zero-based. In particular 1000 means the final pixel.
+  const pixel = (v, extent, pixels) => Math.min(pixels - 1, Math.max(0, Math.round(v / extent * pixels)));
   if (space === "norm1000") {
-    return {
-      x: Math.round((nx / 1000) * phys[0]),
-      y: Math.round((ny / 1000) * phys[1]),
-    };
+    if (nx < 0 || ny < 0 || nx > 1000 || ny > 1000) throw new Error("norm1000 coordinates must be within 0..1000");
+    return { x: pixel(nx, 1000, phys[0]), y: pixel(ny, 1000, phys[1]) };
   }
   if (space === "image") {
-    const img = (Array.isArray(explicitImageSize) && explicitImageSize.length === 2 && explicitImageSize[0] > 0 && explicitImageSize[1] > 0)
-      ? explicitImageSize
-      : (state && state.imageSize);
-    if (!img || img[0] <= 0 || img[1] <= 0) {
-      throw new Error("Cannot convert coord_space=\"image\" without known image_size — call phone_observe(mode:\"screen\") first or pass image_size:[w,h].");
-    }
-    return {
-      x: Math.round((nx / img[0]) * phys[0]),
-      y: Math.round((ny / img[1]) * phys[1]),
-    };
+    const img = explicitImageSize ?? state.imageSize;
+    if (!goodSize(img)) throw new Error('Cannot convert coord_space="image" without known image_size. Call phone_observe or pass image_size:[w,h].');
+    if (nx < 0 || ny < 0 || nx >= img[0] || ny >= img[1]) throw new Error('Point is outside image_size. Refresh phone_observe or check image coordinates.');
+    return { x: pixel(nx, img[0], phys[0]), y: pixel(ny, img[1], phys[1]) };
   }
   throw new Error(`Unsupported coord_space: ${coordSpace}`);
 }
@@ -4280,17 +4305,60 @@ function createPhoneEngine(opts = {}) {
     const cfg = loadConfig();
     const st = getDeviceState(serial);
     const tCap0 = performance.now();
-    const pngBuf = await client.execRaw(serial, "exec:screencap -p", {
-      timeoutMs: clampInt(opts.screen_timeout_ms, 1000, 30000, 12000),
-      maxBytes: MAX_SCREENCAP_BYTES,
-    });
+    const screenTimeoutMs = clampInt(opts.screen_timeout_ms, 1000, 30000, 12000);
+    let rawBuf = Buffer.alloc(0);
+    let execErr = null;
+    try {
+      rawBuf = await client.execRaw(serial, "exec:screencap -p", {
+        timeoutMs: screenTimeoutMs,
+        maxBytes: MAX_SCREENCAP_BYTES,
+      });
+    } catch (err) {
+      execErr = err;
+    }
+
+    let extracted = extractValidPngBuffer(rawBuf);
+    let captureMethod = extracted ? (extracted.trimmedBytes > 0 ? "exec_trimmed" : "exec") : null;
+
+    // Fallback for Android TV / custom adbd builds where `exec:screencap -p` streams warnings or
+    // truncates binary stdout while `screencap -p /data/local/tmp/...` + binary ADB sync pull succeeds.
+    if (!extracted && !cfg.readOnly && typeof client.syncPull === "function") {
+      const tmpRemote = `/data/local/tmp/.rudex_cap_${process.pid}_${crypto.randomBytes(4).toString("hex")}.png`;
+      try {
+        const capRes = await runShell(serial, `screencap -p ${tmpRemote}`, {
+          timeoutMs: screenTimeoutMs,
+          maxBytes: 4096,
+          idempotent: true,
+        });
+        if (capRes && capRes.exitCode === 0) {
+          const pulled = await client.syncPull(serial, tmpRemote, {
+            maxBytes: MAX_SCREENCAP_BYTES,
+            timeoutMs: screenTimeoutMs,
+          });
+          const fb = extractValidPngBuffer(pulled && pulled.buffer);
+          if (fb) {
+            extracted = fb;
+            captureMethod = "file_pull";
+          }
+        }
+      } catch {
+        // Fall through to SCREENCAP_INVALID / original exec error below
+      } finally {
+        await runShell(serial, `rm -f ${tmpRemote}`, { timeoutMs: 4000, maxBytes: 1024, idempotent: true }).catch(() => {});
+      }
+    }
+
     const capMs = +(performance.now() - tCap0).toFixed(2);
-    if (!readPngDimensions(pngBuf)) {
+    if (!extracted) {
+      if (execErr && execErr.code && execErr.code !== "ADB_FAIL" && execErr.code !== "ADB_CLOSED") {
+        throw execErr;
+      }
       throw new AdbProtocolError(
-        `screencap -p did not return valid PNG (${pngBuf.length} bytes; screen may be off or FLAG_SECURE).`,
+        `No usable screenshot. PNG stream missing or incomplete (${rawBuf.length} bytes). Check visible UI or app state before acting on coordinates.`,
         "SCREENCAP_INVALID"
       );
     }
+    const pngBuf = extracted.buf;
 
     const sinceHash = opts.since_hash || st.dhash64 || null;
     const processed = await downscaler.processPng(pngBuf, {
@@ -4343,6 +4411,7 @@ function createPhoneEngine(opts = {}) {
 
     return {
       captureMs: capMs,
+      capture_method: captureMethod,
       processMs: processed.processMs,
       mimeType: processed.mimeType,
       backend: processed.backend,
@@ -4417,8 +4486,6 @@ function createPhoneEngine(opts = {}) {
             desc: n.desc !== undefined ? redactSecrets(n.desc) : undefined,
           }));
         }
-      } else if (ui.status === "idle_timeout" || ui.status === "empty") {
-        payload.ocr_hint = "UIAutomator returned no usable nodes (animated timer/Compose/Flutter). Use returned inline screenshot with phone_run(coord_space:'image') or pass save_path for host WinRT OCR.";
       }
     }
 
@@ -4427,6 +4494,7 @@ function createPhoneEngine(opts = {}) {
       payload.screen = {
         mime_type: screen.mimeType,
         backend: screen.backend,
+        capture_method: screen.capture_method || undefined,
         physical_size: screen.physical_size,
         image_size: screen.image_size,
         scale: screen.scale,
@@ -4444,6 +4512,24 @@ function createPhoneEngine(opts = {}) {
       };
       if (wantInline && screen.data) {
         inlineImage = { type: "image", data: screen.data.toString("base64"), mimeType: screen.mimeType };
+      }
+    }
+
+    // Describe what the caller can actually inspect. A UI timeout alone says
+    // nothing about whether an image was requested, skipped, saved or attached.
+    if (ui && ui.status !== "ok") {
+      if (inlineImage) {
+        payload.ocr_hint = "Inspect the attached image for the requested result. Use coord_space='image' for a visible target.";
+      } else if (screen && screen.saved_path) {
+        payload.ocr_hint = "Inspect screen.saved_path for the requested result.";
+      } else if (screen && screen.changed === false && !screen.data) {
+        payload.ocr_hint = "No new image attached. For a fresh frame use only_if_changed=false.";
+      } else if (screen) {
+        payload.ocr_hint = "Only image metadata returned. Use inline=true if a visual check is needed.";
+      } else if (args.filter && ui.status === "empty") {
+        payload.ocr_hint = "No match for this filter. Try a broader UI query. UI mode includes no screenshot.";
+      } else {
+        payload.ocr_hint = "No UI nodes or image here. Try mode='screen' if available. If capture also failed, check app state or ask what is visible. Avoid guessing taps.";
       }
     }
 
@@ -4605,6 +4691,14 @@ function createPhoneEngine(opts = {}) {
     const results = [];
     let fusedBatches = 0;
     let inlineImage = null;
+    let imageOwner = null;
+    function clearBatchImage() {
+      if (imageOwner && imageOwner.ocr_hint) {
+        imageOwner.ocr_hint = "Earlier image omitted. Only the latest observation can include an image.";
+      }
+      imageOwner = null;
+      inlineImage = null;
+    }
     let failed = false;
 
     const MIUI_INJECT_HINT = "Android denied input injection (INJECT_EVENTS). On Xiaomi MIUI/HyperOS enable 'USB debugging (Security settings)' in Developer options and reconnect ADB.";
@@ -4858,12 +4952,12 @@ function createPhoneEngine(opts = {}) {
           if (!ok && stopOnError) { failed = true; break; }
         } else if (act === "shell") {
           const cmd = String(step.command || "");
-          if (!cmd.trim()) throw new AdbProtocolError("Empty shell command.", "INVALID_ARGS");
+          if (!cmd.trim()) throw new AdbProtocolError("Empty shell command. Set steps[].command for action='shell'.", "INVALID_ARGS");
           if (cfg.blockDangerous && !confirmDangerous) {
             const chk = checkDangerousCommand(cmd);
             if (chk.dangerous) {
               throw new AdbProtocolError(
-                `Dangerous Android shell command blocked (${chk.reason}). Ask user confirmation and pass confirm_dangerous: true.`,
+                `Dangerous Android shell command blocked (${chk.reason}). Pause this change, including equivalent actions. Ask the user before setting confirm_dangerous: true.`,
                 "CONFIRM_DANGEROUS_REQUIRED"
               );
             }
@@ -4884,7 +4978,7 @@ function createPhoneEngine(opts = {}) {
           });
           if (!r.ok && stopOnError) { failed = true; break; }
         } else if (act === "observe") {
-          inlineImage = null;
+          clearBatchImage();
           const obs = await handlePhoneObserve({
             serial,
             mode: step.mode || "auto",
@@ -4896,12 +4990,15 @@ function createPhoneEngine(opts = {}) {
           }, serial);
           if (obs && obs._mcpContent) {
             inlineImage = obs._mcpContent[1];
+            imageOwner = obs._data;
             results.push({ step: i, ok: true, action: "observe", observe: obs._data });
           } else {
             results.push({ step: i, ok: true, action: "observe", observe: obs });
           }
         } else {
-          throw new AdbProtocolError(`Unsupported phone_run action: '${act}'`, "INVALID_ARGS");
+          const message = act ? `Unsupported phone_run action: '${act}'`
+            : 'Missing steps[].action. Example: {"action":"observe","mode":"auto"}. Shell steps use action and command.';
+          throw new AdbProtocolError(message, "INVALID_ARGS");
         }
       } catch (err) {
         results.push({
@@ -4926,7 +5023,7 @@ function createPhoneEngine(opts = {}) {
       (typeof rawPostObserve === "string" && (rawPostObserve.trim() === "" || rawPostObserve.trim().toLowerCase() === "false"));
     if (!skipPostObserve) {
       // A stale pre-action screenshot must never accompany a later UI-only result.
-      inlineImage = null;
+      clearBatchImage();
       try {
         let postMode;
         if (rawPostObserve === true) {
@@ -4963,17 +5060,24 @@ function createPhoneEngine(opts = {}) {
       }
     }
 
+    // Keep verification visible even if a host truncates long action results.
+    // Preserve the existing separation of action status and observation status.
+    const noView = postObserveData && !postObserveData.node_count && !inlineImage &&
+      !(postObserveData.screen && postObserveData.screen.saved_path);
     const payload = {
       ok: !failed && results.every((r) => r.ok !== false),
       serial,
+      post_observe_ok: skipPostObserve ? undefined : !postObserveError,
+      post_observe_error: postObserveError || undefined,
+      verification_hint: postObserveError
+        ? "Observation failed. Actions may already have run. Check the requested result separately before repeating an action."
+        : noView ? "No fresh UI nodes or image delivered. Check the outcome separately if needed." : undefined,
       coord_space: coordSpace,
       steps_requested: steps.length,
       steps_completed: results.length,
       fused_batches: fusedBatches || undefined,
       results,
       post_observe: postObserveData || undefined,
-      post_observe_ok: skipPostObserve ? undefined : !postObserveError,
-      post_observe_error: postObserveError || undefined,
       elapsedMs: +(performance.now() - t0).toFixed(2),
     };
 
@@ -5166,7 +5270,7 @@ function getToolsSchema() {
     },
     {
       name: "phone_observe",
-      description: "Observe an Android screen in 1 call. mode='auto' tries fast compressed uiautomator dump first (with explicit stderr/idle_timeout reporting) and automatically falls back to an in-memory downscaled JPEG screenshot + 64-bit dHash (returns inline image block so no second read_file turn is needed).",
+      description: "Observe Android UI. auto tries UI nodes, then a screenshot if UI is unavailable. ui returns nodes only. screen requests an image. both requests both. Inspect uia_status, node_count and actual image availability.",
       inputSchema: {
         type: "object",
         properties: {
@@ -5199,13 +5303,20 @@ function getToolsSchema() {
           script: { type: "string", description: "Semicolon/newline-separated DSL: tap, long_press, tap_text, tap_desc, tap_id, swipe, type, key, back, home, recents, wake, wait, open, stop, deeplink, clipboard_set, shell, observe." },
           steps: {
             type: "array",
-            description: "Structured action objects (alternative to `script`).",
-            items: { type: "object" },
+            description: 'Each object uses action, e.g. {"action":"observe","mode":"auto"} or {"action":"shell","command":"date"}. Use steps for shell commands with semicolons.',
+            items: {
+              type: "object",
+              properties: {
+                action: { type: "string", description: "Action name, e.g. observe, key, open, wait, shell." },
+                command: { type: "string", description: "Command for action=shell." },
+              },
+              additionalProperties: true,
+            },
           },
           coord_space: { type: "string", enum: ["physical", "image", "norm1000"], default: "physical" },
           image_size: { type: "array", items: { type: "integer" }, minItems: 2, maxItems: 2, description: "Optional explicit [w, h] when coord_space='image'." },
           stop_on_error: { type: "boolean", default: true },
-          post_observe: { description: "Run phone_observe after actions in the same turn (false|true|'auto'|'ui'|'screen'|'both').", oneOf: [{ type: "boolean" }, { type: "string", enum: ["auto", "ui", "screen", "both"] }] },
+          post_observe: { description: "Check the result after actions. ok covers actions, post_observe_ok covers observation. Inspect returned nodes or image for the actual outcome.", oneOf: [{ type: "boolean" }, { type: "string", enum: ["auto", "ui", "screen", "both"] }] },
           post_wait_ms: { type: "integer", default: 250 },
           inline: { type: "boolean", default: true },
           max_dim: { type: "integer", default: 1200 },
@@ -5346,7 +5457,7 @@ function startStdioMcpServer(engineOpts = {}) {
             protocolVersion: (req.params && req.params.protocolVersion) || "2024-11-05",
             capabilities: { tools: {} },
             serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-            instructions: "Persistent Android ADB control over TCP smartsocket (127.0.0.1:5037). Prefer deeplink over UI tapping, phone_observe(mode:'auto') for compact UI + automatic inline JPEG fallback, and batched phone_run(script/steps, post_observe) in 1 call (separate tool calls run sequentially). Pass coord_space:'image' when tapping coordinates from downscaled screenshots.",
+            instructions: "Persistent Android ADB smartsocket. Choose phone_observe, a direct app action or a short phone_run batch as appropriate. For UI tasks, check the requested outcome. If post_observe fails, check state before repeating an action. Use coord_space='image' for downscaled image coordinates.",
           },
         });
       }
@@ -5501,6 +5612,7 @@ module.exports = {
   classifyUiaFailure,
   hammingDistanceHex64,
   readPngDimensions,
+  extractValidPngBuffer,
   computePngDHashPureJs,
   parsePhoneDsl,
   tokenizeDslLine,

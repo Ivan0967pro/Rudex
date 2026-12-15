@@ -1,0 +1,23 @@
+{
+  "name": "rudex-edit-s8-starter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal ready-to-run Remotion starter for Rudex Edit S8 puppet-headbop animations.",
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "render:draft": "node draft.cjs",
+    "render": "remotion render src/index.ts PuppetHeadbop out/raw.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p",
+    "plan": "node draft.cjs --plan",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.280",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.280"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}

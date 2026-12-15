@@ -3771,9 +3771,8 @@ function hasRegisteredPhoneMcp() {
 
 function buildPhoneHintDirective(phoneCfg) {
   if (!phoneCfg || !phoneCfg.enabled || phoneCfg.autoInjectHint === false) return "";
-  const modeNote = phoneCfg.readOnly ? "; read-only" : "";
-  const adbBin = process.platform === "win32" ? "adb.exe" : "adb";
-  return `${PHONE_HINT_INJECT_MARKER} Persistent Android ADB MCP is active (rudex_phone: phone_devices, phone_observe, phone_run, phone_file${modeNote}). For any Android phone, TV, or emulator task, ALWAYS use rudex_phone MCP instead of calling ${adbBin} via run_command (keeps the ADB daemon alive across calls, avoids shell quoting bugs, and returns downscaled inline JPEG screenshots). Prefer batched phone_run steps and deeplink URIs.`;
+  const modeNote = phoneCfg.readOnly ? " Read-only mode." : "";
+  return `${PHONE_HINT_INJECT_MARKER} Android phones, TV and emulators: rudex_phone offers phone_devices, phone_observe, phone_run and phone_file.${modeNote} Choose the shortest reliable route. For UI tasks, check what the user wanted to see. A successful command alone leaves that open.`;
 }
 
 function runPhoneHintEngine(userDataDir, payload, injectSteps, phoneMcpActive) {
@@ -3811,6 +3810,13 @@ function runPhoneHintEngine(userDataDir, payload, injectSteps, phoneMcpActive) {
       );
       dirty = true;
     } else if (maybeMarkAnchorProgressed(payload, prev)) {
+      dirty = true;
+    }
+  } else if (phoneMcpActive && cfg.enabled && cfg.autoInjectHint === false) {
+    // Muting advice leaves the server enabled. Preserve the active anchor for
+    // an actual shutdown, and allow a fresh hint when advice is re-enabled.
+    if (prev && prev.enabled === true && prev.hash !== "MUTED") {
+      anchors[anchorKey] = { ...prev, hash: "MUTED", updatedAt: now };
       dirty = true;
     }
   } else if (prev && prev.enabled === true) {

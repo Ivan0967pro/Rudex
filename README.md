@@ -5,7 +5,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.4.8-d97757?style=flat-square" alt="Version 6.4.8" height="20" />
+    <img src="https://img.shields.io/badge/version-6.5.0-d97757?style=flat-square" alt="Version 6.5.0" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -24,7 +24,7 @@
     <a href="#удаление-и-cli">CLI и удаление</a> ·
     <a href="SECURITY.ru.md">Безопасность</a> ·
     <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
-    <a href="#что-нового-в-v648">v6.4.8</a>
+    <a href="#что-нового-в-v650">v6.5.0</a>
   </p>
 </div>
 
@@ -325,17 +325,19 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-## Что нового в v6.4.8
+## Что нового в v6.5.0
 
-Честное живое автообновление лимитов без устаревшего кэша и ложных скачков вверх, постоянное скрытие карточки «Быстрый старт» и совместимость обновлений Rudex с DePatch:
+Автономное прямое обновление лимитов с нативной анимацией загрузки в виджете TPS, возвращённый значок контекста в новом чате на Antigravity `2.41.1`, нативный пункт «Скачать чат» в меню `⋮` сайдбара и шапки, новый opt-in модуль видеомонтажа (`rudex-edit`), авто-обход `SCREENCAP_INVALID` на Android TV и 1px-фикс координат:
 
-- **Живые квоты без залипания кэша (`rudex-optimizer.js`, `studio-panel.js`):** реплей `RetrieveUserQuotaSummary` теперь передаёт `forceRefresh: true` по `/connect-websocket` и HTTP `fetch` (включая Connect/gRPC-Web JSON-фреймы), обходя внутренний кэш `language_server`. Сессии с одним `GetUserStatus` автоматически повышаются до `RetrieveUserQuotaSummary`, открытые WS-слоты переживают переключение аккаунта, убран deadlock холодного старта и задержка post-turn опроса.
-- **Защита от ложных скачков лимита вверх (`i18n-main.js`):** неавторитетный кэшированный ответ `GetUserStatus` больше не может откатывать `5ч` или `Неделю` вверх внутри того же окна (например, `71% → 72%` при реальных `69%`), при этом реальные сбросы окна до `100%` и переходы в новый цикл применяются мгновенно.
-- **Постоянное скрытие «Быстрого старта» (`studio-panel.js`, `i18n-main.js`):** закрытие карточки «Быстрый старт» теперь сохраняется в `agy_studio_settings.json` (`quickStartDismissed`) и не сбрасывается после перезапуска Antigravity на новом случайном порту `127.0.0.1:<port>`.
-- **Бережная совместимость с DePatch (`install.js`):** обновления Rudex на той же сборке Antigravity сохраняют пропатченные DePatch файлы `dist/remote/bootstrapScript.js`, `dist/remote/sshConnection.js` и их чистые `.depatchbak` бэкапы (со строгой проверкой неизменности стока и `vm.Script`-синтаксиса), чтобы SSH Host не сбрасывался после каждого апдейта.
+- **Автономные живые лимиты с нативной анимацией загрузки и сменой аккаунтов (`rudex-optimizer.js`, `studio-panel.js`, `i18n-main.js`, `studio-styles.js`):** исправлен прямой Connect-WS вызов `RetrieveUserQuotaSummary({ forceRefresh: true })` (добавлены `stream: false`, `headers` с `x-codeium-csrf-token` / `Content-Type` и таймаут `7.5 с`), добавлен прямой same-origin HTTP Connect-RPC fallback, парсинг поля `window` (`"5h"` / `"weekly"`) формата `2.41.1`, перехват `AuthLogout`/`Login` по Connect-WS и пассивный `ClaimBankedQuotaReset`; в mini/medium TPS-виджете встроен пассивный нативный спиннер загрузки (`ProgressActivityIcon`), раздельные часы `lastVerifiedAt` (`Gemini` / `Claude/GPT`), строгий `quotaRevision`, Split View и защита от ложных `100%`.
+- **«Скачать чат» в меню `⋮` и обновлённое окно «Что нового» (`studio-panel.js`, `studio-styles.js`, `i18n-main.js`, `zip-builder.js`):** нативный пункт **«Скачать чат»** сразу после «Копировать» в меню `⋮` / ПКМ любого чата и в шапке (включая `Enter`/`Space`/`ArrowDown`, мгновенный ZIP в «Загрузки» / `Shift+клик` выбор папки, защита от дубликатов и пустых чатов); полностью переработанный дизайн окна «Что нового» и тоста обновлений (крупная читаемая типографика, отдельные карточки с цветовыми иконками и тегами, светлая/тёмная тема, закрытие по `Escape`).
+- **Модуль видеомонтажа и 2D-анимации (`rudex-edit`, opt-in):** отдельный выключаемый модуль в Studio (`Агент → Монтаж`, `0` токенов пока выключен) с конструктором запроса, чистым Node.js аудио-DSP (подтверждённый `primary_drop`, пересчёт кадров под любой FPS, школы `A`–`E`, `single_shot`), иерархическим `PuppetRig2D` (`headbop` + `phrase`, `acts: true`, $C^1$-гладкая физика), Nano Banana 3 `v1beta` слоями (`--from-manifest`, `clippedEdges`), стартером S8 (`prepare-s8.js`) и строгим QA-валидатором.
+- **Значок контекста в новом чате на Antigravity `2.41.1`, Android TV, 1px и FPS (`rudex-optimizer.js`, `rudex-phone`, `rudex-hook.js`, `CommandRouter.cs`, `rudex-pc.exe`, `rudex-pc-unix.js`, `rudex-seasonal.js`, `electron-shell.js`):** обновлён патч `/main.js` (`patchAntigravityMainBundle`) и `disconnectedPage.js` под Antigravity `v2.41.1` — значок контекста и квот снова отображается сразу в новом пустом чате (`0 warnings`); полная проверка PNG (`IHDR`/`IDAT`/`IEND` + CRC) и авто-fallback `/data/local/tmp` + ADB `syncPull` на Android TV; компактный `skills/rudex-phone/SKILL.md`; точная 1px-граница `norm1000`/`image` и сохранение `60`/`120 FPS` при скролле и стриминге.
 
 <details>
-<summary><strong>Предыдущие версии (v4.4.0 — v6.4.7)</strong></summary>
+<summary><strong>Предыдущие версии (v4.4.0 — v6.4.8)</strong></summary>
+
+- **v6.4.8** — живые квоты без залипания кэша (`forceRefresh: true`), защита от ложных скачков лимита вверх, постоянное скрытие карточки «Быстрый старт» и сохранение патчей DePatch SSH Host при обновлениях Rudex.
 
 - **v6.4.7** — живые квоты во время долгой работы модели, возврат текста и вложений при отмене Live Edit, устранение лагов UI/скролла/эффектов, SVG-превью 19 тем, ускоренный в 4–6× общий `mcp-stdio.js` и полная поддержка Antigravity `v2.40.0` + фикс `install.ps1` для PowerShell 5.1.
 

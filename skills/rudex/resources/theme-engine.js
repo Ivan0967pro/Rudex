@@ -3672,6 +3672,7 @@ function normalizeAppearance(raw) {
   const normFpsMode = (v) => {
     const s = typeof v === "string" || typeof v === "number" ? String(v).trim().toLowerCase() : "";
     if (s === "30" || s === "60" || s === "120" || s === "auto") return s;
+    if (["max","native","unlimited","144","240"].includes(s)) return "120";
     return "auto";
   };
   const alPileMode = resolvePileMode(alSrc, TE_DEFAULT_AUTUMN_LEAVES.pileMode);

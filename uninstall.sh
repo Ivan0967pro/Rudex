@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.4.8 -- Uninstaller for macOS & Linux (Restores Stock English UI)
+# Rudex v6.5.0 -- Uninstaller for macOS & Linux (Restores Stock English UI)
 # =============================================================================
 set -e
 
 echo "========================================================"
-echo "  Rudex v6.4.8 -- Uninstaller (Restore English UI)"
+echo "  Rudex v6.5.0 -- Uninstaller (Restore English UI)"
 echo "========================================================"
 echo ""
 

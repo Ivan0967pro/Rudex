@@ -161,6 +161,7 @@ const ICON_PATHS = {
   send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   handset: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+  film: '<rect x="2" y="4" width="20" height="16" rx="2"/><line x1="7" y1="4" x2="7" y2="20"/><line x1="17" y1="4" x2="17" y2="20"/><line x1="2" y1="9" x2="7" y2="9"/><line x1="2" y1="15" x2="7" y2="15"/><line x1="17" y1="9" x2="22" y2="9"/><line x1="17" y1="15" x2="22" y2="15"/>',
   servers: '<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h2M6 17.5h2"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
   panelRight: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>',
@@ -2038,7 +2039,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.4.8", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.5.0", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -2341,11 +2342,17 @@ function createStudioPanel(options) {
       optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "native", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: false, voiceChunkMs: 40, voiceDspFilter: false, voiceDisableWinIsolation: false, voiceAutoGain: false, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false, smartSelfCheck: false, protectPersonalChrome: false, creativePaintMode: false },
       pcControl: typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: false, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false },
       phoneControl: typeof RUDEX_PHONE_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PHONE_CONTROL_DEFAULTS) : { enabled: false, readOnly: false, autoInjectHint: true },
+      videoEdit: typeof RUDEX_VIDEO_EDIT_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_VIDEO_EDIT_DEFAULTS) : { enabled: false, enableNb3Layers: true },
       sshFleet: typeof RUDEX_SSH_FLEET_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_SSH_FLEET_DEFAULTS, { hosts: [] }) : { enabled: false, defaultHost: "auto", autoInjectRoster: true, strictHostKeyChecking: "accept-new", blockDangerous: true, readOnlyAll: false, connectTimeoutSec: 8, commandTimeoutMs: 30000, persistentPool: true, hosts: [] },
     },
     pcStatus: null,
     phoneStatus: null,
     phoneNeedsRestartHint: false,
+    videoEditStatus: null,
+    videoEditBrief: {},
+    videoEditCheckSeq: 0,
+    videoEditSaveSeq: 0,
+    videoEditNeedsRestartHint: false,
     sshUi: {
       status: null,
       discoverOpen: false,
@@ -2447,8 +2454,13 @@ function createStudioPanel(options) {
     userEditedComposerInChat: false,
     lastUserTypingAt: 0,
     lastTurnFinishedAt: 0,
-    lastSilentQuotaSyncAt: 0,
-    lastRpcQuotaAt: 0,
+    quotaAttempts: {},
+    quotaFailures: {},
+    quotaSignedOut: false,
+    quotaRpcUnavailableUntil: 0,
+    quotaEpoch: 0,
+    lastLiveQuotaCheckAt: 0,
+    lastQuotaTarget: "",
     lastQuotaScrapeAt: 0,
     lastQuotaScrapeSig: "",
     lastQuotaSyncAt: 0,
@@ -3161,7 +3173,7 @@ function createStudioPanel(options) {
   let earlyPointerDownCapture = null;
   let earlyClickCapture = null;
   let earlyPasteCapture = null;
-  let quotaSilentSyncInflight = false;
+  let pendingQuotaRefresh = null;
   let silentQuotaSyncTimer = null;
   let silentQuotaFollowupTimer = null;
   let silentQuotaCloakTimer = null;
@@ -3411,7 +3423,7 @@ function createStudioPanel(options) {
   const PRESET_SNAPSHOT_KEYS = [
     "appearance", "greeting", "studioUi", "limitsWidget", "liveEditInline",
     "optimization", "keybindings", "dockPosition", "viewMode", "layoutMode",
-    "pinned", "miniFields", "pcControl", "phoneControl", "quotaAutomation", "thinkingInRussian",
+    "pinned", "miniFields", "pcControl", "phoneControl", "videoEdit", "quotaAutomation", "thinkingInRussian",
     "workLogInRussian", "thinkingTranslatorUrl", "personaStrictMode",
     "composerDraftsEnabled", "inputHistoryEnabled", "customLabels",
   ];
@@ -3590,6 +3602,10 @@ function createStudioPanel(options) {
   let keydownHandler = null;
   let cancelClickHandler = null;
   let sidebarNavClickHandler = null;
+  let sidebarMenuCaptureHandler = null;
+  let sidebarMenuScanTimers = [];
+  let lastSidebarMenuTarget = null;
+  const sidebarItemOwners = new WeakMap();
   let navChangeHandler = null;
   let navBurstTimers = [];
   let resizeHandler = null;
@@ -4163,6 +4179,7 @@ function createStudioPanel(options) {
     const prevQuotaAutomation = state.settings.quotaAutomation ? Object.assign({}, state.settings.quotaAutomation) : {};
     const prevPcControl = state.settings.pcControl ? Object.assign({}, state.settings.pcControl) : {};
     const prevPhoneControl = state.settings.phoneControl ? Object.assign({}, state.settings.phoneControl) : {};
+    const prevVideoEdit = state.settings.videoEdit ? Object.assign({}, state.settings.videoEdit) : {};
     const prevSshFleet = state.settings.sshFleet ? Object.assign({}, state.settings.sshFleet) : {};
     const shouldClearActivePreset = Boolean(
       state.settings.activeSettingsPresetId &&
@@ -4243,6 +4260,9 @@ function createStudioPanel(options) {
     }
     if (patch.phoneControl && typeof patch.phoneControl === "object") {
       state.settings.phoneControl = normalizePhoneControlLocal(Object.assign({}, prevPhoneControl, patch.phoneControl));
+    }
+    if (patch.videoEdit && typeof patch.videoEdit === "object") {
+      state.settings.videoEdit = normalizeVideoEditLocal(Object.assign({}, prevVideoEdit, patch.videoEdit));
     }
     if (patch.sshFleet && typeof patch.sshFleet === "object") {
       const mergedSsh = Object.assign({}, prevSshFleet, patch.sshFleet);
@@ -4752,6 +4772,9 @@ function createStudioPanel(options) {
       if (rawSettings.phoneControl && typeof rawSettings.phoneControl === "object") {
         state.settings.phoneControl = normalizePhoneControlLocal(Object.assign({}, state.settings.phoneControl, rawSettings.phoneControl));
       }
+      if (rawSettings.videoEdit && typeof rawSettings.videoEdit === "object") {
+        state.settings.videoEdit = normalizeVideoEditLocal(Object.assign({}, state.settings.videoEdit, rawSettings.videoEdit));
+      }
       if (rawSettings.sshFleet && typeof rawSettings.sshFleet === "object") {
         state.settings.sshFleet = typeof rv5NormalizeSshFleet === "function"
           ? rv5NormalizeSshFleet(rawSettings.sshFleet)
@@ -4809,7 +4832,7 @@ function createStudioPanel(options) {
       }
     }
     if (remote.quotaSummary && typeof remote.quotaSummary === "object") {
-      state.quotaSummary = remote.quotaSummary;
+      acceptQuotaSummary(remote.quotaSummary);
     }
     if (typeof remote.personaFilePath === "string" && remote.personaFilePath) state.personaFilePath = remote.personaFilePath;
     if (editingLimits || editingStudioUi || editingQuotaAuto || editingInspector || editingAppearanceLive) {
@@ -5312,10 +5335,11 @@ function createStudioPanel(options) {
     return { key: "chat-" + hashDjb2(fpSource), isNew: false, title };
   }
 
-  function detectModelName() {
+  function detectModelName(activeScope) {
     if (!doc || typeof doc.querySelector !== "function") return "";
     try {
-      const el = doc.querySelector('[data-testid="model-selector-trigger"]');
+      const selector = '[data-testid="model-selector-trigger"]';
+      const el = (activeScope && activeScope.querySelector(selector)) || doc.querySelector(selector);
       const raw = el && el.textContent ? el.textContent.replace(/\s+/g, " ").trim() : "";
       return raw.slice(0, 96);
     } catch (_e) {
@@ -5462,7 +5486,7 @@ function createStudioPanel(options) {
         respCount,
         lastResp,
         firstUserNorm,
-        modelName: detectModelName(),
+        modelName: detectModelName(activeScope),
         contextLabel: detectContextLabel(),
       };
     } catch (_e) {
@@ -5819,7 +5843,7 @@ function createStudioPanel(options) {
         }
       }
       if (res.quotaSummary && typeof res.quotaSummary === "object") {
-        state.quotaSummary = res.quotaSummary;
+        acceptQuotaSummary(res.quotaSummary);
       }
       refreshLiveEdits();
       renderStructure();
@@ -6573,7 +6597,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.4.8";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.5.0";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6611,6 +6635,20 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.5.0": {
+      ru: [
+        { icon: "bolt", tone: "amber", tag: "LIVE", title: "Автономные лимиты со спиннером", desc: "Остатки 5ч и недели обновляются сами с нативным спиннером загрузки прямо во время работы — отдельно для Gemini и Claude/GPT, включая Split View." },
+        { icon: "download", tone: "blue", tag: "ZIP", title: "«Скачать чат» из любого меню ⋮", desc: "Нативный пункт в меню трёх точек сайдбара и шапки. Один клик сохраняет ZIP-архив чата в «Загрузки», Shift+клик — выбор папки." },
+        { icon: "film", tone: "violet", tag: "OPT-IN", title: "Модуль видеомонтажа и 2D-анимации", desc: "Выключаемый скилл rudex-edit в Studio (0 токенов в покое): анализ ритма трека, слои Nano Banana 3, физика персонажа и проверка рендера." },
+        { icon: "smartphone", tone: "emerald", tag: "2.41.1", title: "Antigravity 2.41.1, Android TV и ПК", desc: "Возвращён значок контекста в новом чате, починены скриншоты на Android TV, точность кликов до последнего пикселя и честные 60/120 FPS." },
+      ],
+      en: [
+        { icon: "bolt", tone: "amber", tag: "LIVE", title: "Autonomous live limits & native spinner", desc: "5h and weekly balances refresh automatically with Antigravity’s native loading spinner during work — independently for Gemini and Claude/GPT, including Split View." },
+        { icon: "download", tone: "blue", tag: "ZIP", title: "“Download chat” in sidebar & header ⋮", desc: "Native menu action right after Copy. One click exports a clean ZIP to Downloads; Shift+click lets you choose a folder." },
+        { icon: "film", tone: "violet", tag: "OPT-IN", title: "Video editing & 2D puppet studio", desc: "Optional rudex-edit skill in Studio (0 idle tokens when off): audio beat/drop DSP, Nano Banana 3 layers, 2D puppet physics, and render QA." },
+        { icon: "smartphone", tone: "emerald", tag: "2.41.1", title: "Antigravity 2.41.1, Android TV & 1px fix", desc: "Restored the new-chat context indicator, fixed Android TV screenshot fallback, exact last-pixel pointer clamping, and 60/120 FPS seasonal modes." },
+      ],
+    },
     "6.4.8": {
       ru: [
         { icon: "bolt", title: "Живые квоты без залипания кэша", desc: "Реплей RetrieveUserQuotaSummary теперь передаёт forceRefresh: true по Connect-WS и HTTP fetch, обходя кэш language_server. Сессии с GetUserStatus повышаются автоматически, а WS-слоты переживают смену аккаунта." },
@@ -6806,7 +6844,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.4.8").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.5.0").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6848,9 +6886,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.4.8" },
+          installed: realU.installed || { version: pluginMeta.version || "6.5.0" },
           remote: {
-            version: pluginMeta.version || "6.4.8",
+            version: pluginMeta.version || "6.5.0",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6862,7 +6900,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.4.8").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.5.0").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -6892,8 +6930,10 @@ function createStudioPanel(options) {
     const isRightDrawerOpen = isRightDrawerOpenNow();
     const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : (state.settings.limitsWidget || {});
     const margin = 18;
-    const cardW = Math.min(352, Math.max(240, vw - 28));
-    const cardH = showWhatsNewCard ? 320 : 156;
+    const cardW = showWhatsNewCard
+      ? Math.min(456, Math.max(300, vw - 32))
+      : Math.min(376, Math.max(260, vw - 28));
+    const cardH = showWhatsNewCard ? 448 : 172;
     const safeHeaderBottom = Math.max(66, Math.round((hm.headerBottom || 52) + 14));
 
     const readLiveRect = (el, pad) => {
@@ -7057,37 +7097,59 @@ function createStudioPanel(options) {
       const releaseUrl = /^https:\/\/github\.com\/Ivan0967pro\/Rudex\/releases\//i.test(rawUrl)
         ? rawUrl
         : `https://github.com/Ivan0967pro/Rudex/releases/tag/v${encodeURIComponent(wnVerStr)}`;
-      const heading = isWhatsNewPreview && !showAutoWhatsNew
-        ? (isRu ? "Что нового" : "What’s New")
+      const isManualPreview = isWhatsNewPreview && !showAutoWhatsNew;
+      const heading = isManualPreview
+        ? (isRu ? "Что нового в Rudex" : "What’s New in Rudex")
         : (isRu ? "Rudex обновлён" : "Rudex Updated");
+      const subheading = isManualPreview
+        ? (isRu ? "Главные изменения текущей версии" : "Key highlights of this release")
+        : (isRu ? "Обновление установлено — всё готово к работе" : "Update installed — ready to go");
+      const resolveItemTone = (it, idx) => {
+        if (it && typeof it.tone === "string" && it.tone) return it.tone;
+        const ic = it && it.icon ? it.icon : "";
+        if (ic === "bolt") return "amber";
+        if (ic === "download") return "blue";
+        if (ic === "film" || ic === "sparkles" || ic === "spark") return "violet";
+        if (ic === "smartphone" || ic === "monitor" || ic === "sliders") return "emerald";
+        if (ic === "persona") return "rose";
+        return ["amber", "blue", "violet", "emerald"][idx % 4];
+      };
       updateToastMountEl.innerHTML = `
-        <div class="update-toast is-whats-new" role="status" aria-live="polite" data-role="whatsNewToast">
+        <div class="update-toast is-whats-new" role="dialog" aria-label="${escAttr(heading)}" data-role="whatsNewToast">
           <div class="rx-wn-header">
             <div class="rx-wn-brand">
-              <span class="rx-wn-badge" aria-hidden="true">${iconSvg("rudexMark", 14)}</span>
+              <span class="rx-wn-badge" aria-hidden="true">${iconSvg("rudexMark", 18)}</span>
               <div class="rx-wn-head-copy">
-                <span class="rx-wn-heading">${escHtml(heading)}</span>
-                <span class="rx-wn-ver-pill num">${escHtml(verBadge)}</span>
+                <div class="rx-wn-head-row">
+                  <span class="rx-wn-heading">${escHtml(heading)}</span>
+                  <span class="rx-wn-ver-pill num"><span class="rx-wn-ver-dot" aria-hidden="true"></span>${escHtml(verBadge)}</span>
+                </div>
+                <span class="rx-wn-sub">${escHtml(subheading)}</span>
               </div>
             </div>
-            <button type="button" class="rx-wn-close" data-action="dismiss-whats-new" title="${escAttr(tr.tooltipClose)}" aria-label="${escAttr(tr.tooltipClose)}">${iconSvg("close", 13)}</button>
+            <button type="button" class="rx-wn-close" data-action="dismiss-whats-new" title="${escAttr(tr.tooltipClose)}" aria-label="${escAttr(tr.tooltipClose)}">${iconSvg("close", 14)}</button>
           </div>
           <ul class="rx-wn-list">
-            ${items.map((it) => {
+            ${items.map((it, idx) => {
               const ic = it.icon && ICON_PATHS[it.icon] ? it.icon : "spark";
+              const tone = resolveItemTone(it, idx);
+              const tagHtml = it.tag ? `<span class="rx-wn-tag">${escHtml(it.tag)}</span>` : "";
               return `
-              <li class="rx-wn-item">
-                <span class="rx-wn-icon" aria-hidden="true">${iconSvg(ic, 12.5)}</span>
+              <li class="rx-wn-item" data-tone="${escAttr(tone)}">
+                <span class="rx-wn-icon" data-tone="${escAttr(tone)}" aria-hidden="true">${iconSvg(ic, 15)}</span>
                 <div class="rx-wn-copy">
-                  <span class="rx-wn-title">${escHtml(it.title)}</span>
+                  <div class="rx-wn-title-row">
+                    <span class="rx-wn-title">${escHtml(it.title)}</span>
+                    ${tagHtml}
+                  </div>
                   ${it.desc ? `<span class="rx-wn-desc">${escHtml(it.desc)}</span>` : ""}
                 </div>
               </li>`;
             }).join("")}
           </ul>
           <div class="rx-wn-footer">
-            <a class="rx-wn-link" href="${escAttr(releaseUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(isRu ? "Все изменения" : "Full notes")} ${iconSvg("external", 10.5)}</a>
-            <button type="button" class="rx-wn-cta" data-action="dismiss-whats-new">${iconSvg("check", 12)}<span>${escHtml(isRu ? "Понятно" : "Got it")}</span></button>
+            <a class="rx-wn-link" href="${escAttr(releaseUrl)}" target="_blank" rel="noopener noreferrer"><span>${escHtml(isRu ? "Все изменения на GitHub" : "Full release notes")}</span>${iconSvg("external", 11.5)}</a>
+            <button type="button" class="rx-wn-cta" data-action="dismiss-whats-new">${iconSvg("check", 13)}<span>${escHtml(isRu ? "Отлично, понятно" : "Got it")}</span></button>
           </div>
         </div>
       `;
@@ -7109,28 +7171,31 @@ function createStudioPanel(options) {
     if (isBusyStage || st === "error") {
       bodyHtml = `<div class="update-toast-msg">${escHtml(stageText)}</div>`;
     } else if (remHighlights.length > 0) {
-      bodyHtml = `<div class="update-toast-msg"><ul class="rx-wn-preview-list">${remHighlights.map((h) => `<li><span>${escHtml(h.title.trim())}</span></li>`).join("")}</ul><div>${escHtml(tr.updateToastDesc)}</div></div>`;
+      bodyHtml = `<div class="update-toast-msg"><ul class="rx-wn-preview-list">${remHighlights.map((h) => `<li><span>${escHtml(h.title.trim())}</span></li>`).join("")}</ul><div class="update-toast-sub">${escHtml(tr.updateToastDesc)}</div></div>`;
     } else if (!isRedundantVer) {
-      bodyHtml = `<div class="update-toast-msg"><div style="color:var(--rx-fg-strong);font-weight:500;margin-bottom:4px">${escHtml(cleanCommitMsg)}</div><div>${escHtml(tr.updateToastDesc)}</div></div>`;
+      bodyHtml = `<div class="update-toast-msg"><div class="update-toast-lead">${escHtml(cleanCommitMsg)}</div><div class="update-toast-sub">${escHtml(tr.updateToastDesc)}</div></div>`;
     } else {
-      bodyHtml = `<div class="update-toast-msg">${escHtml(tr.updateToastDesc)}</div>`;
+      bodyHtml = `<div class="update-toast-msg"><div class="update-toast-sub">${escHtml(tr.updateToastDesc)}</div></div>`;
     }
 
     updateToastMountEl.innerHTML = `
       <div class="update-toast" role="status" aria-live="polite">
         <div class="update-toast-head">
-          <div class="update-toast-title-wrap">
-            <span class="update-toast-title">${iconSvg("download", 13)}<span>${escHtml(title)}</span></span>
-            <span class="update-toast-ver num">${escHtml(verLabel)}</span>
+          <div class="update-toast-brand">
+            <span class="update-toast-icon" aria-hidden="true">${iconSvg("download", 14)}</span>
+            <div class="update-toast-title-wrap">
+              <span class="update-toast-title">${escHtml(title)}</span>
+              <span class="update-toast-ver num">${escHtml(verLabel)}</span>
+            </div>
           </div>
-          ${isBusyStage ? "" : `<button type="button" class="icon-btn" data-action="dismiss-update" title="${escAttr(tr.tooltipClose)}">${iconSvg("close", 13)}</button>`}
+          ${isBusyStage ? "" : `<button type="button" class="rx-wn-close" data-action="dismiss-update" title="${escAttr(tr.tooltipClose)}" aria-label="${escAttr(tr.tooltipClose)}">${iconSvg("close", 13)}</button>`}
         </div>
         ${bodyHtml}
         ${isBusyStage ? `<div class="update-toast-progress"><div class="update-toast-bar"></div></div>` : ""}
         ${isBusyStage ? "" : `
           <div class="update-toast-actions">
             <button type="button" class="btn btn-sm" data-action="dismiss-update">${escHtml(tr.updateBtnLater)}</button>
-            ${isPreview ? "" : `<button type="button" class="btn btn-sm btn-primary" data-action="install-update">${iconSvg("download", 12)}${escHtml(st === "error" ? tr.updateBtnRetry : tr.updateBtnNow)}</button>`}
+            ${isPreview ? "" : `<button type="button" class="btn btn-sm btn-primary" data-action="install-update">${iconSvg("download", 12.5)}${escHtml(st === "error" ? tr.updateBtnRetry : tr.updateBtnNow)}</button>`}
           </div>
         `}
       </div>
@@ -7149,10 +7214,25 @@ function createStudioPanel(options) {
     }
   }
 
-  function applyQuotaSummary(summary) {
-    if (state.destroyed || !summary || typeof summary !== "object") return;
+  function acceptQuotaSummary(summary) {
+    if (state.destroyed || state.quotaSignedOut || !summary || !summary.families) return false;
+    const prev = state.quotaSummary;
+    if (prev && summary.quotaRevision < prev.quotaRevision) return false;
     state.quotaSummary = summary;
     state.lastQuotaFamiliesSig = computeQuotaSummarySig(summary);
+    const pending = pendingQuotaRefresh;
+    if (pending) {
+      const verified = verifiedQuotaAt(pending.family);
+      if (verified >= pending.started && verified > pending.previous) {
+        state.quotaRpcUnavailableUntil = 0;
+        finishQuotaRefresh(true);
+      }
+    }
+    return true;
+  }
+
+  function applyQuotaSummary(summary) {
+    if (!acceptQuotaSummary(summary)) return;
     updateLiveDom();
     renderLimitsWidgetMount();
     if (state.usagePopOpen) renderModelUsagePopover();
@@ -7192,28 +7272,53 @@ function createStudioPanel(options) {
     }
   }
 
+  function quotaFamilyKey() {
+    return classifyModelFamilyLocal(state.telemetry && state.telemetry.modelName) === "claudeGpt" ? "claudeGpt" : "gemini";
+  }
+
+  function verifiedQuotaAt(key) {
+    const families = state.quotaSummary && state.quotaSummary.families;
+    const family = families && families[key];
+    if (!family || family.fiveHourWindowResetDetected || family.weeklyWindowResetDetected) return 0;
+    const at = Number(family.lastVerifiedAt);
+    return at > 0 && at <= Date.now() ? at : 0;
+  }
+
+  // Local summaries and live quota checks have independent clocks. Neither a cached
+  // GetUserStatus nor an unrelated family can indefinitely defer the latter.
+  function checkLiveQuota(now, busy) {
+    if (pendingQuotaRefresh || now < state.quotaRpcUnavailableUntil) return;
+    const family = quotaFamilyKey();
+    const verified = verifiedQuotaAt(family);
+    const lastTry = state.quotaAttempts[family] || 0;
+    const turn = state.lastTurnFinishedAt;
+    const turnPendingSync = turn > 0 && !busy && verified < turn + 400 && lastTry < turn &&
+      now - turn >= 2500 && now - lastTry >= 4000;
+    const activeGeneratingSync = Boolean(busy && now - verified >= 25000 && now - lastTry >= 25000);
+    const staleIdle = !busy && now - verified >= 60000 && now - lastTry >= (verified ? 60000 : 25000);
+    if (activeGeneratingSync || turnPendingSync || staleIdle) {
+      const reason = activeGeneratingSync ? "live-generating" : (turnPendingSync ? "post-turn-catchup" : "stale-poll");
+      triggerQuotaSyncClick({ silent: true, reason });
+    }
+  }
+
   function pollQuotaSummaryIfDue(now) {
-    if (state.destroyed || state.quotaPollInflight || !ipc) return;
-    const limUiVisible = Boolean(
-      state.usagePopOpen ||
-      (state.settings.limitsWidget && state.settings.limitsWidget.enabled) ||
-      state.settings.viewMode === "medium" ||
-      (state.settings.miniFields && state.settings.miniFields.quota) ||
-      (state.isOpen && (state.activeTab === "widgets" || (state.activeTab === "settings" && (state.settingsSubTab === "export" || (state.settingsSubTab === "widget" && state.widgetSubSection === "limits")))))
-    );
-    // Zero background quota polling when Studio is closed and all quota/limit widgets are hidden
-    if (!limUiVisible && state.quotaSummary !== null) return;
-    const needsFullTable = Boolean(
-      state.isOpen && (
-        (state.activeTab === "widgets" && state.widgetSubSection === "monitor") ||
-        (state.activeTab === "settings" && state.settingsSubTab === "export")
-      )
-    );
-    const isBusyForInterval = Boolean(state.telemetry.isGenerating || isAgentRunningNow());
-    const intervalMs = isBusyForInterval
-      ? 12000
-      : (limUiVisible ? 25000 : 60000);
-    if (now - (state.lastAutoQuotaPollAt || 0) < intervalMs) return;
+    if (state.destroyed || state.quotaSignedOut || !ipc || (doc && doc.hidden)) return;
+    const visible = isLimitsUiVisibleNow();
+    const target = visible ? quotaFamilyKey() : "";
+    if (target !== state.lastQuotaTarget) {
+      state.lastQuotaTarget = target;
+      state.lastAutoQuotaPollAt = state.lastLiveQuotaCheckAt = 0;
+      if (pendingQuotaRefresh && pendingQuotaRefresh.family !== target && target) finishQuotaRefresh(null);
+    }
+    if (!visible && state.quotaSummary !== null) return;
+    if (now - state.lastLiveQuotaCheckAt < 1000) return;
+    state.lastLiveQuotaCheckAt = now;
+    const busy = Boolean(state.telemetry.isGenerating || isAgentRunningNow());
+    if (visible && (state.quotaSummary || state.lastAutoQuotaPollAt)) checkLiveQuota(now, busy);
+    if (state.quotaPollInflight || now - state.lastAutoQuotaPollAt < (busy ? 12000 : visible ? 25000 : 60000)) return;
+    const needsFullTable = needsFullQuotaTableNow();
+    const epoch = state.quotaEpoch;
     state.lastAutoQuotaPollAt = now;
     state.quotaPollInflight = true;
     invokeIpc("agy-studio:get-quota-summary", {
@@ -7221,68 +7326,12 @@ function createStudioPanel(options) {
       forceFresh: needsFullTable,
       lightweight: !needsFullTable && state.settings.viewMode !== "medium",
     }).then((qs) => {
-      state.quotaPollInflight = false;
-      if (state.destroyed || !qs || typeof qs !== "object") return;
-      const nextSig = computeQuotaSummarySig(qs);
-      if (!state.quotaSummary || nextSig !== state.lastQuotaFamiliesSig) {
-        applyQuotaSummary(qs);
-      } else {
-        state.quotaSummary = qs;
-      }
-      const rpcCooldownActive = (state.quotaRpcUnavailableUntil || 0) > now;
-      if (limUiVisible && !quotaSilentSyncInflight && !rpcCooldownActive && !(doc && doc.hidden)) {
-        const fams = qs.families || {};
-        const latestSnapAt = Math.max(
-          Number(fams.gemini && fams.gemini.updatedAt) || 0,
-          Number(fams.claudeGpt && fams.claudeGpt.updatedAt) || 0,
-          Number(state.lastRpcQuotaAt) || 0
-        );
-        const isBusyNow = Boolean(state.telemetry.isGenerating || isAgentRunningNow());
-        const turnMarker = state.lastTurnFinishedAt || 1;
-        const missingGeminiWeekly = Boolean(
-          state.hasObservedQuotaRpc &&
-          !isBusyNow &&
-          fams.gemini &&
-          typeof fams.gemini.fiveHourRem === "number" && Number.isFinite(fams.gemini.fiveHourRem) &&
-          !(typeof fams.gemini.weeklyRem === "number" && Number.isFinite(fams.gemini.weeklyRem)) &&
-          state._lastMissingWeeklySyncTurn !== turnMarker &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 45000
-        );
-        const coldBootSync = Boolean(
-          !isBusyNow &&
-          latestSnapAt === 0 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 20000
-        );
-        // Active long-running generation: silently replay read-only quota RPC (with forceRefresh:true) every 25s
-        // so users see real quota drain live during agent runs without opening the Context Window popup!
-        const activeGeneratingSync = Boolean(
-          isBusyNow &&
-          now - latestSnapAt >= 25000 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 25000
-        );
-        const turnPendingSync = Boolean(
-          !isBusyNow &&
-          state.lastTurnFinishedAt > 0 &&
-          state.lastTurnFinishedAt > (state.lastRpcQuotaAt || 0) &&
-          now - state.lastTurnFinishedAt >= 2500 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 10000
-        );
-        const staleWhileVisible = Boolean(
-          !isBusyNow &&
-          latestSnapAt > 0 &&
-          now - latestSnapAt >= 60000 &&
-          now - (state.lastSilentQuotaSyncAt || 0) >= 45000
-        );
-        if (activeGeneratingSync || turnPendingSync || coldBootSync || staleWhileVisible || missingGeminiWeekly) {
-          if (missingGeminiWeekly) state._lastMissingWeeklySyncTurn = turnMarker;
-          const reason = activeGeneratingSync
-            ? "live-generating"
-            : (turnPendingSync ? "post-turn-catchup" : (coldBootSync ? "cold-boot" : (missingGeminiWeekly ? "missing-weekly-catchup" : "stale-poll")));
-          triggerQuotaSyncClick({ silent: true, reason });
-        }
-      }
-    }).catch(() => {
-      state.quotaPollInflight = false;
+      if (state.destroyed || epoch !== state.quotaEpoch) return;
+      if (qs && (!state.quotaSummary || qs.quotaRevision !== state.quotaSummary.quotaRevision ||
+          computeQuotaSummarySig(qs) !== state.lastQuotaFamiliesSig)) applyQuotaSummary(qs);
+      if (isLimitsUiVisibleNow()) checkLiveQuota(Date.now(), busy);
+    }).catch(() => {}).finally(() => {
+      if (epoch === state.quotaEpoch) state.quotaPollInflight = false;
     });
   }
 
@@ -7541,38 +7590,21 @@ function createStudioPanel(options) {
     const qs = state.quotaSummary;
     const ac = qs && qs.activeChat ? qs.activeChat : null;
     const fams = qs && qs.families ? qs.families : null;
-    const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : (state.settings.limitsWidget || {});
-    const isUsedMode = lw && lw.displayMode === "used";
-    const activeFamKey = classifyModelFamilyLocal(state.telemetry && state.telemetry.modelName) === "claudeGpt"
-      ? "claudeGpt"
-      : "gemini";
-    const fam = fams && (fams[activeFamKey] || fams.gemini || fams.claudeGpt) ? (fams[activeFamKey] || fams.gemini || fams.claudeGpt) : null;
-    const hasReal5 = Boolean(fam && typeof fam.fiveHourRem === "number" && Number.isFinite(fam.fiveHourRem));
-    const hasRealW = Boolean(fam && typeof fam.weeklyRem === "number" && Number.isFinite(fam.weeklyRem));
+    const selected = classifyModelFamilyLocal(state.telemetry && state.telemetry.modelName);
+    const fam = selected !== "any" && fams && fams[selected];
+    const hasReal5 = !!fam && !fam.fiveHourWindowResetDetected && Number.isFinite(fam.fiveHourRem);
+    const hasRealW = !!fam && !fam.weeklyWindowResetDetected && Number.isFinite(fam.weeklyRem);
     const hasChatSpend = Boolean(ac && ((ac.fiveHourWindowPct || ac.fiveHourPct) > 0 || ac.weeklyPct > 0));
     const chatFiveHour = ac ? formatQuotaPct(ac.fiveHourWindowPct || ac.fiveHourPct) : "0%";
     const chatWeek = ac ? formatQuotaPct(ac.weeklyPct) : "0%";
     const chatSpendText = hasChatSpend
       ? `${tr.quotaWeekShort} -${chatWeek} · ${tr.quota5hShort} -${chatFiveHour}`
       : "0%";
-    if (hasReal5 || hasRealW) {
-      const fmtFam = (rem) => {
-        if (typeof rem !== "number" || !Number.isFinite(rem)) return "—";
-        const val = isUsedMode ? Math.max(0, Math.min(100, Math.round(100 - rem))) : Math.max(0, Math.min(100, Math.round(rem)));
-        return `${val}%`;
-      };
-      const fiveHour = fmtFam(fam.fiveHourRem);
-      const week = fmtFam(fam.weeklyRem);
-      const parts = [];
-      if (hasRealW) parts.push(`${tr.quotaWeekShort} ${week}`);
-      if (hasReal5) parts.push(`${tr.quota5hShort} ${fiveHour}`);
-      return { fiveHour, week, miniText: parts.join(" · "), chatSpendText, hasChatSpend, activeChat: ac, family: fam };
-    }
-    const fiveHour = ac ? formatQuotaPct(ac.fiveHourWindowPct || ac.fiveHourPct) : "—";
-    const week = ac ? formatQuotaPct(ac.weeklyPct) : "—";
-    const miniText = hasChatSpend
-      ? `${tr.quotaWeekShort} -${week} · ${tr.quota5hShort} -${fiveHour}`
-      : `${tr.quotaWeekShort} — · ${tr.quota5hShort} —`;
+    // This is the remaining model quota. Chat spend has its own row in Medium.
+    const fmt = rem => Math.max(0, Math.min(100, Math.round(rem))) + "%";
+    const fiveHour = hasReal5 ? fmt(fam.fiveHourRem) : "—";
+    const week = hasRealW ? fmt(fam.weeklyRem) : "—";
+    const miniText = `${tr.quotaWeekShort} ${week} · ${tr.quota5hShort} ${fiveHour}`;
     return { fiveHour, week, miniText, chatSpendText, hasChatSpend, activeChat: ac, family: fam };
   }
 
@@ -8140,6 +8172,395 @@ function createStudioPanel(options) {
     });
   }
 
+  function extractChatUuidFromReactNode(node, row) {
+    if (!node || typeof node !== "object") return "";
+    try {
+      const keys = Object.keys(node);
+      let fiber = null;
+      let directProps = null;
+      for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i];
+        if (!fiber && k.startsWith("__reactFiber$")) fiber = node[k];
+        else if (!directProps && k.startsWith("__reactProps$")) directProps = node[k];
+      }
+      const inspectObj = (obj, depth, isChat = false) => {
+        if (!obj || typeof obj !== "object" || depth > 2) return "";
+        const propNames = ["conversationId", "cascadeId", "sessionId", "chatId", "threadId"];
+        if (isChat) propNames.push("id");
+        for (let p = 0; p < propNames.length; p += 1) {
+          const v = obj[propNames[p]];
+          if (typeof v === "string") {
+            const u = extractUuid(v);
+            if (u) return u;
+          }
+        }
+        if (depth < 2) {
+          const nested = ["conversation", "item", "thread", "session", "chat", "data"];
+          for (let n = 0; n < nested.length; n += 1) {
+            const sub = obj[nested[n]];
+            if (sub && typeof sub === "object") {
+              const u = inspectObj(sub, depth + 1, /^(conversation|thread|session|chat|item)$/.test(nested[n]));
+              if (u) return u;
+            }
+          }
+        }
+        return "";
+      };
+      if (directProps) {
+        const uDirect = inspectObj(directProps, 0);
+        if (uDirect) return uDirect;
+      }
+      let cur = fiber;
+      for (let hops = 0; cur && hops < 10; hops += 1) {
+        // Stop at the next host outside the selected row. Ancestors may
+        // carry the current chat ID even when a different row was clicked.
+        const host = cur.stateNode;
+        if (host && host.nodeType === 1 && host !== row && !(row.contains && row.contains(host))) break;
+        const u = inspectObj(cur.memoizedProps || cur.pendingProps, 0);
+        if (u) return u;
+        cur = cur.return;
+      }
+    } catch (_e) {}
+    return "";
+  }
+
+  function cleanSidebarRowTitle(rawText) {
+    let s = String(rawText || "").replace(/[\u22ee\u22ef]+/g, " ").replace(/\s+/g, " ").trim();
+    if (!s) return "";
+    // Strip trailing relative timestamps ("5м", "1ч", "6д", "2m", "4h", "3d", "just now", "сейчас")
+    s = s.replace(/\s+(?:just\s+now|сейчас|\d+\s*(?:с|м|ч|д|нед|мес|г|s|m|h|d|w|mo|y))$/i, "").trim();
+    return s.length > 80 ? s.slice(0, 79) + "…" : s;
+  }
+
+  function extractSidebarMenuTargetFromEl(rawEl) {
+    if (!rawEl || rawEl.nodeType !== 1 || typeof rawEl.closest !== "function" || isUiOverlayNode(rawEl)) return null;
+    const sidebar = rawEl.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]');
+    const ids = '[data-conversation-id], [data-cascade-id], [data-session-id], [data-chat-id]';
+    const explicit = rawEl.closest(ids);
+    if (!sidebar && !explicit) return null;
+    const rowSelector = 'li, a[href], [role="listitem"], [role="treeitem"], [role="option"]';
+    let row = rawEl.closest(rowSelector);
+    if (explicit && (!row || row === explicit || (row.contains && row.contains(explicit)))) row = explicit;
+    if (!row) {
+      // Restrict a plain div layout to the nearest label. Searching a whole
+      // list for its first link can silently select a sibling's conversation.
+      let p = rawEl.parentElement;
+      for (let d = 0; p && p !== sidebar && p !== doc.body && d < 5; d++, p = p.parentElement) {
+        if (p.querySelectorAll && p.querySelectorAll(ids + ", " + rowSelector).length > 1) break;
+        const text = cleanSidebarRowTitle(p.textContent);
+        if (text && text.length >= 2) { row = p; break; }
+      }
+    }
+    if (!row || row === sidebar) return null;
+
+    let chatKey = "";
+    if (row === explicit || row.tagName === "A") chatKey = extractKeyPartsFromEl(row).uuid;
+    if (!chatKey && row.querySelectorAll) {
+      const rowKeys = new Set();
+      for (const link of Array.from(row.querySelectorAll(ids + ", a[href]"))) {
+        const key = extractKeyPartsFromEl(link).uuid;
+        if (key) rowKeys.add(key);
+      }
+      if (rowKeys.size > 1) return null;
+      if (rowKeys.size === 1) chatKey = rowKeys.values().next().value;
+    }
+    if (!chatKey) chatKey = extractChatUuidFromReactNode(row, row) || extractChatUuidFromReactNode(rawEl, row);
+    const titleNode = row.querySelector && row.querySelector('span[title], a[title]');
+    const title = cleanSidebarRowTitle((titleNode && titleNode.getAttribute("title")) || row.getAttribute("title") || row.textContent);
+    return chatKey || title ? { chatKey, title, capturedAt: Date.now() } : null;
+  }
+
+  function triggerSidebarChatDownload(targetInfo, opts) {
+    if (state.destroyed) return;
+    if (state.exportBusy) {
+      setToast(state.locale !== "en" ? "Экспорт чата уже выполняется..." : "Chat export already in progress...", false);
+      return;
+    }
+    const target = targetInfo && typeof targetInfo === "object" ? targetInfo : {};
+    const activeKeyNorm = normalizeDraftChatKey(state.activeChatKey || "__new__");
+    const targetKey = extractUuid(target.chatKey);
+    const targetTitle = typeof target.title === "string" ? target.title.trim() : "";
+    if (!targetKey && !targetTitle) {
+      setToast(state.locale !== "en" ? "Не удалось определить чат для скачивания" : "Could not resolve chat to download", true);
+      return;
+    }
+    const isSameAsActive = Boolean(targetKey && targetKey === activeKeyNorm);
+    const choosePath = Boolean(opts && opts.choosePath);
+    state.exportBusy = true;
+    state.exportError = "";
+    if (state.isOpen) renderStructure();
+    invokeIpc("agy-studio:export-chat-zip", Object.assign({}, state.exportOpts, {
+      source: "sidebar",
+      activeChatKey: activeKeyNorm,
+      chatKey: targetKey || "__new__",
+      title: targetTitle || (isSameAsActive ? (state.activeChatTitle || "") : ""),
+      modelName: isSameAsActive ? (state.telemetry.modelName || "") : "",
+      choosePath,
+      domMessages: isSameAsActive ? collectDomConversation() : [],
+    })).then((res) => {
+      if (state.destroyed) return;
+      state.exportBusy = false;
+      if (res && res.ok) {
+        state.exportResult = res;
+        state.exportError = "";
+        setToast(state.locale !== "en" ? `Чат сохранён: ${res.fileName || "ZIP"}` : `Chat saved: ${res.fileName || "ZIP"}`, false);
+      } else if (!res || !res.canceled) {
+        state.exportError = (res && res.error) || "EXPORT_FAILED";
+        const ru = state.locale !== "en";
+        const detail = {
+          EXPORT_CHAT_AMBIGUOUS: ru ? "Несколько чатов с таким названием. Откройте нужный чат и скачайте его из Studio." : "Several chats match. Open the intended chat and export it from Studio.",
+          EXPORT_CHAT_NOT_FOUND: ru ? "Чат не найден. Откройте его и повторите экспорт из Studio." : "Chat not found. Open it and export from Studio.",
+          EXPORT_CHAT_EMPTY: ru ? "История пока недоступна. Откройте чат и дождитесь загрузки сообщений." : "History unavailable. Open the chat and wait for its messages to load.",
+        };
+        setToast(detail[state.exportError] || (ru ? "Не удалось скачать чат" : "Failed to download chat"), true);
+      }
+      if (state.isOpen) renderStructure();
+    }, () => {
+      if (state.destroyed) return;
+      state.exportBusy = false;
+      state.exportError = "EXPORT_FAILED";
+      setToast(state.locale !== "en" ? "Не удалось скачать чат" : "Failed to download chat", true);
+      if (state.isOpen) renderStructure();
+    });
+  }
+
+  function captureHeaderChatMenu(button) {
+    if (!button || button.closest('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')) return null;
+    const chatKey = extractUuid(state.activeChatKey);
+    if (!chatKey) return null;
+    const marked = button.closest('header, [role="banner"], [data-rudex-bg-header="1"]');
+    const label = [button.getAttribute("aria-label"), button.getAttribute("title"), button.textContent].join(" ");
+    if (!marked) {
+      // A position in the top strip alone also matches unrelated toolbar controls.
+      const menuHint = /[⋮⋯…]|\.{3}|\bmore\b|\bchat (?:menu|options|actions)\b|ещ[ёе]|меню чата|действия чата/i.test(label)
+        || button.getAttribute("aria-haspopup") === "menu"
+        || button.querySelector('svg[class*="ellipsis"], svg[class*="more-"], [data-icon*="ellipsis"]');
+      if (!menuHint) return null;
+      try {
+        const r = button.getBoundingClientRect();
+        if (!(r && r.height > 0 && r.top >= 0 && r.bottom <= 68)) return null;
+      } catch (_e) { return null; }
+    }
+    const inferredHeader = !marked && !/\b(?:chat|conversation)\b|чат(?:а|ов)?(?=$|\s|[.,…])/iu.test(label);
+    return { chatKey, title: state.activeChatTitle || "", capturedAt: Date.now(), headerTrigger: button, inferredHeader };
+  }
+
+  function matchesChatMenu(menu, target) {
+    if (!target || menu.isConnected === false || menu.hidden || menu.getAttribute("aria-hidden") === "true" || menu.getAttribute("data-state") === "closed") return false;
+    const trigger = target.headerTrigger;
+    // Explicit sidebar rows remain exportable while a different chat is active.
+    if (!trigger) return true;
+    if (trigger.isConnected === false || target.chatKey !== extractUuid(state.activeChatKey)) return false;
+    const controls = (trigger.getAttribute("aria-controls") || "").trim();
+    if (controls) return controls.split(/\s+/).includes(menu.getAttribute("id"));
+    const labelled = (menu.getAttribute("aria-labelledby") || "").trim();
+    const id = trigger.getAttribute("id");
+    return !labelled || !id || labelled.split(/\s+/).includes(id);
+  }
+
+  function injectSidebarChatMenuDownloadItems() {
+    if (state.destroyed || !doc || typeof doc.querySelectorAll !== "function") return 0;
+    let injected = 0;
+    try {
+      const menus = doc.querySelectorAll('[role="menu"], [data-radix-menu-content], [data-slot="dropdown-menu-content"], [data-slot="context-menu-content"]');
+      if (!menus || menus.length === 0) return 0;
+      const CHAT_MENU_MARKERS = [
+        /(?:^|\s)(?:переименовать|rename)(?=$|\s)/i,
+        /(?:^|\s)(?:закрепить|открепить|pin|unpin)(?=$|\s)/i,
+        /(?:^|\s)(?:отметить\s+(?:не)?прочитанным|mark\s+as\s+(?:un)?read)(?=$|\s)/i,
+        /(?:^|\s)(?:создать\s+форк|create\s+fork|fork)(?=$|\s)/i,
+        /(?:^|\s)(?:архивировать|разархивировать|archive|unarchive)(?=$|\s)/i,
+        /(?:^|\s)(?:удалить|delete)(?=$|\s)/i,
+      ];
+      for (let mIdx = 0; mIdx < menus.length; mIdx += 1) {
+        const menu = menus[mIdx];
+        if (!menu || menu.nodeType !== 1) continue;
+        if (hostEl && (menu === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(menu)))) continue;
+        const prior = typeof menu.querySelector === "function" && menu.querySelector('[data-rudex-download-chat-item="1"]');
+        const matches = matchesChatMenu(menu, lastSidebarMenuTarget);
+        if (matches && prior && sidebarItemOwners.get(prior) === lastSidebarMenuTarget) continue;
+        if (prior && prior.parentNode) prior.parentNode.removeChild(prior);
+        if (!matches || Date.now() - lastSidebarMenuTarget.capturedAt >= 20000) continue;
+
+        const items = typeof menu.querySelectorAll === "function" ? menu.querySelectorAll('[role="menuitem"], button') : [];
+        if (!items || items.length < 3) continue;
+
+        let markerMask = 0;
+        let renameItem = null;
+        let unreadItem = null;
+        let copyItem = null;
+        let forkItem = null;
+        let archiveOrDelItem = null;
+        let templateItem = null;
+        for (let i = 0; i < items.length; i += 1) {
+          const it = items[i];
+          if (!it || it.nodeType !== 1) continue;
+          const txt = String(it.textContent || "").replace(/\s+/g, " ").trim();
+          if (!txt) continue;
+          for (let k = 0; k < CHAT_MENU_MARKERS.length; k += 1) {
+            if (CHAT_MENU_MARKERS[k].test(txt)) markerMask |= (1 << k);
+          }
+          if (!renameItem && /^(?:переименовать|rename)(?=$|\s)/i.test(txt)) renameItem = it;
+          if (!unreadItem && /(?:^|\s)(?:отметить\s+(?:не)?прочитанным|mark\s+as\s+(?:un)?read)(?=$|\s)/i.test(txt)) unreadItem = it;
+          if (!copyItem && /^(?:копировать|copy)(?=$|\s)/i.test(txt)) copyItem = it;
+          if (!forkItem && /(?:^|\s)(?:создать\s+форк|create\s+fork|fork)(?=$|\s)/i.test(txt)) forkItem = it;
+          if (!archiveOrDelItem && /(?:^|\s)(?:архивировать|разархивировать|archive|unarchive|удалить|delete)(?=$|\s)/i.test(txt)) archiveOrDelItem = it;
+          if (!templateItem && /(?:^|\s)(?:переименовать|rename|отметить\s+(?:не)?прочитанным|mark\s+as\s+(?:un)?read|удалить|delete)(?=$|\s)/i.test(txt)) templateItem = it;
+        }
+        // "Rename" and "Delete" alone are also common in file menus.
+        let markerCount = 0;
+        for (let b = 0; b < CHAT_MENU_MARKERS.length; b += 1) {
+          if (markerMask & (1 << b)) markerCount += 1;
+        }
+        const chatSpecific = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4); // pin, read status, fork, archive
+        if (markerCount < 2 || !(markerMask & chatSpecific)) continue;
+        // A plain toolbar dropdown with Rename + Pin + Delete could be a project.
+        if (lastSidebarMenuTarget.inferredHeader && !unreadItem && !forkItem && !(markerMask & (1 << 4))) continue;
+
+        const anchorParent = (copyItem && copyItem.parentNode)
+          || (forkItem && forkItem.parentNode)
+          || (renameItem && renameItem.parentNode)
+          || (items[0] && items[0].parentNode);
+        if (!anchorParent) continue;
+
+        // Pick a plain leaf menuitem (Rename / Mark unread) for styling — never a SubTrigger (Copy >) with justify-between!
+        const styleRefItem = renameItem || unreadItem || templateItem || copyItem || forkItem || items[0];
+        const tag = String(styleRefItem.tagName || "DIV").toUpperCase() === "BUTTON" ? "button" : "div";
+        const itemEl = doc.createElement(tag);
+        if (tag === "button") itemEl.setAttribute("type", "button");
+        itemEl.setAttribute("role", "menuitem");
+        itemEl.setAttribute("tabindex", "-1");
+        itemEl.setAttribute("data-rudex-download-chat-item", "1");
+        if (typeof styleRefItem.className === "string" && styleRefItem.className.trim()) {
+          itemEl.className = styleRefItem.className;
+          itemEl.style.justifyContent = "flex-start";
+        } else {
+          itemEl.style.cssText = "display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:13px;";
+        }
+
+        const labelText = state.locale !== "en" ? "Скачать чат" : "Download chat";
+        const tipText = state.locale !== "en"
+          ? "Скачать чат в ZIP (Shift+клик — выбрать папку)"
+          : "Download chat as ZIP (Shift+click to choose folder)";
+        itemEl.setAttribute("title", tipText);
+
+        const refSvg = typeof styleRefItem.querySelector === "function" ? styleRefItem.querySelector("svg") : null;
+        const svgClass = refSvg && typeof refSvg.getAttribute === "function" ? (refSvg.getAttribute("class") || "") : "";
+        let measuredGap = "10px";
+        let svgWidth = "15";
+        let svgHeight = "15";
+        try {
+          if (win && typeof win.getComputedStyle === "function") {
+            const gapHost = (refSvg && refSvg.parentElement && refSvg.parentElement !== styleRefItem) ? refSvg.parentElement : styleRefItem;
+            const csHost = win.getComputedStyle(gapHost);
+            const rawGap = (csHost && (csHost.columnGap || csHost.gap)) || "";
+            if (rawGap && rawGap !== "normal" && rawGap !== "0px") measuredGap = rawGap;
+            if (refSvg) {
+              const csSvg = win.getComputedStyle(refSvg);
+              const sw = parseFloat((csSvg && csSvg.width) || "");
+              const sh = parseFloat((csSvg && csSvg.height) || "");
+              if (Number.isFinite(sw) && sw >= 10 && sw <= 24) svgWidth = String(Math.round(sw));
+              if (Number.isFinite(sh) && sh >= 10 && sh <= 24) svgHeight = String(Math.round(sh));
+              const mr = parseFloat((csSvg && csSvg.marginRight) || "");
+              if (Number.isFinite(mr) && mr > 0) measuredGap = "0px";
+            }
+          }
+        } catch (_csErr) {}
+
+        // Wrap icon + label inside ONE left-aligned flex group so even a justify-between class can NEVER split them apart!
+        const leftGroup = doc.createElement("span");
+        leftGroup.style.cssText = `display:inline-flex;align-items:center;gap:${measuredGap};min-width:0;`;
+        const iconWrap = doc.createElement("span");
+        iconWrap.setAttribute("aria-hidden", "true");
+        iconWrap.style.cssText = "display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;";
+        iconWrap.innerHTML =
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${svgWidth}" height="${svgHeight}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"${svgClass ? ` class="${escAttr(svgClass)}"` : ""}>` +
+          '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>' +
+          '<polyline points="7 10 12 15 17 10"/>' +
+          '<line x1="12" y1="15" x2="12" y2="3"/>' +
+          "</svg>";
+        const labelSpan = doc.createElement("span");
+        labelSpan.textContent = labelText;
+        leftGroup.appendChild(iconWrap);
+        leftGroup.appendChild(labelSpan);
+        itemEl.appendChild(leftGroup);
+
+        const snapshotTarget = lastSidebarMenuTarget;
+        sidebarItemOwners.set(itemEl, snapshotTarget);
+
+        const setHighlight = (on) => {
+          try {
+            if (on) itemEl.setAttribute("data-highlighted", "");
+            else itemEl.removeAttribute("data-highlighted");
+          } catch (_e) {}
+        };
+        if (typeof itemEl.addEventListener === "function") {
+          itemEl.addEventListener("mouseenter", () => setHighlight(true));
+          itemEl.addEventListener("mouseleave", () => setHighlight(false));
+          const activate = (ev) => {
+            if (snapshotTarget !== lastSidebarMenuTarget || (ev && ev.repeat) ||
+                !matchesChatMenu(menu, snapshotTarget) || (menu.contains && !menu.contains(itemEl))) return;
+            if (ev) {
+              if (typeof ev.preventDefault === "function") ev.preventDefault();
+              if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+            }
+            try {
+              if (typeof win !== "undefined" && typeof win.KeyboardEvent === "function") {
+                const escEv = new win.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true });
+                if (typeof menu.dispatchEvent === "function") menu.dispatchEvent(escEv);
+                if (typeof doc.dispatchEvent === "function") doc.dispatchEvent(escEv);
+              }
+            } catch (_ce) {}
+            triggerSidebarChatDownload(snapshotTarget, { choosePath: Boolean(ev && ev.shiftKey) });
+          };
+          itemEl.addEventListener("click", activate);
+          itemEl.addEventListener("keydown", (ev) => {
+            if (ev && (ev.key === "Enter" || ev.key === " ")) activate(ev);
+          });
+        }
+
+        // Place right after Copy, or right before Fork / Archive / Delete
+        if (copyItem && copyItem.parentNode === anchorParent) {
+          let afterCopy = copyItem.nextSibling || null;
+          if (!afterCopy && anchorParent.childNodes) {
+            const cIdx = Array.prototype.indexOf.call(anchorParent.childNodes, copyItem);
+            if (cIdx >= 0 && cIdx + 1 < anchorParent.childNodes.length) {
+              afterCopy = anchorParent.childNodes[cIdx + 1];
+            }
+          }
+          anchorParent.insertBefore(itemEl, afterCopy);
+        } else if (forkItem && forkItem.parentNode === anchorParent) {
+          anchorParent.insertBefore(itemEl, forkItem);
+        } else if (archiveOrDelItem && archiveOrDelItem.parentNode === anchorParent) {
+          anchorParent.insertBefore(itemEl, archiveOrDelItem);
+        } else {
+          anchorParent.appendChild(itemEl);
+        }
+        injected += 1;
+      }
+    } catch (_e) {}
+    return injected;
+  }
+
+  function scheduleSidebarChatMenuScan() {
+    if (state.destroyed || !win || typeof win.setTimeout !== "function") {
+      injectSidebarChatMenuDownloadItems();
+      return;
+    }
+    if (typeof win.clearTimeout === "function") {
+      for (const timer of sidebarMenuScanTimers) win.clearTimeout(timer);
+    }
+    sidebarMenuScanTimers = [];
+    const delays = [0, 45, 140];
+    for (let i = 0; i < delays.length; i += 1) {
+      const tid = win.setTimeout(() => {
+        sidebarMenuScanTimers = sidebarMenuScanTimers.filter((id) => id !== tid);
+        if (!state.destroyed) injectSidebarChatMenuDownloadItems();
+      }, delays[i]);
+      sidebarMenuScanTimers.push(tid);
+    }
+  }
+
   function pollStream(pollOpts) {
     if (state.destroyed) return;
     if (doc && doc.hidden) return;
@@ -8429,7 +8850,7 @@ function createStudioPanel(options) {
     }
     if (mf.quota) {
       const qd = getActiveChatQuotaDisplay();
-      chips.push(`<span class="metric-chip is-muted num" data-live="quotaMini">${escHtml(qd.miniText)}</span>`);
+      chips.push(`<span class="metric-chip is-muted num"><span data-live="quotaMini">${escHtml(qd.miniText)}</span>${tpsQuotaLoaderMarkup(isPreview)}</span>`);
     }
     if (mf.exportBtn) {
       const expLbl = state.exportBusy
@@ -8674,7 +9095,10 @@ function createStudioPanel(options) {
           <div class="med-quota-card">
             <div class="med-quota-line">
               <span>${escHtml(isRuLoc ? "Квота (Нед / 5ч)" : "Quota (Wk / 5h)")}</span>
-              <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
+              <span class="med-quota-chat-right">
+                <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
+                ${tpsQuotaLoaderMarkup(isPreview)}
+              </span>
             </div>
             <div class="med-quota-line">
               <span>${escHtml(isRuLoc ? "За этот чат" : "Chat spend")}</span>
@@ -9735,10 +10159,10 @@ function createStudioPanel(options) {
                       : (isRu ? "Авто: спокойные 30 FPS в покое и разгон до 60 FPS при движении мыши и печати." : "Auto: calm 30 FPS when idle, boosting to 60 FPS during cursor movement & typing."))))}</span>
               </div>
               <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Качество анимации снега (FPS)" : "Snow animation frame rate")}">
-                <button type="button" class="subtab-btn${sc.fpsMode === "auto" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="auto">${escHtml(isRu ? "Авто 30/60" : "Auto 30/60")}</button>
-                <button type="button" class="subtab-btn${sc.fpsMode === "30" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="30">30 FPS</button>
-                <button type="button" class="subtab-btn${sc.fpsMode === "60" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="60">60 FPS</button>
-                <button type="button" class="subtab-btn${sc.fpsMode === "120" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="120">${escHtml(isRu ? "Макс (120+)" : "Max (120+)")}</button>
+                <button type="button" class="subtab-btn${sc.fpsMode === "auto" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="auto" aria-pressed="${sc.fpsMode === "auto" ? "true" : "false"}">${escHtml(isRu ? "Авто 30/60" : "Auto 30/60")}</button>
+                <button type="button" class="subtab-btn${sc.fpsMode === "30" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="30" aria-pressed="${sc.fpsMode === "30" ? "true" : "false"}">30 FPS</button>
+                <button type="button" class="subtab-btn${sc.fpsMode === "60" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="60" aria-pressed="${sc.fpsMode === "60" ? "true" : "false"}">60 FPS</button>
+                <button type="button" class="subtab-btn${sc.fpsMode === "120" ? " is-active" : ""}" data-action="set-snow-fps-mode" data-val="120" aria-pressed="${sc.fpsMode === "120" ? "true" : "false"}">${escHtml(isRu ? "Макс (120+)" : "Max (120+)")}</button>
               </div>
             </div>
             <div class="row-item">
@@ -9863,10 +10287,10 @@ function createStudioPanel(options) {
                       : (isRu ? "Авто: спокойные 30 FPS в покое и разгон до 60 FPS при движении мыши и печати." : "Auto: calm 30 FPS when idle, boosting to 60 FPS during cursor movement & typing."))))}</span>
               </div>
               <div class="subtab-bar is-segmented" role="group" aria-label="${escAttr(isRu ? "Качество анимации листьев (FPS)" : "Leaf animation frame rate")}">
-                <button type="button" class="subtab-btn${al.fpsMode === "auto" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="auto">${escHtml(isRu ? "Авто 30/60" : "Auto 30/60")}</button>
-                <button type="button" class="subtab-btn${al.fpsMode === "30" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="30">30 FPS</button>
-                <button type="button" class="subtab-btn${al.fpsMode === "60" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="60">60 FPS</button>
-                <button type="button" class="subtab-btn${al.fpsMode === "120" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="120">${escHtml(isRu ? "Макс (120+)" : "Max (120+)")}</button>
+                <button type="button" class="subtab-btn${al.fpsMode === "auto" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="auto" aria-pressed="${al.fpsMode === "auto" ? "true" : "false"}">${escHtml(isRu ? "Авто 30/60" : "Auto 30/60")}</button>
+                <button type="button" class="subtab-btn${al.fpsMode === "30" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="30" aria-pressed="${al.fpsMode === "30" ? "true" : "false"}">30 FPS</button>
+                <button type="button" class="subtab-btn${al.fpsMode === "60" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="60" aria-pressed="${al.fpsMode === "60" ? "true" : "false"}">60 FPS</button>
+                <button type="button" class="subtab-btn${al.fpsMode === "120" ? " is-active" : ""}" data-action="set-autumn-fps-mode" data-val="120" aria-pressed="${al.fpsMode === "120" ? "true" : "false"}">${escHtml(isRu ? "Макс (120+)" : "Max (120+)")}</button>
               </div>
             </div>
             <div class="row-item">
@@ -10924,6 +11348,7 @@ function createStudioPanel(options) {
         keybindings: Object.assign({}, s.keybindings || {}),
         pcControl: typeof rv5NormalizePcControl === "function" ? rv5NormalizePcControl(s.pcControl) : Object.assign({}, s.pcControl || {}),
         phoneControl: normalizePhoneControlLocal(s.phoneControl),
+        videoEdit: normalizeVideoEditLocal(s.videoEdit),
         customLabels: Array.isArray(s.customLabels) ? s.customLabels.slice(0, 120) : [],
       },
     };
@@ -10977,6 +11402,9 @@ function createStudioPanel(options) {
       phoneControl: snap.phoneControl && typeof snap.phoneControl === "object"
         ? normalizePhoneControlLocal(snap.phoneControl)
         : normalizePhoneControlLocal(state.settings.phoneControl),
+      videoEdit: snap.videoEdit && typeof snap.videoEdit === "object"
+        ? normalizeVideoEditLocal(snap.videoEdit)
+        : normalizeVideoEditLocal(state.settings.videoEdit),
       customLabels: Array.isArray(snap.customLabels) ? snap.customLabels.slice(0, 120) : [],
     };
     state.widgetPreviewMode = patch.viewMode;
@@ -11760,7 +12188,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.4.8";
+    const ver = inst.version || pluginMeta.version || "6.5.0";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -11980,6 +12408,7 @@ function createStudioPanel(options) {
       { k: "пресет профиль режим агент preset profile mode", label: isRu ? "Профили поведения агента" : "Agent Behavior Profiles", path: isRu ? "Агент → Профили" : "Agent → Profiles", tab: "persona", agentSub: "presets" },
       { jump: "pc", k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват gui тест capcut after effects биты звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (фон, GUI-тесты, Paint, CapCut / AE)" : "PC Control (Background, GUI Tests, Paint, CapCut / AE)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
       { jump: "phone", k: "телефон смартфон андроид android adb rudex_phone phone mobile device выключить отключить управление телефоном", label: isRu ? "Управление телефоном (Android / ADB)" : "Phone Control (Android / ADB)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
+      { jump: "video-edit", k: "монтаж видео эдит анимация анимац nano banana 3 слои rgba puppet headbop хедбоп beatmap бит биты remotion threejs glsl шейдер ffmpeg capcut after effects rudex-edit video edit animation layers rig", label: isRu ? "Монтаж и анимация (Video Edit + Nano Banana 3)" : "Video Edit & Animation Studio (Nano Banana 3)", path: isRu ? "Агент → Монтаж" : "Agent → Video Edit", tab: "persona", agentSub: "video-edit" },
       { k: "сервер серверы vps ssh флот удаленн хост финка германия proxyjump sftp diff передач файл мульти мульти-впс servers fleet remote host multi-vps", label: isRu ? "Серверы (Мульти-VPS / SSH-флот)" : "Servers (Multi-VPS / SSH Fleet)", path: isRu ? "Агент → Серверы (VPS)" : "Agent → Servers (VPS)", tab: "persona", agentSub: "ssh-fleet" },
       { k: "история черновик сообщен буфер навсегда бессрочно draft history last 20 permanent", label: isRu ? "Черновики и история последних 20 сообщений" : "Drafts & Last 20 Messages History", path: isRu ? "История → Черновики и история" : "History → Drafts & History", tab: "history", historySub: "input" },
       { k: "экспорт скачать контекст чата zip архив export download chat context archive", label: isRu ? "Экспорт контекста чата в ZIP" : "Export Chat Context to ZIP", path: isRu ? "История → Экспорт ZIP" : "History → Export ZIP", tab: "history", historySub: "export" },
@@ -12173,15 +12602,19 @@ function createStudioPanel(options) {
         ? "pc-control"
         : (state.activeTab === "ssh-fleet"
             ? "ssh-fleet"
-            : (["tools", "persona", "presets", "ssh-fleet", "pc-control"].indexOf(state.agentSubTab) >= 0 ? state.agentSubTab : "tools"));
+            : (state.activeTab === "video-edit"
+                ? "video-edit"
+                : (["tools", "persona", "presets", "ssh-fleet", "pc-control", "video-edit"].indexOf(state.agentSubTab) >= 0 ? state.agentSubTab : "tools")));
       const curSshNorm = typeof rv5NormalizeSshFleet === "function" ? rv5NormalizeSshFleet(state.settings.sshFleet) : (state.settings.sshFleet || { enabled: false, hosts: [] });
       const sshOn = Boolean(curSshNorm.enabled && Array.isArray(curSshNorm.hosts) && curSshNorm.hosts.some((h) => h && h.attached !== false));
+      const videoEditOn = Boolean(state.settings.videoEdit && state.settings.videoEdit.enabled === true);
       const aTabs = [
         { id: "tools", label: isRu ? "Инструменты" : "Tools" },
         { id: "persona", label: isRu ? "Характер чата" : "Chat Persona", dot: hasActiveChatPersona() },
         { id: "presets", label: isRu ? "Профили" : "Profiles" },
         { id: "ssh-fleet", label: isRu ? "Серверы (VPS)" : "Servers (VPS)", dot: sshOn },
         { id: "pc-control", label: isRu ? "ПК и ADB" : "PC & ADB", dot: pcOn || phoneOn },
+        { id: "video-edit", label: isRu ? "Монтаж" : "Video Edit", dot: videoEditOn },
       ];
       stickySubTabsHtml = `
         <div class="modal-sticky-subtabs">
@@ -12215,6 +12648,16 @@ function createStudioPanel(options) {
           isRu,
         });
       }
+      let videoEditHtml = "";
+      if (aSub === "video-edit" && typeof rv5RenderVideoEditTabHtml === "function") {
+        videoEditHtml = rv5RenderVideoEditTabHtml({
+          videoEdit: normalizeVideoEditLocal(state.settings.videoEdit),
+          videoEditStatus: state.videoEditStatus,
+          videoEditBrief: state.videoEditBrief,
+          videoEditNeedsRestartHint: Boolean(state.videoEditNeedsRestartHint),
+          isRu,
+        });
+      }
       bodyHtml = typeof rv5RenderAgentHubTabHtml === "function"
         ? rv5RenderAgentHubTabHtml({
             agentProfile: state.chatAgentProfile,
@@ -12225,6 +12668,7 @@ function createStudioPanel(options) {
             personaHtml: renderPersonaTab(),
             pcControlHtml,
             sshFleetHtml,
+            videoEditHtml,
             isRu,
             newAgentPresetName: state.newAgentPresetName,
             agentSubTab: aSub,
@@ -12321,7 +12765,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 19)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.4.8")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.5.0")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -14446,6 +14890,7 @@ function createStudioPanel(options) {
       }
       setField(liveWidget, "quotaMini", qMiniText, false);
       setField(liveWidget, "quotaMed", qMiniText, false);
+      if (liveWidget.quotaLoader) patchQuotaLoaders(liveWidget.quotaLoader);
       setField(liveWidget, "chatQuotaMed", qChatSpendText, false);
       if (state.settings.layoutMode === "floating" && !dragState && win) {
         const vpSig = `${Number(win.innerWidth) || 0}x${Number(win.innerHeight) || 0}`;
@@ -14492,6 +14937,7 @@ function createStudioPanel(options) {
         if (liveModal.sparkMed) setField(liveModal, "sparkMed", buildSparklineMarkup(tel.samples, 112, 28, "medPrev", tel.isGenerating), true);
         setField(liveModal, "sparkModal", buildSparklineMarkup(tel.samples, 560, 102, "modal", tel.isGenerating), true);
       }
+      setField(liveModal, "quotaMini", qMiniText, false);
       setField(liveModal, "quotaMed", qMiniText, false);
       setField(liveModal, "chatQuotaMed", qChatSpendText, false);
       if (state.activeTab === "widgets") {
@@ -14881,6 +15327,25 @@ function createStudioPanel(options) {
       readOnly: src.readOnly === true,
       autoInjectHint: src.autoInjectHint !== false,
     };
+  }
+
+  function normalizeVideoEditLocal(raw) {
+    if (typeof rv5NormalizeVideoEdit === "function") return rv5NormalizeVideoEdit(raw);
+    const src = raw && typeof raw === "object" ? raw : {};
+    return {
+      enabled: src.enabled === true,
+      enableNb3Layers: src.enableNb3Layers !== false,
+    };
+  }
+
+  function refreshVideoEditStatus() {
+    const seq = ++state.videoEditCheckSeq;
+    const finish = (res) => {
+      if (state.destroyed || seq !== state.videoEditCheckSeq) return;
+      state.videoEditStatus = res && typeof res === "object" ? res : {ok:false};
+      if (state.isOpen && (state.activeTab === "video-edit" || (state.activeTab === "persona" && state.agentSubTab === "video-edit"))) renderStructure();
+    };
+    return Promise.resolve().then(() => invokeIpc("agy-studio:video-edit-status")).then(finish, () => finish(null));
   }
 
   function createEmptySshPairState() {
@@ -24994,11 +25459,13 @@ button[data-rudex-local-rec-mic="1"] svg {
   }
 
   function isLimitsUiVisibleNow() {
+    const s = state.settings;
+    const mf = s.miniFields || DEFAULT_MINI_FIELDS;
+    const visible = !s.zenMode && !state.viewportTinyHide;
+    const showTps = normalizeDockPosition(s.dockPosition) !== "hidden" &&
+      (s.viewMode === "medium" ? mf.medQuota : mf.quota);
     return Boolean(
-      state.usagePopOpen ||
-      (state.settings.limitsWidget && state.settings.limitsWidget.enabled) ||
-      state.settings.viewMode === "medium" ||
-      (state.settings.miniFields && state.settings.miniFields.quota) ||
+      (visible && (state.usagePopOpen || (s.limitsWidget && s.limitsWidget.enabled) || showTps)) ||
       (state.isOpen && (state.activeTab === "widgets" || (state.activeTab === "settings" && (state.settingsSubTab === "export" || (state.settingsSubTab === "widget" && state.widgetSubSection === "limits")))))
     );
   }
@@ -25011,11 +25478,12 @@ button[data-rudex-local-rec-mic="1"] svg {
       silentQuotaSyncTimer = null;
     }
     const turnRefAt = state.lastTurnFinishedAt || 0;
+    const epoch = state.quotaEpoch;
     silentQuotaSyncTimer = win.setTimeout(() => {
       silentQuotaSyncTimer = null;
-      if (state.destroyed) return;
+      if (state.destroyed || state.quotaEpoch !== epoch) return;
       // Only skip post-turn refresh if an official RPC genuinely arrived AFTER this turn finished (not mid-turn right before finish!)
-      if (o.reason === "post-turn" && turnRefAt > 0 && (state.lastRpcQuotaAt || 0) >= turnRefAt + 400) {
+      if (o.reason === "post-turn" && turnRefAt > 0 && verifiedQuotaAt(quotaFamilyKey()) >= turnRefAt + 400) {
         return;
       }
       if (!isLimitsUiVisibleNow()) return;
@@ -25026,8 +25494,8 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         silentQuotaFollowupTimer = win.setTimeout(() => {
           silentQuotaFollowupTimer = null;
-          if (state.destroyed) return;
-          if (turnRefAt > 0 && (state.lastRpcQuotaAt || 0) >= turnRefAt + 400) return;
+          if (state.destroyed || state.quotaEpoch !== epoch || state.lastTurnFinishedAt !== turnRefAt) return;
+          if (turnRefAt > 0 && verifiedQuotaAt(quotaFamilyKey()) >= turnRefAt + 400) return;
           if (!isLimitsUiVisibleNow()) return;
           triggerQuotaSyncClick({ silent: true, reason: "post-turn-followup", allowDefer: false });
         }, 6500);
@@ -25048,89 +25516,99 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
   }
 
+  // Exact Antigravity ProgressActivityIcon (non-interactive native loading spinner, identical to model-quota-refreshing).
+  const NATIVE_QUOTA_SPINNER_SVG = '<svg viewBox="0 -960 960 960" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M332.55-129.9q-69.29-29.9-121.02-81.63T129.9-332.55T100-480.35t29.96-147.5t81.58-120.61t121.04-81.58T480-860q12.75,0 21.37,8.63T510-829.99t-8.62,21.37T480-800q-133,0-226.5,93.5T160-480t93.5,226.5T480-160t226.5-93.5T800-480q0-12.77 8.63-21.38T830.01-510t21.37,8.62T860-480q0,77.99-29.96,147.42T748.46-211.54T627.85-129.96T480.35-100t-147.8-29.9Z"/></svg>';
+
+  function tpsQuotaLoaderMarkup(preview) {
+    if (preview) return "";
+    const family = quotaFamilyKey();
+    const busy = Boolean(pendingQuotaRefresh && pendingQuotaRefresh.family === family);
+    const label = state.locale !== "en" ? "Обновление лимитов…" : "Refreshing limits…";
+    return `<span class="tps-quota-loader${busy ? " is-loading" : ""}" data-live="quotaLoader" role="status" aria-live="polite" aria-busy="${busy}" aria-hidden="${busy ? "false" : "true"}" title="${busy ? escAttr(label) : ""}">${NATIVE_QUOTA_SPINNER_SVG}</span>`;
+  }
+
+  function patchQuotaLoaders(loaderNodes) {
+    if (!rootEl) return;
+    const family = quotaFamilyKey();
+    const famBusy = Boolean(pendingQuotaRefresh && pendingQuotaRefresh.family === family);
+    const anyBusy = Boolean(pendingQuotaRefresh);
+    const label = state.locale !== "en" ? "Обновление лимитов…" : "Refreshing limits…";
+    const loaders = loaderNodes || (typeof rootEl.querySelectorAll === "function" ? rootEl.querySelectorAll('[data-live="quotaLoader"]') : []);
+    for (const el of loaders) {
+      if (el.getAttribute("aria-busy") !== String(famBusy)) {
+        el.classList.toggle("is-loading", famBusy);
+        el.setAttribute("aria-busy", String(famBusy));
+        el.setAttribute("aria-hidden", famBusy ? "false" : "true");
+        el.setAttribute("title", famBusy ? label : "");
+      }
+    }
+    if (!loaderNodes && typeof rootEl.querySelectorAll === "function") {
+      const buttons = rootEl.querySelectorAll('[data-action="sync-limits-now"]');
+      for (const btn of buttons) {
+        if (btn.getAttribute("aria-busy") !== String(anyBusy)) {
+          btn.classList.toggle("is-spinning", anyBusy);
+          btn.setAttribute("aria-busy", String(anyBusy));
+        }
+      }
+    }
+  }
+
+  function finishQuotaRefresh(ok, noSource) {
+    const request = pendingQuotaRefresh;
+    if (!request) return;
+    pendingQuotaRefresh = null;
+    if (request.timer && win && win.clearTimeout) win.clearTimeout(request.timer);
+    if (state.destroyed) return;
+    if (ok === false) state.quotaFailures[request.family] = { at: Date.now(), noSource: !!noSource };
+    if (ok === true) delete state.quotaFailures[request.family];
+    patchQuotaLoaders();
+    if (!request.manual || ok === null || request.family !== quotaFamilyKey()) return;
+    const ru = state.locale !== "en";
+    setToast(ok ? (ru ? "Лимиты обновлены" : "Limits refreshed")
+      : (ru ? "Нет подтверждения от Antigravity. Проверьте лимиты в окне контекста."
+            : "No quota confirmation from Antigravity. Check the context window."), false);
+  }
+
   function triggerQuotaSyncClick(opts) {
-    const o = opts && typeof opts === "object" ? opts : {};
+    const o = opts || {};
     const silent = Boolean(o.silent);
     const now = Date.now();
-    if (state.destroyed) return false;
-    const isPostTurnReason = o.reason === "post-turn" || o.reason === "post-turn-catchup" || o.reason === "post-turn-followup";
-    const isBusyNow = Boolean(isAgentRunningNow() || state.telemetry.isGenerating);
+    const family = quotaFamilyKey();
+    if (state.destroyed || state.quotaSignedOut || (doc && doc.hidden)) return false;
+    if (pendingQuotaRefresh) {
+      if (pendingQuotaRefresh.family === family) {
+        if (!silent) pendingQuotaRefresh.manual = true;
+        return false;
+      }
+      finishQuotaRefresh(null);
+    }
+    const busy = Boolean(state.telemetry.isGenerating || isAgentRunningNow());
     if (silent) {
-      if (quotaSilentSyncInflight || isVoiceDictationActive()) return false;
-      if (doc && doc.hidden) return false;
-      const minGapMs = isPostTurnReason ? 4000 : (isBusyNow ? 20000 : 12000);
-      if (now - (state.lastSilentQuotaSyncAt || 0) < minGapMs) return false;
-      quotaSilentSyncInflight = true;
+      if (isVoiceDictationActive() || state.quotaRpcUnavailableUntil > now) return false;
+      const gap = /^post-turn/.test(o.reason || "") ? 4000 : (busy ? 20000 : 12000);
+      const latest = Math.max(state.quotaAttempts.gemini || 0, state.quotaAttempts.claudeGpt || 0);
+      if (now - latest < 4000 || now - (state.quotaAttempts[family] || 0) < gap) return false;
     }
-
-    let asyncDispatched = false;
-    try {
-      // Pure background refresh via direct read-only RPC replay + DOM/IPC snapshot:
-      // NEVER touches native popups or steals focus — safe to run even during active generation!
-      state.lastSilentQuotaSyncAt = now;
-      const spinBtns = [];
-      if (!silent && rootEl && typeof rootEl.querySelectorAll === "function") {
-        try {
-          const found = rootEl.querySelectorAll('[data-action="sync-limits-now"]');
-          for (let i = 0; i < found.length; i += 1) {
-            if (found[i] && found[i].classList) {
-              found[i].classList.add("is-spinning");
-              spinBtns.push(found[i]);
-            }
-          }
-          if (spinBtns.length > 0 && win && typeof win.setTimeout === "function") {
-            win.setTimeout(() => {
-              for (let i = 0; i < spinBtns.length; i += 1) {
-                try { spinBtns[i].classList.remove("is-spinning"); } catch (_e) {}
-              }
-            }, 700);
-          }
-        } catch (_e) {}
-      }
-
-      const rpcDispatched = requestDirectQuotaRpcRefresh();
-      if (rpcDispatched && !silent) {
-        state.pendingManualQuotaToastAt = now;
-      }
-
-      // Skip DOM scrape during silent in-flight generation refresh so streaming layout stays untouched
-      const scrapedImmediately = (silent && isBusyNow) ? false : scrapeDomQuotaSnapshot(true);
-      const bannerZeroSynced = (silent && isBusyNow) ? false : syncZeroQuotaFromDomBanner(true);
-      const summaryPromise = Promise.resolve(invokeIpc("agy-studio:get-quota-summary", { chatKey: state.activeChatKey || "__new__", forceFresh: true }));
-      asyncDispatched = true;
-      summaryPromise.then((qs) => {
-        if (!state.destroyed && qs) {
-          applyQuotaSummary(qs);
-          if (!silent && !scrapedImmediately && !bannerZeroSynced && !state.hasObservedQuotaRpc) {
-            const fams = qs.families || {};
-            const hasFinNum = (v) => typeof v === "number" && Number.isFinite(v);
-            const hasAny = Boolean(
-              (fams.gemini && (hasFinNum(fams.gemini.fiveHourRem) || hasFinNum(fams.gemini.weeklyRem))) ||
-              (fams.claudeGpt && (hasFinNum(fams.claudeGpt.fiveHourRem) || hasFinNum(fams.claudeGpt.weeklyRem)))
-            );
-            if (hasAny) {
-              setToast(state.locale !== "en" ? "Лимиты обновлены" : "Limits refreshed", false);
-            } else if (state.pendingManualQuotaToastAt === now) {
-              setToast(
-                state.locale !== "en"
-                  ? "Один раз откройте Настройки → Модели в Antigravity для привязки живых квот"
-                  : "Open Settings → Models once in Antigravity to bind live quota sync",
-                false
-              );
-            }
-          }
-        }
-      }).catch(() => {}).finally(() => {
-        if (silent) quotaSilentSyncInflight = false;
-      });
-      if (scrapedImmediately || bannerZeroSynced) {
-        if (!silent) setToast(state.locale !== "en" ? "Лимиты синхронизированы" : "Limits synced", false);
-        return true;
-      }
-      return Boolean(rpcDispatched);
-    } finally {
-      if (silent && !asyncDispatched) quotaSilentSyncInflight = false;
+    state.quotaAttempts[family] = now;
+    const request = { family, started: now, previous: verifiedQuotaAt(family), manual: !silent, timer: null };
+    pendingQuotaRefresh = request;
+    patchQuotaLoaders();
+    // Never open a popup or move focus. A dispatch/transport ACK or cached IPC
+    // response alone cannot certify that this family was actually refreshed.
+    const sent = requestDirectQuotaRpcRefresh();
+    if (sent && win && win.setTimeout) {
+      request.timer = win.setTimeout(() => {
+        if (pendingQuotaRefresh === request) finishQuotaRefresh(false);
+      }, 10000);
+    } else {
+      state.quotaRpcUnavailableUntil = now + 25000;
+      finishQuotaRefresh(false, true);
     }
+    if (!silent || !busy) {
+      scrapeDomQuotaSnapshot(true);
+      syncZeroQuotaFromDomBanner(true);
+    }
+    return sent;
   }
 
   function handleHotkeyAction(action) {
@@ -25690,9 +26168,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "set-agent-subtab") {
       clearPendingConfirms();
       const s = actionEl.getAttribute("data-val") || "tools";
-      state.agentSubTab = s === "persona" || s === "presets" || s === "pc-control" || s === "ssh-fleet" ? s : "tools";
+      state.agentSubTab = s === "persona" || s === "presets" || s === "pc-control" || s === "ssh-fleet" || s === "video-edit" ? s : "tools";
       if (state.agentSubTab === "pc-control") refreshPcEngineStatus();
       if (state.agentSubTab === "ssh-fleet") refreshSshEngineStatus();
+      if (state.agentSubTab === "video-edit") refreshVideoEditStatus();
       renderStructure();
       return;
     }
@@ -27396,6 +27875,60 @@ button[data-rudex-local-rec-mic="1"] svg {
       }, () => {});
       return;
     }
+    if (action === "video-edit-brief") {
+      const field = actionEl.getAttribute("data-option");
+      if (!["kind","ratio","fps"].includes(field)) return;
+      const choice = actionEl.getAttribute("data-value");
+      state.videoEditBrief[field] = choice;
+      renderStructure();
+      const buttons = modalMountEl && modalMountEl.querySelectorAll('[data-action="video-edit-brief"]');
+      if (buttons) for (const btn of buttons) {
+        if (btn.getAttribute("data-option") === field && btn.getAttribute("data-value") === choice) {
+          if (btn.focus) btn.focus({ preventScroll:true });
+          break;
+        }
+      }
+      return;
+    }
+    if (action === "video-edit-copy") {
+      const brief = actionEl.closest(".rx-edit-form").querySelector("[data-video-brief]");
+      if (brief) copyPlainTextToClipboard(brief.textContent).then(ok => {
+        if (!state.destroyed) setToast(state.locale === "en" ? (ok ? "Brief copied" : "Copy failed") : (ok ? "Запрос скопирован" : "Не удалось скопировать"), !ok);
+      });
+      return;
+    }
+    if (action === "video-edit-toggle-field") {
+      const field = actionEl.getAttribute("data-field") || "";
+      if (field === "enabled" || field === "enableNb3Layers") {
+        const previous = normalizeVideoEditLocal(state.settings.videoEdit);
+        const curVe = Object.assign({}, previous, { [field]: !previous[field] });
+        const seq = ++state.videoEditSaveSeq;
+        state.videoEditCheckSeq++;
+        state.videoEditStatus = null;
+        state.videoEditNeedsRestartHint = false;
+        saveSettingsPatch({ videoEdit: curVe }, {
+          onSaved() {
+            if (state.destroyed || seq !== state.videoEditSaveSeq) return;
+            state.videoEditNeedsRestartHint = field === "enabled";
+            refreshVideoEditStatus();
+          },
+          onFailure() {
+            if (state.destroyed || seq !== state.videoEditSaveSeq) return;
+            state.settings.videoEdit = previous;
+            state.videoEditNeedsRestartHint = false;
+            refreshVideoEditStatus();
+          },
+        });
+        renderStructure();
+      }
+      return;
+    }
+    if (action === "video-edit-refresh-status") {
+      state.videoEditStatus = null;
+      renderStructure();
+      refreshVideoEditStatus();
+      return;
+    }
     if (action === "pc-toggle-field") {
       const field = actionEl.getAttribute("data-field") || "";
       if (field) {
@@ -27734,6 +28267,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         if (state.agentSubTab === "ssh-fleet" && state.sshUi.status === null) {
           refreshSshEngineStatus();
+        }
+        if (state.agentSubTab === "video-edit") {
+          refreshVideoEditStatus();
         }
       }
       renderStructure();
@@ -28292,7 +28828,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.4.8").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.5.0").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -29485,7 +30021,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "reset-quota-stats") {
       invokeIpc("agy-studio:reset-quota-stats", { chatKey: state.activeChatKey || "__new__" }).then((res) => {
         if (state.destroyed) return;
-        if (res && res.summary) state.quotaSummary = res.summary;
+        if (res && res.summary) acceptQuotaSummary(res.summary);
         updateLiveDom();
         renderStructure();
         setToast(tr.quotaResetDone || (state.locale !== "en" ? "Статистика лимитов сброшена" : "Quota stats reset"), false);
@@ -31412,8 +31948,18 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         if (kind === "account-changed") {
           state.lastQuotaScrapeSig = "";
-          state.lastRpcQuotaAt = 0;
-          state.lastSilentQuotaSyncAt = 0;
+          const epoch = ++state.quotaEpoch;
+          finishQuotaRefresh(null);
+          state.quotaSignedOut = Boolean(p.signedOut);
+          state.quotaAttempts = {};
+          state.quotaFailures = {};
+          state.lastAutoQuotaPollAt = state.lastLiveQuotaCheckAt = 0;
+          state.lastTurnFinishedAt = state.quotaRpcUnavailableUntil = 0;
+          state.quotaPollInflight = false;
+          state.quotaSummary = null;
+          state.lastQuotaFamiliesSig = "";
+          updateLiveDom();
+          renderLimitsWidgetMount();
           state.lastLimitsQuotaSig = "";
           state.lastBannerZeroQuotaSig = "";
           state.lastBannerZeroQuotaAt = 0;
@@ -31422,55 +31968,27 @@ button[data-rudex-local-rec-mic="1"] svg {
             signedOut: Boolean(p.signedOut),
             lightweightQuota: !needsFullQuotaTableNow(),
           }).then((res) => {
-            if (!state.destroyed && res && res.summary) {
-              applyQuotaSummary(res.summary);
-            }
-            if (!state.destroyed && !p.signedOut) {
-              requestDirectQuotaRpcRefresh();
-              if (win && typeof win.setTimeout === "function") {
-                win.setTimeout(() => {
-                  const famsNow = state.quotaSummary && state.quotaSummary.families;
-                  const missingWeeklyAfterSwitch = !famsNow || (
-                    !(famsNow.gemini && typeof famsNow.gemini.weeklyRem === "number" && Number.isFinite(famsNow.gemini.weeklyRem)) &&
-                    !(famsNow.claudeGpt && typeof famsNow.claudeGpt.weeklyRem === "number" && Number.isFinite(famsNow.claudeGpt.weeklyRem))
-                  );
-                  if (!state.destroyed && ((state.lastRpcQuotaAt || 0) === 0 || missingWeeklyAfterSwitch)) {
-                    triggerQuotaSyncClick({ silent: true, reason: "account-switch" });
-                  }
-                }, 1500);
-              }
+            if (state.destroyed || epoch !== state.quotaEpoch) return;
+            if (res && res.summary) applyQuotaSummary(res.summary);
+            if (!p.signedOut && isLimitsUiVisibleNow()) {
+              scheduleSilentQuotaRefresh(1500, { reason: "account-switch" });
             }
           });
           return;
         }
         if (kind === "quota-refresh-result") {
-          if (p.usedRpc) {
-            state.hasObservedQuotaRpc = true;
-            state.quotaRpcUnavailableUntil = 0;
-          } else {
-            state.hasObservedQuotaRpc = false;
-            state.quotaRpcUnavailableUntil = Date.now() + 60000;
-          }
-          if (state.pendingManualQuotaToastAt && Date.now() - state.pendingManualQuotaToastAt < 4000) {
-            state.pendingManualQuotaToastAt = 0;
-            if (p.ok) {
-              setToast(state.locale !== "en" ? "Лимиты синхронизированы с Antigravity" : "Limits synced with Antigravity", false);
-            } else if (!p.usedRpc) {
-              setToast(
-                state.locale !== "en"
-                  ? "Откройте 1 раз «Контекстное окно» или Настройки → Модели для привязки живых квот"
-                  : "Open Context Window or Settings → Models once to bind live quota sync",
-                false
-              );
-            }
+          if (!pendingQuotaRefresh) return;
+          if (!p.usedRpc) {
+            state.quotaRpcUnavailableUntil = Date.now() + 25000;
+            finishQuotaRefresh(false, true);
+          } else if (!p.ok) {
+            finishQuotaRefresh(false);
           }
           return;
         }
         if (kind === "quota-rpc") {
-          if (!p.gemini && !p.claudeGpt) return;
-          state.hasObservedQuotaRpc = true;
-          state.quotaRpcUnavailableUntil = 0;
-          state.lastRpcQuotaAt = Date.now();
+          if (state.quotaSignedOut || (!p.gemini && !p.claudeGpt)) return;
+          const epoch = state.quotaEpoch;
           invokeIpc("agy-studio:sync-quota-snapshot", {
             gemini: p.gemini || null,
             claudeGpt: p.claudeGpt || null,
@@ -31480,7 +31998,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             source: "official-rpc",
             lightweightQuota: !needsFullQuotaTableNow(),
           }).then((res) => {
-            if (!state.destroyed && res && res.summary) {
+            if (!state.destroyed && epoch === state.quotaEpoch && res && res.ok !== false && res.summary) {
               applyQuotaSummary(res.summary);
             }
           });
@@ -31527,6 +32045,21 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
       };
       doc.addEventListener("click", sidebarNavClickHandler, true);
+      sidebarMenuCaptureHandler = (e) => {
+        if (state.destroyed || !state.mounted || !e || !e.target) return;
+        if (e.type === "keydown" && (e.repeat || e.altKey || e.ctrlKey || e.metaKey || !["Enter", " ", "ArrowDown"].includes(e.key))) return;
+        const rawT = e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        if (!rawT || rawT.nodeType !== 1 || typeof rawT.closest !== "function") return;
+        if (rawT.closest('[role="menu"], [data-radix-menu-content], [data-rudex-download-chat-item="1"]')) return;
+        const btn = rawT.closest('button, [role="button"]');
+        if (e.type === "keydown" && !btn) return;
+        const prev = lastSidebarMenuTarget;
+        lastSidebarMenuTarget = extractSidebarMenuTargetFromEl(rawT) || captureHeaderChatMenu(btn);
+        if (prev || lastSidebarMenuTarget) scheduleSidebarChatMenuScan();
+      };
+      doc.addEventListener("pointerdown", sidebarMenuCaptureHandler, true);
+      doc.addEventListener("contextmenu", sidebarMenuCaptureHandler, true);
+      doc.addEventListener("keydown", sidebarMenuCaptureHandler, true);
       visChangeHandler = () => {
         if (doc.hidden) {
           if (visPollRafId && win && typeof win.cancelAnimationFrame === "function") {
@@ -31535,7 +32068,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           }
           saveComposerDraftNow();
         } else if (!state.destroyed && state.mounted) {
-          state.lastPollAt = 0;
+          state.lastPollAt = state.lastLiveQuotaCheckAt = state.lastAutoQuotaPollAt = 0;
           if (win && typeof win.requestAnimationFrame === "function") {
             if (!visPollRafId) {
               visPollRafId = win.requestAnimationFrame(() => {
@@ -31545,15 +32078,6 @@ button[data-rudex-local-rec-mic="1"] svg {
             }
           } else {
             pollStream();
-          }
-          const fams = state.quotaSummary && state.quotaSummary.families ? state.quotaSummary.families : null;
-          const latestSnapAt = Math.max(
-            Number(fams && fams.gemini && fams.gemini.updatedAt) || 0,
-            Number(fams && fams.claudeGpt && fams.claudeGpt.updatedAt) || 0,
-            Number(state.lastRpcQuotaAt) || 0
-          );
-          if (isLimitsUiVisibleNow() && (latestSnapAt === 0 || Date.now() - latestSnapAt >= 90000)) {
-            scheduleSilentQuotaRefresh(900, { reason: "visible" });
           }
         }
       };
@@ -31708,6 +32232,14 @@ button[data-rudex-local-rec-mic="1"] svg {
             consumeEsc();
             state.whatsNewPreviewActive = false;
             renderUpdateToast();
+          } else if (updateToastMountEl && typeof updateToastMountEl.querySelector === "function" && updateToastMountEl.querySelector('[data-role="whatsNewToast"]')) {
+            consumeEsc();
+            const dismissWnEl = updateToastMountEl.querySelector('[data-action="dismiss-whats-new"]');
+            if (dismissWnEl) handleActionClick(dismissWnEl);
+            else {
+              state.whatsNewPreviewActive = false;
+              renderUpdateToast();
+            }
           } else if (state.isOpen && state.pendingDirtyNav) {
             consumeEsc();
             state.pendingDirtyNav = null;
@@ -31761,7 +32293,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey);
           if (isEditKey) {
             state.lastUserTypingAt = Date.now();
-            if (quotaSilentSyncInflight) setSilentQuotaSyncCloak(false);
+            if (pendingQuotaRefresh) setSilentQuotaSyncCloak(false);
             const edEdit = getKeydownEditable();
             if (edEdit && (e.target === edEdit || (typeof edEdit.contains === "function" && edEdit.contains(e.target)))) {
               cancelDraftRestoreForUserEdit();
@@ -32326,7 +32858,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             }
             if (isTrustedUserInput) {
               state.lastUserTypingAt = Date.now();
-              if (quotaSilentSyncInflight) setSilentQuotaSyncCloak(false);
+              if (pendingQuotaRefresh) setSilentQuotaSyncCloak(false);
               cancelDraftRestoreForUserEdit();
             } else {
               state.userEditedComposerInChat = true;
@@ -33016,6 +33548,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             }
             if (sawDialogClosed) scheduleHostContextIndicatorRefresh(250);
             if (sawSettingsDialog) injectNativeSettingsEntriesNow();
+            if (hitOverlay || sawRealOverlayNode) injectSidebarChatMenuDownloadItems();
             if (hitOverlay) scheduleQuotaDomScrapeBurst();
             if (sawRealOverlayNode || sawDialogClosed) {
               syncSeasonalNativeModalIfChanged();
@@ -33375,6 +33908,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       } else if (reqTab === "ssh-fleet") {
         state.activeTab = "persona";
         state.agentSubTab = "ssh-fleet";
+      } else if (reqTab === "video-edit") {
+        state.activeTab = "persona";
+        state.agentSubTab = "video-edit";
       } else if (reqTab === "settings" && reqSub === "widget") {
         state.activeTab = "widgets";
         state.widgetSubSection = normalizeWidgetSubSection(opts.widgetSub || "mini");
@@ -33407,7 +33943,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
       }
       if (opts.widgetSub) state.widgetSubSection = normalizeWidgetSubSection(opts.widgetSub);
-      if (opts.agentSub) state.agentSubTab = ["tools", "persona", "presets", "ssh-fleet", "pc-control"].indexOf(String(opts.agentSub)) >= 0 ? String(opts.agentSub) : "tools";
+      if (opts.agentSub) state.agentSubTab = ["tools", "persona", "presets", "ssh-fleet", "pc-control", "video-edit"].indexOf(String(opts.agentSub)) >= 0 ? String(opts.agentSub) : "tools";
       if (opts.themeTarget && reqTab === "appearance") state.themeModeFilter = "all";
       if (opts.appSubTab) state.appearanceSubTab = normalizeAppearanceSubTab(opts.appSubTab);
       if (opts.historySub) state.historySubTab = String(opts.historySub) === "export" ? "export" : "input";
@@ -33518,6 +34054,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (state.agentSubTab === "ssh-fleet" && state.sshUi.status === null) {
           refreshSshEngineStatus();
         }
+        if (state.agentSubTab === "video-edit") {
+          refreshVideoEditStatus();
+        }
       }
     };
     syncWcvPortalOverlay();
@@ -33533,7 +34072,8 @@ button[data-rudex-local-rec-mic="1"] svg {
         const selector = /^[a-z0-9-]+$/.test(id)
           ? `.theme-card[data-id="${id}"]`
           : (opts.jump === "phone" ? '[data-action="phone-toggle-field"][data-field="enabled"]'
-            : (opts.jump === "pc" ? '[data-action="pc-toggle-field"][data-field="enabled"]' : (opts.jump === "ssh" ? '[data-action="ssh-toggle-enabled"]' : "")));
+            : (opts.jump === "video-edit" ? '[data-action="video-edit-toggle-field"][data-field="enabled"]'
+              : (opts.jump === "pc" ? '[data-action="pc-toggle-field"][data-field="enabled"]' : (opts.jump === "ssh" ? '[data-action="ssh-toggle-enabled"]' : ""))));
         const hit = selector && modalMountEl.querySelector(selector);
         if (!hit) return;
         try {
@@ -33647,7 +34187,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     lastAppliedAppearanceSig = "";
     lastAppliedOptSig = "";
     syncWcvPortalOverlay(true);
-    quotaSilentSyncInflight = false;
+    finishQuotaRefresh(null);
     cachedObstacleRects = null;
     cachedWidgetFullRect = null;
     orphanLiveEditFlushInFlight = false;
@@ -33806,6 +34346,25 @@ button[data-rudex-local-rec-mic="1"] svg {
       invalidateHostMetricsCache();
       lastDetectedSidebarEl = null;
       if (sidebarNavClickHandler) doc.removeEventListener("click", sidebarNavClickHandler, true);
+      if (sidebarMenuCaptureHandler) {
+        doc.removeEventListener("pointerdown", sidebarMenuCaptureHandler, true);
+        doc.removeEventListener("contextmenu", sidebarMenuCaptureHandler, true);
+        doc.removeEventListener("keydown", sidebarMenuCaptureHandler, true);
+        lastSidebarMenuTarget = null;
+        sidebarMenuCaptureHandler = null;
+      }
+      if (sidebarMenuScanTimers.length && win && typeof win.clearTimeout === "function") {
+        for (let si = 0; si < sidebarMenuScanTimers.length; si += 1) win.clearTimeout(sidebarMenuScanTimers[si]);
+      }
+      sidebarMenuScanTimers = [];
+      try {
+        if (typeof doc.querySelectorAll === "function") {
+          const injectedItems = doc.querySelectorAll('[data-rudex-download-chat-item="1"]');
+          for (let ii = 0; injectedItems && ii < injectedItems.length; ii += 1) {
+            if (injectedItems[ii] && injectedItems[ii].parentNode) injectedItems[ii].parentNode.removeChild(injectedItems[ii]);
+          }
+        }
+      } catch (_rm) {}
       if (docPasteHandler) doc.removeEventListener("paste", docPasteHandler, true);
       if (docDropHandler) doc.removeEventListener("drop", docDropHandler, true);
       if (docFileChangeHandler) doc.removeEventListener("change", docFileChangeHandler, true);

@@ -749,7 +749,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.4.8";
+  const versionStr = pkg.version || "6.5.0";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -1523,6 +1523,8 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       path.join(targetDir, "skills", "rudex", "pc-engine", "pc-runner.sh"),
       path.join(targetDir, "skills", "rudex", "pc-engine", "rudex-pc-unix.js"),
       path.join(targetDir, "skills", "rudex-pc", "scripts", "rudex-motion.js"),
+      path.join(targetDir, "skills", "rudex-edit", "scripts", "rudex-edit-cli.js"),
+      path.join(targetDir, "skills", "rudex-edit", "scripts", "nb3-layers.js"),
       path.join(targetDir, "skills", "rudex", "ssh-engine", "ssh-runner.sh"),
       path.join(targetDir, "skills", "rudex", "ssh-engine", "rudex-ssh.js"),
       path.join(targetDir, "skills", "rudex", "phone-engine", "phone-runner.sh"),
@@ -1757,6 +1759,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
   let pcEnabled = false;
   let sshEnabled = false;
   let phoneEnabled = false;
+  let videoEditEnabled = false;
   try {
     const userDataDir = effUserDataDir;
     const pcCfgRaw = path.join(userDataDir, "rudex_pc_config.json");
@@ -1799,7 +1802,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
         try {
           const stObj = getSt();
           let changed = false;
-          for (const key of ["pcControl", "phoneControl", "sshFleet"]) {
+          for (const key of ["pcControl", "phoneControl", "sshFleet", "videoEdit"]) {
             if (stObj[key] && typeof stObj[key] === "object" && stObj[key].enabled === true) {
               stObj[key] = Object.assign({}, stObj[key], { enabled: false });
               changed = true;
@@ -1830,8 +1833,35 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
         const parsedSt = getSt();
         if (parsedSt && parsedSt.phoneControl && parsedSt.phoneControl.enabled === true) phoneEnabled = true;
       }
+      const parsedStForVe = getSt();
+      if (parsedStForVe && parsedStForVe.videoEdit && parsedStForVe.videoEdit.enabled === true) {
+        videoEditEnabled = true;
+      }
     }
   } catch (_e) {}
+
+  // Strict opt-in skill activation for skills/rudex-edit (0 idle tokens when disabled via SKILL.md.disabled)
+  try {
+    const editSkillDir = path.join(targetDir, "skills", "rudex-edit");
+    if (fs.existsSync(editSkillDir)) {
+      const activeMd = path.join(editSkillDir, "SKILL.md");
+      const disabledMd = path.join(editSkillDir, "SKILL.md.disabled");
+      if (videoEditEnabled) {
+        if (!fs.existsSync(activeMd) && fs.existsSync(disabledMd)) {
+          fs.renameSync(disabledMd, activeMd);
+        } else if (fs.existsSync(activeMd) && fs.existsSync(disabledMd)) {
+          try { fs.unlinkSync(disabledMd); } catch (_u) {}
+        }
+      } else {
+        if (fs.existsSync(activeMd)) {
+          if (fs.existsSync(disabledMd)) {
+            try { fs.unlinkSync(disabledMd); } catch (_u) {}
+          }
+          fs.renameSync(activeMd, disabledMd);
+        }
+      }
+    }
+  } catch (_ve) {}
 
   const mcpObj = buildPluginMcpConfig(targetDir, { platform: effPlatform, pcEnabled, sshEnabled, phoneEnabled });
   if (mcpObj) {
@@ -1901,7 +1931,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.4.8";
+    let pkgVer = "6.5.0";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -2501,7 +2531,7 @@ function preserveDePatchRemoteFiles(existingAppDir, stagingDir, sourceAsarHash =
     },
     {
       rel: path.join("dist", "remote", "sshConnection.js"),
-      markerRe: /\/\*DEPATCH_AG2_SSH_(?:RELAY|STDIN|LOG)_V\d+\*\//,
+      markerRe: /\/\*DEPATCH_AG2_(?:SSH_(?:RELAY|STDIN|LOG)_V\d+|REV\d+)\*\//,
     },
   ];
 

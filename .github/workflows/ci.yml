@@ -34,10 +34,10 @@ jobs:
         run: |
           node -e "const r = require('./skills/rudex/scripts/release.js').validateReleaseReadiness(process.cwd()); console.log(JSON.stringify(r)); if (!r.ok) process.exit(1);"
 
-      - name: Run all 5 test suites
+      - name: Run all 7 test suites
         shell: pwsh
         run: |
-          node --test tests/rudex.test.js tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js
+          node --test tests/rudex.test.js tests/rudex-next.test.js tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-edit.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js
 
   linux:
     name: Linux (shell syntax + bridge tests)
@@ -64,6 +64,6 @@ jobs:
         run: |
           node -e "const r = require('./skills/rudex/scripts/release.js').validateReleaseReadiness(process.cwd(), { skipExeMtimeCheck: true }); console.log(JSON.stringify(r)); if (!r.ok) process.exit(1);"
 
-      - name: Run cross-platform bridge test suites
+      - name: Run cross-platform bridge and edit test suites
         run: |
-          node --test tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js
+          node --test tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-edit.test.js tests/rudex-next.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js

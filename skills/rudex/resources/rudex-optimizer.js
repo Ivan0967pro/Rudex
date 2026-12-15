@@ -1232,19 +1232,23 @@ function extractAccountIdentityFromRpcPayload(rawObj) {
       "cli" in node ||
       "clis" in node
     );
-    if (!isPluginOrExternalAuthObj && (inAuthCtx || depth === 0) && ("signedIn" in node || "signed_in" in node || "isAuthenticated" in node || "is_authenticated" in node || "authenticated" in node)) {
+    if (!isPluginOrExternalAuthObj && (inAuthCtx || depth === 0) && ("signedIn" in node || "signed_in" in node || "isAuthenticated" in node || "is_authenticated" in node || "authenticated" in node || "hasValidAuth" in node || "has_valid_auth" in node || "hasToken" in node || "has_token" in node)) {
       const si = node.signedIn !== undefined ? node.signedIn
         : (node.signed_in !== undefined ? node.signed_in
         : (node.isAuthenticated !== undefined ? node.isAuthenticated
-        : (node.is_authenticated !== undefined ? node.is_authenticated : node.authenticated)));
+        : (node.is_authenticated !== undefined ? node.is_authenticated
+        : (node.authenticated !== undefined ? node.authenticated
+        : (node.hasValidAuth !== undefined ? node.hasValidAuth
+        : (node.has_valid_auth !== undefined ? node.has_valid_auth
+        : (node.hasToken !== undefined ? node.hasToken : node.has_token)))))));
       if (si === false) foundSignedOut = true;
       else if (si === true) foundSignedIn = true;
     }
-    const ctxKeys = ["userStatus", "user_status", "authStatus", "auth_status", "userInfo", "user_info", "user", "account", "payload", "data", "result"];
+    const ctxKeys = ["userStatus", "user_status", "authStatus", "auth_status", "authResult", "auth_result", "userInfo", "user_info", "user", "account", "profile", "response", "payload", "data", "result"];
     for (let i = 0; i < ctxKeys.length; i += 1) {
       const k = ctxKeys[i];
       if (node[k] && typeof node[k] === "object") {
-        inspect(node[k], depth + 1, inAuthCtx || /^(?:userStatus|user_status|authStatus|auth_status|userInfo|user_info|account)$/i.test(k));
+        inspect(node[k], depth + 1, inAuthCtx || /^(?:userStatus|user_status|authStatus|auth_status|authResult|auth_result|userInfo|user_info|account|profile)$/i.test(k));
       }
     }
   };
@@ -1252,6 +1256,7 @@ function extractAccountIdentityFromRpcPayload(rawObj) {
   inspect(rawObj, 0, false);
   if (foundEmail) return { email: foundEmail, signedOut: false };
   if (foundSignedOut && !foundSignedIn) return { email: "", signedOut: true };
+  if (foundSignedIn && !foundSignedOut) return { email: "", signedOut: false, signedIn: true };
   return null;
 }
 
@@ -1428,7 +1433,7 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
       return;
     }
 
-    if (node.disabled === true && ("bucketId" in node || "bucket_id" in node || "remainingFraction" in node || "remaining_fraction" in node || "refreshWindowLabel" in node || "refresh_window_label" in node)) {
+    if (node.disabled === true && ("bucketId" in node || "bucket_id" in node || "window" in node || "remainingFraction" in node || "remaining_fraction" in node || "refreshWindowLabel" in node || "refresh_window_label" in node)) {
       return;
     }
 
@@ -1569,6 +1574,7 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
     const hasExplicitBucketKey =
       "bucketId" in node ||
       "bucket_id" in node ||
+      "window" in node ||
       "refreshWindowLabel" in node ||
       "refresh_window_label" in node ||
       "windowDuration" in node ||
@@ -1599,6 +1605,7 @@ function extractQuotaFromRpcPayload(rawObj, nowMs, locale) {
 
     const rawDur = node.windowDuration || node.window_duration || node.windowDurationSeconds || node.window_duration_seconds || node.duration || node.period || node.windowSeconds || node.window_seconds || (node.windowHours ? Number(node.windowHours) * 3600 : null) || (node.window_hours ? Number(node.window_hours) * 3600 : null) || (node.windowDays ? Number(node.windowDays) * 86400 : null) || (node.window_days ? Number(node.window_days) * 86400 : null) || null;
     const rawWinHint = [
+      typeof node.window === "string" ? node.window : "",
       node.refreshWindowLabel || node.refresh_window_label || "",
       node.windowType || node.window_type || node.bucketType || node.bucket_type || node.kind || node.periodType || "",
       node.bucketId || node.bucket_id || "",
@@ -2002,6 +2009,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   let quotaPayloadObservedSeq = 0;
   let forceNextQuotaEmit = false;
   let lastObservedAccountEmail = "";
+  let wasExplicitlySignedOut = false;
   let lastAccountEventAt = 0;
   const QUOTA_REQ_TTL_MS = 60 * 60 * 1000;
   const WS_PENDING_TTL_MS = 2 * 60 * 1000;
@@ -2014,6 +2022,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   const observedQuotaFetchReqs = Object.create(null);
   const observedQuotaWsReqs = Object.create(null);
   let lastActiveConnectWs = null;
+  let lastConnectWsHeaders = null;
   const wsPendingRpcByStreamId = new Map();
   const quotaWsStreamIds = new Set();
   const syntheticQuotaWsStreamIds = new Set();
@@ -2057,6 +2066,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   };
   const QUOTA_PAYLOAD_RE = /remaining(?:Fraction|_fraction|Percentage|_percentage|Percent|_percent|Pct|_pct)|percent(?:Remaining|_remaining)|used(?:Percentage|_percentage|Percent|_percent|Fraction|_fraction)|quota(?:Info|_info|Pools|_pools|Buckets|_buckets|Status|_status|Summary|_summary)|refreshWindowLabel|refresh_window_label|bucketId|bucket_id|rateLimits|rate_limits|modelQuotas|model_quotas|clientModelConfigs|client_model_configs|cascadeModelConfigData|cascade_model_config_data|availableModels|available_models|usageLimits|usage_limits|userStatus|user_status|authStatus|auth_status/;
   const QUOTA_FETCH_URL_RE = /(?:^|\\/|_|-)((?:Retrieve|Get|Fetch|List|Stream|Watch)?(?:User|Model|Cascade|Command|Auth|Account)?(?:Quota|Usage|RateLimit|UserStatus|AuthStatus|UserInfo|ModelConfig|AvailableModel|Credit|Entitlement|Billing|Subscription|Bootstrap))|Quota|UsageLimit|RateLimit|UserStatus|AuthStatus|ModelConfig|AvailableModel/i;
+  const AUTH_LOGOUT_RPC_RE = /(?:^|\\/)(?:AuthLogout|Logout|SignOut|ClearAuth|RevokeAuth|SwitchAccount|SelectAccount)(?:\\b|$|\\?)/i;
+  const AUTH_WATCH_RPC_RE = /(?:^|\\/)(?:Login|SubmitLoginAuthCode|GetLocalUserInfo|FetchUserInfo|HasAuthToken|GetAuthStatus|ClaimBankedQuotaReset)(?:\\b|$|\\?)/i;
+  const NON_REPLAYABLE_QUOTA_RPC_RE = /(?:^|\\/)(?:ClaimBankedQuotaReset|Login|CancelLogin|SubmitLoginAuthCode|SwitchLoginToAuthCode|AuthLogout|Logout|SignOut|ClearAuth|RevokeAuth|SwitchAccount|SelectAccount|SetUser|Delete|Save|Update|Create|Send|Append|Start|Complete|Disconnect|Register|SelfAssign|RequestAgentQuota)/i;
   const SKIP_FETCH_URL_RE = /StreamAgent|StreamCascade|SendUser|AppendAgent|WatchAgent|ListAgent|SearchAgent|Trajectory|Transcript|ReadFile|WriteFile|EditFile|ReadAgent|GetDiff|GetHover|GetDefinition|GetReferences|GetInputCompletion|SendInputCompletion|Artifact|Heartbeat|Telemetry|StreamAudio|SendAudio|EndAudio|Narration|AcquireHostMic|GetRepoInfo|Terminal|Shell/i;
   const USER_SEND_RPC_RE = /(?:^|\\/)(?:SendUser[A-Za-z]*Message|SendUserCascadeMessage|AppendUserMessage|SubmitUserMessage|SendChatMessage|EnqueueUserMessage)(?:\\b|$|\\?)/i;
   function extractUserSendTextHint(payload) {
@@ -2081,7 +2093,17 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   function looksLikeQuotaPayload(str) {
     if (isPatchDisabled() || typeof str !== "string" || str.length < 20 || str.length > 2500000) return false;
     if (QUOTA_PAYLOAD_RE.test(str)) return true;
-    return str.length < 32768 && (str.indexOf('"email"') !== -1 || str.indexOf('"signedIn"') !== -1 || str.indexOf('"signed_in"') !== -1);
+    return str.length < 32768 && (
+      str.indexOf('"email"') !== -1 ||
+      str.indexOf('"signedIn"') !== -1 ||
+      str.indexOf('"signed_in"') !== -1 ||
+      str.indexOf('"hasValidAuth"') !== -1 ||
+      str.indexOf('"has_valid_auth"') !== -1 ||
+      str.indexOf('"hasToken"') !== -1 ||
+      str.indexOf('"has_token"') !== -1 ||
+      str.indexOf('"authResult"') !== -1 ||
+      str.indexOf('"auth_result"') !== -1
+    );
   }
   function clearObservedQuotaFetchReqs(opts) {
     const preserveLiveWs = Boolean(opts && opts.preserveLiveWs);
@@ -2108,21 +2130,23 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       } else {
         for (const k of Object.keys(observedQuotaWsReqs)) delete observedQuotaWsReqs[k];
         lastActiveConnectWs = null;
+        lastConnectWsHeaders = null;
       }
       wsPendingRpcByStreamId.clear();
       quotaWsStreamIds.clear();
     } catch (_e) {}
   }
-  function notifyAccountChangeIfNeeded(email, signedOut, explicitLogout) {
+  function notifyAccountChangeIfNeeded(email, signedOut, explicitLogout, explicitSignedIn) {
     const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
     const now = Date.now();
     if (signedOut) {
       // Never wipe persisted quota on cold boot before an account was observed,
-      // unless an explicit Logout/SignOut/ClearAuth/RevokeAuth endpoint was invoked.
+      // unless an explicit Logout/AuthLogout/SignOut/ClearAuth/RevokeAuth endpoint was invoked.
       if (!explicitLogout && !lastObservedAccountEmail) return;
-      if (lastObservedAccountEmail || now - lastAccountEventAt > 4000) {
+      if (lastObservedAccountEmail || !wasExplicitlySignedOut || now - lastAccountEventAt > 4000) {
         const prev = lastObservedAccountEmail;
         lastObservedAccountEmail = "";
+        wasExplicitlySignedOut = true;
         lastQuotaRpcSig = "";
         lastQuotaRpcAt = 0;
         lastAuthoritativeQuotaAt = 0;
@@ -2132,19 +2156,31 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       }
       return;
     }
-    if (cleanEmail && cleanEmail !== lastObservedAccountEmail) {
-      const prev = lastObservedAccountEmail;
-      lastObservedAccountEmail = cleanEmail;
+    if (!cleanEmail && explicitSignedIn && wasExplicitlySignedOut) {
+      wasExplicitlySignedOut = false;
       lastQuotaRpcSig = "";
       lastQuotaRpcAt = 0;
       lastAuthoritativeQuotaAt = 0;
       lastAccountEventAt = now;
       forceNextQuotaEmit = true;
-      if (prev) {
+      postToPreload("account-changed", { email: "", signedOut: false, prevEmail: "" });
+      return;
+    }
+    if (cleanEmail && (cleanEmail !== lastObservedAccountEmail || wasExplicitlySignedOut)) {
+      const prev = lastObservedAccountEmail;
+      const returningFromLogout = wasExplicitlySignedOut;
+      lastObservedAccountEmail = cleanEmail;
+      wasExplicitlySignedOut = false;
+      lastQuotaRpcSig = "";
+      lastQuotaRpcAt = 0;
+      lastAuthoritativeQuotaAt = 0;
+      lastAccountEventAt = now;
+      forceNextQuotaEmit = true;
+      if (prev || returningFromLogout) {
         clearObservedQuotaFetchReqs({ preserveLiveWs: true });
       }
       postToPreload("account-changed", { email: cleanEmail, signedOut: false, prevEmail: prev });
-      if (prev) {
+      if (prev || returningFromLogout) {
         const switchedAt = now;
         const switchEpoch = quotaSlotEpoch;
         safeSetTimeout(() => {
@@ -2354,6 +2390,68 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     }
     return reqInit;
   }
+  function readLoopbackCsrfToken() {
+    try {
+      const ac = typeof window !== "undefined" && window && window.__APP_CONFIG__;
+      if (ac && typeof ac.csrfToken === "string" && ac.csrfToken.trim()) return ac.csrfToken.trim();
+    } catch (_ce1) {}
+    try {
+      const ls = typeof window !== "undefined" && window && window.localStorage;
+      const tok = ls && typeof ls.getItem === "function" ? ls.getItem("agy_session_csrf_token") : "";
+      if (typeof tok === "string" && tok.trim()) return tok.trim();
+    } catch (_ce2) {}
+    return "";
+  }
+  function cloneSafeWsHeaders(rawHeaders) {
+    if (!rawHeaders || typeof rawHeaders !== "object" || Array.isArray(rawHeaders)) return null;
+    const out = {};
+    let count = 0;
+    for (const k of Object.keys(rawHeaders)) {
+      if (count >= 16) break;
+      const low = String(k).toLowerCase();
+      if (low !== "x-codeium-csrf-token" && low !== "x-host-client" && low !== "x-host-ide-version" && low !== "x-host-browser-enabled" && low !== "content-type") continue;
+      const v = rawHeaders[k];
+      if (Array.isArray(v)) {
+        const arr = v.filter((x) => typeof x === "string" && x.length <= 512).slice(0, 4);
+        if (arr.length > 0) { out[k] = arr; count += 1; }
+      } else if (typeof v === "string" && v.length <= 512) {
+        out[k] = [v];
+        count += 1;
+      }
+    }
+    return count > 0 ? out : null;
+  }
+  function buildWsQuotaHeaders(recHeaders) {
+    const src = recHeaders || lastConnectWsHeaders;
+    const out = src ? cloneSafeWsHeaders(src) || {} : {};
+    let hasCt = false;
+    let csrfKey = "";
+    for (const k of Object.keys(out)) {
+      const low = k.toLowerCase();
+      if (low === "content-type") { out[k] = ["application/json"]; hasCt = true; }
+      if (low === "x-codeium-csrf-token") csrfKey = k;
+    }
+    if (!hasCt) out["Content-Type"] = ["application/json"];
+    const liveTok = readLoopbackCsrfToken();
+    if (liveTok) {
+      out[csrfKey || "x-codeium-csrf-token"] = [liveTok];
+    }
+    return out;
+  }
+  function getDirectLoopbackCsrf() {
+    const liveTok = readLoopbackCsrfToken();
+    if (liveTok) return liveTok;
+    if (lastConnectWsHeaders && typeof lastConnectWsHeaders === "object") {
+      for (const k of Object.keys(lastConnectWsHeaders)) {
+        if (k.toLowerCase() === "x-codeium-csrf-token") {
+          const v = lastConnectWsHeaders[k];
+          if (Array.isArray(v) && typeof v[0] === "string" && v[0].trim()) return v[0].trim();
+          if (typeof v === "string" && v.trim()) return v.trim();
+        }
+      }
+    }
+    return "";
+  }
   function buildWsQuotaPayload(procedure, rawPayload) {
     const base = rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
       ? Object.assign({}, rawPayload)
@@ -2402,7 +2500,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       if (baseWs) {
         wsTargets.unshift({
           slot: "summary",
-          rec: { ws: baseWs, procedure: RETRIEVE_QUOTA_SUMMARY_PROC, payload: { forceRefresh: true }, savedAt: Date.now() },
+          rec: { ws: baseWs, procedure: RETRIEVE_QUOTA_SUMMARY_PROC, payload: { forceRefresh: true }, headers: buildWsQuotaHeaders(null), savedAt: Date.now() },
           derived: true,
         });
         hasWsRetrieveSummary = true;
@@ -2423,7 +2521,50 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       }
     }
 
-    if ((typeof fn !== "function" || fetchTargets.length === 0) && wsTargets.length === 0) {
+    const directCsrf = typeof fn === "function" && _pmOrigin && isLoopbackHttpOrWsUrl(_pmOrigin) && derivedQuotaSummaryUnsupportedEpoch !== replayEpoch
+      ? getDirectLoopbackCsrf()
+      : "";
+    const runDirectSameOriginSummary = () => {
+      if (!directCsrf || isPatchDisabled() || replayEpoch !== quotaSlotEpoch) return Promise.resolve(false);
+      const targetUrl = _pmOrigin + RETRIEVE_QUOTA_SUMMARY_PROC;
+      const reqHeaders = {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-codeium-csrf-token": directCsrf,
+      };
+      const wsMeta = lastConnectWsHeaders && typeof lastConnectWsHeaders === "object" ? lastConnectWsHeaders : null;
+      if (wsMeta) {
+        for (const hk of Object.keys(wsMeta)) {
+          const low = hk.toLowerCase();
+          if (low === "x-host-client" || low === "x-host-ide-version" || low === "x-host-browser-enabled") {
+            const val = Array.isArray(wsMeta[hk]) ? wsMeta[hk][0] : wsMeta[hk];
+            if (typeof val === "string" && val) reqHeaders[hk] = val;
+          }
+        }
+      }
+      return fn(targetUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: reqHeaders,
+        body: JSON.stringify({ forceRefresh: true }),
+      }).then((res) => {
+        if (!res || !res.ok || typeof res.clone !== "function") {
+          if (res && (res.status === 400 || res.status === 404 || res.status === 501)) {
+            derivedQuotaSummaryUnsupportedEpoch = replayEpoch;
+          }
+          return false;
+        }
+        const beforeObsSeq = quotaPayloadObservedSeq;
+        const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "").toLowerCase() : "";
+        const cloned = res.clone();
+        if ((ct.indexOf("connect+") !== -1 || ct.indexOf("grpc") !== -1) && typeof cloned.arrayBuffer === "function") {
+          return cloned.arrayBuffer().then((ab) => { observeQuotaBuffer(ab); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
+        }
+        return cloned.text().then((txt) => { observeQuotaJsonText(txt); return quotaPayloadObservedSeq > beforeObsSeq; }).catch(() => false);
+      }).catch(() => false);
+    };
+
+    if ((typeof fn !== "function" || fetchTargets.length === 0) && wsTargets.length === 0 && !directCsrf) {
       if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: false });
       return;
     }
@@ -2495,6 +2636,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                   ws: rec.ws,
                   procedure: RETRIEVE_QUOTA_SUMMARY_PROC,
                   payload: { forceRefresh: true },
+                  headers: buildWsQuotaHeaders(rec.headers),
                   savedAt: Date.now(),
                 };
               }
@@ -2507,11 +2649,13 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             streamId: sid,
             type: "start",
             procedure: rec.procedure,
+            stream: false,
+            headers: buildWsQuotaHeaders(rec.headers),
             payload: buildWsQuotaPayload(rec.procedure, rec.payload),
           });
           if (_setTimeout) {
             syntheticQuotaWsResolvers.set(sid, finish);
-            finishTimer = safeSetTimeout(() => finish(false), 1800);
+            finishTimer = safeSetTimeout(() => finish(false), 7500);
             const cleanupTid = safeSetTimeout(() => {
               syntheticQuotaWsCleanupTimers.delete(cleanupTid);
               syntheticQuotaWsStreamIds.delete(sid);
@@ -2545,6 +2689,29 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       return batch;
     };
 
+    const runFallbackOrDirect = (allowDirectFirst) => {
+      const tryFallback = () => {
+        const fbBatch = runBatch(fallbackFetchTargets, fallbackWsTargets);
+        if (fbBatch.length === 0) {
+          if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: true });
+          return;
+        }
+        return Promise.all(fbBatch).then((fbResults) => {
+          if (notifyResult) postToPreload("quota-refresh-result", { ok: fbResults.some(Boolean), usedRpc: true });
+        });
+      };
+      if (allowDirectFirst && directCsrf && primaryFetchTargets.length === 0) {
+        return runDirectSameOriginSummary().then((directOk) => {
+          if (directOk) {
+            if (notifyResult) postToPreload("quota-refresh-result", { ok: true, usedRpc: true });
+            return;
+          }
+          return tryFallback();
+        });
+      }
+      return tryFallback();
+    };
+
     // Run authoritative RetrieveUserQuotaSummary({ forceRefresh: true }) FIRST without racing stale cached GetUserStatus.
     // Only fall back to GetUserStatus / ModelConfigs if RetrieveUserQuotaSummary failed or is unavailable.
     const primaryBatch = runBatch(primaryFetchTargets, primaryWsTargets);
@@ -2554,14 +2721,20 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           if (notifyResult) postToPreload("quota-refresh-result", { ok: true, usedRpc: true });
           return;
         }
-        const fbBatch = runBatch(fallbackFetchTargets, fallbackWsTargets);
-        if (fbBatch.length === 0) {
-          if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: true });
+        return runFallbackOrDirect(true);
+      }).catch(() => {
+        if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: true });
+      });
+      return;
+    }
+
+    if (directCsrf) {
+      runDirectSameOriginSummary().then((directOk) => {
+        if (directOk) {
+          if (notifyResult) postToPreload("quota-refresh-result", { ok: true, usedRpc: true });
           return;
         }
-        return Promise.all(fbBatch).then((fbResults) => {
-          if (notifyResult) postToPreload("quota-refresh-result", { ok: fbResults.some(Boolean), usedRpc: true });
-        });
+        return runFallbackOrDirect(false);
       }).catch(() => {
         if (notifyResult) postToPreload("quota-refresh-result", { ok: false, usedRpc: true });
       });
@@ -2584,7 +2757,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
   function emitExtractedQuota(parsed) {
     const accInfo = extractAccountIdentityFromRpcPayload(parsed);
     if (accInfo) {
-      notifyAccountChangeIfNeeded(accInfo.email, accInfo.signedOut);
+      notifyAccountChangeIfNeeded(accInfo.email, accInfo.signedOut, false, Boolean(accInfo.signedIn));
     }
     const extracted = extractQuotaFromRpcPayload(parsed, Date.now(), cfg.locale || "ru");
     if (!extracted) return;
@@ -3786,7 +3959,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
         if (!sid) return;
         const isTrackedQuota = quotaWsStreamIds.has(sid) || syntheticQuotaWsStreamIds.has(sid) || wsPendingRpcByStreamId.has(sid);
         if (!isTrackedQuota) return;
-        if (rawStr.length < 512 && (/"type"\\s*:\\s*"end"/.test(rawStr) || /"type"\\s*:\\s*"error"/.test(rawStr))) {
+        const head256 = rawStr.length > 256 ? rawStr.slice(0, 256) : rawStr;
+        if (/"type"\\s*:\\s*"(?:end|error)"/.test(head256) || (rawStr.length < 512 && /"type"\\s*:\\s*"(?:end|error)"/.test(rawStr))) {
           const isUnsupportedErr = derivedQuotaWsStreamIds.has(sid) && /unimplemented|not[_\\s-]*found|unknown\\s+method|404/i.test(rawStr);
           quotaWsStreamIds.delete(sid);
           wsPendingRpcByStreamId.delete(sid);
@@ -4157,8 +4331,16 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 ensureOnMessageWrapped(this);
                 addBoundedSet(mendelWsStreamIds, fastSid, 32);
               }
-              const fastSlot = classifyQuotaRpcSlot(fastProc);
-              const isPendingQuota = Boolean(!fastSlot && fastSid && !SKIP_FETCH_URL_RE.test(fastProc) && /quota|usage|limit|status|model|user|account|auth|credit|billing/i.test(fastProc));
+              if (AUTH_LOGOUT_RPC_RE.test(fastProc)) {
+                notifyAccountChangeIfNeeded("", true, true);
+              }
+              const isNonReplayableProc = NON_REPLAYABLE_QUOTA_RPC_RE.test(fastProc);
+              const isPassiveWatchProc = Boolean(fastSid && AUTH_WATCH_RPC_RE.test(fastProc));
+              if (isPassiveWatchProc) {
+                addBoundedSet(quotaWsStreamIds, fastSid, 64);
+              }
+              const fastSlot = isNonReplayableProc ? "" : classifyQuotaRpcSlot(fastProc);
+              const isPendingQuota = Boolean(!fastSlot && !isNonReplayableProc && fastSid && !SKIP_FETCH_URL_RE.test(fastProc) && /quota|usage|limit|status|model|user|account|auth|credit|billing/i.test(fastProc));
               const hasActiveVoiceRef = Boolean(isVoiceOptActive() && (cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId));
               const isUserSendVoice = Boolean(hasActiveVoiceRef && USER_SEND_RPC_RE.test(fastProc));
               const isVoiceStart = /StreamAudioTranscription$/i.test(fastProc);
@@ -4168,6 +4350,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                   const parsedStart = JSON.parse(data);
                   if (parsedStart && parsedStart.type === "start" && typeof parsedStart.procedure === "string") {
                     startMsg = parsedStart;
+                    const clonedWsHdrs = startMsg.headers ? cloneSafeWsHeaders(startMsg.headers) : null;
+                    if (clonedWsHdrs) lastConnectWsHeaders = clonedWsHdrs;
                     const proc = startMsg.procedure;
                     const sidStr = startMsg.streamId ? String(startMsg.streamId) : "";
                     const slot = classifyQuotaRpcSlot(proc);
@@ -4177,6 +4361,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                         ws: this,
                         procedure: proc,
                         payload: startMsg.payload && typeof startMsg.payload === "object" ? startMsg.payload : {},
+                        headers: clonedWsHdrs || lastConnectWsHeaders,
                         savedAt: Date.now(),
                       };
                     } else if (sidStr && !SKIP_FETCH_URL_RE.test(proc) && /quota|usage|limit|status|model|user|account|auth|credit|billing/i.test(proc)) {
@@ -4184,6 +4369,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                         ws: this,
                         procedure: proc,
                         payload: startMsg.payload && typeof startMsg.payload === "object" ? startMsg.payload : {},
+                        headers: clonedWsHdrs || lastConnectWsHeaders,
                         savedAt: Date.now(),
                       });
                       if (wsPendingRpcByStreamId.size > 32) {
@@ -4196,6 +4382,12 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                     }
                   }
                 } catch (_wsCapErr) {}
+              } else if (!lastConnectWsHeaders && data.length <= 16384 && data.indexOf("x-codeium-csrf-token") !== -1) {
+                try {
+                  const hdrFrame = JSON.parse(data);
+                  const clonedWsHdrs = hdrFrame && hdrFrame.headers ? cloneSafeWsHeaders(hdrFrame.headers) : null;
+                  if (clonedWsHdrs) lastConnectWsHeaders = clonedWsHdrs;
+                } catch (_wsHdrErr) {}
               }
             }
             if (isVoiceOptActive() && startMsg && /StreamAudioTranscription$/i.test(startMsg.procedure)) {
@@ -4308,11 +4500,14 @@ function buildMainWorldVoicePatchScript(initialConfig) {
           const url = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
           const isLocalUrl = isLoopbackHttpOrWsUrl(url);
           if (isLocalUrl) {
-            matchedQuotaSnap = rememberQuotaFetchRequest(input, init);
-            if (!matchedQuotaSnap && QUOTA_FETCH_URL_RE.test(url) && !SKIP_FETCH_URL_RE.test(url)) {
-              rudexPendingFetchSnap = buildQuotaFetchSnapshot(input, init);
+            const isNonReplayableFetch = NON_REPLAYABLE_QUOTA_RPC_RE.test(url);
+            if (!isNonReplayableFetch) {
+              matchedQuotaSnap = rememberQuotaFetchRequest(input, init);
+              if (!matchedQuotaSnap && QUOTA_FETCH_URL_RE.test(url) && !SKIP_FETCH_URL_RE.test(url)) {
+                rudexPendingFetchSnap = buildQuotaFetchSnapshot(input, init);
+              }
             }
-            if (/\\/(?:Logout|SignOut|ClearAuth|RevokeAuth|SwitchAccount|SelectAccount)(?:\\b|$|\\?)/i.test(url)) {
+            if (AUTH_LOGOUT_RPC_RE.test(url)) {
               notifyAccountChangeIfNeeded("", true, true);
             }
             if (isVoiceOptActive() && USER_SEND_RPC_RE.test(url) && (cloudStreamsById.size > 0 || passiveVoiceStreamIds.size > 0 || recentVoiceStreamId)) {
@@ -4520,7 +4715,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               }).catch(() => res);
             });
           }
-          const shouldInspectQuotaResp = isLocalOrigin && !SKIP_FETCH_URL_RE.test(url) && (Boolean(matchedQuotaSnap || rudexPendingFetchSnap) || QUOTA_FETCH_URL_RE.test(url));
+          const shouldInspectQuotaResp = isLocalOrigin && !SKIP_FETCH_URL_RE.test(url) && (Boolean(matchedQuotaSnap || rudexPendingFetchSnap) || QUOTA_FETCH_URL_RE.test(url) || AUTH_WATCH_RPC_RE.test(url));
           if (shouldInspectQuotaResp && resPromise && typeof resPromise.then === "function") {
             resPromise.then((res) => {
               try {
@@ -5687,9 +5882,9 @@ function patchAntigravityMainBundle(rawSrc) {
     return { changed: false, code: rawSrc, reason: "indicator_marker_missing" };
   }
 
-  const winStart = Math.max(0, markerIdx - 760);
+  const winStart = Math.max(0, markerIdx - 960);
   const winSlice = rawSrc.slice(winStart, markerIdx + 64);
-  const fnRe = /function\s+([A-Za-z0-9_$]+)\(\{conversationId:([A-Za-z0-9_$]+)\}\)\{([\s\S]{0,480}?)if\(!\2\)return null;/;
+  const fnRe = /function\s+([A-Za-z0-9_$]+)\(\{conversationId:([A-Za-z0-9_$]+)\}\)\{([\s\S]{0,600}?)if\(!([A-Za-z0-9_$]+)\)return null;/;
   const fm = fnRe.exec(winSlice);
   if (!fm) {
     return { changed: false, code: rawSrc, reason: "component_signature_mismatch" };
@@ -5697,6 +5892,14 @@ function patchAntigravityMainBundle(rawSrc) {
   const fnName = fm[1];
   const idVar = fm[2];
   const bodyBeforeNull = fm[3];
+  const sumVar = fm[4];
+  if (sumVar !== idVar) {
+    const afterNullSlice = winSlice.slice(fm.index + fm[0].length);
+    const sumEsc = sumVar.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!new RegExp(`\\b${sumEsc}\\.usedFraction\\b`).test(afterNullSlice)) {
+      return { changed: false, code: rawSrc, reason: "component_signature_mismatch" };
+    }
+  }
 
   const fallbackBlock =
     `function ${fnName}({conversationId:${idVar},rudexModel:_rxM}){${bodyBeforeNull}` +
@@ -5706,11 +5909,11 @@ function patchAntigravityMainBundle(rawSrc) {
     `var _rxTagM=/\\b([12]m|\\d{2,4}k)\\b/i.exec(_rxDomL);` +
     `var _rxK=_rxBaseK?(_rxTagM&&!_rxBaseK.includes(_rxTagM[1])?_rxBaseK+"|"+_rxTagM[1]:_rxBaseK):_rxDomL;` +
     `var _rxC=globalThis.__rudexCtxMaxCache||(globalThis.__rudexCtxMaxCache=(()=>{try{var p=JSON.parse(localStorage.getItem("rudex.ctxMaxByModel")||"{}");return p&&typeof p==="object"&&!Array.isArray(p)?p:{}}catch(_e){return{}}})());` +
-    `if(${idVar}&&${idVar}.maxTokens>0&&_rxK&&_rxC[_rxK]!==${idVar}.maxTokens){var _rxKs=Object.keys(_rxC);if(_rxKs.length>=64){delete _rxC[_rxKs[0]];}_rxC[_rxK]=${idVar}.maxTokens;try{localStorage.setItem("rudex.ctxMaxByModel",JSON.stringify(_rxC))}catch(_e){}}` +
-    `if(!${idVar}){var _rxT=(_rxK&&_rxC[_rxK]>0)?_rxC[_rxK]:(_rxBaseK&&_rxC[_rxBaseK]>0?_rxC[_rxBaseK]:0);` +
+    `if(${sumVar}&&${sumVar}.maxTokens>0&&_rxK&&_rxC[_rxK]!==${sumVar}.maxTokens){var _rxKs=Object.keys(_rxC);if(_rxKs.length>=64){delete _rxC[_rxKs[0]];}_rxC[_rxK]=${sumVar}.maxTokens;try{localStorage.setItem("rudex.ctxMaxByModel",JSON.stringify(_rxC))}catch(_e){}}` +
+    `if(!${sumVar}){var _rxT=(_rxK&&_rxC[_rxK]>0)?_rxC[_rxK]:(_rxBaseK&&_rxC[_rxBaseK]>0?_rxC[_rxBaseK]:0);` +
     `if(!_rxT){var _rxL=_rxDomL||_rxBaseK;var _rxMm=/\\b([12])m\\b/i.exec(_rxL),_rxKm=/\\b(\\d{2,4})k\\b/i.exec(_rxL);` +
     `_rxT=_rxMm?parseInt(_rxMm[1],10)*1e6:(_rxKm&&parseInt(_rxKm[1],10)>=32&&parseInt(_rxKm[1],10)<=4096?parseInt(_rxKm[1],10)*1e3:(/gemini/.test(_rxL)?(/1\\.5\\s*pro/.test(_rxL)?2e6:1e6):(/gpt-?4\\.1/.test(_rxL)?1e6:(/gpt-?5|codex/.test(_rxL)?4e5:(/grok/.test(_rxL)?256e3:(/claude|opus|sonnet|haiku|\\bo[134](?:\\b|-)/.test(_rxL)?2e5:(/gpt-?4|chatgpt|deepseek|qwen|llama|mistral/.test(_rxL)?128e3:1e6)))))));}` +
-    `${idVar}={usedTokens:0,maxTokens:_rxT,usedFraction:0,instructionTokens:0,conversationTokens:0,freeTokens:_rxT,compactedSinceLastCall:!1};}`;
+    `${sumVar}={usedTokens:0,maxTokens:_rxT,usedFraction:0,instructionTokens:0,conversationTokens:0,freeTokens:_rxT,compactedSinceLastCall:!1};}`;
 
   let out = rawSrc.slice(0, winStart + fm.index) + fallbackBlock + rawSrc.slice(winStart + fm.index + fm[0].length);
 

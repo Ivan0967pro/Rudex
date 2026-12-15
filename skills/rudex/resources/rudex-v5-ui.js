@@ -600,7 +600,7 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
  * Tab 1: Clean Agent Hub — Simple Auto-by-default Toggles + New-Chat Default + Inline Live Edits + Persona.
  */
 function rv5RenderAgentHubTabHtml(ctx) {
-  const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, pcControlHtml, sshFleetHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
+  const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, pcControlHtml, sshFleetHtml, videoEditHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
   const openDisc = openDisclosures && typeof openDisclosures === "object" ? openDisclosures : {};
   const opt = optimization && typeof optimization === "object" ? optimization : {};
   const ap = rv5NormalizeAgentProfile(agentProfile);
@@ -904,6 +904,7 @@ function rv5RenderAgentHubTabHtml(ctx) {
   if (sub === "presets") return presetsSectionHtml;
   if (sub === "ssh-fleet") return sshFleetHtml || "";
   if (sub === "pc-control") return pcControlHtml || "";
+  if (sub === "video-edit") return videoEditHtml || "";
 
   return `
     ${toolsSectionHtml}
@@ -3794,6 +3795,83 @@ function rv5RenderSshFleetTabHtml(ctx) {
   `;
 }
 
+function rv5RenderVideoEditTabHtml(ctx) {
+  const c = ctx && typeof ctx === "object" ? ctx : {};
+  const isRu = c.isRu !== false;
+  const ve = typeof rv5NormalizeVideoEdit === "function"
+    ? rv5NormalizeVideoEdit(c.videoEdit)
+    : {
+        enabled: Boolean(c.videoEdit && c.videoEdit.enabled === true),
+        enableNb3Layers: !(c.videoEdit && c.videoEdit.enableNb3Layers === false),
+      };
+  const st = c.videoEditStatus && typeof c.videoEditStatus === "object" ? c.videoEditStatus : null;
+  const noTools = st && (st.ok === false || st.cliReady === false || st.hasNode === false ||
+    st.hasFfmpeg === false || st.hasFfprobe === false || st.templateReady === false || st.skillActive === false);
+  const label = (ru,en) => isRu ? ru : en;
+  const status = !ve.enabled ? label("Выключено · 0 токенов", "Off · 0 tokens")
+    : !st ? label("Статус не проверен", "Not checked")
+    : noTools ? label("Требует проверки", "Check setup")
+    : label("Активно · rudex-edit", "Active · rudex-edit");
+  const cfg = c.videoEditBrief || {};
+  const groups = [
+    ["kind", label("Сценарий", "Project"), [["loop",label("Кивок в бит","Headbop")],["acts",label("Три акта","Three acts")],["clips",label("Из клипов","Footage")]]],
+    ["ratio",label("Кадр","Format"),[["source",label("Исходный","Source")],["9:16","9:16"],["1:1","1:1"],["16:9","16:9"]]],
+    ["fps",label("Частота кадров","Frame rate"),["24","30","60","120"].map(x=>[x,x+" FPS"])]
+  ];
+  const picks = {};
+  const controls = groups.map(([key,title,options]) => {
+    const current = options.find(o=>o[0]===cfg[key]) || (key==="fps" ? options[2] : options[0]);
+    picks[key] = current[0];
+    return `<div class="rx-brief-row"><span class="row-title">${title}</span>
+      <div role="group" aria-label="${title}">${options.map(([id,text]) =>
+        `<button type="button" class="rx-brief-choice" data-action="video-edit-brief" data-option="${key}" data-value="${id}" aria-pressed="${id===current[0]}">${text}</button>`
+      ).join("")}</div></div>`;
+  }).join("");
+  const direction = picks.kind === "clips"
+    ? label("Смонтируй клипы в ритм трека. Сверь склейки с музыкальными акцентами.", "Edit the clips to the music. Check the cuts against the accents.")
+    : picks.kind === "acts"
+    ? label("Оживи арт под музыку. Поставь вступление, нарастание и смену плана на главном дропе. Для S8 включи acts и пресет phrase.", "Animate the artwork. Use an intro, a build and a framing change on the main drop. In S8 enable acts and the phrase preset.")
+    : label("Оживи персонажа кивками под бит в одном плане. В S8 используй пресет phrase, проверь шею, волосы и границы вырезки.", "Animate a single-shot headbop. Use the S8 phrase preset and check the neck, hair and cutout edges.");
+  const ratio = picks.ratio === "source" ? label("сохрани исходные пропорции", "keep the original aspect ratio") : picks.ratio;
+  const brief = `${direction} ${picks.fps} FPS, ${ratio}. ${label("Если приложен референс, разбери его движение и тайминг. Сначала проверь черновик на четыре доли вокруг основного акцента, затем финальный MP4 со звуком.","If a reference is attached, match its movement and timing. Review a four-beat draft around the main hit, then the final MP4 with sound.")}`;
+  const check = (val,name) => `<span class="rx-edit-dep" data-ready="${val===true?'yes':val===false?'no':'unknown'}">${name} ${val===true?"✓":val===false?"✗":"·"}</span>`;
+  const codecs = st && st.hasFfmpeg && st.hasFfprobe;
+  return `
+    <div class="section-group rx-edit">
+      <div class="card rx-engine-card" data-engine="video-edit">
+        <div class="row-item">
+          <div class="row-info">
+            <span class="row-title">${label("Монтаж и анимация","Video editing & animation")}</span>
+            <span role="status" class="row-desc">${status}</span>
+          </div>
+          <button type="button" class="switch${ve.enabled?" is-on":""}" role="switch" aria-checked="${ve.enabled}" data-action="video-edit-toggle-field" data-field="enabled" aria-label="${label("Монтаж и анимация","Video editing & animation")}"><span class="switch-thumb"></span></button>
+        </div>
+        ${c.videoEditNeedsRestartHint ? `<div class="row-item"><span class="row-desc">${label("Открой новый чат, чтобы применить изменение.","Open a new chat to apply the change.")}</span></div>` : ""}
+        <div class="rx-edit-status">
+          <div class="rx-deps">
+            ${check(st && st.hasNode,"Node.js")}
+            ${codecs?check(true,"FFmpeg + FFprobe"):check(st && st.hasFfmpeg,"FFmpeg")+check(st && st.hasFfprobe,"FFprobe")}
+            ${check(st && st.cliReady,"CLI")}${check(st && st.templateReady,"S8")}
+            ${ve.enabled?check(st && st.skillActive,"SKILL.md"):""}
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="video-edit-refresh-status">${label("Проверить","Check setup")}</button>
+          <span class="row-desc">${label("Для S8 установи зависимости Remotion в папке проекта. ","Install the Remotion dependencies in your S8 project. ")}${st && st.hasGeminiApiKey?label("Ключ Nano Banana 3 обнаружен.","Nano Banana 3 key detected."):label("Для готовых слоёв ключ Google не нужен.","Pre-split layers work without a Google key.")}</span>
+        </div>
+      </div>
+      <span class="section-label">${label("Запрос для Gemini","Brief for Gemini")}</span>
+      <div class="card rx-edit-form">
+        ${controls}
+        <div class="rx-brief-result">
+          <p data-video-brief aria-live="polite">${rv5EscapeHtml(brief)}</p>
+          <button type="button" class="btn btn-sm" data-action="video-edit-copy">${label("Скопировать запрос","Copy brief")}</button>
+        </div>
+      </div>
+      <span class="row-desc">${label("Выбор меняет текст запроса только в этом окне. Прикрепи материалы в чате. Доступны также параллакс, типографика и экспорт в CapCut и After Effects.","Choices update the brief in this window. Attach your files in chat. Parallax, typography and CapCut and After Effects exports are also available.")}</span>
+    </div>
+  `;
+
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     rv5FontSelectOptions,
@@ -3807,6 +3885,7 @@ if (typeof module !== "undefined" && module.exports) {
     rv5RenderWorkshopHtml,
     rv5RenderPcControlTabHtml,
     rv5RenderSshFleetTabHtml,
+    rv5RenderVideoEditTabHtml,
     rv5RenderInputHistoryHtml,
     rv5BuildChatDockHtml,
     rv5InjectImageEditTriggers,

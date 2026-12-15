@@ -27,9 +27,12 @@ let studioChatsMtimeMs = -1;
 let studioChatsCtimeMs = -1;
 let studioChatsSize = -1;
 let quotaStoreCache = null;
+// Order IPC replies and broadcasts from this process, even within the same millisecond.
+let quotaRevision = 0;
 let quotaSummaryCache = { key: "", locale: "", at: 0, value: null };
 let quotaSummaryLightCache = { key: "", locale: "", at: 0, storeRef: null, prevCachedRef: null, value: null };
 function invalidateQuotaSummaryCache(clearValue) {
+  quotaRevision += 1;
   if (clearValue) {
     quotaSummaryCache = { key: "", locale: "", at: 0, value: null };
     quotaSummaryLightCache = { key: "", locale: "", at: 0, storeRef: null, prevCachedRef: null, value: null };
@@ -909,6 +912,7 @@ function sanitizeAppearance(raw) {
   const normFpsMode = (v) => {
     const s = typeof v === "string" || typeof v === "number" ? String(v).trim().toLowerCase() : "";
     if (s === "30" || s === "60" || s === "120" || s === "auto") return s;
+    if (["max","native","unlimited","144","240"].includes(s)) return "120";
     return "auto";
   };
   const alPileMode = resolvePileMode(alSrc, DEFAULT_AUTUMN_LEAVES.pileMode);
@@ -1819,6 +1823,19 @@ function sanitizePhoneControl(raw) {
   };
 }
 
+const DEFAULT_VIDEO_EDIT = {
+  enabled: false,
+  enableNb3Layers: true,
+};
+
+function sanitizeVideoEdit(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    enabled: src.enabled === true,
+    enableNb3Layers: src.enableNb3Layers !== false,
+  };
+}
+
 function readPhoneControlConfigFromDisk() {
   try {
     const phoneCfgPath = path.join(path.dirname(getStudioSettingsPath()), "rudex_phone_config.json");
@@ -1975,6 +1992,99 @@ function syncPhoneControlRuntime(settingsArg, opts) {
     return true;
   } catch {
     return false;
+  }
+}
+
+function syncVideoEditRuntime(settingsArg, opts) {
+  try {
+    if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) return false;
+    const s = settingsArg || loadStudioSettings();
+    const ve = sanitizeVideoEdit(s && s.videoEdit);
+    const pluginRoot = (opts && opts.pluginRoot)
+      ? path.resolve(opts.pluginRoot)
+      : path.join(getPluginsBaseDir(), "rudex");
+    const editSkillDir = path.join(pluginRoot, "skills", "rudex-edit");
+    if (!fs.existsSync(editSkillDir)) return false;
+    try {
+      const st = fs.lstatSync(editSkillDir);
+      if (st.isSymbolicLink() || !st.isDirectory()) return false;
+    } catch {
+      return false;
+    }
+    const activeMd = path.join(editSkillDir, "SKILL.md");
+    const disabledMd = path.join(editSkillDir, "SKILL.md.disabled");
+    const safeRegularFile = (p) => {
+      try {
+        const st = fs.lstatSync(p);
+        return !st.isSymbolicLink() && st.isFile();
+      } catch {
+        return false;
+      }
+    };
+    const hasActive = safeRegularFile(activeMd);
+    const hasDisabled = safeRegularFile(disabledMd);
+    if (ve.enabled) {
+      if (!hasActive && hasDisabled) {
+        fs.renameSync(disabledMd, activeMd);
+      } else if (hasActive && hasDisabled) {
+        try { fs.unlinkSync(disabledMd); } catch {}
+      }
+    } else {
+      if (hasActive) {
+        if (hasDisabled) {
+          try { fs.unlinkSync(disabledMd); } catch {}
+        }
+        fs.renameSync(activeMd, disabledMd);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getVideoEditStatus(opts) {
+  try {
+    const s = (opts && opts.settings) || loadStudioSettings();
+    const ve = sanitizeVideoEdit(s && s.videoEdit);
+    const pluginRoot = (opts && opts.pluginRoot)
+      ? path.resolve(opts.pluginRoot)
+      : path.join(getPluginsBaseDir(), "rudex");
+    const editSkillDir = path.join(pluginRoot, "skills", "rudex-edit");
+    const activeMd = path.join(editSkillDir, "SKILL.md");
+    const disabledMd = path.join(editSkillDir, "SKILL.md.disabled");
+    const cliPath = path.join(editSkillDir, "scripts", "rudex-edit-cli.js");
+    const nb3Path = path.join(editSkillDir, "scripts", "nb3-layers.js");
+    const ffmpegPath = findExecutableInPathSync(process.platform === "win32" ? ["ffmpeg.exe"] : ["ffmpeg"]) || "";
+    const ffprobePath = findExecutableInPathSync(process.platform === "win32" ? ["ffprobe.exe"] : ["ffprobe"]) || "";
+    const hasNode = hasSystemNode();
+    const hasGeminiApiKey = Boolean(typeof process.env.GEMINI_API_KEY === "string" && process.env.GEMINI_API_KEY.trim().length > 10);
+    const skillDirExists = fs.existsSync(editSkillDir);
+    const skillActive = fs.existsSync(activeMd);
+    const skillDisabled = fs.existsSync(disabledMd);
+    const cliReady = fs.existsSync(cliPath) && fs.existsSync(nb3Path);
+    const templateReady = ["components/compositing/puppetPhysics.ts", "components/compositing/PuppetRig2D.tsx",
+      "templates/s8-starter/src/Root.tsx", "templates/s8-starter/src/timeline.cjs",
+      "templates/s8-starter/src/PuppetHeadbopScene.tsx", "scripts/prepare-s8.js",
+      "templates/s8-starter/package.json","templates/s8-starter/draft.cjs"].every(name => fs.existsSync(path.join(editSkillDir,name)));
+    return {
+      ok: skillDirExists && cliReady,
+      templateReady,
+      environmentReady: Boolean(skillActive && cliReady && templateReady && hasNode && ffmpegPath && ffprobePath),
+      enabled: ve.enabled,
+      enableNb3Layers: ve.enableNb3Layers,
+      skillDirExists,
+      skillActive,
+      skillDisabled,
+      cliReady,
+      hasNode,
+      hasFfmpeg: Boolean(ffmpegPath),
+      hasFfprobe: Boolean(ffprobePath),
+      hasGeminiApiKey,
+      error: !skillDirExists ? "VIDEO_EDIT_SKILL_MISSING" : (!cliReady ? "VIDEO_EDIT_CLI_MISSING" : ""),
+    };
+  } catch (err) {
+    return { ok: false, enabled: false, error: err && err.message ? err.message : "VIDEO_EDIT_STATUS_ERROR" };
   }
 }
 
@@ -3498,6 +3608,7 @@ function sanitizeSettingsPresets(raw) {
         keybindings: sanitizeKeybindings(snap.keybindings),
         pcControl: sanitizePcControl(snap.pcControl),
         phoneControl: sanitizePhoneControl(snap.phoneControl),
+        videoEdit: sanitizeVideoEdit(snap.videoEdit),
         customLabels: sanitizeCustomLabels(snap.customLabels),
       },
     });
@@ -3590,6 +3701,7 @@ function sanitizeStudioSettings(raw) {
     optimization: sanitizeOptimization(src.optimization),
     pcControl: sanitizePcControl(src.pcControl),
     phoneControl: sanitizePhoneControl(src.phoneControl),
+    videoEdit: sanitizeVideoEdit(src.videoEdit),
     sshFleet: sanitizeSshFleet(src.sshFleet),
   };
 }
@@ -3648,6 +3760,9 @@ function saveStudioSettings(patch) {
   }
   if (pObj.phoneControl && typeof pObj.phoneControl === "object") {
     pObj.phoneControl = Object.assign({}, current.phoneControl || DEFAULT_PHONE_CONTROL, pObj.phoneControl);
+  }
+  if (pObj.videoEdit && typeof pObj.videoEdit === "object") {
+    pObj.videoEdit = Object.assign({}, current.videoEdit || DEFAULT_VIDEO_EDIT, pObj.videoEdit);
   }
   if (pObj.sshFleet && typeof pObj.sshFleet === "object") {
     pObj.sshFleet = Object.assign({}, current.sshFleet || DEFAULT_SSH_FLEET, pObj.sshFleet);
@@ -3747,6 +3862,9 @@ function saveStudioSettings(patch) {
   }
   if (pObj.phoneControl) {
     syncPhoneControlRuntime(next);
+  }
+  if (pObj.videoEdit) {
+    syncVideoEditRuntime(next);
   }
   if (pObj.sshFleet) {
     syncSshFleetRuntime(next);
@@ -4466,6 +4584,7 @@ function defaultQuotaFamilyState(famId) {
     fiveHourUpdatedAt: 0,
     updatedAt: 0,
     lastRpcSyncAt: 0,
+    lastVerifiedAt: 0,
     resetAt: 0,
     calibrated: false,
     tokensPer1Pct5h: isClaude ? 45000 : 60000,
@@ -4519,6 +4638,7 @@ function sanitizeQuotaFamilyState(famId, raw) {
     fiveHourUpdatedAt: toNonNegInt(src.fiveHourUpdatedAt),
     updatedAt: toNonNegInt(src.updatedAt),
     lastRpcSyncAt: toNonNegInt(src.lastRpcSyncAt),
+    lastVerifiedAt: toNonNegInt(src.lastVerifiedAt),
     resetAt: toNonNegInt(src.resetAt),
     calibrated: Boolean(src.calibrated),
     tokensPer1Pct5h: safeT5,
@@ -5055,6 +5175,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
         weeklyEstimated: false,
         fiveHourEstimated: false,
         liveRpcSynced: rpcFresh,
+        lastVerifiedAt: fam.lastVerifiedAt,
         weeklyReset: lrW.text,
         fiveHourReset: lr5.text,
         fiveHourWindowResetDetected: Boolean(lr5.expired),
@@ -5068,6 +5189,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
     };
     const prevCached = quotaSummaryCache.value;
     const lightResult = {
+      quotaRevision,
       accountEmail: store.accountEmail || "",
       families: {
         gemini: buildFastFamily("gemini"),
@@ -5373,6 +5495,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
       weeklyEstimated: false,
       fiveHourEstimated: false,
       liveRpcSynced: rpcFresh,
+      lastVerifiedAt: fam.lastVerifiedAt,
       weeklyReset: lrW.text,
       fiveHourReset: lr5.text,
       fiveHourWindowResetDetected: Boolean(lr5.expired),
@@ -5386,6 +5509,7 @@ function buildQuotaSummary(activeChatKey, forceFresh, opts) {
   };
 
   const result = {
+    quotaRevision,
     accountEmail: store.accountEmail || "",
     families: {
       gemini: buildFamilyDisplay("gemini"),
@@ -6062,7 +6186,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.4.8");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.5.0");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -7052,6 +7176,33 @@ function schedulePostAppUpdateRepatch() {
   try { fs.unlinkSync(lockPath); } catch {}
   postAppUpdateScheduled = false;
   return false;
+}
+
+// Resolve only an explicit sidebar selection. A draft opened in Studio can
+// share a title with a saved conversation and must keep its own identity.
+function resolveSidebarExportKey(payload, chats) {
+  const raw = String(payload.chatKey || "").trim();
+  const missing = { error: "EXPORT_CHAT_NOT_FOUND" };
+  if (raw && raw !== "__new__") {
+    const key = normalizeChatKey(raw);
+    return UUID_EXACT_RE.test(key) ? { key } : missing;
+  }
+  const clean = v => String(v || "").trim().replace(/\s+/g, " ").toLowerCase();
+  const label = clean(payload.title);
+  const clipped = /(?:…|\.{3})$/.test(label);
+  const needle = label.replace(/(?:…|\.{3})$/, "").trim();
+  if (needle.length < 3) return missing;
+  let key = "";
+  for (const [cid, rec] of Object.entries(chats || {})) {
+    if (!UUID_EXACT_RE.test(cid)) continue;
+    const name = clean(rec && rec.title);
+    if (!(clipped ? name.startsWith(needle) : name === needle)) continue;
+    const id = normalizeChatKey(cid);
+    if (!UUID_EXACT_RE.test(id)) continue;
+    if (key && key !== id) return { error: "EXPORT_CHAT_AMBIGUOUS" };
+    key = id;
+  }
+  return key ? { key } : missing;
 }
 
 function makeSafeExportFilename(title, chatKey) {
@@ -10309,6 +10460,7 @@ const IMPORT_CONFIG_MAX_BYTES = 2 * 1024 * 1024;
 const IMPORT_CONFIG_SECURITY_TOP_KEYS = [
   "pcControl",
   "phoneControl",
+  "videoEdit",
   "sshFleet",
   "agentProfileDefault",
   "personaEnabled",
@@ -10371,6 +10523,7 @@ const KNOWN_IMPORT_SETTINGS_KEYS = new Set([
   "optimization",
   "pcControl",
   "phoneControl",
+  "videoEdit",
   "sshFleet",
 ]);
 const UNSAFE_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -10605,6 +10758,7 @@ function registerI18nIpc() {
   const bootSettings = loadStudioSettings();
   syncPcControlRuntime(bootSettings, { skipMcpSync: true });
   syncPhoneControlRuntime(bootSettings, { skipMcpSync: true });
+  syncVideoEditRuntime(bootSettings);
   syncSshFleetRuntime(bootSettings);
   syncAgentProfileFlags(bootSettings);
   const bootVoiceMode = bootSettings.optimization && bootSettings.optimization.voiceEnabled === false
@@ -11500,15 +11654,20 @@ function registerI18nIpc() {
   });
   handleTrustedStudioIpc("agy-studio:export-chat-zip", async (_event, payload) => {
     const p = payload && typeof payload === "object" ? payload : {};
-    const key = normalizeChatKey(p.chatKey);
+    const sidebarExport = p.source === "sidebar";
     const chats = loadStudioChats();
+    const resolved = sidebarExport ? resolveSidebarExportKey(p, chats) : { key: normalizeChatKey(p.chatKey) };
+    if (resolved.error) return { ok: false, error: resolved.error };
+    const key = resolved.key;
+    // A title match cannot establish ownership of the current window's DOM.
+    const allowDom = !sidebarExport || (UUID_EXACT_RE.test(p.chatKey) && key === normalizeChatKey(p.activeChatKey));
     const rec = key !== "__new__" && chats[key] ? sanitizeChatRecord(chats[key]) : defaultChatRecord(p.title || "");
     const titleStr = typeof p.title === "string" && p.title.trim() ? p.title.trim().slice(0, 80) : rec.title;
     const downloadsDir = app.getPath("downloads") || path.join(os.homedir(), "Downloads");
     const defaultName = makeSafeExportFilename(titleStr, key);
     let outPath = path.join(downloadsDir, defaultName);
 
-    if (p.choosePath && dialog && typeof dialog.showSaveDialog !== "function") {
+    if (p.choosePath && (!dialog || typeof dialog.showSaveDialog !== "function")) {
       return { ok: false, error: "DIALOG_UNAVAILABLE" };
     }
     if (p.choosePath && dialog && typeof dialog.showSaveDialog === "function") {
@@ -11531,18 +11690,19 @@ function registerI18nIpc() {
       const res = await zipBuilder.buildChatExportArchive({
         chatKey: key === "__new__" ? "" : key,
         title: titleStr,
-        modelName: typeof p.modelName === "string" ? p.modelName : "",
+        modelName: allowDom && typeof p.modelName === "string" ? p.modelName : "",
         brainBaseDir,
+        requireMessages: sidebarExport,
         chatRecord: rec,
         quotaSummary: buildQuotaSummary(key),
-        domMessages: Array.isArray(p.domMessages) ? p.domMessages : [],
+        domMessages: allowDom && Array.isArray(p.domMessages) ? p.domMessages : [],
         includeAttachments: p.includeAttachments !== false,
         includeArtifacts: p.includeArtifacts !== false,
         includePersona: p.includePersona !== false,
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.4.8",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.5.0",
         outPath,
       });
       return res;
@@ -11776,9 +11936,10 @@ function registerI18nIpc() {
       // RetrieveUserQuotaSummary snapshot upward (e.g. 71% -> 72% while real quota is 69%) within the same cycle.
       const prev5hLive = formatWindowResetLive(famState.fiveHourReset, famState.fiveHourResetAtMs, famState.fiveHourUpdatedAt, famState.updatedAt, now, "en");
       const prev5hResetAtEff = prev5hLive.resetAtMs || famState.fiveHourResetAtMs || 0;
-      const prev5hExpired = Boolean(prev5hLive.expired || (prev5hResetAtEff > 0 && now >= prev5hResetAtEff - 60000));
+      const prev5hExpired = Boolean(prev5hLive.expired);
       const next5hNewCycle = incoming5hResetAt > 0 && prev5hResetAtEff > 0 && incoming5hResetAt > prev5hResetAtEff + 15 * 60 * 1000;
-      const next5hFullRefill = rawNext5h !== null && rawNext5h >= 99 && famState.fiveHourRem !== null && famState.fiveHourRem <= 80;
+      const next5hFullRefill = !prev5hResetAtEff && now - famState.lastVerifiedAt >= FIVE_HOUR_MS &&
+        rawNext5h !== null && rawNext5h >= 99 && famState.fiveHourRem !== null && famState.fiveHourRem <= 80;
       const rejectStale5h = Boolean(
         isNonAuthRpc &&
         rawNext5h !== null &&
@@ -11791,9 +11952,10 @@ function registerI18nIpc() {
 
       const prevWkLive = formatWindowResetLive(famState.weeklyReset, famState.weeklyResetAtMs, famState.weeklyUpdatedAt, famState.updatedAt, now, "en");
       const prevWkResetAtEff = prevWkLive.resetAtMs || famState.weeklyResetAtMs || 0;
-      const prevWkExpired = Boolean(prevWkLive.expired || (prevWkResetAtEff > 0 && now >= prevWkResetAtEff - 60000));
+      const prevWkExpired = Boolean(prevWkLive.expired);
       const nextWkNewCycle = incomingWkResetAt > 0 && prevWkResetAtEff > 0 && incomingWkResetAt > prevWkResetAtEff + 60 * 60 * 1000;
-      const nextWkFullRefill = rawNextWeek !== null && rawNextWeek >= 99 && famState.weeklyRem !== null && famState.weeklyRem <= 80;
+      const nextWkFullRefill = !prevWkResetAtEff && now - famState.lastVerifiedAt >= SEVEN_DAY_MS &&
+        rawNextWeek !== null && rawNextWeek >= 99 && famState.weeklyRem !== null && famState.weeklyRem <= 80;
       const rejectStaleWeek = Boolean(
         isNonAuthRpc &&
         rawNextWeek !== null &&
@@ -11806,7 +11968,7 @@ function registerI18nIpc() {
 
       const next5h = rejectStale5h ? null : rawNext5h;
       const nextWeek = rejectStaleWeek ? null : rawNextWeek;
-      if (next5h === null && nextWeek === null && (rejectStale5h || rejectStaleWeek)) {
+      if (next5h === null && nextWeek === null) {
         continue;
       }
       anyFamUpdated = true;
@@ -11913,7 +12075,7 @@ function registerI18nIpc() {
         } else if (explicit5hResetAt > now) {
           famState.fiveHourResetAtMs = explicit5hResetAt;
           famState.fiveHourUpdatedAt = now;
-        } else if (next5h === 100) {
+        } else if (next5h === 100 || (next5h !== null && prev5hLive.expired)) {
           famState.fiveHourReset = "";
           famState.fiveHourResetAtMs = 0;
           famState.fiveHourUpdatedAt = now;
@@ -11927,7 +12089,7 @@ function registerI18nIpc() {
         } else if (explicitWkResetAt > now) {
           famState.weeklyResetAtMs = explicitWkResetAt;
           famState.weeklyUpdatedAt = now;
-        } else if (nextWeek === 100) {
+        } else if (nextWeek === 100 || (nextWeek !== null && prevWkLive.expired)) {
           famState.weeklyReset = "";
           famState.weeklyResetAtMs = 0;
           famState.weeklyUpdatedAt = now;
@@ -11935,6 +12097,8 @@ function registerI18nIpc() {
       }
       if (p.source === "official-rpc") {
         famState.lastRpcSyncAt = now;
+        // Passive status, DOM text and local recomputations cannot certify a QuotaSummary.
+        if (famAuthoritative) famState.lastVerifiedAt = now;
       }
       famState.updatedAt = now;
     }
@@ -13209,6 +13373,7 @@ function registerI18nIpc() {
           const snap = Object.assign({}, preset.snapshot);
           snap.pcControl = Object.assign({}, curS.pcControl || DEFAULT_PC_CONTROL);
           snap.phoneControl = Object.assign({}, curS.phoneControl || DEFAULT_PHONE_CONTROL);
+          snap.videoEdit = Object.assign({}, curS.videoEdit || DEFAULT_VIDEO_EDIT);
           snap.quotaAutomation = Object.assign({}, curS.quotaAutomation || DEFAULT_QUOTA_AUTOMATION);
           snap.thinkingInRussian = Boolean(curS.thinkingInRussian);
           snap.workLogInRussian = Boolean(curS.workLogInRussian);
@@ -13299,6 +13464,7 @@ function registerI18nIpc() {
       syncAgentProfileFlags(nextSettings);
       syncPcControlRuntime(nextSettings);
       syncPhoneControlRuntime(nextSettings);
+      syncVideoEditRuntime(nextSettings);
       syncSshFleetRuntime(nextSettings);
       syncPerfAgentFlag();
       const state = getStudioState(lastActiveChatKey);
@@ -13454,6 +13620,9 @@ function registerI18nIpc() {
       : "";
     const msg = rawMsg || (isRu() ? "Связь с рабочим столом активна!" : "Desktop link active!");
     return runRudexPcCli(["run", "--script", `hud "${msg}" 2200`], 3500);
+  });
+  handleTrustedStudioIpc("agy-studio:video-edit-status", async () => {
+    return getVideoEditStatus();
   });
   handleTrustedStudioIpc("agy-studio:ssh-status", async () => {
     try {
@@ -14239,6 +14408,10 @@ function sanitizeSettingsForDiagnostic(rawSettings, mediaDir, redactOpts) {
         readOnly: Boolean(norm.phoneControl && norm.phoneControl.readOnly),
         autoInjectHint: Boolean(norm.phoneControl && norm.phoneControl.autoInjectHint),
       },
+      videoEdit: {
+        enabled: Boolean(norm.videoEdit && norm.videoEdit.enabled),
+        enableNb3Layers: Boolean(norm.videoEdit && norm.videoEdit.enableNb3Layers !== false),
+      },
       sshFleet: {
         enabled: Boolean(norm.sshFleet && norm.sshFleet.enabled),
         hostCount: Number(sshHostCount) || 0,
@@ -14666,6 +14839,10 @@ exports.sanitizePcControl = sanitizePcControl;
 exports.DEFAULT_PHONE_CONTROL = DEFAULT_PHONE_CONTROL;
 exports.sanitizePhoneControl = sanitizePhoneControl;
 exports.syncPhoneControlRuntime = syncPhoneControlRuntime;
+exports.DEFAULT_VIDEO_EDIT = DEFAULT_VIDEO_EDIT;
+exports.sanitizeVideoEdit = sanitizeVideoEdit;
+exports.syncVideoEditRuntime = syncVideoEditRuntime;
+exports.getVideoEditStatus = getVideoEditStatus;
 exports.buildPcControlRuleMarkdown = buildPcControlRuleMarkdown;
 exports.buildPcMcpServerEntry = buildPcMcpServerEntry;
 exports.DEFAULT_SSH_FLEET = DEFAULT_SSH_FLEET;
@@ -14884,6 +15061,7 @@ exports.stripSecuritySensitiveImportFields = stripSecuritySensitiveImportFields;
 exports.isTrustedStudioIpcOrigin = isTrustedStudioIpcOrigin;
 exports.isTrustedStudioIpcEvent = isTrustedStudioIpcEvent;
 exports.handleTrustedStudioIpc = handleTrustedStudioIpc;
+exports.resolveSidebarExportKey = resolveSidebarExportKey;
 exports.buildDiagnosticSnapshot = buildDiagnosticSnapshot;
 exports.redactDiagnosticString = redactDiagnosticString;
 exports.sanitizeMediaUrl = sanitizeMediaUrl;

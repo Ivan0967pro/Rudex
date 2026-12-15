@@ -3438,7 +3438,7 @@ function createEngine(deps) {
     const bound = Boolean(hasBoundWindow);
     const nx = Number(rawX);
     const ny = Number(rawY);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return { x: 0, y: 0 };
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return { error: "INVALID_COORDINATES", detail: "Expected two finite pixel coordinates." };
     if (cs === "norm1000" || cs === "normalized" || cs === "norm") {
       const cap = bound ? lastCapByKey.get(winKey) : (lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey));
       if (bound && !(winRect && winRect.width > 0 && winRect.height > 0) && !(cap && cap.origW > 0 && cap.origH > 0)) {
@@ -3452,16 +3452,19 @@ function createEngine(deps) {
       const w = (winRect && winRect.width > 0) ? winRect.width : ((cap && cap.origW > 0) ? cap.origW : 1920);
       const h = (winRect && winRect.height > 0) ? winRect.height : ((cap && cap.origH > 0) ? cap.origH : 1080);
       return {
-        x: Math.round(ox + (Math.max(0, Math.min(1000, nx)) / 1000) * w),
-        y: Math.round(oy + (Math.max(0, Math.min(1000, ny)) / 1000) * h),
+        x: Math.round(ox) + Math.min(w - 1, Math.round(Math.max(0, nx) / 1000 * w)),
+        y: Math.round(oy) + Math.min(h - 1, Math.round(Math.max(0, ny) / 1000 * h)),
       };
     }
     if (cs === "image") {
       const cap = bound ? lastCapByKey.get(winKey) : (lastCapByKey.get(winKey) || lastCapByKey.get(lastObservedKey));
       if (cap && cap.outW > 0 && cap.outH > 0) {
+        if (nx < 0 || ny < 0 || nx >= cap.outW || ny >= cap.outH) {
+          return { error: "OUTSIDE_IMAGE", detail: "Point is outside the last screenshot. Refresh the image or check coordinates." };
+        }
         return {
-          x: Math.round((cap.x || 0) + (nx * cap.origW) / cap.outW),
-          y: Math.round((cap.y || 0) + (ny * cap.origH) / cap.outH),
+          x: Math.round(cap.x || 0) + Math.max(0, Math.min(cap.origW - 1, Math.round((nx * cap.origW) / cap.outW))),
+          y: Math.round(cap.y || 0) + Math.max(0, Math.min(cap.origH - 1, Math.round((ny * cap.origH) / cap.outH))),
         };
       }
       if (bound) {

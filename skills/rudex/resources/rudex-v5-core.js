@@ -302,6 +302,19 @@ function rv5NormalizePhoneControl(raw) {
   };
 }
 
+const RUDEX_VIDEO_EDIT_DEFAULTS = {
+  enabled: false,
+  enableNb3Layers: true,
+};
+
+function rv5NormalizeVideoEdit(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    enabled: src.enabled === true,
+    enableNb3Layers: src.enableNb3Layers !== false,
+  };
+}
+
 const RUDEX_SSH_FLEET_DEFAULTS = {
   enabled: false,
   showComposerBar: false,
@@ -4065,11 +4078,13 @@ if (typeof module !== "undefined" && module.exports) {
     RUDEX_LIVE_EDIT_DEFAULTS,
     RUDEX_PC_CONTROL_DEFAULTS,
     RUDEX_PHONE_CONTROL_DEFAULTS,
+    RUDEX_VIDEO_EDIT_DEFAULTS,
     RUDEX_SSH_FLEET_DEFAULTS,
     RUDEX_QUOTA_AUTOMATION_DEFAULTS,
     RUDEX_AGENT_PROFILE_DEFAULTS,
     rv5NormalizePcControl,
     rv5NormalizePhoneControl,
+    rv5NormalizeVideoEdit,
     rv5SuggestSshHostMeta,
     rv5SlugSshHostId,
     rv5NormalizeSshHost,

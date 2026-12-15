@@ -214,7 +214,7 @@ function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
 
 function isExecutableEntryName(entryName, explicitExec) {
   if (typeof explicitExec === "boolean") return explicitExec;
-  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(entryName);
+  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(entryName);
 }
 
 function toRawBuffer(data) {
@@ -1138,6 +1138,8 @@ function findBrainDirForChat({ brainBaseDir, chatKey, domMessages }) {
         return { brainDir: direct, brainUuid: keyStr };
       }
     } catch {}
+    // Never use another chat's transcript or files for a known UUID.
+    return null;
   }
 
   const msgs = Array.isArray(domMessages) ? domMessages : [];
@@ -1145,42 +1147,28 @@ function findBrainDirForChat({ brainBaseDir, chatKey, domMessages }) {
   const firstNorm = firstUser ? normalizePromptCompare(firstUser.text) : "";
   if (!firstNorm || firstNorm.length < 2) return null;
 
-  let candidates = [];
+  const candidates = [];
   try {
     for (const ent of fs.readdirSync(brainBaseDir, { withFileTypes: true })) {
       if (!ent.isDirectory() || !UUID_RE.test(ent.name)) continue;
       const full = path.join(brainBaseDir, ent.name);
       const tPath = path.join(full, ".system_generated", "logs", "transcript.jsonl");
       if (!fs.existsSync(tPath)) continue;
-      try {
-        const st = fs.statSync(tPath);
-        candidates.push({ uuid: ent.name, dir: full, tPath, mtimeMs: st.mtimeMs || 0 });
-      } catch {}
+      // Beyond the lookup budget we cannot establish a unique match.
+      if (candidates.length >= MAX_BRAIN_CANDIDATES) return null;
+      candidates.push({ uuid: ent.name, dir: full, tPath });
     }
   } catch {
     return null;
   }
 
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  candidates = candidates.slice(0, MAX_BRAIN_CANDIDATES);
-
-  let prefixMatch = null;
+  let match = null;
   for (const cand of candidates) {
-    const logFirst = extractFirstUserInputFromLogSlice(cand.tPath);
-    if (!logFirst) continue;
-    if (logFirst === firstNorm) {
-      return { brainDir: cand.dir, brainUuid: cand.uuid };
-    }
-    if (
-      !prefixMatch &&
-      firstNorm.length >= 24 &&
-      logFirst.length >= 24 &&
-      (logFirst.startsWith(firstNorm.slice(0, 48)) || firstNorm.startsWith(logFirst.slice(0, 48)))
-    ) {
-      prefixMatch = { brainDir: cand.dir, brainUuid: cand.uuid };
-    }
+    if (extractFirstUserInputFromLogSlice(cand.tPath) !== firstNorm) continue;
+    if (match) return null;
+    match = { brainDir: cand.dir, brainUuid: cand.uuid };
   }
-  return prefixMatch;
+  return match;
 }
 
 async function collectFilesSafe(dirPath, relPrefix, outList, stats, skipTopDirs, skippedFiles, zipPrefix, resolvedOutPath) {
@@ -1282,7 +1270,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.4.8",
+    pluginVersion = "6.5.0",
     outPath = "",
   } = options;
 
@@ -1441,6 +1429,9 @@ async function buildChatExportArchive(options = {}) {
     });
   }
 
+  if (options.requireMessages === true && !convResult.counts.messages) {
+    return { ok: false, error: "EXPORT_CHAT_EMPTY" };
+  }
   counts.messages = convResult.counts.messages;
   counts.userMessages = convResult.counts.userMessages;
   counts.agentResponses = convResult.counts.agentResponses;
@@ -1660,6 +1651,9 @@ const REQUIRED_RELEASE_REL_PATHS = [
   "skills/rudex/phone-engine/phone-runner.sh",
   "skills/rudex/phone-engine/phone-runner.cmd",
   "skills/rudex-phone/SKILL.md",
+  "skills/rudex-edit/SKILL.md",
+  "skills/rudex-edit/scripts/rudex-edit-cli.js",
+  "skills/rudex-edit/scripts/nb3-layers.js",
 ];
 
 function shouldSkipReleaseEntry(entryName, isDir, relPath = "", includeDevFiles = false) {

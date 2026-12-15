@@ -70,6 +70,8 @@ function isExecutableFileSafe(filePath) {
 }
 
 function resolveBinary(cmd) {
+  // Honour an explicitly empty path, while retaining GUI fallbacks if PATH is absent.
+  if (process.env.PATH === "" && !process.env.Path) return "";
   const pathEnv = process.env.PATH || process.env.Path || "";
   const cacheKey = `${pathEnv}|${cmd}`;
   if (_binCache.has(cacheKey)) return _binCache.get(cacheKey);

@@ -1484,8 +1484,9 @@ function patchDisconnectedPageJs(src, warnings) {
       );
       const isV240Body = btnConstName === "BODY_BUTTON_LABELS";
       const actionsCall = isV240Body ? "bodyActionsOf(page)" : "actionsOf(page)";
+      const hasWinCtrlCall = withBtn.includes("hasWindowControls(page)") ? "hasWindowControls(page)" : "hasWindowControls()";
       const winCtrlBlock = isV240Body
-        ? `\n    const { style: windowControlsStyle, markup: windowControlsMarkup } = hasWindowControls(page)\n        ? (0, customWindowControls_1.windowControlsHtml)(fg, action)\n        : { style: '', markup: '' };`
+        ? `\n    const { style: windowControlsStyle, markup: windowControlsMarkup } = ${hasWinCtrlCall}\n        ? (0, customWindowControls_1.windowControlsHtml)(fg, action)\n        : { style: '', markup: '' };`
         : "";
       const bodyStep = tryReplaceExact(
         withBtn,

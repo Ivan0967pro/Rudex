@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.4.8");
+  assert.equal(pkg.version, "6.5.0");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11504,7 +11504,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.4.8", "plugin.json must be bumped to 6.4.8");
+  assert.equal(pkg.version, "6.5.0", "plugin.json must be bumped to 6.5.0");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14706,7 +14706,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.4.8", "plugin.json must be bumped to 6.4.8");
+  assert.equal(pluginManifest.version, "6.5.0", "plugin.json must be bumped to 6.5.0");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15341,11 +15341,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.4.8"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.4.8"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.4.8"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.4.8"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.4.8"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.5.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.5.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.5.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.5.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.5.0"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19064,7 +19064,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.4.8");
+  assert.equal(readiness.version, "6.5.0");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19072,7 +19072,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.4.8.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.5.0.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20887,7 +20887,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.4.8") || readmeRaw.includes("## Что нового в v6.4.8")) && readmeRaw.includes("version-6.4.8"), "README.md must include v6.4.8 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.5.0") || readmeRaw.includes("## Что нового в v6.5.0")) && readmeRaw.includes("version-6.5.0"), "README.md must include v6.5.0 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -24666,14 +24666,17 @@ test("v6.2.0 Audit Remediation — install.js, updater-core.js, electron-shell.j
   assert.equal(updaterCore.extractCommitShaFromReleaseBody(body), "abcdef1234567890abcdef1234567890abcdef12");
   assert.equal(updaterCore.extractCommitShaFromReleaseBody("Only random 1111111111111111111111111111111111111111 hash"), "");
 
-  // 5) Slim release ZIP < 2 MB + 51 REQUIRED_RELEASE_REL_PATHS (including rudex-seasonal.js, mcp-stdio.js, rudex-ssh, rudex-phone & chrome-devtools-launcher.mjs)
-  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 51, "REQUIRED_RELEASE_REL_PATHS must track all 51 core runtime files");
+  // 5) Slim release ZIP < 2 MB + 54 REQUIRED_RELEASE_REL_PATHS (including rudex-seasonal.js, mcp-stdio.js, rudex-ssh, rudex-phone, rudex-edit & chrome-devtools-launcher.mjs)
+  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 54, "REQUIRED_RELEASE_REL_PATHS must track all 54 core runtime files");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/scripts/mcp-stdio.js"), "mcp-stdio.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/resources/rudex-seasonal.js"), "rudex-seasonal.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/ssh-engine/rudex-ssh.js"), "rudex-ssh.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex-ssh/SKILL.md"), "skills/rudex-ssh/SKILL.md must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/phone-engine/rudex-phone.js"), "rudex-phone.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex-phone/SKILL.md"), "skills/rudex-phone/SKILL.md must be required in release ZIP");
+  assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex-edit/SKILL.md"), "skills/rudex-edit/SKILL.md must be required in release ZIP");
+  assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex-edit/scripts/rudex-edit-cli.js"), "rudex-edit-cli.js must be required in release ZIP");
+  assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex-edit/scripts/nb3-layers.js"), "nb3-layers.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/scripts/chrome-devtools-launcher.mjs"), "chrome-devtools-launcher.mjs must be required in release ZIP");
   const tmpZipDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v620-slimzip-"));
   try {
@@ -27210,6 +27213,16 @@ test("145) v6.3.2 seasonal animation pauseOnBlur toggle and fpsMode (auto/30/60/
     assert.equal(engine.getStats().pausedByBlur, false);
     assert.equal(engine.getStats().rafRunning, true);
 
+    doc.documentElement.setAttribute("data-rudex-streaming", "1");
+    assert.equal(engine.getStats().targetIntervalMs,1000/30);
+    for (const mode of ["autumn","snow"]) {
+      for (const fpsMode of ["30","60","120"]) {
+        engine.apply({enabled:true,mode,pauseOnBlur:true,fpsMode});
+        assert.equal(engine.getStats().targetIntervalMs,fpsMode==="120"?0:1000/Number(fpsMode));
+      }
+    }
+    doc.documentElement.removeAttribute("data-rudex-streaming");
+    engine.apply({ enabled: true, mode: "autumn", pauseOnBlur: true, fpsMode: "auto" });
     // Fire blur -> pauses when pauseOnBlur=true
     for (const fn of listeners.get("blur") || []) fn();
     assert.equal(engine.getStats().pausedByBlur, true, "Must pause on blur when pauseOnBlur=true");
@@ -29831,11 +29844,13 @@ async function studioPanel648(t, invoke) {
     const el = doc.createElement(input ? "textarea" : "button");
     el.setAttribute(input ? "data-role" : "data-action", id);
     if (input) el.value = value;
-    else if (value) el.setAttribute("data-id", value);
+    else if (value && typeof value === "object") {
+      for (const [k,v] of Object.entries(value)) el.setAttribute("data-" + k, v);
+    } else if (value) el.setAttribute("data-id", value);
     root.appendChild(el);
     try { root.dispatchEvent({ type, target: el }); } finally { root.removeChild(el); }
   }
-  return { panel, fire, flush, win, html: () => root.querySelector(".modal-mount").innerHTML };
+  return { panel, fire, flush, win, doc, html: () => root.querySelector(".modal-mount").innerHTML };
 }
 
 test("6.4.8 Delayed persona acknowledgement cannot replace newer edits", async t => {
@@ -30224,6 +30239,333 @@ test("6.4.8 Quick Start card dismissal persists in agy_studio_settings.json acro
   assert.equal(html2.includes('data-role="quickStartCard"'), false, "Dismissed Quick Start card must NOT reappear on restart with empty localStorage");
 });
 
+// Exercise the actual Studio poll loop, message listener and main-process storage.
+// The native window is closed throughout. Only the read-only quota source is stubbed.
+async function tpsFixture649(t, options = {}) {
+  const { call } = await studioStorage648(t);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { doc, win } = createMockDom();
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const requests = [], timers = new Map(), messages = [];
+  let tid = 0;
+  win.location = { protocol: "https:", origin: "https://127.0.0.1", href: "https://127.0.0.1/" };
+  win.addEventListener = (name, fn) => { if (name === "message") messages.push(fn); };
+  win.setInterval = () => ++tid;
+  win.clearInterval = () => {};
+  win.setTimeout = (fn, delay) => { timers.set(++tid, { fn, delay }); return tid; };
+  win.clearTimeout = id => timers.delete(id);
+  win.requestAnimationFrame = fn => win.setTimeout(fn, 16);
+  win.cancelAnimationFrame = win.clearTimeout;
+  win.postMessage = (data, origin) => {
+    if (data.__rudexVoice === "request-quota-refresh") requests.push({ now, origin });
+  };
+  const emit = async (kind, payload) => {
+    for (const fn of messages) fn({ data: { __rudexVoice: kind, payload }, source: win, origin: win.location.origin });
+    await flush();
+  };
+  const make = (name, text) => {
+    const el = doc.createElement("button");
+    el.setAttribute("data-testid", name);
+    el.textContent = text;
+    doc.body.appendChild(el);
+    return el;
+  };
+  const model = make("model-selector-trigger", "Gemini 4 Neon");
+  if (options.running) make("input-cancel-button", "Stop");
+  const source = (gemini, extra = {}) => ({ source: "official-rpc", isAuthoritative: true, gemini, lightweightQuota: true, ...extra });
+  const seed = await call("sync-quota-snapshot", source({ weeklyRem: 9, fiveHourRem: 100 }));
+  const panel = createStudioPanel({ document: doc, window: win, telemetryEngine: options.telemetryEngine, ipcRenderer: {
+    on() {}, removeListener() {},
+    async invoke(channel, payload) {
+      const key = channel.replace(/^agy-studio:/, "");
+      if (["sync-quota-snapshot", "get-quota-summary", "account-changed"].includes(key)) return call(key, payload);
+      return { ok: true, items: [], allItems: [] };
+    },
+  } });
+  t.after(() => panel.destroy());
+  panel.init();
+  await flush();
+  const configure = (viewMode = "mini", enabled = true) => panel.applyRemoteState({ settings: {
+    viewMode, miniFields: { quota: enabled, medQuota: enabled, tps: true },
+    limitsWidget: { enabled: false, displayMode: options.used ? "used" : "remaining" },
+  } });
+  configure(options.mode, options.enabled);
+  panel.applyQuotaSummary(seed.summary);
+  const root = doc.getElementById("rudex-studio-host").shadowRoot.querySelector(".studio-root");
+  const widget = root.querySelector(".widget-wrap");
+  // createMockDom keeps innerHTML as text. Supply live fields for real incremental DOM updates.
+  const slot = name => {
+    const el = doc.createElement("span");
+    el.setAttribute("data-live", name);
+    widget.appendChild(el);
+    return el;
+  };
+  const mini = slot("quotaMini"), med = slot("quotaMed"), loader = slot("quotaLoader");
+  const btn = doc.createElement("button");
+  btn.setAttribute("data-action", "sync-limits-now");
+  btn.className = "rx-lim-btn";
+  root.appendChild(btn);
+  const click = async () => { root.dispatchEvent({ type: "click", target: btn }); await flush(); };
+  const tick = async ms => { now += ms; panel.pollStream(); await flush(); };
+  const runTimer = async delay => {
+    const pair = [...timers.entries()].find(([, v]) => v.delay === delay);
+    assert.ok(pair, "Expected scheduled callback at " + delay);
+    timers.delete(pair[0]);
+    now += delay;
+    pair[1].fn();
+    await flush();
+  };
+  await tick(1000);
+  return { panel, widget, configure, model, mini, med, loader, requests, source, tick, emit, root, btn, click, doc, runTimer, seed, call };
+}
+
+test("TPS auto-refresh keeps running through passive status and other-family updates", async t => {
+  const f = await tpsFixture649(t, { running: true });
+  assert.match(f.mini.textContent, /9%.*100%/);
+  assert.equal(f.panel.isAgentRunningNow(), true);
+  assert.equal(f.requests.length, 0, "fresh authoritative data should not be polled immediately");
+  for (let k = 0; k < 4; k++) {
+    await f.emit("quota-rpc", { isAuthoritative: false, gemini: { fiveHourRem: 100 },
+      claudeGpt: { isAuthoritative: true, weeklyRem: 50, fiveHourRem: 100 } });
+    await f.tick(8000);
+  }
+  assert.equal(f.requests.length, 1, "passive traffic must not block a live request");
+  assert.equal(f.requests[0].origin, "https://127.0.0.1");
+  assert.equal(f.loader.getAttribute("aria-busy"), "true", "native quota loader should spin while autonomous refresh is in-flight");
+  assert.equal(f.loader.classList.contains("is-loading"), true);
+  await f.emit("quota-rpc", f.source({ weeklyRem: 7, fiveHourRem: 65 }));
+  assert.match(f.mini.textContent, /7%.*65%/);
+  assert.equal(f.med.textContent, f.mini.textContent);
+  assert.equal(f.loader.getAttribute("aria-busy"), "false", "native quota loader should hide after authoritative confirmation");
+  assert.equal(f.loader.classList.contains("is-loading"), false);
+  await f.tick(12000);
+  assert.equal(f.requests.length, 1);
+});
+
+test("TPS manual refresh waits for the selected family, including unchanged values", async t => {
+  const f = await tpsFixture649(t);
+  await f.click();
+  await f.click();
+  assert.equal(f.requests.length, 1, "coalesce concurrent manual requests");
+  await f.emit("quota-refresh-result", { ok: true, usedRpc: true });
+  await f.emit("quota-rpc", f.source(null, { claudeGpt: { fiveHourRem: 0, weeklyRem: 50 } }));
+  await f.emit("quota-rpc", { gemini: { fiveHourRem: 100 }, isAuthoritative: false });
+  assert.equal(f.btn.getAttribute("aria-busy"), "true");
+  assert.doesNotMatch(f.root.querySelector(".rx-floating-toast").textContent, /синхронизированы|обновлены|synced|refreshed/i);
+  await f.tick(1200);
+  await f.emit("quota-rpc", { gemini: { isAuthoritative: true, weeklyRem: 9, fiveHourRem: 100 }, claudeGpt: { weeklyRem: 50 } });
+  assert.equal(f.btn.getAttribute("aria-busy"), "false");
+  assert.match(f.root.querySelector(".rx-floating-toast").textContent, /синхронизированы|обновлены|synced|refreshed/i);
+});
+
+test("TPS native quota loader belongs to the standard mini and medium quota fields only without a clickable button", async t => {
+  const f = await tpsFixture649(t);
+  for (const mode of ["mini", "medium"]) {
+    f.configure(mode);
+    assert.match(f.widget.innerHTML, /tps-quota-loader/);
+    assert.match(f.widget.innerHTML, /data-live="quotaLoader"/);
+    assert.doesNotMatch(f.widget.innerHTML, /data-action="sync-limits-now"/, "TPS widget must NOT render a clickable manual refresh button");
+    assert.doesNotMatch(f.widget.innerHTML, /tps-quota-refresh/);
+    f.configure(mode, false);
+    assert.doesNotMatch(f.widget.innerHTML, /tps-quota-loader/);
+    assert.doesNotMatch(f.widget.innerHTML, /data-action="sync-limits-now"/);
+  }
+});
+
+test("TPS shows remaining quota, never stale foreign or chat percentages, and preserves real zeros", async t => {
+  const f = await tpsFixture649(t, { used: true });
+  assert.match(f.mini.textContent, /9%.*100%/);
+  f.panel.applyQuotaSummary({ families: { claudeGpt: { weeklyRem: 50, fiveHourRem: 90 } },
+    activeChat: { weeklyPct: 3, fiveHourPct: 2 } });
+  assert.doesNotMatch(f.mini.textContent, /%/);
+  f.panel.applyQuotaSummary({ families: { gemini: { weeklyRem: 0, fiveHourRem: 0 } } });
+  assert.match(f.mini.textContent, / 0%.* 0%/);
+});
+
+test("TPS stale local summary cannot undo a pushed quota update", async t => {
+  const f = await tpsFixture649(t);
+  await f.emit("quota-rpc", f.source({ weeklyRem: 7, fiveHourRem: 65 }));
+  f.panel.applyQuotaSummary(f.seed.summary);
+  assert.match(f.mini.textContent, /7%.*65%/);
+});
+
+test("TPS does not silently poll hidden quota fields, and starts on enable", async t => {
+  const f = await tpsFixture649(t, { mode: "medium", enabled: false });
+  await f.tick(75000);
+  assert.equal(f.requests.length, 0);
+  f.doc.hidden = true;
+  f.configure("mini");
+  await f.tick(1000);
+  assert.equal(f.requests.length, 0);
+  f.doc.hidden = false;
+  await f.tick(1000);
+  assert.equal(f.requests.length, 1);
+});
+
+test("TPS no-source response ends the spinner without claiming success", async t => {
+  const f = await tpsFixture649(t);
+  await f.click();
+  await f.emit("quota-refresh-result", { ok: false, usedRpc: false });
+  assert.equal(f.btn.getAttribute("aria-busy"), "false");
+  assert.doesNotMatch(f.root.querySelector(".rx-floating-toast").textContent, /синхронизированы|обновлены|synced|refreshed/i);
+  await f.tick(13000);
+  assert.equal(f.requests.length, 1);
+});
+
+test("TPS new snapshot without countdown supersedes both expired reset clocks", async t => {
+  const { call } = await studioStorage648(t);
+  const now = Date.now();
+  const sync = (gemini, lightweightQuota) => call("sync-quota-snapshot", { source: "official-rpc", isAuthoritative: true, gemini, lightweightQuota });
+  await sync({ weeklyRem: 9, fiveHourRem: 15, weeklyResetAtMs: now + 8000, fiveHourResetAtMs: now + 8000 }, true);
+  t.mock.method(Date, "now", () => now + 12000);
+  const q = await sync({ weeklyRem: 7, fiveHourRem: 65 }, true);
+  for (const s of [q.summary, await call("get-quota-summary", { forceFresh: true })]) {
+    assert.equal(s.families.gemini.fiveHourRem, 65);
+    assert.equal(s.families.gemini.weeklyRem, 7);
+  }
+});
+
+test("TPS stale passive 100% cannot refill a confirmed unexpired window", async t => {
+  const { call } = await studioStorage648(t);
+  const deadlines = { weeklyResetAtMs: Date.now() + 2 * 86400000, fiveHourResetAtMs: Date.now() + 3600000 };
+  const sync = (isAuthoritative, rem) => call("sync-quota-snapshot", {
+    source: "official-rpc", isAuthoritative, gemini: { ...deadlines, weeklyRem: rem, fiveHourRem: rem },
+  });
+  await sync(true, 65);
+  const res = await sync(false, 100);
+  assert.equal(res.summary.families.gemini.fiveHourRem, 65);
+  assert.equal(res.summary.families.gemini.weeklyRem, 65);
+});
+
+test("TPS post-turn check survives an unrelated status and skips a real fresh summary", async t => {
+  let finalize = false;
+  const f = await tpsFixture649(t, { telemetryEngine: {
+    processTick() {
+      if (!finalize) return {};
+      finalize = false;
+      return { finalizedTurn: { tokens: 42 } };
+    },
+  } });
+  finalize = true;
+  await f.tick(6000);
+  await f.tick(500);
+  await f.emit("quota-rpc", { isAuthoritative: false, gemini: { fiveHourRem: 100 } });
+  await f.runTimer(1850);
+  assert.equal(f.requests.length, 1, "partial status must not cancel the post-turn request");
+  await f.emit("quota-rpc", f.source({ weeklyRem: 7, fiveHourRem: 65 }));
+  finalize = true;
+  await f.tick(6000);
+  await f.tick(500);
+  await f.emit("quota-rpc", f.source({ weeklyRem: 7, fiveHourRem: 64 }));
+  await f.runTimer(1850);
+  assert.equal(f.requests.length, 1, "no duplicate after a verified post-turn snapshot");
+});
+
+test("TPS timeout releases manual refresh and accepts a subsequent real QuotaSummary", async t => {
+  const f = await tpsFixture649(t);
+  await f.click();
+  await f.runTimer(10000);
+  assert.equal(f.btn.getAttribute("aria-busy"), "false");
+  assert.doesNotMatch(f.root.querySelector(".rx-floating-toast").textContent, /синхронизированы|обновлены|synced|refreshed/i);
+  await f.click();
+  const { extractQuotaFromRpcPayload } = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const live = extractQuotaFromRpcPayload({ groups: [{ displayName: "Gemini", buckets: [
+    { bucketId: "gemini-weekly", refreshWindowLabel: "Weekly", remainingFraction: 0.07 },
+    { bucketId: "gemini-5h", refreshWindowLabel: "5-hour", remainingFraction: 0.65 },
+  ] }] }, Date.now(), "ru");
+  await f.emit("quota-rpc", live);
+  assert.equal(f.requests.length, 2);
+  assert.match(f.mini.textContent, /7%.*65%/);
+  assert.equal(f.btn.getAttribute("aria-busy"), "false");
+});
+
+test("TPS in split view follows the model in the focused conversation", async t => {
+  const f = await tpsFixture649(t);
+  await f.emit("quota-rpc", f.source(null, { claudeGpt: { weeklyRem: 36, fiveHourRem: 52 } }));
+  for (const model of [f.model, f.doc.createElement("button")]) {
+    const pane = f.doc.createElement("div");
+    pane.setAttribute("data-testid", "conversation-view");
+    f.doc.body.appendChild(pane);
+    pane.appendChild(model);
+    if (model === f.model) continue;
+    model.setAttribute("data-testid", "model-selector-trigger");
+    model.textContent = "Claude Opus";
+    f.doc.activeElement = model;
+  }
+  await f.tick(1200);
+  assert.match(f.mini.textContent, /36%.*52%/);
+  f.doc.activeElement = f.model;
+  await f.tick(1200);
+  assert.match(f.mini.textContent, /9%.*100%/);
+});
+
+test("TPS resets confirmation on account change and ignores an earlier push", async t => {
+  const f = await tpsFixture649(t);
+  await f.emit("account-changed", { email: "one@example.test" });
+  await f.tick(1500);
+  await f.emit("quota-rpc", f.source({ weeklyRem: 9, fiveHourRem: 100 }));
+  const old = await f.call("get-quota-summary", { lightweight: true });
+  await f.emit("account-changed", { email: "two@example.test" });
+  f.panel.applyQuotaSummary(old);
+  assert.doesNotMatch(f.mini.textContent, /%/);
+  await f.tick(1500);
+  assert.equal(f.requests.length, 1);
+  await f.emit("quota-rpc", f.source({ weeklyRem: 86, fiveHourRem: 96 }));
+  assert.match(f.mini.textContent, /86%.*96%/);
+});
+
+test("TPS expiration alone is not proof of 100% in the standard widget", async t => {
+  const f = await tpsFixture649(t);
+  await f.emit("quota-rpc", f.source({ weeklyRem: 7, fiveHourRem: 2, fiveHourResetAtMs: Date.now() + 2000 }));
+  await f.tick(5000);
+  const local = await f.call("get-quota-summary", { lightweight: true, forceFresh: true });
+  assert.equal(local.families.gemini.fiveHourWindowResetDetected, true);
+  f.panel.applyQuotaSummary(local);
+  assert.match(f.mini.textContent, /7%.*—/);
+  assert.doesNotMatch(f.mini.textContent, /100%/);
+});
+
+test("TPS a recent request for Gemini does not defer a missing Claude quota", async t => {
+  const f = await tpsFixture649(t);
+  await f.click();
+  await f.emit("quota-rpc", f.source({ weeklyRem: 7, fiveHourRem: 65 }));
+  f.model.textContent = "Claude Opus";
+  await f.tick(5000);
+  assert.equal(f.requests.length, 2);
+  assert.doesNotMatch(f.mini.textContent, /%/);
+  await f.emit("quota-rpc", f.source(null, { claudeGpt: { weeklyRem: 50, fiveHourRem: 0 } }));
+  assert.match(f.mini.textContent, /50%.* 0%/);
+});
+
+test("TPS logout cancels pending verification and ignores passive messages while signed out", async t => {
+  const f = await tpsFixture649(t);
+  await f.emit("account-changed", { email: "one@example.test" });
+  await f.click();
+  await f.emit("account-changed", { signedOut: true });
+  await f.emit("quota-rpc", f.source({ weeklyRem: 10, fiveHourRem: 20 }));
+  await f.tick(75000);
+  assert.equal(f.requests.length, 1);
+  assert.doesNotMatch(f.mini.textContent, /%/);
+});
+
+test("TPS passive 100% is not evidence of refill right after a verified value without a timer", async t => {
+  const { call } = await studioStorage648(t);
+  const sync = (isAuthoritative, fiveHourRem) => call("sync-quota-snapshot", {
+    source: "official-rpc", isAuthoritative, gemini: { weeklyRem: 7, fiveHourRem },
+  });
+  await sync(true, 65);
+  assert.equal((await sync(false, 100)).summary.families.gemini.fiveHourRem, 65);
+  assert.equal((await sync(true, 100)).summary.families.gemini.fiveHourRem, 100);
+});
+
+test("TPS unsupported model cannot show Gemini's remaining balance", async t => {
+  const f = await tpsFixture649(t);
+  f.model.textContent = "Unknown provider";
+  await f.tick(1000);
+  assert.doesNotMatch(f.mini.textContent, /%/);
+});
+
 test("6.4.8 Stale cached GetUserStatus cannot jump remaining quota UP (71% -> 72%) while real window resets still apply", async t => {
   const { call } = await studioStorage648(t);
   const now = Date.now();
@@ -30328,4 +30670,730 @@ test("6.4.8 Rudex updates preserve DePatch AG2 SSH Host patches on same Antigrav
   const kept4 = preserveDePatchRemoteFiles(existingApp, stagingApp, sameHash);
   assert.equal(kept4.includes("dist/remote/bootstrapScript.js"), false, "Syntax-invalid existing file must be skipped safely");
   assert.equal(fs.readFileSync(path.join(stagingRemote, "bootstrapScript.js"), "utf8"), stockBootV1);
+});
+
+test("Neon | Studio video brief settings are local and failure rolls back a switch", async t => {
+  const calls = [];
+  const {panel,fire,flush,html}=await studioPanel648(t, (key,p) => {
+    if (key==="video-edit-status") return {ok:true,skillActive:false,cliReady:true,templateReady:true,hasNode:true,hasFfmpeg:true,hasFfprobe:true};
+    if (key==="save-settings" && p.videoEdit) {calls.push(p.videoEdit);return {ok:false};}
+  });
+  panel.setOpen(true,{tab:"persona",agentSub:"video-edit"});
+  await flush();
+  assert.match(html(),/data-video-brief/);
+  fire("click","video-edit-brief",{option:"fps",value:"120"});
+  fire("click","video-edit-brief",{option:"ratio",value:"16:9"});
+  await flush();
+  assert.match(html(),/120 FPS, 16:9/);
+  assert.equal(calls.length,0);
+  fire("click","video-edit-toggle-field",{field:"enabled"});
+  await flush();await flush();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].enabled,true);
+  assert.match(html(),/aria-checked="false" data-action="video-edit-toggle-field"/);
+  assert.match(html(),/120 FPS, 16:9/);
+});
+
+test("Neon | appearance survives every theme, UI style and gradient combination", () => {
+  const te = require("../skills/rudex/resources/theme-engine.js");
+  for (const theme of te.THEME_PRESETS) for (const skin of te.UI_STYLE_PRESETS) for (const grad of te.GRADIENT_PRESETS) {
+    const view=te.normalizeAppearance({presetId:theme.id, uiStyle:{preset:skin.id},
+      wallpaper:{type:"gradient",gradientPreset:grad.id,dim:0,posX:0,posY:100}, autumnLeaves:{fpsMode:"native"},snowConfig:{fpsMode:240}});
+    const css = te.buildThemeCss(view);
+    assert.ok(css.length>0);
+    assert.doesNotMatch(css,/NaN|undefined|\[object Object\]/);
+    assert.equal(view.presetId,theme.id);assert.equal(view.uiStyle.preset,skin.id);
+    assert.equal(view.wallpaper.gradientPreset,grad.id);
+    assert.equal(view.wallpaper.dim,0);assert.equal(view.wallpaper.posX,0);assert.equal(view.wallpaper.posY,100);
+    assert.equal(view.autumnLeaves.fpsMode,"120");assert.equal(view.snowConfig.fpsMode,"120");
+    assert.deepEqual(te.normalizeAppearance(JSON.parse(JSON.stringify(view))),view);
+  }
+});
+
+test("6.4.9 Sidebar 3-dot chat menu injects Download chat item after Copy and exports clicked inactive chat", async (t) => {
+  const exported = [];
+  const activeUuid = "11111111-1111-4111-8111-111111111111";
+  const otherUuid = "22222222-2222-4222-8222-222222222222";
+  const { doc, flush } = await studioPanel648(t, (key, payload) => {
+    if (key === "export-chat-zip") {
+      exported.push(payload);
+      return { ok: true, fileName: "Shutdown_Timer.zip" };
+    }
+  });
+
+  // Build sidebar with two conversation rows (active + inactive target with 3-dot button)
+  const aside = doc.createElement("aside");
+  const rowActive = doc.createElement("div");
+  rowActive.setAttribute("data-conversation-id", activeUuid);
+  rowActive.setAttribute("aria-current", "page");
+  rowActive.textContent = "Active Chat";
+  const rowOther = doc.createElement("div");
+  rowOther.setAttribute("data-conversation-id", otherUuid);
+  const titleSpan = doc.createElement("span");
+  titleSpan.textContent = "Shutdown Timer After 10 M 5м";
+  const dotsBtn = doc.createElement("button");
+  dotsBtn.setAttribute("type", "button");
+  dotsBtn.textContent = "⋮";
+  rowOther.appendChild(titleSpan);
+  rowOther.appendChild(dotsBtn);
+  aside.appendChild(rowActive);
+  aside.appendChild(rowOther);
+  doc.body.appendChild(aside);
+
+  // Open a non-chat menu first (must NOT get Download chat injected!)
+  const otherMenu = doc.createElement("div");
+  otherMenu.setAttribute("role", "menu");
+  for (const lbl of ["Настройки", "Помощь", "Выход"]) {
+    const b = doc.createElement("div");
+    b.setAttribute("role", "menuitem");
+    b.textContent = lbl;
+    otherMenu.appendChild(b);
+  }
+  doc.body.appendChild(otherMenu);
+
+  // Open real sidebar chat 3-dot menu (Copy has justify-between SubTrigger class, Rename has plain leaf class)
+  const chatMenu = doc.createElement("div");
+  chatMenu.setAttribute("role", "menu");
+  for (const lbl of ["Переименовать", "Закрепить", "Отметить непрочитанным", "Копировать", "Создать форк", "Архивировать", "Удалить"]) {
+    const it = doc.createElement("div");
+    it.setAttribute("role", "menuitem");
+    it.className = lbl === "Копировать" ? "native-menu-item flex justify-between" : "native-menu-item flex items-center";
+    it.textContent = lbl;
+    chatMenu.appendChild(it);
+  }
+  doc.body.appendChild(chatMenu);
+
+  // Simulate clicking 3-dot button on the inactive chat row
+  for (const fn of Array.from(doc.listeners.get("pointerdown") || [])) {
+    fn({ type: "pointerdown", target: dotsBtn });
+  }
+  await new Promise((r) => setTimeout(r, 70));
+  await flush();
+
+  // Verify non-chat menu stayed untouched
+  assert.equal(otherMenu.querySelector('[data-rudex-download-chat-item="1"]'), null, "Non-chat menu must NOT receive Download chat item");
+
+  // Verify chat menu got Download chat right after Copy, styled from plain Rename (never split apart by justify-between!)
+  const dlItem = chatMenu.querySelector('[data-rudex-download-chat-item="1"]');
+  assert.ok(dlItem, "Chat 3-dot menu must receive Download chat item");
+  assert.equal(dlItem.className, "native-menu-item flex items-center");
+  assert.equal(dlItem.style.justifyContent, "flex-start");
+  assert.equal(dlItem.childNodes.length, 1, "Icon + label must be wrapped in ONE left-aligned flex group");
+  assert.match(dlItem.textContent, /Скачать чат/);
+  const orderedLabels = Array.from(chatMenu.childNodes).map((c) => c.textContent.trim());
+  assert.equal(orderedLabels[orderedLabels.indexOf("Копировать") + 1], "Скачать чат");
+
+  // Click -> exports the clicked inactive chat (otherUuid) with empty domMessages & choosePath=false
+  dlItem.dispatchEvent({ type: "click", target: dlItem, shiftKey: false, preventDefault() {}, stopPropagation() {} });
+  await flush();
+  assert.equal(exported.length, 1);
+  assert.equal(exported[0].chatKey, otherUuid);
+  assert.equal(exported[0].title, "Shutdown Timer After 10 M");
+  assert.equal(exported[0].choosePath, false);
+  assert.deepEqual(exported[0].domMessages, []);
+
+  // Shift+click -> chooses save path
+  dlItem.dispatchEvent({ type: "click", target: dlItem, shiftKey: true, preventDefault() {}, stopPropagation() {} });
+  await flush();
+  assert.equal(exported.length, 2);
+  assert.equal(exported[1].choosePath, true);
+});
+
+test("6.4.9 Sidebar duplicate names never select a chat by recency", t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-chat-names-"));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const { resolveSidebarExportKey: resolve } = loadI18nMainFresh(tmp);
+  const a = crypto.randomUUID(), b = crypto.randomUUID();
+  const chats = { [a]: {title:"Мой план", updatedAt:1}, [b]: {title:"Мой план", updatedAt:20} };
+  assert.deepEqual(resolve({chatKey:a.toUpperCase(),title:"Мой план"}, chats), {key:a});
+  assert.equal(resolve({chatKey:"__new__", title:"Мой   план"}, chats).error, "EXPORT_CHAT_AMBIGUOUS");
+  chats[b].title = "Мой план на завтра";
+  assert.equal(resolve({title:"Мой план…"}, chats).error, "EXPORT_CHAT_AMBIGUOUS");
+  assert.equal(resolve({title:"Мой план..."}, chats).error, "EXPORT_CHAT_AMBIGUOUS");
+  assert.equal(resolve({title:"Мой план на"}, chats).error, "EXPORT_CHAT_NOT_FOUND");
+  assert.equal(resolve({title:"Мой план на завтра и дальше"}, chats).error, "EXPORT_CHAT_NOT_FOUND");
+  assert.deepEqual(resolve({title:"мой ПЛАН"}, chats), {key:a});
+  assert.deepEqual(resolve({title:"Мой план на…"}, chats), {key:b});
+  assert.equal(resolve({chatKey:"wrong", title:"Мой план"}, chats).error, "EXPORT_CHAT_NOT_FOUND");
+});
+
+test("6.4.9 Sidebar export never borrows a different transcript or writes a false success", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-chat-export-"));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const a = crypto.randomUUID(), b = crypto.randomUUID(), c = crypto.randomUUID();
+  const messages = [{role:"user", text:"Привет"}];
+  const fixture = (id) => {
+    const logs = path.join(dir, id, ".system_generated", "logs");
+    fs.mkdirSync(logs, { recursive:true });
+    fs.writeFileSync(path.join(logs, "transcript.jsonl"), JSON.stringify({type:"USER_INPUT",content:messages[0].text}) + "\n");
+  };
+  fixture(b);
+  const find = chatKey => findBrainDirForChat({brainBaseDir:dir,chatKey,domMessages:messages});
+  assert.equal(find(a), null);
+  assert.equal(find("").brainUuid, b);
+  fixture(c);
+  assert.equal(find(""), null);
+  assert.equal(find(b).brainUuid, b);
+  const outPath = path.join(dir, "selected.zip");
+  const opts = {outPath, brainBaseDir:dir, chatKey:a, requireMessages:true};
+  const empty = await buildChatExportArchive(opts);
+  assert.deepEqual(empty, {ok:false, error:"EXPORT_CHAT_EMPTY"});
+  assert.equal(fs.existsSync(outPath), false);
+  const ok = await buildChatExportArchive({...opts,chatKey:b});
+  assert.equal(ok.ok, true);
+  assert.ok(fs.statSync(outPath).size > 0);
+  const saved = fs.readFileSync(outPath);
+  await buildChatExportArchive(opts);
+  assert.deepEqual(fs.readFileSync(outPath), saved);
+});
+
+test("6.4.9 Sidebar reused menu follows the selected row even if button props point elsewhere", async t => {
+  const sent = [];
+  const {doc, flush} = await studioPanel648(t, (key,p) => {
+    if (key === "export-chat-zip") { sent.push(p); return {ok:true}; }
+  });
+  const a = crypto.randomUUID(), b = crypto.randomUUID();
+  function add(tag, parent, attrs = {}, text = "") {
+    const el = doc.createElement(tag);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+    if (text) el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+  const aside = add("aside",doc.body), list = add("ul",aside);
+  const buttons = [a,b,""].map((id,i) => {
+    const row = add("li",list,id ? {"data-conversation-id":id} : {});
+    add("span",row,{},"Тема " + i);
+    const btn = add("button",row,{}, "⋮");
+    if (id) btn.__reactProps$test = {conversationId:id === a ? b : a};
+    return btn;
+  });
+  function menu(labels) {
+    const m = add("div",doc.body,{role:"menu"});
+    for (const label of labels) add("div",m,{role:"menuitem"},label);
+    return m;
+  }
+  const unrelated = menu(["Rename", "Copy", "Delete"]);
+  const chatMenu = menu(["Rename", "Pin", "Copy", "Delete"]);
+  const sel = '[data-rudex-download-chat-item="1"]';
+  async function open(i) {
+    for (const fn of doc.listeners.get("pointerdown") || []) fn({type:"pointerdown",target:buttons[i]});
+    await new Promise(resolve => setTimeout(resolve, 30));
+    await flush();
+    assert.equal(unrelated.querySelector(sel), null);
+    const item = chatMenu.querySelector(sel);
+    assert.ok(item);
+    return item;
+  }
+  const first = await open(0);
+  const second = await open(1);
+  first.dispatchEvent({type:"click", target:first});
+  await flush();
+  assert.equal(sent.length,0);
+  second.dispatchEvent({type:"keydown", key:"Enter", target:second, shiftKey:true});
+  await flush();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].chatKey,b);
+  assert.equal(sent[0].source,"sidebar");
+  assert.equal(sent[0].choosePath,true);
+  const titleOnly = await open(2);
+  titleOnly.dispatchEvent({type:"click",target:titleOnly});
+  await flush();
+  assert.equal(sent[1].chatKey,"__new__");
+  assert.equal(sent[1].title,"Тема 2");
+  assert.deepEqual(sent[1].domMessages,[]);
+  assert.equal(sent[1].modelName,"");
+});
+
+test("6.4.9 Sidebar IPC keeps draft, active window and selected chat separate through ZIP creation", async t => {
+  const { dir, call } = await studioStorage648(t);
+  const a = chat648A, b = chat648B, c = crypto.randomUUID();
+  const chats = {
+    [a]: {title:"Совпадение", updatedAt:1},
+    [b]: {title:"Совпадение", updatedAt:99},
+    [c]: {title:"В каталоге", updatedAt:7},
+  };
+  fs.writeFileSync(path.join(dir, "agy_studio_chats.json"), JSON.stringify({chats}));
+  const payload = {
+    source:"sidebar", title:"Совпадение", chatKey:"__new__", activeChatKey:a,
+    domMessages:[{role:"user", text:"Only in the active window"}],
+  };
+  const submit = opts => call("export-chat-zip", {...payload, ...opts});
+  assert.equal((await submit({})).error, "EXPORT_CHAT_AMBIGUOUS");
+  assert.equal((await submit({title:"В каталоге"})).error, "EXPORT_CHAT_EMPTY");
+  assert.equal((await submit({chatKey:b})).error, "EXPORT_CHAT_EMPTY");
+  assert.equal(fs.readdirSync(dir).filter(n => n.endsWith(".zip")).length,0);
+  const draft = await submit({source:"studio",title:"В каталоге"});
+  assert.equal(draft.ok,true);
+  assert.equal(draft.source,"dom");
+  const logs = path.join(dir, ".gemini","antigravity","brain",b,".system_generated","logs");
+  fs.mkdirSync(logs,{recursive:true});
+  fs.writeFileSync(path.join(logs,"transcript.jsonl"), JSON.stringify({type:"USER_INPUT",content:"Selected conversation"})+"\n");
+  const actual = await submit({chatKey:b});
+  assert.equal(actual.ok,true);
+  assert.equal(actual.source,"disk");
+  assert.equal(actual.brainUuid,b);
+  assert.equal(actual.counts.messages,1);
+  assert.ok(fs.existsSync(actual.zipPath));
+});
+
+async function headerExport649(t) {
+  const sent = [];
+  const {doc, win, panel, flush} = await studioPanel648(t, (key, p) => {
+    if (key === "activate-chat") return {ok:true, chat:{}};
+    if (key === "export-chat-zip") { sent.push(p); return {ok:true}; }
+  });
+  async function visit(uuid) {
+    win.location.pathname = "/chat/" + uuid;
+    panel.pollStream();
+    await flush();
+  }
+  await visit(chat648A);
+  function add(tag, parent, attrs = {}, text = "") {
+    const node = doc.createElement(tag);
+    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (text) node.textContent = text;
+    parent.appendChild(node);
+    return node;
+  }
+  function menu(id, labels = ["Rename", "Mark as unread", "Copy", "Delete"]) {
+    const root = add("div",doc.body,{role:"menu", id});
+    for (const text of labels) add("div",root,{role:"menuitem"},text);
+    return root;
+  }
+  function button(parent, bottom, text = "⋮", attrs = {}) {
+    const btn = add("button",parent,attrs,text);
+    btn.getBoundingClientRect = () => ({left:1300, right:1332, top:bottom-32, bottom, width:32, height:32});
+    return btn;
+  }
+  async function open(btn, key = "") {
+    const type = key ? "keydown" : "pointerdown";
+    for (const fn of doc.listeners.get(type) || []) fn({type,target:btn,key,preventDefault(){},stopPropagation(){}});
+    await new Promise(resolve => setTimeout(resolve, 32));
+    await flush();
+  }
+  const item = menu => menu.querySelector('[data-rudex-download-chat-item="1"]');
+  async function select(el) {
+    el.dispatchEvent({type:"click", target:el, preventDefault(){}, stopPropagation(){}});
+    await flush();
+  }
+  return {sent, visit, add, menu, button, open, item, select, body:doc.body};
+}
+
+test("6.4.9 Header | marked header works outside the top band and a plain ellipsis works at 68px", async t => {
+  const v = await headerExport649(t);
+  const m = v.menu("chat-menu");
+  const header = v.add("div",v.body,{"data-rudex-bg-header":"1"});
+  for (const btn of [v.button(header,93), v.button(v.body,68)]) {
+    await v.open(btn);
+    const el = v.item(m);
+    assert.ok(el);
+    await v.select(el);
+  }
+  assert.deepEqual(v.sent.map(p => p.chatKey), [chat648A, chat648A]);
+  await v.open(v.button(v.body,69));
+  assert.equal(Boolean(v.item(m)),false);
+});
+
+test("6.4.9 Header | ordinary controls and modal actions must not capture the active chat", async t => {
+  const v = await headerExport649(t);
+  const m = v.menu("project-actions", ["Rename","Pin","Delete"]);
+  const modal = v.add("div",v.body,{role:"dialog"});
+  for (const btn of [v.button(v.body,48,"Project settings"), v.button(modal,44),
+                    v.button(v.body,44,"Project",{"aria-haspopup":"menu"}), v.button(v.body,43)]) {
+    await v.open(btn);
+    assert.equal(Boolean(v.item(m)),false);
+  }
+});
+
+test("6.4.9 Header | an explicit menu owner excludes other open menus and a hidden copy", async t => {
+  const v = await headerExport649(t);
+  const m = v.menu("chat-actions");
+  const other = v.menu("unrelated");
+  const btn = v.button(v.body,42,"⋮",{"aria-controls":"chat-actions"});
+  await v.open(btn);
+  assert.ok(v.item(m));
+  assert.equal(Boolean(v.item(other)),false);
+  const original = v.item(m);
+  m.setAttribute("aria-hidden","true");
+  await v.select(original);
+  assert.equal(v.sent.length,0);
+  m.removeAttribute("aria-hidden");
+  btn.removeAttribute("aria-controls");
+  btn.setAttribute("id","owner");
+  m.setAttribute("aria-labelledby","owner");
+  other.setAttribute("aria-labelledby","another-button");
+  await v.open(btn);
+  assert.ok(v.item(m));
+  assert.equal(Boolean(v.item(other)),false);
+});
+
+test("6.4.9 Header | a delayed click after switching chats cannot download the previous chat", async t => {
+  const v = await headerExport649(t);
+  const m = v.menu("chat-actions");
+  const btn = v.button(v.body,48);
+  await v.open(btn);
+  const old = v.item(m);
+  assert.ok(old);
+  await v.visit(chat648B);
+  await v.select(old);
+  assert.equal(v.sent.length,0);
+  await v.open(btn);
+  await v.select(v.item(m));
+  assert.deepEqual(v.sent.map(p => p.chatKey),[chat648B]);
+});
+
+test("6.4.9 Header | keyboard opening uses the same chat for Enter, Space and ArrowDown", async t => {
+  const v = await headerExport649(t);
+  const m = v.menu("chat-actions");
+  const banner = v.add("header",v.body);
+  const btn = v.button(banner,44,"⋮",{"aria-haspopup":"menu"});
+  for (const key of ["Enter", " ", "ArrowDown"]) {
+    await v.open(btn,key);
+    const el = v.item(m);
+    assert.ok(el);
+    await v.select(el);
+  }
+  assert.deepEqual(v.sent.map(p => p.chatKey),[chat648A, chat648A, chat648A]);
+});
+
+test("6.5.0 Antigravity 2.41.1 disconnectedPage.js (hasWindowControls()) patches cleanly with 0 warnings", () => {
+  const vm = require("vm");
+  const { patchDisconnectedPageJs } = require(path.join(SCRIPTS_DIR, "electron-shell.js"));
+  const sample241 = `const crypto = __importStar(require("crypto"));
+const BODY_BUTTON_LABELS = {
+    reconnect: 'Reconnect',
+    stop: 'Stop Server',
+    close: 'Close',
+};
+function disconnectedPageUrl(page, token) {
+    const title = restarting
+        ? 'Restarting…'
+        : connecting
+            ? 'Reconnecting…'
+            : 'Disconnected';
+    const heading = restarting
+        ? \`Restarting the Antigravity server on \${host}…\`
+        : connecting
+            ? \`Reconnecting to \${host}…\`
+            : \`Disconnected from \${host}\`;
+    const details = connecting
+        ? []
+        : (page.detail ?? '').split('\\n').filter((l) => l.trim());
+    const body = restarting
+        ? 'This window opens it again once it has started.'
+        : connecting
+            ? page.serverStopped
+                ? \`Its server on \${host} stopped, and its agents with it.\`
+                : \`Agents keep running on \${host}.\`
+            : page.serverStopped
+                ? \`Its agents on \${host} stopped with it.\`
+                : \`Agents keep running on \${host} unless its server stopped.\`;
+    const action = (name) => \`\${ACTION_ORIGIN}/\${name}?page=\${encodeURIComponent(token)}\`;
+    const spinner = connecting ? '<div class="spinner"></div>' : '';
+    const buttons = bodyActionsOf(page)
+        .map((name) => \`<a class="button\${name === 'reconnect' ? ' primary' : ''}" href="\${action(name)}">\${BODY_BUTTON_LABELS[name]}</a>\`)
+        .join('');
+    const { style: windowControlsStyle, markup: windowControlsMarkup } = hasWindowControls()
+        ? (0, customWindowControls_1.windowControlsHtml)(fg, action)
+        : { style: '', markup: '' };
+    const html = \`<!DOCTYPE html>
+<html lang="en"></html>\`;
+    return html;
+}`;
+  const warns = [];
+  const res = patchDisconnectedPageJs(sample241, warns);
+  assert.equal(warns.length, 0, `Expected 0 warnings on Antigravity 2.41.1 disconnectedPage.js, got: ${JSON.stringify(warns)}`);
+  assert.equal(typeof res, "string");
+  assert.ok(res.includes("getButtonLabels()"));
+  assert.ok(res.includes("hasWindowControls()"));
+  assert.ok(res.includes("Переподключиться"));
+  new vm.Script(res);
+});
+
+test("6.5.0 Antigravity 2.41.1 GVd context-usage-indicator (separate summary var) renders in new chats", () => {
+  const opt = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const sample2411 = [
+    `function GVd({conversationId:a}){var b=EVd(a),c=pk().get("inputComponent")?.showModelUsage===!0,d=iH();a=BV(a);d=d?a:void 0;var [f,g]=(0,H.useState)(!1),h=DVd();a=(0,H.useCallback)(p=>{p&&h();g(p)},[h]);if(!b)return null;var k=Math.round(b.usedFraction*100);return H.createElement("Popover",{open:f},H.createElement("Button",{"data-testid":"context-usage-indicator",fraction:b.usedFraction}),H.createElement("Popup",null,H.createElement("ContextPanel",{summary:b,percent:k}),c&&H.createElement("QuotaPanel",{scope:d})))}`,
+    `function renderComposer(rwa,d,va){return{currentModelConfig:va,sideQuestionControl:void 0,contextUsageIndicator:rwa&&d?H.createElement(GVd,{conversationId:d}):void 0};}`,
+  ].join("\n");
+
+  const patched = opt.patchAntigravityMainBundle(sample2411);
+  assert.equal(patched.changed, true, `Expected 2.41.1 GVd bundle to patch cleanly, got reason=${patched.reason}`);
+  assert.equal(patched.fnName, "GVd");
+  assert.equal(opt.patchAntigravityMainBundle(patched.code).changed, false);
+
+  const lsMap = new Map();
+  let mockUsage = undefined;
+  const ctx = {
+    localStorage: { getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null), setItem: (k, v) => lsMap.set(k, String(v)) },
+    document: { querySelector: () => ({ textContent: "Gemini 4 Neon" }) },
+    EVd: () => mockUsage,
+    pk: () => ({ get: () => ({ showModelUsage: true }) }),
+    iH: () => true,
+    BV: (cid) => (cid ? `loc:${cid}` : "loc:default"),
+    DVd: () => () => {},
+    H: {
+      useState: (init) => [init, () => {}],
+      useCallback: (fn) => fn,
+      createElement: (type, props, ...children) => ({ type, props, children }),
+    },
+  };
+  vm.runInNewContext(`${patched.code}\nglobalThis.__GVd = GVd; globalThis.__renderComposer = renderComposer;`, ctx);
+
+  // Disabled native toggle -> still hidden
+  assert.equal(ctx.__renderComposer(false, undefined, { label: "Gemini 4 Neon" }).contextUsageIndicator, undefined);
+  // Enabled toggle + empty new chat (conversationId: undefined) -> renders indicator + QuotaPanel with default scope!
+  const el = ctx.__renderComposer(true, undefined, { label: "Gemini 4 Neon" }).contextUsageIndicator;
+  assert.equal(el.type, ctx.__GVd);
+  const tree = ctx.__GVd(el.props);
+  assert.equal(tree.type, "Popover");
+  assert.equal(tree.children[0].props["data-testid"], "context-usage-indicator");
+  assert.equal(tree.children[1].children[0].props.summary.usedTokens, 0);
+  assert.equal(tree.children[1].children[0].props.summary.maxTokens, 1000000);
+  assert.equal(tree.children[1].children[1].props.scope, "loc:default");
+});
+
+test("6.5.0 Connect-WS quota replay sends stream:false + CSRF headers and direct HTTP fallback parses 2.41.1 window buckets", async (t) => {
+  const opt = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  // 1) Antigravity 2.41.1 QuotaSummaryBucket uses `window: "5h" | "weekly"` without `refreshWindowLabel`
+  const extracted = opt.extractQuotaFromRpcPayload({
+    response: {
+      groups: [
+        {
+          displayName: "Gemini",
+          buckets: [
+            { bucketId: "b1", window: "5h", remainingFraction: 0.69 },
+            { bucketId: "b2", window: "weekly", remainingFraction: 0.32 },
+          ],
+        },
+        {
+          displayName: "Claude / GPT",
+          buckets: [
+            { bucketId: "b3", window: "5h", remainingFraction: 0.84 },
+            { bucketId: "b4", window: "7d", remainingFraction: 0.51 },
+          ],
+        },
+      ],
+    },
+  }, Date.now(), "ru");
+  assert.ok(extracted);
+  assert.equal(extracted.isAuthoritative, true);
+  assert.equal(extracted.gemini.fiveHourRem, 69);
+  assert.equal(extracted.gemini.weeklyRem, 32);
+  assert.equal(extracted.claudeGpt.fiveHourRem, 84);
+  assert.equal(extracted.claudeGpt.weeklyRem, 51);
+
+  // 2) Connect-WS replay includes stream:false and x-codeium-csrf-token + Content-Type headers
+  const scriptSrc = opt.buildMainWorldVoicePatchScript({ locale: "ru" });
+  const wsSent = [];
+  const posted = [];
+  const listeners = new Map();
+  class FakeWS {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this._onmsg = null;
+    }
+    get onmessage() { return this._onmsg; }
+    set onmessage(fn) { this._onmsg = fn; }
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      if (listeners.has(type)) listeners.get(type).delete(fn);
+    }
+    send(data) {
+      wsSent.push(data);
+      const parsed = JSON.parse(data);
+      if (parsed.streamId && String(parsed.streamId).startsWith("rudex-q-")) {
+        const reply = JSON.stringify({
+          streamId: parsed.streamId,
+          type: "data",
+          payload: {
+            response: {
+              groups: [{ displayName: "Gemini", buckets: [{ bucketId: "b1", window: "5h", remainingFraction: 0.68 }, { bucketId: "b2", window: "weekly", remainingFraction: 0.31 }] }],
+            },
+          },
+        });
+        if (this._onmsg) this._onmsg({ data: reply });
+        if (this._onmsg) this._onmsg({ data: JSON.stringify({ streamId: parsed.streamId, type: "end" }) });
+      }
+    }
+  }
+  const winMsgs = [];
+  const fetchCalls = [];
+  const sandbox = {
+    window: null,
+    location: { protocol: "https:", origin: "https://127.0.0.1:54321", href: "https://127.0.0.1:54321/" },
+    navigator: { userAgent: "Windows", onLine: true },
+    WebSocket: FakeWS,
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, init });
+      const bodyTxt = JSON.stringify({
+        response: {
+          groups: [{ displayName: "Gemini", buckets: [{ bucketId: "b1", window: "5h", remainingFraction: 0.67 }, { bucketId: "b2", window: "weekly", remainingFraction: 0.30 }] }],
+        },
+      });
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        clone() { return { text: async () => bodyTxt }; },
+      };
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    DataView,
+    ArrayBuffer,
+    console,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.__APP_CONFIG__ = { csrfToken: "csrf-live-token-2411" };
+  sandbox.addEventListener = (type, fn) => { if (type === "message") winMsgs.push(fn); };
+  sandbox.removeEventListener = () => {};
+  sandbox.postMessage = (msg) => { posted.push(msg); };
+  vm.createContext(sandbox);
+  vm.runInContext(scriptSrc, sandbox);
+  t.after(() => { try { sandbox.__RUDEX_VOICE_PATCH__ && sandbox.__RUDEX_VOICE_PATCH__.disable(); } catch {} });
+  const vmWin = vm.runInContext("window", sandbox);
+
+  // Trigger direct same-origin HTTP fallback BEFORE any WebSocket opens (cold boot!)
+  for (const fn of winMsgs) fn({ source: vmWin, origin: sandbox.location.origin, data: { __rudexVoice: "request-quota-refresh", payload: {} } });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fetchCalls.length, 1, "Cold boot without WS should use direct same-origin HTTP RetrieveUserQuotaSummary");
+  assert.equal(fetchCalls[0].url, "https://127.0.0.1:54321/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary");
+  assert.equal(fetchCalls[0].init.headers["x-codeium-csrf-token"], "csrf-live-token-2411");
+  assert.equal(fetchCalls[0].init.headers["Connect-Protocol-Version"], "1");
+  assert.equal(JSON.parse(fetchCalls[0].init.body).forceRefresh, true);
+  assert.ok(posted.some((m) => m.__rudexVoice === "quota-rpc" && m.payload.gemini && m.payload.gemini.fiveHourRem === 67 && m.payload.isAuthoritative === true));
+
+  // Now open Connect-WS and send an unrelated start frame carrying headers -> replay must send stream:false + headers
+  const ws = new sandbox.WebSocket("wss://127.0.0.1:54321/connect-websocket");
+  ws.onmessage = () => {};
+  ws.send(JSON.stringify({
+    streamId: "init-1",
+    type: "start",
+    procedure: "/exa.language_server_pb.LanguageServerService/GetMendelFlags",
+    stream: false,
+    headers: { "Content-Type": ["application/json"], "x-codeium-csrf-token": ["csrf-ws-old"], "x-host-client": ["antigravity"] },
+    payload: {},
+  }));
+  wsSent.length = 0;
+  for (const fn of winMsgs) fn({ source: vmWin, origin: sandbox.location.origin, data: { __rudexVoice: "request-quota-refresh", payload: {} } });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(wsSent.length, 1);
+  const replayed = JSON.parse(wsSent[0]);
+  assert.equal(replayed.procedure, "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary");
+  assert.equal(replayed.stream, false);
+  assert.deepEqual(replayed.headers["Content-Type"], ["application/json"]);
+  assert.deepEqual(replayed.headers["x-codeium-csrf-token"], ["csrf-live-token-2411"]);
+  assert.deepEqual(replayed.headers["x-host-client"], ["antigravity"]);
+  assert.equal(replayed.payload.forceRefresh, true);
+  assert.ok(posted.some((m) => m.__rudexVoice === "quota-rpc" && m.payload.gemini && m.payload.gemini.fiveHourRem === 68 && m.payload.isAuthoritative === true));
+});
+
+test("6.5.0 Account switching over Connect-WS (AuthLogout -> Login -> Account B) and passive ClaimBankedQuotaReset", async (t) => {
+  const opt = require(path.join(RES_DIR, "rudex-optimizer.js"));
+  const scriptSrc = opt.buildMainWorldVoicePatchScript({ locale: "ru" });
+  const wsSent = [];
+  const posted = [];
+  const winMsgs = [];
+  class FakeWS {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this._onmsg = null;
+    }
+    get onmessage() { return this._onmsg; }
+    set onmessage(fn) { this._onmsg = fn; }
+    addEventListener() {}
+    removeEventListener() {}
+    send(data) {
+      wsSent.push(JSON.parse(data));
+    }
+  }
+  const sandbox = {
+    location: { protocol: "https:", origin: "https://127.0.0.1:54322", href: "https://127.0.0.1:54322/" },
+    navigator: { userAgent: "Windows", onLine: true },
+    WebSocket: FakeWS,
+    fetch: async () => ({ ok: false, status: 404, headers: { get: () => "application/json" }, clone: () => ({ text: async () => "" }) }),
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    DataView,
+    ArrayBuffer,
+    console,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.addEventListener = (type, fn) => { if (type === "message") winMsgs.push(fn); };
+  sandbox.removeEventListener = () => {};
+  sandbox.postMessage = (msg) => { posted.push(msg); };
+  vm.createContext(sandbox);
+  vm.runInContext(scriptSrc, sandbox);
+  t.after(() => { try { sandbox.__RUDEX_VOICE_PATCH__ && sandbox.__RUDEX_VOICE_PATCH__.disable(); } catch {} });
+  const vmWin = vm.runInContext("window", sandbox);
+
+  const ws = new sandbox.WebSocket("wss://127.0.0.1:54322/connect-websocket");
+  ws.onmessage = () => {};
+
+  // 1) Signed in as Account A (alice@gmail.com)
+  ws.send(JSON.stringify({ streamId: "s-a", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/GetUserStatus", stream: false, payload: {} }));
+  ws.onmessage({ data: JSON.stringify({ streamId: "s-a", type: "data", payload: { userStatus: { email: "alice@gmail.com" } } }) });
+  assert.ok(posted.some((m) => m.__rudexVoice === "account-changed" && m.payload.email === "alice@gmail.com" && m.payload.signedOut === false));
+
+  // 2) AuthLogout over Connect-WS must immediately emit signedOut:true
+  posted.length = 0;
+  ws.send(JSON.stringify({ streamId: "s-out", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/AuthLogout", stream: false, payload: {} }));
+  assert.ok(posted.some((m) => m.__rudexVoice === "account-changed" && m.payload.signedOut === true && m.payload.prevEmail === "alice@gmail.com"));
+
+  // 3) Login returns authResult.hasValidAuth:true (even without email yet) -> clears signedOut
+  posted.length = 0;
+  ws.send(JSON.stringify({ streamId: "s-in", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/Login", stream: false, payload: {} }));
+  ws.onmessage({ data: JSON.stringify({ streamId: "s-in", type: "data", payload: { authResult: { hasValidAuth: true } } }) });
+  assert.ok(posted.some((m) => m.__rudexVoice === "account-changed" && m.payload.signedOut === false));
+
+  // 4) Account B email arrives via FetchUserInfo -> binds bob@gmail.com
+  posted.length = 0;
+  ws.send(JSON.stringify({ streamId: "s-b", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/FetchUserInfo", stream: false, payload: {} }));
+  ws.onmessage({ data: JSON.stringify({ streamId: "s-b", type: "data", payload: { userInfo: { email: "bob@gmail.com" } } }) });
+  assert.ok(posted.some((m) => m.__rudexVoice === "account-changed" && m.payload.email === "bob@gmail.com" && m.payload.signedOut === false));
+
+  // 5) ClaimBankedQuotaReset updates quota passively but is NEVER replayed on request-quota-refresh!
+  posted.length = 0;
+  wsSent.length = 0;
+  ws.send(JSON.stringify({ streamId: "s-claim", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/ClaimBankedQuotaReset", stream: false, payload: { resetId: "r1" } }));
+  ws.onmessage({
+    data: JSON.stringify({
+      streamId: "s-claim",
+      type: "data",
+      payload: {
+        response: {
+          quotaSummary: {
+            groups: [{ displayName: "Gemini", buckets: [{ bucketId: "b1", window: "5h", remainingFraction: 1.0 }, { bucketId: "b2", window: "weekly", remainingFraction: 0.92 }] }],
+          },
+        },
+      },
+    }),
+  });
+  assert.ok(posted.some((m) => m.__rudexVoice === "quota-rpc" && m.payload.gemini && m.payload.gemini.fiveHourRem === 100 && m.payload.gemini.weeklyRem === 92));
+  wsSent.length = 0;
+  for (const fn of winMsgs) fn({ source: vmWin, origin: sandbox.location.origin, data: { __rudexVoice: "request-quota-refresh", payload: {} } });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(wsSent.some((f) => /ClaimBankedQuotaReset/i.test(String(f.procedure || ""))), false, "Mutating ClaimBankedQuotaReset must never be replayed");
+  assert.ok(wsSent.some((f) => /RetrieveUserQuotaSummary$/i.test(String(f.procedure || "")) && f.stream === false), "Replay must use read-only RetrieveUserQuotaSummary");
 });

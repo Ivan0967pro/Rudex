@@ -246,9 +246,17 @@ function createMockAdbServer(initialOpts = {}) {
       return { out: cmd + "\n", rc: 0, splitUtf8: true };
     }
     if (cmd.includes("rm -f") || cmd.includes("rm -rf")) {
-      const m = /'([^']+)'/.exec(cmd);
+      const m = /'([^']+)'/.exec(cmd) || /rm\s+-r?f\s+(\S+)/.exec(cmd);
       if (m) state.files.delete(m[1]);
       return { out: "", rc: 0 };
+    }
+    const scFile = /screencap\s+-p\s+(\/data\/local\/tmp\/\S+)/.exec(cmd);
+    if (scFile) {
+      if (state.filePullPngBuffer) {
+        state.files.set(scFile[1], { data: state.filePullPngBuffer, mode: 0o100644, mtime: Math.floor(Date.now() / 1000) });
+        return { out: "", rc: 0 };
+      }
+      return { out: "", rc: 1 };
     }
     return { out: "DONE\n", rc: 0 };
   }
@@ -2312,3 +2320,218 @@ test("phone_devices warms at most three online devices concurrently and preserve
     await mock.stop();
   }
 });
+
+// TV regression cases use only the loopback fixture and generated frames.
+async function withMockTv(check) {
+  const mock = createMockAdbServer({ pngBuffer: makeSyntheticPng(240, 136, 0) });
+  const port = await mock.start();
+  const engine = phone.createPhoneEngine({ adbPort: port, autoStartDaemon: false, imageBackend: "none" });
+  mock.state.uiaMode = "idle_timeout";
+  try {
+    await check((name, args) => engine.executeTool(name, args), mock.state);
+  } finally {
+    await engine.destroy();
+    await mock.stop();
+  }
+}
+
+test("TV | successful action, invalid capture, then empty UI do not imply an available frame", () =>
+  withMockTv(async (call, state) => {
+    state.pngBuffer = Buffer.from("invalid image");
+    const launch = await call("phone_run", { script: "key RIGHT", post_observe: "screen", post_wait_ms: 0 });
+    assert.equal(launch.ok, true);
+    assert.equal(launch.post_observe_ok, false);
+    assert.equal(launch.post_observe_error.error, "SCREENCAP_INVALID");
+    assert.match(launch.verification_hint, /before repeating/i);
+    assert.equal(launch._mcpContent, undefined);
+    const ui = await call("phone_observe", { mode: "ui" });
+    assert.equal(ui.uia_status, "idle_timeout");
+    assert.equal(ui.node_count, 0);
+    assert.equal(ui.screen, undefined);
+    assert.equal(ui._mcpContent, undefined);
+    assert.match(ui.ocr_hint, /no UI nodes or image/i);
+    assert.doesNotMatch(ui.ocr_hint, /inline screenshot|attached image/i);
+    assert.equal(state.shellCommands.filter(c => c.includes("input keyevent")).length, 1);
+  }));
+
+test("TV | observation status and failed check survive a long result prefix", () =>
+  withMockTv(async (call, state) => {
+    state.pngBuffer = Buffer.alloc(0);
+    const res = await call("phone_run", {
+      steps: Array.from({length: 48}, () => ({ action: "observe", mode: "ui" })),
+      post_observe: "screen", post_wait_ms: 0,
+    });
+    const text = JSON.stringify(res);
+    assert.ok(text.length > 4096);
+    assert.match(text.slice(0, 512), /"post_observe_ok":false/);
+    assert.match(text.slice(0, 512), /SCREENCAP_INVALID/);
+    assert.match(text.slice(0, 512), /verification_hint/);
+    assert.equal(res.results.length, 48);
+  }));
+
+test("TV | a UI-only post check can run successfully and still return no evidence", () =>
+  withMockTv(async (call, state) => {
+    const args = { script: "wait 1", post_observe: "ui", post_wait_ms: 0 };
+    const empty = await call("phone_run", args);
+    assert.equal(empty.post_observe_ok, true);
+    assert.equal(empty.post_observe.node_count, 0);
+    assert.match(empty.verification_hint, /No fresh UI/);
+    state.uiaMode = "ok";
+    const good = await call("phone_run", args);
+    assert.ok(good.post_observe.node_count > 0);
+    assert.equal(good.verification_hint, undefined);
+    assert.equal(good.post_observe.ocr_hint, undefined);
+    const miss = await call("phone_observe", { mode: "ui", filter: "NO_SUCH_TV_CHANNEL" });
+    assert.match(miss.ocr_hint, /filter/);
+    assert.equal(miss._mcpContent, undefined);
+  }));
+
+test("TV | image, metadata, saved file and skipped frame get distinct hints", () =>
+  withMockTv(async (call) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-tv-"));
+    try {
+      const shown = await call("phone_observe", { mode: "auto" });
+      assert.equal(shown._mcpContent[1].type, "image");
+      assert.match(JSON.parse(shown._mcpContent[0].text).ocr_hint, /attached image/);
+      const hidden = await call("phone_observe", { mode: "both", inline: false });
+      assert.equal(hidden._mcpContent, undefined);
+      assert.match(hidden.ocr_hint, /metadata/);
+      const file = path.join(dir, "tv.png");
+      const saved = await call("phone_observe", { mode: "auto", inline: false, save_path: file });
+      assert.ok(fs.existsSync(file));
+      assert.equal(saved.screen.saved_path, file);
+      assert.match(saved.ocr_hint, /saved_path/);
+      const same = await call("phone_observe", { mode: "auto", only_if_changed: true });
+      assert.equal(same.screen.changed, false);
+      assert.equal(same._mcpContent, undefined);
+      assert.match(same.ocr_hint, /only_if_changed=false/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }));
+
+test("TV | later observation supersedes earlier image guidance within a batch", () =>
+  withMockTv(async (call) => {
+    for (const tail of [{script: "observe auto; observe ui"}, {script: "observe auto", post_observe: "ui", post_wait_ms: 0}]) {
+      const res = await call("phone_run", tail);
+      assert.equal(res._mcpContent, undefined);
+      assert.match(res.results[0].observe.ocr_hint, /omitted/i);
+      assert.doesNotMatch(JSON.stringify(res), /attached image/);
+    }
+    const good = await call("phone_run", { script: "wait 1", post_observe: "auto", post_wait_ms: 0 });
+    assert.equal(good._mcpContent[1].type, "image");
+    assert.equal(good._data.verification_hint, undefined);
+  }));
+
+test("TV | structured steps explain action and command and never silently run malformed input", () =>
+  withMockTv(async (call, state) => {
+    const schema = phone.getToolsSchema().find(t => t.name === "phone_run").inputSchema.properties.steps;
+    assert.equal(schema.items.properties.action.type, "string");
+    assert.equal(schema.items.properties.command.type, "string");
+    const wrong = await call("phone_run", { steps: [{ type: "shell", cmd: "date" }] });
+    assert.equal(wrong.ok, false);
+    assert.equal(wrong.results[0].error_code, "INVALID_ARGS");
+    assert.match(wrong.results[0].error, /steps\[\]\.action/);
+    assert.throws(() => phone.parsePhoneDsl("shell date; date"), /action and command/);
+    assert.equal(state.shellCommands.length, 0);
+    const good = await call("phone_run", { steps: [{ action: "shell", command: "date" }] });
+    assert.equal(good.ok, true);
+    assert.equal(good.verification_hint, undefined);
+    assert.equal(state.shellCommands.length, 1);
+  }));
+
+test("TV | muting a session hint leaves Android enabled and respects read-only and real shutdown", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-tv-hint-"));
+  const hook = path.resolve(__dirname, "..", "skills", "rudex", "scripts", "rudex-hook.js");
+  let step = 0;
+  function start(cfg) {
+    fs.writeFileSync(path.join(dir, "rudex_phone_config.json"), JSON.stringify(cfg));
+    const r = cp.spawnSync(process.execPath, [hook, "--event=SessionStart"], {
+      env: { ...process.env, AGY_STUDIO_USER_DATA: dir, RUDEX_PLUGIN_DIR: dir, RUDEX_SKIP_AUTO_REPATCH: "1" },
+      input: JSON.stringify({ hookEventName: "SessionStart", conversationId: "tv-test", initialNumSteps: ++step }),
+      encoding: "utf8", windowsHide: true, timeout: 8000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return (JSON.parse(r.stdout).injectSteps || []).map(x => x.systemMessage?.systemMessage || "")
+      .filter(x => x.startsWith("[Rudex Phone")).join(" ");
+  }
+  try {
+    fs.writeFileSync(path.join(dir, "mcp_config.json"), JSON.stringify({ mcpServers: { phone: {} } }));
+    const normal = { enabled: true, readOnly: false, autoInjectHint: true };
+    const muted = { ...normal, autoInjectHint: false };
+    const text = start(normal);
+    assert.match(text, /rudex_phone/);
+    assert.doesNotMatch(text, /ALWAYS|read-only/i);
+    assert.equal(start(muted), "");
+    assert.equal(start(muted), "");
+    assert.equal(start(normal), text);
+    assert.match(start({ ...normal, readOnly: true }), /read-only/i);
+    assert.equal(start(muted), "");
+    assert.match(start({ ...muted, enabled: false }), /Rudex Phone: OFF/);
+    assert.equal(start({ ...muted, enabled: false }), "");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("TV | 6.4.9 captureScreen trims stderr prefix and falls back to /data/local/tmp file-pull when exec:screencap fails", async () => {
+  const validPng = makeSyntheticPng(240, 136, 42);
+  // 1) Stderr warning prefix before PNG header -> exec_trimmed
+  await withMockTv(async (call, state) => {
+    state.pngBuffer = Buffer.concat([Buffer.from("WARNING: linker: display warning\n"), validPng]);
+    const obs = await call("phone_observe", { mode: "screen", inline: false });
+    assert.equal(obs.screen.capture_method, "exec_trimmed");
+    assert.deepEqual(obs.screen.physical_size, [240, 136]);
+  });
+
+  // 2) Truncated/corrupted exec:screencap -p (Android TV quirk) -> automatic file_pull + temp cleanup
+  await withMockTv(async (call, state) => {
+    state.pngBuffer = Buffer.from("corrupted-tv-exec-stream-23471-bytes");
+    state.filePullPngBuffer = validPng;
+    const obs = await call("phone_observe", { mode: "screen", inline: false });
+    assert.equal(obs.screen.capture_method, "file_pull");
+    assert.deepEqual(obs.screen.physical_size, [240, 136]);
+    assert.ok(state.shellCommands.some((c) => c.includes("screencap -p /data/local/tmp/.rudex_cap_")));
+    assert.ok(state.shellCommands.some((c) => c.includes("rm -f /data/local/tmp/.rudex_cap_")));
+    // Verify temp file was cleaned up from mock device
+    assert.equal(Array.from(state.files.keys()).some((k) => k.includes(".rudex_cap_")), false);
+  });
+
+  // 3) readOnly mode does NOT write temp files on device -> still returns SCREENCAP_INVALID
+  const mock = createMockAdbServer({ pngBuffer: Buffer.from("corrupted-tv-stream") });
+  mock.state.filePullPngBuffer = validPng;
+  const port = await mock.start();
+  const roEngine = phone.createPhoneEngine({ adbPort: port, autoStartDaemon: false, imageBackend: "none", config: { readOnly: true } });
+  try {
+    await assert.rejects(
+      () => roEngine.executeTool("phone_observe", { mode: "screen", inline: false }),
+      /No usable screenshot/
+    );
+    assert.equal(mock.state.shellCommands.some((c) => c.includes("screencap -p /data/local/tmp/.rudex_cap_")), false);
+  } finally {
+    await roEngine.destroy();
+    await mock.stop();
+  }
+});
+
+test("TV | 6.4.9 truncated body, false header and missing IEND cannot be shown as complete frames", () => {
+  const img = makeSyntheticPng(240, 136, 0);
+  for (const n of [24, 33, 61, img.length - 12, img.length - 1]) {
+    assert.equal(phone.extractValidPngBuffer(img.subarray(0, n)), null);
+  }
+  const bad = Buffer.from(img);
+  bad[5] = 0;
+  assert.equal(phone.extractValidPngBuffer(bad), null);
+  const missingData = Buffer.concat([img.subarray(0, 33), img.subarray(-12)]);
+  assert.equal(phone.extractValidPngBuffer(missingData), null);
+  const framed = Buffer.concat([Buffer.alloc(4095), img, Buffer.from("trailer")]);
+  assert.deepEqual(phone.extractValidPngBuffer(framed), { buf: img, trimmedBytes: 4095 });
+  assert.equal(phone.extractValidPngBuffer(Buffer.concat([Buffer.alloc(4096), img])), null);
+});
+
+test("TV | 6.4.9 a failed partial capture never returns an inline image", () =>
+  withMockTv(async (call, state) => {
+    state.pngBuffer = state.pngBuffer.subarray(0, 33);
+    const res = await call("phone_run", { script: "wait 1", post_observe: "screen", post_wait_ms: 0 });
+    assert.equal(res.ok, true);
+    assert.equal(res.post_observe_ok, false);
+    assert.equal(res.post_observe_error.error, "SCREENCAP_INVALID");
+    assert.equal(res._mcpContent, undefined);
+    assert.match(res.verification_hint, /before repeating/);
+  }));

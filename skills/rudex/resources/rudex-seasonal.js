@@ -837,6 +837,10 @@ function createAutumnLeavesEngine(opts) {
   };
   const getTargetFrameIntervalMs = (wallNow) => {
     const mode = config.fpsMode || "auto";
+    // Only Auto trades smoothness for power while the editor is busy.
+    if (mode === "120") return 0;
+    if (mode === "60") return BOOST_FRAME_MS;
+    if (mode === "30") return IDLE_FRAME_MS;
     // Adaptively ease high-FPS canvas redraws to 30fps while actively scrolling or agent-streaming
     // (unless pointer is directly interacting with the composer), eliminating compositor & GPU contention.
     const root = doc && doc.documentElement;
@@ -846,10 +850,7 @@ function createAutumnLeavesEngine(opts) {
       (root.getAttribute("data-rudex-scrolling") === "1" || root.getAttribute("data-rudex-streaming") === "1")
     );
     const pointerRecentlyMoved = pointer.active && pointer.lastMoveMs > 0 && (wallNow - pointer.lastMoveMs) < 550;
-    if (isBusyUi && !pointerRecentlyMoved) return IDLE_FRAME_MS;
-    if (mode === "120") return 0; // Native display refresh rate (120/144/240 Hz)
-    if (mode === "60") return BOOST_FRAME_MS;
-    if (mode === "30") return IDLE_FRAME_MS;
+    if (mode === "auto" && isBusyUi && !pointerRecentlyMoved) return IDLE_FRAME_MS;
     return wallNow < boostUntilMs ? BOOST_FRAME_MS : IDLE_FRAME_MS;
   };
   const CORNER_TR_W = 168;
@@ -6653,6 +6654,7 @@ function createAutumnLeavesEngine(opts) {
       mode: config.mode,
       count: targets.size,
       renderedFrames,
+      targetIntervalMs: getTargetFrameIntervalMs(nowMs()),
       reducedMotion,
       pausedByBlur: isBlurPaused(),
       rafRunning: rafId !== null,
