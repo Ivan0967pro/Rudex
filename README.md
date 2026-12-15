@@ -368,4 +368,11 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-<sub>Лицензия [MIT](LICENSE) · Идея и руководство: [Ivan0967pro](https://github.com/Ivan0967pro) · Код и аудит при участии <strong>Gemini</strong> (Google Antigravity). Независимый open-source проект, не связанный с Google LLC.</sub>
+## Контрибьюторы и благодарности
+
+- **[Ivan0967pro](https://github.com/Ivan0967pro)** — идея, архитектура и развитие Rudex.
+- **[Max (@lenentwin)](https://github.com/lenentwin)** — автор [lenentwin/edit-skill](https://github.com/lenentwin/edit-skill) (MIT): принципы видеомонтажа, 7-слойная композиция, Beatmap v2, GLSL-шейдеры и базовые Remotion-компоненты легли в основу модуля `rudex-edit` (подробнее в [THIRD_PARTY_NOTICES.md](skills/rudex-edit/THIRD_PARTY_NOTICES.md)).
+
+---
+
+<sub>Лицензия [MIT](LICENSE) · Идея и руководство: [Ivan0967pro](https://github.com/Ivan0967pro) · Модуль монтажа при вкладе [lenentwin](https://github.com/lenentwin) · Код и аудит при участии <strong>Gemini</strong> (Google Antigravity). Независимый open-source проект, не связанный с Google LLC.</sub>

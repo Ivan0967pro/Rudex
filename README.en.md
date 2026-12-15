@@ -272,4 +272,11 @@ Autonomous direct live quota refreshes with Antigravity's native loading spinner
 
 ---
 
-<sub>[MIT License](LICENSE) · Idea & direction: [Ivan0967pro](https://github.com/Ivan0967pro) · Code & audits with <strong>Gemini</strong> (Google Antigravity). Independent open-source project, not affiliated with Google LLC.</sub>
+## Contributors & Credits
+
+- **[Ivan0967pro](https://github.com/Ivan0967pro)** — creator, direction, and maintenance of Rudex.
+- **[Max (@lenentwin)](https://github.com/lenentwin)** — author of [lenentwin/edit-skill](https://github.com/lenentwin/edit-skill) (MIT): video editing craft principles, 7-layer compositing architecture, Beatmap v2 spec, GLSL shaders, and core Remotion components adapted into `rudex-edit` (see [THIRD_PARTY_NOTICES.md](skills/rudex-edit/THIRD_PARTY_NOTICES.md)).
+
+---
+
+<sub>[MIT License](LICENSE) · Idea & direction: [Ivan0967pro](https://github.com/Ivan0967pro) · Video editing module credits: [lenentwin](https://github.com/lenentwin) · Code & audits with <strong>Gemini</strong> (Google Antigravity). Independent open-source project, not affiliated with Google LLC.</sub>
