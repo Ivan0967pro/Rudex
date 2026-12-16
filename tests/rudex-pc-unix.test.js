@@ -1114,7 +1114,7 @@ test("v644 regressions: desktop_observe defaults (compact/inline/path/invalid vi
     const customPath = path.join(tmp, "custom-shot.png");
     const shotPath = eng.executeTool("desktop_observe", { view: "screenshot", path: customPath, inline: false });
     assert.equal(shotPath.ok, true);
-    assert.equal(path.resolve(shotPath.path), path.resolve(customPath));
+    assert.equal(fs.realpathSync(shotPath.path), fs.realpathSync(customPath));
     assert.ok(fs.existsSync(customPath));
     const badShotPath = eng.executeTool("desktop_observe", { view: "screenshot", path: path.join(REPO_ROOT, "..", "outside.png") });
     assert.equal(badShotPath.ok, false);

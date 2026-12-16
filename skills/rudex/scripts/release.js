@@ -293,7 +293,7 @@ function extractChangelogNotes(repoRoot, version) {
   if (!header) return `Rudex v${version}`;
   const idx = text.indexOf(header);
   const rest = text.slice(idx + header.length);
-  const nextSec = rest.search(/\r?\n---\r?\n|\r?\n##\s+/);
+  const nextSec = rest.search(/\r?\n---\r?\n|\r?\n##\s+|\r?\n<details>/i);
   const body = (nextSec === -1 ? rest : rest.slice(0, nextSec)).trim();
   return body || `Rudex v${version}`;
 }
