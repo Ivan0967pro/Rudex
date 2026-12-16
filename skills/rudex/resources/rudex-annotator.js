@@ -433,6 +433,19 @@ function createScreenshotAnnotator(options) {
     }
   }
 
+  let committedLayerCanvas = null;
+  let committedLayerKey = "";
+
+  function invalidateCommittedLayer() {
+    committedLayerKey = "";
+  }
+
+  function releaseCommittedLayer() {
+    committedLayerKey = "";
+    releaseCanvasBuffer(committedLayerCanvas);
+    committedLayerCanvas = null;
+  }
+
   function redrawCanvas() {
     if (!canvasEl || !st.baseImage) return;
     const img = st.baseImage;
@@ -450,15 +463,54 @@ function createScreenshotAnnotator(options) {
     if (canvasEl.width !== cw || canvasEl.height !== ch) {
       canvasEl.width = cw;
       canvasEl.height = ch;
+      invalidateCommittedLayer();
     }
     const ctx = canvasEl.getContext("2d");
     if (!ctx) return;
     ctx.imageSmoothingEnabled = true;
     try { ctx.imageSmoothingQuality = "high"; } catch (_e) {}
-    ctx.clearRect(0, 0, cw, ch);
-    ctx.drawImage(img, 0, 0, cw, ch);
-    for (let i = 0; i < st.strokes.length; i += 1) {
-      annDrawStroke(ctx, st.strokes[i]);
+    // Offscreen committed-stroke layer cache: while live-dragging a stroke, blit committed base+strokes in 1 drawImage
+    const lastStroke = st.strokes.length > 0 ? st.strokes[st.strokes.length - 1] : null;
+    const layerKey = `${st.captureSeq}:${cw}x${ch}:${st.strokes.length}:${lastStroke ? (lastStroke.id || lastStroke.type || "") : ""}`;
+    const canOffscreen = Boolean(doc && typeof doc.createElement === "function" && typeof ctx.drawImage === "function");
+    if (canOffscreen) {
+      if (!committedLayerCanvas) {
+        committedLayerCanvas = doc.createElement("canvas");
+      }
+      if (committedLayerCanvas && (committedLayerCanvas.width !== cw || committedLayerCanvas.height !== ch)) {
+        committedLayerCanvas.width = cw;
+        committedLayerCanvas.height = ch;
+        committedLayerKey = "";
+      }
+      const cctx = committedLayerCanvas && typeof committedLayerCanvas.getContext === "function"
+        ? committedLayerCanvas.getContext("2d")
+        : null;
+      if (cctx) {
+        if (committedLayerKey !== layerKey) {
+          cctx.imageSmoothingEnabled = true;
+          try { cctx.imageSmoothingQuality = "high"; } catch (_e) {}
+          cctx.clearRect(0, 0, cw, ch);
+          cctx.drawImage(img, 0, 0, cw, ch);
+          for (let i = 0; i < st.strokes.length; i += 1) {
+            annDrawStroke(cctx, st.strokes[i]);
+          }
+          committedLayerKey = layerKey;
+        }
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.drawImage(committedLayerCanvas, 0, 0, cw, ch);
+      } else {
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.drawImage(img, 0, 0, cw, ch);
+        for (let i = 0; i < st.strokes.length; i += 1) {
+          annDrawStroke(ctx, st.strokes[i]);
+        }
+      }
+    } else {
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.drawImage(img, 0, 0, cw, ch);
+      for (let i = 0; i < st.strokes.length; i += 1) {
+        annDrawStroke(ctx, st.strokes[i]);
+      }
     }
     if (st.drawing) {
       annDrawStroke(ctx, st.drawing);
@@ -671,6 +723,7 @@ function createScreenshotAnnotator(options) {
     st.undoStack = [];
     st.redoStack = [];
     st.zoom = 1;
+    releaseCommittedLayer();
     releaseCanvasBuffer(canvasEl);
     canvasEl = null;
     stageEl = null;
@@ -1009,6 +1062,7 @@ function createScreenshotAnnotator(options) {
     } else {
       st.strokes.pop();
     }
+    invalidateCommittedLayer();
     redrawCanvas();
     updateUndoRedoButtons();
   }
@@ -1020,6 +1074,7 @@ function createScreenshotAnnotator(options) {
     if (st.undoStack.length > 60) st.undoStack.shift();
     const next = st.redoStack.pop();
     st.strokes = Array.isArray(next) ? next : st.strokes.concat([next]);
+    invalidateCommittedLayer();
     redrawCanvas();
     updateUndoRedoButtons();
   }
@@ -1029,6 +1084,7 @@ function createScreenshotAnnotator(options) {
     cancelDrawRaf();
     pushStrokeSnapshot();
     st.strokes = [];
+    invalidateCommittedLayer();
     redrawCanvas();
     updateUndoRedoButtons();
   }

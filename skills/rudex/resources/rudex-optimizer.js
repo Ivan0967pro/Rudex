@@ -3510,7 +3510,15 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     if (isPatchDisabled()) return;
     if (kind === "opt-config" && ev.data.payload && typeof ev.data.payload === "object") {
       const wasVoiceActive = isVoiceOptActive();
-      cfg = Object.assign({}, cfg, ev.data.payload);
+      // Security: explicitly exclude workletSource from postMessage config updates so same-origin scripts
+      // cannot inject arbitrary JS into AudioWorkletGlobalScope via Trusted Types blob minting.
+      const safePatch = {};
+      const srcPatch = ev.data.payload;
+      for (const k in srcPatch) {
+        if (!Object.prototype.hasOwnProperty.call(srcPatch, k) || k === "workletSource" || k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        safePatch[k] = srcPatch[k];
+      }
+      cfg = Object.assign({}, cfg, safePatch);
       if (!isVoiceOptActive()) {
         const hadStreams = cloudStreamsById.size > 0 || activeFetchVoiceUntil > 0;
         safeClearTimeout(orphanMicSweepTimer);

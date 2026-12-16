@@ -113,6 +113,17 @@ function validateReleaseReadiness(repoRoot = REPO_ROOT, opts = {}) {
     errors.push("README.md not found");
   }
 
+  const readmeEnPath = path.join(repoRoot, "README.en.md");
+  if (fs.existsSync(readmeEnPath)) {
+    const readmeEn = fs.readFileSync(readmeEnPath, "utf8");
+    if (!readmeEn.includes(`version-${version}-`)) {
+      errors.push(`README.en.md badge does not match version ${version}`);
+    }
+    if (!readmeEn.includes(`## What's New in v${version}`)) {
+      errors.push(`README.en.md is missing changelog section "## What's New in v${version}"`);
+    }
+  }
+
   const hooksPath = path.join(repoRoot, "hooks.json");
   if (fs.existsSync(hooksPath)) {
     const hooks = JSON.parse(fs.readFileSync(hooksPath, "utf8"));
@@ -354,6 +365,7 @@ async function buildAndVerifyReleaseArtifacts(options = {}) {
       "skills/rudex-pc/scripts/rudex-motion.js",
       "skills/rudex-edit/scripts/rudex-edit-cli.js",
       "skills/rudex-edit/scripts/nb3-layers.js",
+      "skills/rudex-edit/scripts/prepare-s8.js",
     ]);
 
     // Extract into temp dir and verify plugin structure, preload bundle assembly, + strict LF (.sh) / CRLF (.cmd, .ps1)
@@ -525,6 +537,7 @@ async function runCli() {
       "rudex-edit.test.js",
       "rudex-pc-unix.test.js",
       "chrome-devtools-launcher.test.js",
+      "rudex-wave0-regressions.test.js",
     ].map((f) => path.join(REPO_ROOT, "tests", f));
     const missingSuiteFiles = requiredSuiteFiles.filter((p) => !fs.existsSync(p));
     if (missingSuiteFiles.length > 0) {

@@ -474,6 +474,19 @@ function buildStudioStyles() {
       box-shadow: 0 20px 52px -10px rgba(0, 0, 0, 0.58), 0 0 0 1px color-mix(in srgb, var(--rx-border-strong) 85%, transparent), inset 0 1px 0 var(--rx-card-sheen);
       animation: rxWidgetPopIn 0.19s var(--rx-ease-out);
     }
+    .widget-wrap.is-compact-mid .mini-pill {
+      height: 26px;
+      padding: 0 7px 0 9px;
+      gap: 5px;
+      border-radius: 999px;
+    }
+    .widget-wrap.is-compact-mid .mini-pill .drag-grip,
+    .widget-wrap.is-compact-mid .mini-pill [data-live="statusText"],
+    .widget-wrap.is-compact-mid .mini-pill .metric-chip.is-muted,
+    .widget-wrap.is-compact-mid .mini-pill .model-badge,
+    .widget-wrap.is-compact-mid .mini-pill .mini-export-btn {
+      display: none;
+    }
     .widget-wrap.is-compact-auto .mini-pill {
       height: 26px;
       padding: 0 9px;
@@ -5492,19 +5505,12 @@ function buildStudioStyles() {
     }
 
     .studio-root .rx-edit { display:flex; flex-direction:column; gap:12px; min-width:0 }
-    .rx-edit .rx-edit-status, .rx-edit .rx-brief-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:13px 15px; border-top:1px solid var(--rx-border) }
-    .rx-edit .rx-brief-row:first-child { border-top:0 }
-    .rx-edit .rx-brief-row [role=group], .rx-edit .rx-deps { display:flex; flex-wrap:wrap; gap:5px }
-    .rx-edit .rx-edit-dep, .rx-edit .rx-brief-choice { border-radius:var(--rx-r-sm); border:1px solid var(--rx-border); padding:6px 9px; color:var(--rx-fg-strong); font-size:12px; line-height:1.35; background:var(--rx-surface-2) }
-    .rx-edit .rx-edit-dep { padding:4px 7px; font-size:11px; font-weight:550 }
+    .rx-edit .rx-edit-status { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:13px 15px; border-top:1px solid var(--rx-border) }
+    .rx-edit .rx-deps { display:flex; flex-wrap:wrap; gap:5px }
+    .rx-edit .rx-edit-dep { border-radius:var(--rx-r-sm); border:1px solid var(--rx-border); padding:4px 7px; color:var(--rx-fg-strong); font-size:11px; font-weight:550; line-height:1.35; background:var(--rx-surface-2) }
     .rx-edit .rx-edit-dep[data-ready=no] { color:var(--rx-fg-strong); border-color:var(--rx-warning) }
     .rx-edit .rx-edit-dep[data-ready=yes] { border-color:color-mix(in srgb,var(--rx-success) 52%,var(--rx-border)) }
-    .rx-edit .rx-brief-choice { cursor:pointer; font-family:inherit; font-variant-numeric:tabular-nums }
-    .rx-edit .rx-brief-choice[aria-pressed=true] { border-color:var(--rx-accent); background:color-mix(in srgb,var(--rx-accent) 17%,var(--rx-surface)); font-weight:650 }
-    .rx-edit .rx-brief-choice:hover { border-color:var(--rx-accent) }
     .rx-edit button:focus-visible { outline:2px solid var(--rx-ink-accent); outline-offset:2px }
-    .rx-edit .rx-brief-result { background:var(--rx-surface-2); padding:14px 15px; border-top:1px solid var(--rx-border) }
-    .rx-edit .rx-brief-result p { font:inherit; font-size:13px; line-height:1.55; overflow-wrap:anywhere; user-select:text; margin:0 0 12px; color:var(--rx-fg-strong) }
     .rx-edit .row-desc { overflow-wrap:anywhere }
     .rx-edit .rx-edit-status .row-desc { flex-basis:100% }
     .studio-root .card.rx-engine-card {

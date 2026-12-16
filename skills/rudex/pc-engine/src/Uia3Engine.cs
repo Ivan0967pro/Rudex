@@ -101,6 +101,7 @@ namespace WinPilot
         private IUIAutomationCacheRequest _liveHitCacheReq;
         private IUIAutomationCacheRequest _docUrlCacheReq;
         private IUIAutomationCacheRequest _countOnlyCacheReq;
+        private IUIAutomationCacheRequest _textOnlyCacheReq;
         private IUIAutomationCondition _interactiveCond;
         private IUIAutomationCondition _allUsefulCond;
         private IUIAutomationCondition _docCond;
@@ -196,23 +197,53 @@ namespace WinPilot
             countOnlyCacheReq.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
             countOnlyCacheReq.TreeScope = TreeScope.TreeScope_Element;
 
-            IUIAutomationCondition notOffscreen = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
-            IUIAutomationCondition enabled = uia.CreatePropertyCondition(UIA_IsEnabledPropertyId, true);
+            // Lightweight 4-property cache request for ReadElementText (avoids transferring 12 unused patterns/rects per node)
+            IUIAutomationCacheRequest textOnlyCacheReq = uia.CreateCacheRequest();
+            textOnlyCacheReq.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
+            textOnlyCacheReq.TreeScope = TreeScope.TreeScope_Element;
+            textOnlyCacheReq.AddProperty(UIA_NamePropertyId);
+            textOnlyCacheReq.AddProperty(UIA_AutomationIdPropertyId);
+            textOnlyCacheReq.AddProperty(UIA_IsPasswordPropertyId);
+            textOnlyCacheReq.AddProperty(UIA_ValueValuePropertyId);
 
+            IUIAutomationCondition notOffscreen = null;
+            IUIAutomationCondition enabled = null;
             List<IUIAutomationCondition> typeConds = new List<IUIAutomationCondition>();
-            for (int i = 0; i < InteractiveControlTypes.Length; i++)
+            IUIAutomationCondition textTypeCond = null;
+            IUIAutomationCondition anyInteractive = null;
+            IUIAutomationCondition anyUseful = null;
+            IUIAutomationCondition interactiveCond;
+            IUIAutomationCondition allUsefulCond;
+            IUIAutomationCondition docCond;
+            try
             {
-                typeConds.Add(uia.CreatePropertyCondition(UIA_ControlTypePropertyId, InteractiveControlTypes[i]));
+                notOffscreen = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
+                enabled = uia.CreatePropertyCondition(UIA_IsEnabledPropertyId, true);
+
+                for (int i = 0; i < InteractiveControlTypes.Length; i++)
+                {
+                    typeConds.Add(uia.CreatePropertyCondition(UIA_ControlTypePropertyId, InteractiveControlTypes[i]));
+                }
+                anyInteractive = uia.CreateOrConditionFromArray(typeConds.ToArray());
+                interactiveCond = uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyInteractive });
+
+                List<IUIAutomationCondition> allTypeConds = new List<IUIAutomationCondition>(typeConds);
+                textTypeCond = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50020); // Text
+                allTypeConds.Add(textTypeCond);
+                anyUseful = uia.CreateOrConditionFromArray(allTypeConds.ToArray());
+                allUsefulCond = uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyUseful });
+
+                docCond = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50030); // Document
             }
-            IUIAutomationCondition anyInteractive = uia.CreateOrConditionFromArray(typeConds.ToArray());
-            IUIAutomationCondition interactiveCond = uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyInteractive });
-
-            List<IUIAutomationCondition> allTypeConds = new List<IUIAutomationCondition>(typeConds);
-            allTypeConds.Add(uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50020)); // Text
-            IUIAutomationCondition anyUseful = uia.CreateOrConditionFromArray(allTypeConds.ToArray());
-            IUIAutomationCondition allUsefulCond = uia.CreateAndConditionFromArray(new IUIAutomationCondition[] { notOffscreen, enabled, anyUseful });
-
-            IUIAutomationCondition docCond = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, 50030); // Document
+            finally
+            {
+                ReleaseComSafe(anyUseful);
+                ReleaseComSafe(anyInteractive);
+                ReleaseComSafe(textTypeCond);
+                for (int i = 0; i < typeConds.Count; i++) ReleaseComSafe(typeConds[i]);
+                ReleaseComSafe(enabled);
+                ReleaseComSafe(notOffscreen);
+            }
 
             // Assign atomically at the end so partial initialization never leaves _uia non-null with null conditions
             _cacheReq = cacheReq;
@@ -220,6 +251,7 @@ namespace WinPilot
             _liveHitCacheReq = liveHitCacheReq;
             _docUrlCacheReq = docUrlCacheReq;
             _countOnlyCacheReq = countOnlyCacheReq;
+            _textOnlyCacheReq = textOnlyCacheReq;
             _interactiveCond = interactiveCond;
             _allUsefulCond = allUsefulCond;
             _docCond = docCond;
@@ -1193,9 +1225,9 @@ namespace WinPilot
             {
                 string usedLang;
                 bool dummyHit1;
-                List<OcrItem> ocrItems = isWaitPoll
-                    ? WinRtOcr.RecognizeBitmap(bmp, ox, oy, primaryLang, out usedLang)
-                    : WinRtOcr.RecognizeBitmapCached(bmp, targetHwnd, ox, oy, primaryLang, out usedLang, out dummyHit1);
+                // RecognizeBitmapCached hashes the exact full-frame 128-bit pixel content, so it is 100% safe during wait polling
+                // (skips ~100ms WinRT OCR when the frame hasn't changed, runs fresh OCR on even a 1px change).
+                List<OcrItem> ocrItems = WinRtOcr.RecognizeBitmapCached(bmp, targetHwnd, ox, oy, primaryLang, out usedLang, out dummyHit1);
                 if (ocrItems != null && ocrItems.Count > 0)
                 {
                     List<ElementInfo> ocrEls = RegisterOcrElements(targetHwnd, ocrItems);
@@ -1203,14 +1235,12 @@ namespace WinPilot
                     if (firstHit != null) return firstHit;
                 }
 
-                // Bilingual fallback (reuses same Bitmap; bypasses cache during wait polling)
+                // Bilingual fallback (reuses same Bitmap + exact 128-bit pixel hash cache)
                 if (allowSecondary && !string.Equals(usedLang, secondaryLang, StringComparison.OrdinalIgnoreCase))
                 {
                     string secLangUsed;
                     bool dummyHit2;
-                    List<OcrItem> secItems = isWaitPoll
-                        ? WinRtOcr.RecognizeBitmap(bmp, ox, oy, secondaryLang, out secLangUsed)
-                        : WinRtOcr.RecognizeBitmapCached(bmp, targetHwnd, ox, oy, secondaryLang, out secLangUsed, out dummyHit2);
+                    List<OcrItem> secItems = WinRtOcr.RecognizeBitmapCached(bmp, targetHwnd, ox, oy, secondaryLang, out secLangUsed, out dummyHit2);
                     if (secItems != null && secItems.Count > 0)
                     {
                         List<ElementInfo> secEls = RegisterOcrElements(targetHwnd, secItems);
@@ -1397,6 +1427,11 @@ namespace WinPilot
                     focused = _uia.GetFocusedElement();
                     if (focused != null)
                     {
+                        try
+                        {
+                            if (focused.CurrentIsPassword != 0) return "[REDACTED]";
+                        }
+                        catch { }
                         patObj = focused.GetCurrentPattern(UIA_TextPatternId);
                         IUIAutomationTextPattern tp = patObj as IUIAutomationTextPattern;
                         if (tp != null)
@@ -1828,7 +1863,7 @@ namespace WinPilot
                 {
                     root = _uia.ElementFromHandle(new IntPtr(hwnd));
                     if (root == null) return "";
-                    arr = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, _allUsefulCond, _cacheReq);
+                    arr = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, _allUsefulCond, _textOnlyCacheReq ?? _cacheReq);
                     int len = arr != null ? Math.Min(arr.Length, MaxReadElementTextNodes) : 0;
                     StringBuilder sb = new StringBuilder();
                     bool truncated = (arr != null && arr.Length > MaxReadElementTextNodes);

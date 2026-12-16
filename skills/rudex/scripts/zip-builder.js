@@ -57,7 +57,12 @@ const CRC_TABLE = (() => {
   return tbl;
 })();
 
+const HAS_NATIVE_CRC32 = typeof zlib.crc32 === "function";
+
 function crc32Update(crc, buf) {
+  if (HAS_NATIVE_CRC32) {
+    return (~zlib.crc32(buf, (~crc) >>> 0)) >>> 0;
+  }
   let c = crc >>> 0;
   for (let i = 0; i < buf.length; i++) {
     c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
@@ -67,6 +72,9 @@ function crc32Update(crc, buf) {
 
 function crc32(buf) {
   const b = toRawBuffer(buf);
+  if (HAS_NATIVE_CRC32) {
+    return zlib.crc32(b) >>> 0;
+  }
   return (crc32Update(0xffffffff, b) ^ 0xffffffff) >>> 0;
 }
 
@@ -214,7 +222,7 @@ function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
 
 function isExecutableEntryName(entryName, explicitExec) {
   if (typeof explicitExec === "boolean") return explicitExec;
-  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(entryName);
+  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|prepare-s8|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(entryName);
 }
 
 function toRawBuffer(data) {
@@ -466,7 +474,7 @@ async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapsh
       }
       if (!usedSpill) {
         usedSpill = true;
-        spillStream = fs.createWriteStream(spillPath);
+        spillStream = fs.createWriteStream(spillPath, { mode: 0o600 });
         spillStream.on("error", fail);
         let ok = true;
         for (const prev of chunks) {
@@ -1270,7 +1278,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.5.0",
+    pluginVersion = "6.6.0",
     outPath = "",
   } = options;
 

@@ -857,9 +857,23 @@ function saveRule(payload = {}, securityOpts = {}) {
     return { ok: false, error: "PATH_NOT_ALLOWED" };
   }
 
+  const isRulesSubdir = path.basename(path.dirname(finalPath)).toLowerCase() === "rules";
+  const normalizeRuleTrigger = (rawTrig) => {
+    const t = typeof rawTrig === "string" ? rawTrig.trim() : "";
+    return t || "always_on";
+  };
+
   try {
     if (typeof payload.content === "string") {
-      writeFileAtomic(finalPath, payload.content);
+      let outContent = payload.content;
+      if (isRulesSubdir) {
+        const parsed = parseMarkdownFrontmatter(outContent);
+        if (!parsed.meta || !String(parsed.meta.trigger || "").trim()) {
+          const nextMeta = Object.assign({ trigger: "always_on" }, parsed.meta || {});
+          outContent = buildMarkdownWithFrontmatter(nextMeta, parsed.body);
+        }
+      }
+      writeFileAtomic(finalPath, outContent);
     } else if (typeof payload.body === "string") {
       const existingRaw = fs.existsSync(targetPath) ? readTextSafe(targetPath) : (fs.existsSync(finalPath) ? readTextSafe(finalPath) : "");
       const prevMeta = existingRaw ? parseMarkdownFrontmatter(existingRaw).meta : {};
@@ -869,12 +883,30 @@ function saveRule(payload = {}, securityOpts = {}) {
         else delete meta.description;
       }
       if (Object.prototype.hasOwnProperty.call(payload, "trigger")) {
-        if (payload.trigger && payload.trigger !== "always_on") meta.trigger = String(payload.trigger).slice(0, 40);
-        else delete meta.trigger;
+        if (isRulesSubdir) {
+          meta.trigger = normalizeRuleTrigger(payload.trigger).slice(0, 40);
+        } else if (payload.trigger && payload.trigger !== "always_on") {
+          meta.trigger = String(payload.trigger).slice(0, 40);
+        } else {
+          delete meta.trigger;
+        }
+      } else if (isRulesSubdir && !String(meta.trigger || "").trim()) {
+        meta.trigger = "always_on";
       }
       writeFileAtomic(finalPath, buildMarkdownWithFrontmatter(meta, payload.body));
     } else if (fs.existsSync(targetPath) && !isSamePathFs(targetPath, finalPath)) {
-      renameFileAtomicSafe(targetPath, finalPath);
+      if (enabled && isRulesSubdir) {
+        const rawExisting = readTextSafe(targetPath);
+        const parsed = parseMarkdownFrontmatter(rawExisting);
+        if (!parsed.meta || !String(parsed.meta.trigger || "").trim()) {
+          const nextMeta = Object.assign({ trigger: "always_on" }, parsed.meta || {});
+          writeFileAtomic(finalPath, buildMarkdownWithFrontmatter(nextMeta, parsed.body));
+        } else {
+          renameFileAtomicSafe(targetPath, finalPath);
+        }
+      } else {
+        renameFileAtomicSafe(targetPath, finalPath);
+      }
     }
   } catch (err) {
     return {

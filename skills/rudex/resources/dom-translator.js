@@ -647,9 +647,17 @@ function createDomTranslator(options) {
 
   const negDynCache = new Set();
   const NEG_DYN_CACHE_LIMIT = 4000;
+  const posDynCache = new Map();
+  const POS_DYN_CACHE_LIMIT = 256;
   function applyDynamicCached(str) {
-    // None of the 512 UI dynamic regex rules match long prose/logs (>180 chars)
-    if (!str || str.length > 180) return null;
+    // Allow up to 600 chars so long dynamic UI notices (macOS privacy / SSH hints) match too
+    if (!str || str.length > 600) return null;
+    if (posDynCache.has(str)) {
+      const val = posDynCache.get(str);
+      posDynCache.delete(str);
+      posDynCache.set(str, val);
+      return val;
+    }
     if (negDynCache.has(str)) {
       // Refresh recency (LRU)
       negDynCache.delete(str);
@@ -657,7 +665,14 @@ function createDomTranslator(options) {
       return null;
     }
     const hit = applyDynamic(str);
-    if (hit) return hit;
+    if (hit) {
+      if (posDynCache.size >= POS_DYN_CACHE_LIMIT) {
+        const oldestPos = posDynCache.keys().next().value;
+        posDynCache.delete(oldestPos);
+      }
+      posDynCache.set(str, hit);
+      return hit;
+    }
     if (negDynCache.size >= NEG_DYN_CACHE_LIMIT) {
       const oldest = negDynCache.values().next().value;
       negDynCache.delete(oldest);
@@ -1833,6 +1848,8 @@ function createDomTranslator(options) {
     const normalized = nextLocale === "en" ? "en" : "ru";
     if (normalized === currentLocale) return;
     currentLocale = normalized;
+    posDynCache.clear();
+    negDynCache.clear();
     if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === "function") {
       doc.documentElement.setAttribute("lang", currentLocale);
     }
@@ -1928,6 +1945,8 @@ function createDomTranslator(options) {
     pendingNodes.clear();
     pendingAttrElements.clear();
     dirtyExtraDocs.clear();
+    posDynCache.clear();
+    negDynCache.clear();
     if (flushDelayTimer) {
       try {
         const clearT = (win && typeof win.clearTimeout === "function" && win.clearTimeout.bind(win)) || (typeof clearTimeout === "function" ? clearTimeout : null);

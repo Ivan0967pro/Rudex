@@ -146,129 +146,132 @@ function translateConvVerb(verb) {
   );
 }
 
+const ENTITY_TYPE_MAP = {
+  conversation: { nom: "чат", gen: "чата", acc: "чат", prep: "чате", plGen: "чатов" },
+  conversations: { nom: "чаты", gen: "чатов", acc: "чаты", prep: "чатах", plGen: "чатов" },
+  project: { nom: "проект", gen: "проекта", acc: "проект", prep: "проекте", plGen: "проектов" },
+  projects: { nom: "проекты", gen: "проектов", acc: "проекты", prep: "проектах", plGen: "проектов" },
+  workspace: { nom: "рабочая область", gen: "рабочей области", acc: "рабочую область", prep: "рабочей области", plGen: "рабочих областей" },
+  workspaces: { nom: "рабочие области", gen: "рабочих областей", acc: "рабочие области", prep: "рабочих областях", plGen: "рабочих областей" },
+  plugin: { nom: "плагин", gen: "плагина", acc: "плагин", prep: "плагине", plGen: "плагинов" },
+  plugins: { nom: "плагины", gen: "плагинов", acc: "плагины", prep: "плагинах", plGen: "плагинов" },
+  skill: { nom: "навык", gen: "навыка", acc: "навык", prep: "навыке", plGen: "навыков" },
+  skills: { nom: "навыки", gen: "навыков", acc: "навыки", prep: "навыках", plGen: "навыков" },
+  rule: { nom: "правило", gen: "правила", acc: "правило", prep: "правиле", plGen: "правил" },
+  rules: { nom: "правила", gen: "правил", acc: "правила", prep: "правилах", plGen: "правил" },
+  agent: { nom: "агент", gen: "агента", acc: "агента", prep: "агенте", plGen: "агентов" },
+  agents: { nom: "агенты", gen: "агентов", acc: "агентов", prep: "агентах", plGen: "агентов" },
+  subagent: { nom: "субагент", gen: "субагента", acc: "субагента", prep: "субагенте", plGen: "субагентов" },
+  subagents: { nom: "субагенты", gen: "субагентов", acc: "субагентов", prep: "субагентах", plGen: "субагентов" },
+  hook: { nom: "хук", gen: "хука", acc: "хук", prep: "хуке", plGen: "хуков" },
+  hooks: { nom: "хуки", gen: "хуков", acc: "хуки", prep: "хуках", plGen: "хуков" },
+  server: { nom: "сервер", gen: "сервера", acc: "сервер", prep: "сервере", plGen: "серверов" },
+  servers: { nom: "серверы", gen: "серверов", acc: "серверы", prep: "серверах", plGen: "серверов" },
+  recording: { nom: "запись", gen: "записи", acc: "запись", prep: "записи", plGen: "записей" },
+  recordings: { nom: "записи", gen: "записей", acc: "записи", prep: "записях", plGen: "записей" },
+  device: { nom: "устройство", gen: "устройства", acc: "устройство", prep: "устройстве", plGen: "устройств" },
+  automation: { nom: "автоматизация", gen: "автоматизации", acc: "автоматизацию", prep: "автоматизации", plGen: "автоматизаций" },
+  automations: { nom: "автоматизации", gen: "автоматизаций", acc: "автоматизации", prep: "автоматизациях", plGen: "автоматизаций" },
+  folder: { nom: "папка", gen: "папки", acc: "папку", prep: "папке", plGen: "папок" },
+  folders: { nom: "папки", gen: "папок", acc: "папки", prep: "папках", plGen: "папок" },
+  resource: { nom: "ресурс", gen: "ресурса", acc: "ресурс", prep: "ресурсе", plGen: "ресурсов" },
+  resources: { nom: "ресурсы", gen: "ресурсов", acc: "ресурсы", prep: "ресурсах", plGen: "ресурсов" },
+  general: { nom: "основные", gen: "основных", acc: "основные", prep: "основных", plGen: "основных" },
+  global: { nom: "глобальные", gen: "глобальных", acc: "глобальные", prep: "глобальных", plGen: "глобальных" },
+  "side panel": { nom: "боковая панель", gen: "боковой панели", acc: "боковую панель", prep: "боковой панели", plGen: "боковых панелей" },
+  "built-in browser": { nom: "встроенный браузер", gen: "встроенного браузера", acc: "встроенный браузер", prep: "встроенном браузере", plGen: "встроенных браузеров" },
+  "new tab": { nom: "новая вкладка", gen: "новой вкладки", acc: "новую вкладку", prep: "новой вкладке", plGen: "новых вкладок" },
+  "external browser": { nom: "внешний браузер", gen: "внешнего браузера", acc: "внешний браузер", prep: "внешнем браузере", plGen: "внешних браузеров" },
+};
+
 function translateEntityType(word, caseForm) {
   const w = word.trim().toLowerCase();
-  const map = {
-    conversation: { nom: "чат", gen: "чата", acc: "чат", prep: "чате", plGen: "чатов" },
-    conversations: { nom: "чаты", gen: "чатов", acc: "чаты", prep: "чатах", plGen: "чатов" },
-    project: { nom: "проект", gen: "проекта", acc: "проект", prep: "проекте", plGen: "проектов" },
-    projects: { nom: "проекты", gen: "проектов", acc: "проекты", prep: "проектах", plGen: "проектов" },
-    workspace: { nom: "рабочая область", gen: "рабочей области", acc: "рабочую область", prep: "рабочей области", plGen: "рабочих областей" },
-    workspaces: { nom: "рабочие области", gen: "рабочих областей", acc: "рабочие области", prep: "рабочих областях", plGen: "рабочих областей" },
-    plugin: { nom: "плагин", gen: "плагина", acc: "плагин", prep: "плагине", plGen: "плагинов" },
-    plugins: { nom: "плагины", gen: "плагинов", acc: "плагины", prep: "плагинах", plGen: "плагинов" },
-    skill: { nom: "навык", gen: "навыка", acc: "навык", prep: "навыке", plGen: "навыков" },
-    skills: { nom: "навыки", gen: "навыков", acc: "навыки", prep: "навыках", plGen: "навыков" },
-    rule: { nom: "правило", gen: "правила", acc: "правило", prep: "правиле", plGen: "правил" },
-    rules: { nom: "правила", gen: "правил", acc: "правила", prep: "правилах", plGen: "правил" },
-    agent: { nom: "агент", gen: "агента", acc: "агента", prep: "агенте", plGen: "агентов" },
-    agents: { nom: "агенты", gen: "агентов", acc: "агентов", prep: "агентах", plGen: "агентов" },
-    subagent: { nom: "субагент", gen: "субагента", acc: "субагента", prep: "субагенте", plGen: "субагентов" },
-    subagents: { nom: "субагенты", gen: "субагентов", acc: "субагентов", prep: "субагентах", plGen: "субагентов" },
-    hook: { nom: "хук", gen: "хука", acc: "хук", prep: "хуке", plGen: "хуков" },
-    hooks: { nom: "хуки", gen: "хуков", acc: "хуки", prep: "хуках", plGen: "хуков" },
-    server: { nom: "сервер", gen: "сервера", acc: "сервер", prep: "сервере", plGen: "серверов" },
-    servers: { nom: "серверы", gen: "серверов", acc: "серверы", prep: "серверах", plGen: "серверов" },
-    recording: { nom: "запись", gen: "записи", acc: "запись", prep: "записи", plGen: "записей" },
-    recordings: { nom: "записи", gen: "записей", acc: "записи", prep: "записях", plGen: "записей" },
-    device: { nom: "устройство", gen: "устройства", acc: "устройство", prep: "устройстве", plGen: "устройств" },
-    automation: { nom: "автоматизация", gen: "автоматизации", acc: "автоматизацию", prep: "автоматизации", plGen: "автоматизаций" },
-    automations: { nom: "автоматизации", gen: "автоматизаций", acc: "автоматизации", prep: "автоматизациях", plGen: "автоматизаций" },
-    folder: { nom: "папка", gen: "папки", acc: "папку", prep: "папке", plGen: "папок" },
-    folders: { nom: "папки", gen: "папок", acc: "папки", prep: "папках", plGen: "папок" },
-    resource: { nom: "ресурс", gen: "ресурса", acc: "ресурс", prep: "ресурсе", plGen: "ресурсов" },
-    resources: { nom: "ресурсы", gen: "ресурсов", acc: "ресурсы", prep: "ресурсах", plGen: "ресурсов" },
-    general: { nom: "основные", gen: "основных", acc: "основные", prep: "основных", plGen: "основных" },
-    global: { nom: "глобальные", gen: "глобальных", acc: "глобальные", prep: "глобальных", plGen: "глобальных" },
-    "side panel": { nom: "боковая панель", gen: "боковой панели", acc: "боковую панель", prep: "боковой панели", plGen: "боковых панелей" },
-    "built-in browser": { nom: "встроенный браузер", gen: "встроенного браузера", acc: "встроенный браузер", prep: "встроенном браузере", plGen: "встроенных браузеров" },
-    "new tab": { nom: "новая вкладка", gen: "новой вкладки", acc: "новую вкладку", prep: "новой вкладке", plGen: "новых вкладок" },
-    "external browser": { nom: "внешний браузер", gen: "внешнего браузера", acc: "внешний браузер", prep: "внешнем браузере", plGen: "внешних браузеров" },
-  };
-  return (map[w] && map[w][caseForm]) || word;
+  return (ENTITY_TYPE_MAP[w] && ENTITY_TYPE_MAP[w][caseForm]) || word;
 }
+
+const ENTITY_COUNT_ACC_TABLE = {
+  conversation: ["чат", "чата", "чатов"],
+  conversations: ["чат", "чата", "чатов"],
+  project: ["проект", "проекта", "проектов"],
+  projects: ["проект", "проекта", "проектов"],
+  workspace: ["рабочую область", "рабочие области", "рабочих областей"],
+  workspaces: ["рабочую область", "рабочие области", "рабочих областей"],
+  plugin: ["плагин", "плагина", "плагинов"],
+  plugins: ["плагин", "плагина", "плагинов"],
+  skill: ["навык", "навыка", "навыков"],
+  skills: ["навык", "навыка", "навыков"],
+  rule: ["правило", "правила", "правил"],
+  rules: ["правило", "правила", "правил"],
+  agent: ["агента", "агентов", "агентов"],
+  agents: ["агента", "агентов", "агентов"],
+  subagent: ["субагента", "субагентов", "субагентов"],
+  subagents: ["субагента", "субагентов", "субагентов"],
+  worker: ["воркера", "воркеров", "воркеров"],
+  workers: ["воркера", "воркеров", "воркеров"],
+  hook: ["хук", "хука", "хуков"],
+  hooks: ["хук", "хука", "хуков"],
+  server: ["сервер", "сервера", "серверов"],
+  servers: ["сервер", "сервера", "серверов"],
+  recording: ["запись", "записи", "записей"],
+  recordings: ["запись", "записи", "записей"],
+  device: ["устройство", "устройства", "устройств"],
+  devices: ["устройство", "устройства", "устройств"],
+  automation: ["автоматизацию", "автоматизации", "автоматизаций"],
+  automations: ["автоматизацию", "автоматизации", "автоматизаций"],
+  folder: ["папку", "папки", "папок"],
+  folders: ["папку", "папки", "папок"],
+  resource: ["ресурс", "ресурса", "ресурсов"],
+  resources: ["ресурс", "ресурса", "ресурсов"],
+  file: ["файл", "файла", "файлов"],
+  files: ["файл", "файла", "файлов"],
+  task: ["задачу", "задачи", "задач"],
+  tasks: ["задачу", "задачи", "задач"],
+  command: ["команду", "команды", "команд"],
+  commands: ["команду", "команды", "команд"],
+  process: ["процесс", "процесса", "процессов"],
+  processes: ["процесс", "процесса", "процессов"],
+  message: ["сообщение", "сообщения", "сообщений"],
+  messages: ["сообщение", "сообщения", "сообщений"],
+  comment: ["комментарий", "комментария", "комментариев"],
+  comments: ["комментарий", "комментария", "комментариев"],
+  result: ["результат", "результата", "результатов"],
+  results: ["результат", "результата", "результатов"],
+  item: ["элемент", "элемента", "элементов"],
+  items: ["элемент", "элемента", "элементов"],
+  model: ["модель", "модели", "моделей"],
+  models: ["модель", "модели", "моделей"],
+  step: ["шаг", "шага", "шагов"],
+  steps: ["шаг", "шага", "шагов"],
+  line: ["строку", "строки", "строк"],
+  lines: ["строку", "строки", "строк"],
+};
 
 function translateEntityCountAcc(n, word) {
   const raw = String(word || "").trim();
   const w = raw.toLowerCase();
-  const table = {
-    conversation: ["чат", "чата", "чатов"],
-    conversations: ["чат", "чата", "чатов"],
-    project: ["проект", "проекта", "проектов"],
-    projects: ["проект", "проекта", "проектов"],
-    workspace: ["рабочую область", "рабочие области", "рабочих областей"],
-    workspaces: ["рабочую область", "рабочие области", "рабочих областей"],
-    plugin: ["плагин", "плагина", "плагинов"],
-    plugins: ["плагин", "плагина", "плагинов"],
-    skill: ["навык", "навыка", "навыков"],
-    skills: ["навык", "навыка", "навыков"],
-    rule: ["правило", "правила", "правил"],
-    rules: ["правило", "правила", "правил"],
-    agent: ["агента", "агентов", "агентов"],
-    agents: ["агента", "агентов", "агентов"],
-    subagent: ["субагента", "субагентов", "субагентов"],
-    subagents: ["субагента", "субагентов", "субагентов"],
-    worker: ["воркера", "воркеров", "воркеров"],
-    workers: ["воркера", "воркеров", "воркеров"],
-    hook: ["хук", "хука", "хуков"],
-    hooks: ["хук", "хука", "хуков"],
-    server: ["сервер", "сервера", "серверов"],
-    servers: ["сервер", "сервера", "серверов"],
-    recording: ["запись", "записи", "записей"],
-    recordings: ["запись", "записи", "записей"],
-    device: ["устройство", "устройства", "устройств"],
-    devices: ["устройство", "устройства", "устройств"],
-    automation: ["автоматизацию", "автоматизации", "автоматизаций"],
-    automations: ["автоматизацию", "автоматизации", "автоматизаций"],
-    folder: ["папку", "папки", "папок"],
-    folders: ["папку", "папки", "папок"],
-    resource: ["ресурс", "ресурса", "ресурсов"],
-    resources: ["ресурс", "ресурса", "ресурсов"],
-    file: ["файл", "файла", "файлов"],
-    files: ["файл", "файла", "файлов"],
-    task: ["задачу", "задачи", "задач"],
-    tasks: ["задачу", "задачи", "задач"],
-    command: ["команду", "команды", "команд"],
-    commands: ["команду", "команды", "команд"],
-    process: ["процесс", "процесса", "процессов"],
-    processes: ["процесс", "процесса", "процессов"],
-    message: ["сообщение", "сообщения", "сообщений"],
-    messages: ["сообщение", "сообщения", "сообщений"],
-    comment: ["комментарий", "комментария", "комментариев"],
-    comments: ["комментарий", "комментария", "комментариев"],
-    result: ["результат", "результата", "результатов"],
-    results: ["результат", "результата", "результатов"],
-    item: ["элемент", "элемента", "элементов"],
-    items: ["элемент", "элемента", "элементов"],
-    model: ["модель", "модели", "моделей"],
-    models: ["модель", "модели", "моделей"],
-    step: ["шаг", "шага", "шагов"],
-    steps: ["шаг", "шага", "шагов"],
-    line: ["строку", "строки", "строк"],
-    lines: ["строку", "строки", "строк"],
-  };
-  const forms = table[w];
+  const forms = ENTITY_COUNT_ACC_TABLE[w];
   if (forms) return ruPlural(n, forms[0], forms[1], forms[2]);
   return raw || word;
 }
 
+const ENTIRE_ENTITY_FEM = new Set(["workspace", "recording", "automation", "folder", "side panel", "new tab"]);
+const ENTIRE_ENTITY_NEUT = new Set(["rule", "device"]);
+const ENTIRE_ENTITY_PL = new Set([
+  "conversations", "projects", "workspaces", "plugins", "skills", "rules",
+  "agents", "subagents", "hooks", "servers", "recordings", "automations",
+  "folders", "resources", "general", "global",
+]);
+
 function translateEntireEntityAcc(word) {
   const raw = String(word || "").trim();
   const w = raw.toLowerCase();
-  const fem = new Set(["workspace", "recording", "automation", "folder", "side panel", "new tab"]);
-  const neut = new Set(["rule", "device"]);
-  const pl = new Set([
-    "conversations", "projects", "workspaces", "plugins", "skills", "rules",
-    "agents", "subagents", "hooks", "servers", "recordings", "automations",
-    "folders", "resources", "general", "global",
-  ]);
   const acc = translateEntityType(raw, "acc");
-  if (acc === raw && !fem.has(w) && !neut.has(w) && !pl.has(w)) {
+  if (acc === raw && !ENTIRE_ENTITY_FEM.has(w) && !ENTIRE_ENTITY_NEUT.has(w) && !ENTIRE_ENTITY_PL.has(w)) {
     return `целиком: ${raw}`;
   }
-  if (fem.has(w)) return `всю ${acc}`;
-  if (neut.has(w)) return `всё ${acc}`;
-  if (pl.has(w)) return `все ${acc}`;
+  if (ENTIRE_ENTITY_FEM.has(w)) return `всю ${acc}`;
+  if (ENTIRE_ENTITY_NEUT.has(w)) return `всё ${acc}`;
+  if (ENTIRE_ENTITY_PL.has(w)) return `все ${acc}`;
   return `весь ${acc}`;
 }
 
@@ -2668,20 +2671,90 @@ const SWARM_DYNAMIC_RULES = [
   },
 ];
 
+const ALL_DYNAMIC_RULES = [...DYNAMIC_RULES, ...SWARM_DYNAMIC_RULES];
+
+function hasTopLevelAlternation(src) {
+  let depth = 0;
+  let inClass = false;
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      if (depth > 0) depth -= 1;
+    } else if (ch === "|" && depth === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const DYNAMIC_RULE_DISPATCH = (() => {
+  const byChar = Object.create(null);
+  const digitIdx = [];
+  const wildIdx = [];
+  for (let i = 0; i < ALL_DYNAMIC_RULES.length; i += 1) {
+    const src = ALL_DYNAMIC_RULES[i].re.source;
+    if (src.startsWith("^") && !hasTopLevelAlternation(src)) {
+      const mAlpha = /^\^([A-Za-z])(?![?*]|\\|\{0)/.exec(src);
+      if (mAlpha) {
+        const key = mAlpha[1].toLowerCase();
+        if (!byChar[key]) byChar[key] = [];
+        byChar[key].push(i);
+        continue;
+      }
+      if (/^\^(?:\\d|\(\\d|\(\?:\\d)/.test(src)) {
+        digitIdx.push(i);
+        continue;
+      }
+    }
+    wildIdx.push(i);
+  }
+  const mergeSortedRules = (a, b) => {
+    const out = [];
+    let ia = 0;
+    let ib = 0;
+    while (ia < a.length && ib < b.length) {
+      if (a[ia] < b[ib]) out.push(ALL_DYNAMIC_RULES[a[ia++]]);
+      else out.push(ALL_DYNAMIC_RULES[b[ib++]]);
+    }
+    while (ia < a.length) out.push(ALL_DYNAMIC_RULES[a[ia++]]);
+    while (ib < b.length) out.push(ALL_DYNAMIC_RULES[b[ib++]]);
+    return out;
+  };
+  const mergedByChar = Object.create(null);
+  for (const k of Object.keys(byChar)) {
+    mergedByChar[k] = mergeSortedRules(byChar[k], wildIdx);
+  }
+  const mergedDigit = mergeSortedRules(digitIdx, wildIdx);
+  const wildRules = wildIdx.map((idx) => ALL_DYNAMIC_RULES[idx]);
+  return { mergedByChar, mergedDigit, wildRules };
+})();
+
 function applyDynamicRules(text) {
   if (typeof text !== "string" || !text || text.length > MAX_DYNAMIC_RULE_INPUT_LEN) {
     return null;
   }
-  for (let i = 0; i < DYNAMIC_RULES.length; i++) {
-    const rule = DYNAMIC_RULES[i];
-    const m = rule.re.exec(text);
-    if (m) {
-      const res = rule.fn(...m);
-      if (res) return res;
-    }
+  const code = text.charCodeAt(0);
+  let rules;
+  if (code >= 48 && code <= 57) {
+    rules = DYNAMIC_RULE_DISPATCH.mergedDigit;
+  } else {
+    const ch = text[0].toLowerCase();
+    rules = DYNAMIC_RULE_DISPATCH.mergedByChar[ch] || DYNAMIC_RULE_DISPATCH.wildRules;
   }
-  for (let i = 0; i < SWARM_DYNAMIC_RULES.length; i++) {
-    const rule = SWARM_DYNAMIC_RULES[i];
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i];
     const m = rule.re.exec(text);
     if (m) {
       const res = rule.fn(...m);

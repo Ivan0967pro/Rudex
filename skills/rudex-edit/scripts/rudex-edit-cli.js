@@ -172,6 +172,12 @@ function readPcmWavMono(filePath) {
   if (dataStart < 0 || !sampleRate || (audioFormat !== 1 && audioFormat !== 3)) {
     return null;
   }
+  const supportedFmt =
+    (audioFormat === 3 && bitsPerSample === 32) ||
+    (audioFormat === 1 && (bitsPerSample === 8 || bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32));
+  if (!supportedFmt) {
+    return null;
+  }
 
   const bytesPerSample = bitsPerSample / 8;
   const frameBytes = bytesPerSample * numChannels;
@@ -185,6 +191,8 @@ function readPcmWavMono(filePath) {
       const p = dataStart + i * frameBytes + ch * bytesPerSample;
       if (audioFormat === 3 && bitsPerSample === 32) {
         sum += buf.readFloatLE(p);
+      } else if (audioFormat === 1 && bitsPerSample === 32) {
+        sum += buf.readInt32LE(p) / 2147483648;
       } else if (bitsPerSample === 16) {
         sum += buf.readInt16LE(p) / 32768;
       } else if (bitsPerSample === 24) {
@@ -250,17 +258,43 @@ function writePcm16Wav(filePath, samples, sampleRate) {
   fs.writeFileSync(path.resolve(filePath), buf);
 }
 
+function isSameResolvedPath(a, b) {
+  if (!a || !b) return false;
+  let pa = path.resolve(a);
+  let pb = path.resolve(b);
+  try { if (fs.existsSync(pa)) pa = fs.realpathSync(pa); } catch {}
+  try { if (fs.existsSync(pb)) pb = fs.realpathSync(pb); } catch {}
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return pa.toLowerCase() === pb.toLowerCase();
+  }
+  return pa === pb;
+}
+
 function decodeAudioToMonoFloat(inputPath, wavOutPath) {
   const absIn = path.resolve(inputPath);
   if (!fs.existsSync(absIn)) {
     throw new Error(`Input audio/video not found: ${absIn}`);
+  }
+  if (wavOutPath && isSameResolvedPath(absIn, wavOutPath)) {
+    throw new RangeError(`Refusing to overwrite input audio file with --wav-out: ${absIn}`);
   }
 
   // Fast pure-Node path for uncompressed PCM WAV
   if (/\.wav$/i.test(absIn)) {
     const wav = readPcmWavMono(absIn);
     if (wav) {
-      if (wavOutPath) writePcm16Wav(wavOutPath, wav.samples, wav.sampleRate);
+      if (wavOutPath) {
+        const outAbs = path.resolve(wavOutPath);
+        fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+        const wRes = spawnSync(
+          "ffmpeg",
+          ["-y", "-v", "error", "-i", absIn, "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", outAbs],
+          { windowsHide: true }
+        );
+        if (wRes.status !== 0 || !fs.existsSync(outAbs)) {
+          fs.copyFileSync(absIn, outAbs);
+        }
+      }
       return wav;
     }
   }
@@ -275,7 +309,10 @@ function decodeAudioToMonoFloat(inputPath, wavOutPath) {
     throw new Error(`Failed to decode audio via ffmpeg: ${errMsg}`);
   }
   const count = Math.floor(res.stdout.length / 4);
-  const samples = new Float32Array(res.stdout.buffer, res.stdout.byteOffset, count);
+  const alignedBuf = (res.stdout.byteOffset % 4 === 0)
+    ? res.stdout
+    : Buffer.from(res.stdout.subarray(0, count * 4));
+  const samples = new Float32Array(alignedBuf.buffer, alignedBuf.byteOffset, count);
   if (wavOutPath) {
     const outAbs = path.resolve(wavOutPath);
     fs.mkdirSync(path.dirname(outAbs), { recursive: true });
@@ -932,9 +969,10 @@ function generateBeatmapV2(analysis, opts = {}) {
     : (opts.allowCuts ? false : Boolean(profile.singleShotDefault));
 
   // Seconds are canonical. Never carry the analysis frame grid into a different export FPS.
-  const atFrame = (item) => ({ ...item, frame: Math.round(item.time * fps) });
   const duration = Number(analysis.audio?.duration_sec);
-  const pauses = (analysis.pauses || []).map(p => ({ ...p, reentry_frame: Math.round(p.end_sec * fps) }));
+  const maxValidFrame = Number.isFinite(duration) && duration > 0 ? Math.max(0, Math.round(duration * fps) - 1) : Infinity;
+  const atFrame = (item) => ({ ...item, frame: clamp(Math.round(item.time * fps), 0, maxValidFrame) });
+  const pauses = (analysis.pauses || []).map(p => ({ ...p, reentry_frame: clamp(Math.round(p.end_sec * fps), 0, maxValidFrame) }));
   const beats = (analysis.beats || []).map(atFrame);
   const transients = (analysis.transients || []).map(atFrame).sort((a,b)=>a.time-b.time);
   let primary = analysis.primary_drop ? atFrame(analysis.primary_drop) : null;
@@ -1308,11 +1346,28 @@ function validateRender(videoPath, opts = {}) {
       issues.push(`Timeline duration mismatch: expected ${expectedSec}s, got ${actualSec}s`);
     }
     const cutEvents = (bm.events || []).filter((e) => e.action === "cut" && Number.isFinite(e.visual_frame));
-    const maxCuts = Math.min(12, cutEvents.length);
+    const outOfRangeCuts = [];
+    const validCutEvents = [];
+    for (let i = 0; i < cutEvents.length; i += 1) {
+      const vf = Math.round(cutEvents[i].visual_frame);
+      if (vf < 0 || vf >= totalEstFrames) {
+        outOfRangeCuts.push(vf);
+      } else {
+        validCutEvents.push(vf);
+      }
+    }
+    if (outOfRangeCuts.length > 0) {
+      issues.push(`Cut frame(s) out of video range [0..${Math.max(0, totalEstFrames - 1)}]: ${outOfRangeCuts.slice(0, 6).join(", ")}`);
+    }
+    const maxCuts = Math.min(12, validCutEvents.length);
     if (maxCuts > 0) {
+      // Stratify sampled cuts evenly across the full video (start, middle, end) instead of only the first 12
       const selectedFrames = [];
       for (let i = 0; i < maxCuts; i += 1) {
-        const f = clamp(Math.round(cutEvents[i].visual_frame), 1, Math.max(1, totalEstFrames - 2));
+        const idx = maxCuts === validCutEvents.length
+          ? i
+          : Math.min(validCutEvents.length - 1, Math.round((i * (validCutEvents.length - 1)) / Math.max(1, maxCuts - 1)));
+        const f = clamp(validCutEvents[idx], 1, Math.max(1, totalEstFrames - 2));
         selectedFrames.push(f - 1, f, f + 1);
       }
       sampledCuts = maxCuts;
@@ -1440,16 +1495,37 @@ function masterFfmpeg(inPath, outPath, opts = {}) {
   fs.mkdirSync(path.dirname(absOut), { recursive: true });
 
   const vfParts = [];
-  if (opts.fps) vfParts.push(`fps=${Number(opts.fps)}`);
-  if (opts.aspect === "9:16") {
-    vfParts.push("scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1");
-  } else if (opts.aspect === "1:1") {
-    vfParts.push("crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080:flags=lanczos");
-  } else if (opts.aspect === "16:9") {
-    vfParts.push("scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080,setsar=1");
+  if (opts.fps !== undefined) {
+    const fpsNum = Number(opts.fps);
+    if (!Number.isFinite(fpsNum) || fpsNum <= 0 || fpsNum > 240) {
+      throw new RangeError(`Invalid --fps value: ${opts.fps}`);
+    }
+    vfParts.push(`fps=${fpsNum}`);
   }
-  if (opts.grain && Number(opts.grain) > 0) {
-    vfParts.push(`noise=alls=${Math.round(Number(opts.grain))}:allf=t+u`);
+  const ASPECT_DIMS = {
+    "9:16": [1080, 1920],
+    "1:1": [1080, 1080],
+    "16:9": [1920, 1080],
+    "4:5": [1080, 1350],
+    "4:3": [1440, 1080],
+    "3:4": [1080, 1440],
+  };
+  if (opts.aspect !== undefined && opts.aspect !== "" && opts.aspect !== "source") {
+    const dims = ASPECT_DIMS[String(opts.aspect).trim()];
+    if (!dims) {
+      throw new RangeError(`Unsupported --aspect "${opts.aspect}" (supported: ${Object.keys(ASPECT_DIMS).join(", ")})`);
+    }
+    const [tw, th] = dims;
+    vfParts.push(`scale=${tw}:${th}:force_original_aspect_ratio=increase:flags=lanczos,crop=${tw}:${th},setsar=1`);
+  }
+  if (opts.grain !== undefined && opts.grain !== false && opts.grain !== "") {
+    const grainNum = Number(opts.grain);
+    if (!Number.isFinite(grainNum) || grainNum < 0 || grainNum > 100) {
+      throw new RangeError(`Invalid --grain value (expected 0..100): ${opts.grain}`);
+    }
+    if (grainNum > 0) {
+      vfParts.push(`noise=alls=${Math.round(grainNum)}:allf=t+u`);
+    }
   }
   if (!opts.prores) vfParts.push("scale=in_range=auto:out_range=tv,format=yuv420p");
 
@@ -1462,7 +1538,14 @@ function masterFfmpeg(inPath, outPath, opts = {}) {
   if (opts.prores) {
     args.push("-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le");
   } else {
-    const crf = opts.crf !== undefined ? String(opts.crf) : "17";
+    let crf = "17";
+    if (opts.crf !== undefined) {
+      const crfNum = Number(opts.crf);
+      if (!Number.isFinite(crfNum) || crfNum < 0 || crfNum > 51) {
+        throw new RangeError(`Invalid --crf value (expected 0..51): ${opts.crf}`);
+      }
+      crf = String(Math.round(crfNum));
+    }
     args.push("-c:v", "libx264", "-preset", "slow", "-crf", crf, "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart", "-c:a", "aac", "-b:a", "192k");
   }
   args.push(absOut);
@@ -1478,6 +1561,18 @@ function masterFfmpeg(inPath, outPath, opts = {}) {
 // CLI Runner & CapCut / AE Bridge
 // ---------------------------------------------------------------------------
 
+const CLI_BOOLEAN_FLAGS = new Set([
+  "loudnorm",
+  "prores",
+  "key-poses",
+  "single-shot",
+  "allow-cuts",
+  "overwrite",
+  "allow-missing-media",
+  "help",
+  "version",
+]);
+
 function parseArgs(argv) {
   const pos = [];
   const flags = {};
@@ -1489,12 +1584,16 @@ function parseArgs(argv) {
         flags[a.slice(2, eq)] = a.slice(eq + 1);
       } else {
         const key = a.slice(2);
-        const next = argv[i + 1];
-        if (next && !next.startsWith("-")) {
-          flags[key] = next;
-          i += 1;
-        } else {
+        if (CLI_BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
+        } else {
+          const next = argv[i + 1];
+          if (next !== undefined && (!next.startsWith("-") || /^-\d/.test(next))) {
+            flags[key] = next;
+            i += 1;
+          } else {
+            flags[key] = true;
+          }
         }
       }
     } else if (a === "-o" && argv[i + 1]) {
@@ -1516,7 +1615,8 @@ function forwardToRudexMotion(subCmd, rawArgs) {
     stdio: "inherit",
     windowsHide: true,
   });
-  process.exit(res.status || 0);
+  const exitCode = (res.error || res.signal) ? 1 : (typeof res.status === "number" ? res.status : 1);
+  process.exit(exitCode);
 }
 
 function main() {

@@ -45,9 +45,10 @@ void main() {
 
   // Horizontal phosphor subpixel chromatic aberration
   float ca = (0.0016 + 0.0038 * u_beatPulse) * strength;
+  vec4 centerTex = texture2D(u_tex, mirrorUV(uv));
   vec3 col;
   col.r = texture2D(u_tex, mirrorUV(uv + vec2(ca, 0.0))).r;
-  col.g = texture2D(u_tex, mirrorUV(uv)).g;
+  col.g = centerTex.g;
   col.b = texture2D(u_tex, mirrorUV(uv - vec2(ca, 0.0))).b;
 
   // Resolution-scaled horizontal scanlines + slow rolling hum bar
@@ -61,9 +62,9 @@ void main() {
   float grain = (hash12(floor(v_uv * u_resolution * 0.5) + vec2(timeStep * 1.7)) - 0.5) * 0.045 * strength;
   col += grain;
 
-  // Soft CRT corner vignette
-  float vig = smoothstep(1.42, 0.42, length(centered));
+  // Soft CRT corner vignette (GLSL ES 1.00 requires edge0 < edge1)
+  float vig = 1.0 - smoothstep(0.42, 1.42, length(centered));
   col *= mix(1.0, vig, 0.42 * clamp(strength, 0.0, 1.4));
 
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), centerTex.a);
 }

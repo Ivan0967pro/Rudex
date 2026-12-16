@@ -713,7 +713,7 @@ function cleanSafeCaches(options = {}) {
   const effPlatform = typeof options.platform === "string" && options.platform ? options.platform : process.platform;
   const isLiveElectronPosix = Boolean(
     effPlatform !== "win32" &&
-    (options.appRunning || (process.versions && process.versions.electron))
+    (options.appRunning || (process.versions && process.versions.electron && process.env.ELECTRON_RUN_AS_NODE !== "1"))
   );
 
   const stats = { ok: true, freedBytes: 0, removedFiles: 0, skippedLocked: 0, skippedLiveChromium: false };

@@ -12,7 +12,13 @@ function verifyCjsSyntax(code, filename) {
   new vm.Script(wrapped, { filename: filename || "module.js" });
 }
 
-const I18N_MAIN_SOURCE = fs.readFileSync(path.join(__dirname, "i18n-main.js"), "utf8");
+let _i18nMainSourceCache = null;
+function getI18nMainSource() {
+  if (_i18nMainSourceCache === null) {
+    _i18nMainSourceCache = fs.readFileSync(path.join(__dirname, "i18n-main.js"), "utf8");
+  }
+  return _i18nMainSourceCache;
+}
 
 function replaceExact(src, target, replacement, desc) {
   const idx = src.indexOf(target);
@@ -545,8 +551,11 @@ function patchMainJs(src, stampVersion, warnings) {
     } catch {}
     if (!globalThis.__RUDEX_DISABLED__ && !_rudexSkipSession) {
         contents.on('before-input-event', (event, input) => {
-            const notAltGr = !(Array.isArray(input.modifiers) && input.modifiers.includes('altgraph'));
-            if (!notAltGr || input.type !== 'keyDown' || input.isAutoRepeat) return;
+            const notAltGr = !(Array.isArray(input.modifiers) && input.modifiers.some((m) => {
+                const low = String(m || '').toLowerCase();
+                return low === 'altgraph' || low === 'altgr';
+            }));
+            if (!notAltGr || (input.type !== 'keyDown' && input.type !== 'rawKeyDown') || input.isAutoRepeat) return;
             if (typeof i18nMain_1.handleKeybindingEvent === 'function') {
                 if (i18nMain_1.handleKeybindingEvent(contents, input)) {
                     event.preventDefault();
@@ -2142,7 +2151,7 @@ function patchElectronShell(appDir, preloadSnippet, options = {}) {
     throw legacyErr;
   }
 
-  fs.writeFileSync(path.join(distDir, "i18nMain.js"), I18N_MAIN_SOURCE, "utf8");
+  fs.writeFileSync(path.join(distDir, "i18nMain.js"), getI18nMainSource(), "utf8");
   patchedFiles.push("i18nMain.js");
 
   const mainOrig = fs.readFileSync(mainPath, "utf8");
@@ -2198,7 +2207,10 @@ function patchElectronShell(appDir, preloadSnippet, options = {}) {
 }
 
 module.exports = {
-  I18N_MAIN_SOURCE,
+  get I18N_MAIN_SOURCE() {
+    return getI18nMainSource();
+  },
+  getI18nMainSource,
   verifyCjsSyntax,
   patchElectronShell,
   patchMainJs,

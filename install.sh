@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.5.0 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
+# Rudex v6.6.0 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
 # Local usage:  ./install.sh [--dry-run|--status|--plugin-only|--uninstall|--no-restart|--force]
 # Remote usage: curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 # =============================================================================
@@ -12,7 +12,7 @@ EXPLICIT_BRANCH="${RUDEX_BRANCH:-}"
 BRANCH="${EXPLICIT_BRANCH:-main}"
 
 echo "========================================================"
-echo "  Rudex v6.5.0 -- Installer & Antigravity Patcher"
+echo "  Rudex v6.6.0 -- Installer & Antigravity Patcher"
 echo "========================================================"
 echo ""
 
@@ -276,7 +276,9 @@ run_js_as_sudo() {
   [ -n "${XDG_CONFIG_HOME:-}" ] && set -- "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" "$@"
   [ -n "${RUDEX_PLUGIN_DIR:-}" ] && set -- "RUDEX_PLUGIN_DIR=$RUDEX_PLUGIN_DIR" "$@"
   [ -n "${ANTIGRAVITY_CONFIG_DIR:-}" ] && set -- "ANTIGRAVITY_CONFIG_DIR=$ANTIGRAVITY_CONFIG_DIR" "$@"
+  [ -n "${RUDEX_AGY_CONFIG_DIR:-}" ] && set -- "RUDEX_AGY_CONFIG_DIR=$RUDEX_AGY_CONFIG_DIR" "$@"
   [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ] && set -- "ANTIGRAVITY_USER_DATA_DIR=$ANTIGRAVITY_USER_DATA_DIR" "$@"
+  [ -n "${AGY_STUDIO_USER_DATA:-}" ] && set -- "AGY_STUDIO_USER_DATA=$AGY_STUDIO_USER_DATA" "$@"
   [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ] && set -- "AGY_STUDIO_USER_DATA_DIR=$AGY_STUDIO_USER_DATA_DIR" "$@"
   sudo env HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$res_dir" RUDEX_ZIP_PATH="${RUDEX_ZIP_PATH:-}" "$@"
 }
@@ -409,8 +411,10 @@ DO_PLUGIN_ONLY=0
 DO_UNINSTALL=0
 DO_KEEP_PLUGIN=0
 FORCE_CLOSE=0
+DO_UI_ONLY=0
 NO_RESTART=0
 [ "${RUDEX_PLUGIN_ONLY:-0}" = "1" ] && DO_PLUGIN_ONLY=1
+[ "${RUDEX_UI_ONLY:-0}" = "1" ] && DO_UI_ONLY=1
 [ "${RUDEX_NO_RESTART:-0}" = "1" ] && NO_RESTART=1
 [ "${RUDEX_KEEP_PLUGIN:-0}" = "1" ] && DO_KEEP_PLUGIN=1
 
@@ -419,6 +423,7 @@ for arg in "$@"; do
     --dry-run) DO_DRY_RUN=1 ;;
     --status|--check) DO_STATUS=1 ;;
     --plugin-only) DO_PLUGIN_ONLY=1 ;;
+    --ui-only) DO_UI_ONLY=1 ;;
     --uninstall) DO_UNINSTALL=1 ;;
     --keep-plugin) DO_KEEP_PLUGIN=1 ;;
     --remove-plugin) DO_KEEP_PLUGIN=0 ;;
@@ -989,7 +994,11 @@ fi
 if [ "$DO_PLUGIN_ONLY" -eq 1 ]; then
   echo "[Rudex] Installing skill into ~/.gemini/config/plugins/rudex..."
   handoff_temp_to_sudo_user
-  run_js_as_user "$INSTALL_JS" --plugin-only
+  if [ "$DO_UI_ONLY" -eq 1 ]; then
+    run_js_as_user "$INSTALL_JS" --plugin-only --ui-only
+  else
+    run_js_as_user "$INSTALL_JS" --plugin-only
+  fi
   echo "[Rudex] Skill installed (--plugin-only)."
   exit 0
 fi
@@ -1099,10 +1108,14 @@ esac
 # 4. Sync skill/plugin files as the real non-root user AFTER patching succeeds so ~/.gemini/config/plugins/rudex is never root-owned or placed in /root
 echo "[Rudex] Installing skill into ~/.gemini/config/plugins/rudex..."
 handoff_temp_to_sudo_user
-run_js_as_user "$INSTALL_JS" --plugin-only --mode=full
+if [ "$DO_UI_ONLY" -eq 1 ]; then
+  run_js_as_user "$INSTALL_JS" --plugin-only --mode=full --ui-only
+else
+  run_js_as_user "$INSTALL_JS" --plugin-only --mode=full
+fi
 
 echo ""
-echo "[Rudex] Rudex v6.5.0 installed cleanly!"
+echo "[Rudex] Rudex v6.6.0 installed cleanly!"
 
 if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   echo "[Rudex] Relaunching Antigravity..."

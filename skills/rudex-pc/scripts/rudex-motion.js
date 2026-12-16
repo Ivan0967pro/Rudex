@@ -551,8 +551,50 @@ function capcutUuid() {
 function exportCapCutDraft(specOrPath, opts = {}) {
   const scene = normalizeProjectSpec(specOrPath);
   const baseDraftsDir = path.resolve(opts.drafts_dir || resolveDefaultCapCutDraftsDir());
-  const rawName = sanitizeFileSlug(opts.name || scene.name, `Rudex_Edit_${Date.now()}`);
-  const draftFolder = path.join(baseDraftsDir, rawName);
+  const requestedName = sanitizeFileSlug(opts.name || scene.name, `Rudex_Edit_${Date.now()}`);
+  const allowMissingMedia = Boolean(opts.allow_missing_media || opts.allowMissingMedia);
+  const overwriteExisting = Boolean(opts.overwrite);
+
+  // Pre-validate all explicitly referenced media/audio paths BEFORE modifying any directory or root_meta_info.json
+  const missingMedia = [];
+  for (let i = 0; i < scene.layers.length; i += 1) {
+    const l = scene.layers[i];
+    if (!l || typeof l !== "object") continue;
+    const rawSrc = l.path || l.video_path || l.image_path || (Array.isArray(l.frames) && l.frames[0] ? (typeof l.frames[0] === "string" ? l.frames[0] : l.frames[0].image_path) : "");
+    if (rawSrc && !fs.existsSync(rawSrc)) {
+      missingMedia.push(String(rawSrc));
+    }
+  }
+  if (scene.audio && scene.audio.path && !fs.existsSync(scene.audio.path)) {
+    missingMedia.push(String(scene.audio.path));
+  }
+  if (missingMedia.length > 0 && !allowMissingMedia) {
+    const err = new Error(`Missing required media file(s): ${missingMedia.join(", ")}`);
+    err.code = "MISSING_MEDIA_FILE";
+    err.missingFiles = missingMedia;
+    throw err;
+  }
+
+  let rawName = requestedName;
+  let draftFolder = path.join(baseDraftsDir, rawName);
+  let backupDir = null;
+  const hasExistingDraft = (dir) =>
+    fs.existsSync(path.join(dir, "draft_content.json")) || fs.existsSync(path.join(dir, "draft_meta_info.json"));
+
+  if (hasExistingDraft(draftFolder)) {
+    if (!overwriteExisting) {
+      let rev = 2;
+      while (rev < 1000 && fs.existsSync(path.join(baseDraftsDir, `${requestedName}_v${rev}`))) {
+        rev += 1;
+      }
+      rawName = rev < 1000 ? `${requestedName}_v${rev}` : `${requestedName}_${Date.now()}`;
+      draftFolder = path.join(baseDraftsDir, rawName);
+    } else {
+      backupDir = path.join(baseDraftsDir, `${requestedName}.rudex.bak-${Date.now()}`);
+      fs.cpSync(draftFolder, backupDir, { recursive: true, force: true });
+    }
+  }
+
   fs.mkdirSync(path.join(draftFolder, "Resources"), { recursive: true });
 
   const durUs = Math.round(scene.duration * 1_000_000);
@@ -879,6 +921,10 @@ function exportCapCutDraft(specOrPath, opts = {}) {
     ok: true,
     draft_id: draftId,
     draft_name: rawName,
+    requested_name: requestedName,
+    created_revision: rawName !== requestedName,
+    backup_dir: backupDir,
+    missing_media_skipped: missingMedia.length > 0 ? missingMedia : undefined,
     draft_dir: draftFolder,
     draft_content_path: contentFile,
     registered_in_capcut_home: registeredInRoot,
@@ -1132,7 +1178,12 @@ async function runCli(argv) {
   if (cmd === "export_capcut" || cmd === "export-capcut") {
     const specPath = args.spec || args.input || args.i;
     if (!specPath) throw new Error("Missing --spec <project.json>");
-    const res = exportCapCutDraft(specPath, { name: args.name, drafts_dir: args.drafts_dir });
+    const res = exportCapCutDraft(specPath, {
+      name: args.name,
+      drafts_dir: args.drafts_dir,
+      overwrite: Boolean(args.overwrite),
+      allow_missing_media: Boolean(args.allow_missing_media),
+    });
     process.stdout.write(JSON.stringify(res) + "\n");
     return;
   }

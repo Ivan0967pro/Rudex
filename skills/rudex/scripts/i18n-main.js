@@ -2478,7 +2478,20 @@ function isPathInsideRoot(rootDir, targetPath) {
   return normTarget.startsWith(prefix);
 }
 
+let _workspaceRootsCache = null;
+const WORKSPACE_ROOTS_TTL_MS = 30000;
+
 function collectKnownWorkspaceRoots() {
+  let cacheKey = "";
+  try {
+    cacheKey = `${process.env.RUDEX_WORKSPACE_PATH || ""}|${process.cwd()}|${app.getPath("userData")}|${getAgyConfigDir()}`;
+  } catch {
+    cacheKey = "";
+  }
+  const now = Date.now();
+  if (_workspaceRootsCache && _workspaceRootsCache.key === cacheKey && (now - _workspaceRootsCache.at) < WORKSPACE_ROOTS_TTL_MS) {
+    return _workspaceRootsCache.roots.slice();
+  }
   const roots = [];
   const seen = new Set();
   const addRoot = (raw) => {
@@ -2556,6 +2569,9 @@ function collectKnownWorkspaceRoots() {
       addRoot(cwd);
     }
   } catch {}
+  if (cacheKey) {
+    _workspaceRootsCache = { key: cacheKey, at: now, roots: roots.slice() };
+  }
   return roots;
 }
 
@@ -2811,10 +2827,16 @@ const SAFE_NAMED_KEYS_MAP = {
   delete: "Delete",
   del: "Delete",
   insert: "Insert",
+  ins: "Insert",
   home: "Home",
   end: "End",
   pageup: "PageUp",
+  prior: "PageUp",
   pagedown: "PageDown",
+  next: "PageDown",
+  pause: "Pause",
+  printscreen: "PrintScreen",
+  scrolllock: "ScrollLock",
   arrowup: "ArrowUp",
   arrowdown: "ArrowDown",
   arrowleft: "ArrowLeft",
@@ -2837,6 +2859,7 @@ const SAFE_NAMED_KEYS_MAP = {
   numpadmultiply: "NumpadMultiply",
   numpaddivide: "NumpadDivide",
   numpaddecimal: "NumpadDecimal",
+  numpadenter: "NumpadEnter",
 };
 const SAFE_SINGLE_KEY_RE = /^[A-Za-z0-9\[\];',./\\`\-=]$/;
 
@@ -2857,7 +2880,7 @@ function normalizeKeybindingCombo(raw) {
     else if (low === "alt" || low === "option") alt = true;
     else if (low === "shift") shift = true;
     else if (Object.prototype.hasOwnProperty.call(SAFE_NAMED_KEYS_MAP, low)) mainKey = SAFE_NAMED_KEYS_MAP[low];
-    else if (/^f(?:[1-9]|1[0-2])$/.test(low)) mainKey = "F" + low.slice(1);
+    else if (/^f(?:[1-9]|1\d|2[0-4])$/.test(low)) mainKey = "F" + low.slice(1);
     else if (/^numpad[0-9]$/.test(low)) mainKey = "Numpad" + low.slice(6);
     else if (parts[i].length === 1 && SAFE_SINGLE_KEY_RE.test(parts[i])) mainKey = parts[i].toUpperCase();
     else return "";
@@ -6186,7 +6209,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.5.0");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.6.0");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -7836,7 +7859,7 @@ function syncWindowsOfflineQuotaTask(forceRemove = false) {
 function broadcastQuotaRestored(payload) {
   try {
     for (const wc of webContents.getAllWebContents()) {
-      if (wc && !wc.isDestroyed()) {
+      if (isTrustedBroadcastWebContents(wc)) {
         wc.send("agy-studio:quota-restored", payload);
       }
     }
@@ -7926,14 +7949,56 @@ function startQuotaAutomationMonitor() {
   }, 6000).unref();
 }
 
+function resolveHotkeyTargetWebContents(contents) {
+  try {
+    if (contents && typeof contents.send === "function" && !(typeof contents.isDestroyed === "function" && contents.isDestroyed())) {
+      const looksLikeRealWc = typeof contents.getURL === "function" || typeof contents.getType === "function";
+      if (!looksLikeRealWc || isTrustedBroadcastWebContents(contents)) {
+        return contents;
+      }
+    }
+  } catch {}
+  try {
+    const utils = require("./utils");
+    if (utils && typeof utils.getHubWebContents === "function") {
+      const focused =
+        (typeof utils.getFocusedHubWindow === "function" && utils.getFocusedHubWindow()) ||
+        (BaseWindow && typeof BaseWindow.getFocusedWindow === "function" && BaseWindow.getFocusedWindow()) ||
+        (BrowserWindow && typeof BrowserWindow.getFocusedWindow === "function" && BrowserWindow.getFocusedWindow()) ||
+        null;
+      if (focused && !(typeof focused.isDestroyed === "function" && focused.isDestroyed())) {
+        const hubWc = utils.getHubWebContents(focused);
+        if (hubWc && isTrustedBroadcastWebContents(hubWc)) return hubWc;
+      }
+      const localWins = typeof utils.getLocalHubWindows === "function" ? utils.getLocalHubWindows() : [];
+      if (Array.isArray(localWins)) {
+        for (let i = 0; i < localWins.length; i += 1) {
+          const hubWc = utils.getHubWebContents(localWins[i]);
+          if (hubWc && isTrustedBroadcastWebContents(hubWc)) return hubWc;
+        }
+      }
+    }
+  } catch {}
+  try {
+    if (webContents && typeof webContents.getAllWebContents === "function") {
+      const all = webContents.getAllWebContents();
+      for (let i = 0; i < all.length; i += 1) {
+        if (isTrustedBroadcastWebContents(all[i])) return all[i];
+      }
+    }
+  } catch {}
+  return null;
+}
+
 function togglePanelFromHotkey(contents) {
   if (globalThis.__RUDEX_DISABLED__) return;
   const now = Date.now();
   if (now - lastPanelHotkeyAt < 180) return;
   lastPanelHotkeyAt = now;
   try {
-    if (contents && !contents.isDestroyed()) {
-      contents.send("agy-studio:toggle-panel");
+    const target = resolveHotkeyTargetWebContents(contents);
+    if (target && !target.isDestroyed()) {
+      target.send("agy-studio:toggle-panel");
     }
   } catch {}
 }
@@ -7944,8 +8009,9 @@ function toggleLiveEditFromHotkey(contents) {
   if (now - lastLiveEditHotkeyAt < 180) return;
   lastLiveEditHotkeyAt = now;
   try {
-    if (contents && !contents.isDestroyed()) {
-      contents.send("agy-studio:toggle-live-edit");
+    const target = resolveHotkeyTargetWebContents(contents);
+    if (target && !target.isDestroyed()) {
+      target.send("agy-studio:toggle-live-edit");
     }
   } catch {}
 }
@@ -8010,6 +8076,10 @@ function matchInputToCombo(input, comboStr) {
   const inKey = typeof input.key === "string" ? input.key.toLowerCase() : "";
   const inCode = typeof input.code === "string" ? input.code.toLowerCase() : "";
   if (inKey === wantKey) return true;
+  if (wantKey === "pageup" && (inKey === "pageup" || inKey === "prior" || inCode === "pageup")) return true;
+  if (wantKey === "pagedown" && (inKey === "pagedown" || inKey === "next" || inCode === "pagedown")) return true;
+  if (wantKey === "insert" && (inKey === "insert" || inKey === "ins" || inCode === "insert")) return true;
+  if (wantKey === "delete" && (inKey === "delete" || inKey === "del" || inCode === "delete")) return true;
   if (wantKey === "space" && (inKey === " " || inCode === "space")) return true;
   if (wantKey === "plus" && (inKey === "+" || inCode === "numpadadd" || (inCode === "equal" && hasShift))) return true;
   if (wantKey === "minus" && (inKey === "-" || inCode === "minus" || inCode === "numpadsubtract")) return true;
@@ -8024,27 +8094,32 @@ function matchInputToCombo(input, comboStr) {
 
 function handleKeybindingEvent(contents, input) {
   if (globalThis.__RUDEX_DISABLED__ || isRecordingKeybinding) return false;
-  if (!input || input.type !== "keyDown" || input.isAutoRepeat) return false;
+  if (!input || (input.type !== "keyDown" && input.type !== "rawKeyDown") || input.isAutoRepeat) return false;
   const settings = loadStudioSettings();
   const kb = settings && settings.keybindings ? settings.keybindings : DEFAULT_KEYBINDINGS;
   for (const action of Object.keys(kb)) {
     const combo = kb[action];
     if (!combo) continue;
     if (!matchInputToCombo(input, combo)) continue;
-    const now = Date.now();
-    if (now - lastCustomHotkeyAt < 160) return true;
-    lastCustomHotkeyAt = now;
     if (action === "toggleLocale") {
+      const now = Date.now();
+      if (now - lastCustomHotkeyAt < 160) return true;
+      lastCustomHotkeyAt = now;
       toggleLocaleFromHotkey();
       return true;
     }
+    const target = resolveHotkeyTargetWebContents(contents);
+    if (!target) return false;
+    const now = Date.now();
+    if (now - lastCustomHotkeyAt < 160) return true;
+    lastCustomHotkeyAt = now;
     if (action === "toggleStudio") {
-      togglePanelFromHotkey(contents);
+      togglePanelFromHotkey(target);
       return true;
     }
     try {
-      if (contents && !contents.isDestroyed()) {
-        contents.send("agy-studio:hotkey-action", { action });
+      if (!target.isDestroyed()) {
+        target.send("agy-studio:hotkey-action", { action });
       }
     } catch {}
     return true;
@@ -8341,7 +8416,7 @@ function broadcastLiveEditsChanged(items) {
   const payload = { items: hydrateLiveEditAudioPreviews(list) };
   try {
     for (const wc of webContents.getAllWebContents()) {
-      if (wc && !wc.isDestroyed()) {
+      if (isTrustedBroadcastWebContents(wc)) {
         wc.send("agy-studio:live-edits-changed", payload);
       }
     }
@@ -9553,7 +9628,7 @@ function setLocale(next) {
     invalidateQuotaSummaryCache(false);
     try {
       for (const wc of webContents.getAllWebContents()) {
-        if (wc && !wc.isDestroyed()) {
+        if (isTrustedBroadcastWebContents(wc)) {
           wc.send("agy-i18n:locale-changed", normalized);
         }
       }
@@ -11702,7 +11777,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.5.0",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.6.0",
         outPath,
       });
       return res;
@@ -12614,12 +12689,17 @@ function registerI18nIpc() {
             const abs = path.resolve(copy.path);
             const rel = path.relative(mediaDir, abs);
             if (rel && !rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(abs)) {
-              const st = fs.statSync(abs);
-              if (st && st.isFile() && st.size > 0 && totalBytes + st.size <= MAX_RESTORE_BYTES) {
-                const buf = fs.readFileSync(abs);
-                totalBytes += buf.length;
-                const mime = typeof copy.mime === "string" && copy.mime ? copy.mime : (isImg ? "image/png" : "application/octet-stream");
-                copy.dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
+              const lst = fs.lstatSync(abs);
+              if (lst && !lst.isSymbolicLink() && lst.isFile() && lst.size > 0 && totalBytes + lst.size <= MAX_RESTORE_BYTES) {
+                const realMediaDir = fs.realpathSync(mediaDir);
+                const realAbs = fs.realpathSync(abs);
+                if (isPathWithinCanonicalDir(realAbs, realMediaDir) && realAbs !== realMediaDir) {
+                  const buf = fs.readFileSync(realAbs);
+                  totalBytes += buf.length;
+                  const rawMime = typeof copy.mime === "string" && copy.mime ? copy.mime : (isImg ? "image/png" : "application/octet-stream");
+                  const mime = sanitizeSafeDataUrlMime(rawMime, isImg);
+                  copy.dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
+                }
               }
             }
           } catch {}
@@ -13299,7 +13379,7 @@ function registerI18nIpc() {
           return { ok: true, copiedAs: "image" };
         }
       }
-      const res = await copyFileToWindowsClipboard(fullPath);
+      const res = await copyFileToWindowsClipboard(realFile);
       return Object.assign({ ok: true, copiedAs: "file" }, res);
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : "COPY_FILE_FAILED" };
@@ -13918,9 +13998,9 @@ function redactDiagnosticString(raw, opts) {
     }
   );
 
-  // 1b. Redact inline PEM private keys / certificates
+  // 1b. Redact inline PEM private keys / certificates (including truncated blocks missing END footer)
   out = out.replace(
-    /-----BEGIN [A-Z0-9 ]{2,40}-----[\s\S]*?-----END [A-Z0-9 ]{2,40}-----/g,
+    /-----BEGIN [A-Z0-9 ]{2,40}-----[\s\S]*?(?:-----END [A-Z0-9 ]{2,40}-----|$)/g,
     "<pem-redacted>"
   );
 
@@ -13996,14 +14076,14 @@ function redactDiagnosticString(raw, opts) {
   // 5. Auth/Cookie headers, JWTs, common API tokens, and inline key=value secrets
   out = out.replace(/\b((?:Bearer|Basic|Token)\s+)[A-Za-z0-9\-._~+/]+=*/gi, "$1<token>");
   out = out.replace(/\b((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, "$1<redacted>");
-  out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g, "<jwt>");
+  out = out.replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, "<jwt>");
   out = out.replace(
-    /\b(?:sk(?:-(?:proj-|live-|test-|ant-)?|_(?:live|test)_)[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{16,}|ya29\.[0-9A-Za-z._-]{12,}|xox[baprs]-[0-9A-Za-z-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b/g,
+    /\b(?:sk(?:-(?:proj-|live-|test-|ant-)?|_(?:live|test)_)[A-Za-z0-9_-]{10,}|rk_(?:live|test)_[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{16,}|pypi-[A-Za-z0-9_-]{16,}|SG\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{16,}|ya29\.[0-9A-Za-z._-]{12,}|xox[baprs]-[0-9A-Za-z-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|\d{8,10}:[A-Za-z0-9_-]{35})\b/g,
     "<token>"
   );
   out = out.replace(/\bRDXVPS1:[A-Za-z0-9+/=_-]+(?![A-Za-z0-9+/=_-])/g, "<token>");
   out = out.replace(
-    /(?<![A-Za-z0-9])((?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|passphrase|secret|api[-_]?key|private[-_]?key|access_token|token))(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}"'\]]+)/gi,
+    /(?<![A-Za-z0-9])((?:[A-Za-z0-9_-]*?)(?:password|passwd|passphrase|secret|api[-_]?key|private[-_]?key|access[-_]?token|auth[-_]?token|refresh[-_]?token|session[-_]?token|token)(?:[_-][A-Za-z0-9_-]+)?)(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}"'\]]+)/gi,
     "$1$2<redacted>"
   );
 

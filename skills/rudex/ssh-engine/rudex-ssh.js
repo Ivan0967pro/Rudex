@@ -928,15 +928,17 @@ function redactSecrets(text) {
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$/g, "[REDACTED_PRIVATE_KEY]")
     .replace(/\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s'"]+/gi, "$1[REDACTED]")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]{12,}={0,2}/gi, "$1[REDACTED]")
+    .replace(/\bRDXVPS1:[A-Za-z0-9+/=_-]+/g, "[REDACTED_TOKEN]")
     .replace(/([a-z][a-z0-9+.-]*:\/\/[^/\s:@'"]+:)(?:[^/\s@'"]+)@/gi, "$1[REDACTED]@")
     .replace(/\b(sshpass\s+-p\s*)(?:'[^']*'|"[^"]*"|\S+)/gi, "$1[REDACTED]")
     .replace(/\b(RUDEX_SSH_ASKPASS_SECRET\s*=\s*)[^\r\n]*/g, "$1[REDACTED]")
     .replace(/\b(SSHPASS\s*=\s*)(?:'[^']*'|"[^"]*"|[^\s\r\n]+)/g, "$1[REDACTED]")
-    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_TOKEN]")
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "[REDACTED_TOKEN]")
     .replace(/\bglpat-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_TOKEN]")
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED_JWT]")
-    .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat|sk|xoxb|xoxp|AIza)[_-]?[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_TOKEN]")
-    .replace(/(password|passwd|passphrase|secret|token|api[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|[^\s'"]{6,})/gi, "$1=[REDACTED]");
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, "[REDACTED_JWT]")
+    .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat|sk|rk_live|rk_test|xoxb|xoxp|xapp|npm|hf|pypi|AIza)[_-]?[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_TOKEN]")
+    .replace(/((?:[A-Za-z0-9_-]*?)(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)(?:[_-][A-Za-z0-9_-]+)?)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|[^\s'",;}\]]{4,})/gi, "$1=[REDACTED]");
 }
 
 function scrubSecretLiteral(text, secret) {
@@ -1512,7 +1514,10 @@ function normalizeDangerTarget(rawTarget) {
 }
 
 function analyzeShellCommands(raw, depth = 0, out = []) {
-  if (depth > 4) return out;
+  if (depth > 4) {
+    out.depthExceeded = true;
+    return out;
+  }
   const segs = splitShellSegments(raw);
   for (const seg of segs) {
     const words = tokenizeShellWords(seg);
@@ -1537,7 +1542,7 @@ function checkDangerousCommand(command) {
     return { blocked: true, requiresConfirm: false, reason: "Fork bomb detected" };
   }
   const analyzed = analyzeShellCommands(raw);
-  const rawBlockRedirRe = />\s*\/dev\/(?:sd|vd|xvd|hd|nvme|mmcblk|disk)[a-z0-9]*/i;
+  const rawBlockRedirRe = />\s*\/dev\/(?:sd|vd|xvd|hd|nvme|mmcblk|disk|dm-|mapper\/|md|loop|zvol\/)[a-z0-9._/-]*/i;
   if (rawBlockRedirRe.test(stripShellQuotes(raw))) {
     return { blocked: true, requiresConfirm: false, reason: "Raw block device redirect blocked" };
   }
@@ -1549,7 +1554,7 @@ function checkDangerousCommand(command) {
     }
   }
 
-  let confirmReason = "";
+  let confirmReason = analyzed.depthExceeded ? "Deeply nested shell command (>4 levels) requires confirmation" : "";
   const markConfirm = (reason) => { if (!confirmReason) confirmReason = reason; };
 
   for (const info of analyzed) {
@@ -1950,13 +1955,17 @@ function checkReadOnlyCommand(command) {
     .replace(/(?:\b[0-2])?>>?\s*\/dev\/null(?=$|[\s;&|)])/g, "")
     .replace(/\b2>&1(?=$|[\s;&|)])/g, "")
     .replace(/\b1>&2(?=$|[\s;&|)])/g, "");
+  if (/(?:^|[^\\])(?:\\\\)*\$'/.test(raw)) {
+    return { allowed: false, reason: "ANSI-C ($'...') quoting is blocked in Read-Only mode" };
+  }
   if (/(?:^|[^\\])(?:\\\\)*<</.test(unquoted)) {
     return { allowed: false, reason: "Shell heredoc/here-string (<<) is blocked in Read-Only mode" };
   }
   if (/(?:^|[^\\])(?:\\\\)*<>/.test(unquoted)) {
     return { allowed: false, reason: "Shell read-write redirection (<>) is blocked in Read-Only mode" };
   }
-  if (/(?:^|[^<])(?:&>>?|>>?)(?!&)/.test(withoutSafeRedir)) {
+  // Allow numeric fd duplication like >&1 / >&2 / >&-, but block Bash >&/path file redirections!
+  if (/(?:^|[^<])(?:&>>?|>>?)(?!&(?:[0-9]+|-)(?:$|[\s;&|)]))/.test(withoutSafeRedir)) {
     return { allowed: false, reason: "Shell output redirection is blocked in Read-Only mode" };
   }
 
@@ -2258,7 +2267,14 @@ function checkReadOnlyCommand(command) {
           a === "-F" || /^--form(?:-string)?(?:=|$)/.test(a) ||
           a === "-c" || a === "--cookie-jar" || a.startsWith("--cookie-jar=") ||
           a === "-D" || a === "--dump-header" || a.startsWith("--dump-header=") ||
-          a === "-K" || a === "--config" || a.startsWith("--config=")
+          a === "-K" || a === "--config" || a.startsWith("--config=") ||
+          a === "-Q" || a === "--quote" || a.startsWith("--quote=") ||
+          a === "--trace" || a.startsWith("--trace=") ||
+          a === "--trace-ascii" || a.startsWith("--trace-ascii=") ||
+          a === "--stderr" || a.startsWith("--stderr=") ||
+          a === "--etag-save" || a.startsWith("--etag-save=") ||
+          a === "--hsts" || a.startsWith("--hsts=") ||
+          a === "--alt-svc" || a.startsWith("--alt-svc=")
         ) {
           return { allowed: false, reason: "curl write/mutating option blocked in Read-Only mode" };
         }
@@ -2290,7 +2306,7 @@ function checkReadOnlyCommand(command) {
               }
               break;
             }
-            if ("OTdFcDJK".includes(ch)) {
+            if ("OTdFcDJKQ".includes(ch)) {
               return { allowed: false, reason: "curl write/mutating option blocked in Read-Only mode" };
             }
             if ("HuwAebm".includes(ch)) break;
@@ -2307,7 +2323,16 @@ function checkReadOnlyCommand(command) {
           spider = true;
           continue;
         }
-        if (/^--(?:post|body)-/.test(a) || a === "-P" || a === "--directory-prefix" || a.startsWith("--directory-prefix=")) {
+        if (
+          /^--(?:post|body)-/.test(a) ||
+          a === "-P" || a === "--directory-prefix" || a.startsWith("--directory-prefix=") ||
+          a === "-o" || a === "--output-file" || a.startsWith("--output-file=") ||
+          a === "-a" || a === "--append-output" || a.startsWith("--append-output=") ||
+          a === "--save-cookies" || a.startsWith("--save-cookies=") ||
+          a === "--hsts-file" || a.startsWith("--hsts-file=") ||
+          a === "--warc-file" || a.startsWith("--warc-file=") ||
+          /^-[a-zA-Z]*[oa]/.test(a)
+        ) {
           return { allowed: false, reason: "wget write/mutating option blocked in Read-Only mode" };
         }
         if (a === "--method") {
@@ -3528,7 +3553,7 @@ function createSshEngine(opts = {}) {
     const idle = pruneWorkersForHost(host, cfg).find((w) => !w.busy && w.ready && !w.closed);
     if (!idle) return;
     idle.busy = true;
-    const cleanupCmd = `pkill -TERM -P ${remotePid} 2>/dev/null || true; kill -TERM ${remotePid} 2>/dev/null || true`;
+    const cleanupCmd = `pkill -TERM -P ${remotePid} 2>/dev/null || true; kill -TERM -- -${remotePid} ${remotePid} 2>/dev/null || kill -TERM ${remotePid} 2>/dev/null || true`;
     idle.run(cleanupCmd, { timeoutMs: 2500, _callerOwnsBusy: true, maxOutBytes: 2048 })
       .catch(() => {})
       .finally(() => releaseWorker(host.id, idle));
@@ -4848,7 +4873,7 @@ function createSshEngine(opts = {}) {
       'if [ ! -r "$p" ]; then printf "__RX_ERR__:EACCES\\n"; exit 4; fi',
       'sz=$(stat -c %s "$p" 2>/dev/null || stat -f %z "$p" 2>/dev/null || wc -c < "$p" 2>/dev/null | tr -d " \\t\\r\\n")',
       'sha=""',
-      `if [ -n "$sz" ] && [ "$sz" -le 16777216 ] 2>/dev/null; then sha=$( ${POSIX_SHA256_EXPR} ); fi`,
+      `if [ -n "$sz" ] && [ "$sz" -le 1048576 ] 2>/dev/null; then sha=$( ${POSIX_SHA256_EXPR} ); fi`,
       'if [ "${_rx_gz:-0}" = "1" ] && [ -n "$sz" ] && [ "$sz" -gt 8192 ] 2>/dev/null; then',
       '  printf "__RX_SLICE__:%s:%s:gz\\n" "$sz" "$sha"',
       `  if [ "\${_rx_b64w:-0}" = "1" ]; then LC_ALL=C sed -n '${startLine},${probeEnd}p;${probeEnd}q' < "$p" | head -c ${limitPlus} | gzip -c | base64 -w 0; else LC_ALL=C sed -n '${startLine},${probeEnd}p;${probeEnd}q' < "$p" | head -c ${limitPlus} | gzip -c | base64 | tr -d '\\r\\n'; fi`,
@@ -4897,12 +4922,16 @@ function createSshEngine(opts = {}) {
         return { ok: false, error: "READ_FAILED", message: redactSecrets(`Failed to decompress gzip slice for ${remotePath}: ${gzErr && gzErr.message ? gzErr.message : "corrupt gzip"}`) };
       }
     }
-    const byteTruncated = buf.length > maxBytes;
-    const finalBuf = byteTruncated ? buf.subarray(0, maxBytes) : buf;
+    const rawByteTruncated = buf.length > maxBytes;
+    const safeCut = rawByteTruncated ? utf8HeadEnd(buf, maxBytes) : buf.length;
+    const finalBuf = rawByteTruncated ? buf.subarray(0, safeCut) : buf;
     const lines = splitLinesClean(finalBuf.toString("utf8"));
     const maxWanted = endLine - startLine + 1;
-    const hasMoreLines = lines.length > maxWanted;
-    const slicedLines = hasMoreLines ? lines.slice(0, maxWanted) : lines;
+    const hasMoreLines = lines.length > maxWanted || rawByteTruncated;
+    const slicedLines = lines.length > maxWanted ? lines.slice(0, maxWanted) : lines;
+    // If all requested lines (1..maxWanted) finished cleanly before the byte cap and only the
+    // extra probe line (endLine + 1) overflowed maxBytes, the requested slice itself is NOT truncated!
+    const sliceByteTruncated = rawByteTruncated && lines.length <= maxWanted;
     const parsedSz = mm && mm[1] ? parseInt(mm[1], 10) : NaN;
     const totalSize = Number.isFinite(parsedSz) ? parsedSz : finalBuf.length;
     return {
@@ -4910,9 +4939,9 @@ function createSshEngine(opts = {}) {
       lines: slicedLines,
       size: totalSize,
       sha256: (mm && mm[2]) || "",
-      byteTruncated,
+      byteTruncated: sliceByteTruncated,
       hasMoreLines,
-      truncated: byteTruncated,
+      truncated: sliceByteTruncated,
       compressed: enc === "gz",
       transport: r.transport,
     };
@@ -4942,9 +4971,9 @@ function createSshEngine(opts = {}) {
         `if [ -n "$sha" ] && [ "$sha" != ${shellSingleQuote(localSha)} ]; then rm -f "$tmp"; echo "__RX_ERR__:CHECKSUM_MISMATCH:\${sha}"; exit 15; fi`,
         'sz=$(stat -c %s "$tmp" 2>/dev/null || stat -f %z "$tmp" 2>/dev/null || wc -c < "$tmp" 2>/dev/null | awk \'{print $1}\')',
         backup
-          ? 'if [ -f "$p" ]; then cp -p "$p" "${p}.rudex.bak" 2>/dev/null || cp "$p" "${p}.rudex.bak" 2>/dev/null || true; chmod --reference="$p" "$tmp" 2>/dev/null || { _m=$(stat -c %a "$p" 2>/dev/null || stat -f %Lp "$p" 2>/dev/null || echo ""); [ -n "$_m" ] && chmod "$_m" "$tmp" 2>/dev/null || true; }; fi'
-          : 'if [ -f "$p" ]; then chmod --reference="$p" "$tmp" 2>/dev/null || { _m=$(stat -c %a "$p" 2>/dev/null || stat -f %Lp "$p" 2>/dev/null || echo ""); [ -n "$_m" ] && chmod "$_m" "$tmp" 2>/dev/null || true; }; fi',
-        'mv -f "$tmp" "$p" || { rm -f "$tmp"; exit 14; }',
+          ? 'if [ -f "$p" ]; then (umask 077; cp -p -- "$p" "${p}.rudex.bak" 2>/dev/null || cp -- "$p" "${p}.rudex.bak" 2>/dev/null) || true; chmod --reference="$p" -- "$tmp" 2>/dev/null || { _m=$(stat -c %a "$p" 2>/dev/null || stat -f %Lp "$p" 2>/dev/null || echo ""); [ -n "$_m" ] && chmod "$_m" -- "$tmp" 2>/dev/null || true; }; fi'
+          : 'if [ -f "$p" ]; then chmod --reference="$p" -- "$tmp" 2>/dev/null || { _m=$(stat -c %a "$p" 2>/dev/null || stat -f %Lp "$p" 2>/dev/null || echo ""); [ -n "$_m" ] && chmod "$_m" -- "$tmp" 2>/dev/null || true; }; fi',
+        'mv -f -- "$tmp" "$p" || { rm -f -- "$tmp"; exit 14; }',
         'echo "__RX_WROTE__:${sz}:${sha}"',
       ].filter(Boolean);
       return items.join(sl ? "; " : "\n");
@@ -5214,7 +5243,8 @@ function createSshEngine(opts = {}) {
       }
       const rr = await readRemoteFileBytes(host, cfg, remotePath, maxBytes, timeoutMs);
       if (!rr.ok) return Object.assign(rr, { host: host.id, badge: host.badge, durationMs: Date.now() - t0 });
-      const text = rr.buffer.toString("utf8");
+      const textBuf = rr.truncated ? rr.buffer.subarray(0, utf8HeadEnd(rr.buffer, rr.buffer.length)) : rr.buffer;
+      const text = textBuf.toString("utf8");
       const allLines = splitLinesClean(text);
       const sliceEnd = Math.min(allLines.length, endLineReq);
       const sliced = allLines.slice(0, sliceEnd);
@@ -5401,14 +5431,16 @@ function createSshEngine(opts = {}) {
       const qGlob = args.glob ? `--include=${qGlobRaw}` : "";
       const rgGlob = args.glob ? `-g ${qGlobRaw}` : "";
       const script = [
+        `_gp=${qPath}`,
+        `if [ ! -e "$_gp" ]; then printf "__RX_ERR__:ENOENT\\n"; exit 2; fi`,
+        `if [ ! -r "$_gp" ]; then printf "__RX_ERR__:EACCES\\n"; exit 4; fi`,
         `if command -v rg >/dev/null 2>&1; then`,
-        `  rg -n --no-heading --color=never ${ic} ${rgGlob} -m ${maxMatches} -- ${qPat} ${qPath} 2>/dev/null | head -n ${maxMatches}`,
+        `  rg -n --no-heading --color=never ${ic} ${rgGlob} -m ${maxMatches} -- ${qPat} "$_gp" 2>/dev/null | head -n ${maxMatches}`,
         args.glob
           ? [
             `elif printf 'a\\n' | grep --include='*' 'a' >/dev/null 2>&1; then`,
-            `  grep -rnE ${ic} ${qGlob} -- ${qPat} ${qPath} 2>/dev/null | head -n ${maxMatches}`,
+            `  grep -rnE ${ic} ${qGlob} -- ${qPat} "$_gp" 2>/dev/null | head -n ${maxMatches}`,
             `else`,
-            `  _gp=${qPath}`,
             `  if [ -f "$_gp" ]; then`,
             `    grep -nE ${ic} -- ${qPat} "$_gp" 2>/dev/null | head -n ${maxMatches}`,
             `  else`,
@@ -5418,14 +5450,22 @@ function createSshEngine(opts = {}) {
           ].join("\n")
           : [
             `else`,
-            `  grep -rnE ${ic} -- ${qPat} ${qPath} 2>/dev/null | head -n ${maxMatches}`,
+            `  grep -rnE ${ic} -- ${qPat} "$_gp" 2>/dev/null | head -n ${maxMatches}`,
+            `fi`,
           ].join("\n"),
-        `fi`,
+        ...(args.glob ? [`fi`] : []),
       ].join("\n");
       const ex = await runFileScript("grep", script, { timeoutMs, idempotent: true });
       if (!ex.ok) return ex.reply;
       const r = ex.res;
-      const lines = String(r.stdout || "").split(/\r?\n/).filter(Boolean);
+      const outGrep = String(r.stdout || "");
+      if (outGrep.includes("__RX_ERR__:ENOENT")) {
+        return { ok: false, error: "ENOENT", host: host.id, badge: host.badge, path: remotePath, message: `Path not found: ${remotePath}`, durationMs: Date.now() - t0 };
+      }
+      if (outGrep.includes("__RX_ERR__:EACCES")) {
+        return { ok: false, error: "EACCES", host: host.id, badge: host.badge, path: remotePath, message: `Permission denied: ${remotePath}`, durationMs: Date.now() - t0 };
+      }
+      const lines = outGrep.split(/\r?\n/).filter(Boolean);
       recordHistory({ tool: "ssh_file:grep", host: host.id, ok: true, ms: Date.now() - t0 });
       return {
         ok: true,
@@ -5527,7 +5567,13 @@ function createSshEngine(opts = {}) {
     };
     const resolveCompress = (filePath, sizeBytes, hostsInvolved) => {
       if (rawCompress === true) return true;
+      if (rawCompress === false) return false;
       if (rawCompress === "auto") {
+        if (hostsInvolved.some((h) => !hostSupportsGzip(h))) return false;
+        return shouldAutoCompressPath(filePath, sizeBytes);
+      }
+      // Default (compress omitted): auto-compress when file size is known >= 16 KiB and compressible
+      if (sizeBytes != null && sizeBytes >= AUTO_COMPRESS_MIN_BYTES) {
         if (hostsInvolved.some((h) => !hostSupportsGzip(h))) return false;
         return shouldAutoCompressPath(filePath, sizeBytes);
       }

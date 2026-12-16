@@ -37,7 +37,7 @@ void main() {
   // Resolution-adaptive anti-aliased edge feather
   float aa = max(0.03, 1.25 / cellPx);
   float dist = length(cellPos);
-  float inkMask = smoothstep(dotRadius + aa, dotRadius - aa, dist);
+  float inkMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
 
   // Edge vignette concentration (subtle center clarity, bold editorial halftone corners)
   float edgeMask = mix(0.45, 1.0, smoothstep(0.25, 0.85, length(v_uv - u_center) * 1.4));

@@ -25,22 +25,24 @@ jobs:
       - name: Rebuild rudex-pc.exe from open C# sources
         shell: pwsh
         run: |
+          $preHash = (Get-FileHash skills/rudex/pc-engine/bin/rudex-pc.exe -Algorithm SHA256).Hash
+          Write-Host "Committed rudex-pc.exe SHA-256: $preHash"
           powershell -NoProfile -ExecutionPolicy Bypass -File skills/rudex/pc-engine/src/build.ps1
-          $hash = (Get-FileHash skills/rudex/pc-engine/bin/rudex-pc.exe -Algorithm SHA256).Hash
-          Write-Host "Built rudex-pc.exe SHA-256: $hash"
+          $postHash = (Get-FileHash skills/rudex/pc-engine/bin/rudex-pc.exe -Algorithm SHA256).Hash
+          Write-Host "Built rudex-pc.exe SHA-256:     $postHash"
 
       - name: Validate release readiness
         shell: pwsh
         run: |
           node -e "const r = require('./skills/rudex/scripts/release.js').validateReleaseReadiness(process.cwd()); console.log(JSON.stringify(r)); if (!r.ok) process.exit(1);"
 
-      - name: Run all 7 test suites
+      - name: Run all 8 test suites
         shell: pwsh
         run: |
-          node --test tests/rudex.test.js tests/rudex-next.test.js tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-edit.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js
+          node --test tests/rudex.test.js tests/rudex-next.test.js tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-edit.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js tests/rudex-wave0-regressions.test.js
 
   linux:
-    name: Linux (shell syntax + bridge tests)
+    name: Linux (shell syntax + cross-platform tests)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -64,6 +66,35 @@ jobs:
         run: |
           node -e "const r = require('./skills/rudex/scripts/release.js').validateReleaseReadiness(process.cwd(), { skipExeMtimeCheck: true }); console.log(JSON.stringify(r)); if (!r.ok) process.exit(1);"
 
-      - name: Run cross-platform bridge and edit test suites
+      - name: Run cross-platform bridge, edit & regression test suites
         run: |
-          node --test tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-edit.test.js tests/rudex-next.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js
+          node --test tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-edit.test.js tests/rudex-next.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js tests/rudex-wave0-regressions.test.js
+
+  macos:
+    name: macOS (shell syntax + cross-platform tests)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify Bash and POSIX sh syntax
+        run: |
+          bash -n install.sh
+          bash -n uninstall.sh
+          sh -n skills/rudex/scripts/hook-runner.sh
+          sh -n skills/rudex/pc-engine/pc-runner.sh
+          sh -n skills/rudex/phone-engine/phone-runner.sh
+          sh -n skills/rudex/ssh-engine/ssh-runner.sh
+
+      - name: Validate release metadata and line endings
+        run: |
+          node -e "const r = require('./skills/rudex/scripts/release.js').validateReleaseReadiness(process.cwd(), { skipExeMtimeCheck: true }); console.log(JSON.stringify(r)); if (!r.ok) process.exit(1);"
+
+      - name: Run cross-platform bridge, edit & regression test suites
+        run: |
+          node --test tests/rudex-ssh.test.js tests/rudex-phone.test.js tests/rudex-edit.test.js tests/rudex-next.test.js tests/rudex-pc-unix.test.js tests/chrome-devtools-launcher.test.js tests/rudex-wave0-regressions.test.js

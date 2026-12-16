@@ -161,7 +161,7 @@ void main() {
   float luma = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
   float radius = (1.0 - luma) * (0.42 + 0.08 * u_beatPulse);
   float dist = length(f);
-  float dotMask = smoothstep(radius + 0.06, radius - 0.06, dist);
+  float dotMask = 1.0 - smoothstep(radius - 0.06, radius + 0.06, dist);
   vec3 inked = mix(col.rgb, col.rgb * 0.22, dotMask * clamp(u_intensity, 0.0, 1.0));
   gl_FragColor = vec4(inked, col.a);
 }
@@ -189,16 +189,17 @@ void main() {
   vec2 barrel = centered * (1.0 + r2 * 0.045 * u_intensity);
   vec2 uv = mirrorUV(barrel * 0.5 + 0.5);
   float ca = (0.0018 + 0.003 * u_beatPulse) * u_intensity;
+  vec4 centerTex = texture2D(u_tex, uv);
   vec3 col;
   col.r = texture2D(u_tex, mirrorUV(uv + vec2(ca, 0.0))).r;
-  col.g = texture2D(u_tex, uv).g;
+  col.g = centerTex.g;
   col.b = texture2D(u_tex, mirrorUV(uv - vec2(ca, 0.0))).b;
   float minor = max(1.0, min(u_resolution.x, u_resolution.y));
   float scan = sin(v_uv.y * minor * 0.785398 + u_time * 4.0) * 0.5 + 0.5;
   col *= 1.0 - (0.18 * clamp(u_intensity, 0.0, 1.5)) * (1.0 - scan);
-  float vig = smoothstep(1.35, 0.45, length(centered));
+  float vig = 1.0 - smoothstep(0.45, 1.35, length(centered));
   col *= mix(1.0, vig, 0.45 * clamp(u_intensity, 0.0, 1.5));
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), centerTex.a);
 }
 `,
 };
@@ -254,10 +255,24 @@ export const WebGLPostPass: React.FC<WebGLPostPassProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const glStateRef = useRef<{
+    canvas: HTMLCanvasElement;
     gl: WebGLRenderingContext;
     program: WebGLProgram;
+    buffer: WebGLBuffer;
     texture: WebGLTexture;
     fragSource: string;
+    uniforms: {
+      uTex: WebGLUniformLocation | null;
+      uRes: WebGLUniformLocation | null;
+      uTime: WebGLUniformLocation | null;
+      uInt: WebGLUniformLocation | null;
+      uBeat: WebGLUniformLocation | null;
+      uVel: WebGLUniformLocation | null;
+      uCenter: WebGLUniformLocation | null;
+      uSeed: WebGLUniformLocation | null;
+    };
+    uploadedImage: HTMLImageElement | null;
+    uploadedImageSrc: string;
   } | null>(null);
 
   const frame = useCurrentFrame();
@@ -270,12 +285,42 @@ export const WebGLPostPass: React.FC<WebGLPostPassProps> = ({
     [fragmentShader, preset]
   );
 
+  // Release GPU resources cleanly on unmount or when disabled destroys the <canvas>
+  useEffect(() => {
+    return () => {
+      const st = glStateRef.current;
+      if (st) {
+        try {
+          st.gl.deleteBuffer(st.buffer);
+          st.gl.deleteTexture(st.texture);
+          st.gl.deleteProgram(st.program);
+        } catch {
+          // Context already lost
+        }
+        glStateRef.current = null;
+      }
+    };
+  }, [enabled]);
+
   useEffect(() => {
     if (!enabled) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     let state = glStateRef.current;
+    const canvasChanged = Boolean(state && state.canvas !== canvas);
+
+    if (canvasChanged && state) {
+      try {
+        state.gl.deleteBuffer(state.buffer);
+        state.gl.deleteTexture(state.texture);
+        state.gl.deleteProgram(state.program);
+      } catch {
+        // Context already lost
+      }
+      state = null;
+      glStateRef.current = null;
+    }
 
     if (!state || state.fragSource !== resolvedFrag) {
       const gl =
@@ -290,13 +335,24 @@ export const WebGLPostPass: React.FC<WebGLPostPassProps> = ({
       if (state?.program) {
         gl.deleteProgram(state.program);
       }
+      if (state?.buffer) {
+        gl.deleteBuffer(state.buffer);
+      }
 
       const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
       const fs = compileShader(gl, gl.FRAGMENT_SHADER, resolvedFrag);
-      if (!vs || !fs) return;
+      if (!vs || !fs) {
+        if (vs) gl.deleteShader(vs);
+        if (fs) gl.deleteShader(fs);
+        return;
+      }
 
       const program = gl.createProgram();
-      if (!program) return;
+      if (!program) {
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        return;
+      }
       gl.attachShader(program, vs);
       gl.attachShader(program, fs);
       gl.linkProgram(program);
@@ -309,6 +365,10 @@ export const WebGLPostPass: React.FC<WebGLPostPassProps> = ({
       }
 
       const buffer = gl.createBuffer();
+      if (!buffer) {
+        gl.deleteProgram(program);
+        return;
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.bufferData(
         gl.ARRAY_BUFFER,
@@ -316,11 +376,17 @@ export const WebGLPostPass: React.FC<WebGLPostPassProps> = ({
         gl.STATIC_DRAW
       );
       const posLoc = gl.getAttribLocation(program, 'a_position');
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+      if (posLoc >= 0) {
+        gl.enableVertexAttribArray(posLoc);
+        gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+      }
 
       const texture = state?.texture ?? gl.createTexture();
-      if (!texture) return;
+      if (!texture) {
+        gl.deleteBuffer(buffer);
+        gl.deleteProgram(program);
+        return;
+      }
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -328,65 +394,95 @@ export const WebGLPostPass: React.FC<WebGLPostPassProps> = ({
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
       // Default 2x2 procedural neutral gradient fallback texture if no sourceElement provided
-      gl.texImage2D(
-        gl.TEXTURE_2D,
-        0,
-        gl.RGBA,
-        2,
-        2,
-        0,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        new Uint8Array([
-          22, 26, 38, 255, 42, 48, 72, 255, 16, 18, 28, 255, 58, 32, 82, 255,
-        ])
-      );
+      if (!state?.texture) {
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          2,
+          2,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array([
+            22, 26, 38, 255, 42, 48, 72, 255, 16, 18, 28, 255, 58, 32, 82, 255,
+          ])
+        );
+      }
 
-      state = { gl, program, texture, fragSource: resolvedFrag };
+      state = {
+        canvas,
+        gl,
+        program,
+        buffer,
+        texture,
+        fragSource: resolvedFrag,
+        uniforms: {
+          uTex: gl.getUniformLocation(program, 'u_tex'),
+          uRes: gl.getUniformLocation(program, 'u_resolution'),
+          uTime: gl.getUniformLocation(program, 'u_time'),
+          uInt: gl.getUniformLocation(program, 'u_intensity'),
+          uBeat: gl.getUniformLocation(program, 'u_beatPulse'),
+          uVel: gl.getUniformLocation(program, 'u_velocity'),
+          uCenter: gl.getUniformLocation(program, 'u_center'),
+          uSeed: gl.getUniformLocation(program, 'u_seed'),
+        },
+        uploadedImage: state?.uploadedImage ?? null,
+        uploadedImageSrc: state?.uploadedImageSrc ?? '',
+      };
       glStateRef.current = state;
     }
 
-    const { gl, program, texture } = state;
+    const { gl, program, texture, uniforms } = state;
     gl.viewport(0, 0, width, height);
     gl.useProgram(program);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     if (sourceElement) {
-      try {
-        gl.texImage2D(
-          gl.TEXTURE_2D,
-          0,
-          gl.RGBA,
-          gl.RGBA,
-          gl.UNSIGNED_BYTE,
-          sourceElement
-        );
-      } catch {
-        // Ignore cross-origin or unready video frame silently
+      const isStaticImg =
+        typeof HTMLImageElement !== 'undefined' &&
+        sourceElement instanceof HTMLImageElement;
+      const imgSrc = isStaticImg ? (sourceElement.currentSrc || sourceElement.src || '') : '';
+      const alreadyUploaded =
+        isStaticImg &&
+        sourceElement.complete &&
+        state.uploadedImage === sourceElement &&
+        state.uploadedImageSrc === imgSrc;
+      if (!alreadyUploaded) {
+        try {
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            sourceElement
+          );
+          if (isStaticImg && sourceElement.complete) {
+            state.uploadedImage = sourceElement;
+            state.uploadedImageSrc = imgSrc;
+          } else {
+            state.uploadedImage = null;
+            state.uploadedImageSrc = '';
+          }
+        } catch {
+          // Ignore cross-origin or unready video frame silently
+        }
       }
     }
 
     const timeSec = framesToMs(frame, fps) / 1000;
     const beatPulse = beatSync && !beatSync.inPause ? beatSync.beatPulse : 0;
 
-    const uTex = gl.getUniformLocation(program, 'u_tex');
-    const uRes = gl.getUniformLocation(program, 'u_resolution');
-    const uTime = gl.getUniformLocation(program, 'u_time');
-    const uInt = gl.getUniformLocation(program, 'u_intensity');
-    const uBeat = gl.getUniformLocation(program, 'u_beatPulse');
-    const uVel = gl.getUniformLocation(program, 'u_velocity');
-    const uCenter = gl.getUniformLocation(program, 'u_center');
-    const uSeed = gl.getUniformLocation(program, 'u_seed');
-
-    if (uTex) gl.uniform1i(uTex, 0);
-    if (uRes) gl.uniform2f(uRes, width, height);
-    if (uTime) gl.uniform1f(uTime, timeSec);
-    if (uInt) gl.uniform1f(uInt, clamp(intensity, 0, 2));
-    if (uBeat) gl.uniform1f(uBeat, beatPulse);
-    if (uVel) gl.uniform2f(uVel, camVel.vx / Math.max(1, width), camVel.vy / Math.max(1, height));
-    if (uCenter) gl.uniform2f(uCenter, center[0], center[1]);
-    if (uSeed) gl.uniform1f(uSeed, seed);
+    if (uniforms.uTex) gl.uniform1i(uniforms.uTex, 0);
+    if (uniforms.uRes) gl.uniform2f(uniforms.uRes, width, height);
+    if (uniforms.uTime) gl.uniform1f(uniforms.uTime, timeSec);
+    if (uniforms.uInt) gl.uniform1f(uniforms.uInt, clamp(intensity, 0, 2));
+    if (uniforms.uBeat) gl.uniform1f(uniforms.uBeat, beatPulse);
+    if (uniforms.uVel) gl.uniform2f(uniforms.uVel, camVel.vx / Math.max(1, width), camVel.vy / Math.max(1, height));
+    if (uniforms.uCenter) gl.uniform2f(uniforms.uCenter, center[0], center[1]);
+    if (uniforms.uSeed) gl.uniform1f(uniforms.uSeed, seed);
 
     if (extraUniforms) {
       for (const [key, val] of Object.entries(extraUniforms)) {

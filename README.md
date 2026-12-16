@@ -5,7 +5,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.5.0-d97757?style=flat-square" alt="Version 6.5.0" height="20" />
+    <img src="https://img.shields.io/badge/version-6.6.0-d97757?style=flat-square" alt="Version 6.6.0" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -24,7 +24,7 @@
     <a href="#удаление-и-cli">CLI и удаление</a> ·
     <a href="SECURITY.ru.md">Безопасность</a> ·
     <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
-    <a href="#что-нового-в-v650">v6.5.0</a>
+    <a href="#что-нового-в-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -325,17 +325,20 @@ node skills/rudex/scripts/install.js --dry-run
 
 ---
 
-## Что нового в v6.5.0
+## Что нового в v6.6.0
 
-Автономное прямое обновление лимитов с нативной анимацией загрузки в виджете TPS, возвращённый значок контекста в новом чате на Antigravity `2.41.1`, нативный пункт «Скачать чат» в меню `⋮` сайдбара и шапки, новый opt-in модуль видеомонтажа (`rudex-edit`), авто-обход `SCREENCAP_INVALID` на Android TV и 1px-фикс координат:
+Масштабная 5-волновая модернизация по итогам двойного независимого аудита: защита данных и секретов, кратное ускорение i18n/ZIP/движков, фикс виджета `• 0 TPS`, очистка вкладки «Монтаж», исправление WebGL/GLSL-шейдеров и 3-ОС CI:
 
-- **Автономные живые лимиты с нативной анимацией загрузки и сменой аккаунтов (`rudex-optimizer.js`, `studio-panel.js`, `i18n-main.js`, `studio-styles.js`):** исправлен прямой Connect-WS вызов `RetrieveUserQuotaSummary({ forceRefresh: true })` (добавлены `stream: false`, `headers` с `x-codeium-csrf-token` / `Content-Type` и таймаут `7.5 с`), добавлен прямой same-origin HTTP Connect-RPC fallback, парсинг поля `window` (`"5h"` / `"weekly"`) формата `2.41.1`, перехват `AuthLogout`/`Login` по Connect-WS и пассивный `ClaimBankedQuotaReset`; в mini/medium TPS-виджете встроен пассивный нативный спиннер загрузки (`ProgressActivityIcon`), раздельные часы `lastVerifiedAt` (`Gemini` / `Claude/GPT`), строгий `quotaRevision`, Split View и защита от ложных `100%`.
-- **«Скачать чат» в меню `⋮` и обновлённое окно «Что нового» (`studio-panel.js`, `studio-styles.js`, `i18n-main.js`, `zip-builder.js`):** нативный пункт **«Скачать чат»** сразу после «Копировать» в меню `⋮` / ПКМ любого чата и в шапке (включая `Enter`/`Space`/`ArrowDown`, мгновенный ZIP в «Загрузки» / `Shift+клик` выбор папки, защита от дубликатов и пустых чатов); полностью переработанный дизайн окна «Что нового» и тоста обновлений (крупная читаемая типографика, отдельные карточки с цветовыми иконками и тегами, светлая/тёмная тема, закрытие по `Escape`).
-- **Модуль видеомонтажа и 2D-анимации (`rudex-edit`, opt-in):** отдельный выключаемый модуль в Studio (`Агент → Монтаж`, `0` токенов пока выключен) с конструктором запроса, чистым Node.js аудио-DSP (подтверждённый `primary_drop`, пересчёт кадров под любой FPS, школы `A`–`E`, `single_shot`), иерархическим `PuppetRig2D` (`headbop` + `phrase`, `acts: true`, $C^1$-гладкая физика), Nano Banana 3 `v1beta` слоями (`--from-manifest`, `clippedEdges`), стартером S8 (`prepare-s8.js`) и строгим QA-валидатором.
-- **Значок контекста в новом чате на Antigravity `2.41.1`, Android TV, 1px и FPS (`rudex-optimizer.js`, `rudex-phone`, `rudex-hook.js`, `CommandRouter.cs`, `rudex-pc.exe`, `rudex-pc-unix.js`, `rudex-seasonal.js`, `electron-shell.js`):** обновлён патч `/main.js` (`patchAntigravityMainBundle`) и `disconnectedPage.js` под Antigravity `v2.41.1` — значок контекста и квот снова отображается сразу в новом пустом чате (`0 warnings`); полная проверка PNG (`IHDR`/`IDAT`/`IEND` + CRC) и авто-fallback `/data/local/tmp` + ADB `syncPull` на Android TV; компактный `skills/rudex-phone/SKILL.md`; точная 1px-граница `norm1000`/`image` и сохранение `60`/`120 FPS` при скролле и стриминге.
+- **Сохранность данных и защита от ложного `ok: true` (`rudex-motion.js`, `rudex-edit-cli.js`, `rudex-phone.js`, `uninstall.js`, `telemetry-engine.js`, `nb3-layers.js`):** повторный экспорт CapCut больше не затирает ручные правки (создаёт ревизии `_v2`/`_v3` или бэкап папки при `--overwrite`) и проверяет все медиафайлы до записи; `analyze-audio` блокирует перезапись исходного WAV и корректно декодирует 32-bit int PCM; `validate-render` проверяет выход кадров склеек за пределы клипа, а `master-ffmpeg` поддерживает все 6 форматов `--aspect`; в Android ADB исправлены `filter` + сброс устаревших `@eN` и учёт поворота `physicalSize`; `uninstall.js` сохраняет бэкапы `app.asar.orig-*` при неудачном удалении `resources/app`; исправлен рассинхрон `exactRespTokens` в телеметрии.
+- **Безопасность и закрытие обходов (`NativeWin32.cs`, `Uia3Engine.cs`, `CommandRouter.cs`, `rudex-ssh.js`, `rudex-phone.js`, `rudex-hook.js`, `thinking-translator.js`, `i18n-main.js`, `install.ps1`, `install.sh`):** ключ Gemini в `nb3-layers.js` перенесён в заголовок `x-goog-api-key` + `maxOutputLength` на `zlib.inflateSync`; маскирование паролей в буфере обмена Windows, UIA3 и Android UI; закрыты обходы RO/Danger в SSH (`$'...'`, `>&/path`, `curl`/`wget`, `depth > 4`, `grep` ENOENT/EACCES), Phone (`nice -n`/`sudo -u`, `/storage/emulated/0`) и прямых `mcp_*` в `rudex-hook.js`; лимиты скачивания и проверка `$activatorPath` в `install.ps1`, `--ui-only` и синхронизация env в `install.sh`.
+- **Измеримые ускорения (`dom-translator.js`, `dynamic-rules-ru.js`, `zip-builder.js`, `updater-core.js`, `puppetPhysics.ts`, `theme-engine.js`, `rudex-annotator.js`, `PaintStudioEngine.cs`, `rudex-pc-unix.js`):** префиксный индекс 512 динамических правил i18n (**4.56×**), позитивный LRU-кэш (**18.24×**) и снятие обрезки 180→600 символов; нативный `zlib.crc32` (**8.45×**); бинарный поиск меток в `PuppetRig2D`; фикс `sidebarSyncTimer`, offscreen-кэш штрихов аннотатора, sRGB LUT + сепарабельная дилатация 7×7 + переиспользование `simBmp` в Paint и кэширование `RecognizeBitmapCached` при wait-опросах OCR.
+- **Виджет `• 0 TPS`, WebGL/GLSL, Камера и 3-ОС CI (`studio-panel.js`, `studio-styles.js`, `WebGLPostPass.tsx`, `crt_scanline.glsl`, `halftone_45.glsl`, `CameraRig.tsx`, `ExposureFlash.tsx`, `rudex-seasonal.js`, `.github/workflows/ci.yml`):** добавлен промежуточный компактный уровень `.is-compact-mid` (виджет не схлопывается до пустого `• 0 TPS` в узком окне/Split View); убран сырой блок «Запрос для Gemini» из **Агент → Монтаж**; починены альфа-канал `crt_scanline`, все 4 обратных `smoothstep` UB, очистка GPU-ресурсов, точный 4-угловой `computeZeroBlackCornerScale`, SVG-дуги `'A'`/`'a'` в Paint, `arguments[3]` в `rudex-seasonal.js` и добавлена джоба `macos-latest` + регрессионный сьют `rudex-wave0-regressions.test.js`.
+- **Горячие клавиши (`PageUp` и др.) и Мастерская AGY (`rudex-v5-core.js`, `studio-panel.js`, `i18n-main.js`, `electron-shell.js`, `agy-workshop.js`):** разрешена запись и срабатывание одиночных выделенных клавиш (`PageUp`, `PageDown`, `Insert`, `Home`, `End`, `Pause`, `PrintScreen`, `ScrollLock`, `F1–F24`, `Numpad*`) с мгновенным тостом и блокировкой скролла при записи; добавлена маршрутизация хоткеев из браузерных вкладок/гостевых `WebContentsView` в главный Hub (`resolveHotkeyTargetWebContents`), поддержка `rawKeyDown` и резервный перехватчик в рендерере; Мастерская AGY теперь автоматически записывает `trigger: always_on` в YAML frontmatter правил `rules/*.md`, чтобы Antigravity не отбрасывал их с `CORTEX_MEMORY_TRIGGER_UNSPECIFIED`.
 
 <details>
-<summary><strong>Предыдущие версии (v4.4.0 — v6.4.8)</strong></summary>
+<summary><strong>Предыдущие версии (v4.4.0 — v6.5.0)</strong></summary>
+
+- **v6.5.0** — автономные живые лимиты с нативным спиннером загрузки (`forceRefresh: true` по Connect-WS/HTTP), пункт «Скачать чат» в меню `⋮`, opt-in модуль видеомонтажа `rudex-edit`, значок контекста на Antigravity `2.41.1`, авто-обход `SCREENCAP_INVALID` на Android TV и 1px-фикс координат.
 
 - **v6.4.8** — живые квоты без залипания кэша (`forceRefresh: true`), защита от ложных скачков лимита вверх, постоянное скрытие карточки «Быстрый старт» и сохранение патчей DePatch SSH Host при обновлениях Rudex.
 

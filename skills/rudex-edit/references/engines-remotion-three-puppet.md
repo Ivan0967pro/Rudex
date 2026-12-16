@@ -44,7 +44,7 @@ torso (root, hip pivot, zIndex 30)
 ```
 
 ### C1-Smooth Beat Envelope & Anti-Jitter Physics (FPS-Invariant)
-- **Pre-beat anticipation (`smoothBeatEnvelope`):** Ramps smoothly across `[-anticipationMs, 0]` (`default 75 ms`) before decaying exponentially on `dtMs > 0`. Eliminates harsh single-frame teleports at `60 / 120 fps` while producing identical world poses across `24 / 30 / 60 / 120 fps` at any wall-clock `timeMs`.
+- **Pre-beat anticipation (`smoothBeatEnvelope` vs `PuppetRig2D`):** Low-level `smoothBeatEnvelope` ramps smoothly across `[-anticipationMs, 0]` (`default 75 ms`), while high-level `computePuppetPartPose` / `<PuppetRig2D>` default to `115 ms` for expressive character anticipation before decaying exponentially on `dtMs > 0`. Both eliminate harsh single-frame teleports at `60 / 120 fps` and produce identical world poses across `24 / 30 / 60 / 120 fps` at any wall-clock `timeMs`.
 - **Musical Dynamics:** Scales amplitude by beat `strength`, `tier` (`T1_DROP` > `T2_MAJOR` > `T3_BEAT` > `T4_SUB`), and 4-beat phrase weights (`[1.0, 0.72, 0.88, 0.64]`).
 - **Clipped-Edge Protection:** Reads `clippedEdges` from `layers-manifest.json` (`allowClippedDrift={false}` by default) so a limb/hair cutout touching the source canvas edge will not drift inward into view.
 
@@ -117,7 +117,8 @@ Use these ONLY when the creative brief or reference explicitly needs them:
 - **WebGL / GLSL (`components/effects/WebGLPostPass.tsx` + `components/shaders/*.glsl`):** `radial_zoom_blur`, `liquid_warp` (`mirrorUV()`), `edge_chromatic`, `halftone_45` (`L6b`), `crt_scanline`. Never fake directional/radial blur with CSS `filter: blur()`.
 - **Three.js / `@remotion/three`:** Wrap inside `<ThreeCanvas width={width} height={height}>`, drive transforms and `AnimationMixer.setTime(frame / fps)` deterministically from `useCurrentFrame()`, and keep `EffectComposer` linear: `RenderPass → Bloom/SSAO → SMAAPass → OutputPass → FXAAPass`. Dispose geometries/materials/render targets on unmount.
 - **CapCut Desktop / After Effects Export (only when requested):**
+  Build a `<work>/project.json` motion spec (with `name`, `width`, `height`, `fps`, `audio` / `tracks` / `layers` — see `skills/rudex-pc/references/motion-studio.md`), then run:
   ```bash
-  node scripts/rudex-edit-cli.js export-capcut --analysis work/audio-analysis.json --media clip1.mp4 --out work/capcut-draft
-  node scripts/rudex-edit-cli.js export-ae --analysis work/audio-analysis.json --media clip1.mp4 --out work/edit.jsx
+  node <EDIT_ROOT>/scripts/rudex-edit-cli.js export-capcut --spec <work>/project.json --out <work>/capcut-draft
+  node <EDIT_ROOT>/scripts/rudex-edit-cli.js export-ae --spec <work>/project.json --out <work>/edit.jsx
   ```

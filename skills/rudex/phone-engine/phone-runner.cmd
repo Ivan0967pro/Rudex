@@ -48,8 +48,12 @@ if not exist "%CAND%" exit /b 0
 set "CAND_VER="
 set "CAND_EXT="
 for %%E in ("%CAND%") do set "CAND_EXT=%%~xE"
+if /I "%CAND_EXT%"==".exe" goto check_node_exe
 if /I "%CAND_EXT%"==".cmd" goto check_node_call
 if /I "%CAND_EXT%"==".bat" goto check_node_call
+exit /b 0
+
+:check_node_exe
 for /f "tokens=1 delims=." %%V in ('""%CAND%" -v 2^>nul"') do if not defined CAND_VER set "CAND_VER=%%V"
 goto check_node_parse
 

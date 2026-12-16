@@ -1,6 +1,6 @@
 ---
 name: rudex-edit
-description: Create and review music edits, AMVs, character headbops, animation from stills, kinetic typography, parallax, video mastering and CapCut or After Effects exports. Use for эдит, твинслоп, оживи фото, анимация под бит, монтаж по референсу. Supports local beat analysis, optional Nano Banana 3 layers, Remotion and FFmpeg.
+description: Create and review music edits, AMVs, character headbops, animation from stills, kinetic typography, parallax, video mastering and CapCut or After Effects exports from source media. Use for эдит, твинслоп, оживи фото, анимация под бит, монтаж по референсу. Supports local beat analysis, optional Nano Banana 3 layers, Remotion and FFmpeg. Never use for desktop GUI automation, MS Paint, SSH, Android ADB, or standalone static image generation.
 ---
 
 # Rudex Edit — Video Editing, Motion Design & Nano Banana 3 Animation Studio
@@ -46,9 +46,10 @@ Load ONLY the reference file needed for your current task — do not preload all
 2. **Audit source art & audio:** Inspect source image edges for clipped limbs/hair/props before rigging. Identify the musical structure and confirm where the real primary drop hits (do not blindly trust an intro accent).
 
 ### Stage 2: Audio Telemetry & Choreography
+*(Resolve `<EDIT_ROOT>` to `~/.gemini/config/plugins/rudex/skills/rudex-edit` — or `./skills/rudex-edit` inside a repo checkout — so commands work from any workspace `cwd`.)*
 ```bash
-node scripts/rudex-edit-cli.js analyze-audio <audio-or-video> -o <work>/audio-analysis.json --fps 60 --wav-out <work>/track.wav
-node scripts/rudex-edit-cli.js generate-beatmap <work>/audio-analysis.json -o <work>/beatmap.json --fps 60 --style <slug> --seed 42
+node <EDIT_ROOT>/scripts/rudex-edit-cli.js analyze-audio <audio-or-video> -o <work>/audio-analysis.json --fps 60 --wav-out <work>/track.wav
+node <EDIT_ROOT>/scripts/rudex-edit-cli.js generate-beatmap <work>/audio-analysis.json -o <work>/beatmap.json --fps 60 --style <slug> --seed 42
 ```
 - Verify `primary_drop.time` matches the sustained bass/energy drop (override with `--drop-sec <sec>` if needed).
 - For `S8` (`puppet-headbop`), `generate-beatmap` defaults to **`single_shot: true` (`0` cuts)** with beat-driven `intra_shot_hit` impulses; pass `--allow-cuts` only when multi-shot cutting is requested.

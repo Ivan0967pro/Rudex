@@ -5,7 +5,7 @@
   <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.5.0-d97757?style=flat-square" alt="Version 6.5.0" height="20" />
+    <img src="https://img.shields.io/badge/version-6.6.0-d97757?style=flat-square" alt="Version 6.6.0" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -23,7 +23,7 @@
     <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v650">v6.5.0</a>
+    <a href="#whats-new-in-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -242,17 +242,20 @@ Before touching anything, the installer preserves `app.asar.orig-<version>`. Run
 
 ---
 
-## What's New in v6.5.0
+## What's New in v6.6.0
 
-Autonomous direct live quota refreshes with Antigravity's native loading spinner in the TPS widget, restored new-chat context indicator on Antigravity `2.41.1`, one-click “Download chat” inside sidebar & header `⋮` menus, opt-in video editing studio (`rudex-edit`), Android TV `SCREENCAP_INVALID` auto-fallback, and 1px coordinate clamping:
+Five-wave audit & modernization release covering data safety, secret hardening, measured performance speedups, HUD widget polish, WebGL/GLSL fixes, and 3-OS CI:
 
-- **Autonomous Live Quotas, Native Loading Spinner & Account Switching (`rudex-optimizer.js`, `studio-panel.js`, `i18n-main.js`, `studio-styles.js`):** fixed direct Connect-WS `RetrieveUserQuotaSummary({ forceRefresh: true })` replay (`stream: false`, native `x-codeium-csrf-token` / `Content-Type` headers, `7.5s` timeout), added direct same-origin HTTP Connect-RPC fallback, Antigravity `2.41.1` bucket `window` (`"5h"` / `"weekly"`) parsing, Connect-WS `AuthLogout`/`Login` detection, and passive `ClaimBankedQuotaReset`; replaced the clickable TPS button with Antigravity's passive native `ProgressActivityIcon` loading spinner; per-family `lastVerifiedAt` clocks (`Gemini` vs `Claude/GPT`), monotonic `quotaRevision`, Split View scoping, and expired-timer `100%` fixes.
-- **“Download chat” in `⋮` Menus & Redesigned What's New Dialog (`studio-panel.js`, `studio-styles.js`, `i18n-main.js`, `zip-builder.js`):** native **“Download chat”** item right after “Copy” in sidebar `⋮` / right-click menus and top header `⋮` menu (including `Enter`/`Space`/`ArrowDown` keyboard triggers, instant ZIP to Downloads / `Shift+click` folder picker, duplicate-title & empty-chat guards); completely redesigned What's New & update notification UI with readable typography, semantic icon cards, tags, dark/light polish, and `Escape` dismissal.
-- **Opt-In Video Editing & 2D Puppet Studio (`rudex-edit`):** new Studio module (`Agent → Edit`, `0` idle tokens when off) with RU/EN brief builder, pure-Node Beatmap v2 audio DSP (sustained `primary_drop`, FPS-aware frame recomputation, timing schools `A`–`E`, `single_shot`), hierarchical `PuppetRig2D` (`headbop` + `phrase`, `acts: true`, $C^1$-smooth physics), Nano Banana 3 `v1beta` layers (`--from-manifest`, `clippedEdges`), S8 Remotion starter (`prepare-s8.js`), and strict render QA.
-- **New-Chat Context Indicator on Antigravity `2.41.1`, Android TV Captures, 1px Clamping & FPS (`rudex-optimizer.js`, `rudex-phone`, `rudex-hook.js`, `CommandRouter.cs`, `rudex-pc.exe`, `rudex-pc-unix.js`, `rudex-seasonal.js`, `electron-shell.js`):** updated `/main.js` (`patchAntigravityMainBundle`) and `disconnectedPage.js` patches for Antigravity `v2.41.1` so the native context & quota indicator renders immediately in brand-new empty chats (`0 warnings`); full PNG framing validation (`IHDR`/`IDAT`/`IEND` + CRC) and `/data/local/tmp` ADB `syncPull` fallback on Android TV; streamlined `skills/rudex-phone/SKILL.md`; exact 1px `norm1000`/`image` clamping and preserved `60`/`120 FPS` seasonal modes.
+- **Data Safety & Zero False `ok: true` (`rudex-motion.js`, `rudex-edit-cli.js`, `rudex-phone.js`, `uninstall.js`, `telemetry-engine.js`, `nb3-layers.js`):** CapCut export now pre-validates all media paths (`MISSING_MEDIA_FILE`) and protects existing drafts via `_v2`/`_v3` revisions (or full folder backups on `--overwrite`); `analyze-audio` blocks overwriting the source WAV and decodes 32-bit int PCM accurately; `validate-render` catches out-of-range cut frames before clamping and `master-ffmpeg` supports all 6 `--aspect` ratios; Android ADB filters full hierarchies before `maxNodes`, invalidates stale `@eN` refs even with `filter`, and tracks rotated `physicalSize`; `uninstall.js` preserves `app.asar.orig-*` backups if `resources/app` fails to delete; fixed stale `exactRespTokens` overwrite in `telemetry-engine.js`.
+- **Security & Guard Hardening (`NativeWin32.cs`, `Uia3Engine.cs`, `CommandRouter.cs`, `rudex-ssh.js`, `rudex-phone.js`, `rudex-hook.js`, `thinking-translator.js`, `i18n-main.js`, `install.ps1`, `install.sh`):** moved Gemini API key from `?key=` to `x-goog-api-key` header + `maxOutputLength` on `zlib.inflateSync` + manifest containment; guarded Windows password-manager clipboards, UIA3 `CurrentIsPassword`, and Android `password="true"` nodes; closed SSH RO/Danger bypasses (`$'...'`, `>&/path`, `curl`/`wget`, `depth > 4`, `grep` ENOENT/EACCES), Android `nice -n`/`sudo -u` & `/storage/emulated/0`, and direct `mcp_*` write-path args in `rudex-hook.js`; added bounded download streams & `$activatorPath` validation in `install.ps1` plus `--ui-only` & env parity in `install.sh`.
+- **Measured Performance Speedups (`dom-translator.js`, `dynamic-rules-ru.js`, `zip-builder.js`, `updater-core.js`, `puppetPhysics.ts`, `theme-engine.js`, `rudex-annotator.js`, `PaintStudioEngine.cs`, `rudex-pc-unix.js`):** prefix-indexed 512 dynamic i18n rules (**4.56×**), positive LRU cache (**18.24×**), and raised dynamic cutoff 180→600 chars; native `zlib.crc32` (**8.45×**); binary-searched `PuppetRig2D` cue window; hoisted `sidebarSyncTimer`, offscreen annotator stroke cache, Paint sRGB LUT + separable 7×7 dilation + `simBmp` reuse, and pixel-hashed `RecognizeBitmapCached` during OCR wait polling.
+- **HUD `• 0 TPS` Fix, WebGL/GLSL, CameraRig & 3-OS CI (`studio-panel.js`, `studio-styles.js`, `WebGLPostPass.tsx`, `crt_scanline.glsl`, `halftone_45.glsl`, `CameraRig.tsx`, `ExposureFlash.tsx`, `rudex-seasonal.js`, `.github/workflows/ci.yml`):** added intermediate `.is-compact-mid` tier so the HUD pill keeps TPS, RU toggle, and Studio gear visible in narrow/Split View windows; removed the raw Gemini brief builder from **Agent → Edit**; fixed `crt_scanline` alpha preservation, all 4 reversed `smoothstep` UB calls, WebGL resource disposal, exact 4-corner inverse `computeZeroBlackCornerScale`, W3C SVG `'A'`/`'a'` arcs in Paint, `arguments[3]` in `rudex-seasonal.js`, and added `macos-latest` CI + `rudex-wave0-regressions.test.js`.
+- **Hotkeys (`PageUp` & Standalone Keys) and AGY Workshop Rules (`rudex-v5-core.js`, `studio-panel.js`, `i18n-main.js`, `electron-shell.js`, `agy-workshop.js`):** enabled recording and binding standalone dedicated keys (`PageUp`, `PageDown`, `Insert`, `Home`, `End`, `Pause`, `PrintScreen`, `ScrollLock`, `F1–F24`, `Numpad*`) with instant toast feedback and scroll prevention during capture; added `resolveHotkeyTargetWebContents` to route shortcuts pressed inside embedded browser tabs/guest `WebContentsView`s to the main Hub, plus `rawKeyDown` and deduplicated renderer fallback; AGY Workshop now always writes `trigger: always_on` YAML frontmatter in `rules/*.md` so Antigravity loads custom rules cleanly without `CORTEX_MEMORY_TRIGGER_UNSPECIFIED`.
 
 <details>
-<summary><strong>Previous releases (v4.4.0 — v6.4.8)</strong></summary>
+<summary><strong>Previous releases (v4.4.0 — v6.5.0)</strong></summary>
+
+- **v6.5.0** — autonomous direct live quota refreshes with Antigravity's native loading spinner, “Download chat” inside sidebar & header `⋮` menus, opt-in video editing studio (`rudex-edit`), restored new-chat context indicator on Antigravity `2.41.1`, Android TV `SCREENCAP_INVALID` auto-fallback, and 1px coordinate clamping.
 
 - **v6.4.8** — cache-bypassing live quota auto-refresh (`forceRefresh: true`), anti-stale upward quota jump guard, persistent Quick Start dismissal, and DePatch SSH Host preservation on Rudex updates.
 

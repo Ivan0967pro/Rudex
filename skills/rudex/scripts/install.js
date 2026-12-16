@@ -490,18 +490,28 @@ function unpackAsar(asarPath, outDir) {
         throw new Error(`Unsafe ASAR symlink traversal blocked: ${label}`);
       }
     };
+    const verifiedDirs = new Map([[resolvedOut, realOut]]);
     const ensureSafeDir = (dirPath, label) => {
       const resolvedDir = path.resolve(dirPath);
+      const cachedReal = verifiedDirs.get(resolvedDir);
+      if (cachedReal) return cachedReal;
       if (!isInsideRoot(resolvedDir, resolvedOut)) {
         throw new Error(`Unsafe ASAR path traversal blocked: ${label}`);
       }
       const rel = path.relative(resolvedOut, resolvedDir);
       let cur = realOut;
+      let curResolved = resolvedOut;
       if (rel) {
         const parts = rel.split(path.sep).filter(Boolean);
         for (const part of parts) {
           if (part === "." || part === "..") {
             throw new Error(`Unsafe ASAR path traversal blocked: ${label}`);
+          }
+          curResolved = path.join(curResolved, part);
+          const hit = verifiedDirs.get(curResolved);
+          if (hit) {
+            cur = hit;
+            continue;
           }
           const next = path.join(cur, part);
           let st = null;
@@ -520,9 +530,11 @@ function unpackAsar(asarPath, outDir) {
           if (!isInsideRoot(realNext, realOut)) {
             throw new Error(`Unsafe ASAR path traversal blocked: ${label}`);
           }
+          verifiedDirs.set(curResolved, realNext);
           cur = realNext;
         }
       }
+      verifiedDirs.set(resolvedDir, cur);
       return cur;
     };
     const removeExistingPathLstat = (targetPath) => {
@@ -749,7 +761,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.5.0";
+  const versionStr = pkg.version || "6.6.0";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -872,7 +884,7 @@ function buildPreloadSnippet(resourcesDir = RESOURCES_SRC_DIR, pluginMeta = read
     `_ipc.on("agy-studio:os-summon", (_event, payload) => { try { if (typeof _studioPanel.handleOsSummon === "function") _studioPanel.handleOsSummon(payload); } catch (_e) {} });`,
     `_ipc.on("agy-studio:update-status", (_event, payload) => { try { _studioPanel.applyUpdateStatus(payload); } catch (_e) {} });`,
     `_ipc.on("agy-studio:plugin-removed", () => { try { if (typeof _studioPanel.destroy === "function") _studioPanel.destroy(); } catch (_e) {} try { if (typeof _translator.setCustomLabels === "function") _translator.setCustomLabels([]); if (typeof _translator.setGreetingConfig === "function") _translator.setGreetingConfig({ enabled: false }); if (typeof _translator.setLocale === "function") _translator.setLocale("en"); if (typeof _translator.destroy === "function") _translator.destroy(); } catch (_e) {} try { if (_webFrame && typeof _webFrame.setZoomFactor === "function") _webFrame.setZoomFactor(1); } catch (_e) {} try { if (_webFrame && typeof _webFrame.executeJavaScript === "function") _webFrame.executeJavaScript("try{if(window.__RUDEX_VOICE_PATCH__){if(typeof window.__RUDEX_VOICE_PATCH__.disable==='function'){window.__RUDEX_VOICE_PATCH__.disable();}else{window.__RUDEX_VOICE_PATCH__.enabled=false;window.__RUDEX_VOICE_PATCH__.disabled=true;}}window.postMessage({__rudexVoice:'disable-all'},'*');}catch(_e){}").catch(() => {}); } catch (_e) {} });`,
-    `const _bootRudex = () => { try { if (_bootState && !_earlyThemeRanWithShell && typeof _studioPanel.bootEarlyTheme === "function") { _earlyThemeRanWithShell = Boolean(document.head && document.body); _studioPanel.bootEarlyTheme(); } } catch (_e) {} try { _translator.init(); _translator.translateDocument(); } catch (_e) {} try { _studioPanel.init(); } catch (_e) {} };`,
+    `const _bootRudex = () => { try { if (_bootState && !_earlyThemeRanWithShell && typeof _studioPanel.bootEarlyTheme === "function") { _earlyThemeRanWithShell = Boolean(document.head && document.body); _studioPanel.bootEarlyTheme(); } } catch (_e) {} try { _translator.init(); } catch (_e) {} try { _studioPanel.init(); } catch (_e) {} };`,
     `if (document.readyState === "loading") { if (document.documentElement) { try { _translator.init(); } catch (_e) {} } document.addEventListener("DOMContentLoaded", _bootRudex, { once: true }); } else { _bootRudex(); }`,
     `} catch (err) { console.error("[Rudex] Preload initialization failed:", err); }`,
     `})();`,
@@ -1525,6 +1537,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
       path.join(targetDir, "skills", "rudex-pc", "scripts", "rudex-motion.js"),
       path.join(targetDir, "skills", "rudex-edit", "scripts", "rudex-edit-cli.js"),
       path.join(targetDir, "skills", "rudex-edit", "scripts", "nb3-layers.js"),
+      path.join(targetDir, "skills", "rudex-edit", "scripts", "prepare-s8.js"),
       path.join(targetDir, "skills", "rudex", "ssh-engine", "ssh-runner.sh"),
       path.join(targetDir, "skills", "rudex", "ssh-engine", "rudex-ssh.js"),
       path.join(targetDir, "skills", "rudex", "phone-engine", "phone-runner.sh"),
@@ -1931,7 +1944,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.5.0";
+    let pkgVer = "6.6.0";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {

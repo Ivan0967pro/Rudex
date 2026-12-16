@@ -908,7 +908,7 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
   const convId = typeof payload.conversationId === "string" ? payload.conversationId.trim().toLowerCase() : "";
   const now = Date.now();
   const stepNum = Number(payload.initialNumSteps) || 0;
-  const personaClaimState = withChatsStoreLock(userDataDir, () => {
+  const personaClaimState = withChatsStoreLock(userDataDir, (lockAcquired) => {
     const { chatsPath, store } = loadChatsStore(userDataDir);
     let storeDirty = false;
     let rec = convId ? (store.chats[convId] || null) : null;
@@ -1132,7 +1132,7 @@ function runPersonaEngine(userDataDir, payload, injectSteps) {
         }
       }
     }
-    if (storeDirty) {
+    if (storeDirty && lockAcquired) {
       try { safeWriteJsonAtomic(chatsPath, store); } catch {}
     }
     return { chatsPath, store, rec, hasConfiguredPersona, isExplicitPersonaOptOut, isNewChatTurn, lastActive };
@@ -1470,7 +1470,7 @@ function withChatsStoreLock(userDataDir, fn, opts) {
     }
   }
   try {
-    return fn();
+    return fn(acquired);
   } finally {
     if (acquired) {
       try {
@@ -2420,7 +2420,7 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
     ? settings.agentProfileDefault
     : null;
 
-  return withChatsStoreLock(userDataDir, () => {
+  return withChatsStoreLock(userDataDir, (lockAcquired) => {
     const locked = loadChatsStore(userDataDir);
     const lChatsPath = locked.chatsPath;
     const lStore = locked.store;
@@ -2494,7 +2494,7 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
           }
         }
         lStore.pendingNewChatAgentProfile = null;
-        try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
+        if (lockAcquired) { try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {} }
       }
     } else if (
       pendingAp &&
@@ -2507,7 +2507,7 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
     ) {
       // Self-heal expired, already-bound, or abandoned pendingNewChatAgentProfile so it cannot leak into another chat
       lStore.pendingNewChatAgentProfile = null;
-      try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
+      if (lockAcquired) { try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {} }
     }
 
     // Fallback Turn-1 promotion if renderer saved to temporary "chat-*" key right before UUID promotion
@@ -2537,7 +2537,7 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
         });
         if (bestTempKey && !lStore.chats[bestTempKey].personaEnabled) delete lStore.chats[bestTempKey];
         lStore.pendingNewChatAgentProfile = null;
-        try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
+        if (lockAcquired) { try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {} }
       }
     }
 
@@ -2548,7 +2548,7 @@ function resolveEffectiveAgentProfile(userDataDir, convId, parentConvId, isSubag
           agentProfile: lProf,
           updatedAt: now,
         });
-        try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {}
+        if (lockAcquired) { try { safeWriteJsonAtomic(lChatsPath, lStore); } catch {} }
       }
     }
     if (!lProf || lProf.enabled !== true) return null;
@@ -3231,6 +3231,21 @@ function runPreToolUseEngine(userDataDir, payload) {
         const effBrowser = (prof.browser && prof.browser !== "auto" ? prof.browser : prof.browserUi) || "auto";
         if (effSafety === "readonly" && (MUTATING_TOOLS.has(toolName) || isDirectMcp)) {
           let isReadOnlyAllowed = false;
+          const hasWritePathArg = (val, depth) => {
+            if (!val || typeof val !== "object" || depth > 4) return false;
+            if (Array.isArray(val)) return val.some((item) => hasWritePathArg(item, depth + 1));
+            const keys = Object.keys(val);
+            for (let k = 0; k < keys.length; k += 1) {
+              const key = keys[k];
+              const v = val[key];
+              if (v !== undefined && v !== null && v !== "" &&
+                  /(?:^|_|-)(?:file|output|out|save|dest|target|write|export|dump|log|download|screenshot|snapshot|trace|heap|recording)(?:_|-)?path$|^filepath$|^save_?to$|^out_?file$|^output_?dir$|^out_?dir$/i.test(key)) {
+                return true;
+              }
+              if (v && typeof v === "object" && hasWritePathArg(v, depth + 1)) return true;
+            }
+            return false;
+          };
           if (toolName === "manage_task") {
             const actLow = String(toolArgs.Action || "").toLowerCase();
             if (actLow === "list" || actLow === "status") {
@@ -3267,21 +3282,6 @@ function runPreToolUseEngine(userDataDir, payload) {
               const rawSrv = String(toolArgs.ServerName || "").trim();
               const rawTool = String(toolArgs.ToolName || "").trim();
               const normTool = normalizeMcpToolName(rawTool);
-              const hasWritePathArg = (val, depth) => {
-                if (!val || typeof val !== "object" || depth > 4) return false;
-                if (Array.isArray(val)) return val.some((item) => hasWritePathArg(item, depth + 1));
-                const keys = Object.keys(val);
-                for (let k = 0; k < keys.length; k += 1) {
-                  const key = keys[k];
-                  const v = val[key];
-                  if (v !== undefined && v !== null && v !== "" &&
-                      /(?:^|_|-)(?:file|output|out|save|dest|target|write|export|dump|log|download|screenshot|snapshot|trace|heap|recording)(?:_|-)?path$|^filepath$|^save_?to$|^out_?file$|^output_?dir$|^out_?dir$/i.test(key)) {
-                    return true;
-                  }
-                  if (v && typeof v === "object" && hasWritePathArg(v, depth + 1)) return true;
-                }
-                return false;
-              };
               if (/^[a-z0-9_.-]+$/i.test(rawSrv) && rawTool && normTool &&
                   !MUTATING_MCP_SEG_RE.test(normTool) &&
                   SAFE_READONLY_DIRECT_MCP_VERB_RE.test(normTool) &&
@@ -3290,7 +3290,7 @@ function runPreToolUseEngine(userDataDir, payload) {
               }
             }
           } else if (isDirectMcp) {
-            if (isSafeReadOnlyDirectMcpTool(toolName)) {
+            if (isSafeReadOnlyDirectMcpTool(toolName) && !hasWritePathArg(toolArgs, 0)) {
               isReadOnlyAllowed = true;
             }
           }
@@ -4197,9 +4197,15 @@ function main() {
   const creativePaintFlagPath = path.join(userDataDir, "agy_studio_creative_paint.flag");
   const sshFleetFlagPath = path.join(userDataDir, "agy_studio_ssh_fleet.flag");
   const isSessionStart = eventName === "SessionStart";
-  const isChildOrWorker = classifyConversationRole(payload).isChildOrWorker;
-  const phoneMcpActive = (isSessionStart && !isChildOrWorker) ? hasRegisteredPhoneMcp() : false;
-  const phoneAnchorsExist = isSessionStart && !isChildOrWorker && !phoneMcpActive && fs.existsSync(path.join(userDataDir, "studio_phone_anchors.json"));
+  // Fast exit before reading transcript/role metadata when no SessionStart phone check or active studio flags exist
+  let isChildOrWorker = false;
+  let phoneMcpActive = false;
+  let phoneAnchorsExist = false;
+  if (isSessionStart) {
+    isChildOrWorker = classifyConversationRole(payload).isChildOrWorker;
+    phoneMcpActive = !isChildOrWorker ? hasRegisteredPhoneMcp() : false;
+    phoneAnchorsExist = !isChildOrWorker && !phoneMcpActive && fs.existsSync(path.join(userDataDir, "studio_phone_anchors.json"));
+  }
   if (
     injectSteps.length === 0 &&
     !phoneMcpActive &&
@@ -4257,6 +4263,12 @@ try {
             } catch {}
           }
           strictMode = resolveStrictToolPolicyMode(ud, convId, parentConvId, rootConvId);
+          if (!strictMode && ud) {
+            try {
+              const flagTxt = fs.readFileSync(path.join(ud, "agy_studio_tool_policy.flag"), "utf8").trim().toLowerCase();
+              if (flagTxt === "readonly" || flagTxt === "cautious") strictMode = flagTxt;
+            } catch {}
+          }
         } catch {}
       }
       if (strictMode === "readonly") {

@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Img, useCurrentFrame, useVideoConfig } from 'remotion';
 import { useOptionalBeatSync } from '../audio-reactive/BeatSyncProvider.tsx';
 import { seededRandom } from '../core/deterministic.ts';
-import { clamp, framesToMs } from '../core/timing.ts';
+import { clamp, framesToMs, scaleByViewport } from '../core/timing.ts';
 import type { CommonEffectProps } from '../core/types.ts';
 import {
   formatCssMatrix2D,
@@ -166,7 +166,7 @@ export const PuppetRig2D: React.FC<PuppetRig2DProps> = ({
         position: 'absolute',
         ...box,
         filter: castShadow
-          ? 'drop-shadow(0 18px 26px rgba(10, 12, 22, 0.34))'
+          ? `drop-shadow(0 ${scaleByViewport(18, width, height).toFixed(1)}px ${scaleByViewport(26, width, height).toFixed(1)}px rgba(10, 12, 22, 0.34))`
           : undefined,
         ...style,
       }}

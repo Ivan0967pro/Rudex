@@ -329,7 +329,13 @@ function skipEnvAndWrappers(words) {
     }
     if (CMD_WRAPPER_CMDS.has(b)) {
       i += 1;
-      while (i < words.length && words[i].startsWith("-")) i += 1;
+      const WRAPPER_VALUE_FLAGS = new Set(["-n", "-u", "-g", "-c", "-p", "-h", "-r", "-t", "-C", "-T", "--adjustment", "--user", "--group"]);
+      while (i < words.length && words[i].startsWith("-")) {
+        const fl = words[i];
+        i += 1;
+        if (fl === "--") break;
+        if (WRAPPER_VALUE_FLAGS.has(fl) && i < words.length) i += 1;
+      }
       continue;
     }
     if (b === "timeout") {
@@ -848,18 +854,32 @@ function encodeAdbPacket(cmd) {
  * never break 4-byte headers, length prefixes, or sync DATA chunks.
  */
 class SocketReader {
-  constructor(socket) {
+  constructor(socket, opts = {}) {
     this.socket = socket;
     this.chunks = [];
     this.buffered = 0;
     this.ended = false;
     this.error = null;
     this.waiter = null;
+    this.highWaterBytes = clampInt(opts.highWaterBytes, 65536, 64 * 1024 * 1024, 4 * 1024 * 1024);
+    this.maxBufferedBytes = clampInt(opts.maxBufferedBytes, 1024 * 1024, 128 * 1024 * 1024, 64 * 1024 * 1024);
+    this._paused = false;
 
     this._onData = (d) => {
       if (!d || d.length === 0) return;
       this.chunks.push(d);
       this.buffered += d.length;
+      if (this.buffered > this.maxBufferedBytes) {
+        this.error = new AdbProtocolError(`ADB stream buffer limit exceeded (${this.buffered} > ${this.maxBufferedBytes})`, "ADB_OUTPUT_TOO_LARGE");
+        this.ended = true;
+        try { socket.destroy(); } catch {}
+        this._flush();
+        return;
+      }
+      if (!this._paused && this.buffered >= this.highWaterBytes && typeof socket.pause === "function") {
+        this._paused = true;
+        try { socket.pause(); } catch {}
+      }
       this._flush();
     };
     this._onEnd = () => {
@@ -882,12 +902,20 @@ class SocketReader {
     socket.on("error", this._onError);
   }
 
+  _maybeResume() {
+    if (this._paused && !this.ended && this.buffered < (this.highWaterBytes >> 1) && typeof this.socket.resume === "function") {
+      this._paused = false;
+      try { this.socket.resume(); } catch {}
+    }
+  }
+
   _take(n) {
     if (n === 0) return Buffer.alloc(0);
     if (this.chunks.length === 1 && this.chunks[0].length === n) {
       const only = this.chunks[0];
       this.chunks = [];
       this.buffered = 0;
+      this._maybeResume();
       return only;
     }
     const out = Buffer.allocUnsafe(n);
@@ -906,6 +934,7 @@ class SocketReader {
       }
     }
     this.buffered -= written;
+    this._maybeResume();
     return out;
   }
 
@@ -1266,22 +1295,28 @@ class AdbSmartClient {
   async syncList(serial, remotePath, opts = {}) {
     const timeoutMs = opts.timeoutMs != null ? clampInt(opts.timeoutMs, 1000, 120000, 10000) : 10000;
     const maxEntries = clampInt(opts.maxEntries, 1, 2000, 200);
+    const deadline = Date.now() + timeoutMs;
+    const rem = () => {
+      const left = deadline - Date.now();
+      if (left <= 0) throw new AdbProtocolError(`ADB sync LIST timed out after ${timeoutMs}ms`, "ADB_TIMEOUT");
+      return left;
+    };
     const pathBuf = this._encodeSyncPath(remotePath, "sync LIST path");
-    const { sock, reader } = await this.openDeviceService(serial, "sync:", timeoutMs);
+    const { sock, reader } = await this.openDeviceService(serial, "sync:", rem());
     try {
       sock.write(Buffer.concat([this._syncHeader("LIST", pathBuf.length), pathBuf]));
       const entries = [];
       let truncated = false;
       while (true) {
-        const tag = (await reader.readExact(4, timeoutMs)).toString("ascii");
+        const tag = (await reader.readExact(4, rem())).toString("ascii");
         if (tag === "DONE") {
           // DONE is followed by 16 zero bytes in DENT format
-          await reader.readExact(16, timeoutMs).catch(() => {});
+          await reader.readExact(16, Math.min(1000, rem())).catch(() => {});
           break;
         }
-        if (tag === "FAIL") await this._readSyncFail(reader, timeoutMs);
+        if (tag === "FAIL") await this._readSyncFail(reader, rem());
         if (tag !== "DENT") throw new AdbProtocolError(`Unexpected sync LIST tag: ${tag}`, "ADB_MALFORMED_FRAME");
-        const meta = await reader.readExact(16, timeoutMs);
+        const meta = await reader.readExact(16, rem());
         const mode = meta.readUInt32LE(0);
         const size = meta.readUInt32LE(4);
         const mtime = meta.readUInt32LE(8);
@@ -1289,7 +1324,7 @@ class AdbSmartClient {
         if (nameLen > 65536) {
           throw new AdbProtocolError(`Invalid sync LIST name length: ${nameLen}`, "ADB_MALFORMED_FRAME");
         }
-        const name = nameLen > 0 ? (await reader.readExact(nameLen, timeoutMs)).toString("utf8") : "";
+        const name = nameLen > 0 ? (await reader.readExact(nameLen, rem())).toString("utf8") : "";
         if (name === "." || name === "..") continue;
         if (entries.length < maxEntries) {
           const type = (mode & 0o170000) === 0o040000 ? "dir"
@@ -1297,9 +1332,10 @@ class AdbSmartClient {
           entries.push({ name, type, size, modeOctal: "0" + (mode & 0o7777).toString(8), mtime });
         } else {
           truncated = true;
+          break;
         }
       }
-      sock.write(this._syncHeader("QUIT", 0));
+      if (!truncated) sock.write(this._syncHeader("QUIT", 0));
       return { path: remotePath, count: entries.length, truncated, entries };
     } finally {
       reader.detach();
@@ -2093,7 +2129,8 @@ function parseUiAutomatorXml(xmlText, opts = {}) {
     const bounds = parseBounds(attrs.bounds);
     if (!bounds) continue;
 
-    const text = cleanStr(attrs.text || "", 140);
+    const isPassword = attrs.password === "true";
+    const text = isPassword ? "[REDACTED_PASSWORD]" : cleanStr(attrs.text || "", 140);
     const desc = cleanStr(attrs["content-desc"] || "", 140);
     const rid = shortResourceId(attrs["resource-id"] || "");
     const cls = shortClassName(attrs.class || "");
@@ -2280,13 +2317,17 @@ function computePngDHashPureJs(buf) {
   const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
   const w = dims.width;
   const h = dims.height;
-  let raw;
-  try {
-    raw = zlib.inflateSync(Buffer.concat(idatParts));
-  } catch {
+  if (w > 8192 || h > 8192 || w * h > 33554432) {
     return crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
   }
   const stride = w * bpp;
+  const maxInflatedBytes = h * (stride + 1) + 1024;
+  let raw;
+  try {
+    raw = zlib.inflateSync(Buffer.concat(idatParts), { maxOutputLength: maxInflatedBytes });
+  } catch {
+    return crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+  }
   if (raw.length < h * (stride + 1)) return null;
 
   const prev = new Uint8Array(stride);
@@ -4069,6 +4110,7 @@ function createPhoneEngine(opts = {}) {
         "echo SCREEN=$(dumpsys power 2>/dev/null | grep -E 'mWakefulness=|Display Power: state=' | head -n 2 | tr '\\n' '|')",
         "echo IP=$(ip -o -4 addr show 2>/dev/null | while read -r _ ifc _ addr _; do [ -n \"$ifc\" ] && [ -n \"$addr\" ] && [ \"$ifc\" != \"lo\" ] && printf '%s:%s|' \"$ifc\" \"$addr\"; done)",
         "echo IME=$(settings get secure default_input_method 2>/dev/null)",
+        "echo ROT=$(dumpsys input 2>/dev/null | grep -m1 'SurfaceOrientation:' || dumpsys display 2>/dev/null | grep -m1 'mCurrentOrientation=' || true)",
       ].join("; ");
       const res = await runShell(serial, probeCmd, { timeoutMs: 8000, idempotent: true });
       const kv = {};
@@ -4078,11 +4120,17 @@ function createPhoneEngine(opts = {}) {
       }
       const mSize = /(\d+)x(\d+)/.exec(kv.WMSIZE || "");
       const mOvSize = /Override size:\s*(\d+)x(\d+)/i.exec(kv.WMSIZE || "");
-      const physicalSize = mOvSize
+      let physicalSize = mOvSize
         ? [parseInt(mOvSize[1], 10), parseInt(mOvSize[2], 10)]
         : mSize
           ? [parseInt(mSize[1], 10), parseInt(mSize[2], 10)]
           : null;
+      const rotMatch = /(?:SurfaceOrientation:\s*|mCurrentOrientation=)(\d)/i.exec(kv.ROT || "");
+      const orientation = rotMatch ? parseInt(rotMatch[1], 10) : null;
+      if (physicalSize && (orientation === 1 || orientation === 3) && physicalSize[0] < physicalSize[1]) {
+        // Device is rotated into landscape (90°/270°): swap wm size portrait dims to match active display orientation.
+        physicalSize = [physicalSize[1], physicalSize[0]];
+      }
       const parsedSdk = kv.SDK ? parseInt(kv.SDK, 10) : NaN;
       const sdk = Number.isInteger(parsedSdk) && parsedSdk > 0 ? parsedSdk : null;
       const devSt = getDeviceState(serial);
@@ -4215,63 +4263,83 @@ function createPhoneEngine(opts = {}) {
       }
     };
 
-    // Stream directly to /dev/tty with --compressed (no SDCard write/pull round-trip!)
-    // Always capture stderr explicitly — never swallow errors with >/dev/null 2>&1!
-    let dumpMethod = "tty";
-    let attempt = await runDumpCmd("uiautomator dump --compressed /dev/tty 2>&1");
-    if (attempt.err) return makeUiErr({ status: "error", error: attempt.err.message });
-    rawOut = attempt.out;
-    timedOut = attempt.timedOut;
+    const stDump = getDeviceState(serial);
+    const wrapUiaTimeout = (uiaCmd) => {
+      const sec = Math.max(2, Math.min(30, Math.ceil(remTimeout() / 1000)));
+      return `(if command -v timeout >/dev/null 2>&1; then timeout ${sec} ${uiaCmd}; else ${uiaCmd}; fi)`;
+    };
+    // Skip /dev/tty on subsequent calls once this device's non-PTY shell returned ENXIO (cuts dump RTTs up to 2x!)
+    const dumpOrder = stDump.ttyUnsupported ? ["stdout", "tmpfile"] : ["tty", "stdout", "tmpfile"];
 
-    if (timedOut) return makeUiErr(classifyUiaFailure(rawOut, true));
-
-    let parsed = parseUiAutomatorXml(rawOut, parseOpts);
-    if (!parsed.hasHierarchy && /\/dev\/tty|ENXIO|No such device or address|not a tty/i.test(rawOut)) {
-      // Non-PTY `exec:sh -s` can fail with ENXIO on /dev/tty on some Android ROMs: try /dev/stdout, then tmp file.
-      const stdoutAttempt = await runDumpCmd("uiautomator dump --compressed /dev/stdout 2>&1");
-      if (stdoutAttempt.err) return makeUiErr({ status: "error", error: stdoutAttempt.err.message });
-      if (stdoutAttempt.timedOut) return makeUiErr(classifyUiaFailure(stdoutAttempt.out || rawOut, true));
-      const parsedStdout = parseUiAutomatorXml(stdoutAttempt.out, parseOpts);
-      if (parsedStdout.hasHierarchy) {
-        rawOut = stdoutAttempt.out;
-        parsed = parsedStdout;
-        dumpMethod = "stdout";
+    let dumpMethod = dumpOrder[0];
+    let parsed = { hasHierarchy: false, nodes: [], totalRawNodes: 0, truncated: false };
+    for (let mi = 0; mi < dumpOrder.length; mi += 1) {
+      const method = dumpOrder[mi];
+      let cmd;
+      if (method === "tty") {
+        cmd = `${wrapUiaTimeout("uiautomator dump --compressed /dev/tty")} 2>&1`;
+      } else if (method === "stdout") {
+        cmd = `${wrapUiaTimeout("uiautomator dump --compressed /dev/stdout")} 2>&1`;
       } else {
-        const stdoutCls = classifyUiaFailure(stdoutAttempt.out, false);
-        if (stdoutCls.status === "idle_timeout" || stdoutCls.status === "permission_denied") {
-          rawOut = stdoutAttempt.out;
-          parsed = parsedStdout;
+        const tmpRemote = `/data/local/tmp/.rdx_ui_${crypto.randomBytes(6).toString("hex")}.xml`;
+        cmd = `${wrapUiaTimeout(`uiautomator dump --compressed ${tmpRemote}`)} 2>&1 && cat ${tmpRemote}; rm -f ${tmpRemote}`;
+      }
+      const attempt = await runDumpCmd(cmd);
+      if (attempt.err) return makeUiErr({ status: "error", error: attempt.err.message });
+      if (attempt.timedOut) return makeUiErr(classifyUiaFailure(attempt.out || rawOut, true));
+      const pCur = parseUiAutomatorXml(attempt.out, parseOpts);
+      if (pCur.hasHierarchy) {
+        rawOut = attempt.out;
+        parsed = pCur;
+        dumpMethod = method;
+        stDump.uiaDumpMethod = method;
+        break;
+      }
+      rawOut = attempt.out || rawOut;
+      parsed = pCur;
+      const cls = classifyUiaFailure(attempt.out, false);
+      if (cls.status === "idle_timeout" || cls.status === "permission_denied") {
+        break;
+      }
+      if (method === "tty") {
+        if (/\/dev\/tty|ENXIO|No such device or address|not a tty/i.test(attempt.out || "")) {
+          stDump.ttyUnsupported = true;
         } else {
-          const tmpRemote = `/data/local/tmp/.rdx_ui_${crypto.randomBytes(6).toString("hex")}.xml`;
-          const tmpAttempt = await runDumpCmd(
-            `uiautomator dump --compressed ${tmpRemote} 2>&1 && cat ${tmpRemote}; rm -f ${tmpRemote}`
-          );
-          if (tmpAttempt.err) return makeUiErr({ status: "error", error: tmpAttempt.err.message });
-          if (tmpAttempt.timedOut) return makeUiErr(classifyUiaFailure(tmpAttempt.out || stdoutAttempt.out || rawOut, true));
-          const parsedTmp = parseUiAutomatorXml(tmpAttempt.out, parseOpts);
-          rawOut = tmpAttempt.out || stdoutAttempt.out || rawOut;
-          parsed = parsedTmp;
-          if (parsedTmp.hasHierarchy) dumpMethod = "tmpfile";
+          break;
         }
       }
     }
-    if (!parsed.hasHierarchy) return makeUiErr(classifyUiaFailure(rawOut, false));
+    if (!parsed.hasHierarchy) {
+      invalidateUiSnapshot(serial);
+      return makeUiErr(classifyUiaFailure(rawOut, false));
+    }
     const filterLow = opts.filter ? String(opts.filter).trim().toLowerCase() : "";
     let fullParsed = parsed;
     let outNodes = parsed.nodes;
+    let outTruncated = parsed.truncated;
     if (filterLow) {
-      fullParsed = parseUiAutomatorXml(rawOut, { ...parseOpts, filter: "" });
-      outNodes = fullParsed.nodes.filter((n) =>
+      // Parse the full hierarchy with a high scan cap BEFORE applying filter & output maxNodes
+      // so valid matches past the initial maxNodes prefix are never dropped as false "empty".
+      const scanMax = Math.max(parseOpts.maxNodes || 120, 2500);
+      fullParsed = parseUiAutomatorXml(rawOut, { ...parseOpts, filter: "", maxNodes: scanMax });
+      const matched = fullParsed.nodes.filter((n) =>
         Object.values(n).some((v) => typeof v === "string" && v.toLowerCase().includes(filterLow))
       );
+      const outCap = parseOpts.maxNodes || 120;
+      outTruncated = matched.length > outCap || fullParsed.truncated;
+      outNodes = matched.slice(0, outCap);
       if (fullParsed.nodes.length > 0) {
         const stFull = getDeviceState(serial);
         stFull.nodes = fullParsed.nodes;
         stFull.observedAt = Date.now();
+        stFull.snapshotRev = (stFull.snapshotRev || 0) + 1;
+      } else {
+        // Screen genuinely returned 0 actionable nodes — invalidate stale snapshot even when filter was set!
+        invalidateUiSnapshot(serial);
       }
     }
     if (outNodes.length === 0) {
-      if (!filterLow) invalidateUiSnapshot(serial);
+      if (!filterLow || fullParsed.nodes.length === 0) invalidateUiSnapshot(serial);
       return {
         status: "empty",
         error: opts.filter
@@ -4289,13 +4357,16 @@ function createPhoneEngine(opts = {}) {
       const st = getDeviceState(serial);
       st.nodes = parsed.nodes;
       st.observedAt = Date.now();
+      st.snapshotRev = (st.snapshotRev || 0) + 1;
     }
+    const stNow = getDeviceState(serial);
     return {
       status: "ok",
       error: null,
       nodes: outNodes,
+      snapshotRev: stNow.snapshotRev || 0,
       totalRawNodes: fullParsed.totalRawNodes,
-      truncated: fullParsed.truncated,
+      truncated: outTruncated,
       dumpMethod,
       elapsedMs: +(performance.now() - t0).toFixed(2),
     };
@@ -4452,12 +4523,16 @@ function createPhoneEngine(opts = {}) {
     let screen = null;
     let fallbackTriggered = false;
 
-    if (mode === "ui" || mode === "auto" || mode === "both") {
-      ui = await captureUi(serial, args);
-    }
-    if (mode === "screen" || mode === "both" || (mode === "auto" && (!ui || ui.status !== "ok"))) {
-      if (mode === "auto" && ui && ui.status !== "ok") fallbackTriggered = true;
-      screen = await captureScreen(serial, args);
+    if (mode === "both") {
+      [ui, screen] = await Promise.all([captureUi(serial, args), captureScreen(serial, args)]);
+    } else {
+      if (mode === "ui" || mode === "auto") {
+        ui = await captureUi(serial, args);
+      }
+      if (mode === "screen" || (mode === "auto" && (!ui || ui.status !== "ok"))) {
+        if (mode === "auto" && ui && ui.status !== "ok") fallbackTriggered = true;
+        screen = await captureScreen(serial, args);
+      }
     }
 
     const st = getDeviceState(serial);
@@ -4825,17 +4900,29 @@ function createPhoneEngine(opts = {}) {
           const txt = String(step.text || "");
           const unicodeMode = cleanStr(step.unicode_mode || "auto", 20).toLowerCase();
           const b64 = Buffer.from(txt, "utf8").toString("base64");
-          const imeCheck = await runShell(
-            serial,
-            "ime=$(settings get secure default_input_method 2>/dev/null); echo \"$ime\"; pm list packages com.android.adbkeyboard 2>/dev/null",
-            { timeoutMs: 3000, idempotent: true }
-          );
-          const imeLines = imeCheck.stdout.split(/\r?\n/).map((l) => l.trim());
-          const currentIme = imeLines[0] || null;
-          const activeIsAdbKb = /adbkeyboard/i.test(currentIme || "");
-          const pkgInstalled = activeIsAdbKb || imeLines.slice(1).some((l) => /package:\s*com\.android\.adbkeyboard\b/i.test(l));
+          const stKb = getDeviceState(serial);
+          let currentIme = null;
+          let activeIsAdbKb = false;
+          let pkgInstalled = false;
+          if (stKb.adbKeyboardCache && (Date.now() - stKb.adbKeyboardCache.checkedAt) < 15000 && stKb.adbKeyboardCache.activeIsAdbKb) {
+            currentIme = stKb.adbKeyboardCache.currentIme;
+            activeIsAdbKb = stKb.adbKeyboardCache.activeIsAdbKb;
+            pkgInstalled = stKb.adbKeyboardCache.pkgInstalled;
+          } else {
+            const imeCheck = await runShell(
+              serial,
+              "ime=$(settings get secure default_input_method 2>/dev/null); echo \"$ime\"; pm list packages com.android.adbkeyboard 2>/dev/null",
+              { timeoutMs: 3000, idempotent: true }
+            );
+            const imeLines = imeCheck.stdout.split(/\r?\n/).map((l) => l.trim());
+            currentIme = imeLines[0] || null;
+            activeIsAdbKb = /adbkeyboard/i.test(currentIme || "");
+            pkgInstalled = activeIsAdbKb || imeLines.slice(1).some((l) => /package:\s*com\.android\.adbkeyboard\b/i.test(l));
+            stKb.adbKeyboardCache = { currentIme, activeIsAdbKb, pkgInstalled, checkedAt: Date.now() };
+          }
           if (activeIsAdbKb && (unicodeMode === "auto" || unicodeMode === "adbkeyboard")) {
             const br = await runShell(serial, `am broadcast -a ADB_INPUT_B64 --es msg ${shellSingleQuote(b64)}`, { timeoutMs: 5000 });
+            invalidateUiSnapshot(serial);
             results.push({ step: i, ok: br.ok, action: "type", unicode: true, method: "ADBKeyboard", length: txt.length });
             if (!br.ok && stopOnError) { failed = true; break; }
           } else if (pkgInstalled && !activeIsAdbKb && (unicodeMode === "auto" || unicodeMode === "adbkeyboard")) {
@@ -4966,6 +5053,7 @@ function createPhoneEngine(opts = {}) {
             timeoutMs: clampInt(step.timeout_ms, 200, HARD_MAX_SHELL_TIMEOUT_MS, timeoutMs),
             maxBytes: clampInt(step.max_output_bytes, 512, HARD_MAX_OUTPUT_BYTES, DEFAULT_MAX_OUTPUT_BYTES),
           });
+          invalidateUiSnapshot(serial);
           results.push({
             step: i,
             ok: r.ok,
@@ -5184,7 +5272,7 @@ function createPhoneEngine(opts = {}) {
     }
 
     if (action === "rm") {
-      const protectedRe = /^\/(?:|system|vendor|product|system_ext|odm|apex|data|sdcard|storage|proc|sys|dev|etc|mnt)$/;
+      const protectedRe = /^\/(?:|system|vendor|product|system_ext|odm|apex|data|sdcard|storage|storage\/emulated(?:\/\d+)?|proc|sys|dev|etc|mnt)$/;
       if (protectedRe.test(remotePath) || remotePath === "/data/local/tmp") {
         throw new AdbProtocolError(
           `Refusing to remove unconditionally protected path '${remotePath}'.`,

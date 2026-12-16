@@ -220,9 +220,10 @@ const PEM_SECRET_PART =
 const INLINE_CODE_PART = "(?:(?<!`)``(?!`)(?:[^`]|`(?!`)){1,6000}(?<!`)``(?!`)|(?<!`)`(?!`)[^`]{1,6000}(?<!`)`(?!`))";
 const URL_PART = "https?:\\/\\/[^\\s<>\\)\\]]+";
 const INLINE_SECRET_PARTS = [
-  "(?<![A-Za-z0-9])[Bb]earer\\s+[A-Za-z0-9._~+\\/=-]{12,}(?![A-Za-z0-9._~+\\/=-])",
-  "(?<![A-Za-z0-9])[Aa]uthorization:\\s*[Bb]asic\\s+[A-Za-z0-9+\\/=]{8,}(?![A-Za-z0-9+\\/=])",
-  "(?<![A-Za-z0-9])[Bb]asic\\s+(?=[A-Za-z0-9+\\/=]*[A-Z0-9+\\/=])[A-Za-z0-9+\\/=]{12,}(?![A-Za-z0-9+\\/=])",
+  "(?<![A-Za-z0-9])[Bb][Ee][Aa][Rr][Ee][Rr]\\s+[A-Za-z0-9._~+\\/=-]{12,}(?![A-Za-z0-9._~+\\/=-])",
+  "(?<![A-Za-z0-9])[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]:\\s*[Bb][Aa][Ss][Ii][Cc]\\s+[A-Za-z0-9+\\/=]{8,}(?![A-Za-z0-9+\\/=])",
+  "(?<![A-Za-z0-9])[Bb][Aa][Ss][Ii][Cc]\\s+(?=[A-Za-z0-9+\\/=]*[A-Z0-9+\\/=])[A-Za-z0-9+\\/=]{12,}(?![A-Za-z0-9+\\/=])",
+  "(?<![A-Za-z0-9_-])RDXVPS1:[A-Za-z0-9+/=_-]+(?![A-Za-z0-9+/=_-])",
   "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{2,}\\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])",
   "(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])",
   "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])",
@@ -236,8 +237,8 @@ const INLINE_SECRET_PARTS = [
   "(?<![A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])",
   "(?<![A-Za-z0-9_-])SG\\.[A-Za-z0-9_-]{12,}\\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])",
   "(?<![0-9])\\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])",
-  "(?<![A-Za-z0-9+.-])(?:[Pp]ostgres(?:ql)?|POSTGRES(?:QL)?|[Mm]ysql|MYSQL|[Mm]ariadb|MARIADB|[Mm]ongodb(?:\\+srv)?|MONGODB(?:\\+SRV)?|[Rr]ediss?|REDISS?|[Aa]mqps?|AMQPS?):\\/\\/[^:\\s\\/@]*:[^@\\s\\/]+@[^\\s<>\\)\\]\"']+",
-  "(?<![A-Za-z0-9_])(?:[Pp]assword|PASSWORD|[Pp]asswd|PASSWD|(?:[Xx]-)?[Aa]pi[_-]?[Kk]ey|(?:X-)?API[_-]?KEY|[Aa]ccess[_-]?[Tt]oken|ACCESS[_-]?TOKEN|(?:[Xx]-)?[Aa]uth[_-]?[Tt]oken|(?:X-)?AUTH[_-]?TOKEN|[Rr]efresh[_-]?[Tt]oken|REFRESH[_-]?TOKEN|[Ss]ession[_-]?[Tt]oken|SESSION[_-]?TOKEN|[Cc]lient[_-]?[Ss]ecret|CLIENT[_-]?SECRET|[Pp]rivate[_-]?[Kk]ey|PRIVATE[_-]?KEY|[Cc]ookie|COOKIE|[Ss]ecret|SECRET|[Tt]oken|TOKEN)\\s*[:=]\\s*(?:\"[^\"\\n]{1,256}\"|'[^'\\n]{1,256}'|[^\\s\"'`,;\\)\\]}]{4,})",
+  "(?<![A-Za-z0-9+.-])(?:[Pp]ostgres(?:ql)?|POSTGRES(?:QL)?|[Mm]ysql|MYSQL|[Mm]ariadb|MARIADB|[Mm]ongodb(?:\\+srv)?|MONGODB(?:\\+SRV)?|[Rr]ediss?|REDISS?|[Aa]mqps?|AMQPS?|[Ss][Ff]?[Tt][Pp]|[Ss][Ss][Hh]|[Ss][Oo][Cc][Kk][Ss]5[Hh]?):\\/\\/[^:\\s\\/@]*:[^@\\s\\/]+@[^\\s<>\\)\\]\"']+",
+  "(?<![A-Za-z0-9_])(?:[A-Za-z0-9_-]*?(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Aa][Ss][Ss][Pp][Hh][Rr][Aa][Ss][Ee]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Tt][Oo][Kk][Ee][Nn]|[Aa][Uu][Tt][Hh][_-]?[Tt][Oo][Kk][Ee][Nn]|[Rr][Ee][Ff][Rr][Ee][Ss][Hh][_-]?[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Ss][Ss][Ii][Oo][Nn][_-]?[Tt][Oo][Kk][Ee][Nn]|[Cc][Ll][Ii][Ee][Nn][Tt][_-]?[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Rr][Ii][Vv][Aa][Tt][Ee][_-]?[Kk][Ee][Yy]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn])(?:[_-][A-Za-z0-9_-]+)?)\\s*[:=]\\s*(?:\"[^\"\\n]{1,256}\"|'[^'\\n]{1,256}'|[^\\s\"'`,;\\)\\]}]{4,})",
 ];
 const PATH_AND_IDENT_PARTS = [
   "[A-Za-z]:\\\\[^\\s\"'<>|\\)\\],;]+",

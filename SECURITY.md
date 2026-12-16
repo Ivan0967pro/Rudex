@@ -35,6 +35,8 @@ Rudex contains **no** analytics, ads, tracking, or third-party telemetry servers
 | `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com` | Install/update and `releases/latest` checks (with Atom fallback) | Strict allowlist pinned to `Ivan0967pro/Rudex`, no HTTP downgrade, path traversal rejected |
 | `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Redirect targets when downloading `rudex-v<version>.zip` and `SHA256SUMS.txt` | HTTPS only, full archive `SHA-256` verification, sensitive headers stripped on cross-origin redirect |
 | `clients5.google.com` | **Only** if the user manually enables `Thinking` block translation | HTTPS with no redirects/downgrade, `2 MB` response cap, pre-send masking of secrets, tokens, PEM/PGP blocks, paths, and code blocks |
+| `generativelanguage.googleapis.com` | **Only** if the user manually invokes `nb3-layers.js` with `GEMINI_API_KEY` | HTTPS only, key sent via `x-goog-api-key` header (never in URL query), bounded retry only on `429`/`503` |
+| `fonts.googleapis.com`, `fonts.gstatic.com` | **Only** if the user manually selects an optional Google webfont in Studio Typography | Standard HTTPS CSS/font stylesheet load inside the IDE renderer; local/system fonts make zero network requests |
 | Public IP echo inside one-shot pairing script | **Only** if the user manually pastes and runs the generated `RDXVPS1:` pairing snippet on their own VPS | Never invoked in the background by Antigravity |
 | Local loopback (`127.0.0.1` / `localhost` / `[::1]`) | Local locale/quota reads, optional local LibreTranslate proxy, ADB smartsocket `127.0.0.1:5037` | Validated via `new URL()` rejecting userinfo and non-loopback hosts |
 
@@ -117,7 +119,7 @@ if (!ok) {
 
 The repository contains only two compiled files, used exclusively on **Windows** and **only** when `rudex_pc` is manually enabled:
 
-1. **`rudex-pc.exe`** — compiled from 17 open C# source files in `skills/rudex/pc-engine/src/*.cs` using Windows' built-in .NET Framework `csc.exe` (no external SDK required). Rebuild locally and cross-check against [GitHub Actions CI](.github/workflows/ci.yml):
+1. **`rudex-pc.exe`** — compiled from 17 open C# source files in `skills/rudex/pc-engine/src/*.cs` using Windows' built-in .NET Framework `csc.exe` (no external SDK required). Note: .NET Framework `csc.exe` embeds a build timestamp/MVID into PE headers, so local rebuilds are source-reproducible (identical IL/types) rather than byte-for-byte identical in SHA-256; [GitHub Actions CI](.github/workflows/ci.yml) compiles it from scratch on every commit and logs pre/post-build hashes:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File skills/rudex/pc-engine/src/build.ps1
    Get-FileHash skills/rudex/pc-engine/bin/rudex-pc.exe -Algorithm SHA256

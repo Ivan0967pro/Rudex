@@ -35,6 +35,8 @@ Rudex **не содержит** внешней аналитики, реклам�
 | `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com` | Установка/обновление, проверка `releases/latest` (Atom fallback) | Строгий allowlist, привязка к репозиторию `Ivan0967pro/Rudex`, запрет HTTP-даунгрейда и path traversal |
 | `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Редирект скачивания `rudex-v<версия>.zip` и `SHA256SUMS.txt` | Только HTTPS, проверка SHA-256 архива, снятие заголовков при кросс-доменном редиректе |
 | `clients5.google.com` | **Только** если вручную включён перевод мыслей агента | HTTPS без редиректов/даунгрейда, лимит ответа `2 MB`, предварительное маскирование секретов, токенов, PEM/PGP, путей и блоков кода |
+| `generativelanguage.googleapis.com` | **Только** если пользователь вручную запускает `nb3-layers.js` с ключом `GEMINI_API_KEY` | Только HTTPS, ключ передаётся в заголовке `x-goog-api-key` (никогда в URL), ограниченный ретрай только на `429`/`503` |
+| `fonts.googleapis.com`, `fonts.gstatic.com` | **Только** если пользователь вручную выбирает веб-шрифт Google в Типографике Studio | Обычная HTTPS-загрузка шрифта в окне IDE; системные/локальные шрифты не делают сетевых запросов |
 | Внешний IP-echo внутри одноразового pairing-скрипта | **Только** если пользователь вручную запускает на своём VPS сгенерированную команду pairing-онбординга `RDXVPS1:` | Запускается вручную пользователем на сервере, не вызывается в фоне из Antigravity |
 | Локальный loopback (`127.0.0.1` / `localhost` / `[::1]`) | Чтение локального языка/квот, локальный прокси переводчика, ADB smartsocket `127.0.0.1:5037` | Проверка через `new URL()` с запретом userinfo и non-loopback хостов |
 
@@ -117,7 +119,7 @@ if (!ok) {
 
 В репозитории находятся только два скомпилированных файла (используются исключительно на Windows и **только** при ручном включении `rudex_pc`):
 
-1. **`rudex-pc.exe`** — собирается из 17 открытых исходных файлов `skills/rudex/pc-engine/src/*.cs` встроенным в Windows компилятором .NET Framework `csc.exe` (без сторонних SDK). Вы можете пересобрать его локально и проверить в [CI](.github/workflows/ci.yml):
+1. **`rudex-pc.exe`** — собирается из 17 открытых исходных файлов `skills/rudex/pc-engine/src/*.cs` встроенным в Windows компилятором .NET Framework `csc.exe` (без сторонних SDK). Примечание: .NET Framework `csc.exe` записывает метку времени/MVID в PE-заголовок, поэтому локальная пересборка воспроизводит исходники и IL, но может отличаться по SHA-256; [CI](.github/workflows/ci.yml) собирает бинарник с нуля на каждом коммите и логирует хэши до/после сборки:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File skills/rudex/pc-engine/src/build.ps1
    Get-FileHash skills/rudex/pc-engine/bin/rudex-pc.exe -Algorithm SHA256

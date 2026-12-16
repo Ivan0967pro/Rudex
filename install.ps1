@@ -334,9 +334,18 @@ function Invoke-TrustedGithubWebRequest {
         if ($OutFile) {
           $fs = $null
           $okWrite = $false
+          $maxFileBytes = [int64](50 * 1024 * 1024)
           try {
             $fs = [System.IO.File]::Create($OutFile)
-            $respStream.CopyTo($fs)
+            $buf = New-Object byte[] 65536
+            [int64]$total = 0
+            while (($read = $respStream.Read($buf, 0, $buf.Length)) -gt 0) {
+              $total += $read
+              if ($total -gt $maxFileBytes) {
+                throw "Downloaded file exceeds 50 MB safety limit ($curUrl)"
+              }
+              $fs.Write($buf, 0, $read)
+            }
             $fs.Flush()
             $okWrite = $true
           } finally {
@@ -347,11 +356,21 @@ function Invoke-TrustedGithubWebRequest {
           }
           return $null
         }
-        $reader = New-Object System.IO.StreamReader($respStream, [System.Text.Encoding]::UTF8)
+        $ms = New-Object System.IO.MemoryStream
         try {
-          return $reader.ReadToEnd()
+          $maxTextBytes = [int64](2 * 1024 * 1024)
+          $buf = New-Object byte[] 16384
+          [int64]$total = 0
+          while (($read = $respStream.Read($buf, 0, $buf.Length)) -gt 0) {
+            $total += $read
+            if ($total -gt $maxTextBytes) {
+              throw "Downloaded response exceeds 2 MB safety limit ($curUrl)"
+            }
+            $ms.Write($buf, 0, $read)
+          }
+          return [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
         } finally {
-          $reader.Dispose()
+          $ms.Dispose()
         }
       } finally {
         if ($respStream) { $respStream.Dispose() }
@@ -377,6 +396,33 @@ function Get-FileSha256Hex([string]$FilePath) {
     $fs.Dispose()
     $sha.Dispose()
   }
+}
+
+function Test-SafeRudexActivatorPath([string]$Candidate) {
+  if ([string]::IsNullOrWhiteSpace($Candidate)) { return $false }
+  if ($Candidate -match '[\r\n\0&|<>^%!"]') { return $false }
+  try {
+    $full = [System.IO.Path]::GetFullPath($Candidate)
+  } catch { return $false }
+  if (-not ($full -match '\.(?:cmd|bat)$')) { return $false }
+  if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { return $false }
+  $allowedRoots = @([System.IO.Path]::GetTempPath())
+  try {
+    $desk = [Environment]::GetFolderPath("Desktop")
+    if ($desk) { $allowedRoots += $desk }
+  } catch {}
+  try {
+    $appdata = [Environment]::GetFolderPath("ApplicationData")
+    if ($appdata) { $allowedRoots += (Join-Path $appdata "Antigravity") }
+  } catch {}
+  foreach ($r in $allowedRoots) {
+    if (-not $r) { continue }
+    $rn = ([System.IO.Path]::GetFullPath($r)).TrimEnd('\') + '\'
+    if ($full.StartsWith($rn, [System.StringComparison]::OrdinalIgnoreCase)) {
+      return $true
+    }
+  }
+  return $false
 }
 
 function Find-Sha256InSumsText([string]$SumsText, [string]$AssetName) {
@@ -845,7 +891,7 @@ function Invoke-RudexUninstallAction([string]$UninstallJsPath, [bool]$ShouldRemo
   }
 }
 
-Write-Host "Rudex v6.5.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.6.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-RudexPath $LocalRepoRoot @("skills", "rudex", "scripts", "install.js")
@@ -896,6 +942,9 @@ if ($IsLocalRepo) {
 
   if ($installStatus -eq "LOCKED_NEEDS_ACTIVATOR" -and $activatorPath -and (Test-Path -LiteralPath $activatorPath)) {
     if ($script:IsWin -and $RestartApp -and (-not $NoRestart) -and (-not $insideAgyLocal)) {
+      if (-not (Test-SafeRudexActivatorPath $activatorPath)) {
+        throw "Blocked unsafe activator path returned by install.js: $activatorPath"
+      }
       Write-Host "[Rudex] Activating Rudex UI and restarting Antigravity..." -ForegroundColor Green
       Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/s", "/c", "`"`"$activatorPath`"`"") -WindowStyle Hidden
     } elseif ($script:IsWin) {
@@ -1075,6 +1124,9 @@ try {
         Write-Host "[Rudex] Skill files installed, but app.asar is locked ($activatorPath). Close Antigravity and re-run install." -ForegroundColor Yellow
       }
       return
+    }
+    if (-not (Test-SafeRudexActivatorPath $activatorPath)) {
+      throw "Blocked unsafe activator path returned by install.js: $activatorPath"
     }
     Write-Host "[Rudex] Activating Rudex UI and restarting Antigravity..." -ForegroundColor Green
     Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/s", "/c", "`"`"$activatorPath`"`"") -WindowStyle Hidden

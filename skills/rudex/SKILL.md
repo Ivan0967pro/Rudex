@@ -64,11 +64,12 @@ Use the canonical installed paths below (`$env:USERPROFILE\.gemini\config\plugin
   ```powershell
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --dry-run
   ```
-- **Check installation status / diagnostics / plugin-only / cache cleanup** (`--check` and `--status` are aliases):
+- **Check installation status / diagnostics / plugin-only / UI-only / cache cleanup** (`--check` and `--status` are aliases):
   ```powershell
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --check
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --status
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --plugin-only
+  node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --ui-only
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --diagnostics
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --clean-cache
   ```

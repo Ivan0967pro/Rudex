@@ -912,12 +912,27 @@ namespace WinPilot
 
         private static volatile bool _cursorStartedInCorner;
 
+        private static bool IsPointInMonitorTopLeftCorner(POINT pt, int margin)
+        {
+            IntPtr hMon = MonitorFromPoint(pt, 2u); // MONITOR_DEFAULTTONEAREST
+            if (hMon != IntPtr.Zero)
+            {
+                MONITORINFOEXW mi = new MONITORINFOEXW();
+                mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEXW));
+                if (GetMonitorInfoNative(hMon, ref mi))
+                {
+                    return pt.X <= mi.rcMonitor.Left + margin && pt.Y <= mi.rcMonitor.Top + margin;
+                }
+            }
+            int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            return pt.X <= vx + margin && pt.Y <= vy + margin;
+        }
+
         public static void ResetFailSafeBaseline()
         {
             POINT pt;
-            int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-            int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-            _cursorStartedInCorner = GetCursorPos(out pt) && pt.X <= vx + 2 && pt.Y <= vy + 2;
+            _cursorStartedInCorner = GetCursorPos(out pt) && IsPointInMonitorTopLeftCorner(pt, 2);
         }
 
         public static string CheckFailSafe(bool checkEscape)
@@ -925,13 +940,11 @@ namespace WinPilot
             POINT pt;
             if (GetCursorPos(out pt))
             {
-                int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-                int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
                 if (_cursorStartedInCorner)
                 {
-                    if (pt.X > vx + 12 || pt.Y > vy + 12) _cursorStartedInCorner = false;
+                    if (!IsPointInMonitorTopLeftCorner(pt, 12)) _cursorStartedInCorner = false;
                 }
-                else if (pt.X <= vx + 2 && pt.Y <= vy + 2)
+                else if (IsPointInMonitorTopLeftCorner(pt, 2))
                 {
                     return "Cursor moved to emergency top-left corner";
                 }
@@ -1308,6 +1321,39 @@ namespace WinPilot
             return GetForegroundWindow() == hwnd;
         }
 
+        private static readonly uint CfExcludeClipboardMonitor = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+        private static readonly uint CfClipboardViewerIgnore = RegisterClipboardFormat("Clipboard Viewer Ignore");
+        private static readonly uint CfCanIncludeInClipboardHistory = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+
+        private static bool IsClipboardMarkedSecretLocked()
+        {
+            if (CfExcludeClipboardMonitor != 0 && IsClipboardFormatAvailable(CfExcludeClipboardMonitor))
+                return true;
+            if (CfClipboardViewerIgnore != 0 && IsClipboardFormatAvailable(CfClipboardViewerIgnore))
+                return true;
+            if (CfCanIncludeInClipboardHistory != 0 && IsClipboardFormatAvailable(CfCanIncludeInClipboardHistory))
+            {
+                IntPtr hFlag = GetClipboardData(CfCanIncludeInClipboardHistory);
+                if (hFlag != IntPtr.Zero)
+                {
+                    IntPtr pFlag = GlobalLock(hFlag);
+                    if (pFlag != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            int allowHist = Marshal.ReadInt32(pFlag);
+                            if (allowHist == 0) return true;
+                        }
+                        finally
+                        {
+                            GlobalUnlock(hFlag);
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
         public static string GetClipboardText()
         {
             for (int attempt = 0; attempt < 5; attempt++)
@@ -1316,6 +1362,7 @@ namespace WinPilot
                 {
                     try
                     {
+                        if (IsClipboardMarkedSecretLocked()) return "[REDACTED_SECRET_CLIPBOARD]";
                         if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return "";
                         IntPtr hData = GetClipboardData(CF_UNICODETEXT);
                         if (hData == IntPtr.Zero) return "";
@@ -2470,6 +2517,11 @@ namespace WinPilot
             return tokens;
         }
 
+        private static bool MatchesDangerousLauncherFlag(string normFlag, string flagName)
+        {
+            return normFlag == flagName || normFlag.StartsWith(flagName + "=", StringComparison.Ordinal);
+        }
+
         public static bool HasDangerousLauncherArgs(string procArgs)
         {
             if (string.IsNullOrWhiteSpace(procArgs)) return false;
@@ -2479,19 +2531,30 @@ namespace WinPilot
             {
                 string tok = StripOuterQuotes(tokens[i]).Trim().ToLowerInvariant();
                 if (string.IsNullOrEmpty(tok)) continue;
-                if (tok == "--gpu-launcher" || tok.StartsWith("--gpu-launcher=", StringComparison.Ordinal) ||
-                    tok == "--renderer-cmd-prefix" || tok.StartsWith("--renderer-cmd-prefix=", StringComparison.Ordinal) ||
-                    tok == "--utility-cmd-prefix" || tok.StartsWith("--utility-cmd-prefix=", StringComparison.Ordinal) ||
-                    tok == "--browser-subprocess-path" || tok.StartsWith("--browser-subprocess-path=", StringComparison.Ordinal) ||
-                    tok == "--remote-debugging-port" || tok.StartsWith("--remote-debugging-port=", StringComparison.Ordinal) ||
-                    tok == "--load-extension" || tok.StartsWith("--load-extension=", StringComparison.Ordinal) ||
-                    tok == "--ppapi-plugin-launcher" || tok.StartsWith("--ppapi-plugin-launcher=", StringComparison.Ordinal) ||
-                    tok == "--nacl-loader-cmd-prefix" || tok.StartsWith("--nacl-loader-cmd-prefix=", StringComparison.Ordinal) ||
-                    tok == "--ms-enable-electron-run-as-node" || tok.StartsWith("--ms-enable-electron-run-as-node=", StringComparison.Ordinal))
+                bool hasFlagPrefix = tok.StartsWith("-", StringComparison.Ordinal) || tok.StartsWith("/", StringComparison.Ordinal);
+                if (!hasFlagPrefix) continue;
+                string norm = tok.TrimStart('-', '/');
+                if (string.IsNullOrEmpty(norm)) continue;
+                if (MatchesDangerousLauncherFlag(norm, "gpu-launcher") ||
+                    MatchesDangerousLauncherFlag(norm, "renderer-cmd-prefix") ||
+                    MatchesDangerousLauncherFlag(norm, "utility-cmd-prefix") ||
+                    MatchesDangerousLauncherFlag(norm, "browser-subprocess-path") ||
+                    MatchesDangerousLauncherFlag(norm, "remote-debugging-port") ||
+                    MatchesDangerousLauncherFlag(norm, "remote-debugging-pipe") ||
+                    MatchesDangerousLauncherFlag(norm, "load-extension") ||
+                    MatchesDangerousLauncherFlag(norm, "ppapi-plugin-launcher") ||
+                    MatchesDangerousLauncherFlag(norm, "nacl-loader-cmd-prefix") ||
+                    MatchesDangerousLauncherFlag(norm, "ms-enable-electron-run-as-node") ||
+                    MatchesDangerousLauncherFlag(norm, "inspect") ||
+                    MatchesDangerousLauncherFlag(norm, "inspect-brk") ||
+                    MatchesDangerousLauncherFlag(norm, "inspect-port") ||
+                    MatchesDangerousLauncherFlag(norm, "user-data-dir") ||
+                    MatchesDangerousLauncherFlag(norm, "disable-web-security") ||
+                    MatchesDangerousLauncherFlag(norm, "js-flags"))
                 {
                     return true;
                 }
-                if (tok == "--no-sandbox" || tok.StartsWith("--no-sandbox=", StringComparison.Ordinal))
+                if (MatchesDangerousLauncherFlag(norm, "no-sandbox"))
                 {
                     hasNoSandbox = true;
                 }
@@ -2742,7 +2805,7 @@ namespace WinPilot
                 throw new ArgumentException("Blocked " + label + ": output path must be inside TEMP directory (" + tempRoot + ")");
 
             RejectReparsePointsUnderRoot(canonFull, tempRoot);
-            return full;
+            return canonFull;
         }
 
         public static string ValidateSafeTempOutputDir(string rawDir, string paramName)
@@ -2767,8 +2830,9 @@ namespace WinPilot
             if (!canonDir.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Blocked " + label + ": output directory must be inside TEMP directory (" + tempRoot + ")");
 
-            RejectReparsePointsUnderRoot(canonDir.TrimEnd('\\'), tempRoot);
-            return full;
+            string trimmedCanonDir = canonDir.TrimEnd('\\');
+            RejectReparsePointsUnderRoot(trimmedCanonDir, tempRoot);
+            return trimmedCanonDir;
         }
 
         private const uint RX_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003u;
@@ -2825,33 +2889,39 @@ namespace WinPilot
 
         public static string ValidateSafeCommandsFilePath(string rawPath)
         {
+            return ValidateSafeCommandsFilePath(rawPath, "commands_file");
+        }
+
+        public static string ValidateSafeCommandsFilePath(string rawPath, string paramName)
+        {
+            string label = string.IsNullOrEmpty(paramName) ? "commands_file" : paramName;
             string s = StripOuterQuotes(rawPath);
             if (string.IsNullOrWhiteSpace(s))
-                throw new ArgumentException("Invalid commands_file: path is empty");
+                throw new ArgumentException("Invalid " + label + ": path is empty");
             if (s.IndexOf('\0') >= 0 || s.IndexOf('\r') >= 0 || s.IndexOf('\n') >= 0)
-                throw new ArgumentException("Invalid commands_file: control characters are not allowed");
+                throw new ArgumentException("Invalid " + label + ": control characters are not allowed");
             if (IsUncOrDevicePath(s))
-                throw new ArgumentException("Blocked commands_file: UNC and device paths are not allowed");
+                throw new ArgumentException("Blocked " + label + ": UNC and device paths are not allowed");
             if (HasNtfsAlternateDataStream(s))
-                throw new ArgumentException("Blocked commands_file: NTFS alternate data streams are not allowed");
+                throw new ArgumentException("Blocked " + label + ": NTFS alternate data streams are not allowed");
             if (s.TrimEnd('.', ' ') != s)
-                throw new ArgumentException("Blocked commands_file: trailing dots or spaces are not allowed");
+                throw new ArgumentException("Blocked " + label + ": trailing dots or spaces are not allowed");
 
             string full;
             try { full = System.IO.Path.GetFullPath(s); }
-            catch (Exception ex) { throw new ArgumentException("Invalid commands_file: " + ex.Message); }
+            catch (Exception ex) { throw new ArgumentException("Invalid " + label + ": " + ex.Message); }
 
             string ext = (System.IO.Path.GetExtension(full) ?? "").ToLowerInvariant();
             if (ext != ".json")
-                throw new ArgumentException("Blocked commands_file: only .json files are allowed (got '" + ext + "')");
+                throw new ArgumentException("Blocked " + label + ": only .json files are allowed (got '" + ext + "')");
 
             try
             {
                 System.IO.FileAttributes attrs = System.IO.File.GetAttributes(full);
                 if ((attrs & System.IO.FileAttributes.ReparsePoint) != 0 && IsSymlinkOrJunctionReparsePoint(full))
-                    throw new ArgumentException("Blocked commands_file: symlinks/junctions are not allowed");
+                    throw new ArgumentException("Blocked " + label + ": symlinks/junctions are not allowed");
                 if ((attrs & System.IO.FileAttributes.Directory) != 0)
-                    throw new ArgumentException("Blocked commands_file: path must be a regular file, not a directory");
+                    throw new ArgumentException("Blocked " + label + ": path must be a regular file, not a directory");
             }
             catch (ArgumentException) { throw; }
             catch (System.IO.FileNotFoundException) { }
@@ -2867,7 +2937,7 @@ namespace WinPilot
                     {
                         System.IO.FileAttributes pAttrs = System.IO.File.GetAttributes(curDir);
                         if ((pAttrs & System.IO.FileAttributes.ReparsePoint) != 0 && IsSymlinkOrJunctionReparsePoint(curDir))
-                            throw new ArgumentException("Blocked commands_file: ancestor directory must not be a symlink/junction");
+                            throw new ArgumentException("Blocked " + label + ": ancestor directory must not be a symlink/junction");
                     }
                 }
                 catch (ArgumentException) { throw; }
@@ -2878,7 +2948,7 @@ namespace WinPilot
                 curDir = nextDir;
             }
 
-            return full;
+            return GetCanonicalLongPath(full);
         }
 
         public static bool IsAllowedPaintImageExtension(string path)

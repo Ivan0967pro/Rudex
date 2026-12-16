@@ -1093,7 +1093,12 @@ const UPDATER_CRC_TABLE = (() => {
   return tbl;
 })();
 
+const HAS_NATIVE_UPDATER_CRC32 = typeof zlib.crc32 === "function";
+
 function computeBufferCrc32(buf) {
+  if (HAS_NATIVE_UPDATER_CRC32) {
+    return zlib.crc32(buf) >>> 0;
+  }
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
     c = UPDATER_CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
@@ -1287,7 +1292,7 @@ function extractZipPureNode(zipPath, destDir) {
     const needsExecPerm =
       (unixMode & 0o111) !== 0 ||
       /\.sh$/i.test(normName) ||
-      /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(normName);
+      /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|prepare-s8|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(normName);
     if (process.platform !== "win32" && needsExecPerm) {
       try { fs.chmodSync(target, 0o755); } catch (_e) {}
     }
@@ -1689,10 +1694,7 @@ async function installUpdateFromZip(opts = {}) {
         `}`,
       ].join("\n");
       const prepEnv = Object.assign({}, process.env);
-      if (!opts.useSystemNode && process.versions && process.versions.electron) {
-        prepEnv.ELECTRON_RUN_AS_NODE = "1";
-        prepEnv.ELECTRON_NO_ASAR = "1";
-      } else if (!opts.useSystemNode) {
+      if (!opts.useSystemNode) {
         prepEnv.ELECTRON_RUN_AS_NODE = "1";
         prepEnv.ELECTRON_NO_ASAR = "1";
       }

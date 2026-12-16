@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.5.0");
+  assert.equal(pkg.version, "6.6.0");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -1791,9 +1791,20 @@ test("Updater core evaluates semver/commit updates, reads ZIP EOCD SHA comments,
   assert.equal(rLocalAhead.available, false);
   assert.equal(rLocalAhead.reason, "local-newer");
 
-  // 2) Git HEAD metadata helper reads real repo HEAD
-  const gitMeta = readGitHeadMeta(REPO_ROOT);
-  assert.match(gitMeta.commitSha, /^[0-9a-f]{40}$/);
+  // 2) Git HEAD metadata helper reads real repo HEAD when .git is present (or a synthetic temporary git repo in ZIP-only archives)
+  const gitRootForHead = fs.existsSync(path.join(REPO_ROOT, ".git")) ? REPO_ROOT : (() => {
+    const tmpGit = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-git-head-"));
+    fs.mkdirSync(path.join(tmpGit, ".git", "refs", "heads"), { recursive: true });
+    fs.writeFileSync(path.join(tmpGit, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
+    fs.writeFileSync(path.join(tmpGit, ".git", "refs", "heads", "main"), "4d12f4dbee9040514ea00aed8f3a04c2cdb009a6\n", "utf8");
+    return tmpGit;
+  })();
+  try {
+    const gitMeta = readGitHeadMeta(gitRootForHead);
+    assert.match(gitMeta.commitSha, /^[0-9a-f]{40}$/);
+  } finally {
+    if (gitRootForHead !== REPO_ROOT) fs.rmSync(gitRootForHead, { recursive: true, force: true });
+  }
 
   // 3) ZIP EOCD comment SHA extraction
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-zip-comment-"));
@@ -11504,7 +11515,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.5.0", "plugin.json must be bumped to 6.5.0");
+  assert.equal(pkg.version, "6.6.0", "plugin.json must be bumped to 6.6.0");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -12808,10 +12819,14 @@ test("Rudex PC Control v7.1 (Strictly On-Demand): zero overhead on normal prompt
       conversationId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
       lastUserInput: "Что тут не так?",
     });
-    assert.ok(Array.isArray(summonOut.injectSteps) && summonOut.injectSteps.length === 1);
-    const smsg = summonOut.injectSteps[0].systemMessage.systemMessage;
-    assert.ok(smsg.includes("User-Summoned Window Context") && smsg.includes("Paint — Рисунок") && smsg.includes("Ошибка шейдера"));
-    assert.equal(smsg.includes("NEVER delegate"), false, "Hook must NEVER inject toxic 'NEVER delegate' overrides");
+    if (process.platform === "win32") {
+      assert.ok(Array.isArray(summonOut.injectSteps) && summonOut.injectSteps.length === 1);
+      const smsg = summonOut.injectSteps[0].systemMessage.systemMessage;
+      assert.ok(smsg.includes("User-Summoned Window Context") && smsg.includes("Paint — Рисунок") && smsg.includes("Ошибка шейдера"));
+      assert.equal(smsg.includes("NEVER delegate"), false, "Hook must NEVER inject toxic 'NEVER delegate' overrides");
+    } else {
+      assert.deepEqual(summonOut, {}, "OS Summon hook is Windows-only and must cleanly no-op on non-win32 platforms");
+    }
 
     // 4) PC Control defaults to strict opt-in OFF (v6.4.5: 0 MCP servers out of the box, backgroundMode=true when enabled); UI & keybindings render cleanly
     const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
@@ -14706,7 +14721,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.5.0", "plugin.json must be bumped to 6.5.0");
+  assert.equal(pluginManifest.version, "6.6.0", "plugin.json must be bumped to 6.6.0");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15341,11 +15356,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.5.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.5.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.5.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.5.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.5.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.6.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.6.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.6.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.6.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.6.0"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19064,7 +19079,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.5.0");
+  assert.equal(readiness.version, "6.6.0");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19072,7 +19087,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.5.0.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.6.0.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20887,7 +20902,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.5.0") || readmeRaw.includes("## Что нового в v6.5.0")) && readmeRaw.includes("version-6.5.0"), "README.md must include v6.5.0 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.6.0") || readmeRaw.includes("## Что нового в v6.6.0")) && readmeRaw.includes("version-6.6.0"), "README.md must include v6.6.0 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -30672,7 +30687,7 @@ test("6.4.8 Rudex updates preserve DePatch AG2 SSH Host patches on same Antigrav
   assert.equal(fs.readFileSync(path.join(stagingRemote, "bootstrapScript.js"), "utf8"), stockBootV1);
 });
 
-test("Neon | Studio video brief settings are local and failure rolls back a switch", async t => {
+test("Neon | Studio video tab omits raw Gemini brief builder and failure rolls back a switch", async t => {
   const calls = [];
   const {panel,fire,flush,html}=await studioPanel648(t, (key,p) => {
     if (key==="video-edit-status") return {ok:true,skillActive:false,cliReady:true,templateReady:true,hasNode:true,hasFfmpeg:true,hasFfprobe:true};
@@ -30680,18 +30695,13 @@ test("Neon | Studio video brief settings are local and failure rolls back a swit
   });
   panel.setOpen(true,{tab:"persona",agentSub:"video-edit"});
   await flush();
-  assert.match(html(),/data-video-brief/);
-  fire("click","video-edit-brief",{option:"fps",value:"120"});
-  fire("click","video-edit-brief",{option:"ratio",value:"16:9"});
-  await flush();
-  assert.match(html(),/120 FPS, 16:9/);
+  assert.doesNotMatch(html(),/data-video-brief|video-edit-copy/);
   assert.equal(calls.length,0);
   fire("click","video-edit-toggle-field",{field:"enabled"});
   await flush();await flush();
   assert.equal(calls.length,1);
   assert.equal(calls[0].enabled,true);
   assert.match(html(),/aria-checked="false" data-action="video-edit-toggle-field"/);
-  assert.match(html(),/120 FPS, 16:9/);
 });
 
 test("Neon | appearance survives every theme, UI style and gradient combination", () => {

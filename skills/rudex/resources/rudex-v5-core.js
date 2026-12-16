@@ -600,30 +600,111 @@ const RV5_CODE_PUNCT_MAP = {
   Space: "Space",
 };
 
+const RV5_STANDALONE_KEYS_MAP = {
+  pageup: "PageUp",
+  prior: "PageUp",
+  pagedown: "PageDown",
+  next: "PageDown",
+  home: "Home",
+  end: "End",
+  insert: "Insert",
+  ins: "Insert",
+  pause: "Pause",
+  printscreen: "PrintScreen",
+  scrolllock: "ScrollLock",
+  numpadadd: "NumpadAdd",
+  numpadsubtract: "NumpadSubtract",
+  numpadmultiply: "NumpadMultiply",
+  numpaddivide: "NumpadDivide",
+  numpaddecimal: "NumpadDecimal",
+  numpadenter: "NumpadEnter",
+};
+
+const RV5_PURE_MODIFIER_KEYS = new Set([
+  "Control",
+  "Alt",
+  "Shift",
+  "Meta",
+  "AltGraph",
+  "Dead",
+  "CapsLock",
+  "NumLock",
+]);
+
 function rv5FormatKeyboardEvent(ev) {
   if (!ev) return "";
   const key = String(ev.key || "");
-  if (key === "Control" || key === "Alt" || key === "Shift" || key === "Meta" || key === "Dead") return "";
-  if (key === "Escape") return "__CANCEL__";
-  if (key === "Backspace" || key === "Delete") return "__CLEAR__";
-  if (typeof ev.getModifierState === "function" && ev.getModifierState("AltGraph")) return "";
-  const isFnKey = /^F(?:[1-9]|1[0-2])$/i.test(key);
+  const code = String(ev.code || "");
+  if (RV5_PURE_MODIFIER_KEYS.has(key)) return "";
   const hasCtrl = Boolean(ev.ctrlKey || ev.metaKey);
   const hasAlt = Boolean(ev.altKey);
   const hasShift = Boolean(ev.shiftKey);
-  // Prevent binding bare Shift+<letter> (would hijack typing capital letters!) or unmodified keys
-  if (!hasCtrl && !hasAlt && !isFnKey) return "";
+  if (key === "Escape" || code === "Escape") return "__CANCEL__";
+  if (!hasCtrl && !hasAlt && !hasShift && (key === "Backspace" || key === "Delete" || code === "Backspace" || code === "Delete")) {
+    return "__CLEAR__";
+  }
+
+  let main = "";
+  let isStandaloneKey = false;
+  const codeLow = code.toLowerCase();
+  const keyLow = key.toLowerCase();
+  const fnCodeMatch = /^F([1-9]|1\d|2[0-4])$/i.exec(code);
+  const fnKeyMatch = /^F([1-9]|1\d|2[0-4])$/i.exec(key);
+  const numpadDigitMatch = /^Numpad([0-9])$/.exec(code);
+
+  if (fnCodeMatch) {
+    main = "F" + fnCodeMatch[1];
+    isStandaloneKey = true;
+  } else if (fnKeyMatch) {
+    main = "F" + fnKeyMatch[1];
+    isStandaloneKey = true;
+  } else if (numpadDigitMatch) {
+    main = "Numpad" + numpadDigitMatch[1];
+    isStandaloneKey = true;
+  } else if (Object.prototype.hasOwnProperty.call(RV5_STANDALONE_KEYS_MAP, codeLow)) {
+    main = RV5_STANDALONE_KEYS_MAP[codeLow];
+    isStandaloneKey = true;
+  } else if (Object.prototype.hasOwnProperty.call(RV5_STANDALONE_KEYS_MAP, keyLow)) {
+    main = RV5_STANDALONE_KEYS_MAP[keyLow];
+    isStandaloneKey = true;
+  } else if (/^Key([A-Z])$/.test(code)) {
+    main = code.slice(3);
+  } else if (/^Digit(\d)$/.test(code)) {
+    main = code.slice(5);
+  } else if (RV5_CODE_PUNCT_MAP[code]) {
+    main = RV5_CODE_PUNCT_MAP[code];
+  } else if (key === " " || code === "Space") {
+    main = "Space";
+  } else if (key === "+") {
+    main = "Plus";
+  } else if (key === "Backspace" || code === "Backspace") {
+    main = "Backspace";
+  } else if (key === "Delete" || code === "Delete") {
+    main = "Delete";
+  } else if (key === "Enter" || code === "Enter") {
+    main = "Enter";
+  } else if (key === "Tab" || code === "Tab") {
+    main = "Tab";
+  } else if (/^Arrow(Up|Down|Left|Right)$/.test(code)) {
+    main = code;
+  } else if (/^Arrow(Up|Down|Left|Right)$/.test(key)) {
+    main = key;
+  } else if (key.length === 1 && /^[A-Za-z0-9\[\];',./\\`\-=]$/.test(key)) {
+    main = key.toUpperCase();
+  } else {
+    return "";
+  }
+
+  if (!isStandaloneKey && typeof ev.getModifierState === "function" && ev.getModifierState("AltGraph")) {
+    return "";
+  }
+  // Prevent binding bare typing keys or bare Shift+<letter> (would hijack typing!),
+  // while allowing standalone dedicated keys (PageUp, PageDown, Home, End, Insert, Pause, PrintScreen, ScrollLock, F1-F24, Numpad*).
+  if (!hasCtrl && !hasAlt && !isStandaloneKey) return "";
   const parts = [];
   if (hasCtrl) parts.push("Ctrl");
   if (hasAlt) parts.push("Alt");
   if (hasShift) parts.push("Shift");
-  let main = key === " " ? "Space" : key;
-  const code = String(ev.code || "");
-  if (/^Key([A-Z])$/.test(code)) main = code.slice(3);
-  else if (/^Digit(\d)$/.test(code)) main = code.slice(5);
-  else if (RV5_CODE_PUNCT_MAP[code]) main = RV5_CODE_PUNCT_MAP[code];
-  else if (main === "+") main = "Plus";
-  else if (main.length === 1) main = main.toUpperCase();
   parts.push(main);
   return parts.join("+");
 }

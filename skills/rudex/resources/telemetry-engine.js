@@ -805,17 +805,26 @@ function createTelemetryEngine(options = {}) {
     return `${visited}|${parts.join(",")}`;
   }
 
-  function readCheapTextEdge(node) {
-    if (!node || typeof node !== "object") return "";
-    let s = "";
+  function readCheapTextSnapshot(node) {
+    if (!node || typeof node !== "object") return { rawLen: -1, textEdge: "" };
     if (node.childNodes && node.childNodes.length === 1) {
       const fc = node.firstChild || node.childNodes[0];
-      if (fc && fc.nodeType === 3 && typeof fc.nodeValue === "string") s = fc.nodeValue;
-    } else if (typeof node.textContent === "string") {
-      s = node.textContent;
+      if (fc && fc.nodeType === 3 && typeof fc.nodeValue === "string") {
+        const s = fc.nodeValue;
+        return {
+          rawLen: s.length,
+          textEdge: s.length <= 32 ? s : `${s.slice(0, 16)}\u0000${s.slice(-16)}`,
+        };
+      }
     }
-    if (!s) return "";
-    return s.length <= 32 ? s : `${s.slice(0, 16)}\u0000${s.slice(-16)}`;
+    if (typeof node.textContent === "string") {
+      const s = node.textContent;
+      return {
+        rawLen: s.length,
+        textEdge: s.length <= 32 ? s : `${s.slice(0, 16)}\u0000${s.slice(-16)}`,
+      };
+    }
+    return { rawLen: -1, textEdge: "" };
   }
 
   function readNodeShape(node) {
@@ -851,9 +860,8 @@ function createTelemetryEngine(options = {}) {
         }
       }
     }
-    const rawLen = readCheapTextLen(node);
+    const { rawLen, textEdge } = readCheapTextSnapshot(node);
     const s = getShape();
-    const textEdge = readCheapTextEdge(node);
     if (
       cached !== undefined &&
       rawLen >= 0 &&
@@ -1536,13 +1544,23 @@ function createTelemetryEngine(options = {}) {
       return false;
     }
 
+    const h0 = (Array.isArray(tel.history) && tel.history.length > 0 && tel.history[0]) ? tel.history[0] : null;
+    if (h0) {
+      const matchesTurnPre = reqTurnId != null
+        ? h0.turnId === reqTurnId
+        : (tel.lastFinalizedTurnId == null || h0.turnId === tel.lastFinalizedTurnId);
+      const matchesTimePre = !(rawTs > 0 && h0.finalizedAtMs > 0 && rawTs < h0.finalizedAtMs - 15000);
+      if (!matchesTurnPre || !matchesTimePre) {
+        return false;
+      }
+    }
+
     tel.exactRespTokens = outTok;
     tel.exactVisibleTokens = visOutTok > 0 ? visOutTok : 0;
     tel.exactContextTokens = ctxTok;
     tel.exactCacheTokens = cacheTok;
 
-    if (outTok > 0 && Array.isArray(tel.history) && tel.history.length > 0 && tel.history[0]) {
-      const h0 = tel.history[0];
+    if (outTok > 0 && h0) {
       const matchesTurn = reqTurnId != null
         ? h0.turnId === reqTurnId
         : (tel.lastFinalizedTurnId == null || h0.turnId === tel.lastFinalizedTurnId);

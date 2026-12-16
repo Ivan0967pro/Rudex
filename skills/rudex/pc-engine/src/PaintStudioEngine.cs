@@ -53,6 +53,77 @@ namespace WinPilot
     public static class PaintStudioEngine
     {
         public static readonly string PaintJobStatePath = Path.Combine(ScreenCapture.TempDir, "paint_job_state.json");
+        private static readonly int CurrentPid = InitCurrentPid();
+        private static readonly string CurrentExePath = InitCurrentExePath();
+        private static readonly int[] FloodDx = new int[] { -1, 1, 0, 0 };
+        private static readonly int[] FloodDy = new int[] { 0, 0, -1, 1 };
+        private static readonly double[] SrgbToLinLut = BuildSrgbToLinLut();
+        private static readonly ImageCodecInfo JpegCodec = FindJpegCodec();
+
+        private static int InitCurrentPid()
+        {
+            using (Process p = Process.GetCurrentProcess()) return p.Id;
+        }
+
+        private static string InitCurrentExePath()
+        {
+            using (Process p = Process.GetCurrentProcess())
+            {
+                try { return p.MainModule != null ? p.MainModule.FileName : ""; }
+                catch { return ""; }
+            }
+        }
+
+        private static double[] BuildSrgbToLinLut()
+        {
+            double[] lut = new double[256];
+            for (int i = 0; i < 256; i++)
+            {
+                double v = i / 255.0;
+                lut[i] = (v > 0.04045) ? Math.Pow((v + 0.055) / 1.055, 2.4) : (v / 12.92);
+            }
+            return lut;
+        }
+
+        private static ImageCodecInfo FindJpegCodec()
+        {
+            try
+            {
+                ImageCodecInfo[] codecs = ImageCodecInfo.GetImageEncoders();
+                for (int i = 0; i < codecs.Length; i++)
+                {
+                    if (codecs[i].FormatID == ImageFormat.Jpeg.Guid) return codecs[i];
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static void SaveBitmapByExtension(Bitmap bmp, string outPath)
+        {
+            if (bmp == null || string.IsNullOrEmpty(outPath)) return;
+            string ext = (Path.GetExtension(outPath) ?? "").ToLowerInvariant();
+            if (ext == ".jpg" || ext == ".jpeg")
+            {
+                if (JpegCodec != null)
+                {
+                    using (EncoderParameters ep = new EncoderParameters(1))
+                    {
+                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 92L);
+                        bmp.Save(outPath, JpegCodec, ep);
+                        return;
+                    }
+                }
+                bmp.Save(outPath, ImageFormat.Jpeg);
+                return;
+            }
+            if (ext == ".bmp")
+            {
+                bmp.Save(outPath, ImageFormat.Bmp);
+                return;
+            }
+            bmp.Save(outPath, ImageFormat.Png);
+        }
         private class PaletteEntry
         {
             public int OriginalIdx;
@@ -96,6 +167,7 @@ namespace WinPilot
             public double MeanDeltaE;
             public string PreviewPath;
             public string ZoomPath;
+            public Bitmap RenderedBitmap;
         }
 
         public static Dictionary<string, object> Execute(Uia3Engine uia, Dictionary<string, object> args)
@@ -248,7 +320,7 @@ namespace WinPilot
             try
             {
                 Directory.CreateDirectory(ScreenCapture.TempDir);
-                tmp = PaintJobStatePath + "." + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + "." + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + ".tmp";
+                tmp = PaintJobStatePath + "." + CurrentPid.ToString(CultureInfo.InvariantCulture) + "." + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + ".tmp";
                 File.WriteAllText(tmp, JsonLite.Serialize(st), new UTF8Encoding(false));
                 if (File.Exists(PaintJobStatePath))
                 {
@@ -1490,7 +1562,7 @@ namespace WinPilot
                 string outPng = !string.IsNullOrEmpty(explicitOut)
                     ? explicitOut
                     : Path.Combine(outDir, "rudex_paint_layer_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
-                canvas.Save(outPng, ImageFormat.Png);
+                SaveBitmapByExtension(canvas, outPng);
 
                 bool openInPaint = JsonLite.GetBool(args, "open_in_paint", true);
                 string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
@@ -1553,11 +1625,9 @@ namespace WinPilot
                     buf[off + 2] = fr;
                     buf[off + 3] = 255;
 
-                    int[] nxs = new int[] { px - 1, px + 1, px, px };
-                    int[] nys = new int[] { py, py, py - 1, py + 1 };
                     for (int k = 0; k < 4; k++)
                     {
-                        int nx = nxs[k], ny = nys[k];
+                        int nx = px + FloodDx[k], ny = py + FloodDy[k];
                         if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
                         int nIdx = ny * w + nx;
                         if (vis[nIdx]) continue;
@@ -2058,12 +2128,25 @@ namespace WinPilot
                 else if (up == 'A')
                 {
                     if (idx + 6 >= tok.Count) break;
-                    idx += 5;
+                    double rx = Math.Abs(ParseFloatSafe(tok[idx++], 0f));
+                    double ry = Math.Abs(ParseFloatSafe(tok[idx++], 0f));
+                    double xRotDeg = ParseFloatSafe(tok[idx++], 0f);
+                    bool largeArc = ParseFloatSafe(tok[idx++], 0f) != 0f;
+                    bool sweep = ParseFloatSafe(tok[idx++], 0f) != 0f;
                     float x = ParseFloatSafe(tok[idx++], 0f) + (rel ? curX : 0f);
                     float y = ParseFloatSafe(tok[idx++], 0f) + (rel ? curY : 0f);
                     if (!figureOpen) { gp.StartFigure(); startX = curX; startY = curY; figureOpen = true; }
                     if (Math.Abs(x - curX) > 0.01f || Math.Abs(y - curY) > 0.01f)
-                        gp.AddLine(curX, curY, x, y);
+                    {
+                        if (rx < 1e-4 || ry < 1e-4)
+                        {
+                            gp.AddLine(curX, curY, x, y);
+                        }
+                        else
+                        {
+                            AddSvgEllipticalArcBeziers(gp, curX, curY, rx, ry, xRotDeg, largeArc, sweep, x, y);
+                        }
+                    }
                     curX = x; curY = y;
                     prevCmd = cmd;
                 }
@@ -2073,6 +2156,87 @@ namespace WinPilot
                 }
             }
             return gp;
+        }
+
+        private static void AddSvgEllipticalArcBeziers(
+            GraphicsPath gp, double x1, double y1, double rx, double ry,
+            double xRotDeg, bool largeArc, bool sweep, double x2, double y2)
+        {
+            // W3C SVG 1.1 Implementation Notes F.6.5 & F.6.6 endpoint-to-center -> cubic Beziers
+            double phi = xRotDeg * Math.PI / 180.0;
+            double cosPhi = Math.Cos(phi);
+            double sinPhi = Math.Sin(phi);
+            double dx2 = (x1 - x2) * 0.5;
+            double dy2 = (y1 - y2) * 0.5;
+            double x1p = cosPhi * dx2 + sinPhi * dy2;
+            double y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+            double rxSq = rx * rx;
+            double rySq = ry * ry;
+            double x1pSq = x1p * x1p;
+            double y1pSq = y1p * y1p;
+            double lambda = x1pSq / rxSq + y1pSq / rySq;
+            if (lambda > 1.0)
+            {
+                double s = Math.Sqrt(lambda);
+                rx *= s;
+                ry *= s;
+                rxSq = rx * rx;
+                rySq = ry * ry;
+            }
+
+            double num = Math.Max(0.0, rxSq * rySq - rxSq * y1pSq - rySq * x1pSq);
+            double den = rxSq * y1pSq + rySq * x1pSq;
+            double coef = (den > 1e-12) ? Math.Sqrt(num / den) : 0.0;
+            if (largeArc == sweep) coef = -coef;
+            double cxp = coef * ((rx * y1p) / ry);
+            double cyp = coef * (-(ry * x1p) / rx);
+
+            double cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) * 0.5;
+            double cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) * 0.5;
+
+            double ux = (x1p - cxp) / rx;
+            double uy = (y1p - cyp) / ry;
+            double vx = (-x1p - cxp) / rx;
+            double vy = (-y1p - cyp) / ry;
+
+            double theta1 = Math.Atan2(uy, ux);
+            double dot = ux * vx + uy * vy;
+            double len = Math.Sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy));
+            double cosD = len > 1e-12 ? Math.Max(-1.0, Math.Min(1.0, dot / len)) : 1.0;
+            double dTheta = Math.Acos(cosD);
+            if (ux * vy - uy * vx < 0.0) dTheta = -dTheta;
+            if (!sweep && dTheta > 0.0) dTheta -= 2.0 * Math.PI;
+            else if (sweep && dTheta < 0.0) dTheta += 2.0 * Math.PI;
+
+            int segs = Math.Max(1, (int)Math.Ceiling(Math.Abs(dTheta) / (Math.PI * 0.5)));
+            double delta = dTheta / segs;
+            double alpha = (4.0 / 3.0) * Math.Tan(delta * 0.25);
+
+            double t1 = theta1;
+            for (int s = 0; s < segs; s++)
+            {
+                double t2 = t1 + delta;
+                double cos1 = Math.Cos(t1), sin1 = Math.Sin(t1);
+                double cos2 = Math.Cos(t2), sin2 = Math.Sin(t2);
+
+                double p1x = cos1, p1y = sin1;
+                double q1x = p1x - alpha * sin1, q1y = p1y + alpha * cos1;
+                double p2x = cos2, p2y = sin2;
+                double q2x = p2x + alpha * sin2, q2y = p2y - alpha * cos2;
+
+                float ax0 = (float)(cx + cosPhi * rx * p1x - sinPhi * ry * p1y);
+                float ay0 = (float)(cy + sinPhi * rx * p1x + cosPhi * ry * p1y);
+                float c1x = (float)(cx + cosPhi * rx * q1x - sinPhi * ry * q1y);
+                float c1y = (float)(cy + sinPhi * rx * q1x + cosPhi * ry * q1y);
+                float c2x = (float)(cx + cosPhi * rx * q2x - sinPhi * ry * q2y);
+                float c2y = (float)(cy + sinPhi * rx * q2x + cosPhi * ry * q2y);
+                float ax1 = (s == segs - 1) ? (float)x2 : (float)(cx + cosPhi * rx * p2x - sinPhi * ry * p2y);
+                float ay1 = (s == segs - 1) ? (float)y2 : (float)(cy + sinPhi * rx * p2x + cosPhi * ry * p2y);
+
+                gp.AddBezier(ax0, ay0, c1x, c1y, c2x, c2y, ax1, ay1);
+                t1 = t2;
+            }
         }
 
         private static void ApplyPaperGrain(Bitmap bmp, int amplitude)
@@ -2918,12 +3082,12 @@ namespace WinPilot
                         string pStyle = JsonLite.GetStr(args, "style", "pure_color").Trim().ToLowerInvariant();
                         int pPal = Math.Max(16, Math.Min(96, JsonLite.GetInt(args, "palette_size", 64)));
                         string pDetail = JsonLite.GetStr(args, "detail", "high").Trim().ToLowerInvariant();
-                        CompiledPainting plan = CompilePrecisionMasterpiece(tmpRaw, bmp.Width, bmp.Height, pStyle, pPal, pDetail, outDir, false);
+                        CompiledPainting plan = CompilePrecisionMasterpiece(tmpRaw, bmp.Width, bmp.Height, pStyle, pPal, pDetail, outDir, false, false);
                         using (Bitmap painted = new Bitmap(plan.OutW, plan.OutH, PixelFormat.Format24bppRgb))
                         {
                             using (Graphics gp0 = Graphics.FromImage(painted)) gp0.Clear(bgCol);
                             RenderGroupsOnBitmap(painted, plan.Groups);
-                            painted.Save(outPng, ImageFormat.Png);
+                            SaveBitmapByExtension(painted, outPng);
                         }
                     }
                     finally
@@ -2933,7 +3097,7 @@ namespace WinPilot
                 }
                 else
                 {
-                    bmp.Save(outPng, ImageFormat.Png);
+                    SaveBitmapByExtension(bmp, outPng);
                 }
 
                 string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
@@ -3102,7 +3266,7 @@ namespace WinPilot
             }
 
             Stopwatch csw = Stopwatch.StartNew();
-            CompiledPainting plan = CompilePrecisionMasterpiece(imgPath, availW, availH, style, paletteSize, detail, outDir, !bgMode);
+            CompiledPainting plan = CompilePrecisionMasterpiece(imgPath, availW, availH, style, paletteSize, detail, outDir, !bgMode, bgMode && !previewOnly);
             csw.Stop();
 
             double estSec = Math.Round(plan.Palette.Count * 0.30 + plan.TotalStrokes * 0.0092 + plan.TotalPoints * 0.00014, 1);
@@ -3129,6 +3293,7 @@ namespace WinPilot
 
             if (previewOnly)
             {
+                if (plan.RenderedBitmap != null) { plan.RenderedBitmap.Dispose(); plan.RenderedBitmap = null; }
                 res["preview_only"] = true;
                 return res;
             }
@@ -3146,10 +3311,17 @@ namespace WinPilot
                     ? explicitOut
                     : Path.Combine(outDir, "rudex_paint_art_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff") + ".png");
                 string baseImgPath = JsonLite.GetStr(args, "base_image_path", JsonLite.GetStr(args, "base_path", ""));
-                using (Bitmap canvas = new Bitmap(plan.OutW, plan.OutH, PixelFormat.Format32bppArgb))
+                // Reuse simBmp already rendered during CompilePrecisionMasterpiece (eliminates full second GDI+ pass!)
+                Bitmap canvas = plan.RenderedBitmap;
+                plan.RenderedBitmap = null;
+                try
                 {
-                    using (Graphics g0 = Graphics.FromImage(canvas)) g0.Clear(Color.White);
-                    RenderGroupsOnBitmap(canvas, plan.Groups);
+                    if (canvas == null)
+                    {
+                        canvas = new Bitmap(plan.OutW, plan.OutH, PixelFormat.Format32bppArgb);
+                        using (Graphics g0 = Graphics.FromImage(canvas)) g0.Clear(Color.White);
+                        RenderGroupsOnBitmap(canvas, plan.Groups);
+                    }
                     if (!string.IsNullOrEmpty(baseImgPath) && (NativeWin32.IsUncOrDevicePath(baseImgPath) || NativeWin32.HasNtfsAlternateDataStream(baseImgPath)))
                         throw new ArgumentException("Invalid or unsafe base image path: " + baseImgPath);
                     if (!string.IsNullOrEmpty(baseImgPath) && File.Exists(baseImgPath))
@@ -3157,14 +3329,18 @@ namespace WinPilot
                         using (Bitmap baseCanvas = LoadBitmap32(baseImgPath))
                         {
                             CompositeOverlayBitmap(baseCanvas, canvas, args);
-                            baseCanvas.Save(outPng, ImageFormat.Png);
+                            SaveBitmapByExtension(baseCanvas, outPng);
                             res["composited_onto_base"] = true;
                         }
                     }
                     else
                     {
-                        canvas.Save(outPng, ImageFormat.Png);
+                        SaveBitmapByExtension(canvas, outPng);
                     }
+                }
+                finally
+                {
+                    if (canvas != null) canvas.Dispose();
                 }
                 string targetApp = JsonLite.GetStr(args, "target_app", JsonLite.GetStr(args, "app", ""));
                 string openedApp = OpenImageInPaintQuietly(outPng, openInPaint, targetApp);
@@ -3180,12 +3356,13 @@ namespace WinPilot
                 res["opened_app"] = openedApp;
                 return res;
             }
+            if (plan.RenderedBitmap != null) { plan.RenderedBitmap.Dispose(); plan.RenderedBitmap = null; }
 
             bool runAsync = !isWorker && (asyncMode == "true" || asyncMode == "1" || (asyncMode == "auto" && estSec > 130.0));
             if (runAsync)
             {
-                string exePath = Process.GetCurrentProcess().MainModule.FileName;
-                string workerTag = Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + "_" + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+                string exePath = CurrentExePath;
+                string workerTag = CurrentPid.ToString(CultureInfo.InvariantCulture) + "_" + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
                 string reqPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_req_" + workerTag + ".json");
                 string outPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_out_" + workerTag + ".json");
                 Dictionary<string, object> wArgs = new Dictionary<string, object>(args);
@@ -3229,7 +3406,7 @@ namespace WinPilot
                 return res;
             }
 
-            int curPid = Process.GetCurrentProcess().Id;
+            int curPid = CurrentPid;
             int originX = ui.CanvasLeft + (ui.CanvasWidth - plan.OutW) / 2;
             int originY = ui.CanvasTop + (ui.CanvasHeight - plan.OutH) / 2;
 
@@ -3384,7 +3561,7 @@ namespace WinPilot
         // upcoming layers, serpentine boustrophedon fills, and 1px razor-sharp final details/linework!
         // ============================================================================================
         private static CompiledPainting CompilePrecisionMasterpiece(
-            string srcPath, int maxW, int maxH, string style, int paletteSize, string detail, string outDir, bool savePreviewFiles)
+            string srcPath, int maxW, int maxH, string style, int paletteSize, string detail, string outDir, bool savePreviewFiles, bool keepRenderedBitmap)
         {
             Bitmap refBmp = null;
             Bitmap simBmp = null;
@@ -3610,8 +3787,17 @@ namespace WinPilot
 
             refBmp.Dispose();
             refBmp = null;
-            simBmp.Dispose();
-            simBmp = null;
+            Bitmap retainedSim = null;
+            if (keepRenderedBitmap)
+            {
+                retainedSim = simBmp;
+                simBmp = null;
+            }
+            else
+            {
+                simBmp.Dispose();
+                simBmp = null;
+            }
 
             CompiledPainting cp = new CompiledPainting();
             cp.OutW = W;
@@ -3634,6 +3820,7 @@ namespace WinPilot
             cp.MeanDeltaE = meanDe;
             cp.PreviewPath = previewPath;
             cp.ZoomPath = zoomPath;
+            cp.RenderedBitmap = retainedSim;
             return cp;
             }
             finally
@@ -3909,33 +4096,53 @@ namespace WinPilot
             minY = Math.Max(0, minY - 4);
             maxY = Math.Min(H - 1, maxY + 4);
 
-            // Build 'safe' mask:
+            // Build 'safe' mask via separable 7x7 dilation (2x 1D 7-tap passes = 14 ops instead of 49 ops per pixel):
             // - Every pixel of THIS layer (rankMap == rank) is safe.
-            // - Future layers (rankMap > rank) within 3px of 'need' are ALSO safe (3px underlap -> ZERO seams & fewer tiny strokes!).
+            // - Future layers (rankMap > rank) within 3px (Chebyshev L-inf <= 3) of 'need' are ALSO safe (3px underlap -> ZERO seams).
             // - Past already-painted layers (rankMap < rank) are STRICTLY FORBIDDEN (!safe -> 0.0px bleed!).
             bool[,] safe = new bool[W, H];
-            for (int y = minY; y <= maxY; y++)
+            int dilY0 = Math.Max(0, minY - 3);
+            int dilY1 = Math.Min(H - 1, maxY + 3);
+            int dilX0 = Math.Max(0, minX - 3);
+            int dilX1 = Math.Min(W - 1, maxX + 3);
+            bool[] nearH = new bool[W * H];
+            for (int y = dilY0; y <= dilY1; y++)
             {
+                int rowOff = y * W;
+                int run = 0;
+                int initEnd = Math.Min(dilX1, minX + 3);
+                for (int x = dilX0; x <= initEnd; x++)
+                    if (need[x, y]) run++;
                 for (int x = minX; x <= maxX; x++)
                 {
-                    if (need[x, y])
+                    if (x > minX)
+                    {
+                        int addX = x + 3;
+                        int remX = x - 4;
+                        if (addX <= dilX1 && need[addX, y]) run++;
+                        if (remX >= dilX0 && need[remX, y]) run--;
+                    }
+                    if (run > 0) nearH[rowOff + x] = true;
+                }
+            }
+            for (int x = minX; x <= maxX; x++)
+            {
+                int run = 0;
+                int initEndY = Math.Min(dilY1, minY + 3);
+                for (int y = dilY0; y <= initEndY; y++)
+                    if (nearH[y * W + x]) run++;
+                for (int y = minY; y <= maxY; y++)
+                {
+                    if (y > minY)
+                    {
+                        int addY = y + 3;
+                        int remY = y - 4;
+                        if (addY <= dilY1 && nearH[addY * W + x]) run++;
+                        if (remY >= dilY0 && nearH[remY * W + x]) run--;
+                    }
+                    if (need[x, y] || (run > 0 && rankMap[x, y] > rank))
                     {
                         safe[x, y] = true;
-                    }
-                    else if (rankMap[x, y] > rank)
-                    {
-                        bool nearNeed = false;
-                        for (int dy = -3; dy <= 3 && !nearNeed; dy++)
-                        {
-                            int ny = y + dy;
-                            if (ny < 0 || ny >= H) continue;
-                            for (int dx = -3; dx <= 3; dx++)
-                            {
-                                int nx = x + dx;
-                                if (nx >= 0 && nx < W && need[nx, ny]) { nearNeed = true; break; }
-                            }
-                        }
-                        if (nearNeed) safe[x, y] = true;
                     }
                 }
             }
@@ -4822,10 +5029,9 @@ namespace WinPilot
 
         private static void RgbToLabFast(byte r8, byte g8, byte b8, out double L, out double a, out double b)
         {
-            double r = r8 / 255.0, g = g8 / 255.0, bl = b8 / 255.0;
-            r = (r > 0.04045) ? Math.Pow((r + 0.055) / 1.055, 2.4) : (r / 12.92);
-            g = (g > 0.04045) ? Math.Pow((g + 0.055) / 1.055, 2.4) : (g / 12.92);
-            bl = (bl > 0.04045) ? Math.Pow((bl + 0.055) / 1.055, 2.4) : (bl / 12.92);
+            double r = SrgbToLinLut[r8];
+            double g = SrgbToLinLut[g8];
+            double bl = SrgbToLinLut[b8];
 
             double x = (r * 0.4124 + g * 0.3576 + bl * 0.1805) / 0.95047;
             double y = (r * 0.2126 + g * 0.7152 + bl * 0.0722);
@@ -4902,27 +5108,93 @@ namespace WinPilot
         private static List<List<int[]>> OrderChainsNearest(List<List<int[]>> chains)
         {
             if (chains == null || chains.Count <= 1) return chains;
-            List<List<int[]>> ordered = new List<List<int[]>>(chains.Count);
-            bool[] used = new bool[chains.Count];
-            int lx = chains[0][0][0], ly = chains[0][0][1];
+            int count = chains.Count;
+            List<List<int[]>> ordered = new List<List<int[]>>(count);
+            bool[] used = new bool[count];
+            int[] sx = new int[count], sy = new int[count], ex = new int[count], ey = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                List<int[]> c = chains[i];
+                int[] p0 = c[0], pe = c[c.Count - 1];
+                sx[i] = p0[0]; sy[i] = p0[1];
+                ex[i] = pe[0]; ey[i] = pe[1];
+            }
 
-            for (int n = 0; n < chains.Count; n++)
+            // Spatial cell bucket index for large stroke lists (>120) avoids O(N^2) scans
+            Dictionary<long, List<int>> grid = null;
+            const int CellShift = 6; // 64px cells
+            if (count > 120)
+            {
+                grid = new Dictionary<long, List<int>>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    long k0 = (((long)(sx[i] >> CellShift)) << 32) | (uint)(sy[i] >> CellShift);
+                    List<int> b0;
+                    if (!grid.TryGetValue(k0, out b0)) { b0 = new List<int>(4); grid[k0] = b0; }
+                    b0.Add(i);
+                    long ke = (((long)(ex[i] >> CellShift)) << 32) | (uint)(ey[i] >> CellShift);
+                    if (ke != k0)
+                    {
+                        List<int> be;
+                        if (!grid.TryGetValue(ke, out be)) { be = new List<int>(4); grid[ke] = be; }
+                        be.Add(i);
+                    }
+                }
+            }
+
+            int lx = sx[0], ly = sy[0];
+            for (int n = 0; n < count; n++)
             {
                 int best = -1, bestD = int.MaxValue;
                 bool rev = false;
-                for (int i = 0; i < chains.Count; i++)
+
+                if (grid != null)
                 {
-                    if (used[i]) continue;
-                    List<int[]> c = chains[i];
-                    int[] p0 = c[0], pe = c[c.Count - 1];
-                    int d0 = Math.Abs(p0[0] - lx) + Math.Abs(p0[1] - ly);
-                    if (d0 < bestD) { bestD = d0; best = i; rev = false; }
-                    if (c.Count > 1)
+                    int cx = lx >> CellShift;
+                    int cy = ly >> CellShift;
+                    for (int ring = 0; ring <= 4; ring++)
                     {
-                        int de = Math.Abs(pe[0] - lx) + Math.Abs(pe[1] - ly);
-                        if (de < bestD) { bestD = de; best = i; rev = true; }
+                        if (best >= 0 && bestD <= Math.Max(0, ring - 1) * 64) break;
+                        for (int dy = -ring; dy <= ring; dy++)
+                        {
+                            for (int dx = -ring; dx <= ring; dx++)
+                            {
+                                if (ring > 0 && Math.Abs(dx) != ring && Math.Abs(dy) != ring) continue;
+                                long k = (((long)(cx + dx)) << 32) | (uint)(cy + dy);
+                                List<int> bucket;
+                                if (!grid.TryGetValue(k, out bucket)) continue;
+                                for (int bi = 0; bi < bucket.Count; bi++)
+                                {
+                                    int idx = bucket[bi];
+                                    if (used[idx]) continue;
+                                    int d0 = Math.Abs(sx[idx] - lx) + Math.Abs(sy[idx] - ly);
+                                    if (d0 < bestD) { bestD = d0; best = idx; rev = false; }
+                                    if (chains[idx].Count > 1)
+                                    {
+                                        int de = Math.Abs(ex[idx] - lx) + Math.Abs(ey[idx] - ly);
+                                        if (de < bestD) { bestD = de; best = idx; rev = true; }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+
+                if (best < 0)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (used[i]) continue;
+                        int d0 = Math.Abs(sx[i] - lx) + Math.Abs(sy[i] - ly);
+                        if (d0 < bestD) { bestD = d0; best = i; rev = false; }
+                        if (chains[i].Count > 1)
+                        {
+                            int de = Math.Abs(ex[i] - lx) + Math.Abs(ey[i] - ly);
+                            if (de < bestD) { bestD = de; best = i; rev = true; }
+                        }
+                    }
+                }
+
                 if (best < 0) break;
                 used[best] = true;
                 List<int[]> chosen = chains[best];

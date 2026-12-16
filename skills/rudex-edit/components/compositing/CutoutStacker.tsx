@@ -73,10 +73,12 @@ export const CutoutStacker: React.FC<CutoutStackerProps> = ({
   const { fps, width, height } = useVideoConfig();
   const beatSync = useOptionalBeatSync();
 
+  const beatmapBeats = beatSync?.beatmap?.beats;
+
   const resolved = useMemo(() => {
     const beatTimesMs =
-      syncToBeats && beatSync
-        ? beatSync.beatmap.beats
+      syncToBeats && beatmapBeats
+        ? beatmapBeats
             .map((b) => b.time * 1000)
             .filter((t) => t >= startMs - 10)
         : [];
@@ -104,7 +106,7 @@ export const CutoutStacker: React.FC<CutoutStackerProps> = ({
         widthFrac: item.widthFrac ?? 0.48,
       };
     });
-  }, [items, syncToBeats, beatSync, startMs, stepMs, seed, maxJitterDeg]);
+  }, [items, syncToBeats, beatmapBeats, startMs, stepMs, seed, maxJitterDeg]);
 
   if (!enabled || resolved.length === 0) return null;
 

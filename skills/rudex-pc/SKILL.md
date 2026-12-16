@@ -3,8 +3,10 @@ name: rudex-pc
 description: >-
   Background-first desktop control & live GUI verification (Windows/macOS/Linux)
   via rudex_pc MCP: apps/games, UIA3/OCR/SoM screenshots, windows/clipboard/audio,
-  MS Paint/editors, and optional CapCut/AE export. Use ONLY for desktop apps, Paint,
-  explicit personal Chrome/YouTube, CapCut/AE export, or local desktop GUI tests.
+  MS Paint/editors, and launching/controlling desktop CapCut/AE. Use ONLY for
+  desktop apps, Paint, explicit personal Chrome/YouTube, or local desktop GUI
+  tests (for beat-synced video editing or CapCut/AE export from source media,
+  prefer rudex-edit when active).
   Never use for CLI/code tasks, standalone image generation, custom 2D/3D
   animations/video code, or localhost/file:// web previews.
 ---
@@ -53,11 +55,11 @@ After a partial batch, use the completed step count and a fresh observation to r
 
 > **Platform note:** Full UIA3 background control is native on **Windows**. **macOS / Linux** support is *preview/experimental*: background input is limited (Linux X11 supports targeted background `type`/`hotkey` via `xdotool`; macOS and Wayland require `background: false`; macOS requires Accessibility & Screen Recording permissions).
 
-- **`desktop_observe`** *(read-only, idempotent)* — `view: "uia"|"ocr"|"screenshot"|"crop"|"context"|"snapshot"|"clipboard"|"audio"|"system"`. Supports `format: "compact"|"full"` *(default `"compact"`)*, `fresh`, `max_width`, `quality`, `zoom_rect: [x,y,w,h]`, `only_if_changed: true`, `since_hash`, `inline` *(default `true` on `screenshot`/`crop`)*, `save_to_disk`, `path`. *Windows-only:* `engine`, `auto_ocr_fallback`, `include_items`, `annotated`/`som`, `grid`, `diff`, `sample_colors`, `save_image` (clipboard PNG).
-- **`desktop_run`** *(destructive)* — Batched DSL (`script`) or JSON (`actions`), `background: true` default, `coord_space` (`screen`|`window`|`image`|`norm1000`), optional `after` verify (`observe`|`diff`|`ocr`|`som`|`screenshot`|`snapshot`; *Windows-only:* `colors`|`scan`). Verbs: `open`/`launch`, `goto`/`new_tab` *(strict `http:`/`https:`/`about:blank` only)*, `switch`/`focus`, `read`, `click`, `dblclick`, `rclick`, `hover`, `type`/`keys`, `hotkey`/`key`, `drag`, `scroll`, `click_name`, `click_ocr`, `wait <ms>`/`sleep`, `wait_window`, `wait_change`, `wait_settle`, `wait_text_gone`, `wait_ocr`, `expect_text`, `expect_element`, `expect_window`, `media`, `volume`, `mute`. *Windows UIA3 verbs:* `toggle`, `select`, `scroll_into_view`, `fill_dialog`, `click_id`. *(Requires `background: false`: modifier `hotkey`, `drag`, `move`, `hold`.)*
-- **`desktop_windows`** *(destructive)* — App resolver & launcher (`find_app`, `launch` with `background: true`), window control (`list`, `focus`, `minimize`, `maximize`, `restore` — reports `still_minimized: true` on Windows if app ignored background restore, `close`, `move`), `processes`, `kill_process`, `clipboard`, `audio`. *Windows-only:* `background_style` (`"behind"|"minimized"`), `clipboard.files`, `snap`, `monitors`.
-- **`desktop_paint`** *(destructive)* — MS Paint & desktop editor helper (`paint`, `open`, `composite`, `draw`, `preview`, `status`, `inspect`, `clear`, `setup`; defaults to `mode: "background"`).
-- **`desktop_shell`** *(Windows-only, opt-in when `"allowHostShell": true`, destructive)* — Unsandboxed Windows host shell.
+- **`desktop_observe`** *(read-only, idempotent)* — Observe UIA3/OCR/screenshot/crop/context/clipboard/audio/system (`format: "compact"` & `inline: true` by default; `only_if_changed`/`since_hash`; Windows adds `annotated`/`som`, `grid`, `diff`, `sample_colors`).
+- **`desktop_run`** *(destructive)* — Batched DSL (`script`) or JSON (`actions`), `background: true` default, `coord_space`, optional `after` verify, and UIA3/wait/expect verbs (`wait_settle`, `wait_text_gone`, `expect_text`). *(Use `background: false` for modifier `hotkey`, `drag`, `move`, `hold`.)*
+- **`desktop_windows`** *(destructive)* — App discovery/launch (`find_app`, `launch`), window/process/clipboard/audio controls (Windows adds `snap`, `monitors`, `background_style`).
+- **`desktop_paint`** *(destructive)* — MS Paint & desktop editor helper (`paint`, `draw`, `composite`, `open`, `preview`, `status`; `mode: "background"` default).
+- **`desktop_shell`** *(Windows-only, opt-in when `"allowHostShell": true`, destructive)* — Unsandboxed Windows host shell. *(Full parameter schemas live in `<appDataDir>/mcp/rudex_pc/*.json`.)*
 
 ## Operational Safeguards
 

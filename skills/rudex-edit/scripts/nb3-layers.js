@@ -100,6 +100,9 @@ function decodePngRgba(buf) {
   }
 
   if (!width || !height) throw new Error("Missing PNG IHDR");
+  if (width > 16384 || height > 16384 || width * height > 16384 * 16384) {
+    throw new Error(`PNG dimensions exceed safety cap (${width}x${height})`);
+  }
   if (interlace !== 0) throw new Error("Interlaced PNG is not supported by offline inspector");
   if (bitDepth !== 8 && bitDepth !== 16) {
     throw new Error(`Unsupported PNG bit depth: ${bitDepth}`);
@@ -109,8 +112,8 @@ function decodePngRgba(buf) {
   const bytesPerSample = bitDepth === 16 ? 2 : 1;
   const bpp = samplesPerPixel * bytesPerSample;
   const stride = width * bpp;
-  const raw = zlib.inflateSync(Buffer.concat(idatParts));
   const expectedMin = (stride + 1) * height;
+  const raw = zlib.inflateSync(Buffer.concat(idatParts), { maxOutputLength: expectedMin + 1024 });
   if (raw.length < expectedMin) {
     throw new Error(`Truncated PNG IDAT payload (${raw.length} < ${expectedMin})`);
   }
@@ -382,8 +385,11 @@ function inspectPngBuffer(buf, opts = {}) {
 
 function inspectLayersDir(dirPath, opts = {}) {
   const absDir = path.resolve(dirPath);
+  const onlySet = Array.isArray(opts.onlyFiles) && opts.onlyFiles.length > 0
+    ? new Set(opts.onlyFiles.map((f) => path.basename(String(f))))
+    : null;
   const files = fs.readdirSync(absDir)
-    .filter((f) => /\.png$/i.test(f) && !f.startsWith("."))
+    .filter((f) => /\.png$/i.test(f) && !f.startsWith(".") && (!onlySet || onlySet.has(f)))
     .sort((a, b) => a.localeCompare(b));
   if (files.length === 0) {
     throw new Error(`No PNG files found in ${absDir}`);
@@ -512,11 +518,26 @@ function resolveLayerFromManifest(manifestPath, roleOrName = "hero") {
   if (Number(found.coveragePct) < 0.05) {
     throw new Error(`Selected layer "${found.file}" is empty (${found.coveragePct}% coverage)`);
   }
-  const fullPath = path.resolve(baseDir, found.file);
+  const absBase = path.resolve(baseDir);
+  const rawRel = String(found.file || "").trim();
+  if (!rawRel || path.isAbsolute(rawRel) || rawRel.includes("\0")) {
+    throw new Error(`Unsafe layer file path in manifest: ${rawRel}`);
+  }
+  const fullPath = path.resolve(absBase, rawRel);
+  const relCheck = path.relative(absBase, fullPath);
+  if (!relCheck || relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+    throw new Error(`Layer file escapes manifest directory: ${rawRel}`);
+  }
   if (!fs.existsSync(fullPath)) {
     throw new Error(`Resolved layer file missing on disk: ${fullPath}`);
   }
-  return { layer: found, filePath: fullPath, manifest };
+  const realBase = fs.realpathSync(absBase);
+  const realFull = fs.realpathSync(fullPath);
+  const realRel = path.relative(realBase, realFull);
+  if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) {
+    throw new Error(`Layer file symlink escapes manifest directory: ${rawRel}`);
+  }
+  return { layer: found, filePath: realFull, manifest };
 }
 
 // ---------------------------------------------------------------------------
@@ -707,7 +728,7 @@ function extractImagesFromNb3Response(json) {
   return found;
 }
 
-async function callNb3Api(payload, apiKey, timeoutMs = NB3_DEFAULT_TIMEOUT_MS) {
+async function callNb3Api(payload, apiKey, timeoutMs = NB3_DEFAULT_TIMEOUT_MS, retryOpts = {}) {
   const key = apiKey || process.env.GEMINI_API_KEY || "";
   if (!key) {
     const err = new Error(
@@ -717,27 +738,58 @@ async function callNb3Api(payload, apiKey, timeoutMs = NB3_DEFAULT_TIMEOUT_MS) {
     throw err;
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(key)}`;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), Math.max(60000, timeoutMs));
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: ctrl.signal,
-    });
-    const text = await res.text();
-    let parsed = null;
-    try { parsed = JSON.parse(text); } catch {}
-    if (!res.ok) {
-      const msg = (parsed && parsed.error && parsed.error.message) || text.slice(0, 400);
-      throw new Error(`Nano Banana 3 HTTP ${res.status}: ${msg}`);
+  const endpoint = "https://generativelanguage.googleapis.com/v1beta/interactions";
+  const maxRetries = Math.max(0, Math.min(3, Number.isInteger(retryOpts.maxRetries) ? retryOpts.maxRetries : 2));
+  const sleepFn = typeof retryOpts.sleepFn === "function"
+    ? retryOpts.sleepFn
+    : (ms) => new Promise((r) => setTimeout(r, ms));
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.max(60000, timeoutMs));
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": key,
+        },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch {}
+      if (!res.ok) {
+        // Retry ONLY transient rate-limit / unavailable responses (429 / 503) — never retry 500 or timeouts to avoid double-billing!
+        if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+          const raRaw = res.headers && typeof res.headers.get === "function" ? res.headers.get("retry-after") : null;
+          let waitMs = Math.min(30000, 1500 * Math.pow(2, attempt));
+          if (raRaw) {
+            const secs = Number(raRaw);
+            if (Number.isFinite(secs) && secs >= 0) {
+              waitMs = Math.min(30000, Math.max(250, Math.round(secs * 1000)));
+            } else {
+              const dt = Date.parse(raRaw);
+              if (Number.isFinite(dt)) {
+                waitMs = Math.min(30000, Math.max(250, dt - Date.now()));
+              }
+            }
+          }
+          clearTimeout(timer);
+          await sleepFn(waitMs);
+          continue;
+        }
+        const rawMsg = (parsed && parsed.error && parsed.error.message) || text.slice(0, 400);
+        const safeMsg = key ? String(rawMsg).split(key).join("<redacted-api-key>") : String(rawMsg);
+        throw new Error(`Nano Banana 3 HTTP ${res.status}: ${safeMsg}`);
+      }
+      return parsed;
+    } finally {
+      clearTimeout(timer);
     }
-    return parsed;
-  } finally {
-    clearTimeout(timer);
   }
+  throw new Error("Nano Banana 3 request exhausted retries");
 }
 
 function readImageAsBase64(imgPath) {
@@ -862,6 +914,7 @@ async function runDecomposePipeline(opts) {
     cleanFringe: opts.cleanFringe !== false,
     fringeThreshold: Number.isFinite(opts.fringeThreshold) ? opts.fringeThreshold : 16,
     manifestPath,
+    onlyFiles: saved,
   });
   if (!manifest.ok) {
     throw new Error(`Layer inspection failed: ${manifest.errors.join("; ")}`);
@@ -874,6 +927,15 @@ async function runDecomposePipeline(opts) {
 // CLI Argument Parser & Runner
 // ---------------------------------------------------------------------------
 
+const NB3_BOOLEAN_FLAGS = new Set([
+  "clean-fringe",
+  "chroma-key",
+  "allow-partial",
+  "recursive",
+  "help",
+  "version",
+]);
+
 function parseArgs(argv) {
   const pos = [];
   const flags = {};
@@ -885,12 +947,16 @@ function parseArgs(argv) {
         flags[a.slice(2, eq)] = a.slice(eq + 1);
       } else {
         const key = a.slice(2);
-        const next = argv[i + 1];
-        if (next && !next.startsWith("-")) {
-          flags[key] = next;
-          i += 1;
-        } else {
+        if (NB3_BOOLEAN_FLAGS.has(key)) {
           flags[key] = true;
+        } else {
+          const next = argv[i + 1];
+          if (next !== undefined && (!next.startsWith("-") || /^-\d/.test(next))) {
+            flags[key] = next;
+            i += 1;
+          } else {
+            flags[key] = true;
+          }
         }
       }
     } else if (a === "-o" && argv[i + 1]) {
@@ -1058,6 +1124,7 @@ module.exports = {
   inferLayerRole,
   computeAutoPivot,
   buildNb3InteractionPayload,
+  callNb3Api,
   extractImagesFromNb3Response,
   buildDecomposePrompt,
   splitIntoBatches,

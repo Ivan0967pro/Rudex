@@ -234,6 +234,44 @@ export function smoothDampedSpring(
   return Math.exp(-dtMs / Math.max(16, tauMs)) * Math.sin((dtMs / 1000) * omegaRadPerSec);
 }
 
+const SORTED_CUES_CACHE = new WeakMap<PuppetBeatCue[], boolean>();
+
+function areCuesSortedByTime(cues: PuppetBeatCue[]): boolean {
+  const cached = SORTED_CUES_CACHE.get(cues);
+  if (cached !== undefined) return cached;
+  let sorted = true;
+  for (let i = 1; i < cues.length; i += 1) {
+    if (cues[i].timeMs < cues[i - 1].timeMs) {
+      sorted = false;
+      break;
+    }
+  }
+  SORTED_CUES_CACHE.set(cues, sorted);
+  return sorted;
+}
+
+function lowerBoundCueTime(cues: PuppetBeatCue[], targetTimeMs: number): number {
+  let lo = 0;
+  let hi = cues.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cues[mid].timeMs < targetTimeMs) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function upperBoundCueTime(cues: PuppetBeatCue[], targetTimeMs: number): number {
+  let lo = 0;
+  let hi = cues.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cues[mid].timeMs <= targetTimeMs) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function normalizeBeatCues(
   beats?: PuppetBeatCue[],
   beatTimesMs?: number[]
@@ -318,27 +356,53 @@ export function computePuppetPartPose(params: {
   let activeStrength = 0.72;
 
   if (cues.length > 0) {
-    for (let i = 0; i < cues.length; i += 1) {
-      const cue = cues[i];
-      const cueT = cue.timeMs + lagMs;
-      if (cueT <= timeMs) {
-        activeIdx = i;
-        activeStrength = clamp(cue.strength ?? 0.72, 0.15, 1.0);
+    const omega = role === 'bow' || role === 'hair_front' ? 17 : (role === 'hair_back' || role === 'cape' ? 12 : 15);
+    const tau = role === 'hair_back' || role === 'cape' ? 155 : 115;
+    if (cues.length > 16 && areCuesSortedByTime(cues)) {
+      const shiftedT = timeMs - lagMs;
+      const actUpper = upperBoundCueTime(cues, shiftedT);
+      if (actUpper > 0) {
+        activeIdx = actUpper - 1;
+        activeStrength = clamp(cues[activeIdx].strength ?? 0.72, 0.15, 1.0);
       }
-      const dt = timeMs - cueT;
-      if (dt < -anticipationMs || dt > 1000) continue;
+      const winStart = lowerBoundCueTime(cues, shiftedT - 1000);
+      const winEnd = upperBoundCueTime(cues, shiftedT + anticipationMs);
+      for (let i = winStart; i < winEnd; i += 1) {
+        const cue = cues[i];
+        const dt = shiftedT - cue.timeMs;
+        if (dt < -anticipationMs || dt > 1000) continue;
 
-      const str = clamp(cue.strength ?? 0.72, 0.15, 1.0);
-      const slot = ((cue.barPos ?? (i % 4) + 1) - 1) % 4;
-      const phraseW = preset === 'phrase' ? [1.12, 0.62, 0.27, 0.91][slot] : PHRASE_WEIGHTS[slot];
-      const weight = (0.35 + 0.65 * str) * tierMultiplier(cue.tier) * phraseW;
+        const str = clamp(cue.strength ?? 0.72, 0.15, 1.0);
+        const slot = ((cue.barPos ?? (i % 4) + 1) - 1) % 4;
+        const phraseW = preset === 'phrase' ? [1.12, 0.62, 0.27, 0.91][slot] : PHRASE_WEIGHTS[slot];
+        const weight = (0.35 + 0.65 * str) * tierMultiplier(cue.tier) * phraseW;
 
-      const env = smoothBeatEnvelope(dt, anticipationMs, 95) * weight;
-      if (env > downKick) downKick = env;
+        const env = smoothBeatEnvelope(dt, anticipationMs, 95) * weight;
+        if (env > downKick) downKick = env;
 
-      const omega = role === 'bow' || role === 'hair_front' ? 17 : (role === 'hair_back' || role === 'cape' ? 12 : 15);
-      const tau = role === 'hair_back' || role === 'cape' ? 155 : 115;
-      springWave += smoothDampedSpring(dt, anticipationMs, tau, omega) * weight * (1 - smoothstep(840, 1000, dt));
+        springWave += smoothDampedSpring(dt, anticipationMs, tau, omega) * weight * (1 - smoothstep(840, 1000, dt));
+      }
+    } else {
+      for (let i = 0; i < cues.length; i += 1) {
+        const cue = cues[i];
+        const cueT = cue.timeMs + lagMs;
+        if (cueT <= timeMs) {
+          activeIdx = i;
+          activeStrength = clamp(cue.strength ?? 0.72, 0.15, 1.0);
+        }
+        const dt = timeMs - cueT;
+        if (dt < -anticipationMs || dt > 1000) continue;
+
+        const str = clamp(cue.strength ?? 0.72, 0.15, 1.0);
+        const slot = ((cue.barPos ?? (i % 4) + 1) - 1) % 4;
+        const phraseW = preset === 'phrase' ? [1.12, 0.62, 0.27, 0.91][slot] : PHRASE_WEIGHTS[slot];
+        const weight = (0.35 + 0.65 * str) * tierMultiplier(cue.tier) * phraseW;
+
+        const env = smoothBeatEnvelope(dt, anticipationMs, 95) * weight;
+        if (env > downKick) downKick = env;
+
+        springWave += smoothDampedSpring(dt, anticipationMs, tau, omega) * weight * (1 - smoothstep(840, 1000, dt));
+      }
     }
 
     const curT = cues[activeIdx].timeMs + lagMs;

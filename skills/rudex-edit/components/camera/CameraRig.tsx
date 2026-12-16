@@ -163,17 +163,30 @@ export function computeZeroBlackCornerScale(
   yPx: number,
   rotateDeg: number
 ): number {
-  const rad = Math.abs((rotateDeg * Math.PI) / 180);
+  // Exact inverse-transform corner bound for CSS `translate3d(xPx, yPx, 0) scale(S) rotate(rotateDeg)`:
+  // every viewport corner (±W/2, ±H/2) mapped back through T^-1 then R(-theta) must stay inside S * [-W/2, W/2] x [-H/2, H/2].
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const rad = (rotateDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const rotScaleX = (width * cos + height * sin) / Math.max(1, width);
-  const rotScaleY = (width * sin + height * cos) / Math.max(1, height);
-  const rotScale = Math.max(1, rotScaleX, rotScaleY);
 
-  const transScaleX = 1 + (2 * Math.abs(xPx)) / Math.max(1, width);
-  const transScaleY = 1 + (2 * Math.abs(yPx)) / Math.max(1, height);
-
-  return Math.max(rotScale, transScaleX, transScaleY);
+  let minScale = 1;
+  for (let sx = -1; sx <= 1; sx += 2) {
+    for (let sy = -1; sy <= 1; sy += 2) {
+      const qx = sx * hw - xPx;
+      const qy = sy * hh - yPx;
+      const u = Math.abs(qx * cos + qy * sin);
+      const v = Math.abs(-qx * sin + qy * cos);
+      const reqX = (2 * u) / w;
+      const reqY = (2 * v) / h;
+      if (reqX > minScale) minScale = reqX;
+      if (reqY > minScale) minScale = reqY;
+    }
+  }
+  return minScale;
 }
 
 /**
@@ -242,8 +255,19 @@ export function computeCameraTransformAtTime(params: {
     }
 
     // Asymmetric beat punch zoom (pre-cut anticipation + post-cut overshoot settle)
+    // Scale triggerImpulse dynamically at sample time tMs so finite-difference vz reflects punch velocity!
     const antPush = anticipationImpulse * punchZoom * 0.45 * mult;
-    const postPunch = triggerImpulse * punchZoom * mult;
+    let sampledTrigger = triggerImpulse;
+    if (triggerDtMs !== null && triggerDtMs >= 0 && triggerImpulse > 0) {
+      const localDt = triggerDtMs + (tMs - timeMs);
+      if (localDt < 0) {
+        sampledTrigger = 0;
+      } else if (tMs !== timeMs) {
+        const hl = Math.max(16, settleHalfLifeMs);
+        sampledTrigger = triggerImpulse * Math.pow(0.5, (tMs - timeMs) / hl);
+      }
+    }
+    const postPunch = sampledTrigger * punchZoom * mult;
     scale += antPush + postPunch;
 
     // Damped multi-frequency deterministic shake on post-trigger recoil

@@ -117,16 +117,19 @@ test("Neon | Unix pointer mapping includes final pixel and preserves negative de
   assert.deepEqual([edge.x,edge.y],[1919,1079]);
   assert.equal(hover("screen",-220,50).x,-220);
 });
-test("Neon | RU/EN video settings have a true status, reusable brief and selected options", t=>{
+test("Neon | RU/EN video settings have a true status and omit the raw Gemini brief builder", t=>{
   const core=require("../skills/rudex/resources/rudex-v5-core.js"), ui=require("../skills/rudex/resources/rudex-v5-ui.js");
   const old=global.rv5EscapeHtml; global.rv5EscapeHtml=core.rv5EscapeHtml;
   t.after(()=>{if(old===undefined)delete global.rv5EscapeHtml;else global.rv5EscapeHtml=old;});
-  const ctx={isRu:true,videoEdit:{enabled:true},videoEditBrief:{fps:"120",ratio:"9:16",kind:"acts"}};
-  assert.match(ui.rv5RenderVideoEditTabHtml(ctx),/Статус не проверен/);
+  const ctx={isRu:true,videoEdit:{enabled:true}};
+  const ruHtml=ui.rv5RenderVideoEditTabHtml(ctx);
+  assert.match(ruHtml,/Статус не проверен/);
+  assert.doesNotMatch(ruHtml,/Запрос для Gemini|rx-edit-form|video-edit-copy/);
   const bad=ui.rv5RenderVideoEditTabHtml({...ctx,videoEditStatus:{ok:true,hasFfmpeg:false}});
   assert.match(bad,/Требует проверки/);assert.doesNotMatch(bad,/Активно · rudex-edit/);
-  assert.match(bad,/120 FPS, 9:16/);assert.equal((bad.match(/aria-pressed="true"/g)||[]).length,3);
-  assert.match(ui.rv5RenderVideoEditTabHtml({...ctx,isRu:false}),/Copy brief/);
+  const enHtml=ui.rv5RenderVideoEditTabHtml({...ctx,isRu:false,videoEditStatus:{ok:true,hasNode:true,hasFfmpeg:true,hasFfprobe:true,cliReady:true,templateReady:true,skillActive:true}});
+  assert.match(enHtml,/Active · rudex-edit/);
+  assert.doesNotMatch(enHtml,/Brief for Gemini|Copy brief/);
 });
 test("Neon | moving video with digital silence, wrong fps and truncated timeline fails QA",t=>{
   if(spawnSync("ffmpeg",["-version"]).status!==0 || spawnSync("ffprobe",["-version"]).status!==0) return t.skip("FFmpeg/FFprobe unavailable");

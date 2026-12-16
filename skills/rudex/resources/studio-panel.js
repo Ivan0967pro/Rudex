@@ -2039,7 +2039,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.5.0", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.6.0", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -2349,7 +2349,6 @@ function createStudioPanel(options) {
     phoneStatus: null,
     phoneNeedsRestartHint: false,
     videoEditStatus: null,
-    videoEditBrief: {},
     videoEditCheckSeq: 0,
     videoEditSaveSeq: 0,
     videoEditNeedsRestartHint: false,
@@ -3600,6 +3599,7 @@ function createStudioPanel(options) {
   let themeObserver = null;
   let toastTimer = null;
   let keydownHandler = null;
+  let lastHotkeyDispatchAt = 0;
   let cancelClickHandler = null;
   let sidebarNavClickHandler = null;
   let sidebarMenuCaptureHandler = null;
@@ -4242,6 +4242,12 @@ function createStudioPanel(options) {
       state.settings.limitsWidget = typeof rv5NormalizeLimitsWidget === "function"
         ? rv5NormalizeLimitsWidget(mergedLw)
         : mergedLw;
+    }
+    if (patch.keybindings && typeof patch.keybindings === "object") {
+      const mergedKb = Object.assign({}, state.settings.keybindings || {}, patch.keybindings);
+      state.settings.keybindings = typeof rv5NormalizeKeybindings === "function"
+        ? rv5NormalizeKeybindings(mergedKb)
+        : mergedKb;
     }
     if (patch.liveEditInline && typeof patch.liveEditInline === "object") {
       state.settings.liveEditInline = Object.assign({}, prevLiveEditInline, patch.liveEditInline);
@@ -5518,7 +5524,7 @@ function createStudioPanel(options) {
           updateLiveDom();
         }
         invokeIpc("agy-studio:get-quota-summary", { chatKey, forceFresh: true }).then((qs) => {
-          if (!state.destroyed && qs) applyQuotaSummary(qs);
+          if (!state.destroyed && state.activeChatKey === chatKey && qs) applyQuotaSummary(qs);
         });
       });
     }, 850);
@@ -6597,7 +6603,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.5.0";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.6.0";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6635,6 +6641,20 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.6.0": {
+      ru: [
+        { icon: "bolt", tone: "amber", tag: "SPEED", title: "Кратное ускорение i18n, ZIP и движков", desc: "Индекс 512 динамических правил i18n (4.5×), позитивный LRU-кэш (18×), нативный zlib.crc32 (8.5×), бинарный поиск в PuppetRig2D, кэш OCR/Paint и offscreen-слой аннотатора." },
+        { icon: "sliders", tone: "blue", tag: "UI", title: "Фикс «• 0 TPS», клавиш PageUp и Мастерской", desc: "HUD в узких окнах и Split View не схлопывается до «• 0 TPS», починена запись одиночных хоткеев (PageUp, F1–F24, Numpad) и их маршрутизация из браузера, а Мастерская AGY всегда пишет trigger: always_on." },
+        { icon: "sparkles", tone: "emerald", tag: "SAFETY", title: "Защита данных, секретов и MCP-мостов", desc: "Запрет перезаписи проектов CapCut и исходного WAV, точный сброс снимков @eN на Android, скрытие паролей в буфере/UIA, x-goog-api-key для NB3 и закрытие обходов SSH/Phone RO." },
+        { icon: "film", tone: "violet", tag: "GLSL", title: "WebGL/GLSL, 4-угловая камера и 3-ОС CI", desc: "Сохранение альфа-канала в crt_scanline, исправлены все 4 smoothstep UB, точный overscale 4 углов при pan+rotate, настоящие SVG-дуги Paint и полный CI на Windows, Linux и macOS." },
+      ],
+      en: [
+        { icon: "bolt", tone: "amber", tag: "SPEED", title: "Major i18n, ZIP & Engine Speedups", desc: "Indexed 512 dynamic i18n rules (4.5×), positive LRU cache (18×), native zlib.crc32 (8.5×), PuppetRig2D binary search, pixel-hashed OCR polling cache, and offscreen annotator layer." },
+        { icon: "sliders", tone: "blue", tag: "UI", title: "Fixed “• 0 TPS”, PageUp Hotkeys & Workshop Rules", desc: "HUD pill preserves TPS/RU/Studio in Split View, standalone keys (PageUp, F1–F24, Numpad) record & route cleanly from browser views, and AGY Workshop writes trigger: always_on frontmatter." },
+        { icon: "sparkles", tone: "emerald", tag: "SAFETY", title: "Data Safety, Secret Redaction & Hardened MCP", desc: "Protected CapCut drafts and source WAVs from silent overwrites, fixed stale Android @eN snapshots, guarded password clipboards/UIA, moved NB3 key to x-goog-api-key, and closed SSH/Phone RO bypasses." },
+        { icon: "film", tone: "violet", tag: "GLSL", title: "WebGL/GLSL, Coupled CameraRig & 3-OS CI", desc: "Fixed crt_scanline alpha and all 4 smoothstep UB calls, exact 4-corner inverse scale for pan+rotate, true W3C SVG arcs in Paint, and added macOS CI alongside Windows & Linux." },
+      ],
+    },
     "6.5.0": {
       ru: [
         { icon: "bolt", tone: "amber", tag: "LIVE", title: "Автономные лимиты со спиннером", desc: "Остатки 5ч и недели обновляются сами с нативным спиннером загрузки прямо во время работы — отдельно для Gemini и Claude/GPT, включая Split View." },
@@ -6844,7 +6864,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.5.0").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.6.0").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6886,9 +6906,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.5.0" },
+          installed: realU.installed || { version: pluginMeta.version || "6.6.0" },
           remote: {
-            version: pluginMeta.version || "6.5.0",
+            version: pluginMeta.version || "6.6.0",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6900,7 +6920,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.5.0").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.6.0").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -12188,7 +12208,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.5.0";
+    const ver = inst.version || pluginMeta.version || "6.6.0";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -12653,7 +12673,6 @@ function createStudioPanel(options) {
         videoEditHtml = rv5RenderVideoEditTabHtml({
           videoEdit: normalizeVideoEditLocal(state.settings.videoEdit),
           videoEditStatus: state.videoEditStatus,
-          videoEditBrief: state.videoEditBrief,
           videoEditNeedsRestartHint: Boolean(state.videoEditNeedsRestartHint),
           isRu,
         });
@@ -12765,7 +12784,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 19)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.5.0")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.6.0")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -14602,18 +14621,22 @@ function createStudioPanel(options) {
           }
         }
         const chatColWidth = Math.max(0, chatColRightEst - safeLeft);
-        const useCompactSlot = (hm.vw > 0 && hm.vw < 1080) || (chatColWidth > 0 && chatColWidth < 760);
-        const slotW = useCompactSlot ? Math.min(wW, 112) : wW;
-        if (useCompactSlot) {
-          widgetMountEl.className = `widget-wrap dock-${dock} is-compact-auto${lockedCls}${uiModeCls}`;
-        } else {
-          widgetMountEl.className = `widget-wrap dock-${dock}${lockedCls}${uiModeCls}`;
+        // Only compress the fallback pill when the real available slot width cannot fit the full pill (wW).
+        // Use an intermediate `.is-compact-mid` tier (keeps dot + TPS + RU + Studio gear visible!)
+        // before collapsing all the way down to `.is-compact-auto` (dot + TPS only) on ultra-narrow columns (<168px).
+        const availSlotW = chatColWidth > 0 ? Math.max(0, chatColWidth - 20) : Math.max(0, hm.vw - 32);
+        let compactTier = "full";
+        if (availSlotW > 0 && wW > availSlotW) {
+          compactTier = availSlotW >= 168 ? "mid" : "auto";
         }
+        const slotW = compactTier === "auto" ? Math.min(wW, 112) : (compactTier === "mid" ? Math.min(wW, Math.max(156, Math.min(210, availSlotW))) : wW);
+        const compactCls = compactTier === "auto" ? " is-compact-auto" : (compactTier === "mid" ? " is-compact-mid" : "");
+        widgetMountEl.className = `widget-wrap dock-${dock}${compactCls}${lockedCls}${uiModeCls}`;
         const pickedSlot = pickSmartAutoFallbackSlot(hm, slotW, wH, resolvedOverlays, avoidExtra);
         widgetMountEl.style.top = `${pickedSlot.top}px`;
         widgetMountEl.style.left = `${pickedSlot.left}px`;
         widgetMountEl.style.right = "";
-        if (useCompactSlot) {
+        if (compactTier !== "full") {
           const maxExpandW = Math.max(slotW, Math.min(360, hm.vw - Math.max(8, pickedSlot.left) - 8));
           widgetMountEl.style.maxWidth = `${maxExpandW}px`;
         } else {
@@ -15173,6 +15196,15 @@ function createStudioPanel(options) {
       if (state.isOpen) {
         const newBody = modalMountEl.querySelector(".modal-body");
         if (newBody) newBody.scrollTop = navChanged ? 0 : prevScrollTop;
+        if (state.activeTab === "agent" && state.agentSubTab === "ssh-fleet" && typeof modalMountEl.querySelector === "function") {
+          const sshDraft = state.sshFleetUi && state.sshFleetUi.draft;
+          if (sshDraft) {
+            const passEl = modalMountEl.querySelector('[data-ssh-draft="password"]');
+            if (passEl && typeof sshDraft.password === "string") passEl.value = sshDraft.password;
+            const keyEl = modalMountEl.querySelector('[data-ssh-draft="privateKey"]');
+            if (keyEl && typeof sshDraft.privateKey === "string") keyEl.value = sshDraft.privateKey;
+          }
+        }
         if (state.activeTab === "appearance" && typeof modalMountEl.querySelector === "function") {
           const wpVid = modalMountEl.querySelector('video[data-wp-role="media"]');
           if (wpVid) {
@@ -25613,6 +25645,7 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function handleHotkeyAction(action) {
     if (!action || state.destroyed) return;
+    lastHotkeyDispatchAt = Date.now();
     if (action === "toggleZenUi") {
       saveSettingsPatch({ zenMode: !state.settings.zenMode });
       return;
@@ -25627,7 +25660,11 @@ button[data-rudex-local-rec-mic="1"] svg {
       return;
     }
     if (action === "openAnnotator") {
-      openAnnotator();
+      if (annotatorCtrl && typeof annotatorCtrl.isOpen === "function" && annotatorCtrl.isOpen() && typeof annotatorCtrl.close === "function") {
+        annotatorCtrl.close();
+      } else {
+        openAnnotator();
+      }
       return;
     }
     if (action === "toggleDictation") {
@@ -27365,6 +27402,9 @@ button[data-rudex-local-rec-mic="1"] svg {
     }
     if (action === "record-keybinding") {
       const id = actionEl.getAttribute("data-id") || "";
+      if (typeof actionEl.blur === "function") {
+        try { actionEl.blur(); } catch (_e) {}
+      }
       state.recordingKeybindingId = state.recordingKeybindingId === id ? "" : id;
       invokeIpc("agy-studio:set-recording-keybinding", { active: Boolean(state.recordingKeybindingId) });
       renderStructure();
@@ -27875,28 +27915,6 @@ button[data-rudex-local-rec-mic="1"] svg {
       }, () => {});
       return;
     }
-    if (action === "video-edit-brief") {
-      const field = actionEl.getAttribute("data-option");
-      if (!["kind","ratio","fps"].includes(field)) return;
-      const choice = actionEl.getAttribute("data-value");
-      state.videoEditBrief[field] = choice;
-      renderStructure();
-      const buttons = modalMountEl && modalMountEl.querySelectorAll('[data-action="video-edit-brief"]');
-      if (buttons) for (const btn of buttons) {
-        if (btn.getAttribute("data-option") === field && btn.getAttribute("data-value") === choice) {
-          if (btn.focus) btn.focus({ preventScroll:true });
-          break;
-        }
-      }
-      return;
-    }
-    if (action === "video-edit-copy") {
-      const brief = actionEl.closest(".rx-edit-form").querySelector("[data-video-brief]");
-      if (brief) copyPlainTextToClipboard(brief.textContent).then(ok => {
-        if (!state.destroyed) setToast(state.locale === "en" ? (ok ? "Brief copied" : "Copy failed") : (ok ? "Запрос скопирован" : "Не удалось скопировать"), !ok);
-      });
-      return;
-    }
     if (action === "video-edit-toggle-field") {
       const field = actionEl.getAttribute("data-field") || "";
       if (field === "enabled" || field === "enableNb3Layers") {
@@ -27995,6 +28013,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           scope: state.workshop.scope === "workspace" ? "workspace" : "global",
           workspacePath: wsPath || "",
           fileName: d.ruleFileName || "custom-rule.md",
+          trigger: "always_on",
           body: d.ruleBody,
           enabled: true,
         }).then((res) => {
@@ -28828,7 +28847,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.5.0").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.6.0").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -32007,7 +32026,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (kind === "composer-file" && typeof p.dataUrl === "string" && p.dataUrl.startsWith("data:")) {
           // Ignore echoes of Rudex's own synthetic attachment restore events
           if (isRestoringDraft || Date.now() < syntheticAttachUntil) return;
+          if (p.dataUrl.length > 16 * 1024 * 1024) return;
           const mime = String(p.mime || "").toLowerCase();
+          if (mime === "text/html" || mime === "image/svg+xml" || /^data:(?:text\/html|image\/svg\+xml)/i.test(p.dataUrl)) return;
           const fname = String(p.name || "").trim() || `file-${Date.now()}`;
           const isImg = mime.startsWith("image/") || p.dataUrl.startsWith("data:image/") || /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(fname);
           if (isImg && p.dataUrl.startsWith("data:image/")) {
@@ -32092,36 +32113,94 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
         // 1. Keybinding recorder mode
         if (state.recordingKeybindingId && typeof rv5FormatKeyboardEvent === "function") {
-          const formatted = rv5FormatKeyboardEvent(e);
-          if (formatted) {
-            if (typeof e.preventDefault === "function") e.preventDefault();
-            if (typeof e.stopPropagation === "function") e.stopPropagation();
-            if (formatted === "__CANCEL__") {
-              state.recordingKeybindingId = "";
-              invokeIpc("agy-studio:set-recording-keybinding", { active: false });
-              renderStructure();
-              return;
-            }
-            const kb = Object.assign({}, state.settings.keybindings || {});
-            const targetId = state.recordingKeybindingId;
-            const nextVal = formatted === "__CLEAR__" ? "" : formatted;
-            let clearedDup = false;
-            if (nextVal) {
-              for (const k of Object.keys(kb)) {
-                if (k !== targetId && kb[k] === nextVal) {
-                  kb[k] = "";
-                  clearedDup = true;
-                }
-              }
-            }
-            kb[targetId] = nextVal;
-            state.recordingKeybindingId = "";
-            invokeIpc("agy-studio:set-recording-keybinding", { active: false });
-            saveSettingsPatch({ keybindings: kb });
-            if (clearedDup) {
-              setToast(state.locale !== "en" ? `Клавиша ${nextVal} переназначена (дубликат снят)` : `Reassigned ${nextVal} (previous duplicate cleared)`, false);
+          const rawKey = String(e.key || "");
+          const isPureMod =
+            rawKey === "Control" ||
+            rawKey === "Alt" ||
+            rawKey === "Shift" ||
+            rawKey === "Meta" ||
+            rawKey === "AltGraph" ||
+            rawKey === "Dead" ||
+            rawKey === "CapsLock" ||
+            rawKey === "NumLock";
+          if (isPureMod) {
+            if (rawKey === "Alt" || rawKey === "AltGraph") {
+              if (typeof e.preventDefault === "function") e.preventDefault();
             }
             return;
+          }
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof e.stopPropagation === "function") e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+          const formatted = rv5FormatKeyboardEvent(e);
+          if (!formatted) {
+            setToast(
+              state.locale !== "en"
+                ? "Для букв и цифр нужен Ctrl или Alt. Без них можно: PageUp, PageDown, Insert, Home, End, Pause, F1–F12, Numpad."
+                : "Letters/digits need Ctrl or Alt. Standalone keys allowed: PageUp, PageDown, Insert, Home, End, Pause, F1–F12, Numpad.",
+              true
+            );
+            return;
+          }
+          if (formatted === "__CANCEL__") {
+            state.recordingKeybindingId = "";
+            invokeIpc("agy-studio:set-recording-keybinding", { active: false });
+            renderStructure();
+            return;
+          }
+          const kb = typeof rv5NormalizeKeybindings === "function"
+            ? rv5NormalizeKeybindings(state.settings.keybindings)
+            : Object.assign({}, state.settings.keybindings || {});
+          const targetId = state.recordingKeybindingId;
+          const nextVal = formatted === "__CLEAR__" ? "" : formatted;
+          let clearedDup = false;
+          if (nextVal) {
+            for (const k of Object.keys(kb)) {
+              if (k !== targetId && kb[k] && kb[k].toLowerCase() === nextVal.toLowerCase()) {
+                kb[k] = "";
+                clearedDup = true;
+              }
+            }
+          }
+          kb[targetId] = nextVal;
+          state.recordingKeybindingId = "";
+          lastHotkeyDispatchAt = Date.now();
+          invokeIpc("agy-studio:set-recording-keybinding", { active: false });
+          saveSettingsPatch({ keybindings: kb });
+          if (!nextVal) {
+            setToast(state.locale !== "en" ? "Клавиша очищена" : "Shortcut cleared", false);
+          } else if (clearedDup) {
+            setToast(state.locale !== "en" ? `Клавиша ${nextVal} переназначена (дубликат снят)` : `Reassigned ${nextVal} (previous duplicate cleared)`, false);
+          } else {
+            setToast(state.locale !== "en" ? `Назначено: ${nextVal}` : `Assigned: ${nextVal}`, false);
+          }
+          return;
+        }
+        // 1a. Renderer-side hotkey fallback (covers cases where main before-input-event did not intercept; deduped via lastHotkeyDispatchAt)
+        if (!e.repeat && typeof rv5FormatKeyboardEvent === "function" && Date.now() - lastHotkeyDispatchAt >= 200) {
+          const hitCombo = rv5FormatKeyboardEvent(e);
+          if (hitCombo && hitCombo !== "__CANCEL__" && hitCombo !== "__CLEAR__") {
+            const kbMap = typeof rv5NormalizeKeybindings === "function"
+              ? rv5NormalizeKeybindings(state.settings.keybindings)
+              : (state.settings.keybindings || {});
+            const hitLow = hitCombo.toLowerCase();
+            const kbKeys = Object.keys(kbMap);
+            for (let ki = 0; ki < kbKeys.length; ki += 1) {
+              const actId = kbKeys[ki];
+              const bound = kbMap[actId];
+              if (!bound || String(bound).toLowerCase() !== hitLow) continue;
+              if (typeof e.preventDefault === "function") e.preventDefault();
+              if (typeof e.stopPropagation === "function") e.stopPropagation();
+              lastHotkeyDispatchAt = Date.now();
+              if (actId === "toggleLocale") {
+                invokeIpc("agy-i18n:toggle-locale");
+              } else if (actId === "toggleStudio") {
+                toggleOpen();
+              } else {
+                handleHotkeyAction(actId);
+              }
+              return;
+            }
           }
         }
         // 1b. Ctrl+F / Cmd+F inside open Rudex Studio focuses the visible settings search input (skip if Annotator is open; support non-Latin layouts via e.code)
@@ -34103,6 +34182,7 @@ button[data-rudex-local-rec-mic="1"] svg {
   }
 
   function toggleOpen() {
+    lastHotkeyDispatchAt = Date.now();
     setOpen(!state.isOpen, { promptIfDirty: true });
   }
 

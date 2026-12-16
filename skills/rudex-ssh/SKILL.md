@@ -43,10 +43,10 @@ When the user connects multiple VPS hosts in **Rudex Studio → Агент → �
 
 ## Available MCP Tools (`ServerName: "rudex_ssh"`)
 
-- **`ssh_hosts`** *(read-only by default)* — `action: "list" | "status" | "ping" | "warmup" | "use" | "discover" | "history" | "disconnect"`. `status`/`ping` checks latency, OS, load, RAM, and `/` disk across one or all hosts in parallel; `warmup` pre-connects persistent workers.
-- **`ssh_exec`** — Run `command`, single-RTT `commands: [...]` (`continue_on_error`; isolated subshell per step), or truly parallel multi-host `tasks: [{ host, command, cwd?, shell?, delay_ms?, timeout_ms? }]` on single `host` or `hosts: [...] | "all"`. Optional `shell: "sh"|"bash"` (default `"sh"`), `cwd`, `env`, `timeout_ms`, `max_output_bytes` (default ~8,500B inline-safe; pass `65536` for full), `transport: "auto"|"pool"|"oneshot"`, `confirm_dangerous`. Uses single-burst zero-temp-file persistent pooled sessions with per-host FIFO queueing; returns partial output on `CMD_TIMEOUT`; never auto-retries mutating commands dropped mid-flight (`SSH_DISCONNECTED_INFLIGHT` — run a read-only check before retrying).
-- **`ssh_file`** — `action: "read" | "write" | "edit" | "list" | "stat" | "grep" | "diff" | "mkdir" | "delete"`. `read` uses 1-pass transfer with automatic remote gzip (>8 KiB) and server-side line slicing for `start_line`/`end_line` (works at any offset past 64 KiB). `write`/`edit` reuse warm pooled connections for files `<= 512 KiB` (with gzip >4 KiB, atomic temp+`mv`, SHA-256 race check, optional `backup: true`).
-- **`ssh_transfer`** — Stream files `local <-> vps` or `vps A <-> vps B` with `compress: true | false | "auto"` (auto skips <16 KiB & already-compressed extensions), `backup: true` (remote destination only), and end-to-end SHA-256 verification including compressed `vps->vps` (`max_bytes` default 50 MiB, hard cap 250 MiB).
+- **`ssh_hosts`** *(read-only by default)* — `list | status | ping | warmup | use | discover | history | disconnect` (parallel multi-host health checks & persistent worker warmup).
+- **`ssh_exec`** — Run `command`, single-RTT `commands[]` (isolated subshells), or truly parallel `tasks[]` across `host` / `hosts` (`shell: "sh"` default, ~8.5 KiB inline output budget, zero-temp-file pooled workers; never auto-retries dropped writes — check state before retrying `SSH_DISCONNECTED_INFLIGHT`).
+- **`ssh_file`** — `read | write | edit | list | stat | grep | diff | mkdir | delete` (1-pass remote gzip, server-side line slicing, atomic temp+`mv`, SHA-256 race check, optional `backup: true`).
+- **`ssh_transfer`** — Stream `local <-> vps` or `vps A <-> vps B` with `compress: true | false | "auto"` (auto-compresses known files >= 16 KiB), `backup: true`, and end-to-end SHA-256 verification (2PC on `vps->vps`). *(Full parameter schemas live in `<appDataDir>/mcp/rudex_ssh/*.json`.)*
 
 ## Safety Rules
 

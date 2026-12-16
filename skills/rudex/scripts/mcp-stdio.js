@@ -129,23 +129,40 @@ function createDecoder(onPayload, onError) {
 }
 
 function attachStdio(handle, write, finish) {
+  let closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    try { decoder.end(); } catch {}
+    finish();
+  }
   const decoder = createDecoder((raw, framed) => {
     // A reply retains its own request's framing, even across async tools.
-    handle(raw, (response) => write(response, framed));
+    try {
+      const maybePromise = handle(raw, (response) => write(response, framed));
+      if (maybePromise && typeof maybePromise.catch === "function") {
+        maybePromise.catch((err) => {
+          write({ jsonrpc: "2.0", id: null, error: { code: -32603, message: String(err && err.message ? err.message : err) } }, framed);
+        });
+      }
+    } catch (err) {
+      write({ jsonrpc: "2.0", id: null, error: { code: -32603, message: String(err && err.message ? err.message : err) } }, framed);
+    }
   }, (message, framed, fatal) => {
     write({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, framed);
     if (fatal) {
       process.stdin.pause();
       process.stdin.removeListener("end", close);
-      finish();
+      process.stdin.removeListener("error", close);
+      if (!closed) {
+        closed = true;
+        finish();
+      }
     }
   });
-  function close() {
-    decoder.end();
-    finish();
-  }
   process.stdin.on("data", decoder.push);
   process.stdin.on("end", close);
+  process.stdin.on("error", close);
 }
 
 module.exports = { createDecoder, attachStdio };

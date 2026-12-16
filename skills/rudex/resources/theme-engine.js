@@ -6501,6 +6501,7 @@ function createThemeEngine(options = {}) {
   let compQuickScanRafId = 0;
   let shellRescanTimers = [];
   let lastShellScanAt = 0;
+  let sidebarSyncTimer = null;
   let shellObserver = null;
   let shellObservedTarget = null;
   let shellObservingCharData = false;
@@ -7173,6 +7174,10 @@ function createThemeEngine(options = {}) {
     if (dictationResumeObserver && typeof dictationResumeObserver.disconnect === "function") {
       try { dictationResumeObserver.disconnect(); } catch (_e) {}
       dictationResumeObserver = null;
+    }
+    if (sidebarSyncTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(sidebarSyncTimer);
+      sidebarSyncTimer = null;
     }
     if (shellObserver && typeof shellObserver.disconnect === "function") {
       shellObserver.disconnect();
@@ -10070,7 +10075,11 @@ function createThemeEngine(options = {}) {
     const hasMo = typeof win.MutationObserver === "function";
     if (hasMo) {
       if (!shellObserver || (preferredRoot && shellObservedTarget !== preferredRoot)) {
-        if (shellObserver && typeof shellObserver.disconnect === "function") {
+        if (sidebarSyncTimer && win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(sidebarSyncTimer);
+      sidebarSyncTimer = null;
+    }
+    if (shellObserver && typeof shellObserver.disconnect === "function") {
           shellObserver.disconnect();
         }
         try {
@@ -10084,7 +10093,6 @@ function createThemeEngine(options = {}) {
             let sawChildListOutsideEditor = false;
             let needsPromptPaneScan = false;
             const fullWatchActive = wallpaperActive || themeScanActive;
-            let sidebarSyncTimer = null;
             const scheduleDebouncedSidebarSync = (fast) => {
               if (!win || typeof win.setTimeout !== "function") {
                 syncSidebarSurfacesNow();

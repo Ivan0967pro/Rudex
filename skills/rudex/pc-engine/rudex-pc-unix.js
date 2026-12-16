@@ -343,7 +343,7 @@ function escapeWaylandTitleRegex(raw) {
 const stripOuterQuotesGlobal = (v) => String(v || "").trim().replace(/^["']+|["']+$/g, "").trim();
 
 const BLOCKED_UNIX_INTERP_RE = /^(?:sh|r?bash|zsh|dash|ash|ksh\d*|mksh|pdksh|csh|tcsh|fish|osascript|python(?:\d+(?:\.\d+)*)?|pythonw(?:\d+(?:\.\d+)*)?|pypy(?:\d+(?:\.\d+)*)?|perl(?:\d+(?:\.\d+)*)?|ruby(?:\d+(?:\.\d+)*)?|irb(?:\d+(?:\.\d+)*)?|php(?:\d+(?:\.\d+)*)?|node(?:js)?(?:\d+(?:\.\d+)*)?|deno|bun|env|pwsh|powershell|cmd|wscript|cscript|mshta|awk|gawk|mawk|nawk|sed|gsed|lua(?:\d+(?:\.\d+)*)?|tclsh(?:\d+(?:\.\d+)*)?|wish(?:\d+(?:\.\d+)*)?|timeout|nice|ionice|nohup|setsid|stdbuf|chrt|taskset|busybox|xargs|script|expect|doas|sudo|pkexec|su|screen|tmux|find|gdb|lldb|strace|ltrace|eval|exec|gnome-terminal(?:-server)?|konsole|xterm|alacritty|kitty|wezterm(?:-gui)?|xfce4-terminal|mate-terminal|tilix|terminator|urxvt|rxvt(?:-unicode)?|foot|st|ghostty|terminal|iterm|iterm2|warp|hyper|xdg-open|gio|open|flatpak|flatpak-spawn|bwrap|systemd-run|script\s+editor|automator|shortcuts|ssh|ssh-keygen|scp|sftp|rsync|socat|nc|ncat|openssl|cp|mv|rm|chmod|chown|ln|dd|tee|truncate|mkfifo|git|curl|wget|npm|npx|java|dotnet|make|tar|docker|podman|flock|unshare|nsenter|watch|time|vi|vim|nvim|emacs|cc|(?:gcc|clang)(?:-\d+(?:\.\d+)*)?|ld-linux[^/\\]*\.so[^/\\]*|ld\.so[^/\\]*|ld-musl[^/\\]*\.so[^/\\]*)(?:\.exe|\.app)?$/i;
-const DANGEROUS_UNIX_LAUNCHER_FLAG_RE = /^--(?:gpu-launcher|renderer-cmd-prefix|utility-cmd-prefix|browser-subprocess-path|no-sandbox|remote-debugging-port|load-extension|ppapi-plugin-launcher|nacl-loader-cmd-prefix|ms-enable-electron-run-as-node)(?:=|$)/i;
+const DANGEROUS_UNIX_LAUNCHER_FLAG_RE = /^(?:--?|[\/])(?:gpu-launcher|renderer-cmd-prefix|utility-cmd-prefix|browser-subprocess-path|no-sandbox|remote-debugging-port|remote-debugging-pipe|load-extension|ppapi-plugin-launcher|nacl-loader-cmd-prefix|ms-enable-electron-run-as-node|inspect|inspect-brk|inspect-port|user-data-dir|disable-web-security|js-flags)(?:=|$)/i;
 const BLOCKED_UNIX_SCRIPT_RE = /\.(?:sh|bash|zsh|ksh|csh|tcsh|fish|py|pyw|pl|pm|rb|js|mjs|cjs|ts|php|lua|tcl|command|scpt|applescript|bat|cmd|ps1|vbs|hta)$/i;
 const DANGEROUS_DESKTOP_ENV_RE = /^(?:LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|DYLD_FRAMEWORK_PATH|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV|ZDOTDIR|GIT_SSH_COMMAND|GLIBC_TUNABLES|GTK_MODULES|QT_PLUGIN_PATH|IFS|PATH|GCONV_PATH|HOSTALIASES|SHELLOPTS|PS4)$/i;
 const UNSAFE_IM_CODER_RE = /^(?:ephemeral|url|https?|ftp|file|msl|mvg|label|caption|txt|text|pango|inline|data|fd|clip|clipboard|pattern|plasma|gradient|radial-gradient|xc|canvas|null|info|histogram|json|sparse-color|show|win|x|vid|tile|stegano|mpr|mpc|pipe):/i;
@@ -617,6 +617,9 @@ function scoreAppMatch(candidateName, rawQuery, expandedTerms) {
 /**
  * Discover installed applications & Steam games on macOS or Linux.
  */
+const _discoverAppsCatalogCache = new Map();
+const DISCOVER_APPS_CACHE_TTL_MS = 60000;
+
 function discoverApps(query, opts) {
   const o = opts && typeof opts === "object" ? opts : {};
   const platform = o.platform || process.platform;
@@ -641,6 +644,24 @@ function discoverApps(query, opts) {
     found.push(Object.assign({}, item, { score }));
   };
 
+  // Cache raw installed-app catalog for 60s when using real system filesystem (avoids re-parsing hundreds of .desktop/.app files)
+  const canCacheCatalog = !o.fs && !o.appDirs && !o.steamDirs && !o.desktopDirs && o.bypassCache !== true;
+  const catalogKey = canCacheCatalog ? `${platform}|${home}` : "";
+  const nowMs = Date.now();
+  if (canCacheCatalog) {
+    const cached = _discoverAppsCatalogCache.get(catalogKey);
+    if (cached && (nowMs - cached.at) < DISCOVER_APPS_CACHE_TTL_MS) {
+      for (let i = 0; i < cached.items.length; i += 1) pushApp(cached.items[i]);
+      found.sort((a, b) => (b.score || 0) - (a.score || 0) || String(a.name || "").localeCompare(String(b.name || "")));
+      return found.slice(0, limit);
+    }
+  }
+  const rawCatalog = canCacheCatalog ? [] : null;
+  const recordAndPush = (item) => {
+    if (rawCatalog) rawCatalog.push(item);
+    pushApp(item);
+  };
+
   if (platform === "darwin") {
     const appDirs = Array.isArray(o.appDirs)
       ? o.appDirs
@@ -652,7 +673,7 @@ function discoverApps(query, opts) {
         for (const ent of entries) {
           if (!ent.endsWith(".app")) continue;
           const appName = ent.slice(0, -4);
-          pushApp({
+          recordAndPush({
             name: appName,
             path: path.join(dir, ent),
             source: "macos-app",
@@ -671,7 +692,7 @@ function discoverApps(query, opts) {
           if (!/^appmanifest_\d+\.acf$/i.test(ent)) continue;
           const fp = path.join(sdir, ent);
           const game = parseSteamAcf(f.readFileSync(fp, "utf8"), fp);
-          if (game) pushApp(game);
+          if (game) recordAndPush(game);
         }
       } catch (_e) {}
     }
@@ -695,7 +716,7 @@ function discoverApps(query, opts) {
           if (ent.endsWith(".desktop")) {
             try {
               const parsed = parseDesktopEntry(f.readFileSync(fp, "utf8"), fp);
-              if (parsed) pushApp(parsed);
+              if (parsed) recordAndPush(parsed);
             } catch (_e2) {}
           } else if (depth < 1 && typeof f.statSync === "function") {
             try {
@@ -723,10 +744,14 @@ function discoverApps(query, opts) {
           if (!/^appmanifest_\d+\.acf$/i.test(ent)) continue;
           const fp = path.join(sdir, ent);
           const game = parseSteamAcf(f.readFileSync(fp, "utf8"), fp);
-          if (game) pushApp(game);
+          if (game) recordAndPush(game);
         }
       } catch (_e) {}
     }
+  }
+
+  if (canCacheCatalog && rawCatalog) {
+    _discoverAppsCatalogCache.set(catalogKey, { at: nowMs, items: rawCatalog });
   }
 
   found.sort((a, b) => (b.score - a.score) || String(a.name).localeCompare(String(b.name)));
@@ -1332,6 +1357,68 @@ function parseSvgPathSubpathsJs(dStr) {
       lcy = qy;
       cx = x;
       cy = y;
+      prevCmd = cmd;
+    } else if (up === "A") {
+      if (idx + 6 >= tokens.length) break;
+      let rx = Math.abs(Number(tokens[idx++])) || 0;
+      let ry = Math.abs(Number(tokens[idx++])) || 0;
+      const xRotDeg = Number(tokens[idx++]) || 0;
+      const largeArc = Number(tokens[idx++]) ? 1 : 0;
+      const sweep = Number(tokens[idx++]) ? 1 : 0;
+      const x = Number(tokens[idx++]) + (rel ? cx : 0);
+      const y = Number(tokens[idx++]) + (rel ? cy : 0);
+      ensureSub();
+      if (rx < 1e-4 || ry < 1e-4 || (Math.abs(x - cx) < 1e-4 && Math.abs(y - cy) < 1e-4)) {
+        addPoint(x, y);
+      } else {
+        const phi = (xRotDeg * Math.PI) / 180;
+        const cosP = Math.cos(phi);
+        const sinP = Math.sin(phi);
+        const dx2 = (cx - x) / 2;
+        const dy2 = (cy - y) / 2;
+        const x1p = cosP * dx2 + sinP * dy2;
+        const y1p = -sinP * dx2 + cosP * dy2;
+        let rx2 = rx * rx;
+        let ry2 = ry * ry;
+        const x1p2 = x1p * x1p;
+        const y1p2 = y1p * y1p;
+        const lam = x1p2 / rx2 + y1p2 / ry2;
+        if (lam > 1) {
+          const s = Math.sqrt(lam);
+          rx *= s;
+          ry *= s;
+          rx2 = rx * rx;
+          ry2 = ry * ry;
+        }
+        const num = Math.max(0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2);
+        const den = rx2 * y1p2 + ry2 * x1p2;
+        const coef = (largeArc === sweep ? -1 : 1) * (den > 1e-9 ? Math.sqrt(num / den) : 0);
+        const cxp = coef * ((rx * y1p) / ry);
+        const cyp = coef * (-(ry * x1p) / rx);
+        const ccx = cosP * cxp - sinP * cyp + (cx + x) / 2;
+        const ccy = sinP * cxp + cosP * cyp + (cy + y) / 2;
+        const ang = (ux, uy, vx, vy) => {
+          const dot = ux * vx + uy * vy;
+          const len = Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1;
+          const v = Math.acos(Math.max(-1, Math.min(1, dot / len)));
+          return ux * vy - uy * vx < 0 ? -v : v;
+        };
+        const t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+        let dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+        if (!sweep && dt > 0) dt -= 2 * Math.PI;
+        else if (sweep && dt < 0) dt += 2 * Math.PI;
+        const segs = Math.max(4, Math.ceil((Math.abs(dt) / (Math.PI / 2)) * 8));
+        for (let si = 1; si <= segs; si += 1) {
+          const a = t1 + (dt * si) / segs;
+          const ex = rx * Math.cos(a);
+          const ey = ry * Math.sin(a);
+          addPoint(ccx + cosP * ex - sinP * ey, ccy + sinP * ex + cosP * ey);
+        }
+      }
+      cx = x;
+      cy = y;
+      lcx = cx;
+      lcy = cy;
       prevCmd = cmd;
     } else {
       idx += 1;
@@ -1961,9 +2048,9 @@ function createEngine(deps) {
     const pathKey = String((envObj && (envObj.PATH || envObj.Path)) || "");
     const cacheKey = `${pathKey}|${name}`;
     if (binCache.has(cacheKey)) return binCache.get(cacheKey);
-    const r = runCmd("which", [name], 2000);
-    let found = r.ok && Boolean(r.stdout);
-    if (!found && (!isCustomExec || d.allowFsPathScan) && pathKey) {
+    let found = false;
+    // Fast PATH filesystem scan BEFORE spawning `which` subprocess when using real fs (0 forks vs 1 fork per binary!)
+    if ((!isCustomExec || d.allowFsPathScan) && pathKey) {
       const dirs = pathKey.split(path.delimiter).filter(Boolean);
       for (let i = 0; i < dirs.length; i += 1) {
         const cand = path.join(dirs[i], name);
@@ -1972,6 +2059,10 @@ function createEngine(deps) {
           break;
         }
       }
+    }
+    if (!found) {
+      const r = runCmd("which", [name], 2000);
+      found = r.ok && Boolean(r.stdout);
     }
     binCache.set(cacheKey, found);
     return found;
@@ -2928,6 +3019,26 @@ function createEngine(deps) {
         const protectedPids = new Set();
         if (Number.isInteger(process.pid) && process.pid > 0) protectedPids.add(process.pid);
         if (Number.isInteger(process.ppid) && process.ppid > 0) protectedPids.add(process.ppid);
+        // Single `ps -eo pid=,ppid=` snapshot avoids up to 32 serial `ps` forks
+        const allPs = runCmd("ps", ["-eo", "pid=,ppid="], 1500);
+        if (allPs.ok && allPs.stdout) {
+          const ppidMap = new Map();
+          const lines = String(allPs.stdout).split(/\r?\n/);
+          for (let i = 0; i < lines.length; i += 1) {
+            const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(lines[i]);
+            if (m) ppidMap.set(parseInt(m[1], 10), parseInt(m[2], 10));
+          }
+          if (ppidMap.size > 0) {
+            let cur = process.ppid;
+            for (let depth = 0; depth < 32 && Number.isInteger(cur) && cur > 1; depth += 1) {
+              const next = ppidMap.get(cur);
+              if (!Number.isInteger(next) || next <= 1 || protectedPids.has(next)) break;
+              protectedPids.add(next);
+              cur = next;
+            }
+            return protectedPids;
+          }
+        }
         let cur = process.ppid;
         for (let depth = 0; depth < 32 && Number.isInteger(cur) && cur > 1; depth += 1) {
           const pr = runCmd("ps", ["-p", String(cur), "-o", "ppid="], 1500);
@@ -5345,7 +5456,7 @@ function createEngine(deps) {
     if (!allowed || escapesViaSymlink) {
       return { ok: false, error: "output_path must reside inside the private screenshot directory or system temp directory (no traversal or symlink escape)." };
     }
-    return { ok: true, path: resolved };
+    return { ok: true, path: realCand };
   };
 
   const validateCommandsFilePath = (rawCmdFile) => {

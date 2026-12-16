@@ -367,11 +367,19 @@ namespace WinPilot
                     using (Bitmap fullBmp = Image.FromHbitmap(hBmp))
                     {
                         Bitmap cropped = new Bitmap(targetW, targetH, PixelFormat.Format32bppRgb);
-                        using (Graphics g = Graphics.FromImage(cropped))
+                        try
                         {
-                            g.DrawImage(fullBmp, new Rectangle(0, 0, targetW, targetH), new Rectangle(cropX, cropY, targetW, targetH), GraphicsUnit.Pixel);
+                            using (Graphics g = Graphics.FromImage(cropped))
+                            {
+                                g.DrawImage(fullBmp, new Rectangle(0, 0, targetW, targetH), new Rectangle(cropX, cropY, targetW, targetH), GraphicsUnit.Pixel);
+                            }
+                            return cropped;
                         }
-                        return cropped;
+                        catch
+                        {
+                            cropped.Dispose();
+                            throw;
+                        }
                     }
                 }
                 return null;

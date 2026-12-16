@@ -238,6 +238,30 @@ export const ExposureFlash: React.FC<ExposureFlashProps> = ({
   ]);
 
   const fill = tintColor ?? MODE_COLORS[mode];
+  const withAlphaColor = (rawColor: string, alphaFactor: number): string => {
+    const c = String(rawColor || '#ffffff').trim();
+    const a = clamp(alphaFactor, 0, 1);
+    const hex6 = /^#([0-9a-f]{6})$/i.exec(c);
+    if (hex6) {
+      const r = parseInt(hex6[1].slice(0, 2), 16);
+      const g = parseInt(hex6[1].slice(2, 4), 16);
+      const b = parseInt(hex6[1].slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+    }
+    const hex3 = /^#([0-9a-f]{3})$/i.exec(c);
+    if (hex3) {
+      const r = parseInt(hex3[1][0] + hex3[1][0], 16);
+      const g = parseInt(hex3[1][1] + hex3[1][1], 16);
+      const b = parseInt(hex3[1][2] + hex3[1][2], 16);
+      return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+    }
+    const rgbaM = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(c);
+    if (rgbaM) {
+      const baseA = rgbaM[4] !== undefined ? clamp(Number(rgbaM[4]), 0, 1) : 1;
+      return `rgba(${rgbaM[1]}, ${rgbaM[2]}, ${rgbaM[3]}, ${(baseA * a).toFixed(3)})`;
+    }
+    return `color-mix(in srgb, ${c} ${Math.round(a * 100)}%, transparent)`;
+  };
   const needsFilter =
     Math.abs(state.brightness - 1) > 0.005 || Math.abs(state.contrast - 1) > 0.005;
 
@@ -256,7 +280,7 @@ export const ExposureFlash: React.FC<ExposureFlashProps> = ({
           pointerEvents: 'none',
           background:
             mode === 'exposure'
-              ? `radial-gradient(circle at 50% 50%, ${fill} 0%, ${fill}cc 55%, ${fill}77 100%)`
+              ? `radial-gradient(circle at 50% 50%, ${fill} 0%, ${withAlphaColor(fill, 0.8)} 55%, ${withAlphaColor(fill, 0.467)} 100%)`
               : fill,
           mixBlendMode: mode === 'exposure' ? 'screen' : 'lighten',
           opacity: state.overlayOpacity,

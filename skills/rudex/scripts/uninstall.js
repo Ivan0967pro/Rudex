@@ -616,15 +616,20 @@ function runUninstall(options = {}) {
               if (safeRemove(info.appDir)) console.log(`Removed patched app dir: ${info.appDir}`);
               else hadResourceError = true;
             }
+            const appDirRemovedCleanly = !hadResourceError && !fs.existsSync(info.appDir);
             if (fs.existsSync(info.resourcesDir)) {
               for (const name of fs.readdirSync(info.resourcesDir)) {
                 if (STALE_RESOURCE_ARTIFACT_RE.test(name)) {
                   if (safeRemove(path.join(info.resourcesDir, name))) console.log(`Removed stale artifact: ${name}`);
                 }
               }
-              for (const b of backups) {
-                if (safeRemove(b.path)) console.log(`Removed backup: ${b.name}`);
-                else hadResourceError = true;
+              if (appDirRemovedCleanly) {
+                for (const b of backups) {
+                  if (safeRemove(b.path)) console.log(`Removed backup: ${b.name}`);
+                  else hadResourceError = true;
+                }
+              } else {
+                console.warn("Preserved app.asar.orig backup(s) because patched resources/app could not be fully removed.");
               }
             }
           } else {

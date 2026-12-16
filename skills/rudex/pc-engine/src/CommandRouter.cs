@@ -3159,7 +3159,12 @@ namespace WinPilot
             string filePath = JsonLite.GetStr(args, "file", null);
             if ((steps == null || steps.Count == 0) && !string.IsNullOrEmpty(filePath))
             {
-                string rawJson = System.IO.File.ReadAllText(filePath, new System.Text.UTF8Encoding(false));
+                string safeFilePath = NativeWin32.ValidateSafeCommandsFilePath(filePath, "file");
+                System.IO.FileInfo fi = new System.IO.FileInfo(safeFilePath);
+                if (!fi.Exists) throw new System.IO.FileNotFoundException("Batch file not found", safeFilePath);
+                if (fi.Length > 16L * 1024L * 1024L)
+                    throw new ArgumentException("Blocked file: batch JSON exceeds 16 MiB size limit");
+                string rawJson = System.IO.File.ReadAllText(safeFilePath, new System.Text.UTF8Encoding(false));
                 object parsed = JsonLite.Parse(rawJson);
                 steps = parsed as List<object>;
                 if (steps == null)
@@ -3460,23 +3465,48 @@ namespace WinPilot
                         Stopwatch gSw = Stopwatch.StartNew();
                         bool isGone = false;
                         bool usedOcrFallback = false;
+                        bool ocrTrackMode = false;
+                        bool readUncertain = false;
+                        int pollIter = 0;
                         while (true)
                         {
                             WindowInfo gw = ResolveTargetWindow(step, false);
                             if (gw == null) { isGone = true; break; }
-                            string txtNow = _uia.ReadElementText(gw.Hwnd, null);
-                            bool stillThere = (txtNow != null && txtNow.IndexOf(goneQuery, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                                              (gw.Title != null && gw.Title.IndexOf(goneQuery, StringComparison.OrdinalIgnoreCase) >= 0);
-                            if (!stillThere && string.IsNullOrWhiteSpace(txtNow))
+                            string txtNow = null;
+                            bool uiaError = false;
+                            try
                             {
-                                // GPU/Canvas/OCR-only windows expose empty UIA text — check live OCR (uncached) before reporting gone!
+                                txtNow = _uia.ReadElementText(gw.Hwnd, null);
+                            }
+                            catch
+                            {
+                                uiaError = true;
+                            }
+                            bool titleMatch = (gw.Title != null && gw.Title.IndexOf(goneQuery, StringComparison.OrdinalIgnoreCase) >= 0);
+                            bool uiaMatch = (!uiaError && txtNow != null && txtNow.IndexOf(goneQuery, StringComparison.OrdinalIgnoreCase) >= 0);
+                            bool stillThere = titleMatch || uiaMatch;
+                            readUncertain = false;
+                            if (!stillThere && (uiaError || string.IsNullOrWhiteSpace(txtNow) || ocrTrackMode || pollIter == 0))
+                            {
+                                // GPU/Canvas/overlay windows may not expose target text via UIA: verify with live OCR (pixel-hash cached).
+                                // On transient capture/OCR failure, treat state as uncertain (stillThere = true) instead of false gone!
                                 try
                                 {
                                     usedOcrFallback = true;
-                                    stillThere = (_uia.FindByLiveOcr(gw, goneQuery, false, true) != null);
+                                    bool ocrHit = (_uia.FindByLiveOcr(gw, goneQuery, false, true) != null);
+                                    if (ocrHit)
+                                    {
+                                        ocrTrackMode = true;
+                                        stillThere = true;
+                                    }
                                 }
-                                catch { stillThere = false; }
+                                catch
+                                {
+                                    readUncertain = true;
+                                    stillThere = true;
+                                }
                             }
+                            pollIter++;
                             if (!stillThere) { isGone = true; break; }
                             if (gSw.ElapsedMilliseconds >= maxMs) break;
                             string fsG = NativeWin32.CheckFailSafe(true);
@@ -3487,10 +3517,11 @@ namespace WinPilot
                         stepOut["op"] = "wait_text_gone";
                         stepOut["query"] = goneQuery;
                         stepOut["gone"] = isGone;
+                        if (readUncertain) stepOut["uncertain"] = true;
                         if (usedOcrFallback) stepOut["source"] = "ocr";
                         stepOut["wait_ms"] = gSw.ElapsedMilliseconds;
                         if (!isGone)
-                            throw new TimeoutException("wait_text_gone timed out at step " + (i + 1).ToString(CultureInfo.InvariantCulture) + ": '" + goneQuery + "' still present");
+                            throw new TimeoutException("wait_text_gone timed out at step " + (i + 1).ToString(CultureInfo.InvariantCulture) + ": '" + goneQuery + "'" + (readUncertain ? " could not be verified (read error)" : " still present"));
                     }
                     else if (op == "wait_settle")
                     {

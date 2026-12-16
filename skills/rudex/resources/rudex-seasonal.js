@@ -3073,13 +3073,13 @@ function createAutumnLeavesEngine(opts) {
     heights[n - 1] = 0;
   };
 
-  const resampleDriftIfNeeded = (drift, nextN, nextMaxH) => {
+  const resampleDriftIfNeeded = (drift, nextN, nextMaxH, clampShrinkOnly = false) => {
     if (!drift) return null;
     if (drift.n === nextN && drift.maxH === nextMaxH) return drift;
     const oldN = drift.n;
     const oldH = drift.heights;
     const rawScale = drift.maxH > 0 ? nextMaxH / drift.maxH : 1;
-    const scaleH = arguments.length >= 4 && arguments[3] ? Math.min(1, rawScale) : rawScale;
+    const scaleH = clampShrinkOnly ? Math.min(1, rawScale) : rawScale;
     const heights = new Float32Array(nextN);
     for (let i = 0; i < nextN; i += 1) {
       const u = i / (nextN - 1);
@@ -4409,21 +4409,23 @@ function createAutumnLeavesEngine(opts) {
     const puffSprite = getSoftGlowSprite(snowTheme.puff, "snowpuff");
 
     // 1. Delicate icy shimmer mist (soft radial glow, calm breathing opacity — zero strobe)
-    for (let i = 0; i < entry.pollen.length; i += 1) {
-      const d = entry.pollen[i];
-      const edgeA = computeEdgeAlpha(d.x, d.y, d.r + 2, cw, ch);
-      const spawnA = smoothstep(0, d.fadeInDur || 0.75, d.age === undefined ? 1 : d.age);
-      const endA = d.fading ? (1 - smoothstep(0, 1, d.fadeOut || 0)) : 1;
-      const twinkle = 0.74 + 0.26 * Math.sin(d.phase * 0.85);
-      const a = d.alpha * edgeA * spawnA * endA * twinkle;
-      if (a <= 0.01) continue;
+    if (entry.pollen.length > 0) {
       ctx.save();
-      ctx.globalAlpha = a;
-      if (puffSprite && typeof ctx.drawImage === "function") {
-        const dd = d.r * 2.8;
-        ctx.drawImage(puffSprite, d.x - dd * 0.5, d.y - dd * 0.5, dd, dd);
-      } else {
-        drawSoftDisc(ctx, d.x, d.y, d.r, snowTheme.mist[d.colorIdx % snowTheme.mist.length]);
+      for (let i = 0; i < entry.pollen.length; i += 1) {
+        const d = entry.pollen[i];
+        const edgeA = computeEdgeAlpha(d.x, d.y, d.r + 2, cw, ch);
+        const spawnA = smoothstep(0, d.fadeInDur || 0.75, d.age === undefined ? 1 : d.age);
+        const endA = d.fading ? (1 - smoothstep(0, 1, d.fadeOut || 0)) : 1;
+        const twinkle = 0.74 + 0.26 * Math.sin(d.phase * 0.85);
+        const a = d.alpha * edgeA * spawnA * endA * twinkle;
+        if (a <= 0.01) continue;
+        ctx.globalAlpha = a;
+        if (puffSprite && typeof ctx.drawImage === "function") {
+          const dd = d.r * 2.8;
+          ctx.drawImage(puffSprite, d.x - dd * 0.5, d.y - dd * 0.5, dd, dd);
+        } else {
+          drawSoftDisc(ctx, d.x, d.y, d.r, snowTheme.mist[d.colorIdx % snowTheme.mist.length]);
+        }
       }
       ctx.restore();
     }
@@ -4465,13 +4467,13 @@ function createAutumnLeavesEngine(opts) {
     if (entry.sparks.length > 0) {
       const pc = snowTheme.puff;
       const fallbackColor = `rgb(${pc[0]}, ${pc[1]}, ${pc[2]})`;
+      ctx.save();
       for (let i = 0; i < entry.sparks.length; i += 1) {
         const sp = entry.sparks[i];
         const prog = sp.life / sp.maxLife;
         const edgeA = computeEdgeAlpha(sp.x, sp.y, sp.r + 2, cw, ch);
         const a = Math.sin(prog * Math.PI) * edgeA * (config.isLight ? 0.56 : 0.72);
         if (a <= 0.01) continue;
-        ctx.save();
         ctx.globalAlpha = a;
         const rad = sp.r * (0.78 + prog * 0.65);
         if (puffSprite && typeof ctx.drawImage === "function") {
@@ -4479,8 +4481,8 @@ function createAutumnLeavesEngine(opts) {
         } else {
           drawSoftDisc(ctx, sp.x, sp.y, rad * 0.55, fallbackColor);
         }
-        ctx.restore();
       }
+      ctx.restore();
     }
   };
 
@@ -5097,13 +5099,13 @@ function createAutumnLeavesEngine(opts) {
     if (entry.sparks.length > 0) {
       const sc = tone.spark;
       const fallbackColor = `rgb(${sc[0]}, ${sc[1]}, ${sc[2]})`;
+      ctx.save();
       for (let i = 0; i < entry.sparks.length; i += 1) {
         const sp = entry.sparks[i];
         const prog = sp.life / sp.maxLife;
         const edgeA = computeEdgeAlpha(sp.x, sp.y, sp.r + 2, cw, ch);
         const a = Math.sin(prog * Math.PI) * edgeA * (config.isLight ? 0.56 : 0.78);
         if (a <= 0.01) continue;
-        ctx.save();
         ctx.globalAlpha = a;
         const rad = sp.r * (1 - prog * 0.30);
         if (sparkSprite && typeof ctx.drawImage === "function") {
@@ -5111,8 +5113,8 @@ function createAutumnLeavesEngine(opts) {
         } else {
           drawSoftDisc(ctx, sp.x, sp.y, rad * 0.55, fallbackColor);
         }
-        ctx.restore();
       }
+      ctx.restore();
     }
   };
 

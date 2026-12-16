@@ -12,9 +12,9 @@
 | `Uninstall-Rudex.cmd` | Обёртка удаления для Windows (CRLF) |
 | `install.sh` / `uninstall.sh` | Установщик и деинсталлятор для macOS / Linux (LF, `#!/usr/bin/env bash`) |
 | `SECURITY.md` | Модель угроз, список сетевых доменов, 17 патчащихся файлов, разбор `hooks.json` и бинарников |
-| `.github/workflows/ci.yml` | CI: сборка `rudex-pc.exe` из исходников на Windows, синтаксис POSIX/Bash-скриптов на Linux, 5 тест-сьютов |
+| `.github/workflows/ci.yml` | CI: сборка `rudex-pc.exe` из исходников на Windows, синтаксис POSIX/Bash-скриптов на Linux/macOS, все тест-сьюты |
 | `.agent/rules/release.md` | Чек-лист синхронизации версии и публикации релиза |
-| `tests/` | 5 наборов автотестов на встроенном `node:test` (без внешних зависимостей) |
+| `tests/` | 8 наборов автотестов на встроенном `node:test` (без внешних зависимостей; для TS-тестов `rudex-edit` нужен Node `>= 22.18`) |
 | `docs/screenshots/` | Скриншоты для `README.md` (не включаются в релизный ZIP) |
 
 ## Скиллы (точки входа для ИИ-агента)
@@ -25,6 +25,7 @@
 | `skills/rudex-pc/SKILL.md` | Правила работы с `rudex_pc` (plus `references/paint-studio.md`, `references/motion-studio.md`, `scripts/rudex-motion.js`) |
 | `skills/rudex-phone/SKILL.md` | Правила работы с `rudex_phone` (Android / TV / эмуляторы по ADB) |
 | `skills/rudex-ssh/SKILL.md` | Правила работы с `rudex_ssh` (мульти-VPS флот по SSH) |
+| `skills/rudex-edit/SKILL.md` | Опциональная студия видеомонтажа и 2D-анимации (аудио-DSP, Remotion, WebGL/GLSL, Nano Banana 3, CapCut/AE) |
 
 ## Ядро патчера и Electron main (`skills/rudex/scripts/`)
 
@@ -49,7 +50,7 @@
 
 | Файл | Примерный объём | Ответственность |
 |---|---:|---|
-| `studio-panel.js` | ~33.7k строк | Панель Rudex Studio, Live Edits, черновики/история 20 запросов, экспорт чатов в ZIP, HUD-виджеты TPS и квот (`inline-header` / Split View), UI онбординга VPS |
+| `studio-panel.js` + `studio-styles.js` | ~34k + ~4k строк | Панель Rudex Studio, CSS-стили, Live Edits, черновики/история 20 запросов, экспорт чатов в ZIP, HUD-виджеты TPS и квот (`inline-header` / Split View), UI онбординга VPS |
 | `theme-engine.js` | ~11.5k строк | 19 тем, стили UI (`Claude Code` / `Codex` / `OpenCode` / `Liquid Glass`), обои/градиенты, маскирование непрозрачных панелей, валидация `elementOverrides` («Прицел») |
 | `rudex-seasonal.js` | ~6.7k строк | Canvas2D-движок сезонных эффектов (снег, осенние листья) с учётом `reduced-motion` и видимости |
 | `rudex-optimizer.js` | ~4.6k строк | Main-world мост для квот из RPC, voice-помощники поверх штатного `native` (`voiceSchemaV4`) |
@@ -71,3 +72,6 @@
 3. `tests/rudex-phone.test.js` — протокол ADB smartsocket, `sync:`, DSL, безопасность, редактирование секретов.
 4. `tests/rudex-ssh.test.js` — пул SSH, Read-Only / danger-гарды, `ssh_file`, `ssh_transfer` (вкл. 2PC), редакция секретов.
 5. `tests/chrome-devtools-launcher.test.js` — SemVer и поиск `chrome-devtools-mcp`.
+6. `tests/rudex-edit.test.js` — аудио-DSP, Beatmap v2, Nano Banana 3 PNG/слои, `puppetPhysics.ts`, `validate-render`, тумблер `videoEdit`.
+7. `tests/rudex-next.test.js` — рендерер Studio, виджеты, Live Edits, вкладка Монтажа, темы и локализация.
+8. `tests/rudex-wave0-regressions.test.js` — регрессии сохранности данных, безопасности, ускорений и GLSL/CameraRig.
