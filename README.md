@@ -5,7 +5,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.6.0-d97757?style=flat-square" alt="Version 6.6.0" height="20" />
+    <img src="https://img.shields.io/badge/version-6.6.1-d97757?style=flat-square" alt="Version 6.6.1" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -24,7 +24,7 @@
     <a href="#удаление-и-cli">CLI и удаление</a> ·
     <a href="SECURITY.ru.md">Безопасность</a> ·
     <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
-    <a href="#что-нового-в-v660">v6.6.0</a>
+    <a href="#что-нового-в-v661">v6.6.1</a> · <a href="#что-нового-в-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -324,6 +324,14 @@ node skills/rudex/scripts/install.js --dry-run
 </details>
 
 ---
+
+## Что нового в v6.6.1
+
+- **Патч для Antigravity 2.41.3**: после обновления Antigravity визуальная часть Rudex слетала (возвращался стоковый `app.asar`). Rudex теперь заново применяет патч под новую версию хоста (17 файлов, синтаксис проверен) и активирует его при следующем перезапуске.
+
+- **Автовосстановление после обновлений хоста**: хук SessionStart замечает стоковый `app.asar` и в фоне заново ставит патч.
+- **Безопасная активация**: пропатченная папка `app` используется при следующем запуске; `install.js --install --relaunch --resume-chat auto` перезапускает Antigravity и возвращает в тот же чат.
+- **Проверено на 2.41.3**: dry-run проходит, 17 файлов, 0 предупреждений, синтаксис проверен через vm.Script.
 
 ## Что нового в v6.6.0
 

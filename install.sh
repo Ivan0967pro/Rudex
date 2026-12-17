@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.6.0 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
+# Rudex v6.6.1 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
 # Local usage:  ./install.sh [--dry-run|--status|--plugin-only|--uninstall|--no-restart|--force]
 # Remote usage: curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 # =============================================================================
@@ -12,7 +12,7 @@ EXPLICIT_BRANCH="${RUDEX_BRANCH:-}"
 BRANCH="${EXPLICIT_BRANCH:-main}"
 
 echo "========================================================"
-echo "  Rudex v6.6.0 -- Installer & Antigravity Patcher"
+echo "  Rudex v6.6.1 -- Installer & Antigravity Patcher"
 echo "========================================================"
 echo ""
 
@@ -1115,7 +1115,7 @@ else
 fi
 
 echo ""
-echo "[Rudex] Rudex v6.6.0 installed cleanly!"
+echo "[Rudex] Rudex v6.6.1 installed cleanly!"
 
 if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   echo "[Rudex] Relaunching Antigravity..."

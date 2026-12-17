@@ -5,7 +5,7 @@
   <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.6.0-d97757?style=flat-square" alt="Version 6.6.0" height="20" />
+    <img src="https://img.shields.io/badge/version-6.6.1-d97757?style=flat-square" alt="Version 6.6.1" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -23,7 +23,7 @@
     <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v660">v6.6.0</a>
+    <a href="#whats-new-in-v661">v6.6.1</a> · <a href="#whats-new-in-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -241,6 +241,14 @@ Before touching anything, the installer preserves `app.asar.orig-<version>`. Run
 </details>
 
 ---
+
+## What's New in v6.6.1
+
+- **Hotfix for Antigravity 2.41.3**: after the Antigravity update the Rudex UI patch was lost (the stock `app.asar` was restored). Rudex now re-applies the patch for the new host version automatically (17 files verified, syntax-checked) and activates it on the next restart.
+
+- **Auto-recovery after host updates**: a SessionStart hook detects a stock `app.asar` and re-installs the patch in the background.
+- **Safe activation**: the patched `app` directory is used on the next launch; use `install.js --install --relaunch --resume-chat auto` to restart and return to the same chat.
+- **Verified on 2.41.3**: dry-run passes with 17 patched files, 0 warnings, and a vm.Script syntax check.
 
 ## What's New in v6.6.0
 
