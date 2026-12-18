@@ -761,7 +761,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.6.1";
+  const versionStr = pkg.version || "6.6.2";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -884,9 +884,77 @@ function buildPreloadSnippet(resourcesDir = RESOURCES_SRC_DIR, pluginMeta = read
     `_ipc.on("agy-studio:os-summon", (_event, payload) => { try { if (typeof _studioPanel.handleOsSummon === "function") _studioPanel.handleOsSummon(payload); } catch (_e) {} });`,
     `_ipc.on("agy-studio:update-status", (_event, payload) => { try { _studioPanel.applyUpdateStatus(payload); } catch (_e) {} });`,
     `_ipc.on("agy-studio:plugin-removed", () => { try { if (typeof _studioPanel.destroy === "function") _studioPanel.destroy(); } catch (_e) {} try { if (typeof _translator.setCustomLabels === "function") _translator.setCustomLabels([]); if (typeof _translator.setGreetingConfig === "function") _translator.setGreetingConfig({ enabled: false }); if (typeof _translator.setLocale === "function") _translator.setLocale("en"); if (typeof _translator.destroy === "function") _translator.destroy(); } catch (_e) {} try { if (_webFrame && typeof _webFrame.setZoomFactor === "function") _webFrame.setZoomFactor(1); } catch (_e) {} try { if (_webFrame && typeof _webFrame.executeJavaScript === "function") _webFrame.executeJavaScript("try{if(window.__RUDEX_VOICE_PATCH__){if(typeof window.__RUDEX_VOICE_PATCH__.disable==='function'){window.__RUDEX_VOICE_PATCH__.disable();}else{window.__RUDEX_VOICE_PATCH__.enabled=false;window.__RUDEX_VOICE_PATCH__.disabled=true;}}window.postMessage({__rudexVoice:'disable-all'},'*');}catch(_e){}").catch(() => {}); } catch (_e) {} });`,
-    `const _bootRudex = () => { try { if (_bootState && !_earlyThemeRanWithShell && typeof _studioPanel.bootEarlyTheme === "function") { _earlyThemeRanWithShell = Boolean(document.head && document.body); _studioPanel.bootEarlyTheme(); } } catch (_e) {} try { _translator.init(); } catch (_e) {} try { _studioPanel.init(); } catch (_e) {} };`,
+    `const _bootRudex = () => { try { if (_bootState && !_earlyThemeRanWithShell && typeof _studioPanel.bootEarlyTheme === "function") { _earlyThemeRanWithShell = Boolean(document.head && document.body); _studioPanel.bootEarlyTheme(); } } catch (_e) {} try { _translator.init(); } catch (_e) {} try { _studioPanel.init(); } catch (_e) { globalThis.__RUDEX_PRELOAD_ERROR__ = String((_e && _e.message) || _e || "studio_init_error"); } };`,
     `if (document.readyState === "loading") { if (document.documentElement) { try { _translator.init(); } catch (_e) {} } document.addEventListener("DOMContentLoaded", _bootRudex, { once: true }); } else { _bootRudex(); }`,
-    `} catch (err) { console.error("[Rudex] Preload initialization failed:", err); }`,
+    `} catch (err) { globalThis.__RUDEX_PRELOAD_ERROR__ = String((err && err.message) || err || "preload_error"); console.error("[Rudex] Preload initialization failed:", err); }`,
+    `})();`,
+    // Isolated fail-safe updater/recovery pill: zero coupling to studio-panel.js.
+    // Dormant (0 DOM nodes) whenever Studio mounts normally; activates ONLY if Studio threw or failed to mount.
+    `;(() => {`,
+    `"use strict";`,
+    `try {`,
+    `const _ipc = (typeof electron_1 !== "undefined" && electron_1 && electron_1.ipcRenderer) || (typeof require === "function" ? require("electron").ipcRenderer : null);`,
+    `if (!_ipc || typeof document === "undefined") return;`,
+    `const _proto = typeof window !== "undefined" && window.location && typeof window.location.protocol === "string" ? window.location.protocol : "";`,
+    `if (/^(data:|about:)$/i.test(_proto)) return;`,
+    `let _disabled = false;`,
+    `try { if (_ipc.sendSync("agy-i18n:get-locale-sync") === "__disabled__") _disabled = true; } catch (_e) {}`,
+    `if (_disabled) return;`,
+    `let _fsHost = null;`,
+    `const _removeFs = () => { _disabled = true; try { if (_fsHost && _fsHost.parentNode) _fsHost.parentNode.removeChild(_fsHost); } catch (_e) {} _fsHost = null; };`,
+    `_ipc.on("agy-studio:plugin-removed", _removeFs);`,
+    `const _isRu = (() => { try { const l = _ipc.sendSync("agy-i18n:get-locale-sync"); if (l === "en") return false; if (l === "ru") return true; } catch (_e) {} try { return /^ru(?:[-_]|$)/i.test(String(navigator.language || "")); } catch (_e) { return false; } })();`,
+    `const _mountFailsafe = () => {`,
+    `  if (_disabled || _fsHost || globalThis.__RUDEX_STUDIO_MOUNTED__ || globalThis.__RUDEX_STUDIO_REMOVED__) return;`,
+    `  const parent = document.body || document.documentElement;`,
+    `  if (!parent || typeof document.createElement !== "function") return;`,
+    `  const host = document.createElement("div");`,
+    `  host.id = "rudex-failsafe-host";`,
+    `  host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483000;all:initial;";`,
+    `  const root = typeof host.attachShadow === "function" ? host.attachShadow({ mode: "open" }) : host;`,
+    `  const style = document.createElement("style");`,
+    `  style.textContent = ".rx-fs{position:fixed;right:16px;bottom:16px;z-index:2147483000;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:12px;background:#171a23;color:#eef1f7;border:1px solid rgba(217,119,87,.55);box-shadow:0 10px 28px rgba(0,0,0,.45);font:600 12px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}.rx-fs.has-upd{border-color:rgba(52,211,153,.65);}.rx-fs button{appearance:none;border:1px solid #30374a;background:#232838;color:#eef1f7;border-radius:8px;padding:5px 9px;font:600 11.5px/1.2 inherit;cursor:pointer;}.rx-fs button.pri{background:#d97757;border-color:#d97757;color:#111;}.rx-fs button.x{border:none;background:transparent;color:#9aa3b5;padding:2px 5px;font-size:14px;}";`,
+    `  const box = document.createElement("div");`,
+    `  box.className = "rx-fs";`,
+    `  const lbl = document.createElement("span");`,
+    `  lbl.textContent = _isRu ? "Rudex · Режим восстановления UI" : "Rudex · UI Recovery Mode";`,
+    `  const btnUpd = document.createElement("button");`,
+    `  btnUpd.className = "pri";`,
+    `  btnUpd.style.display = "none";`,
+    `  const btnRec = document.createElement("button");`,
+    `  btnRec.textContent = _isRu ? "Центр обновлений" : "Update Center";`,
+    `  btnRec.addEventListener("click", () => { try { _ipc.invoke("agy-studio:open-recovery-ui"); } catch (_e) {} });`,
+    `  const btnX = document.createElement("button");`,
+    `  btnX.className = "x";`,
+    `  btnX.textContent = "\\u00d7";`,
+    `  btnX.addEventListener("click", _removeFs);`,
+    `  box.appendChild(lbl); box.appendChild(btnUpd); box.appendChild(btnRec); box.appendChild(btnX);`,
+    `  root.appendChild(style); root.appendChild(box);`,
+    `  parent.appendChild(host);`,
+    `  _fsHost = host;`,
+    `  try {`,
+    `    Promise.resolve(_ipc.invoke("agy-studio:check-updates", { manual: false })).then((res) => {`,
+    `      if (!_fsHost || !res || !res.available || !res.remote || !res.remote.version) return;`,
+    `      const v = String(res.remote.version).replace(/^v/i, "");`,
+    `      box.className = "rx-fs has-upd";`,
+    `      lbl.textContent = _isRu ? ("Rudex · Доступна v" + v) : ("Rudex · v" + v + " available");`,
+    `      btnUpd.textContent = _isRu ? "Обновить" : "Update";`,
+    `      btnUpd.style.display = "";`,
+    `      btnUpd.onclick = () => { btnUpd.disabled = true; btnUpd.textContent = _isRu ? "Обновление…" : "Updating…"; try { _ipc.invoke("agy-studio:install-update"); } catch (_e) {} };`,
+    `    }).catch(() => {});`,
+    `  } catch (_e) {}`,
+    `};`,
+    `const _scheduleFs = () => {`,
+    `  if (typeof setTimeout !== "function") return;`,
+    `  if (globalThis.__RUDEX_PRELOAD_ERROR__) { setTimeout(_mountFailsafe, 1200); return; }`,
+    `  setTimeout(() => {`,
+    `    if (_disabled || globalThis.__RUDEX_STUDIO_MOUNTED__ || globalThis.__RUDEX_STUDIO_REMOVED__) return;`,
+    `    const txt = document.body ? String(document.body.textContent || "").trim() : "";`,
+    `    if (globalThis.__RUDEX_PRELOAD_ERROR__ || txt.length > 80) _mountFailsafe();`,
+    `  }, 15000);`,
+    `};`,
+    `if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", _scheduleFs, { once: true }); else _scheduleFs();`,
+    `} catch (_fsErr) {}`,
     `})();`,
     "// === RUDEX_I18N_END ===",
   ].join("\n\n");
@@ -1944,7 +2012,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.6.1";
+    let pkgVer = "6.6.2";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -2852,6 +2920,60 @@ function escapeJScriptString(val) {
     .replace(/[^\x20-\x7E]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+function hasUninstallTombstone(opts = {}) {
+  try {
+    const tombs = resolveWatcherTombstonePaths(path.join(SCRIPTS_SRC_DIR, "install.js"), opts);
+    if (tombs.pluginTomb && fs.existsSync(tombs.pluginTomb)) return true;
+    if (tombs.udTomb && fs.existsSync(tombs.udTomb)) return true;
+  } catch (_e) {}
+  return false;
+}
+
+function spawnRecoveryHelperDetached(extraArgs, info) {
+  if (process.env.RUDEX_SKIP_RECOVERY_NOTIFY === "1" || process.env.NODE_TEST_CONTEXT) return false;
+  try {
+    const recoveryJs = path.join(SCRIPTS_SRC_DIR, "rudex-recovery.js");
+    if (!fs.existsSync(recoveryJs)) return false;
+    const userDataDir = getUserDataDir();
+    const childEnv = Object.assign({}, process.env, {
+      ELECTRON_RUN_AS_NODE: "1",
+      ELECTRON_NO_ASAR: "1",
+      AGY_STUDIO_USER_DATA: userDataDir,
+      RUDEX_PLUGIN_DIR: PLUGIN_ROOT,
+    });
+    if (info && info.resourcesDir) childEnv.ANTIGRAVITY_RESOURCES_DIR = info.resourcesDir;
+    const argsList = [recoveryJs].concat(Array.isArray(extraArgs) ? extraArgs : []);
+    if (process.platform === "win32") {
+      try {
+        const updaterCore = require("./updater-core.js");
+        if (updaterCore && typeof updaterCore.spawnSilentWindowsCommand === "function") {
+          const ok = updaterCore.spawnSilentWindowsCommand(process.execPath, argsList, {
+            env: childEnv,
+            envPatch: {
+              ELECTRON_RUN_AS_NODE: "1",
+              ELECTRON_NO_ASAR: "1",
+              AGY_STUDIO_USER_DATA: userDataDir,
+              RUDEX_PLUGIN_DIR: PLUGIN_ROOT,
+              ANTIGRAVITY_RESOURCES_DIR: (info && info.resourcesDir) || "",
+            },
+          });
+          if (ok) return true;
+        }
+      } catch (_wErr) {}
+    }
+    const child = spawn(process.execPath, argsList, {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env: childEnv,
+    });
+    if (child && typeof child.unref === "function") child.unref();
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
 /**
  * Spawns a detached, delayed Antigravity restart helper (explicit CLI `--relaunch` only).
  * Always waits `delaySec` (2..30, default 5) so the caller can finish printing/flushing output first.
@@ -2863,7 +2985,27 @@ function scheduleDetachedRelaunch(opts = {}) {
   const info = opts.info || detectAntigravity();
   const exePath = String(opts.exePath || (info && info.exePath) || "").trim();
   const appBundlePath = String(opts.appBundlePath || (info && info.appBundlePath) || "").trim();
-  const activatorPath = String(opts.activatorPath || "").trim();
+  let activatorPath = String(opts.activatorPath || "").trim();
+  // Auto-arm atomic staged-patch activation on explicit --relaunch if resources/app is already staged beside stock app.asar
+  const hasStagedPatchPending = Boolean(
+    info &&
+    info.found &&
+    info.asarPath &&
+    info.appDir &&
+    fs.existsSync(info.asarPath) &&
+    fs.existsSync(path.join(info.appDir, PATCH_META_FILENAME)) &&
+    Array.isArray(info.backups) &&
+    info.backups.length > 0 &&
+    !hasUninstallTombstone(opts.userDataDir ? { userDataDir: opts.userDataDir } : {})
+  );
+  if (!activatorPath && platform === "win32" && hasStagedPatchPending) {
+    try {
+      activatorPath = writeApplyRestartCmd(info, {
+        outPath: path.join(os.tmpdir(), `rudex-activate-${Date.now()}.cmd`),
+        removeAsar: true,
+      }) || "";
+    } catch (_actErr) {}
+  }
   const rawResume = String(opts.resumeChat || "").trim();
   const resumeId = rawResume.toLowerCase() === "auto"
     ? String((opts.env || process.env).ANTIGRAVITY_CONVERSATION_ID || "").trim().toLowerCase()
@@ -2922,10 +3064,13 @@ function scheduleDetachedRelaunch(opts = {}) {
     }
     return { ok: true, delaySec, pid, scriptPath, resumeChat: resumePath ? resumeId : "" };
   }
+  const posixRetireAsar = hasStagedPatchPending && info && info.asarPath
+    ? `if [ -d ${posixShellQuote(info.appDir)} ] && [ -f ${posixShellQuote(info.asarPath)} ]; then rm -f ${posixShellQuote(info.asarPath)} >/dev/null 2>&1 || true; fi; `
+    : "";
   const shCmd = platform === "darwin"
-    ? `sleep ${delaySec}; osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || osascript -e 'tell application "Google Antigravity" to quit' >/dev/null 2>&1 || true; i=0; while [ "$i" -lt 20 ] && { pgrep -x Antigravity >/dev/null 2>&1 || pgrep -x "Google Antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravi" >/dev/null 2>&1; }; do sleep 0.5; i=$((i+1)); done; pkill -KILL -x Antigravity >/dev/null 2>&1 || true; pkill -KILL -x "Google Antigravity" >/dev/null 2>&1 || true; pkill -KILL -x "Google Antigravi" >/dev/null 2>&1 || true; sleep 0.5; open -a ${posixShellQuote(appBundlePath || "Antigravity")} >/dev/null 2>&1 || true`
+    ? `sleep ${delaySec}; osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || osascript -e 'tell application "Google Antigravity" to quit' >/dev/null 2>&1 || true; i=0; while [ "$i" -lt 20 ] && { pgrep -x Antigravity >/dev/null 2>&1 || pgrep -x "Google Antigravity" >/dev/null 2>&1 || pgrep -x "Google Antigravi" >/dev/null 2>&1; }; do sleep 0.5; i=$((i+1)); done; pkill -KILL -x Antigravity >/dev/null 2>&1 || true; pkill -KILL -x "Google Antigravity" >/dev/null 2>&1 || true; pkill -KILL -x "Google Antigravi" >/dev/null 2>&1 || true; sleep 0.5; ${posixRetireAsar}open -a ${posixShellQuote(appBundlePath || "Antigravity")} >/dev/null 2>&1 || true`
     : (exePath
-      ? `sleep ${delaySec}; pkill -TERM -x antigravity >/dev/null 2>&1 || true; pkill -TERM -x Antigravity >/dev/null 2>&1 || true; i=0; while [ "$i" -lt 16 ] && { pgrep -x antigravity >/dev/null 2>&1 || pgrep -x Antigravity >/dev/null 2>&1; }; do sleep 0.5; i=$((i+1)); done; pkill -KILL -x antigravity >/dev/null 2>&1 || true; pkill -KILL -x Antigravity >/dev/null 2>&1 || true; sleep 0.5; nohup ${posixShellQuote(exePath)} >/dev/null 2>&1 &`
+      ? `sleep ${delaySec}; pkill -TERM -x antigravity >/dev/null 2>&1 || true; pkill -TERM -x Antigravity >/dev/null 2>&1 || true; i=0; while [ "$i" -lt 16 ] && { pgrep -x antigravity >/dev/null 2>&1 || pgrep -x Antigravity >/dev/null 2>&1; }; do sleep 0.5; i=$((i+1)); done; pkill -KILL -x antigravity >/dev/null 2>&1 || true; pkill -KILL -x Antigravity >/dev/null 2>&1 || true; sleep 0.5; ${posixRetireAsar}nohup ${posixShellQuote(exePath)} >/dev/null 2>&1 &`
       : "");
   if (!shCmd) return { ok: false, error: "EXE_NOT_FOUND" };
   const child = spawn("/bin/sh", ["-c", shCmd], { detached: true, stdio: "ignore" });
@@ -3411,8 +3556,21 @@ function spawnOnExitActivatorIfNeeded(info, extraOpts = {}) {
   let hasLiveScript = false;
   try {
     const ents = fs.readdirSync(privWinDir);
-    hasLiveScript = ents.some((e) => /^rudex-on-exit-activate(?:-[0-9a-z-]+)?\.js$/i.test(e));
+    // Prune orphaned watcher/toast scripts older than 2 hours so rudex-watchers/ stays tidy
+    const nowPrune = Date.now();
     for (const ent of ents) {
+      if (!/^rudex-(?:on-exit-activate|recovery-toast)-[0-9a-z-]+\.js$/i.test(ent)) continue;
+      try {
+        const fp = path.join(privWinDir, ent);
+        const st = fs.lstatSync(fp);
+        if (!st.isSymbolicLink() && nowPrune - (st.mtimeMs || 0) > 2 * 60 * 60 * 1000) {
+          fs.unlinkSync(fp);
+        }
+      } catch (_pr) {}
+    }
+    const freshEnts = fs.readdirSync(privWinDir);
+    hasLiveScript = freshEnts.some((e) => /^rudex-on-exit-activate(?:-[0-9a-z-]+)?\.js$/i.test(e));
+    for (const ent of freshEnts) {
       if (!/^rudex-on-exit-activate(?:-[0-9a-z-]+)?\.lock$/i.test(ent)) continue;
       const existingLock = path.join(privWinDir, ent);
       const isShared = existingLock.toLowerCase() === sharedLockPath.toLowerCase();
@@ -4013,6 +4171,11 @@ function runInstall(options = {}) {
         if (spawnOnExitActivatorIfNeeded(info, { expectedAsarSize: sourceAsarSize, expectedAsarMtimeSec: sourceAsarMtimeSec })) {
           console.log("ON_EXIT_ACTIVATOR=ARMED");
         }
+        spawnRecoveryHelperDetached([
+          "--notify-staged",
+          "--app-version", String(info.appVersion || ""),
+          "--sig", String(sourceAsarSig || preSig || ""),
+        ], info);
       }
       let activatorCmdPath = "";
       if (!options.onExitActivate || options.writeRestartCmd || options.relaunch) {
@@ -4047,6 +4210,13 @@ function runInstall(options = {}) {
     if (errCode === "EACCES" || errCode === "EPERM") saveState("eacces", errMsg);
     else if (errCode === "EROFS" || errCode === "RUDEX_RO_FS" || errCode === "RUDEX_DARWIN_ASAR_FUSE") saveState("unsupported", errMsg);
     else saveState("failed", errMsg);
+    if (options.onExitActivate) {
+      spawnRecoveryHelperDetached([
+        "--notify-broken",
+        "--app-version", String((info && info.appVersion) || ""),
+        "--sig", String(preSig || ""),
+      ], info);
+    }
     throw installErr;
   } finally {
     if (fs.existsSync(stagingDir)) {
@@ -4203,6 +4373,34 @@ function main() {
   } else if (args.has("--diagnostics") || args.has("--clean-cache")) {
     runDiagnostics(args.has("--clean-cache"));
     return;
+  } else if (args.has("--check-update")) {
+    const recovery = require("./rudex-recovery.js");
+    return recovery.checkOobUpdate({ bypassCache: true }).then((res) => {
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.ok) process.exitCode = 1;
+    });
+  } else if (args.has("--recovery-ui")) {
+    const recovery = require("./rudex-recovery.js");
+    return recovery.startRecoveryServer({ openBrowser: !args.has("--no-open") }).then((srv) => {
+      console.log(`RECOVERY_UI_URL=${srv.url}`);
+    });
+  } else if (args.has("--self-update")) {
+    const recovery = require("./rudex-recovery.js");
+    return recovery.applySelfUpdate({
+      relaunch: wantRelaunch,
+      delaySec: relaunchOpts.delaySec,
+      resumeChat: relaunchOpts.resumeChat,
+    }).then((res) => {
+      if (!res || !res.ok) {
+        console.error(`STATUS=SELF_UPDATE_ERROR ${(res && res.error) || "FAILED"}`);
+        process.exit(1);
+      }
+      console.log(`SELF_UPDATED_VERSION=${res.version}`);
+      console.log(`STATUS=${res.status}`);
+      if (res.relaunch && res.relaunch.ok) {
+        console.log(`RESTART_SCHEDULED=1 DELAY=${res.relaunch.delaySec}${res.relaunch.pid ? ` PID=${res.relaunch.pid}` : ""}${res.relaunch.resumeChat ? ` RESUME_CHAT=${res.relaunch.resumeChat}` : ""}`);
+      }
+    });
   } else if (args.has("--plugin-only")) {
     const pluginMode = args.has("--mode=full") ? "full" : "plugin-only";
     syncPluginToGlobalConfig(PLUGIN_ROOT, { mode: pluginMode, uiOnly: args.has("--ui-only") });
@@ -4236,7 +4434,14 @@ function main() {
 
 if (require.main === module) {
   try {
-    main();
+    const maybePromise = main();
+    if (maybePromise && typeof maybePromise.then === "function") {
+      maybePromise.catch((err) => {
+        console.error("STATUS=ERROR");
+        console.error(err && err.stack ? err.stack : err);
+        process.exit(1);
+      });
+    }
   } catch (err) {
     console.error("STATUS=ERROR");
     console.error(err && err.stack ? err.stack : err);

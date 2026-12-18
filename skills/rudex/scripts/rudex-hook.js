@@ -2059,6 +2059,97 @@ function isReadOnlyLinuxBundlePath(resourcesDir) {
   return "";
 }
 
+function compareSemverLite(a, b) {
+  const parse = (v) => String(v || "").trim().replace(/^v/i, "").split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+function checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now) {
+  const recoveryJsPath = path.join(rudexDir, "skills", "rudex", "scripts", "rudex-recovery.js");
+  const oobPath = path.join(userDataDir, "rudex_oob_update_cache.json");
+  const oobCache = readJsonSafe(oobPath);
+  const pluginPkg = readJsonSafe(path.join(rudexDir, "plugin.json")) || {};
+  const instVer = String(pluginPkg.version || "").trim().replace(/^v/i, "");
+
+  if (
+    oobCache &&
+    oobCache.updateAvailable &&
+    oobCache.remote &&
+    typeof oobCache.remote.version === "string" &&
+    oobCache.remote.version.trim()
+  ) {
+    const remVer = oobCache.remote.version.trim().replace(/^v/i, "");
+    if ((!instVer || compareSemverLite(remVer, instVer) > 0) && oobCache.hookNotifiedVersion !== remVer) {
+      safeWriteJsonAtomic(oobPath, Object.assign({}, oobCache, { hookNotifiedVersion: remVer }));
+      const uiHint = fs.existsSync(recoveryJsPath) ? ` Или открыть автономный Центр обновлений: node "${recoveryJsPath}" --ui` : "";
+      injectSteps.push({
+        systemMessage: {
+          systemMessage: `[Rudex · Автономный центр обновлений] Интерфейс Rudex сейчас неактивен (работает стоковый app.asar), но на GitHub доступно обновление Rudex v${remVer}${instVer ? ` (установлена v${instVer})` : ""}. Установить и перезапустить: node "${installJsPath}" --self-update --relaunch --delay 5 --resume-chat auto.${uiHint}`,
+        },
+      });
+    }
+  }
+
+  if (
+    fs.existsSync(recoveryJsPath) &&
+    process.env.RUDEX_SKIP_OOB_UPDATE_CHECK !== "1" &&
+    !process.env.NODE_TEST_CONTEXT
+  ) {
+    const lastChecked = oobCache ? Number(oobCache.checkedAt) || 0 : 0;
+    if (!lastChecked || now - lastChecked >= 30 * 60 * 1000) {
+      // Touch checkedAt optimistically so concurrent hooks don't double-spawn
+      safeWriteJsonAtomic(oobPath, Object.assign({}, oobCache || {}, { checkedAt: now }));
+      try {
+        const childEnv = Object.assign({}, process.env, {
+          ELECTRON_RUN_AS_NODE: "1",
+          ELECTRON_NO_ASAR: "1",
+          ANTIGRAVITY_RESOURCES_DIR: info.resourcesDir,
+          AGY_STUDIO_USER_DATA: userDataDir,
+          RUDEX_PLUGIN_DIR: rudexDir,
+        });
+        let spawned = false;
+        if (process.platform === "win32") {
+          try {
+            const updaterCore = require("./updater-core.js");
+            if (updaterCore && typeof updaterCore.spawnSilentWindowsCommand === "function") {
+              spawned = updaterCore.spawnSilentWindowsCommand(
+                process.execPath,
+                [recoveryJsPath, "--check-bg"],
+                {
+                  env: childEnv,
+                  envPatch: {
+                    ELECTRON_RUN_AS_NODE: "1",
+                    ELECTRON_NO_ASAR: "1",
+                    ANTIGRAVITY_RESOURCES_DIR: info.resourcesDir,
+                    AGY_STUDIO_USER_DATA: userDataDir,
+                    RUDEX_PLUGIN_DIR: rudexDir,
+                  },
+                }
+              );
+            }
+          } catch {}
+        }
+        if (!spawned) {
+          const child = getChildProcess().spawn(process.execPath, [recoveryJsPath, "--check-bg"], {
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+            env: childEnv,
+          });
+          if (child && typeof child.unref === "function") child.unref();
+        }
+      } catch {}
+    }
+  }
+}
+
 function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
   if (process.env.RUDEX_SKIP_AUTO_REPATCH === "1") return;
   const eventName = String(payload && payload.hookEventName ? payload.hookEventName : "");
@@ -2119,18 +2210,47 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
     const stName = String(prev.status || "").toLowerCase();
     const ageMs = now - (Number(prev.lastAt) || 0);
     const prevAttempts = Number(prev.attempts) || 0;
-    if (stName === "staged" && (freshExitLock || ageMs < 90 * 60 * 1000)) return;
-    if (stName === "running") {
-      if (prevAttempts >= 3) return;
-      const runBackoffMs = prevAttempts <= 1 ? 2 * 60 * 1000 : 10 * 60 * 1000;
-      if (ageMs < runBackoffMs) return;
+    if (stName === "staged" && (freshExitLock || ageMs < 90 * 60 * 1000)) {
+      if (prev.stagedNotifiedSig !== sig) {
+        safeWriteJsonAtomic(statePath, Object.assign({}, prev, { stagedNotifiedSig: sig }));
+        injectSteps.push({
+          systemMessage: {
+            systemMessage: `[Rudex · Патч для Antigravity v${curVer} уже готов] После обновления Antigravity патч Rudex уже пересобран в resources/app, но текущее окно ещё запущено со стоковым app.asar. Чтобы сразу вернуть интерфейс Rudex, нужен один перезапуск Antigravity (команда: node "${installJsPath}" --relaunch --delay 5 --resume-chat auto).`,
+          },
+        });
+      }
+      checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+      return;
     }
-    if (stName === "ok" && ageMs < 10 * 60 * 1000) return;
-    if (stName === "eacces" || stName === "unsupported") return;
+    if (stName === "running") {
+      if (prevAttempts >= 3) {
+        checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+        return;
+      }
+      const runBackoffMs = prevAttempts <= 1 ? 2 * 60 * 1000 : 10 * 60 * 1000;
+      if (ageMs < runBackoffMs) {
+        checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+        return;
+      }
+    }
+    if (stName === "ok" && ageMs < 10 * 60 * 1000) {
+      checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+      return;
+    }
+    if (stName === "eacces" || stName === "unsupported") {
+      checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+      return;
+    }
     if (stName === "failed") {
-      if (prevAttempts >= 3) return;
+      if (prevAttempts >= 3) {
+        checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+        return;
+      }
       const backoffMs = prevAttempts <= 1 ? 2 * 60 * 1000 : 10 * 60 * 1000;
-      if (ageMs < backoffMs) return;
+      if (ageMs < backoffMs) {
+        checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+        return;
+      }
     }
   }
 

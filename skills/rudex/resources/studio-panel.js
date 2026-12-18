@@ -2039,7 +2039,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.6.1", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.6.2", dictEntries: 4152, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -6603,7 +6603,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.6.1";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.6.2";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6641,6 +6641,20 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.6.2": {
+      ru: [
+        { icon: "sparkles", tone: "emerald", tag: "RECOVERY", title: "Автономный центр обновлений вне app.asar", desc: "Новый модуль rudex-recovery.js работает отдельно от интерфейса Antigravity: даже при полном сбое UI открывается локальный Центр обновлений в браузере и ставит фиксы с GitHub по SHA-256." },
+        { icon: "bolt", tone: "amber", tag: "NOTIFY", title: "Нативные уведомления после обновлений хоста", desc: "После автообновления Antigravity (включая 2.42.0) Rudex сразу присылает кликабельное уведомление ОС с кнопкой перезапуска в 1 клик, а хук SessionStart больше не молчит при staged-патче." },
+        { icon: "sliders", tone: "blue", tag: "FAILSAFE", title: "Резервная кнопка обновлений и обход лимита GitHub", desc: "Изолированная мини-кнопка восстановления в preload просыпается при сбое Studio, а проверка релизов обходит HTTP 403 rate limit через web-редирект с проверкой SHA256SUMS.txt." },
+        { icon: "chip", tone: "violet", tag: "GEMINI 4", title: "Контекст Gemini 4 (512K) и иконки семейств квот", desc: "Точный размер окна 512K для Gemini 4 (Neon/Carbon/Hydrogen), кэш контекста без дублей по уровню размышлений и фирменные значки Gemini и Claude/GPT в виджетах квот." },
+      ],
+      en: [
+        { icon: "sparkles", tone: "emerald", tag: "RECOVERY", title: "Standalone Update & Recovery Center outside app.asar", desc: "New rudex-recovery.js runs completely independently of Antigravity's UI: even if a host update breaks Studio, open the browser Recovery Center to inspect status and install SHA-256 verified GitHub hotfixes." },
+        { icon: "bolt", tone: "amber", tag: "NOTIFY", title: "Clickable OS notifications after host updates", desc: "After Antigravity updates (verified on 2.42.0), Rudex fires a native OS notification with a 1-click restart button, and SessionStart hooks surface staged patches & GitHub updates instead of returning silently." },
+        { icon: "sliders", tone: "blue", tag: "FAILSAFE", title: "Isolated preload failsafe pill & GitHub 403 fallback", desc: "A zero-dependency failsafe recovery pill activates only if Studio fails to mount, while release checks bypass GitHub API 403 rate limits via verified web redirect + SHA256SUMS.txt." },
+        { icon: "chip", tone: "violet", tag: "GEMINI 4", title: "Gemini 4 512K context & quota family icons", desc: "Accurate 512K context window for Gemini 4 (Neon/Carbon/Hydrogen), reasoning-effort-agnostic context cache keys, and Gemini / Claude brand icons across quota & limits widgets." },
+      ],
+    },
     "6.6.0": {
       ru: [
         { icon: "bolt", tone: "amber", tag: "SPEED", title: "Кратное ускорение i18n, ZIP и движков", desc: "Индекс 512 динамических правил i18n (4.5×), позитивный LRU-кэш (18×), нативный zlib.crc32 (8.5×), бинарный поиск в PuppetRig2D, кэш OCR/Paint и offscreen-слой аннотатора." },
@@ -6864,7 +6878,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.6.1").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.6.2").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6906,9 +6920,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.6.1" },
+          installed: realU.installed || { version: pluginMeta.version || "6.6.2" },
           remote: {
-            version: pluginMeta.version || "6.6.1",
+            version: pluginMeta.version || "6.6.2",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6920,7 +6934,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.6.1").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.6.2").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -7605,6 +7619,17 @@ function createStudioPanel(options) {
     return out;
   }
 
+  function quotaFamilyIconHtml(famId) {
+    const st = "width:11px;height:11px;margin-right:4px;vertical-align:-1px;flex-shrink:0;display:inline-block";
+    if (famId === "claudeGpt") {
+      return `<svg class="rx-qfam is-claude" style="${st}" viewBox="0 0 24 24" aria-hidden="true"><title>Claude / GPT</title><path stroke="#d97757" stroke-width="2.6" stroke-linecap="round" fill="none" d="M12 2.5v6M12 15.5v6M2.5 12h6M15.5 12h6M5.3 5.3l4.2 4.2M14.5 14.5l4.2 4.2M18.7 5.3l-4.2 4.2M9.5 14.5l-4.2 4.2"/></svg>`;
+    }
+    if (famId === "gemini") {
+      return `<svg class="rx-qfam is-gemini" style="${st}" viewBox="0 0 24 24" aria-hidden="true"><title>Gemini</title><path fill="#7b9dff" d="M12 1.5c.6 5.7 4.8 9.9 10.5 10.5-5.7.6-9.9 4.8-10.5 10.5C11.4 16.8 7.2 12.6 1.5 12 7.2 11.4 11.4 7.2 12 1.5z"/></svg>`;
+    }
+    return "";
+  }
+
   function getActiveChatQuotaDisplay() {
     const tr = t();
     const qs = state.quotaSummary;
@@ -7625,7 +7650,9 @@ function createStudioPanel(options) {
     const fiveHour = hasReal5 ? fmt(fam.fiveHourRem) : "—";
     const week = hasRealW ? fmt(fam.weeklyRem) : "—";
     const miniText = `${tr.quotaWeekShort} ${week} · ${tr.quota5hShort} ${fiveHour}`;
-    return { fiveHour, week, miniText, chatSpendText, hasChatSpend, activeChat: ac, family: fam };
+    const famIco = quotaFamilyIconHtml(selected);
+    const miniHtml = famIco;
+    return { fiveHour, week, miniText, miniHtml, famId: selected, chatSpendText, hasChatSpend, activeChat: ac, family: fam };
   }
 
   function spNeedsRuThinking(str) {
@@ -8870,7 +8897,7 @@ function createStudioPanel(options) {
     }
     if (mf.quota) {
       const qd = getActiveChatQuotaDisplay();
-      chips.push(`<span class="metric-chip is-muted num"><span data-live="quotaMini">${escHtml(qd.miniText)}</span>${tpsQuotaLoaderMarkup(isPreview)}</span>`);
+      chips.push(`<span class="metric-chip is-muted num"><span data-live="quotaFam" style="display:inline-flex;align-items:center">${qd.miniHtml}</span><span data-live="quotaMini">${escHtml(qd.miniText)}</span>${tpsQuotaLoaderMarkup(isPreview)}</span>`);
     }
     if (mf.exportBtn) {
       const expLbl = state.exportBusy
@@ -9116,7 +9143,7 @@ function createStudioPanel(options) {
             <div class="med-quota-line">
               <span>${escHtml(isRuLoc ? "Квота (Нед / 5ч)" : "Quota (Wk / 5h)")}</span>
               <span class="med-quota-chat-right">
-                <span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
+                <span data-live="quotaFam" style="display:inline-flex;align-items:center">${qDisp.miniHtml}</span><span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
                 ${tpsQuotaLoaderMarkup(isPreview)}
               </span>
             </div>
@@ -9451,7 +9478,7 @@ function createStudioPanel(options) {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="row-title" style="font-size:12px">${escHtml(tr.quotaSectionTitle)}</span>
               <span class="layer-sep">·</span>
-              <span class="num" style="font-size:11.5px;color:var(--rx-fg-strong);font-weight:550" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
+              <span data-live="quotaFam" style="display:inline-flex;align-items:center">${qDisp.miniHtml}</span><span class="num" style="font-size:11.5px;color:var(--rx-fg-strong);font-weight:550" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
               <span class="layer-sep">·</span>
               <span style="font-size:11.5px;color:var(--rx-muted)">${escHtml(isRuLoc ? "Этот чат:" : "This chat:")}</span>
               <span class="num" style="font-size:11.5px;color:var(--rx-fg-strong);font-weight:550" data-live="chatQuotaMed">${escHtml(qDisp.chatSpendText)}</span>
@@ -12208,7 +12235,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.6.1";
+    const ver = inst.version || pluginMeta.version || "6.6.2";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -12323,6 +12350,7 @@ function createStudioPanel(options) {
               ${hasReleaseSha256 ? `<span class="nav-badge">SHA-256</span>` : ""}
               ${u.available ? `<span class="badge-active">${escHtml(tr.updateBadgeNew)}</span>` : ""}
               <button type="button" class="btn btn-sm" ${uBusy ? "disabled" : ""} data-action="check-updates">${iconSvg("reset", 12)}${escHtml(tr.updateBtnCheck)}</button>
+              <button type="button" class="btn btn-sm" data-action="open-recovery-ui" title="${escAttr(isRu ? "Открыть автономный Центр обновлений и восстановления (работает в браузере даже при сбое UI Antigravity)" : "Open standalone Update & Recovery Center (runs in browser even if Antigravity UI breaks)")}">${escHtml(isRu ? "Центр восстановления" : "Recovery Center")}</button>
               ${u.available ? `<button type="button" class="btn btn-sm btn-primary" ${uBusy ? "disabled" : ""} data-action="install-update">${iconSvg("download", 12)}${escHtml(tr.updateBtnInstallRestart)}</button>` : ""}
             </div>
           </div>
@@ -12784,7 +12812,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 19)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.6.1")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.6.2")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -14860,6 +14888,7 @@ function createStudioPanel(options) {
     const chatBadgeText = formatChatBadgeLabel();
     const qDispLive = getActiveChatQuotaDisplay();
     const qMiniText = qDispLive.miniText;
+    const qMiniHtml = qDispLive.miniHtml;
     const qChatSpendText = qDispLive.chatSpendText;
 
     const hasPendingLe = countPendingLiveEdits() > 0;
@@ -14912,6 +14941,7 @@ function createStudioPanel(options) {
         setField(liveWidget, "sparkMed", buildSparklineMarkup(tel.samples, 112, 28, "med", tel.isGenerating), true);
       }
       setField(liveWidget, "quotaMini", qMiniText, false);
+      setField(liveWidget, "quotaFam", qMiniHtml, true);
       setField(liveWidget, "quotaMed", qMiniText, false);
       if (liveWidget.quotaLoader) patchQuotaLoaders(liveWidget.quotaLoader);
       setField(liveWidget, "chatQuotaMed", qChatSpendText, false);
@@ -14961,6 +14991,7 @@ function createStudioPanel(options) {
         setField(liveModal, "sparkModal", buildSparklineMarkup(tel.samples, 560, 102, "modal", tel.isGenerating), true);
       }
       setField(liveModal, "quotaMini", qMiniText, false);
+      setField(liveModal, "quotaFam", qMiniHtml, true);
       setField(liveModal, "quotaMed", qMiniText, false);
       setField(liveModal, "chatQuotaMed", qChatSpendText, false);
       if (state.activeTab === "widgets") {
@@ -28816,6 +28847,17 @@ button[data-rudex-local-rec-mic="1"] svg {
       saveSettingsPatch({ autoCheckUpdates: state.settings.autoCheckUpdates === false });
       return;
     }
+    if (action === "open-recovery-ui") {
+      invokeIpc("agy-studio:open-recovery-ui").then((res) => {
+        if (state.destroyed) return;
+        if (res && res.ok) {
+          showActionToast(state.locale !== "en" ? "Автономный Центр обновлений открыт в браузере" : "Standalone Update Center opened in browser", "info");
+        } else {
+          showActionToast(state.locale !== "en" ? "Не удалось открыть Центр восстановления" : "Failed to open Recovery Center", "warn");
+        }
+      });
+      return;
+    }
     if (action === "check-updates") {
       const curSt = state.update && state.update.status;
       if (curSt === "checking" || curSt === "downloading" || curSt === "extracting" || curSt === "installing" || curSt === "restarting") return;
@@ -28847,7 +28889,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.6.1").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.6.2").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -33096,6 +33138,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (state.mounted || state.destroyed || !doc) return;
     const mountTarget = doc.body || doc.documentElement;
     if (!mountTarget || typeof doc.createElement !== "function") return;
+    try { if (win) win.__RUDEX_STUDIO_MOUNTED__ = true; } catch (_e) {}
 
     for (const oldId of ["rudex-studio-host", "agy-ru-studio-host"]) {
       const existing = typeof doc.getElementById === "function" ? doc.getElementById(oldId) : null;
@@ -34223,6 +34266,7 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function destroy() {
     state.destroyed = true;
+    try { if (win) win.__RUDEX_STUDIO_REMOVED__ = true; } catch (_e) {}
     dataUrlSigCache.clear();
     unsentSupplements.clear();
     unsavedCharacters.clear();

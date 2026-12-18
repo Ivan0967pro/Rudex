@@ -6209,7 +6209,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.6.1");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.6.2");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -10242,6 +10242,7 @@ function handlePluginRemovedLive(opts = {}) {
       /^rudex-update-restart-[^\\/]+\.(?:cmd|js)$/i,
       /^rudex-restart-[^\\/]+\.js$/i,
       /^rudex-bg-[^\\/]+\.js$/i,
+      /^rudex-recovery-toast-[^\\/]+\.js$/i,
     ];
     for (const wDir of [tmpDir, userDataDir, userDataDir ? path.join(userDataDir, "rudex-watchers") : ""]) {
       if (!wDir) continue;
@@ -10274,6 +10275,8 @@ function handlePluginRemovedLive(opts = {}) {
       userDataDir ? path.join(userDataDir, "rudex_os_summon_agent.json") : "",
       userDataDir ? path.join(userDataDir, "rudex_auto_repatch.json") : "",
       userDataDir ? path.join(userDataDir, "rudex_repatch_state.json") : "",
+      userDataDir ? path.join(userDataDir, "rudex_oob_update_cache.json") : "",
+      userDataDir ? path.join(userDataDir, "rudex_recovery_notify_state.json") : "",
       userDataDir ? path.join(userDataDir, "rudex_resume_chat.json") : "",
       userDataDir ? path.join(userDataDir, "studio_os_anchors.json") : "",
       userDataDir ? path.join(userDataDir, "studio_persona_anchors.json") : "",
@@ -11777,7 +11780,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.6.1",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.6.2",
         outPath,
       });
       return res;
@@ -12501,6 +12504,41 @@ function registerI18nIpc() {
     return { ok: !failed, error: failed ? "CLEAR_FAILED" : "", ...liveEditView(items, key) };
   });
   handleTrustedStudioIpc("agy-studio:get-update-state", () => getPublicUpdateState());
+  handleTrustedStudioIpc("agy-studio:open-recovery-ui", () => {
+    if (globalThis.__RUDEX_DISABLED__ || pluginRemovedLive) {
+      return { ok: false, error: "RUDEX_DISABLED" };
+    }
+    try {
+      const pluginDir = path.join(getPluginsBaseDir(), "rudex");
+      const recoveryJs = path.join(pluginDir, "skills", "rudex", "scripts", "rudex-recovery.js");
+      if (!fs.existsSync(recoveryJs)) {
+        return { ok: false, error: "RECOVERY_SCRIPT_MISSING" };
+      }
+      const lst = fs.lstatSync(recoveryJs);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        return { ok: false, error: "RECOVERY_SCRIPT_UNSAFE" };
+      }
+      const udDir = (() => { try { return app && typeof app.getPath === "function" ? app.getPath("userData") : ""; } catch { return ""; } })();
+      const resDir = process.resourcesPath || path.resolve(__dirname, "..", "..");
+      const childEnv = Object.assign({}, process.env, {
+        ELECTRON_RUN_AS_NODE: "1",
+        ELECTRON_NO_ASAR: "1",
+        ANTIGRAVITY_RESOURCES_DIR: resDir,
+        RUDEX_PLUGIN_DIR: pluginDir,
+      });
+      if (udDir) childEnv.AGY_STUDIO_USER_DATA = udDir;
+      const child = spawn(process.execPath, [recoveryJs, "--ui"], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        env: childEnv,
+      });
+      if (child && typeof child.unref === "function") child.unref();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
   handleTrustedStudioIpc("agy-studio:check-updates", async (_event, payload) => {
     const manual = !payload || payload.manual !== false;
     return runUpdateCheck({ force: manual });

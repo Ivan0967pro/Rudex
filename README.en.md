@@ -5,7 +5,7 @@
   <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.6.1-d97757?style=flat-square" alt="Version 6.6.1" height="20" />
+    <img src="https://img.shields.io/badge/version-6.6.2-d97757?style=flat-square" alt="Version 6.6.2" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -23,7 +23,7 @@
     <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v661">v6.6.1</a> · <a href="#whats-new-in-v660">v6.6.0</a>
+    <a href="#whats-new-in-v662">v6.6.2</a> · <a href="#whats-new-in-v661">v6.6.1</a> · <a href="#whats-new-in-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -241,6 +241,13 @@ Before touching anything, the installer preserves `app.asar.orig-<version>`. Run
 </details>
 
 ---
+
+## What's New in v6.6.2
+
+- **Standalone Update & Recovery Center (`rudex-recovery.js`)**: runs 100% outside `app.asar` and Studio UI (local `127.0.0.1` web UI with token/Host/Origin guards, plus `install.js --self-update` / `--recovery-ui`) so users can always see GitHub updates and apply SHA-256 verified hotfixes even if an Antigravity update breaks the UI completely.
+- **Native OS notifications & zero-race activation after host updates (verified on Antigravity 2.42.0)**: after an Antigravity update stages a patch, Rudex fires a clickable native OS notification with a 1-click restart button, `install.js --relaunch` atomically retires stock `app.asar`, and `rudex-hook.js` surfaces staged patches and GitHub updates instead of returning silently.
+- **Isolated preload failsafe pill & GitHub API 403 fallback (`install.js`, `updater-core.js`)**: a zero-dependency failsafe recovery badge activates only if `studio-panel.js` throws or fails to mount; `checkRemoteRelease` bypasses unauthenticated GitHub API rate limits via verified web redirect + `SHA256SUMS.txt`.
+- **Gemini 4 512K context window & quota family icons (`rudex-optimizer.js`, `rudex-v5-core.js`, `studio-panel.js`)**: recognizes 512K context for Gemini 4 (Neon/Carbon/Hydrogen), strips reasoning effort suffixes (`xhigh`/`Medium`) from context cache keys, and adds Gemini and Claude/GPT brand icons across quota and limits widgets.
 
 ## What's New in v6.6.1
 

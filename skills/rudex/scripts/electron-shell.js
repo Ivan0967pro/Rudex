@@ -118,6 +118,8 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "rudex_os_summon_agent.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_auto_repatch.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_repatch_state.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_oob_update_cache.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_recovery_notify_state.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_os_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_persona_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_agent_anchors.json") : "",

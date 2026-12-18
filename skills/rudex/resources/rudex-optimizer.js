@@ -5912,15 +5912,18 @@ function patchAntigravityMainBundle(rawSrc) {
   const fallbackBlock =
     `function ${fnName}({conversationId:${idVar},rudexModel:_rxM}){${bodyBeforeNull}` +
     `var _rxEl=globalThis.__rudexModelTriggerEl;if(!_rxEl||!_rxEl.isConnected){_rxEl=typeof document!=="undefined"&&typeof document.querySelector==="function"?(globalThis.__rudexModelTriggerEl=document.querySelector('[data-testid="model-selector-trigger"]')):null;}` +
-    `var _rxDomL=_rxEl?String(_rxEl.textContent||"").trim().toLowerCase():"";` +
-    `var _rxBaseK=String((_rxM&&(_rxM.label||_rxM.modelId))||"").trim().toLowerCase();` +
+    // Reasoning effort ("(xhigh)", "Средний", ...) never changes the context window: strip it from cache keys.
+    `var _rxNk=function(s){return String(s||"").toLowerCase().replace(/\\s*\\([^)]*?(?:high|medium|low|minimal|auto|сверх|высок|средн|низк|авто)[^)]*\\)/g,"").replace(/\\s+(?:сверхвысокий|высокий|средний|низкий|авто|xhigh|extra\\s*high|high|medium|low|minimal|thinking|fast)(?=$|\\s|\\))/g,"").replace(/\\s+/g," ").trim();};` +
+    `var _rxDomL=_rxEl?_rxNk(_rxEl.textContent):"";` +
+    `var _rxBaseK=_rxNk(_rxM&&(_rxM.label||_rxM.modelId));` +
     `var _rxTagM=/\\b([12]m|\\d{2,4}k)\\b/i.exec(_rxDomL);` +
     `var _rxK=_rxBaseK?(_rxTagM&&!_rxBaseK.includes(_rxTagM[1])?_rxBaseK+"|"+_rxTagM[1]:_rxBaseK):_rxDomL;` +
     `var _rxC=globalThis.__rudexCtxMaxCache||(globalThis.__rudexCtxMaxCache=(()=>{try{var p=JSON.parse(localStorage.getItem("rudex.ctxMaxByModel")||"{}");return p&&typeof p==="object"&&!Array.isArray(p)?p:{}}catch(_e){return{}}})());` +
     `if(${sumVar}&&${sumVar}.maxTokens>0&&_rxK&&_rxC[_rxK]!==${sumVar}.maxTokens){var _rxKs=Object.keys(_rxC);if(_rxKs.length>=64){delete _rxC[_rxKs[0]];}_rxC[_rxK]=${sumVar}.maxTokens;try{localStorage.setItem("rudex.ctxMaxByModel",JSON.stringify(_rxC))}catch(_e){}}` +
     `if(!${sumVar}){var _rxT=(_rxK&&_rxC[_rxK]>0)?_rxC[_rxK]:(_rxBaseK&&_rxC[_rxBaseK]>0?_rxC[_rxBaseK]:0);` +
+    `if(!_rxT){for(var _rxCk in _rxC){var _rxCn=_rxNk(_rxCk);if(_rxC[_rxCk]>0&&_rxCn&&(_rxCn===_rxK||_rxCn===_rxBaseK)){_rxT=_rxC[_rxCk];break;}}}` +
     `if(!_rxT){var _rxL=_rxDomL||_rxBaseK;var _rxMm=/\\b([12])m\\b/i.exec(_rxL),_rxKm=/\\b(\\d{2,4})k\\b/i.exec(_rxL);` +
-    `_rxT=_rxMm?parseInt(_rxMm[1],10)*1e6:(_rxKm&&parseInt(_rxKm[1],10)>=32&&parseInt(_rxKm[1],10)<=4096?parseInt(_rxKm[1],10)*1e3:(/gemini/.test(_rxL)?(/1\\.5\\s*pro/.test(_rxL)?2e6:1e6):(/gpt-?4\\.1/.test(_rxL)?1e6:(/gpt-?5|codex/.test(_rxL)?4e5:(/grok/.test(_rxL)?256e3:(/claude|opus|sonnet|haiku|\\bo[134](?:\\b|-)/.test(_rxL)?2e5:(/gpt-?4|chatgpt|deepseek|qwen|llama|mistral/.test(_rxL)?128e3:1e6)))))));}` +
+    `_rxT=_rxMm?parseInt(_rxMm[1],10)*1e6:(_rxKm&&parseInt(_rxKm[1],10)>=32&&parseInt(_rxKm[1],10)<=4096?parseInt(_rxKm[1],10)*1e3:(/gemini[\\s-]*4(?![.\\d])/.test(_rxL)?512e3:/gemini/.test(_rxL)?(/1\\.5\\s*pro/.test(_rxL)?2e6:1e6):(/gpt-?4\\.1/.test(_rxL)?1e6:(/gpt-?5|codex/.test(_rxL)?4e5:(/grok/.test(_rxL)?256e3:(/claude|opus|sonnet|haiku|\\bo[134](?:\\b|-)/.test(_rxL)?2e5:(/gpt-?4|chatgpt|deepseek|qwen|llama|mistral/.test(_rxL)?128e3:1e6)))))));}` +
     `${sumVar}={usedTokens:0,maxTokens:_rxT,usedFraction:0,instructionTokens:0,conversationTokens:0,freeTokens:_rxT,compactedSinceLastCall:!1};}`;
 
   let out = rawSrc.slice(0, winStart + fm.index) + fallbackBlock + rawSrc.slice(winStart + fm.index + fm[0].length);

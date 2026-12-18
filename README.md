@@ -5,7 +5,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.6.1-d97757?style=flat-square" alt="Version 6.6.1" height="20" />
+    <img src="https://img.shields.io/badge/version-6.6.2-d97757?style=flat-square" alt="Version 6.6.2" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -24,7 +24,7 @@
     <a href="#удаление-и-cli">CLI и удаление</a> ·
     <a href="SECURITY.ru.md">Безопасность</a> ·
     <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
-    <a href="#что-нового-в-v661">v6.6.1</a> · <a href="#что-нового-в-v660">v6.6.0</a>
+    <a href="#что-нового-в-v662">v6.6.2</a> · <a href="#что-нового-в-v661">v6.6.1</a> · <a href="#что-нового-в-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -324,6 +324,13 @@ node skills/rudex/scripts/install.js --dry-run
 </details>
 
 ---
+
+## Что нового в v6.6.2
+
+- **Автономный Центр обновлений и восстановления (`rudex-recovery.js`)**: работает полностью независимо от `app.asar` и UI Studio (в браузере на `127.0.0.1` с проверкой токена/Host/Origin, либо через `install.js --self-update` / `--recovery-ui`), чтобы вы всегда видели доступные фиксы с GitHub и могли обновиться в 1 клик даже если обновление Antigravity полностью сломает интерфейс.
+- **Мгновенные нативные уведомления и активация после обновлений Antigravity (проверено на 2.42.0)**: после автообновления хоста Rudex больше не молчит — присылает кликабельное уведомление ОС с кнопкой перезапуска в 1 клик, `install.js --relaunch` атомарно активирует staged-патч без гонок, а `rudex-hook.js` сразу сообщает о готовом патче и доступных фиксах на GitHub.
+- **Изолированный failsafe-виджет в `preload.js` и обход лимита GitHub API (HTTP 403)**: если `studio-panel.js` выбросит ошибку или не смонтируется, в углу просыпается независимая мини-кнопка восстановления и обновлений; проверка релизов в `updater-core.js` при rate limit автоматически переходит на web-редирект GitHub с полной криптографической проверкой `SHA256SUMS.txt`.
+- **Окно контекста Gemini 4 (512K) и фирменные иконки квот (`rudex-optimizer.js`, `rudex-v5-core.js`, `studio-panel.js`)**: распознаётся контекст 512K для Gemini 4 (Neon/Carbon/Hydrogen), из ключей кэша контекста очищается уровень размышлений (`xhigh`/`Средний`), а в виджетах лимитов и квот появились значки семейств Gemini и Claude/GPT.
 
 ## Что нового в v6.6.1
 

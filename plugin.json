@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "rudex",
   "displayName": "Rudex",
-  "version": "6.6.1",
+  "version": "6.6.2",
   "description": "All-in-one Studio for Google Antigravity 2.0 (Windows, macOS, Linux): 19 themes, Claude/Codex/OpenCode UI styles, wallpapers, Element Inspector, real Quota/TPS widgets, Live Edits, drafts, screenshot annotator, RU/EN i18n, opt-in MCP & video editing studio.",
   "logo": "assets/logo.svg",
   "author": {

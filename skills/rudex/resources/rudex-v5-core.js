@@ -527,7 +527,10 @@ function rv5ResolveModelContextWindow(rawModelName) {
   }
 
   if (!explicit) {
-    if (/gemini/.test(low)) {
+    if (/gemini[\s-]*4(?![.\d])/.test(low)) {
+      // Gemini 4 Neon / Carbon / Hydrogen: server reports 512K context window
+      maxTokens = 512000;
+    } else if (/gemini/.test(low)) {
       maxTokens = /1\.5\s*pro/.test(low) ? 2000000 : 1000000;
     } else if (/claude|opus|sonnet|haiku/.test(low)) {
       maxTokens = 200000;
@@ -825,6 +828,16 @@ function rv5HexToRgba(hex, pct) {
  * Render standalone "Only Limits" screen widget HTML.
  * Pass isPreview=true inside Settings tab to render sample preview cleanly.
  */
+function rv5FamilyIconSvg(famId, size) {
+  const s = Number(size) > 0 ? Number(size) : 12;
+  if (famId === "claudeGpt") {
+    // Claude-style 8-ray burst (brand orange)
+    return `<svg class="rx-lim-fam-ico is-claude" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true"><g stroke="#d97757" stroke-width="2.6" stroke-linecap="round"><path d="M12 2.5v6M12 15.5v6M2.5 12h6M15.5 12h6M5.3 5.3l4.2 4.2M14.5 14.5l4.2 4.2M18.7 5.3l-4.2 4.2M9.5 14.5l-4.2 4.2"/></g></svg>`;
+  }
+  // Gemini 4-point sparkle (brand blue→violet gradient)
+  return `<svg class="rx-lim-fam-ico is-gemini" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="rxLimGemGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#a56bff"/></linearGradient></defs><path fill="url(#rxLimGemGrad)" d="M12 1.5c.6 5.7 4.8 9.9 10.5 10.5-5.7.6-9.9 4.8-10.5 10.5C11.4 16.8 7.2 12.6 1.5 12 7.2 11.4 11.4 7.2 12 1.5z"/></svg>`;
+}
+
 function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, isPreview) {
   const cfg = rv5NormalizeLimitsWidget(cfgRaw);
   const qs = quotaSummary && typeof quotaSummary === "object" ? quotaSummary : {};
@@ -970,7 +983,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
     const r5 = !isPillMode && cfg.showResetTimer && d.fiveHourReset ? 1 : 0;
     return `${r.id}:${sw}${s5}${rw}${r5}`;
   }).join(",");
-  const structKey = `${effLayForStruct}|${stylePreset}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${customVars}|${rowStructParts}`;
+  const structKey = `${effLayForStruct}|${stylePreset}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${customVars}|${activeFam}|${rowStructParts}`;
 
   if (isPillMode) {
     const effLay = cfg.position === "inline-header" ? "inline-header" : cfg.layout;
@@ -988,7 +1001,8 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
         const c = barCol(r.data.fiveHourRem);
         parts.push(`<span class="rx-lim-kv"><i class="rx-lim-dot" data-lim-dot="${r.id}-5h" style="background:${c}"></i>${label5h} <b data-lim-val="${r.id}-5h">${fmtVal(r.data.fiveHourRem)}</b></span>`);
       }
-      return `<span class="rx-lim-fam"><strong>${rv5EscapeHtml(r.label)}</strong> ${parts.join(" · ")}</span>`;
+      const famTip = (isRu ? "Семейство моделей: " : "Model family: ") + r.label + (r.id === activeFam ? (isRu ? " (выбрано сейчас)" : " (currently selected)") : "");
+      return `<span class="rx-lim-fam${r.id === activeFam ? " is-active-fam" : ""}" title="${rv5EscapeHtml(famTip)}">${rv5FamilyIconSvg(r.id, 12)}<strong>${rv5EscapeHtml(r.label)}</strong> ${parts.join(" · ")}</span>`;
     }).join('<span class="rx-lim-sep">|</span>');
     return `
       <div class="rx-limits-box is-${rv5EscapeHtml(effLay)}${styleCls}${customCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" data-lim-struct="${rv5EscapeHtml(structKey)}" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
@@ -1031,7 +1045,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
           return `
             <div class="rx-lim-row">
               <div class="rx-lim-row-top">
-                <span class="rx-lim-name">${rv5EscapeHtml(r.label)}</span>
+                <span class="rx-lim-name${r.id === activeFam ? " is-active-fam" : ""}" title="${rv5EscapeHtml(r.id === activeFam ? (isRu ? "Выбрано сейчас" : "Currently selected") : r.label)}">${rv5FamilyIconSvg(r.id, 12)}<span>${rv5EscapeHtml(r.label)}</span></span>
                 ${rPos === "header" && combinedReset ? `<span class="rx-lim-reset">${clockIconSvg}<span data-lim-reset="${r.id}-comb">${rv5EscapeHtml(combinedReset)}</span></span>` : ""}
               </div>
               ${showWRow ? `
@@ -1135,7 +1149,7 @@ function rv5PatchLimitsWidgetDom(mountEl, cfgRaw, quotaSummary, activeModelName,
     const r5 = !isPillMode && cfg.showResetTimer && d.fiveHourReset ? 1 : 0;
     return `${r.id}:${sw}${s5}${rw}${r5}`;
   }).join(",");
-  const nextStruct = `${effLayForStruct}|${cfg.stylePreset || "auto"}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${customVars}|${rowStructParts}`;
+  const nextStruct = `${effLayForStruct}|${cfg.stylePreset || "auto"}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${customVars}|${activeFam}|${rowStructParts}`;
   if (prevStruct !== nextStruct) return false;
 
   const fmtVal = (rem) => {
@@ -2045,7 +2059,9 @@ function rv5BuildExtraShadowCss() {
 .rx-lim-body { display: flex; flex-direction: column; gap: 7px; }
 .rx-lim-row { display: flex; flex-direction: column; gap: 3px; }
 .rx-lim-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.rx-lim-name { font-weight: 600; font-size: 0.92em; }
+.rx-lim-name { font-weight: 600; font-size: 0.92em; display: inline-flex; align-items: center; gap: 5px; }
+.rx-lim-fam-ico { flex-shrink: 0; display: inline-block; vertical-align: middle; }
+.rx-lim-fam:not(.is-active-fam) .rx-lim-fam-ico, .rx-lim-name:not(.is-active-fam) .rx-lim-fam-ico { opacity: 0.55; }
 .rx-lim-reset { display: inline-flex; align-items: center; gap: 3px; font-size: 0.82em; opacity: 0.65; }
 .rx-lim-bar-line { display: grid; grid-template-columns: minmax(32px, auto) minmax(64px, 1fr) minmax(44px, auto); align-items: center; gap: 6px; }
 .rx-lim-lbl { font-size: 0.84em; opacity: 0.68; }

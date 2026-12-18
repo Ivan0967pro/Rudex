@@ -64,7 +64,7 @@ Use the canonical installed paths below (`$env:USERPROFILE\.gemini\config\plugin
   ```powershell
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --dry-run
   ```
-- **Check installation status / diagnostics / plugin-only / UI-only / cache cleanup** (`--check` and `--status` are aliases):
+- **Check installation status / diagnostics / plugin-only / UI-only / cache cleanup / standalone recovery & self-update** (`--check` and `--status` are aliases):
   ```powershell
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --check
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --status
@@ -72,6 +72,9 @@ Use the canonical installed paths below (`$env:USERPROFILE\.gemini\config\plugin
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --ui-only
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --diagnostics
   node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --clean-cache
+  node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --check-update
+  node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\install.js" --self-update --relaunch --delay 5 --resume-chat auto
+  node "$env:USERPROFILE\.gemini\config\plugins\rudex\skills\rudex\scripts\rudex-recovery.js" --ui
   ```
 - **Uninstall preview or clean removal** (removes UI + plugin/skill + `plugin_data/rudex` by default; pass `--dry-run` to inspect planned actions safely, `--keep-plugin` for UI-only rollback, or `--resources-only`; `--remove-plugin` kept as alias):
   ```powershell

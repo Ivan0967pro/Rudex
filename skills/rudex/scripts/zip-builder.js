@@ -222,7 +222,7 @@ function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
 
 function isExecutableEntryName(entryName, explicitExec) {
   if (typeof explicitExec === "boolean") return explicitExec;
-  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|prepare-s8|install|uninstall|rudex-hook|chrome-devtools-launcher)\.m?js$/i.test(entryName);
+  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|prepare-s8|install|uninstall|rudex-hook|rudex-recovery|chrome-devtools-launcher)\.m?js$/i.test(entryName);
 }
 
 function toRawBuffer(data) {
@@ -1278,7 +1278,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.6.1",
+    pluginVersion = "6.6.2",
     outPath = "",
   } = options;
 
@@ -1639,6 +1639,7 @@ const REQUIRED_RELEASE_REL_PATHS = [
   "skills/rudex/scripts/perf-cache-engine.js",
   "skills/rudex/scripts/release.js",
   "skills/rudex/scripts/rudex-hook.js",
+  "skills/rudex/scripts/rudex-recovery.js",
   "skills/rudex/scripts/thinking-translator.js",
   "skills/rudex/scripts/uninstall.js",
   "skills/rudex/scripts/updater-core.js",

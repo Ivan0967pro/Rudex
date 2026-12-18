@@ -16,6 +16,7 @@ const REPO_OWNER = "Ivan0967pro";
 const REPO_NAME = "Rudex";
 const DEFAULT_BRANCH = "main";
 const API_LATEST_RELEASE_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
+const WEB_LATEST_RELEASE_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 const RAW_MANIFEST_URL = `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${DEFAULT_BRANCH}/plugin.json`;
 const API_COMMIT_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits/${DEFAULT_BRANCH}`;
 const ATOM_FEED_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/commits/${DEFAULT_BRANCH}.atom`;
@@ -477,6 +478,10 @@ function httpGetBuffer(targetUrl, opts = {}, redirectCount = 0, prevProtocol = "
         const loc = res.headers && res.headers.location;
         if (loc && [301, 302, 303, 307, 308].includes(status)) {
           res.resume();
+          if (opts.followRedirects === false) {
+            done(null, { status, headers: res.headers || {}, body: Buffer.alloc(0) });
+            return;
+          }
           if (redirectCount >= maxRedirects) {
             done(new Error("Too many HTTP redirects"));
             return;
@@ -707,6 +712,66 @@ function parseGithubAtomFeed(xmlText) {
   };
 }
 
+async function resolveWebLatestReleaseFallback(opts = {}) {
+  const timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : 15000;
+  const webLatestUrl = opts.webReleaseLatestUrl || WEB_LATEST_RELEASE_URL;
+  const res = await httpGetBuffer(webLatestUrl, {
+    timeoutMs: Math.min(timeoutMs, 10000),
+    accept: "text/html,application/xhtml+xml,*/*",
+    followRedirects: false,
+    maxBytes: 256 * 1024,
+  });
+  if (!res || ![301, 302, 303, 307, 308].includes(res.status) || !res.headers || !res.headers.location) {
+    return null;
+  }
+  const baseParsed = parseAllowedHttpUrl(webLatestUrl);
+  const nextParsed = parseAllowedHttpUrl(new URL(String(res.headers.location), baseParsed).toString(), baseParsed.protocol, baseParsed.hostname);
+  const tagMatch = /\/releases\/tag\/([^/?#]+)$/i.exec(nextParsed.pathname || "");
+  if (!tagMatch || !tagMatch[1]) return null;
+  const tagName = decodeURIComponent(tagMatch[1]).trim();
+  const relVersion = tagName.replace(/^v/i, "").trim();
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(relVersion)) return null;
+
+  const zipName = `rudex-v${relVersion}.zip`;
+  const downloadBase = opts.webReleaseDownloadBaseUrl
+    ? String(opts.webReleaseDownloadBaseUrl).replace(/\/+$/, "")
+    : `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${encodeURIComponent(tagName)}`;
+  const archiveUrl = `${downloadBase}/${encodeURIComponent(zipName)}`;
+  const checksumUrl = `${downloadBase}/SHA256SUMS.txt`;
+
+  const sumRes = await httpGetBuffer(checksumUrl, {
+    timeoutMs: Math.min(timeoutMs, 10000),
+    accept: "text/plain, */*",
+    maxBytes: 256 * 1024,
+  });
+  if (!sumRes || sumRes.status < 200 || sumRes.status >= 300) return null;
+  const sumText = sumRes.body.toString("utf8");
+  const sums = parseSha256Sums(sumText);
+  const sha256 = sums[zipName] || sums[zipName.toLowerCase()] || "";
+  if (!/^[0-9a-f]{64}$/i.test(sha256)) return null;
+  const commitSha = extractCommitShaFromReleaseBody(sumText) || extractCommitShaFromText(sumText) || "";
+
+  return {
+    ok: true,
+    etag: "",
+    remote: {
+      version: relVersion,
+      tagName,
+      commitSha,
+      commitShort: commitSha ? commitSha.slice(0, 7) : "",
+      commitDate: "",
+      commitMessage: `Rudex ${tagName}`,
+      highlights: [],
+      htmlUrl: nextParsed.toString(),
+      archiveUrl,
+      sha256,
+      checksumUrl,
+      source: "release",
+      fallback: "web-redirect",
+    },
+  };
+}
+
 async function checkRemoteRelease(opts = {}) {
   const bypassCache = Boolean(opts.bypassCache);
   const timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : 15000;
@@ -873,6 +938,15 @@ async function checkRemoteRelease(opts = {}) {
       } else if (!canFallbackToBranch) {
         const st = relRes ? relRes.status : 0;
         const rl = parseRateLimitInfo(st, (relRes && relRes.headers) || {});
+        const allowWebFallback = relUrl === API_LATEST_RELEASE_URL || Boolean(opts.webReleaseLatestUrl);
+        if (allowWebFallback && (rl.rateLimited || st === 403 || st === 429 || st >= 500)) {
+          try {
+            const webFallback = await resolveWebLatestReleaseFallback(opts);
+            if (webFallback && webFallback.ok && webFallback.remote) {
+              return webFallback;
+            }
+          } catch (_wfErr) {}
+        }
         return {
           ok: false,
           status: st,
@@ -885,6 +959,15 @@ async function checkRemoteRelease(opts = {}) {
       }
     } catch (relErr) {
       if (!canFallbackToBranch) {
+        const allowWebFallback = relUrl === API_LATEST_RELEASE_URL || Boolean(opts.webReleaseLatestUrl);
+        if (allowWebFallback) {
+          try {
+            const webFallback = await resolveWebLatestReleaseFallback(opts);
+            if (webFallback && webFallback.ok && webFallback.remote) {
+              return webFallback;
+            }
+          } catch (_wfErr) {}
+        }
         return {
           ok: false,
           rateLimited: false,
@@ -1883,6 +1966,7 @@ module.exports = {
   REPO_NAME,
   DEFAULT_BRANCH,
   API_LATEST_RELEASE_URL,
+  WEB_LATEST_RELEASE_URL,
   RAW_MANIFEST_URL,
   API_COMMIT_URL,
   ATOM_FEED_URL,
@@ -1906,6 +1990,7 @@ module.exports = {
   evaluateUpdateAvailability,
   httpGetBuffer,
   httpDownloadToFile,
+  resolveWebLatestReleaseFallback,
   checkRemoteRelease,
   findPluginRootInDir,
   extractZipPureNode,

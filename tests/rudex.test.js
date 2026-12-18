@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.6.1");
+  assert.equal(pkg.version, "6.6.2");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -5599,7 +5599,8 @@ test("Chat tools chip visibility, opt-in model context window meter (default OFF
   // 2) Model context window resolver handles Claude, Gemini, GPT-5/Codex, and explicit 1M/200K tags
   assert.equal(v5Core.rv5ResolveModelContextWindow("Claude Opus 5.5 Низкий").maxTokens, 200000);
   assert.equal(v5Core.rv5ResolveModelContextWindow("Claude Sonnet 4.6 (1M)").maxTokens, 1000000);
-  assert.equal(v5Core.rv5ResolveModelContextWindow("Gemini 4 Neon Сверхвысокий").maxTokens, 1000000);
+  assert.equal(v5Core.rv5ResolveModelContextWindow("Gemini 4 Neon Сверхвысокий").maxTokens, 512000);
+  assert.equal(v5Core.rv5ResolveModelContextWindow("Gemini 3.1 Pro").maxTokens, 1000000);
   assert.equal(v5Core.rv5ResolveModelContextWindow("GPT-5.3 Codex High").maxTokens, 400000);
 
   // 3) Chat dock omits context pill when showContextMeter=false, and renders crisp fill bar + popover when true
@@ -11515,7 +11516,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.6.1", "plugin.json must be bumped to 6.6.1");
+  assert.equal(pkg.version, "6.6.2", "plugin.json must be bumped to 6.6.2");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14721,7 +14722,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.6.1", "plugin.json must be bumped to 6.6.1");
+  assert.equal(pluginManifest.version, "6.6.2", "plugin.json must be bumped to 6.6.2");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15356,11 +15357,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.6.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.6.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.6.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.6.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.6.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.6.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.6.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.6.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.6.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.6.2"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19079,7 +19080,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.6.1");
+  assert.equal(readiness.version, "6.6.2");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19087,7 +19088,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.6.1.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.6.2.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20902,7 +20903,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.6.1") || readmeRaw.includes("## Что нового в v6.6.1")) && readmeRaw.includes("version-6.6.1"), "README.md must include v6.6.1 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.6.2") || readmeRaw.includes("## Что нового в v6.6.2")) && readmeRaw.includes("version-6.6.2"), "README.md must include v6.6.2 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -23036,8 +23037,8 @@ test("Rudex v6.2.0 native context indicator: main.js Lyd new-chat patch, compose
     assert.equal(popupChildren[0].type, "ContextPanel");
     assert.equal(popupChildren[0].props.percent, 0);
     assert.equal(popupChildren[0].props.summary.usedTokens, 0);
-    assert.equal(popupChildren[0].props.summary.maxTokens, 1000000);
-    assert.equal(popupChildren[0].props.summary.freeTokens, 1000000);
+    assert.equal(popupChildren[0].props.summary.maxTokens, 512000);
+    assert.equal(popupChildren[0].props.summary.freeTokens, 512000);
     assert.equal(popupChildren[1].type, "QuotaPanel", "Native model-quota-panel must render inside popover on New Chat");
 
     // Active chat supplies exact server maxTokens (512K) -> rendered and cached in localStorage
@@ -24681,8 +24682,9 @@ test("v6.2.0 Audit Remediation — install.js, updater-core.js, electron-shell.j
   assert.equal(updaterCore.extractCommitShaFromReleaseBody(body), "abcdef1234567890abcdef1234567890abcdef12");
   assert.equal(updaterCore.extractCommitShaFromReleaseBody("Only random 1111111111111111111111111111111111111111 hash"), "");
 
-  // 5) Slim release ZIP < 2 MB + 54 REQUIRED_RELEASE_REL_PATHS (including rudex-seasonal.js, mcp-stdio.js, rudex-ssh, rudex-phone, rudex-edit & chrome-devtools-launcher.mjs)
-  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 54, "REQUIRED_RELEASE_REL_PATHS must track all 54 core runtime files");
+  // 5) Slim release ZIP < 2 MB + 55 REQUIRED_RELEASE_REL_PATHS (including rudex-recovery.js, rudex-seasonal.js, mcp-stdio.js, rudex-ssh, rudex-phone, rudex-edit & chrome-devtools-launcher.mjs)
+  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 55, "REQUIRED_RELEASE_REL_PATHS must track all 55 core runtime files");
+  assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/scripts/rudex-recovery.js"), "rudex-recovery.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/scripts/mcp-stdio.js"), "mcp-stdio.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/resources/rudex-seasonal.js"), "rudex-seasonal.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/ssh-engine/rudex-ssh.js"), "rudex-ssh.js must be required in release ZIP");
@@ -31160,7 +31162,7 @@ test("6.5.0 Antigravity 2.41.1 GVd context-usage-indicator (separate summary var
   assert.equal(tree.type, "Popover");
   assert.equal(tree.children[0].props["data-testid"], "context-usage-indicator");
   assert.equal(tree.children[1].children[0].props.summary.usedTokens, 0);
-  assert.equal(tree.children[1].children[0].props.summary.maxTokens, 1000000);
+  assert.equal(tree.children[1].children[0].props.summary.maxTokens, 512000);
   assert.equal(tree.children[1].children[1].props.scope, "loc:default");
 });
 
@@ -31406,4 +31408,265 @@ test("6.5.0 Account switching over Connect-WS (AuthLogout -> Login -> Account B)
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(wsSent.some((f) => /ClaimBankedQuotaReset/i.test(String(f.procedure || ""))), false, "Mutating ClaimBankedQuotaReset must never be replayed");
   assert.ok(wsSent.some((f) => /RetrieveUserQuotaSummary$/i.test(String(f.procedure || "")) && f.stream === false), "Replay must use read-only RetrieveUserQuotaSummary");
+});
+
+test("v6.6.2 Standalone Update & Recovery Center, GitHub 403 web-redirect fallback, staged hook notice, failsafe pill & Gemini 4 512K", async () => {
+  const http = require("http");
+  const recovery = require(path.join(SCRIPTS_DIR, "rudex-recovery.js"));
+  const installer = require(path.join(SCRIPTS_DIR, "install.js"));
+  const updater = require(path.join(SCRIPTS_DIR, "updater-core.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const optMod = require(path.join(RES_DIR, "rudex-optimizer.js"));
+
+  // 1) GitHub HTTP 403 rate-limit fallback via web redirect + verified SHA256SUMS.txt
+  const fakeSha = "a".repeat(64);
+  const fakeCommit = "b".repeat(40);
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/api/releases/latest") {
+      res.writeHead(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 1200) });
+      res.end('{"message":"API rate limit exceeded"}');
+      return;
+    }
+    if (req.url === "/web/releases/latest") {
+      res.writeHead(302, { Location: "/Ivan0967pro/Rudex/releases/tag/v6.9.0" });
+      res.end();
+      return;
+    }
+    if (req.url === "/dl/v6.9.0/SHA256SUMS.txt") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end(`# Commit: ${fakeCommit}\n${fakeSha}  rudex-v6.9.0.zip\n`);
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const port = srv.address().port;
+  try {
+    const fb = await updater.checkRemoteRelease({
+      bypassCache: true,
+      releaseApiUrl: `http://127.0.0.1:${port}/api/releases/latest`,
+      webReleaseLatestUrl: `http://127.0.0.1:${port}/web/releases/latest`,
+      webReleaseDownloadBaseUrl: `http://127.0.0.1:${port}/dl/v6.9.0`,
+    });
+    assert.equal(fb.ok, true, fb.error);
+    assert.equal(fb.remote.version, "6.9.0");
+    assert.equal(fb.remote.tagName, "v6.9.0");
+    assert.equal(fb.remote.sha256, fakeSha);
+    assert.equal(fb.remote.commitSha, fakeCommit);
+    assert.equal(fb.remote.source, "release");
+    assert.equal(fb.remote.fallback, "web-redirect");
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+
+  // 2) rudex-recovery.js status states, pure-ASCII WSH Toast (zero taskkill, valid Wait-Event), OOB cache & HTTP security
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v662-rec-"));
+  try {
+    const udDir = path.join(tmpDir, "ud");
+    const plugDir = path.join(tmpDir, "plug");
+    const resDir = path.join(tmpDir, "agy", "resources");
+    fs.mkdirSync(udDir, { recursive: true });
+    fs.mkdirSync(path.join(plugDir, "skills", "rudex", "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(resDir, "app"), { recursive: true });
+    fs.writeFileSync(path.join(plugDir, "plugin.json"), JSON.stringify({ name: "rudex", version: "6.6.2" }), "utf8");
+    fs.writeFileSync(path.join(plugDir, "hooks.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(plugDir, "skills", "rudex", "scripts", "install.js"), "// stub\n", "utf8");
+    fs.writeFileSync(path.join(plugDir, "skills", "rudex", "scripts", "rudex-recovery.js"), "// stub\n", "utf8");
+    fs.writeFileSync(path.join(resDir, "app.asar"), "STOCK_ASAR_BYTES", "utf8");
+    const asarSt = fs.statSync(path.join(resDir, "app.asar"));
+    const asarSig = `2.42.0:${asarSt.size}:${Math.floor(asarSt.mtimeMs / 1000)}`;
+    fs.writeFileSync(path.join(resDir, "app", "rudex-patch-meta.json"), JSON.stringify({
+      version: "6.6.2",
+      appVersion: "2.42.0",
+      sourceAsarSig: asarSig,
+    }), "utf8");
+    fs.writeFileSync(path.join(udDir, "rudex_repatch_state.json"), JSON.stringify({
+      sig: asarSig,
+      sigMs: `2.42.0:${asarSt.size}:${Math.floor(asarSt.mtimeMs)}`,
+      appVersion: "2.42.0",
+      status: "staged",
+      attempts: 0,
+      lastAt: Date.now(),
+      error: "",
+    }), "utf8");
+
+    const fakeAppInfo = {
+      found: true,
+      appVersion: "2.42.0",
+      shellVersion: "2.42.0",
+      resourcesDir: resDir,
+      asarPath: path.join(resDir, "app.asar"),
+      appDir: path.join(resDir, "app"),
+      exePath: path.join(tmpDir, "agy", "Antigravity.exe"),
+      appBundlePath: "",
+    };
+    const stStaged = recovery.getRecoveryStatus({ userDataDir: udDir, pluginDir: plugDir, appInfo: fakeAppInfo });
+    assert.equal(stStaged.state, "staged");
+    assert.equal(stStaged.installedVersion, "6.6.2");
+
+    // Pure-ASCII WSH toast validation
+    const toastWsh = recovery.buildRecoveryToastWsh({
+      title: "Rudex · Патч готов",
+      body: "Перезапустите Antigravity для v2.42.0",
+      kind: "staged",
+      isRu: true,
+      runnerExe: "C:\\Users\\Иван\\Antigravity.exe",
+      installJs: "C:\\Users\\Иван\\install.js",
+      recoveryJs: "C:\\Users\\Иван\\rudex-recovery.js",
+    });
+    assert.equal(/[^\r\n\x20-\x7E]/.test(toastWsh), false, "Recovery Toast WSH must stay pure ASCII");
+    assert.doesNotThrow(() => new vm.Script(toastWsh), "Recovery Toast WSH must be valid JScript");
+    assert.equal(/taskkill/i.test(toastWsh), false, "Recovery Toast WSH must NEVER call taskkill");
+    assert.equal(/WScript\.Quit/i.test(toastWsh), false, "Recovery Toast WSH must NEVER call WScript.Quit");
+
+    // OOB check + cache write
+    const chk = await recovery.checkOobUpdate({
+      userDataDir: udDir,
+      pluginDir: plugDir,
+      bypassCache: true,
+      checkRemoteReleaseFn: async () => ({
+        ok: true,
+        etag: '"e1"',
+        remote: { version: "6.7.0", tagName: "v6.7.0", sha256: fakeSha, archiveUrl: "https://github.com/Ivan0967pro/Rudex/releases/download/v6.7.0/rudex-v6.7.0.zip", source: "release" },
+      }),
+    });
+    assert.equal(chk.ok, true);
+    assert.equal(chk.updateAvailable, true);
+    assert.equal(chk.remote.version, "6.7.0");
+
+    // Local recovery HTTP server security (token, Host, Origin)
+    const uiSrv = await recovery.startRecoveryServer({
+      userDataDir: udDir,
+      pluginDir: plugDir,
+      appInfo: fakeAppInfo,
+      openBrowser: false,
+      idleTimeoutMs: 60000,
+    });
+    try {
+      const reqLocal = (reqPath, opts = {}) => new Promise((resolve, reject) => {
+        const r = http.request({
+          hostname: "127.0.0.1",
+          port: uiSrv.port,
+          path: reqPath,
+          method: opts.method || "GET",
+          headers: opts.headers || {},
+        }, (resp) => {
+          let b = "";
+          resp.on("data", (c) => { b += c; });
+          resp.on("end", () => resolve({ status: resp.statusCode, headers: resp.headers, body: b }));
+        });
+        r.on("error", reject);
+        if (opts.body) r.write(opts.body);
+        r.end();
+      });
+
+      const noTok = await reqLocal("/");
+      assert.equal(noTok.status, 403, "Root UI must reject missing token");
+
+      const badHost = await reqLocal(`/?token=${uiSrv.token}`, { headers: { Host: "evil.example:80" } });
+      assert.equal(badHost.status, 403, "Recovery UI must reject foreign Host header (DNS rebinding)");
+
+      const okPage = await reqLocal(`/?token=${uiSrv.token}`);
+      assert.equal(okPage.status, 200);
+      assert.ok(okPage.body.includes("Antigravity") && okPage.body.includes("6.7.0"));
+      assert.ok(String(okPage.headers["content-security-policy"] || "").includes("default-src 'none'"));
+
+      const apiNoTok = await reqLocal("/api/status");
+      assert.equal(apiNoTok.status, 403);
+
+      const apiOk = await reqLocal("/api/status", { headers: { "X-Rudex-Token": uiSrv.token } });
+      assert.equal(apiOk.status, 200);
+      const apiJson = JSON.parse(apiOk.body);
+      assert.equal(apiJson.state, "staged");
+      assert.equal(apiJson.updateAvailable, true);
+
+      const badOrigin = await reqLocal("/api/check-update", {
+        method: "POST",
+        headers: { "X-Rudex-Token": uiSrv.token, Origin: "https://attacker.example", "Content-Type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(badOrigin.status, 403, "POST endpoints must reject foreign Origin");
+    } finally {
+      await new Promise((r) => uiSrv.server.close(r));
+    }
+
+    // 3) rudex-hook.js surfaces staged patch ONCE per sig + cached OOB update ONCE per version
+    const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+    const hookRes = path.join(tmpDir, "hook-agy", "resources");
+    fs.mkdirSync(hookRes, { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "hook-agy", "version"), "44.9.1\n", "utf8");
+    const pkgBytes = Buffer.from(JSON.stringify({ name: "antigravity", version: "2.42.0" }), "utf8");
+    const hdrJson = Buffer.from(JSON.stringify({ files: { "package.json": { size: pkgBytes.length, offset: "0" } } }), "utf8");
+    const padLen = (4 - (hdrJson.length % 4)) % 4;
+    const hdrPadded = Buffer.concat([hdrJson, Buffer.alloc(padLen)]);
+    const pre = Buffer.alloc(16);
+    pre.writeUInt32LE(4, 0);
+    pre.writeUInt32LE(hdrPadded.length + 8, 4);
+    pre.writeUInt32LE(hdrPadded.length + 4, 8);
+    pre.writeUInt32LE(hdrJson.length, 12);
+    const hookAsarPath = path.join(hookRes, "app.asar");
+    fs.writeFileSync(hookAsarPath, Buffer.concat([pre, hdrPadded, pkgBytes]));
+    const hSt = fs.statSync(hookAsarPath);
+    const hSig = `2.42.0:${hSt.size}:${Math.floor(hSt.mtimeMs / 1000)}`;
+    fs.writeFileSync(path.join(udDir, "rudex_repatch_state.json"), JSON.stringify({
+      sig: hSig,
+      sigMs: `2.42.0:${hSt.size}:${Math.floor(hSt.mtimeMs)}`,
+      appVersion: "2.42.0",
+      status: "staged",
+      attempts: 0,
+      lastAt: Date.now(),
+      error: "",
+    }), "utf8");
+    const runH = () => spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify({ hookEventName: "SessionStart", conversationId: "dddd1111-2222-4333-8444-555566667777" }),
+      env: Object.assign({}, process.env, {
+        AGY_STUDIO_USER_DATA: udDir,
+        ANTIGRAVITY_RESOURCES_DIR: hookRes,
+        RUDEX_PLUGIN_DIR: plugDir,
+        RUDEX_SKIP_AUTO_REPATCH: "0",
+        RUDEX_SKIP_OOB_UPDATE_CHECK: "1",
+      }),
+      encoding: "utf8",
+    });
+    const hr1 = runH();
+    assert.equal(hr1.status, 0, hr1.stderr);
+    const ho1 = JSON.parse((hr1.stdout || "{}").trim() || "{}");
+    assert.ok(Array.isArray(ho1.injectSteps) && ho1.injectSteps.length === 2, "Staged + OOB update cache must emit both notices once");
+    assert.ok(ho1.injectSteps[0].systemMessage.systemMessage.includes("v2.42.0") && ho1.injectSteps[0].systemMessage.systemMessage.includes("--relaunch"));
+    assert.ok(ho1.injectSteps[1].systemMessage.systemMessage.includes("v6.7.0") && ho1.injectSteps[1].systemMessage.systemMessage.includes("--self-update"));
+
+    const hr2 = runH();
+    assert.equal(hr2.status, 0, hr2.stderr);
+    assert.deepEqual(JSON.parse((hr2.stdout || "{}").trim() || "{}"), {}, "Second invocation must NOT repeat already-notified staged/OOB notices");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4) Preload isolated failsafe updater pill exists and compiles cleanly
+  const preloadSnippet = installer.buildPreloadSnippet(RES_DIR);
+  assert.ok(preloadSnippet.includes("rudex-failsafe-host") && preloadSnippet.includes("agy-studio:open-recovery-ui"));
+  assert.doesNotThrow(() => new vm.Script(preloadSnippet));
+
+  // 5) Gemini 4 512K context window, reasoning-effort cache normalization & quota family icons
+  assert.equal(v5Core.rv5ResolveModelContextWindow("Gemini 4 Neon (XHigh)").maxTokens, 512000);
+  assert.equal(v5Core.rv5ResolveModelContextWindow("Gemini 4 Carbon").maxTokens, 512000);
+  assert.equal(v5Core.rv5ResolveModelContextWindow("Gemini 3.1 Pro").maxTokens, 1000000);
+  assert.equal(v5Core.rv5ResolveModelContextWindow("Gemini 1.5 Pro").maxTokens, 2000000);
+  const limHtml = v5Core.rv5BuildLimitsWidgetHtml(
+    { enabled: true, layout: "pill", showGemini: true, showClaudeGpt: true },
+    { gemini: { weeklyRem: 88, fiveHourRem: 95 }, claudeGpt: { weeklyRem: 70, fiveHourRem: 80 } },
+    "Gemini 4 Neon",
+    true,
+    false
+  );
+  assert.ok(limHtml.includes("rx-lim-fam-ico is-gemini") && limHtml.includes("rx-lim-fam-ico is-claude") && limHtml.includes("is-active-fam"));
+
+  const fakeMainBundle = [
+    `function Foo({conversationId:a}){var b=EVd(a);if(!b)return null;return H.createElement("Popover",null,H.createElement("Button",{"data-testid":"context-usage-indicator",fraction:b.usedFraction}),H.createElement("ContextPanel",{summary:b}))}`,
+    `function renderComposer(rwa,d,va){return{currentModelConfig:va,contextUsageIndicator:rwa&&d?H.createElement(Foo,{conversationId:d}):void 0};}`,
+  ].join("\n");
+  const patchedMain = optMod.patchAntigravityMainBundle(fakeMainBundle);
+  assert.equal(patchedMain.changed, true);
+  assert.ok(patchedMain.code.includes("512e3") && patchedMain.code.includes("сверхвысокий"));
 });
