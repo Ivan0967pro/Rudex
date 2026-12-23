@@ -1759,10 +1759,26 @@ function teParseColorIsLight(rawColor) {
     }
     const comps = slashParts[0].trim().split(/[\s,]+/);
     if (!comps[0]) return null;
-    const rawL = parseFloat(comps[0]);
+    const rawL = comps[0] === "none" ? 0 : parseFloat(comps[0]);
     if (!Number.isFinite(rawL)) return null;
     const L = comps[0].endsWith("%") ? rawL / 100 : rawL;
     return L > 0.65;
+  }
+
+  const csM = /^color\(\s*(?:srgb|display-p3|srgb-linear)\s+([^)]+)\s*\)$/i.exec(s);
+  if (csM) {
+    const slashParts = csM[1].split("/");
+    if (slashParts.length > 1 && teParseCssAlpha(slashParts[1]) <= 0.05) {
+      return null;
+    }
+    const comps = slashParts[0].trim().split(/[\s,]+/);
+    if (comps.length < 3) return null;
+    const parseUnit = (tok) => (tok === "none" ? 0 : (tok.endsWith("%") ? parseFloat(tok) / 100 : parseFloat(tok)));
+    const r = parseUnit(comps[0]) * 255;
+    const g = parseUnit(comps[1]) * 255;
+    const b = parseUnit(comps[2]) * 255;
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
+    return (r * 299 + g * 587 + b * 114) / 1000 > 145;
   }
 
   const hslM = /^hsla?\(\s*([^)]+)\s*\)$/i.exec(s);
@@ -1776,7 +1792,7 @@ function teParseColorIsLight(rawColor) {
     if (slashParts.length === 1 && comps.length >= 4 && teParseCssAlpha(comps[3]) <= 0.05) {
       return null;
     }
-    const l = parseFloat(comps[2]);
+    const l = comps[2] === "none" ? 0 : parseFloat(comps[2]);
     if (!Number.isFinite(l)) return null;
     return l > 55;
   }
@@ -1802,31 +1818,37 @@ function teGetAttr(el, name) {
   return typeof val === "string" ? val : "";
 }
 
+function teMatchExplicitThemeToken(rawVal) {
+  const v = String(rawVal || "").trim().toLowerCase();
+  if (!v) return null;
+  if (v === "light" || /(?:^|[-_\s])light$/.test(v)) return true;
+  if (v === "dark" || /(?:^|[-_\s])dark$/.test(v)) return false;
+  return null;
+}
+
 function detectHostIsLight(doc, win) {
   try {
     const htmlEl = doc && doc.documentElement ? doc.documentElement : null;
     const bodyEl = doc && doc.body ? doc.body : null;
 
     if (htmlEl) {
-      const htmlTheme = teGetAttr(htmlEl, "data-theme").trim().toLowerCase();
-      if (htmlTheme === "light" || teHasClass(htmlEl, "light")) return true;
-      if (htmlTheme === "dark" || teHasClass(htmlEl, "dark")) return false;
+      const htmlTheme = teMatchExplicitThemeToken(teGetAttr(htmlEl, "data-theme"));
+      if (htmlTheme !== null) return htmlTheme;
+      const htmlAgy = teMatchExplicitThemeToken(teGetAttr(htmlEl, "data-agy-theme"));
+      if (htmlAgy !== null) return htmlAgy;
+      if (teHasClass(htmlEl, "light")) return true;
+      if (teHasClass(htmlEl, "dark")) return false;
     }
 
     if (bodyEl) {
-      const bodyTheme = teGetAttr(bodyEl, "data-theme").trim().toLowerCase();
-      if (
-        bodyTheme === "light" ||
-        teHasClass(bodyEl, "light") ||
-        teHasClass(bodyEl, "vscode-light")
-      ) {
+      const bodyTheme = teMatchExplicitThemeToken(teGetAttr(bodyEl, "data-theme"));
+      if (bodyTheme !== null) return bodyTheme;
+      const bodyAgy = teMatchExplicitThemeToken(teGetAttr(bodyEl, "data-agy-theme"));
+      if (bodyAgy !== null) return bodyAgy;
+      if (teHasClass(bodyEl, "light") || teHasClass(bodyEl, "vscode-light")) {
         return true;
       }
-      if (
-        bodyTheme === "dark" ||
-        teHasClass(bodyEl, "dark") ||
-        teHasClass(bodyEl, "vscode-dark")
-      ) {
+      if (teHasClass(bodyEl, "dark") || teHasClass(bodyEl, "vscode-dark")) {
         return false;
       }
     }
@@ -2315,7 +2337,8 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   justify-content: flex-start !important;
   gap: 4px !important;
   box-sizing: border-box !important;
-  overflow: visible !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
   ${hasWallpaper ? `padding: 3px 8px !important;
   margin: 5px 0 0 0 !important;
   min-height: 34px !important;
@@ -2485,6 +2508,11 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   margin-left: auto !important;
   height: 28px !important;
   min-height: 28px !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  flex-shrink: 1 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
   display: inline-flex !important;
   align-items: center !important;
   box-sizing: border-box !important;
@@ -2520,8 +2548,11 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   border: none !important;
   box-shadow: none !important;
   color: ${fgCol} !important;
+  font-family: inherit !important;
   font-weight: 600 !important;
   font-size: 12.5px !important;
+  letter-spacing: -0.01em !important;
+  line-height: 1 !important;
   height: 28px !important;
   min-height: 28px !important;
   display: inline-flex !important;
@@ -2540,18 +2571,36 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   order: 22 !important;
   height: 28px !important;
   min-height: 28px !important;
-  padding: 0 7px !important;
   border-radius: ${btnRad(7)}px !important;
   border: 1px solid transparent !important;
   background: transparent !important;
   background-color: transparent !important;
   box-shadow: none !important;
-  color: ${mutedCol} !important;
-  font-size: 12px !important;
-  font-weight: 500 !important;
+  color: ${fgCol} !important;
+  font-family: inherit !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  line-height: 1 !important;
   display: inline-flex !important;
   align-items: center !important;
   box-sizing: border-box !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:not([data-compact="1"]) {
+  padding: 0 7px !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-compact="1"] {
+  width: 28px !important;
+  padding: 0 !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"] span,
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"] .rx-it-label {
+  font-family: inherit !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  letter-spacing: inherit !important;
+  line-height: 1 !important;
+  color: inherit !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-open="1"] {
@@ -2786,6 +2835,7 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] {
   width: 100% !important;
   max-width: 100% !important;
+  min-width: 0 !important;
   margin-left: 0 !important;
   margin-right: 0 !important;
   box-sizing: border-box !important;
@@ -2797,22 +2847,58 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
+  overflow: hidden !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  box-sizing: border-box !important;
   border-radius: ${btnRad(999)}px !important;
   border: ${noBorders ? "none" : `1px solid ${hairline}`} !important;
   background-color: ${surfaceSoft} !important;
-  padding: 3px 11px !important;
-  font-size: 12px !important;
-  font-weight: 500 !important;
+  color: ${fgCol} !important;
+  font-family: inherit !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  line-height: 1 !important;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:not([data-compact="1"]) {
+  padding: 0 11px !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-compact="1"] {
+  width: 28px !important;
+  padding: 0 !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"] :where(button, [role="button"], span),
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"] .rx-it-label {
+  font-family: inherit !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  letter-spacing: inherit !important;
+  line-height: 1 !important;
+  color: inherit !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"] svg:not([class*="text-"]),
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:not([data-active="1"]) svg {
+  color: inherit !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-open="1"] {
   background-color: ${pillHoverBg} !important;
   border-color: ${strongBrd} !important;
+  color: ${fgCol} !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-active="1"] {
+  background-color: color-mix(in srgb, ${composerAccent} 14%, ${surfaceSoft}) !important;
+  border-color: color-mix(in srgb, ${composerAccent} 42%, ${hairline}) !important;
   color: ${fgCol} !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] :where([data-rudex-comp-plus="1"], [data-rudex-comp-mic="1"]:not([data-rudex-comp-mic-active="1"]), [data-rudex-comp-voice="1"]:not([data-rudex-comp-mic-active="1"]), button[data-testid="context-usage-indicator"]) {
@@ -3036,6 +3122,7 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] {
   width: 100% !important;
   max-width: 100% !important;
+  min-width: 0 !important;
   margin-left: 0 !important;
   margin-right: 0 !important;
   box-sizing: border-box !important;
@@ -3047,23 +3134,58 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   align-items: center !important;
   justify-content: space-between !important;
   gap: 6px !important;
+  overflow: hidden !important;
   font-family: var(--font-mono, "JetBrains Mono", Consolas, monospace) !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  box-sizing: border-box !important;
   border-radius: ${customCorners ? customCorners.buttons : 4}px !important;
   border: 1px solid ${hairline} !important;
   background-color: ${isLight ? "rgba(15, 23, 42, 0.04)" : "rgba(255, 255, 255, 0.035)"} !important;
-  padding: 2px 8px !important;
+  color: ${fgCol} !important;
   font-size: 11px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
   letter-spacing: 0.01em !important;
   font-family: var(--font-mono, "JetBrains Mono", Consolas, monospace) !important;
   transition: background-color 0.08s ease, border-color 0.08s ease, color 0.08s ease;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:not([data-compact="1"]) {
+  padding: 0 8px !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-compact="1"] {
+  width: 26px !important;
+  padding: 0 !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"] :where(button, [role="button"], span),
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"] .rx-it-label {
+  font-family: inherit !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  letter-spacing: inherit !important;
+  line-height: 1 !important;
+  color: inherit !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"] svg:not([class*="text-"]),
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:not([data-active="1"]) svg {
+  color: inherit !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"]:hover,
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-open="1"] {
   border-color: color-mix(in srgb, ${composerAccent} 55%, ${strongBrd}) !important;
+  background-color: color-mix(in srgb, ${composerAccent} ${isLight ? "10%" : "14%"}, transparent) !important;
+  color: ${fgCol} !important;
+}
+[data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"][data-active="1"] {
+  border-color: color-mix(in srgb, ${composerAccent} 55%, ${hairline}) !important;
   background-color: color-mix(in srgb, ${composerAccent} ${isLight ? "10%" : "14%"}, transparent) !important;
   color: ${fgCol} !important;
 }
@@ -3322,13 +3444,13 @@ main :where([data-testid*="thought"], [data-testid*="thinking"], [data-testid*="
 
   if (effAlign === "right") {
     bubbleDecls.push(`margin-left: auto !important;`, `margin-right: 0 !important;`, `box-sizing: border-box !important;`);
-    bubbleWrapDecls.push(`align-items: flex-end !important;`, `justify-content: flex-end !important;`, `width: 100% !important;`);
+    bubbleWrapDecls.push(`align-items: flex-end !important;`, `justify-content: flex-end !important;`, `width: 100% !important;`, `min-width: 0 !important;`, `max-width: 100% !important;`, `box-sizing: border-box !important;`);
   } else if (effAlign === "left") {
     bubbleDecls.push(`margin-left: 0 !important;`, `margin-right: auto !important;`, `box-sizing: border-box !important;`);
-    bubbleWrapDecls.push(`align-items: flex-start !important;`, `justify-content: flex-start !important;`, `width: 100% !important;`);
+    bubbleWrapDecls.push(`align-items: flex-start !important;`, `justify-content: flex-start !important;`, `width: 100% !important;`, `min-width: 0 !important;`, `max-width: 100% !important;`, `box-sizing: border-box !important;`);
   } else if (effAlign === "full") {
-    bubbleDecls.push(`width: 100% !important;`, `max-width: 100% !important;`, `margin-left: 0 !important;`, `margin-right: 0 !important;`);
-    bubbleWrapDecls.push(`align-items: stretch !important;`, `justify-content: flex-start !important;`, `width: 100% !important;`);
+    bubbleDecls.push(`width: 100% !important;`, `max-width: 100% !important;`, `margin-left: 0 !important;`, `margin-right: 0 !important;`, `box-sizing: border-box !important;`);
+    bubbleWrapDecls.push(`align-items: stretch !important;`, `justify-content: flex-start !important;`, `width: 100% !important;`, `min-width: 0 !important;`, `max-width: 100% !important;`, `box-sizing: border-box !important;`);
   }
 
   if (us.userBubbleMaxWidth >= 45 && effAlign !== "full") {
@@ -4453,9 +4575,9 @@ function buildThemeCss(rawAppearance, options) {
     ? `inset 0px 0px 0px 1px color-mix(in srgb, ${vars.accentColor} 40%, rgba(15, 23, 42, 0.10))`
     : `inset 0px 0px 0px 1px color-mix(in srgb, ${vars.accentColor} 48%, rgba(255, 255, 255, 0.16))`;
   const sideRowRad = cRadii.base === 0 ? 0 : Math.max(6, Math.min(10, cRadii.sidebar || 8));
-  const sidebarActiveSel = `:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]) :where([aria-current="page"], [aria-current="true"], [aria-selected="true"], [data-active="true"], [data-selected="true"], [data-state="active"], [data-rudex-sidebar-surface="active"], :where(a, button, li, [role="listitem"], [role="treeitem"], [role="button"]):where([class~="bg-sidebar-accent"], [class~="dark:bg-sidebar-accent"], [class~="bg-accent"], [class~="dark:bg-accent"])):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]):not([role="tab"]):not([data-rudex-sidebar-surface="panel"])`;
+  const sidebarActiveSel = `:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where([aria-current="page"], [aria-current="true"], [aria-selected="true"], [data-active="true"], [data-selected="true"], [data-state="active"], [data-rudex-sidebar-surface="active"], :where(a, button, li, [role="listitem"], [role="treeitem"], [role="button"]):where([class~="bg-sidebar-accent"], [class~="dark:bg-sidebar-accent"], [class~="bg-accent"], [class~="dark:bg-accent"])):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]):not([role="tab"]):not([data-rudex-sidebar-surface="panel"])`;
   const sidebarFlattenCss = `
-:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]) :where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -4497,29 +4619,54 @@ ${sidebarActiveSel} {
 ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([class*="text-emerald-"]):not([class*="text-red-"]):not([class*="text-amber-"]):not([class*="text-blue-"]) {
   color: ${effSidebarFg} !important;
 }
-:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]) :where(a, button, [role="listitem"], [role="treeitem"], [role="button"]):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]):not([class*="rounded-full"]) {
+:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where(a, button, [role="listitem"], [role="treeitem"], [role="button"]):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]):not([class*="rounded-full"]) {
   border-radius: ${sideRowRad}px;
 }
-:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]) :where(div, section, ul, ol, header, nav):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-black/80"], [class~="bg-black/70"], [class~="bg-black/60"], [class~="bg-black/50"], [class~="bg-black/40"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-zinc-950/90"], [class~="bg-zinc-950/80"], [class~="bg-zinc-950/60"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-neutral-950/90"], [class~="bg-neutral-950/80"], [class~="bg-gray-950"], [class~="bg-slate-950"], [class~="bg-stone-950"]):not(#rudex-studio-host *):not([role="button"]):not([role="listitem"]):not([role="treeitem"]):not([role="switch"]):not(pre):not(code) {
+:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where(div, section, ul, ol, header, nav):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-black/80"], [class~="bg-black/70"], [class~="bg-black/60"], [class~="bg-black/50"], [class~="bg-black/40"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-zinc-950/90"], [class~="bg-zinc-950/80"], [class~="bg-zinc-950/60"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-neutral-950/90"], [class~="bg-neutral-950/80"], [class~="bg-gray-950"], [class~="bg-slate-950"], [class~="bg-stone-950"]):not(#rudex-studio-host *):not([role="button"]):not([role="listitem"]):not([role="treeitem"]):not([role="switch"]):not(pre):not(code) {
   background-color: transparent !important;
   background-image: none !important;
 }
-:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]) :where(a, button, li, [role="listitem"], [role="treeitem"], [role="button"]):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-zinc-900"], [class~="dark:bg-zinc-900"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-neutral-900"], [class~="dark:bg-neutral-900"]):not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([aria-selected="true"]):not([data-active="true"]):not([data-selected="true"]):not([data-state="active"]):not([data-rudex-sidebar-surface="active"]):not([aria-expanded]):not([role="switch"]) {
+:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where(a, button, li, [role="listitem"], [role="treeitem"], [role="button"]):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-zinc-900"], [class~="dark:bg-zinc-900"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-neutral-900"], [class~="dark:bg-neutral-900"]):not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([aria-selected="true"]):not([data-active="true"]):not([data-selected="true"]):not([data-state="active"]):not([data-rudex-sidebar-surface="active"]):not([aria-expanded]):not([role="switch"]) {
   background-color: ${sidebarItemBg} !important;
   border-radius: ${sideRowRad}px !important;
   color: ${effSidebarFg} !important;
 }
-:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]) :where(button, [role="button"], [role="treeitem"])[aria-expanded]:not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([data-rudex-sidebar-surface="active"]) {
+:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where(button, [role="button"], [role="treeitem"])[aria-expanded]:not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([data-rudex-sidebar-surface="active"]) {
   background-color: transparent !important;
   background-image: none !important;
   border-radius: ${sideRowRad}px !important;
 }
-:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"]) :where(button, [role="button"], [role="treeitem"])[aria-expanded]:not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([data-rudex-sidebar-surface="active"]):hover {
+:where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where(button, [role="button"], [role="treeitem"])[aria-expanded]:not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([data-rudex-sidebar-surface="active"]):hover {
   background-color: ${sidebarItemHoverBg} !important;
 }
-:where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) :where(div, span, nav, a, button):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-background"], [class~="dark:bg-background"], [class~="bg-sidebar"], [class~="dark:bg-sidebar"]):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]) {
+:where([data-rudex-bg-header="1"], [data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"], header:not(#rudex-studio-host *)) :where(div, span, nav, a, button):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-background"], [class~="dark:bg-background"], [class~="bg-sidebar"], [class~="dark:bg-sidebar"]):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]) {
   background-color: transparent !important;
   background-image: none !important;
+}`;
+  const themeTokenRoots = ':root, :root.dark, :root.light, :root[data-theme], :root[data-agy-theme], html, html.dark, html.light, html[data-theme], html[data-agy-theme], body, body.dark, body.light, body[data-theme], body[data-agy-theme], .dark, .light, [data-agy-theme]';
+  const sidebarBaseSel = `[data-rudex-bg-sidebar="1"],\naside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},\nnav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},\n[data-testid="sidebar"],\n[data-testid="conversation-list-sidebar"]`;
+  const overlayPopupSel = ':where([data-popover-popup], [data-menu-popup], [data-hover-card-popup], .agy-overlay, .agy-overlay.surface-glass, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="select-content"], [data-slot="tooltip-content"], [data-slot="hover-card-content"], [data-radix-popper-content-wrapper] > *):not(#rudex-studio-host):not(#rudex-studio-host *)';
+  const darkDeepClasses = '[class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-zinc-950/95"], [class~="bg-zinc-950/90"], [class~="bg-zinc-950/80"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-neutral-950/95"], [class~="bg-neutral-950/90"], [class~="bg-neutral-950/80"], [class~="bg-gray-950"], [class~="dark:bg-gray-950"], [class~="bg-slate-950"], [class~="dark:bg-slate-950"], [class~="bg-stone-950"], [class~="dark:bg-stone-950"]';
+  const darkCardClasses = '[class~="bg-zinc-900"], [class~="dark:bg-zinc-900"], [class~="bg-zinc-900/95"], [class~="bg-neutral-900"], [class~="dark:bg-neutral-900"], [class~="bg-neutral-900/95"], [class~="bg-gray-900"], [class~="dark:bg-gray-900"], [class~="bg-slate-900"], [class~="dark:bg-slate-900"], [class~="bg-stone-900"], [class~="dark:bg-stone-900"]';
+  const darkSecondaryClasses = '[class~="bg-secondary"], [class~="dark:bg-secondary"], [class~="bg-muted"], [class~="dark:bg-muted"], [class~="bg-zinc-800"], [class~="dark:bg-zinc-800"], [class~="bg-neutral-800"], [class~="dark:bg-neutral-800"], [class~="bg-gray-800"], [class~="dark:bg-gray-800"], [class~="bg-slate-800"], [class~="dark:bg-slate-800"], [class~="bg-stone-800"], [class~="dark:bg-stone-800"]';
+  const darkBoxTags = 'div, section, aside, header, nav, article, form, main, footer, details, summary, table, thead, tbody, tr, th, td, ul, ol, li, button, a, span';
+  const winControlsCss = (inkCol, hoverBgCol) => `
+.window-controls,
+[data-testid="window-controls"] {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+:where(.window-controls, [data-testid="window-controls"], [data-testid="window-controls-reserve"], [data-testid="legacy-window-controls-reserve"]) :where(a, button):not(#rudex-studio-host *) {
+  color: ${inkCol} !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+:where(.window-controls, [data-testid="window-controls"], [data-testid="window-controls-reserve"], [data-testid="legacy-window-controls-reserve"]) :where(a, button):not(.close):not([aria-label="Close" i]):not([aria-label="Закрыть" i]):hover:not(#rudex-studio-host *) {
+  background-color: ${hoverBgCol} !important;
+}
+:where(.window-controls, [data-testid="window-controls"], [data-testid="window-controls-reserve"], [data-testid="legacy-window-controls-reserve"]) :where(a.close, button.close, a[aria-label="Close" i], button[aria-label="Close" i], button[aria-label="Закрыть" i]):hover:not(#rudex-studio-host *) {
+  background-color: #e81123 !important;
+  color: #ffffff !important;
 }`;
   const chunks = [];
 
@@ -4538,12 +4685,13 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
     : "0 14px 36px -8px rgba(0, 0, 0, 0.42), inset 0 1px 0.5px rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.07)";
   const glassSpecBorder = hasBorderColorOverride ? effectiveBorder : (isLight ? "rgba(255, 255, 255, 0.65)" : "rgba(255, 255, 255, 0.18)");
 
+  const secondaryHex = isClaudeTheme
+    ? (isLight ? "#e8e4d8" : (cfg.presetId === "claude-terminal" ? "#252422" : "#30302e"))
+    : teMixHex(vars.cardBg, isLight ? vars.fgColor : "#ffffff", isLight ? 0.065 : 0.08);
+
   if (hasThemeOverride) {
     const cardAlpha = hasWallpaper ? Math.min(vars.glassOpacity, 88) : (isGlassTheme ? Math.min(vars.glassOpacity, 76) : Math.max(vars.glassOpacity, 90));
     const sidebarAlpha = hasWallpaper ? Math.min(vars.sidebarOpacity + 4, 94) : (isGlassTheme ? Math.min(vars.sidebarOpacity, 78) : 96);
-    const secondaryHex = isClaudeTheme
-      ? (isLight ? "#e8e4d8" : (cfg.presetId === "claude-terminal" ? "#252422" : "#30302e"))
-      : teMixHex(vars.cardBg, isLight ? vars.fgColor : "#ffffff", isLight ? 0.065 : 0.08);
     const cardRgba = teHexToRgba(vars.cardBg, cardAlpha);
     const sidebarRgba = teHexToRgba(vars.sidebarBg, sidebarAlpha);
 
@@ -4555,11 +4703,12 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
     const switchOffTrack = isLight ? teMixHex(vars.borderColor, vars.fgColor, 0.14) : teMixHex(vars.cardBg, "#ffffff", 0.16);
 
     chunks.push(`
-:root, :root.dark, :root.light, html, html.dark, html.light, body, body.dark, body.light, .dark, .light {
+${themeTokenRoots} {
   color-scheme: ${isLight ? "light" : "dark"} !important;
   accent-color: ${vars.accentColor} !important;
   --background: ${vars.canvasBg} !important;
   --color-background: ${vars.canvasBg} !important;
+  --canvas: ${vars.canvasBg} !important;
   --bg-canvas: ${vars.canvasBg} !important;
   --bg-primary: ${vars.canvasBg} !important;
   --surface-0: ${vars.canvasBg} !important;
@@ -4605,6 +4754,8 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
   --bg-composer: ${effectiveCard} !important;
   --card: ${effectiveCard} !important;
   --color-card: ${effectiveCard} !important;
+  --surface: ${effectiveCard} !important;
+  --surface-elevated: ${effectiveCard} !important;
   --bg-surface: ${effectiveCard} !important;
   --bg-elevated: ${effectiveCard} !important;
   --surface-1: ${effectiveCard} !important;
@@ -4619,6 +4770,11 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
   --sidebar-background: ${effectiveSidebar} !important;
   --bg-sidebar: ${effectiveSidebar} !important;
   --color-sidebar: ${effectiveSidebar} !important;
+  --shell: ${effectiveSidebar} !important;
+  --shell-canvas: ${effectiveSidebar} !important;
+  --bg-shell: ${effectiveSidebar} !important;
+  --bg-header: ${effectiveSidebar} !important;
+  --header-background: ${effectiveSidebar} !important;
   --sidebar-foreground: ${vars.fgColor} !important;
   --color-sidebar-foreground: ${vars.fgColor} !important;
   --sidebar-border: ${effectiveBorder} !important;
@@ -4657,7 +4813,7 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
   opacity: 0.85 !important;
 }
 `);
-    // Harmonious inline code, code blocks & blockquotes for ALL custom themes (light & dark, not just Claude)
+    // Harmonious inline code, code blocks, File Viewer raw/CSV tables & blockquotes for ALL custom themes
     const codeInlineBg = isClaudeTheme
       ? (isLight ? "rgba(193, 95, 60, 0.11)" : "rgba(217, 119, 87, 0.14)")
       : (isLight ? `color-mix(in srgb, ${vars.accentColor} 10%, ${vars.sidebarBg})` : `color-mix(in srgb, ${vars.accentColor} 15%, ${vars.cardBg})`);
@@ -4677,18 +4833,30 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
   padding: 1px 5px;
   border-radius: ${cRadii.inlineCode}px;
 }
-:where([data-testid="agent-response"], [data-markdown-root]) pre {
+:where([data-testid="agent-response"], [data-markdown-root], [data-side-panel-body], [data-main-content-body], main) pre:not(#rudex-studio-host *)${editorExcl} {
   background-color: ${codeBlockBg} !important;
   color: ${vars.fgColor} !important;
   border: 1px solid ${effectiveBorder} !important;
 }
-:where([data-testid="agent-response"], [data-markdown-root]) pre code {
+:where([data-testid="agent-response"], [data-markdown-root], [data-side-panel-body], [data-main-content-body], main) pre:not(#rudex-studio-host *)${editorExcl} code {
   background-color: transparent !important;
   color: ${vars.fgColor}${isLight ? " !important" : ""};
 }${isLight && !opts.hostIsLight ? `
-:where([data-testid="agent-response"], [data-markdown-root]) pre code span[style*="color"] {
+:where([data-testid="agent-response"], [data-markdown-root], [data-side-panel-body], [data-main-content-body], main) pre code span[style*="color"]:not(#rudex-studio-host *)${editorExcl} {
   filter: brightness(0.52) saturate(1.35) !important;
 }` : ""}
+:where([data-testid="agent-response"], [data-markdown-root], [data-side-panel-body], [data-main-content-body]) div:has(> pre):not(#rudex-studio-host *)${editorExcl} > div:first-child:not(:has(pre)) {
+  background-color: ${secondaryHex} !important;
+  color: ${vars.fgColor} !important;
+  border-color: ${effectiveBorder} !important;
+}
+:where([data-markdown-root], [data-side-panel-body], [data-main-content-body]) :where(table, thead, tr, th, td):not(#rudex-studio-host *)${editorExcl} {
+  border-color: ${effectiveBorder} !important;
+}
+:where([data-markdown-root], [data-side-panel-body], [data-main-content-body]) :where(thead, thead tr, th):not(#rudex-studio-host *)${editorExcl} {
+  background-color: ${secondaryHex} !important;
+  color: ${vars.fgColor} !important;
+}
 [data-testid="agent-response"] blockquote,
 [data-markdown-root] blockquote {
   border-left: 2px solid ${vars.accentColor} !important;
@@ -4740,7 +4908,7 @@ main a:not(#rudex-studio-host *):not([role="button"]),
 :where(div, button, span):where([class~="border-blue-500/30"], [class~="border-blue-500/40"], [class~="border-blue-500/50"], [class~="border-primary/30"], [class~="border-primary/40"], [class~="border-primary/50"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([data-rudex-timeline-rail="1"] *) {
   border-color: color-mix(in srgb, ${vars.accentColor} 42%, transparent) !important;
 }
-:where([data-rudex-bg-sidebar="1"], aside, [data-testid="sidebar"]) :where(a, button, [role="listitem"], [role="treeitem"]):not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([aria-selected="true"]):not([data-active="true"]):not([data-selected="true"]):not([data-state="active"]):not([data-rudex-sidebar-surface="active"]):hover {
+:where([data-rudex-bg-sidebar="1"], aside, [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where(a, button, [role="listitem"], [role="treeitem"]):not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([aria-selected="true"]):not([data-active="true"]):not([data-selected="true"]):not([data-state="active"]):not([data-rudex-sidebar-surface="active"]):hover {
   background-color: ${hoverSurfaceBg} !important;
 }
 :where([role="menu"], [role="listbox"]) :where([role="menuitem"], [role="option"]):where([data-highlighted], [aria-selected="true"], :hover):not(#rudex-studio-host *) {
@@ -4849,7 +5017,7 @@ div[data-no-scroll-jump]:has(> audio) > span {
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"])${TE_TRANSP_INPUT_EXCL}, textarea${TE_TRANSP_INPUT_EXCL}):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${vars.fgColor} !important;
 }` : ""}
-:where([data-rudex-bg-sidebar="1"], aside, [data-testid="sidebar"]) :where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-900"], [class~="bg-zinc-950"], [class~="bg-neutral-900"], [class~="bg-neutral-950"], [class~="bg-gray-900"], [class~="bg-slate-900"], [class~="bg-stone-900"]):not(#rudex-studio-host *) {
+:where([data-rudex-bg-sidebar="1"], aside, [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-900"], [class~="bg-zinc-950"], [class~="bg-neutral-900"], [class~="bg-neutral-950"], [class~="bg-gray-900"], [class~="bg-slate-900"], [class~="bg-stone-900"]):not(#rudex-studio-host *) {
   background-color: ${activeItemBg} !important;
   color: ${vars.fgColor} !important;
 }
@@ -4896,14 +5064,30 @@ div[data-no-scroll-jump]:has(> audio) > span {
 :where(aside, main, header, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-rudex-theme-composer="1"]) :where(div, section, button, a, input, select, textarea, hr, span):where(:not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl}:not([class~="border-transparent"]):not([class~="border-none"]):not([class~="border-0"]):not([class~="border-primary"]):not([class*="border-blue-"]):not([class*="border-red-"]):not([class*="border-rose-"]):not([class*="border-amber-"]):not([class*="border-green-"]):not([class*="border-emerald-"]):not([class*="border-destructive"]):not([role="switch"][data-state="checked"]):not([role="switch"][aria-checked="true"]):not([role="checkbox"][data-state="checked"]):not([role="checkbox"][aria-checked="true"]):not(blockquote):not(code)) {
   border-color: ${effectiveBorder} !important;
 }
-:where(span, div, p):where([class~="text-green-300"], [class~="text-green-400"], [class~="text-green-500"], [class~="text-emerald-300"], [class~="text-emerald-400"], [class~="text-emerald-500"], [class~="dark:text-green-300"], [class~="dark:text-green-400"], [class~="dark:text-green-500"], [class~="dark:text-emerald-300"], [class~="dark:text-emerald-400"], [class~="dark:text-emerald-500"]):not(#rudex-studio-host *) {
+:where(span, div, p, a, button):where([class~="text-green-200"], [class~="text-green-300"], [class~="text-green-400"], [class~="text-green-500"], [class~="text-emerald-200"], [class~="text-emerald-300"], [class~="text-emerald-400"], [class~="text-emerald-500"], [class~="dark:text-green-200"], [class~="dark:text-green-300"], [class~="dark:text-green-400"], [class~="dark:text-green-500"], [class~="dark:text-emerald-200"], [class~="dark:text-emerald-300"], [class~="dark:text-emerald-400"], [class~="dark:text-emerald-500"]):not(#rudex-studio-host *) {
   color: #166534 !important;
 }
-:where(span, div, p):where([class~="text-red-300"], [class~="text-red-400"], [class~="text-red-500"], [class~="text-rose-300"], [class~="text-rose-400"], [class~="text-rose-500"], [class~="dark:text-red-300"], [class~="dark:text-red-400"], [class~="dark:text-red-500"], [class~="dark:text-rose-300"], [class~="dark:text-rose-400"], [class~="dark:text-rose-500"]):not(#rudex-studio-host *) {
+:where(span, div, p, a, button):where([class~="text-red-200"], [class~="text-red-300"], [class~="text-red-400"], [class~="text-red-500"], [class~="text-rose-200"], [class~="text-rose-300"], [class~="text-rose-400"], [class~="text-rose-500"], [class~="dark:text-red-200"], [class~="dark:text-red-300"], [class~="dark:text-red-400"], [class~="dark:text-red-500"], [class~="dark:text-rose-200"], [class~="dark:text-rose-300"], [class~="dark:text-rose-400"], [class~="dark:text-rose-500"]):not(#rudex-studio-host *) {
   color: #b91c1c !important;
 }
-:where(span, div, p):where([class~="text-amber-300"], [class~="text-amber-400"], [class~="text-amber-500"], [class~="text-yellow-300"], [class~="text-yellow-400"], [class~="text-yellow-500"], [class~="dark:text-amber-300"], [class~="dark:text-amber-400"], [class~="dark:text-amber-500"], [class~="dark:text-yellow-300"], [class~="dark:text-yellow-400"], [class~="dark:text-yellow-500"]):not(#rudex-studio-host *) {
+:where(span, div, p, a, button):where([class~="text-amber-200"], [class~="text-amber-300"], [class~="text-amber-400"], [class~="text-amber-500"], [class~="text-yellow-200"], [class~="text-yellow-300"], [class~="text-yellow-400"], [class~="text-yellow-500"], [class~="dark:text-amber-200"], [class~="dark:text-amber-300"], [class~="dark:text-amber-400"], [class~="dark:text-amber-500"], [class~="dark:text-yellow-200"], [class~="dark:text-yellow-300"], [class~="dark:text-yellow-400"], [class~="dark:text-yellow-500"]):not(#rudex-studio-host *) {
   color: #92400e !important;
+}
+:where(div, section, aside, span, p, button, a):where([class~="bg-amber-950"], [class~="dark:bg-amber-950"], [class~="bg-amber-950/50"], [class~="bg-amber-950/60"], [class~="bg-amber-950/80"], [class~="bg-amber-900"], [class~="dark:bg-amber-900"], [class~="bg-amber-900/30"], [class~="bg-amber-900/40"], [class~="bg-amber-900/50"], [class~="bg-yellow-950"], [class~="dark:bg-yellow-950"], [class~="bg-yellow-950/50"], [class~="bg-yellow-900"], [class~="bg-yellow-900/30"]):not(#rudex-studio-host *) {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+  color: #78350f !important;
+}
+:where(div, section, aside, span, p, button, a):where([class~="bg-red-950"], [class~="dark:bg-red-950"], [class~="bg-red-950/50"], [class~="bg-red-950/80"], [class~="bg-red-900"], [class~="dark:bg-red-900"], [class~="bg-red-900/30"], [class~="bg-red-900/50"], [class~="bg-rose-950"], [class~="bg-rose-950/50"], [class~="bg-rose-900"]):not(#rudex-studio-host *) {
+  background-color: rgba(239, 68, 68, 0.12) !important;
+  color: #991b1b !important;
+}
+:where(div, section, aside, span, p, button, a):where([class~="bg-green-950"], [class~="dark:bg-green-950"], [class~="bg-green-950/50"], [class~="bg-green-900"], [class~="bg-green-900/30"], [class~="bg-emerald-950"], [class~="dark:bg-emerald-950"], [class~="bg-emerald-950/50"], [class~="bg-emerald-900"], [class~="bg-emerald-900/30"]):not(#rudex-studio-host *) {
+  background-color: rgba(16, 185, 129, 0.12) !important;
+  color: #166534 !important;
+}
+:where(div, section, aside, span, p, button, a):where([class~="bg-blue-950"], [class~="dark:bg-blue-950"], [class~="bg-blue-950/50"], [class~="bg-sky-950"], [class~="bg-sky-950/50"], [class~="bg-indigo-950"], [class~="bg-indigo-950/50"]):not(#rudex-studio-host *) {
+  background-color: color-mix(in srgb, ${vars.accentColor} 12%, transparent) !important;
+  color: ${vars.fgColor} !important;
 }
 `);
     }
@@ -4974,16 +5158,15 @@ html:not(#_rxo1) [data-rudex-opaque-pane="1"][data-rudex-opaque-pane="1"] {
   -webkit-backdrop-filter: none !important;
   border-color: transparent !important;
 }
-[data-rudex-bg-sidebar="1"],
-aside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-nav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-[data-testid="sidebar"],
+${sidebarBaseSel},
 :where(div, aside, nav):where([class~="bg-sidebar"], [class~="dark:bg-sidebar"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
   background-color: ${vars.sidebarBg} !important;
   border-color: ${effectiveBorder} !important;
   color: ${vars.fgColor};
 }
 [data-rudex-bg-header="1"],
+[data-main-content-header="true"]:not(#rudex-studio-host *),
+[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
 header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
   background-color: ${vars.sidebarBg} !important;
   border-color: ${effectiveBorder} !important;
@@ -4991,6 +5174,25 @@ header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"]
   z-index: 30 !important;
   isolation: isolate;
 }
+.agy-shell,
+.agy-inset-shell,
+body[data-agy-theme] .agy-shell,
+body[data-agy-theme] .agy-inset-shell,
+.dark .agy-shell,
+.dark .agy-inset-shell,
+.light .agy-shell,
+.light .agy-inset-shell {
+  --shell: ${vars.sidebarBg} !important;
+  --shell-canvas: ${vars.sidebarBg} !important;
+}
+[data-testid="window-controls-reserve"],
+[data-testid="legacy-window-controls-reserve"],
+div:has(> [data-testid="toggle-aux-sidebar"]),
+div:has(> [data-testid="toggle-maximize-pane"]) {
+  background-color: ${vars.sidebarBg} !important;
+  background-image: none !important;
+}
+${winControlsCss(effSidebarFg, sidebarItemHoverBg)}
 [data-rudex-theme-composer="1"],
 form:has(textarea)${TE_REAL_COMP_HAS}:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
 form:has([contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
@@ -5036,7 +5238,7 @@ div:has(> [contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-com
   -webkit-backdrop-filter: none !important;
   margin-bottom: 0 !important;
 }
-:where([data-popover-popup], [data-menu-popup], .agy-overlay, .agy-overlay.surface-glass, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-slot="dropdown-menu-sub-content"], [data-radix-popper-content-wrapper] > *):not(#rudex-studio-host):not(#rudex-studio-host *) {
+${overlayPopupSel} {
   background-color: ${teHexToRgba(vars.cardBg, isLight ? 95 : 92)} !important;
   border-color: ${effectiveBorder} !important;
   color: ${vars.fgColor};
@@ -5044,21 +5246,22 @@ div:has(> [contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-com
   box-shadow: ${overlayAmbientShadow};
   ${effectiveBlurPx > 0 ? `backdrop-filter: blur(${Math.max(14, effectiveBlurPx)}px) saturate(1.45); -webkit-backdrop-filter: blur(${Math.max(14, effectiveBlurPx)}px) saturate(1.45);` : ""}
 }
-[role="tooltip"]:not(#rudex-studio-host):not(#rudex-studio-host *) {
+:where([role="tooltip"], [data-slot="tooltip-content"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  color: ${vars.fgColor} !important;
   border-radius: ${hasCornersOverride ? Math.min(12, cRadii.overlays) : 10}px;
 }
-:where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"]):not([data-popover-popup]):not(.agy-overlay):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+:where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"]):not([data-popover-popup]):not(.agy-overlay):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
   background-color: ${vars.cardBg} !important;
   border-color: ${effectiveBorder} !important;
   color: ${vars.fgColor};
 }
-:where(div, section, aside, header, nav):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-zinc-950/90"], [class~="bg-zinc-950/80"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-neutral-950/90"], [class~="bg-neutral-950/80"], [class~="bg-gray-950"], [class~="dark:bg-gray-950"], [class~="bg-slate-950"], [class~="dark:bg-slate-950"], [class~="bg-stone-950"], [class~="dark:bg-stone-950"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code) {
+:where(${darkBoxTags}):where(${darkDeepClasses}):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-backdrop]):not([data-base-ui-backdrop]):not([role="switch"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code)${editorExcl} {
   background-color: ${vars.sidebarBg} !important;
 }
-:where(div, section, form, article):where([class~="bg-zinc-900"], [class~="dark:bg-zinc-900"], [class~="bg-neutral-900"], [class~="dark:bg-neutral-900"], [class~="bg-gray-900"], [class~="dark:bg-gray-900"], [class~="bg-slate-900"], [class~="dark:bg-slate-900"], [class~="bg-stone-900"], [class~="dark:bg-stone-900"]):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code) {
+:where(${darkBoxTags}):where(${darkCardClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not([role="switch"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code)${editorExcl} {
   background-color: ${vars.cardBg} !important;
 }
-:where(div, section, button, span):where([class~="bg-secondary"], [class~="dark:bg-secondary"], [class~="bg-muted"], [class~="dark:bg-muted"], [class~="bg-zinc-800"], [class~="dark:bg-zinc-800"], [class~="bg-neutral-800"], [class~="dark:bg-neutral-800"], [class~="bg-gray-800"], [class~="dark:bg-gray-800"]):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="switch"]):not(pre):not(code) {
+:where(${darkBoxTags}):where(${darkSecondaryClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="switch"]):not(pre):not(code)${editorExcl} {
   background-color: ${secondaryHex} !important;
 }
 :where(hr, [role="separator"], [data-slot="separator"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([data-panel-resize-handle-id]):not([data-resize-handle]):not([data-panel-resize-handle-enabled]):not([aria-orientation="vertical"]):not([class*="cursor-col-resize"]):not([class*="cursor-ew-resize"]) {
@@ -5091,10 +5294,7 @@ ${sidebarFlattenCss}
         const glassMsgNoWp = teHexToRgba(vars.cardBg, Math.round(teClamp(cfg.messageCardOpacity, 0, 96, 58)));
         const glassOverlayNoWp = isLight ? "rgba(255, 255, 255, 0.78)" : teHexToRgba(vars.cardBg, Math.min(88, Math.max(66, cfg.glassOpacity + 16)));
         chunks.push(`
-[data-rudex-bg-sidebar="1"],
-aside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-nav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-[data-testid="sidebar"] {
+${sidebarBaseSel} {
   background-color: ${glassSidebarNoWp} !important;
   background-image: ${glassSheenGrad};
   border-right: 1px solid ${glassSpecBorder};
@@ -5102,10 +5302,37 @@ nav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
   ${opticalGlassFilter}
 }
 [data-rudex-bg-header="1"],
+[data-main-content-header="true"]:not(#rudex-studio-host *),
+[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
 header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
   background-color: ${glassSidebarNoWp} !important;
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 100%);
   ${opticalGlassFilter}
+}
+.agy-shell,
+.agy-inset-shell,
+body[data-agy-theme] .agy-shell,
+body[data-agy-theme] .agy-inset-shell,
+.dark .agy-shell,
+.dark .agy-inset-shell,
+.light .agy-shell,
+.light .agy-inset-shell {
+  --shell: ${glassSidebarNoWp} !important;
+  --shell-canvas: ${glassSidebarNoWp} !important;
+}
+[data-testid="window-controls-reserve"],
+[data-testid="legacy-window-controls-reserve"],
+div:has(> [data-testid="toggle-aux-sidebar"]),
+div:has(> [data-testid="toggle-maximize-pane"]) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+:where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"]):not([data-popover-popup]):not(.agy-overlay):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl},
+:where(${darkBoxTags}):where(${darkCardClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not([role="switch"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code)${editorExcl} {
+  background-color: ${glassCardNoWp} !important;
+}
+:where(${darkBoxTags}):where(${darkDeepClasses}):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-backdrop]):not([data-base-ui-backdrop]):not([role="switch"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code)${editorExcl} {
+  background-color: ${glassSidebarNoWp} !important;
 }
 [data-testid="agent-response"] {
   background-color: ${glassMsgNoWp} !important;
@@ -5145,23 +5372,16 @@ form:has([contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-comp
   box-shadow: ${glassFresnelShadow};
   ${opticalGlassFilter}
 }
-[data-popover-popup],
-[data-menu-popup],
-[data-slot="dropdown-menu-sub-content"],
-.agy-overlay.surface-glass,
-[role="dialog"],
-[role="alertdialog"],
-[role="menu"],
-[role="listbox"],
-[role="tooltip"],
-[data-radix-popper-content-wrapper] > *,
-.agy-overlay {
+${overlayPopupSel} {
   background-color: ${glassOverlayNoWp} !important;
   background-image: ${glassSheenGrad};
   border: 1px solid ${glassSpecBorder};
   border-radius: ${overlayRadiusPx}px;
   box-shadow: ${glassFresnelShadow}, ${overlayAmbientShadow};
   ${overlayGlassFilter}
+}
+:where([role="tooltip"], [data-slot="tooltip-content"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  color: ${vars.fgColor} !important;
 }
 `);
       }
@@ -5190,6 +5410,8 @@ form:has([contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-comp
         `  --sidebar-background: ${vars.sidebarBg} !important;`,
         `  --bg-sidebar: ${vars.sidebarBg} !important;`,
         `  --color-sidebar: ${vars.sidebarBg} !important;`,
+        `  --shell: ${vars.sidebarBg} !important;`,
+        `  --shell-canvas: ${vars.sidebarBg} !important;`,
         `  --sidebar-foreground: ${effSidebarFg} !important;`,
         `  --color-sidebar-foreground: ${effSidebarFg} !important;`,
         `  --sidebar-panel: transparent !important;`,
@@ -5207,24 +5429,42 @@ form:has([contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-comp
         `  --separator: ${effectiveBorder} !important;`
       );
     }
-    chunks.push(`:root, :root.dark, :root.light, .dark, .light, html, body {\n${nativeVars.join("\n")}\n}`);
+    chunks.push(`${themeTokenRoots} {\n${nativeVars.join("\n")}\n}`);
     if (hasSidebarOverride && !hasWallpaper) {
       chunks.push(`
-[data-rudex-bg-sidebar="1"],
-aside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-nav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-[data-testid="sidebar"],
+${sidebarBaseSel},
 :where(div, aside, nav):where([class~="bg-sidebar"], [class~="dark:bg-sidebar"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   background-color: ${vars.sidebarBg} !important;
   color: ${effSidebarFg};
   border-color: ${effectiveBorder} !important;
 }
 [data-rudex-bg-header="1"],
+[data-main-content-header="true"]:not(#rudex-studio-host *),
+[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
 header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
   background-color: ${vars.sidebarBg} !important;
   color: ${effSidebarFg};
   border-color: ${effectiveBorder} !important;
 }
+.agy-shell,
+.agy-inset-shell,
+body[data-agy-theme] .agy-shell,
+body[data-agy-theme] .agy-inset-shell,
+.dark .agy-shell,
+.dark .agy-inset-shell,
+.light .agy-shell,
+.light .agy-inset-shell {
+  --shell: ${vars.sidebarBg} !important;
+  --shell-canvas: ${vars.sidebarBg} !important;
+}
+[data-testid="window-controls-reserve"],
+[data-testid="legacy-window-controls-reserve"],
+div:has(> [data-testid="toggle-aux-sidebar"]),
+div:has(> [data-testid="toggle-maximize-pane"]) {
+  background-color: ${vars.sidebarBg} !important;
+  background-image: none !important;
+}
+${winControlsCss(effSidebarFg, sidebarItemHoverBg)}
 ${sidebarFlattenCss}`);
     }
     if (hasBorderColorOverride) {
@@ -5401,7 +5641,7 @@ html[data-rudex-streaming="1"] #rudex-bg [data-role="bg-gradient-flow"] {
     }
 
     chunks.push(`
-:root, :root.dark, :root.light, html, html.dark, html.light, body, body.dark, body.light, .dark, .light {
+:root, :root.dark, :root.light, :root[data-theme], :root[data-agy-theme], html, html.dark, html.light, html[data-theme], html[data-agy-theme], body, body.dark, body.light, body[data-theme], body[data-agy-theme], .dark, .light {
   --background: transparent !important;
   --color-background: transparent !important;
   --canvas: transparent !important;
@@ -5412,6 +5652,11 @@ html[data-rudex-streaming="1"] #rudex-bg [data-role="bg-gradient-flow"] {
   --sidebar-background: ${sidebarGlassBg} !important;
   --bg-sidebar: ${sidebarGlassBg} !important;
   --color-sidebar: ${sidebarGlassBg} !important;
+  --shell: transparent !important;
+  --shell-canvas: transparent !important;
+  --bg-shell: transparent !important;
+  --bg-header: ${headerGlassBg} !important;
+  --header-background: ${headerGlassBg} !important;
   --sidebar-panel: transparent !important;
   --sidebar-card: transparent !important;
   --sidebar-surface: ${sidebarItemBg} !important;
@@ -5424,6 +5669,8 @@ html[data-rudex-streaming="1"] #rudex-bg [data-role="bg-gradient-flow"] {
   --color-sidebar-border: ${effectiveBorder} !important;
   --card: ${surfaceBg} !important;
   --color-card: ${surfaceBg} !important;
+  --surface: ${surfaceBg} !important;
+  --surface-elevated: ${surfaceBg} !important;
   --surface-1: ${surfaceBg} !important;
   --surface-2: ${sidebarItemBg} !important;
   --secondary: ${sidebarItemBg} !important;
@@ -5436,6 +5683,18 @@ html[data-rudex-streaming="1"] #rudex-bg [data-role="bg-gradient-flow"] {
   --color-border: ${effectiveBorder} !important;
   --divider: ${effectiveBorder} !important;
   --separator: ${effectiveBorder} !important;
+}
+html:root, html:root.dark, html:root.light, html:root[data-theme], html:root[data-agy-theme] {
+  --background: ${fallbackBg} !important;
+  --color-background: ${fallbackBg} !important;
+}
+body, body.dark, body.light, body[data-theme], body[data-agy-theme], body .dark, body .light, body [data-agy-theme], #root, #app {
+  --background: transparent !important;
+  --color-background: transparent !important;
+  --canvas: transparent !important;
+  --bg-canvas: transparent !important;
+  --bg-primary: transparent !important;
+  --surface-0: transparent !important;
 }
 [data-rudex-theme-composer="1"] :where(button, [role="button"]):where([class~="bg-foreground"], [class~="dark:bg-foreground"], [data-rudex-comp-voice="1"]) {
   --background: ${isLight ? "#ffffff" : "#09090b"} !important;
@@ -5473,7 +5732,7 @@ body {
   opacity: 0 !important;
   visibility: hidden !important;
 }
-[data-rudex-bg-shell="1"] {
+[data-rudex-bg-shell="1"]:not([data-state]):not([aria-hidden="true"]):not([role="dialog"]):not([role="alertdialog"]) {
   background-color: transparent !important;
   background-image: none !important;
   backdrop-filter: none !important;
@@ -5506,10 +5765,7 @@ html:not(#_rxo1) [data-rudex-opaque-pane="1"][data-rudex-opaque-pane="1"] {
   background-image: none !important;
   isolation: isolate !important;
 }
-[data-rudex-bg-sidebar="1"],
-aside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-nav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},
-[data-testid="sidebar"] {
+${sidebarBaseSel} {
   background-color: ${sidebarGlassBg} !important;
   border-color: ${effectiveBorder} !important;
   ${msgStyle === "glass" ? `background-image: ${glassSheenGrad}; box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.07);` : ""}
@@ -5531,6 +5787,8 @@ ${sidebarFlattenCss}
   border-color: ${effectiveBorder};
 }
 [data-rudex-bg-header="1"],
+[data-main-content-header="true"]:not(#rudex-studio-host *),
+[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
 header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
   background-color: ${headerGlassBg} !important;
   border-bottom-color: ${effectiveBorder} !important;
@@ -5539,6 +5797,48 @@ header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"]
   ${msgStyle === "glass" ? "background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, transparent 100%);" : ""}
   ${glassBlurCss}
 }
+.agy-shell,
+.agy-inset-shell,
+body[data-agy-theme] .agy-shell,
+body[data-agy-theme] .agy-inset-shell,
+.dark .agy-shell,
+.dark .agy-inset-shell,
+.light .agy-shell,
+.light .agy-inset-shell {
+  --shell: transparent !important;
+  --shell-canvas: transparent !important;
+}
+[data-testid="window-controls-reserve"],
+[data-testid="legacy-window-controls-reserve"],
+div:has(> [data-testid="toggle-aux-sidebar"]),
+div:has(> [data-testid="toggle-maximize-pane"]),
+[data-testid="toggle-aux-sidebar"]:not(:hover),
+[data-testid="toggle-maximize-pane"]:not(:hover) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+${winControlsCss(effSidebarFg, sidebarItemHoverBg)}
+${hasThemeOverride ? `
+:where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"]):not([data-popover-popup]):not(.agy-overlay):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl},
+:where(${darkBoxTags}):where(${darkCardClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not([role="switch"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code)${editorExcl} {
+  background-color: ${surfaceBg} !important;
+  border-color: ${effectiveBorder} !important;
+  color: ${effFg};
+}
+:where(${darkBoxTags}):where(${darkDeepClasses}):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-backdrop]):not([data-base-ui-backdrop]):not([role="switch"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code)${editorExcl} {
+  background-color: ${sidebarGlassBg} !important;
+  color: ${effFg};
+}
+:where(${darkBoxTags}):where(${darkSecondaryClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="switch"]):not(pre):not(code)${editorExcl} {
+  background-color: ${teHexToRgba(secondaryHex, Math.min(92, Math.max(66, baseGlass)))} !important;
+  color: ${effFg};
+}
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
+  caret-color: ${vars.accentColor} !important;
+}
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"])${TE_TRANSP_INPUT_EXCL}, textarea${TE_TRANSP_INPUT_EXCL}):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
+  color: ${effFg} !important;
+}` : ""}
 [data-testid="agent-response"] {
   position: relative;
   z-index: 0;
@@ -5601,17 +5901,7 @@ div:has(> [contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-com
   color: ${effFg} !important;
   caret-color: ${vars.accentColor} !important;
 }
-[data-popover-popup],
-[data-menu-popup],
-[data-slot="dropdown-menu-sub-content"],
-.agy-overlay.surface-glass,
-[role="dialog"],
-[role="alertdialog"],
-[role="menu"],
-[role="listbox"],
-[role="tooltip"],
-[data-radix-popper-content-wrapper] > *,
-.agy-overlay {
+${overlayPopupSel} {
   background-color: ${popoverBg} !important;
   border-color: ${effectiveBorder} !important;
   border-radius: ${overlayRadiusPx}px;
@@ -5959,13 +6249,6 @@ ${fsTargets.join(", ")} {
   if (cfg.uiPolish) {
     const thumbRad = hasCornersOverride && cRadii.base === 0 ? "0px" : "999px";
     chunks.push(`
-/* Intentional: keep disabled model selector clickable during generation so Rudex opens the live quota popover */
-[data-testid="model-selector-trigger"]:disabled,
-[data-testid="model-selector-trigger"][aria-disabled="true"],
-[data-testid="model-selector-trigger"][data-disabled] {
-  pointer-events: auto !important;
-  cursor: pointer !important;
-}
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -6013,8 +6296,8 @@ form:has(textarea[placeholder]:focus-within)${TE_REAL_COMP_HAS}:not([data-rudex-
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }${hasThemeOverride || hasWallpaper || hasSidebarOverride ? `
-:where(aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]) :where(a, button, [role="listitem"], [role="treeitem"]):not(#rudex-studio-host *),
-:where(header, [data-rudex-bg-header="1"]) :where(button, [role="button"]):not(#rudex-studio-host *) {
+:where(aside, [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]) :where(a, button, [role="listitem"], [role="treeitem"]):not(#rudex-studio-host *),
+:where(header, [data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"], [data-rudex-bg-header="1"]) :where(button, [role="button"]):not(#rudex-studio-host *) {
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }` : ""}
 `);
@@ -6029,14 +6312,20 @@ form:has(textarea[placeholder]:focus-within)${TE_REAL_COMP_HAS}:not([data-rudex-
     // High-specificity (3,1,1) end-of-stylesheet overrides placed AFTER all border/bg/uiStyle rules:
     // 1) Strips dark rectangle boxes behind header breadcrumb titles & action buttons (beats (2,X,0) bg-black/bg-card rules!)
     // 2) Strips ALL timeline dot capsule borders, rings, shadows & background fills — leaves ONLY the crisp accent dot!
+    const hdrInnerCleanSuffix = ':where(div, nav, section, h1, h2, h3, p, span):not([role="dialog"]):not([role="dialog"] *):not([role="menu"]):not([role="menu"] *):not([role="listbox"]):not([role="listbox"] *):not([role="tooltip"]):not([role="switch"]):not([role="checkbox"]):not([role="progressbar"]):not([data-slot="badge"]):not([class*="badge"]):not([class*="pill"]):not([class*="rounded-full"]):not([contenteditable="true"]):not([data-rudex-ignore="1"]):not(:hover)';
+    const hdrBtnCleanSuffix = ':where(button, a, [role="button"]):not([class*="bg-primary"]):not([class*="bg-blue-500"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([role="switch"]):not([data-state="open"]):not([data-rudex-ignore="1"]):not(:hover)';
     chunks.push(`
 html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-rudex-header-surface="clean"],
 html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-rudex-header-surface="clean"]::before,
 html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-rudex-header-surface="clean"]::after,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) :where(div, nav, section, h1, h2, h3, p, span):not([role="dialog"]):not([role="dialog"] *):not([role="menu"]):not([role="menu"] *):not([role="listbox"]):not([role="listbox"] *):not([role="tooltip"]):not([role="switch"]):not([role="checkbox"]):not([role="progressbar"]):not([data-slot="badge"]):not([class*="badge"]):not([class*="pill"]):not([class*="rounded-full"]):not([contenteditable="true"]):not([data-rudex-ignore="1"]):not(:hover),
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) :where(div, nav, section, h1, h2, h3, p, span):not([role="dialog"]):not([role="dialog"] *):not([role="menu"]):not([role="menu"] *):not([role="listbox"]):not([role="listbox"] *):not([role="tooltip"]):not([role="switch"]):not([role="checkbox"]):not([role="progressbar"]):not([data-slot="badge"]):not([class*="badge"]):not([class*="pill"]):not([class*="rounded-full"]):not([contenteditable="true"]):not([data-rudex-ignore="1"]):not(:hover)::before,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) :where(div, nav, section, h1, h2, h3, p, span):not([role="dialog"]):not([role="dialog"] *):not([role="menu"]):not([role="menu"] *):not([role="listbox"]):not([role="listbox"] *):not([role="tooltip"]):not([role="switch"]):not([role="checkbox"]):not([role="progressbar"]):not([data-slot="badge"]):not([class*="badge"]):not([class*="pill"]):not([class*="rounded-full"]):not([contenteditable="true"]):not([data-rudex-ignore="1"]):not(:hover)::after,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) :where(button, a, [role="button"]):not([class*="bg-primary"]):not([class*="bg-blue-500"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([role="switch"]):not([data-state="open"]):not([data-rudex-ignore="1"]):not(:hover) {
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrInnerCleanSuffix},
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrInnerCleanSuffix}::before,
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrInnerCleanSuffix}::after,
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrBtnCleanSuffix},
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrInnerCleanSuffix},
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrInnerCleanSuffix}::before,
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrInnerCleanSuffix}::after,
+html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrBtnCleanSuffix} {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -6276,10 +6565,34 @@ html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
   border-radius: inherit !important;
   overflow: hidden !important;
 }${snowDismissCss}${snowStyleAdjustCss}${snowLightFilterCss}
-/* Narrow / non-fullscreen composer toolbar & Send button anti-break guard */
+/* Narrow / split-pane chat column, composer toolbar & Send button anti-clip / anti-break guard */
+:where([data-tiling-pane], [data-main-content-body="true"], [data-main-content-body], [data-testid="conversation-view"], [data-testid="chat-container"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+:where([data-testid="agent-response"], [data-markdown-root], [data-testid="user-message-bubble"], [data-testid="changed-files-card"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+:where([data-testid="agent-response"], [data-markdown-root]) code:not(pre code):not(#rudex-studio-host *) {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+:where([data-testid="agent-response"], [data-markdown-root]) pre:not(#rudex-studio-host *) {
+  max-width: 100%;
+  overflow-x: auto;
+  box-sizing: border-box;
+}
+:where(.surface-composer, #antigravity\\.agentSidePanelInputBox, [data-rudex-theme-composer="1"], [data-rudex-comp-wrap="1"], [data-rudex-comp-dock="1"], [data-rudex-comp-stack="1"], [data-rudex-comp-editor-wrap="1"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
 [data-rudex-theme-composer="1"] [data-rudex-comp-input-row="1"]:not(#rudex-studio-host *),
 [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]:not(#rudex-studio-host *) {
   width: 100% !important;
+  min-width: 0 !important;
   max-width: 100% !important;
   margin-left: 0 !important;
   margin-right: 0 !important;
@@ -6290,26 +6603,42 @@ html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
   align-items: center !important;
   min-width: 0 !important;
   max-width: 100% !important;
+  box-sizing: border-box !important;
 }
 .agy-composer-footer:not([data-rudex-comp-toolbar="1"]) {
   justify-content: space-between !important;
 }
-.agy-composer-footer > div:first-child:not([data-rudex-comp-group="1"]):not([data-rudex-comp-plus="1"]) {
+${activeCompPreset !== "claude-code" ? `.agy-composer-footer > div:first-child:not([data-rudex-comp-plus="1"]) {
   min-width: 0 !important;
   flex: 1 1 auto !important;
   overflow: hidden !important;
 }
-.agy-composer-footer > div:first-child:not([data-rudex-comp-group="1"]) :where([data-testid="model-selector-trigger"], [data-rudex-comp-mode="1"]) {
+.agy-composer-footer > div:last-child {
+  min-width: 0 !important;
+  flex-shrink: 1 !important;
+  display: flex !important;
+  align-items: center !important;
+}` : `.agy-composer-footer > div:first-child:not([data-rudex-comp-group="1"]):not([data-rudex-comp-plus="1"]) {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+}
+.agy-composer-footer > div:last-child:not([data-rudex-comp-group="1"]) {
+  flex-shrink: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+}`}
+:where(.agy-composer-footer, [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]) :where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"], [data-rudex-comp-mode="1"]) {
   min-width: 0 !important;
   flex-shrink: 1 !important;
   max-width: 100% !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
 }
-.agy-composer-footer > div:last-child:not([data-rudex-comp-group="1"]) {
-  flex-shrink: 0 !important;
-  display: flex !important;
-  align-items: center !important;
+:where(.agy-composer-footer, [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]) :where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"]) > :where(span, div) {
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 .agy-composer-footer :where([data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"], button[data-testid="context-usage-indicator"]):not([data-rudex-hard-hidden="1"]) {
   flex-shrink: 0 !important;
@@ -6512,6 +6841,7 @@ function createThemeEngine(options = {}) {
   let shellResizeHandler = null;
   let wallpaperActive = false;
   let themeScanActive = false;
+  let shellScanActive = false;
   let emptyRespWatchActive = false;
   let seasonalActive = false;
   let autumnEngine = null;
@@ -6530,6 +6860,13 @@ function createThemeEngine(options = {}) {
   let prevAppliedPresetId = null;
   let prevAppliedIsLight = null;
   let prevThemeScanActive = false;
+  let prevShellScanActive = false;
+  let prevWallpaperActive = false;
+  let prevMessageStyle = null;
+  let prevUiComposer = null;
+  let wcvSyncSeq = 0;
+  let lastWcvSyncKey = "";
+  let hostThemeObserver = null;
   let pendingFastConfig = null;
   let fastRafId = 0;
   let fastThrottleTimer = 0;
@@ -6549,8 +6886,8 @@ function createThemeEngine(options = {}) {
   let isWritingInternalStyle = false;
   let isSyncingComposer = false;
   let isSyncingSidebar = false;
-  const sideSurfaceMeta = typeof WeakMap === "function" ? new WeakMap() : null;
-  const lightFixMeta = typeof WeakMap === "function" ? new WeakMap() : null;
+  let sideSurfaceMeta = typeof WeakMap === "function" ? new WeakMap() : null;
+  let lightFixMeta = typeof WeakMap === "function" ? new WeakMap() : null;
 
   function resolveWallpaperSrc(cfg) {
     const wp = cfg && cfg.wallpaper ? cfg.wallpaper : null;
@@ -7187,6 +7524,10 @@ function createThemeEngine(options = {}) {
       win.removeEventListener("resize", shellResizeHandler);
       shellResizeHandler = null;
     }
+    if (typeof WeakMap === "function") {
+      sideSurfaceMeta = new WeakMap();
+      lightFixMeta = new WeakMap();
+    }
     if (!doc || typeof doc.querySelectorAll !== "function") return;
     try {
       const marked = doc.querySelectorAll(
@@ -7204,6 +7545,69 @@ function createThemeEngine(options = {}) {
           marked[i].style.removeProperty("--rudex-frost-h");
         }
         clearShellAttrsOnElement(marked[i]);
+      }
+    } catch (_e) {}
+  }
+
+  function healNarrowPaneScrollTrap(anchors) {
+    if (!doc || !win || typeof win.getComputedStyle !== "function") return;
+    try {
+      const seen = new Set();
+      const checkEl = (el) => {
+        if (!el || el.nodeType !== 1 || seen.has(el) || el === doc.body || el === doc.documentElement) return;
+        seen.add(el);
+        if (typeof el.scrollLeft !== "number" || el.scrollLeft <= 0) return;
+        const cs = win.getComputedStyle(el);
+        const ox = cs ? String(cs.overflowX || "").toLowerCase() : "";
+        if (ox === "hidden" || ox === "clip") {
+          try { el.scrollLeft = 0; } catch (_e) {}
+        }
+      };
+      if (typeof doc.querySelectorAll === "function") {
+        const panes = doc.querySelectorAll('[data-tiling-pane], [data-main-content-body="true"], [data-main-content-body], [data-testid="conversation-view"], [data-testid="chat-container"]');
+        for (let i = 0; panes && i < panes.length && i < 24; i += 1) checkEl(panes[i]);
+      }
+      const list = Array.isArray(anchors) ? anchors : lastComposerAnchors;
+      for (let i = 0; list && i < list.length; i += 1) {
+        let cur = list[i] && list[i].parentElement;
+        for (let hop = 0; hop < 8 && cur && cur !== doc.body && cur !== doc.documentElement; hop += 1) {
+          checkEl(cur);
+          cur = cur.parentElement;
+        }
+      }
+    } catch (_e) {}
+  }
+
+  function clearTransientThemeScanAttrs(clearStructural) {
+    if (typeof WeakMap === "function") {
+      sideSurfaceMeta = new WeakMap();
+      lightFixMeta = new WeakMap();
+    }
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    const transientAttrs = [
+      "data-rudex-light-fix",
+      "data-rudex-light-text",
+      "data-rudex-header-btn-fix",
+      "data-rudex-header-surface",
+      "data-rudex-sidebar-surface",
+      "data-rudex-bg-fade",
+      "data-rudex-opaque-pane",
+      "data-rudex-theme-accent-dot",
+    ];
+    if (clearStructural) {
+      transientAttrs.push("data-rudex-bg-shell", "data-rudex-bg-sidebar", "data-rudex-bg-header", "data-rudex-timeline-rail", "data-rudex-timeline-pill");
+    }
+    try {
+      const sel = transientAttrs.map((a) => `[${a}]`).join(", ");
+      const nodes = doc.querySelectorAll(sel);
+      for (let i = 0; nodes && i < nodes.length; i += 1) {
+        const el = nodes[i];
+        if (!el || typeof el.removeAttribute !== "function") continue;
+        for (let j = 0; j < transientAttrs.length; j += 1) {
+          if (el.getAttribute(transientAttrs[j]) !== null) {
+            el.removeAttribute(transientAttrs[j]);
+          }
+        }
       }
     } catch (_e) {}
   }
@@ -8319,12 +8723,18 @@ function createThemeEngine(options = {}) {
       const alignedComps = [];
       for (let i = 0; i < compLayoutMeta.length; i += 1) {
         const lm = compLayoutMeta[i];
-        const topPx = computeCcSendTopPx(lm.comp, lm.inputRow, lm.sendBtn, lm.inp);
-        if (topPx !== null) {
-          applyCompSendTop(lm.comp, topPx);
-        }
-        if (lm.comp && lm.inputRow) {
-          alignedComps.push(lm.comp);
+        const activeCompStyle = (currentConfig && currentConfig.uiStyle && currentConfig.uiStyle.composer) || "antigravity";
+        if (activeCompStyle === "claude-code") {
+          const topPx = computeCcSendTopPx(lm.comp, lm.inputRow, lm.sendBtn, lm.inp);
+          if (topPx !== null) {
+            applyCompSendTop(lm.comp, topPx);
+          }
+          if (lm.comp && lm.inputRow) {
+            alignedComps.push(lm.comp);
+          }
+        } else if (lm.comp && lm.comp.style && typeof lm.comp.style.removeProperty === "function" && lm.comp.style.getPropertyValue("--rudex-cc-send-top")) {
+          isWritingInternalStyle = true;
+          try { lm.comp.style.removeProperty("--rudex-cc-send-top"); } finally { isWritingInternalStyle = false; }
         }
         syncComposerSnowFrostVars(lm.comp, lm.inputRow);
       }
@@ -8332,6 +8742,7 @@ function createThemeEngine(options = {}) {
       lastComposerAnchors = composerList;
       syncSecondaryComposerSnow(composerList);
       syncObservedComposerResize(composerList);
+      healNarrowPaneScrollTrap(composerList);
       // Tag transparent overlay <input> elements (e.g. built-in Electron browser omnibox layered over formatted URL display)
       // so theme text-color rules never double-render text on top of the visual overlay.
       try {
@@ -8444,6 +8855,12 @@ function createThemeEngine(options = {}) {
     const vw = Number(win.innerWidth) || 0;
     const vh = Number(win.innerHeight) || 0;
     if (vw < 100 || vh < 100) return;
+    if (!wallpaperActive && !shellScanActive) {
+      syncComposerPartsNow(rootTarget, vw, vh);
+      return;
+    }
+    // Allow wide resized sidebars on 1440p/4K monitors while staying strictly below Split View panes (vw * 0.42).
+    const maxSidebarW = Math.max(460, Math.min(640, Math.round(vw * 0.36)));
 
     lastShellScanAt = Date.now();
 
@@ -8512,6 +8929,23 @@ function createThemeEngine(options = {}) {
       const t = String(node.tagName || "").toUpperCase();
       if (t === "MAIN" || t === "ASIDE" || t === "NAV") return false;
       if (cs && (cs.overflowY === "auto" || cs.overflowY === "scroll")) return false;
+      if (typeof node.getAttribute === "function") {
+        const nRole = String(node.getAttribute("role") || "").toLowerCase();
+        if (nRole === "alert" || nRole === "status") return false;
+        const nTid = String(node.getAttribute("data-testid") || "").toLowerCase();
+        if (nTid && /(?:trust|restricted|banner|warning|notice|notification|alert)/.test(nTid)) return false;
+      }
+      if (cs && cs.backgroundColor) {
+        const bgInfo = parseRgbaColor(cs.backgroundColor);
+        if (bgInfo && bgInfo.a >= 0.15 && bgInfo.chroma > 36) return false;
+      }
+      if (typeof node.closest === "function") {
+        try {
+          if (node.closest('[data-main-content-body="true"], [data-main-content-body], [data-testid="conversation-view"], [data-testid="changed-files-card"], [data-side-panel-body="true"], [data-side-panel-body], [role="alert"], [role="status"], [data-testid*="trust" i], [data-testid*="restricted" i], [data-testid*="banner" i]')) {
+            return false;
+          }
+        } catch (_e) {}
+      }
       if (typeof node.querySelector === "function") {
         try {
           if (node.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], textarea, [contenteditable="true"]')) {
@@ -8556,9 +8990,9 @@ function createThemeEngine(options = {}) {
       if (typeof el.getBoundingClientRect === "function") {
         rect = el.getBoundingClientRect();
         if (rect && rect.width > 0 && rect.height > 0) {
-          if (rect.left <= 16 && rect.width >= 150 && rect.width <= 380 && rect.height >= vh * 0.65 && !isLikelySplitViewPaneNotSidebar(el, tag)) {
+          if (rect.left <= 16 && rect.width >= 150 && rect.width <= maxSidebarW && rect.height >= vh * 0.65 && !isLikelySplitViewPaneNotSidebar(el, tag)) {
             attr = "data-rudex-bg-sidebar";
-          } else if (rect.left <= 16 && rect.width >= 180 && rect.width <= 380 && rect.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(el, tag) && !isLikelyComposerContainer(el)) {
+          } else if (rect.left <= 16 && rect.width >= 180 && rect.width <= maxSidebarW && rect.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(el, tag) && !isLikelyComposerContainer(el)) {
             attr = "data-rudex-bg-shell";
           } else if (rect.width >= vw * 0.42 && rect.height >= vh * 0.42 && !isLikelyComposerContainer(el)) {
             attr = "data-rudex-bg-shell";
@@ -8672,9 +9106,9 @@ function createThemeEngine(options = {}) {
             continue;
           }
           let hitAttr = "";
-          if (r.left <= 20 && r.width >= 140 && r.width <= 400 && r.height >= vh * 0.50 && !isLikelySplitViewPaneNotSidebar(hitEl, hitTag)) {
+          if (r.left <= 20 && r.width >= 140 && r.width <= maxSidebarW && r.height >= vh * 0.50 && !isLikelySplitViewPaneNotSidebar(hitEl, hitTag)) {
             hitAttr = "data-rudex-bg-sidebar";
-          } else if (r.left <= 20 && r.width >= 180 && r.width <= 400 && r.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(hitEl, hitTag) && !isLikelyComposerContainer(hitEl)) {
+          } else if (r.left <= 20 && r.width >= 180 && r.width <= maxSidebarW && r.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(hitEl, hitTag) && !isLikelyComposerContainer(hitEl)) {
             const hitBgAlpha = hitCs ? teParseBgAlpha(hitCs.backgroundColor) : 0;
             if (hitBgAlpha > 0 && hitBgAlpha < 0.85 && hitCs && hitCs.position === "absolute") continue;
             hitAttr = "data-rudex-bg-shell";
@@ -8752,7 +9186,7 @@ function createThemeEngine(options = {}) {
           if (typeof node.getBoundingClientRect !== "function") return;
           const fr = node.getBoundingClientRect();
           if (!fr || fr.height < 6) return;
-          if (fr.left <= 20 && fr.width <= 400 && fr.height >= vh * 0.50) return;
+          if (fr.left <= 20 && fr.width <= maxSidebarW && fr.height >= vh * 0.50) return;
           const maxFadeH = allowWrappingComposer ? Math.min(440, Math.round(vh * 0.54)) : 180;
           if (fr.top < 58 || fr.height > maxFadeH) return;
           const fcs = win.getComputedStyle(node);
@@ -8985,7 +9419,7 @@ function createThemeEngine(options = {}) {
           if (typeof el.hasAttribute === "function" && (el.hasAttribute("data-rudex-bg-header") || el.hasAttribute("data-rudex-bg-sidebar") || el.hasAttribute("data-rudex-bg-shell"))) return;
           topCandSet.add(el);
         };
-        const hdrRoots = rootTarget.querySelectorAll('header, [data-rudex-bg-header="1"]');
+        const hdrRoots = rootTarget.querySelectorAll('header, [data-rudex-bg-header="1"], [data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]');
         for (let hi = 0; hdrRoots && hi < hdrRoots.length && hi < 8; hi += 1) {
           const hr = hdrRoots[hi];
           if (!hr || typeof hr.querySelectorAll !== "function") continue;
@@ -9087,7 +9521,7 @@ function createThemeEngine(options = {}) {
             node.getAttribute("data-selected") === "true" ||
             (node.getAttribute("data-state") === "active" && node.getAttribute("role") !== "tab")
           ));
-          const sideContainers = doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]');
+          const sideContainers = doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]');
           const checkedSide = new Set();
           for (let s = 0; sideContainers && s < sideContainers.length && s < 6; s += 1) {
             const sc = sideContainers[s];
@@ -9141,12 +9575,12 @@ function createThemeEngine(options = {}) {
             }
           }
 
-          const compAndMainList = Array.from(doc.querySelectorAll('[data-rudex-theme-composer="1"] :where(button, a, div, span), header :where(button, a, div, span), [data-rudex-bg-header="1"] :where(button, a, div, span)'));
+          const compAndMainList = Array.from(doc.querySelectorAll('[data-rudex-theme-composer="1"] :where(button, a, div, span), header :where(button, a, div, span), [data-rudex-bg-header="1"] :where(button, a, div, span), [data-main-content-header="true"] :where(button, a, div, span), [data-testid="pane-title-bar"] :where(button, a, div, span), [data-side-panel-body] :where(div, section, button, a, th), [data-testid="changed-files-card"] :where(div, button, a, span), [role="dialog"] :where(div, section, aside, button, a), [data-popover-popup] :where(div, section, button, a)'));
           const compAndMainSeen = new Set(compAndMainList);
           for (const cRoot of composerEls) {
             if (!cRoot || typeof cRoot.querySelectorAll !== "function") continue;
             const cDesc = cRoot.querySelectorAll("button, a, div, span");
-            for (let ci = 0; cDesc && ci < cDesc.length && compAndMainList.length < 220; ci += 1) {
+            for (let ci = 0; cDesc && ci < cDesc.length && compAndMainList.length < 320; ci += 1) {
               if (cDesc[ci] && !compAndMainSeen.has(cDesc[ci])) {
                 compAndMainSeen.add(cDesc[ci]);
                 compAndMainList.push(cDesc[ci]);
@@ -9167,14 +9601,19 @@ function createThemeEngine(options = {}) {
             }
             return false;
           };
-          for (let k = 0; k < compAndMainList.length && k < 220; k += 1) {
+          for (let k = 0; k < compAndMainList.length && k < 320; k += 1) {
             const el = compAndMainList[k];
             if (!el || extraFixAttrsByEl.has(el) || isProtectedFixNode(el)) continue;
             if (composerEls.has(el) || headerElSet.has(el)) continue;
             if (el.getAttribute && (el.getAttribute("data-rudex-theme-composer") === "1" || el.getAttribute("data-rudex-bg-header") === "1")) continue;
             if (hasPlannedOrAttrCompAction(el)) continue;
-            // Do not repaint thumbnail containers that wrap an uploaded image
-            if (typeof el.querySelector === "function" && el.querySelector("img, video, canvas")) continue;
+            if (typeof el.closest === "function") {
+              try {
+                if (el.closest('.monaco-editor, .xterm, [data-browser-hole], iframe, [data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-bubble"]')) continue;
+              } catch (_ce) {}
+            }
+            // Do not repaint thumbnail containers that wrap an uploaded image or sandboxed preview iframe
+            if (typeof el.querySelector === "function" && el.querySelector("img, video, canvas, iframe")) continue;
             if (typeof el.getBoundingClientRect === "function") {
               const er = el.getBoundingClientRect();
               if (!er || er.width > vw * 0.72 || er.height > vh * 0.55) continue;
@@ -9193,7 +9632,7 @@ function createThemeEngine(options = {}) {
             if (!cs) continue;
             const bg = parseRgbaColor(cs.backgroundColor);
             if (bg && bg.a >= 0.42 && bg.yiq < 95 && bg.chroma <= 34) {
-              const inHdr = typeof el.closest === "function" && Boolean(el.closest('header, [data-rudex-bg-header="1"]'));
+              const inHdr = typeof el.closest === "function" && Boolean(el.closest('header, [data-rudex-bg-header="1"], [data-main-content-header="true"], [data-testid="pane-title-bar"]'));
               recordExtraFix(el, "data-rudex-light-fix", inHdr ? "header" : "surface");
             } else {
               const fg = parseRgbaColor(cs.color);
@@ -9263,7 +9702,7 @@ function createThemeEngine(options = {}) {
             if (el.getAttribute("data-rudex-bg-sidebar") === "1") return true;
             if (typeof el.getBoundingClientRect === "function") {
               const ar = el.getBoundingClientRect();
-              if (ar && ar.left <= 24 && ar.width > 0 && ar.width <= 420) return true;
+              if (ar && ar.left <= 24 && ar.width > 0 && ar.width <= maxSidebarW) return true;
             }
           }
         }
@@ -9552,31 +9991,35 @@ function createThemeEngine(options = {}) {
       b = parseFloat(mRgb[3]);
       a = parseAlpha(mRgb[4]);
     } else {
-      const mSrgb = /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/.exec(s);
+      const mSrgb = /^color\(\s*(?:srgb|display-p3|srgb-linear)\s+(none|[\d.]+%?)\s+(none|[\d.]+%?)\s+(none|[\d.]+%?)(?:\s*\/\s*(none|[\d.]+%?))?\s*\)$/.exec(s);
       if (mSrgb) {
-        r = Math.max(0, Math.min(255, parseFloat(mSrgb[1]) * 255));
-        g = Math.max(0, Math.min(255, parseFloat(mSrgb[2]) * 255));
-        b = Math.max(0, Math.min(255, parseFloat(mSrgb[3]) * 255));
-        a = parseAlpha(mSrgb[4]);
+        const u255 = (tok) => (tok === "none" ? 0 : Math.max(0, Math.min(255, (tok.endsWith("%") ? parseFloat(tok) / 100 : parseFloat(tok)) * 255)));
+        r = u255(mSrgb[1]);
+        g = u255(mSrgb[2]);
+        b = u255(mSrgb[3]);
+        a = mSrgb[4] === "none" ? 0 : parseAlpha(mSrgb[4]);
       } else {
-        // Tailwind v4 / Chromium CSS Color 4 oklch() / oklab()
-        const mOklch = /^oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?(?:\s*\/\s*([\d.]+%?))?\s*\)$/.exec(s);
-        const mOklab = !mOklch ? /^oklab\(\s*([\d.]+%?)\s+([-\d.]+)\s+([-\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/.exec(s) : null;
+        // Tailwind v4 / Chromium CSS Color 4 oklch() / oklab() (including achromatic `none` hue/channels!)
+        const mOklch = /^oklch\(\s*(none|[\d.]+%?)\s+(none|[\d.]+%?)\s+(none|[-\d.]+)(deg|rad|grad|turn)?(?:\s*\/\s*(none|[\d.]+%?))?\s*\)$/.exec(s);
+        const mOklab = !mOklch ? /^oklab\(\s*(none|[\d.]+%?)\s+(none|[-\d.]+%?)\s+(none|[-\d.]+%?)(?:\s*\/\s*(none|[\d.]+%?))?\s*\)$/.exec(s) : null;
         if (mOklch || mOklab) {
           const m = mOklch || mOklab;
-          const L = m[1].endsWith("%") ? parseFloat(m[1]) / 100 : parseFloat(m[1]);
+          const L = m[1] === "none" ? 0 : (m[1].endsWith("%") ? parseFloat(m[1]) / 100 : parseFloat(m[1]));
           let oa = 0;
           let ob = 0;
           if (mOklch) {
-            const C = parseFloat(m[2]);
-            const Hrad = (parseFloat(m[3]) * Math.PI) / 180;
+            const C = m[2] === "none" ? 0 : (m[2].endsWith("%") ? parseFloat(m[2]) * 0.004 : parseFloat(m[2]));
+            const hNum = m[3] === "none" ? 0 : parseFloat(m[3]);
+            const unit = m[4] || "deg";
+            const Hrad = unit === "rad" ? hNum : (unit === "turn" ? hNum * Math.PI * 2 : (unit === "grad" ? (hNum * Math.PI) / 200 : (hNum * Math.PI) / 180));
             oa = C * Math.cos(Hrad);
             ob = C * Math.sin(Hrad);
+            a = m[5] === "none" ? 0 : parseAlpha(m[5]);
           } else {
-            oa = parseFloat(m[2]);
-            ob = parseFloat(m[3]);
+            oa = m[2] === "none" ? 0 : (m[2].endsWith("%") ? parseFloat(m[2]) * 0.004 : parseFloat(m[2]));
+            ob = m[3] === "none" ? 0 : (m[3].endsWith("%") ? parseFloat(m[3]) * 0.004 : parseFloat(m[3]));
+            a = m[4] === "none" ? 0 : parseAlpha(m[4]);
           }
-          a = parseAlpha(m[4]);
           const l_ = L + 0.3963377774 * oa + 0.2158037573 * ob;
           const m_ = L - 0.1055613458 * oa - 0.0638541728 * ob;
           const s_ = L - 0.0894841775 * oa - 1.2914855480 * ob;
@@ -9591,7 +10034,19 @@ function createThemeEngine(options = {}) {
           g = toSrgb(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3);
           b = toSrgb(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3);
         } else {
-          return null;
+          const mHsl = /^hsla?\(\s*(none|[-\d.]+)(?:deg)?[,\s]+(none|[\d.]+)%[,\s]+(none|[\d.]+)%(?:\s*[,/]\s*(none|[\d.]+%?))?\s*\)$/.exec(s);
+          if (!mHsl) return null;
+          const h = ((mHsl[1] === "none" ? 0 : parseFloat(mHsl[1])) % 360 + 360) % 360;
+          const sat = Math.max(0, Math.min(1, (mHsl[2] === "none" ? 0 : parseFloat(mHsl[2])) / 100));
+          const lig = Math.max(0, Math.min(1, (mHsl[3] === "none" ? 0 : parseFloat(mHsl[3])) / 100));
+          a = mHsl[4] === "none" ? 0 : parseAlpha(mHsl[4]);
+          const c = (1 - Math.abs(2 * lig - 1)) * sat;
+          const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+          const m0 = lig - c / 2;
+          const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+          r = Math.round((r1 + m0) * 255);
+          g = Math.round((g1 + m0) * 255);
+          b = Math.round((b1 + m0) * 255);
         }
       }
     }
@@ -9653,7 +10108,7 @@ function createThemeEngine(options = {}) {
           if (extraSideRoots[i]) sideRootSet.add(extraSideRoots[i]);
         }
       }
-      const domSides = doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]');
+      const domSides = doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]');
       for (let s = 0; domSides && s < domSides.length; s += 1) {
         sideRootSet.add(domSides[s]);
       }
@@ -10350,7 +10805,10 @@ function createThemeEngine(options = {}) {
     }
 
     if (!shellResizeHandler && typeof win.addEventListener === "function") {
-      shellResizeHandler = () => scheduleShellScan();
+      shellResizeHandler = () => {
+        healNarrowPaneScrollTrap();
+        scheduleShellScan();
+      };
       win.addEventListener("resize", shellResizeHandler);
     }
 
@@ -11348,14 +11806,20 @@ function createThemeEngine(options = {}) {
     const htmlEl = doc && doc.documentElement ? doc.documentElement : null;
     const bodyEl = doc && doc.body ? doc.body : null;
     if (htmlEl) {
-      const htmlTheme = teGetAttr(htmlEl, "data-theme").trim().toLowerCase();
-      if (htmlTheme === "light" || teHasClass(htmlEl, "light")) return true;
-      if (htmlTheme === "dark" || teHasClass(htmlEl, "dark")) return false;
+      const htmlTheme = teMatchExplicitThemeToken(teGetAttr(htmlEl, "data-theme"));
+      if (htmlTheme !== null) return htmlTheme;
+      const htmlAgy = teMatchExplicitThemeToken(teGetAttr(htmlEl, "data-agy-theme"));
+      if (htmlAgy !== null) return htmlAgy;
+      if (teHasClass(htmlEl, "light")) return true;
+      if (teHasClass(htmlEl, "dark")) return false;
     }
     if (bodyEl) {
-      const bodyTheme = teGetAttr(bodyEl, "data-theme").trim().toLowerCase();
-      if (bodyTheme === "light" || teHasClass(bodyEl, "light") || teHasClass(bodyEl, "vscode-light")) return true;
-      if (bodyTheme === "dark" || teHasClass(bodyEl, "dark") || teHasClass(bodyEl, "vscode-dark")) return false;
+      const bodyTheme = teMatchExplicitThemeToken(teGetAttr(bodyEl, "data-theme"));
+      if (bodyTheme !== null) return bodyTheme;
+      const bodyAgy = teMatchExplicitThemeToken(teGetAttr(bodyEl, "data-agy-theme"));
+      if (bodyAgy !== null) return bodyAgy;
+      if (teHasClass(bodyEl, "light") || teHasClass(bodyEl, "vscode-light")) return true;
+      if (teHasClass(bodyEl, "dark") || teHasClass(bodyEl, "vscode-dark")) return false;
     }
     return null;
   }
@@ -11365,11 +11829,15 @@ function createThemeEngine(options = {}) {
     const bodyEl = doc && doc.body ? doc.body : null;
     const hCls = htmlEl ? (teGetAttr(htmlEl, "class") || String(htmlEl.className || "")) : "";
     const hDt = htmlEl ? teGetAttr(htmlEl, "data-theme") : "";
+    const hAgy = htmlEl ? teGetAttr(htmlEl, "data-agy-theme") : "";
     const hBg = htmlEl && htmlEl.style ? String(htmlEl.style.backgroundColor || "") : "";
+    const hBgVar = htmlEl && htmlEl.style && typeof htmlEl.style.getPropertyValue === "function" ? String(htmlEl.style.getPropertyValue("--background") || "").trim() : "";
     const hCs = htmlEl && htmlEl.style ? String(htmlEl.style.colorScheme || "") : "";
     const bCls = bodyEl ? (teGetAttr(bodyEl, "class") || String(bodyEl.className || "")) : "";
     const bDt = bodyEl ? teGetAttr(bodyEl, "data-theme") : "";
+    const bAgy = bodyEl ? teGetAttr(bodyEl, "data-agy-theme") : "";
     const bBg = bodyEl && bodyEl.style ? String(bodyEl.style.backgroundColor || "") : "";
+    const bBgVar = bodyEl && bodyEl.style && typeof bodyEl.style.getPropertyValue === "function" ? String(bodyEl.style.getPropertyValue("--background") || "").trim() : "";
     const bCs = bodyEl && bodyEl.style ? String(bodyEl.style.colorScheme || "") : "";
     let mqLight = "";
     try {
@@ -11378,7 +11846,69 @@ function createThemeEngine(options = {}) {
         mqLight = mq && mq.matches ? "1" : "0";
       }
     } catch (_e) {}
-    return `${hCls}|${hDt}|${hBg}|${hCs}|${bCls}|${bDt}|${bBg}|${bCs}|${mqLight}`;
+    return `${hCls}|${hDt}|${hAgy}|${hBg}|${hBgVar}|${hCs}|${bCls}|${bDt}|${bAgy}|${bBg}|${bBgVar}|${bCs}|${mqLight}`;
+  }
+
+  function disconnectHostThemeObserver() {
+    if (hostThemeObserver && typeof hostThemeObserver.disconnect === "function") {
+      try { hostThemeObserver.disconnect(); } catch (_e) {}
+    }
+    hostThemeObserver = null;
+  }
+
+  function ensureHostThemeObserver(wantWatch) {
+    if (!wantWatch) {
+      disconnectHostThemeObserver();
+      return;
+    }
+    if (hostThemeObserver || isEngineDestroyed || !doc || !win || typeof win.MutationObserver !== "function") return;
+    const htmlEl = doc.documentElement;
+    if (!htmlEl) return;
+    try {
+      hostThemeObserver = new win.MutationObserver(() => {
+        if (isEngineDestroyed || isWritingInternalStyle) return;
+        if (!currentConfig || currentConfig.presetId !== "native") return;
+        const nextSig = buildHostThemeSig();
+        if (nextSig === cachedHostThemeSig) return;
+        cachedHostThemeSig = "";
+        cachedHostIsLight = null;
+        applySync(currentConfig);
+      });
+      const attrOpts = { attributes: true, attributeFilter: ["class", "data-theme", "data-agy-theme", "style"] };
+      hostThemeObserver.observe(htmlEl, attrOpts);
+      if (doc.body) hostThemeObserver.observe(doc.body, attrOpts);
+    } catch (_e) {
+      hostThemeObserver = null;
+    }
+  }
+
+  function syncWcvThemeBackdrop(nextKey, clearProp) {
+    if (!doc || !doc.documentElement || !doc.documentElement.style) return;
+    const st = doc.documentElement.style;
+    if (clearProp) {
+      if (!lastWcvSyncKey && (typeof st.getPropertyValue !== "function" || !st.getPropertyValue("--rudex-wcv-sync"))) return;
+      lastWcvSyncKey = "";
+      isWritingInternalStyle = true;
+      try {
+        if (typeof st.removeProperty === "function") st.removeProperty("--rudex-wcv-sync");
+      } catch (_e) {
+      } finally {
+        isWritingInternalStyle = false;
+      }
+      return;
+    }
+    if (nextKey === lastWcvSyncKey) return;
+    lastWcvSyncKey = nextKey;
+    wcvSyncSeq += 1;
+    isWritingInternalStyle = true;
+    try {
+      if (typeof st.setProperty === "function") {
+        st.setProperty("--rudex-wcv-sync", String(wcvSyncSeq));
+      }
+    } catch (_e) {
+    } finally {
+      isWritingInternalStyle = false;
+    }
   }
 
   function resolveEffectiveHostIsLight(_cfg) {
@@ -11538,6 +12068,7 @@ function createThemeEngine(options = {}) {
           ? TE_HIDDEN_ELEMENT_KEYS.filter((k) => effectiveConfig.hiddenElements[k] === true).join(",")
           : "");
     const ovCount = Array.isArray(effectiveConfig.elementOverrides) ? effectiveConfig.elementOverrides.length : 0;
+    const uiComposerCur = (effectiveConfig.uiStyle && effectiveConfig.uiStyle.composer) || "antigravity";
     const structSig = [
       effectiveConfig.presetId || "native",
       isLight ? 1 : 0,
@@ -11549,6 +12080,9 @@ function createThemeEngine(options = {}) {
       hasCustomTypo ? 1 : 0,
       hasCornersOverride ? 1 : 0,
       hasUiStyle ? 1 : 0,
+      uiComposerCur,
+      effectiveConfig.messageStyle || "glass",
+      effectiveConfig.borderPreset || "crisp",
       hasElementOverrides ? ovCount : 0,
       hasSurfaceOverride ? 1 : 0,
       effComposerEffect,
@@ -11572,6 +12106,11 @@ function createThemeEngine(options = {}) {
           doc.documentElement.dataset.rudexSnowEngine = effSnowEngine;
         }
         doc.documentElement.setAttribute("data-rudex-hide-snow-btn", hasHideSnowBtn ? "1" : "0");
+        if (hasThemeOverride) {
+          doc.documentElement.setAttribute("data-rudex-theme-mode", isLight ? "light" : "dark");
+        } else if (typeof doc.documentElement.removeAttribute === "function") {
+          doc.documentElement.removeAttribute("data-rudex-theme-mode");
+        }
         if (effectiveConfig.nativeContextIndicator === true) {
           doc.documentElement.setAttribute("data-rudex-ctx-indicator", "on");
         } else if (effectiveConfig.nativeContextIndicator === false) {
@@ -11591,12 +12130,20 @@ function createThemeEngine(options = {}) {
       syncAutumnEngine(effectiveConfig, isLight);
       syncHiddenElementsShield(effectiveConfig);
       lastComposerAnchors = [];
-      if (wallpaperActive || themeScanActive || emptyRespWatchActive) {
+      if (wallpaperActive || themeScanActive || shellScanActive || emptyRespWatchActive) {
         wallpaperActive = false;
         themeScanActive = false;
+        shellScanActive = false;
         emptyRespWatchActive = false;
         clearWallpaperShells();
       }
+      prevAppliedPresetId = "native";
+      prevAppliedIsLight = Boolean(isLight);
+      prevThemeScanActive = false;
+      prevShellScanActive = false;
+      prevWallpaperActive = false;
+      prevMessageStyle = effectiveConfig.messageStyle;
+      prevUiComposer = uiComposerCur;
       lastCssText = "";
       lastCssInputs = "";
       lastHadThemeOverride = false;
@@ -11610,6 +12157,8 @@ function createThemeEngine(options = {}) {
       removeStyleNode();
       removeFontLinkNode();
       removeBgLayer();
+      syncWcvThemeBackdrop("", true);
+      ensureHostThemeObserver(false);
       return currentConfig;
     }
 
@@ -11638,6 +12187,7 @@ function createThemeEngine(options = {}) {
     }
 
     lastHadThemeOverride = hasThemeOverride;
+    shellScanActive = hasThemeOverride || hasWallpaper || hasSidebarOverride;
     themeScanActive = hasThemeOverride || hasUiStyle || hasSidebarOverride || hasBorderColorOverride || hasCornersOverride;
     emptyRespWatchActive = hasWallpaper || hasThemeOverride || hasSurfaceOverride || hasUiStyle || hasCornersOverride || hasBorderPreset || effectiveConfig.borderStrength !== 50;
     activeThemeIsLight = Boolean(isLight);
@@ -11650,6 +12200,17 @@ function createThemeEngine(options = {}) {
       activeSidebarYiq = teGetYiq(yiqBg);
     } catch (_e) {
       activeSidebarYiq = isLight ? 235 : 20;
+    }
+
+    // Notify Antigravity v2.43.0's installHubSurfaceThemeAutoSync() on <html style> so Electron's
+    // WCV BaseWindow/clipView/curtainView/hubWcv backdrop updates immediately across all 19 themes & native reset.
+    const wcvBackdropHex = hasThemeOverride && resolvedVarsForYiq && resolvedVarsForYiq.canvasBg
+      ? resolvedVarsForYiq.canvasBg
+      : (hasWallpaper ? (isLight ? "#f6f7fa" : "#09090b") : "native");
+    if (wcvBackdropHex === "native") {
+      syncWcvThemeBackdrop("", true);
+    } else {
+      syncWcvThemeBackdrop(`${effectiveConfig.presetId}|${wcvBackdropHex}|${isLight ? 1 : 0}|${hasWallpaper ? 1 : 0}`, false);
     }
 
     const wpSig = buildFastWallpaperSig(effectiveConfig);
@@ -11671,28 +12232,45 @@ function createThemeEngine(options = {}) {
       syncEmptyAgentResponsesNow();
     }
     const themeIdentityChanged = prevAppliedPresetId !== null && (prevAppliedPresetId !== effectiveConfig.presetId || prevAppliedIsLight !== Boolean(isLight));
-    if (themeScanActive && !wallpaperActive) {
-      if (!ensureShellWatchers() || themeIdentityChanged) scanWallpaperShells();
+    const wallpaperToggled = prevAppliedPresetId !== null && prevWallpaperActive !== Boolean(wallpaperActive);
+    const shellModeChanged = prevAppliedPresetId !== null && (
+      prevShellScanActive !== Boolean(shellScanActive) ||
+      (prevMessageStyle !== null && prevMessageStyle !== effectiveConfig.messageStyle)
+    );
+    const needsFreshShellScan = themeIdentityChanged || wallpaperToggled || shellModeChanged;
+
+    if (needsFreshShellScan && (prevShellScanActive || prevWallpaperActive)) {
+      // Clear stale per-theme/per-mode scan attributes BEFORE re-scanning so dark<->light,
+      // theme<->theme, wallpaper on<->off, and theme->native transitions NEVER inherit stale tags!
+      clearTransientThemeScanAttrs(themeIdentityChanged || wallpaperToggled || !shellScanActive);
+    }
+
+    if (shellScanActive || wallpaperActive) {
+      if (!ensureShellWatchers() || needsFreshShellScan) scanWallpaperShells();
       else syncComposerPartsNow();
-    } else if (emptyRespWatchActive && !themeScanActive && !wallpaperActive) {
-      if (prevThemeScanActive) {
+    } else if (themeScanActive) {
+      // Native palette with custom UI style / corners / border color only: keep composer tagging without shell chrome attrs
+      if (prevShellScanActive || prevWallpaperActive) clearTransientThemeScanAttrs(true);
+      if (!ensureShellWatchers() || prevUiComposer !== uiComposerCur) syncComposerPartsNow();
+      else syncComposerPartsNow();
+    } else if (emptyRespWatchActive) {
+      if (prevThemeScanActive || prevShellScanActive) {
         clearWallpaperShells();
       } else {
         clearComposerOnlyShellAttrs();
       }
       ensureShellWatchers();
-    } else if (!themeScanActive && !wallpaperActive && !emptyRespWatchActive) {
+    } else {
       clearWallpaperShells();
-    } else if (themeScanActive || wallpaperActive) {
-      if (wallpaperActive && themeIdentityChanged) {
-        scanWallpaperShells();
-      } else {
-        syncComposerPartsNow();
-      }
     }
+    ensureHostThemeObserver(!hasThemeOverride);
     prevAppliedPresetId = effectiveConfig.presetId;
     prevAppliedIsLight = Boolean(isLight);
     prevThemeScanActive = Boolean(themeScanActive);
+    prevShellScanActive = Boolean(shellScanActive);
+    prevWallpaperActive = Boolean(wallpaperActive);
+    prevMessageStyle = effectiveConfig.messageStyle;
+    prevUiComposer = uiComposerCur;
     syncAutumnEngine(effectiveConfig, isLight);
     syncHiddenElementsShield(effectiveConfig);
     lastFastStructSig = structSig;
@@ -11886,6 +12464,11 @@ function createThemeEngine(options = {}) {
       prevAppliedPresetId = null;
       prevAppliedIsLight = null;
       prevThemeScanActive = false;
+      prevShellScanActive = false;
+      prevWallpaperActive = false;
+      prevMessageStyle = null;
+      prevUiComposer = null;
+      disconnectHostThemeObserver();
       fastDeferredFullSync = false;
       hasFastCssSample = false;
       lastFastCssAt = 0;
@@ -11896,6 +12479,7 @@ function createThemeEngine(options = {}) {
       removeDomReadyListener();
       wallpaperActive = false;
       themeScanActive = false;
+      shellScanActive = false;
       emptyRespWatchActive = false;
       seasonalActive = false;
       lastComposerAnchors = [];
@@ -11908,6 +12492,10 @@ function createThemeEngine(options = {}) {
       lastHadThemeOverride = false;
       cachedHostThemeSig = "";
       cachedHostIsLight = null;
+      if (typeof WeakMap === "function") {
+        sideSurfaceMeta = new WeakMap();
+        lightFixMeta = new WeakMap();
+      }
       if (autumnEngine && typeof autumnEngine.destroy === "function") {
         try { autumnEngine.destroy(); } catch (_ae) {}
       }
@@ -11918,6 +12506,7 @@ function createThemeEngine(options = {}) {
       removeStyleNode();
       removeFontLinkNode();
       removeBgLayer();
+      syncWcvThemeBackdrop("", true);
       if (doc && doc.documentElement && typeof doc.documentElement.removeAttribute === "function") {
         try {
           doc.documentElement.removeAttribute("data-rudex-snow");
@@ -11925,6 +12514,7 @@ function createThemeEngine(options = {}) {
           doc.documentElement.removeAttribute("data-rudex-hide-snow-btn");
           doc.documentElement.removeAttribute("data-rudex-composer-effect");
           doc.documentElement.removeAttribute("data-rudex-ctx-indicator");
+          doc.documentElement.removeAttribute("data-rudex-theme-mode");
         } catch (_e) {}
       }
     },

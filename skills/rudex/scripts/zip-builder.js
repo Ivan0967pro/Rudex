@@ -222,7 +222,7 @@ function buildEocd(entryCount, centralDirSize, centralOffset, comment) {
 
 function isExecutableEntryName(entryName, explicitExec) {
   if (typeof explicitExec === "boolean") return explicitExec;
-  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|prepare-s8|install|uninstall|rudex-hook|rudex-recovery|chrome-devtools-launcher)\.m?js$/i.test(entryName);
+  return /\.sh$/i.test(entryName) || /(?:^|\/)(?:rudex-pc-unix|rudex-ssh|rudex-phone|rudex-motion|rudex-edit-cli|nb3-layers|prepare-s8|install|uninstall|rudex-hook|rudex-recovery|guide|bridge|chrome-devtools-launcher)\.m?js$/i.test(entryName);
 }
 
 function toRawBuffer(data) {
@@ -305,9 +305,9 @@ function createZipBuffer(entries, mtime, opts = {}) {
   return Buffer.concat([...localChunks, centralDirBuf, eocd]);
 }
 
-function deflateRawAsync(buf) {
+function deflateRawAsync(buf, level = 6) {
   return new Promise((resolve, reject) => {
-    zlib.deflateRaw(buf, { level: 6 }, (err, res) => {
+    zlib.deflateRaw(buf, { level }, (err, res) => {
       if (err) reject(err);
       else resolve(res);
     });
@@ -340,7 +340,7 @@ function measureFileCrcAndSize(filePath, maxBytes) {
   });
 }
 
-async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapshotBytes) {
+async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapshotBytes, level = 6) {
   const hasSnapshot = typeof snapshotBytes === "number" && Number.isFinite(snapshotBytes) && snapshotBytes >= 0;
   if (hasSnapshot && snapshotBytes === 0) {
     return { method: 0, crc: 0, compSize: 0, uncompSize: 0, chunks: null, spillFile: null };
@@ -425,7 +425,11 @@ async function prepareDiskEntryPayload(filePath, allowDeflate, spillPath, snapsh
     rsOpts.end = snapshotBytes - 1;
   }
   const rs = fs.createReadStream(filePath, rsOpts);
-  const deflater = zlib.createDeflateRaw({ level: 6 });
+  // Smaller deflate blocks adapt to the different PE sections in the two
+  // Windows helpers. Keep normal chat exports at zlib's default memory level.
+  const memLevel = level === 9 && /Interop\.UIAutomationClient\.dll$/i.test(filePath) ? 4
+    : level === 9 && /rudex-pc\.exe$/i.test(filePath) ? 6 : 8;
+  const deflater = zlib.createDeflateRaw({ level, memLevel });
 
   rs.on("data", (chunk) => {
     crcState = crc32Update(crcState, chunk);
@@ -723,7 +727,7 @@ async function writeZipFile(outPath, entries, mtime, opts = {}) {
         const { dosTime, dosDate } = toDosTimeDate(entryMtime);
         const allowDeflate = !shouldStoreUncompressed(name);
         const snapSize = typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0 ? item.size : undefined;
-        const payload = await prepareDiskEntryPayload(item.filePath, allowDeflate, `${spillBase}.${i}`, snapSize);
+        const payload = await prepareDiskEntryPayload(item.filePath, allowDeflate, `${spillBase}.${i}`, snapSize, opts.compressionLevel);
 
         try {
           assertZip32EntryLimits(entryCount, offset, payload.compSize, payload.uncompSize, nameBuf.length);
@@ -781,7 +785,7 @@ async function writeZipFile(outPath, entries, mtime, opts = {}) {
         let payloadBuf = rawBuf;
 
         if (uncompSize > 0 && !shouldStoreUncompressed(name)) {
-          const deflated = await deflateRawAsync(rawBuf);
+          const deflated = await deflateRawAsync(rawBuf, opts.compressionLevel);
           if (deflated.length < uncompSize) {
             method = 8;
             payloadBuf = deflated;
@@ -1278,7 +1282,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.6.2",
+    pluginVersion = "6.7.0",
     outPath = "",
   } = options;
 
@@ -1596,6 +1600,9 @@ const RELEASE_TOP_FILES = [
   "plugin.json",
   "hooks.json",
   "README.md",
+  "README.en.md",
+  "SECURITY.md",
+  "SECURITY.ru.md",
   "LICENSE",
   "install.ps1",
   "install.sh",
@@ -1616,6 +1623,10 @@ const REQUIRED_RELEASE_REL_PATHS = [
   "Install-Rudex.cmd",
   "Uninstall-Rudex.cmd",
   "skills/rudex/SKILL.md",
+  "skills/rudex/scripts/guide.js",
+  "skills/rudex/references/maintenance.md",
+  "skills/rudex-codex/SKILL.md",
+  "skills/rudex-codex/scripts/bridge.js",
   "skills/rudex/resources/dictionary-ru.json",
   "skills/rudex/resources/dom-translator.js",
   "skills/rudex/resources/dynamic-rules-ru.js",
@@ -1644,6 +1655,7 @@ const REQUIRED_RELEASE_REL_PATHS = [
   "skills/rudex/scripts/uninstall.js",
   "skills/rudex/scripts/updater-core.js",
   "skills/rudex/scripts/zip-builder.js",
+  "skills/rudex/pc-engine/live-stream.js",
   "skills/rudex/pc-engine/bin/rudex-pc.exe",
   "skills/rudex/pc-engine/bin/Interop.UIAutomationClient.dll",
   "skills/rudex/pc-engine/rudex-pc-unix.js",
@@ -1692,10 +1704,35 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
   const entries = [];
 
   for (const topFile of RELEASE_TOP_FILES) {
+    if (!includeDevFiles && (topFile === "SECURITY.md" || topFile === "SECURITY.ru.md" || topFile === "README.en.md")) {
+      continue;
+    }
     const full = path.join(resolvedRepo, topFile);
     if (!fs.existsSync(full)) continue;
     const st = fs.statSync(full);
     if (st.isFile()) {
+      // The slim archive has no screenshot assets or source tree. Ship the
+      // installation, shortcuts, CLI, safety, current notes and credits.
+      if (!includeDevFiles && /^README(?:\.en)?\.md$/.test(topFile)) {
+        const sections = fs.readFileSync(full, "utf8").split(/(?=^## )/m);
+        let seenRelease = false;
+        const keep = sections.filter(part => {
+          if (/^## (?:Что нового в v|What's New in v)/.test(part)) {
+            if (seenRelease) return false;
+            seenRelease = true;
+            return true;
+          }
+          return /^## (?:Установка|Installation|Горячие клавиши|Shortcuts|Удаление и CLI|CLI & Uninstall|Платформы|Platform Support|FAQ и безопасность|Security & FAQ|Контрибьюторы|Contributors)/.test(part);
+        });
+        if (seenRelease && keep.length >= 6) {
+          const intro = topFile === "README.md"
+            ? "# Rudex · установка и управление\n\n[English](https://github.com/Ivan0967pro/Rudex/blob/main/README.en.md) · [Полное руководство](https://github.com/Ivan0967pro/Rudex) · [Безопасность](https://github.com/Ivan0967pro/Rudex/blob/main/SECURITY.ru.md)\n\n"
+            : "# Rudex · installation and controls\n\n[Русский](README.md) · [Full guide](https://github.com/Ivan0967pro/Rudex/blob/main/README.en.md)\n\n";
+          const data = Buffer.from(intro + keep.filter(part => !/^## (?:Платформы|Platform Support|Горячие клавиши|Shortcuts|Контрибьюторы|Contributors)/.test(part)).join(""), "utf8");
+          entries.push({ name: withPrefix(topFile), data, size: data.length, mtime: st.mtime, executable: false });
+          continue;
+        }
+      }
       const isSh = /\.sh$/i.test(topFile);
       const isWinScript = /\.(?:cmd|bat|ps1)$/i.test(topFile);
       if (isSh) {
@@ -1743,7 +1780,10 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
         const st = fs.statSync(full);
         const isSh = /\.sh$/i.test(rel);
         const isWinScript = /\.(?:cmd|bat|ps1)$/i.test(rel);
-        if (isSh) {
+        if (!includeDevFiles && rel === "skills/rudex/resources/dictionary-ru.json") {
+          const data = Buffer.from(JSON.stringify(JSON.parse(fs.readFileSync(full, "utf8"))));
+          entries.push({ name: withPrefix(rel), data, size: data.length, mtime: st.mtime, executable: false });
+        } else if (isSh) {
           const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n"), "utf8");
           entries.push({
             name: withPrefix(rel),
@@ -1808,7 +1848,7 @@ async function buildPluginReleaseArchive(options = {}) {
     includeDevFiles: Boolean(options.includeDevFiles === true),
   });
   const comment = options.commitSha ? String(options.commitSha).trim().toLowerCase() : "";
-  const sizeBytes = await writeZipFile(outPath, entries, options.mtime || undefined, { comment });
+  const sizeBytes = await writeZipFile(outPath, entries, options.mtime || undefined, { comment, compressionLevel: 9 });
   return {
     ok: true,
     zipPath: outPath,

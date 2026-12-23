@@ -206,6 +206,7 @@ const DEFAULT_MINI_FIELDS = {
   chatTokens: false,
   model: false,
   quota: false,
+  quotaIcon: true,
   exportBtn: false,
   sparkline: true,
   persona: true,
@@ -1289,17 +1290,44 @@ function resolveTitleBarChromeForAppearance(appearanceCfg) {
 function applyThemeCurtainToWindows(appearanceCfg) {
   try {
     const appCfg = sanitizeAppearance(appearanceCfg);
+    let utils = null;
+    try { utils = require("./utils"); } catch {}
     let bgColor = "";
     if (appCfg.presetId === "custom") {
       bgColor = appCfg.canvasBg;
     } else if (appCfg.presetId && appCfg.presetId !== "native") {
       bgColor = PRESET_CURTAIN_BG[appCfg.presetId] || "";
     } else {
-      // Returning from a light theme back to native must reset the Electron window backing color cleanly
-      bgColor = isHostNativeDark() ? "#0d0d11" : "#ffffff";
+      // Returning from a light/dark Rudex theme back to native must respect Antigravity v2.43.0's
+      // native surface color (`hubSurfaceBackgroundColor` from `/theme` presets or `#131313` / `#FAFAFA`),
+      // rather than clobbering it with stale hardcoded `#0d0d11` / `#ffffff`.
+      let hostNativeColor = "";
+      try {
+        if (utils && typeof utils.getHubCurtainColor === "function") {
+          const resolved = String(utils.getHubCurtainColor() || "").trim();
+          if (/^#[0-9a-f]{6}$/i.test(resolved)) hostNativeColor = resolved;
+        }
+      } catch {}
+      if (!hostNativeColor) {
+        try {
+          const stPath = path.join(app.getPath("userData"), "app_storage.json");
+          if (fs.existsSync(stPath)) {
+            const stObj = JSON.parse(fs.readFileSync(stPath, "utf8"));
+            const rawCol = stObj && typeof stObj.hubSurfaceBackgroundColor === "string"
+              ? stObj.hubSurfaceBackgroundColor.trim()
+              : "";
+            if (/^#[0-9a-f]{6}$/i.test(rawCol)) hostNativeColor = rawCol;
+          }
+        } catch {}
+      }
+      bgColor = hostNativeColor || (isHostNativeDark() ? "#131313" : "#FAFAFA");
     }
     const chrome = resolveTitleBarChromeForAppearance(appCfg);
-    const utils = require("./utils");
+    let hasPageDrawnWindowControls = false;
+    try {
+      const cwc = require("./customWindowControls");
+      if (cwc && typeof cwc.CUSTOM_WINDOW_CONTROLS_ARG === "string") hasPageDrawnWindowControls = true;
+    } catch {}
     const wins = utils && typeof utils.getHubWindows === "function"
       ? utils.getHubWindows()
       : getAllAppWindows();
@@ -1315,7 +1343,10 @@ function applyThemeCurtainToWindows(appearanceCfg) {
       }
       if (process.platform !== "darwin" && chrome && chrome.color && typeof w.setTitleBarOverlay === "function") {
         try {
-          const hasCustomCtrls = Boolean(utils && typeof utils.hasCustomWindowControls === "function" && utils.hasCustomWindowControls(w));
+          const hasCustomCtrls = Boolean(
+            hasPageDrawnWindowControls ||
+            (utils && typeof utils.hasCustomWindowControls === "function" && utils.hasCustomWindowControls(w))
+          );
           if (!hasCustomCtrls) {
             w.setTitleBarOverlay({ color: chrome.color, symbolColor: chrome.symbolColor });
           }
@@ -1323,6 +1354,35 @@ function applyThemeCurtainToWindows(appearanceCfg) {
       }
     }
   } catch {}
+}
+
+function resolveWindowForWebContents(wc) {
+  if (!wc) return null;
+  try {
+    const utils = require("./utils");
+    if (utils && typeof utils.resolveHubWindowFromWebContents === "function") {
+      const hubWin = utils.resolveHubWindowFromWebContents(wc);
+      if (hubWin) return hubWin;
+    }
+    if (utils && typeof utils.getHubWindows === "function" && typeof utils.getHubWebContents === "function") {
+      for (const w of utils.getHubWindows()) {
+        if (w && utils.getHubWebContents(w) === wc) return w;
+      }
+    }
+  } catch {}
+  try {
+    if (BrowserWindow && typeof BrowserWindow.fromWebContents === "function") {
+      const bw = BrowserWindow.fromWebContents(wc);
+      if (bw) return bw;
+    }
+  } catch {}
+  try {
+    if (BaseWindow && typeof BaseWindow.fromWebContents === "function") {
+      const baseW = BaseWindow.fromWebContents(wc);
+      if (baseW) return baseW;
+    }
+  } catch {}
+  return null;
 }
 
 function sanitizeAppearanceProfiles(raw) {
@@ -1441,6 +1501,7 @@ const DEFAULT_LIMITS_WIDGET = {
   families: "both", // "active" | "both" | "gemini" | "claudeGpt"
   show5h: true,
   showWeekly: true,
+  showFamilyIcon: true,
   showResetTimer: true,
   resetFormat: "short", // "full" | "short" | "compact"
   resetPosition: "header", // "header" | "inline" | "below"
@@ -1547,6 +1608,7 @@ function stopPcEngineDaemonQuietly() {
     const pcBinPath = path.join(pluginRoot, "skills", "rudex", "pc-engine", "bin", "rudex-pc.exe");
     if (!fs.existsSync(pcBinPath)) return;
     const child = spawn(pcBinPath, ["--stop-daemon"], { stdio: "ignore", windowsHide: true, detached: true });
+    if (child && typeof child.on === "function") child.on("error", () => {});
     if (child && typeof child.unref === "function") child.unref();
   } catch {}
 }
@@ -1601,7 +1663,7 @@ function syncPcControlRuntime(settingsArg, opts) {
 
       // Dynamically manage mcp_config.json on Windows, macOS & Linux: write ONLY enabled Rudex MCP servers; delete when none are enabled!
       if (!(opts && opts.skipMcpSync === true)) {
-        syncPluginMcpConfigFile(pluginRoot, pc, sanitizeSshFleet(s && s.sshFleet), s && s.phoneControl);
+        syncPluginMcpConfigFile(pluginRoot, pc, sanitizeSshFleet(s && s.sshFleet), s && s.phoneControl, s && s.codexLink);
       }
     }
     return true;
@@ -1764,6 +1826,60 @@ function resolveWinNodeExeForMcp() {
   return cachedWinNodeExe;
 }
 
+let cachedPosixNodeExe = undefined;
+function resolvePosixNodeExeForMcp() {
+  if (process.platform === "win32") return "";
+  if (cachedPosixNodeExe !== undefined) return cachedPosixNodeExe;
+  cachedPosixNodeExe = "";
+  try {
+    const home = os.homedir();
+    const env = process.env || {};
+    const cands = [];
+    if (process.execPath && /(?:^|\/)node$/i.test(process.execPath) && !(process.versions && process.versions.electron)) {
+      cands.push(process.execPath);
+    }
+    cands.push(
+      "/opt/homebrew/bin/node",
+      "/usr/local/bin/node",
+      "/opt/local/bin/node",
+      "/home/linuxbrew/.linuxbrew/bin/node",
+      "/usr/bin/node",
+      env.VOLTA_HOME ? path.join(env.VOLTA_HOME, "bin", "node") : "",
+      path.join(home, ".volta", "bin", "node"),
+      path.join(home, ".local", "share", "mise", "shims", "node"),
+      path.join(home, ".mise", "shims", "node"),
+      path.join(env.ASDF_DATA_DIR || path.join(home, ".asdf"), "shims", "node"),
+      path.join(home, ".local", "share", "fnm", "aliases", "default", "bin", "node"),
+      path.join(home, "Library", "Application Support", "fnm", "aliases", "default", "bin", "node"),
+      path.join(home, ".fnm", "aliases", "default", "bin", "node"),
+      path.join(home, ".local", "bin", "node")
+    );
+    const nvmDir = path.join(env.NVM_DIR || path.join(home, ".nvm"), "versions", "node");
+    try {
+      if (fs.existsSync(nvmDir)) {
+        const vers = fs.readdirSync(nvmDir)
+          .map((d) => ({ d, m: /^v?(\d+)\.(\d+)\.(\d+)/.exec(d) }))
+          .filter((x) => x.m && parseInt(x.m[1], 10) >= 18)
+          .sort((a, b) => (parseInt(b.m[1], 10) - parseInt(a.m[1], 10)) || (parseInt(b.m[2], 10) - parseInt(a.m[2], 10)) || (parseInt(b.m[3], 10) - parseInt(a.m[3], 10)));
+        for (const v of vers) cands.push(path.join(nvmDir, v.d, "bin", "node"));
+      }
+    } catch {}
+    for (const c of cands) {
+      if (!c) continue;
+      try {
+        fs.accessSync(c, fs.constants.X_OK);
+        const r = spawnSync(c, ["-v"], { encoding: "utf8", timeout: 1500 });
+        const m = r && r.status === 0 && r.stdout ? String(r.stdout).trim().match(/^v?(\d+)/) : null;
+        if (m && parseInt(m[1], 10) >= 18) {
+          cachedPosixNodeExe = c;
+          break;
+        }
+      } catch {}
+    }
+  } catch {}
+  return cachedPosixNodeExe;
+}
+
 function buildSshMcpServerEntry(pluginRoot, platformArg) {
   const plat = platformArg || process.platform;
   const jsPath = path.join(pluginRoot, "skills", "rudex", "ssh-engine", "rudex-ssh.js");
@@ -1856,7 +1972,7 @@ function isPhoneControlEnabledForMcp(phoneCfg) {
   return false;
 }
 
-function syncPluginMcpConfigFile(pluginRoot, pcCfg, sshCfg, phoneCfg) {
+function syncPluginMcpConfigFile(pluginRoot, pcCfg, sshCfg, phoneCfg, codexLink = false) {
   if (!pluginRoot || !fs.existsSync(pluginRoot) || !isRudexPluginInstalled()) return false;
   const mcpPath = path.join(pluginRoot, "mcp_config.json");
   const servers = {};
@@ -1871,6 +1987,16 @@ function syncPluginMcpConfigFile(pluginRoot, pcCfg, sshCfg, phoneCfg) {
   if (isPhoneControlEnabledForMcp(phoneCfg)) {
     const phoneEntry = buildPhoneMcpServerEntry(pluginRoot, process.platform);
     if (phoneEntry) servers.phone = phoneEntry;
+  }
+  const linkActive = syncOptionalSkill(pluginRoot, "rudex-codex", codexLink === true);
+  if (codexLink === true && linkActive) {
+    const entry = path.join(pluginRoot, "skills", "rudex-codex", "scripts", "bridge.js");
+    if (fs.existsSync(entry)) {
+      const nodeCmd = process.platform === "win32"
+        ? (resolveWinNodeExeForMcp() || "node")
+        : (resolvePosixNodeExeForMcp() || "node");
+      servers.codex = { command: nodeCmd, args: [entry, "mcp", getStudioSettingsPath()] };
+    }
   }
   if (Object.keys(servers).length > 0) {
     writeJsonAtomicIfChanged(mcpPath, { mcpServers: servers }, { noMkdir: true });
@@ -1905,7 +2031,7 @@ function setSshChatTarget(chatKey, targetVal, settingsArg) {
   const ssh = sanitizeSshFleet(s && s.sshFleet);
   const raw = typeof targetVal === "string" ? targetVal.trim().toLowerCase().slice(0, 40) : "auto";
   const validIds = new Set(ssh.hosts.filter((h) => h.attached !== false).map((h) => h.id));
-  const cleanVal = (raw === "local" || validIds.has(raw)) ? raw : "auto";
+  const cleanVal = (raw === "local" || raw === "off" || validIds.has(raw)) ? raw : "auto";
   const store = loadSshChatTargetsStore();
   if (cleanVal === "auto") {
     delete store.targets[key];
@@ -1961,7 +2087,7 @@ function syncSshFleetRuntime(settingsArg, opts) {
     if (!(opts && opts.skipMcpSync === true) && isRudexPluginInstalled() && !globalThis.__RUDEX_DISABLED__ && !pluginRemovedLive) {
       const pluginRoot = path.join(getPluginsBaseDir(), "rudex");
       if (fs.existsSync(pluginRoot)) {
-        syncPluginMcpConfigFile(pluginRoot, sanitizePcControl(s && s.pcControl), ssh, s && s.phoneControl);
+        syncPluginMcpConfigFile(pluginRoot, sanitizePcControl(s && s.pcControl), ssh, s && s.phoneControl, s && s.codexLink);
       }
     }
     return true;
@@ -1986,7 +2112,7 @@ function syncPhoneControlRuntime(settingsArg, opts) {
     if (!(opts && opts.skipMcpSync === true) && isRudexPluginInstalled() && !globalThis.__RUDEX_DISABLED__ && !pluginRemovedLive) {
       const pluginRoot = path.join(getPluginsBaseDir(), "rudex");
       if (fs.existsSync(pluginRoot)) {
-        syncPluginMcpConfigFile(pluginRoot, sanitizePcControl(s && s.pcControl), sanitizeSshFleet(s && s.sshFleet), phone);
+        syncPluginMcpConfigFile(pluginRoot, sanitizePcControl(s && s.pcControl), sanitizeSshFleet(s && s.sshFleet), phone, s && s.codexLink);
       }
     }
     return true;
@@ -2003,7 +2129,13 @@ function syncVideoEditRuntime(settingsArg, opts) {
     const pluginRoot = (opts && opts.pluginRoot)
       ? path.resolve(opts.pluginRoot)
       : path.join(getPluginsBaseDir(), "rudex");
-    const editSkillDir = path.join(pluginRoot, "skills", "rudex-edit");
+    return syncOptionalSkill(pluginRoot, "rudex-edit", ve.enabled);
+  } catch { return false; }
+}
+
+function syncOptionalSkill(pluginRoot, name, enabled) {
+  try {
+    const editSkillDir = path.join(pluginRoot, "skills", name);
     if (!fs.existsSync(editSkillDir)) return false;
     try {
       const st = fs.lstatSync(editSkillDir);
@@ -2023,7 +2155,7 @@ function syncVideoEditRuntime(settingsArg, opts) {
     };
     const hasActive = safeRegularFile(activeMd);
     const hasDisabled = safeRegularFile(disabledMd);
-    if (ve.enabled) {
+    if (enabled) {
       if (!hasActive && hasDisabled) {
         fs.renameSync(disabledMd, activeMd);
       } else if (hasActive && hasDisabled) {
@@ -2037,10 +2169,34 @@ function syncVideoEditRuntime(settingsArg, opts) {
         fs.renameSync(activeMd, disabledMd);
       }
     }
-    return true;
+    return enabled ? safeRegularFile(activeMd) : !safeRegularFile(activeMd);
   } catch {
     return false;
   }
+}
+
+async function getCodexLinkStatus(checkCli = false) {
+  const root = path.join(getPluginsBaseDir(), "rudex");
+  const entry = path.join(root, "skills", "rudex-codex", "scripts", "bridge.js");
+  const result = { enabled: loadStudioSettings().codexLink === true, registered: false, cli: null };
+  if (!isRudexPluginInstalled()) return result;
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, "mcp_config.json"), "utf8"));
+    const server = cfg.mcpServers && cfg.mcpServers.codex;
+    result.registered = !!(server && Array.isArray(server.args) && server.args[0] === entry &&
+      server.args[1] === "mcp" && server.args[2] === getStudioSettingsPath() &&
+      fs.existsSync(entry) && fs.existsSync(path.join(root, "skills", "rudex-codex", "SKILL.md")));
+  } catch {}
+  if (checkCli && result.enabled && result.registered) {
+    result.cli = await new Promise(resolve => {
+      require("child_process").execFile(resolveWinNodeExeForMcp() || "node", [entry, "doctor"],
+        { timeout: 25000, windowsHide: true, maxBuffer: 32768 }, (err, stdout) => {
+          if (err) return resolve(false);
+          try { resolve(JSON.parse(stdout).exec === true); } catch { resolve(false); }
+        });
+    });
+  }
+  return result;
 }
 
 function getVideoEditStatus(opts) {
@@ -2803,6 +2959,7 @@ function sanitizeLimitsWidget(raw) {
     families: VALID_LIMITS_FAMILIES.has(src.families) ? src.families : DEFAULT_LIMITS_WIDGET.families,
     show5h: src.show5h !== false,
     showWeekly: src.showWeekly !== false,
+    showFamilyIcon: src.showFamilyIcon !== false,
     showResetTimer: src.showResetTimer !== false,
     resetFormat: src.resetFormat === "full" || src.resetFormat === "compact" ? src.resetFormat : "short",
     resetPosition: src.resetPosition === "inline" || src.resetPosition === "below" ? src.resetPosition : "header",
@@ -3046,7 +3203,7 @@ const PRE_TOOL_USE_READONLY_TOKENS = [
 const PRE_TOOL_USE_CAUTIOUS_TOKENS = ["run_command", "send_command_input", "delete_file", "move_file", "call_mcp_tool", "mcp_.*"];
 const PRE_TOOL_USE_WEB_SEARCH_OFF_TOKENS = ["search_web", "read_url_content", "web_search"];
 const PRE_TOOL_USE_BROWSER_OFF_TOKENS = ["invoke_subagent", "browser_.*", "call_mcp_tool", "mcp_.*"];
-const PRE_TOOL_USE_SUBAGENTS_OFF_TOKENS = ["invoke_subagent", "swarm", "run_workflow"];
+const PRE_TOOL_USE_SUBAGENTS_OFF_TOKENS = ["invoke_subagent", "swarm", "run_workflow", "call_mcp_tool", "mcp_rudex[-_]codex_.*"];
 const PRE_TOOL_USE_MCP_POLICY_TOKENS = ["call_mcp_tool", "mcp_.*"];
 
 function buildDynamicPreToolUseMatcher(gates) {
@@ -3611,6 +3768,7 @@ function sanitizeSettingsPresets(raw) {
           chatTokens: Boolean(rawMini.chatTokens),
           model: Boolean(rawMini.model),
           quota: Boolean(rawMini.quota),
+          quotaIcon: rawMini.quotaIcon !== false,
           exportBtn: Boolean(rawMini.exportBtn),
           sparkline: rawMini.sparkline !== false,
           persona: rawMini.persona !== false,
@@ -3658,6 +3816,7 @@ function sanitizeStudioSettings(raw) {
     chatTokens: Boolean(rawMini.chatTokens),
     model: Boolean(rawMini.model),
     quota: Boolean(rawMini.quota),
+    quotaIcon: rawMini.quotaIcon !== false,
     exportBtn: Boolean(rawMini.exportBtn),
     sparkline: rawMini.sparkline !== false,
     persona: rawMini.persona !== false,
@@ -3724,6 +3883,7 @@ function sanitizeStudioSettings(raw) {
     optimization: sanitizeOptimization(src.optimization),
     pcControl: sanitizePcControl(src.pcControl),
     phoneControl: sanitizePhoneControl(src.phoneControl),
+    codexLink: src.codexLink === true,
     videoEdit: sanitizeVideoEdit(src.videoEdit),
     sshFleet: sanitizeSshFleet(src.sshFleet),
   };
@@ -3885,6 +4045,12 @@ function saveStudioSettings(patch) {
   }
   if (pObj.phoneControl) {
     syncPhoneControlRuntime(next);
+  }
+  if (Object.prototype.hasOwnProperty.call(pObj, "codexLink")) {
+    try {
+      const root = path.join(getPluginsBaseDir(), "rudex");
+      syncPluginMcpConfigFile(root, next.pcControl, next.sshFleet, next.phoneControl, next.codexLink);
+    } catch { /* The status call reports a mismatched registration. */ }
   }
   if (pObj.videoEdit) {
     syncVideoEditRuntime(next);
@@ -6209,7 +6375,7 @@ function getInstalledRudexMeta() {
     if (fs.existsSync(pp)) pluginJson = JSON.parse(fs.readFileSync(pp, "utf8")) || {};
   } catch {}
 
-  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.6.2");
+  const version = String(patchMeta.version || installMeta.version || pluginJson.version || "6.7.0");
   const patchMatchesInstall = !patchMeta.version || !installMeta.version || patchMeta.version === installMeta.version;
   const commitSha = String(
     patchMeta.commitSha || (patchMatchesInstall ? installMeta.commitSha : "") || ""
@@ -6716,6 +6882,7 @@ function writePostAppUpdateWatcherWsh(opts = {}) {
   const udDir = opts.userDataDir ? path.resolve(opts.userDataDir) : (tombs.udTomb ? path.dirname(tombs.udTomb) : "");
   const logPath = udDir ? path.join(udDir, "logs", "rudex-repatch.log") : "";
   const targetPid = Number(opts.pid) || process.pid || 0;
+  const updateStartedAt = Number(opts.startedAt) || Date.now();
   let wshEsc = (s) => JSON.stringify(String(s || "")).replace(/[^\x20-\x7E]/g, (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
   try {
     const uc = loadUpdaterCore();
@@ -6829,13 +6996,15 @@ function writePostAppUpdateWatcherWsh(opts = {}) {
     "      env('ELECTRON_RUN_AS_NODE') = '1';",
     "      env('ELECTRON_NO_ASAR') = '1';",
     "      env('ANTIGRAVITY_RESOURCES_DIR') = resDir;",
+    "      env('RUDEX_POST_UPDATE_HANDOVER') = '1';",
+    `      env('RUDEX_POST_UPDATE_STARTED_AT') = '${updateStartedAt}';`,
     "      if (udDir) env('AGY_STUDIO_USER_DATA') = udDir;",
     "      if (pluginDir) env('RUDEX_PLUGIN_DIR') = pluginDir;",
     "      if (logFile) env('RUDEX_REPATCH_LOG') = logFile;",
     "      var runner = (agyExe && fso.FileExists(agyExe)) ? ('\"' + agyExe + '\"') : 'node';",
     "      logLine('running install.js for stamp=' + prevStamp);",
     "      var rc = -1;",
-    "      try { rc = sh.Run(runner + ' \"' + installJs + '\" --no-sync-plugin --on-exit-activate', 0, true); } catch (er) { logLine('run error: ' + er.message); }",
+    "      try { rc = sh.Run(runner + ' \"' + installJs + '\" --no-sync-plugin --on-exit-activate --post-update-handover', 0, true); } catch (er) { logLine('run error: ' + er.message); }",
     "      logLine('install.js finished rc=' + rc);",
     "    }",
     "  }",
@@ -6969,6 +7138,7 @@ function writePostAppUpdateWatcherPosix(opts = {}) {
     }
   }
   const targetPid = Number(opts.pid) || process.pid;
+  const updateStartedAt = Number(opts.startedAt) || Date.now();
   const tombs = resolvePostUpdateTombstones(installJs, opts);
   const pluginDir = opts.pluginDir ? path.resolve(opts.pluginDir) : path.dirname(tombs.pluginTomb || path.join(getPluginsBaseDir(), "rudex", ".rudex-uninstalled"));
   const udDir = opts.userDataDir ? path.resolve(opts.userDataDir) : (tombs.udTomb ? path.dirname(tombs.udTomb) : "");
@@ -6976,6 +7146,7 @@ function writePostAppUpdateWatcherPosix(opts = {}) {
   const lines = [
     "#!/bin/sh",
     `TARGET_PID=${targetPid}`,
+    `UPDATE_STARTED_AT=${updateStartedAt}`,
     `RES_DIR=${q(resDir)}`,
     `AGY_EXE=${q(exePath)}`,
     `INSTALL_JS=${q(installJs)}`,
@@ -7077,9 +7248,9 @@ function writePostAppUpdateWatcherPosix(opts = {}) {
     '  if [ -n "$RUNNER" ]; then',
     '    if [ -n "$LOG_FILE" ]; then',
     '      mkdir -p "$(dirname -- "$LOG_FILE")" 2>/dev/null || true',
-    '      ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" AGY_STUDIO_USER_DATA="$UD_DIR" RUDEX_PLUGIN_DIR="$PLUGIN_DIR" RUDEX_REPATCH_LOG="$LOG_FILE" "$RUNNER" "$INSTALL_JS" --no-sync-plugin --on-exit-activate >>"$LOG_FILE" 2>&1 || true',
+    '      ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" AGY_STUDIO_USER_DATA="$UD_DIR" RUDEX_PLUGIN_DIR="$PLUGIN_DIR" RUDEX_REPATCH_LOG="$LOG_FILE" RUDEX_POST_UPDATE_HANDOVER=1 RUDEX_POST_UPDATE_STARTED_AT="$UPDATE_STARTED_AT" "$RUNNER" "$INSTALL_JS" --no-sync-plugin --on-exit-activate --post-update-handover >>"$LOG_FILE" 2>&1 || true',
     '    else',
-    '      ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" RUDEX_PLUGIN_DIR="$PLUGIN_DIR" "$RUNNER" "$INSTALL_JS" --no-sync-plugin --on-exit-activate >/dev/null 2>&1 || true',
+    '      ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 ANTIGRAVITY_RESOURCES_DIR="$RES_DIR" RUDEX_PLUGIN_DIR="$PLUGIN_DIR" RUDEX_POST_UPDATE_HANDOVER=1 RUDEX_POST_UPDATE_STARTED_AT="$UPDATE_STARTED_AT" "$RUNNER" "$INSTALL_JS" --no-sync-plugin --on-exit-activate --post-update-handover >/dev/null 2>&1 || true',
     '    fi',
     '  fi',
     "fi",
@@ -7148,12 +7319,13 @@ function schedulePostAppUpdateRepatch() {
     if (lockState !== "acquired") return false;
     let shPath = "";
     try {
-      shPath = writePostAppUpdateWatcherPosix({ installJs, lockPath, watcherDir: lockDir });
+      shPath = writePostAppUpdateWatcherPosix({ installJs, lockPath, watcherDir: lockDir, startedAt: Date.now() });
       if (!shPath || !fs.existsSync(shPath)) {
         try { fs.unlinkSync(lockPath); } catch {}
         return false;
       }
-      const child = spawn("sh", [shPath], { detached: true, stdio: "ignore" });
+      const child = spawn("/bin/sh", [shPath], { detached: true, stdio: "ignore" });
+      if (child && typeof child.on === "function") child.on("error", () => {});
       if (child && typeof child.unref === "function") child.unref();
       postAppUpdateScheduled = true;
       return true;
@@ -7189,7 +7361,7 @@ function schedulePostAppUpdateRepatch() {
   if (updaterCore && typeof updaterCore.resolveWscriptExe === "function" && updaterCore.resolveWscriptExe()) {
     const winTag = `${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
     const wshTarget = path.join(winLockDir, `rudex-post-app-update-${winTag}.js`);
-    wshPath = writePostAppUpdateWatcherWsh({ installJs, outPath: wshTarget, lockPath, pid: process.pid });
+    wshPath = writePostAppUpdateWatcherWsh({ installJs, outPath: wshTarget, lockPath, pid: process.pid, startedAt: Date.now() });
     if (wshPath && fs.existsSync(wshPath) && updaterCore.spawnSilentWindowsWsh(wshPath)) {
       postAppUpdateScheduled = true;
       return true;
@@ -7618,11 +7790,11 @@ function buildOfflineQuotaNotifierPosix(opts = {}) {
   if (platform === "darwin") {
     const soundPart = silent ? "" : ' sound name "Glass"';
     lines.push(
-      'osascript -e "on run argv" -e \'display notification (item 1 of argv) with title (item 2 of argv)' + soundPart + '\' -e "end run" "$BODY" "$TITLE" >/dev/null 2>&1 || true'
+      'osascript -e "on run argv" -e \'display notification (item 1 of argv) with title (item 2 of argv)' + soundPart + '\' -e "end run" -- "$BODY" "$TITLE" >/dev/null 2>&1 || true'
     );
   } else {
     lines.push(
-      'if command -v notify-send >/dev/null 2>&1; then notify-send -a "Antigravity" "$TITLE" "$BODY" >/dev/null 2>&1 || true; fi'
+      'if command -v notify-send >/dev/null 2>&1; then notify-send -a "Antigravity" -- "$TITLE" "$BODY" >/dev/null 2>&1 || true; fi'
     );
   }
   lines.push("");
@@ -9395,7 +9567,7 @@ function copyFileToWindowsClipboard(fullPath) {
         const { execFile } = require("child_process");
         execFile(
           "osascript",
-          ["-e", "on run argv\nset the clipboard to POSIX file (item 1 of argv)\nend run", fullPath],
+          ["-e", "on run argv\nset the clipboard to POSIX file (item 1 of argv)\nend run", "--", fullPath],
           { timeout: 3000 },
           (err) => {
             if (!err) {
@@ -9410,13 +9582,17 @@ function copyFileToWindowsClipboard(fullPath) {
       } catch {}
     }
     if (process.platform !== "win32") {
+      let wroteUri = false;
       try {
         if (clipboard && typeof clipboard.writeBuffer === "function") {
           clipboard.writeBuffer("text/uri-list", Buffer.from(pathToFileURL(fullPath).href + "\r\n", "utf8"));
+          wroteUri = true;
         }
-        if (clipboard && typeof clipboard.writeText === "function") clipboard.writeText(fullPath);
       } catch {}
-      resolve({ ok: true, fallbackPath: true });
+      if (!wroteUri) {
+        try { if (clipboard && typeof clipboard.writeText === "function") clipboard.writeText(fullPath); } catch {}
+      }
+      resolve({ ok: true, fileDrop: wroteUri, fallbackPath: !wroteUri });
       return;
     }
     try {
@@ -10083,6 +10259,7 @@ function scheduleRemovedAppCleanupOnQuit(resourcesDir, checkOpts = {}) {
         windowsHide: true,
         env: Object.assign({}, process.env || {}, { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1" }),
       });
+      if (child && typeof child.on === "function") child.on("error", () => {});
       if (child && typeof child.unref === "function") child.unref();
     } catch {}
   });
@@ -10145,7 +10322,7 @@ function stripRudexMcpEntriesFromFile(mcpJsonPath, opts) {
         kLow === "rudex-phone" ||
         kLow === "winpilot" ||
         kLow === "winpilot_winpilot-desktop" ||
-        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)/.test(cmdStr)
+        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)|rudex-codex[\\/]scripts[\\/]bridge\.js/.test(cmdStr)
       ) {
         delete servers[key];
         dirty = true;
@@ -10302,6 +10479,7 @@ function handlePluginRemovedLive(opts = {}) {
       for (const extraDir of [
         path.join(homeDir, ".gemini", "antigravity", "mcp", "rudex_pc"),
         path.join(homeDir, ".gemini", "antigravity", "mcp", "rudex_phone"),
+        path.join(homeDir, ".gemini", "antigravity", "mcp", "rudex_codex"),
         path.join(homeDir, ".gemini", "antigravity", "mcp", "rudex_ssh"),
         path.join(homeDir, ".gemini", "antigravity", "mcp", "winpilot_winpilot-desktop"),
         path.join(homeDir, ".gemini", "antigravity", "plugin_data", "rudex"),
@@ -10834,6 +11012,23 @@ function registerI18nIpc() {
     resyncActiveChatRuleFile();
   } catch {}
   const bootSettings = loadStudioSettings();
+  // Silently strip removed legacy Tab-prediction keys from existing user settings files on boot
+  try {
+    const sp = getStudioSettingsPath();
+    if (fs.existsSync(sp)) {
+      const rawDisk = JSON.parse(fs.readFileSync(sp, "utf8"));
+      if (
+        rawDisk &&
+        typeof rawDisk === "object" &&
+        !Array.isArray(rawDisk) &&
+        (Object.prototype.hasOwnProperty.call(rawDisk, "composerPredictionsEnabled") ||
+          Object.prototype.hasOwnProperty.call(rawDisk, "predictionCloudEnabled"))
+      ) {
+        writeJsonAtomic(sp, bootSettings);
+        try { studioSettingsMtimeMs = fs.statSync(sp).mtimeMs || Date.now(); } catch {}
+      }
+    }
+  } catch {}
   syncPcControlRuntime(bootSettings, { skipMcpSync: true });
   syncPhoneControlRuntime(bootSettings, { skipMcpSync: true });
   syncVideoEditRuntime(bootSettings);
@@ -10867,14 +11062,18 @@ function registerI18nIpc() {
   }
   if (!zoomHookRegistered && app && typeof app.on === "function") {
     zoomHookRegistered = true;
-    app.on("browser-window-created", (_ev, win) => {
+    const hookedWebContents = new WeakSet();
+    const attachHubScaleAndCurtain = (wc) => {
       try {
-        if (!win || win.__isWebviewPopupWindow || !win.webContents) return;
+        if (!wc || hookedWebContents.has(wc)) return;
+        hookedWebContents.add(wc);
         const applyCur = () => {
           try {
-            if (globalThis.__RUDEX_DISABLED__ || win.__isWebviewPopupWindow) return;
+            if (globalThis.__RUDEX_DISABLED__ || (typeof wc.isDestroyed === "function" && wc.isDestroyed())) return;
+            const ownerWin = resolveWindowForWebContents(wc);
+            if (ownerWin && ownerWin.__isWebviewPopupWindow) return;
             const curS = loadStudioSettings();
-            if (curS.studioUi.appScale !== 100) applyAppScaleToWindows(curS.studioUi.appScale, win.webContents);
+            if (curS.studioUi.appScale !== 100) applyAppScaleToWindows(curS.studioUi.appScale, wc);
             if (needsCurtainForAppearance(curS.appearance)) {
               applyThemeCurtainToWindows(curS.appearance);
               setTimeout(() => {
@@ -10891,8 +11090,41 @@ function registerI18nIpc() {
         };
         // Apply immediately on window creation so the native window backing color & titleBarOverlay match before frame 0!
         applyCur();
-        win.webContents.on("dom-ready", applyCur);
-        win.webContents.on("did-finish-load", applyCur);
+        if (typeof wc.on === "function") {
+          wc.on("dom-ready", applyCur);
+          wc.on("did-finish-load", applyCur);
+        }
+      } catch {}
+    };
+    app.on("browser-window-created", (_ev, win) => {
+      try {
+        if (!win || win.__isWebviewPopupWindow || !win.webContents) return;
+        attachHubScaleAndCurtain(win.webContents);
+      } catch {}
+    });
+    // Antigravity v2.43.0+ uses BaseWindow + WebContentsView (hubWcv), which fires web-contents-created instead of browser-window-created
+    app.on("web-contents-created", (_ev, wc) => {
+      try {
+        if (!wc || hookedWebContents.has(wc)) return;
+        const sType = typeof wc.getType === "function" ? String(wc.getType() || "").toLowerCase() : "";
+        if (sType === "webview" || sType === "remote") return;
+        const maybeAttach = () => {
+          try {
+            if (globalThis.__RUDEX_DISABLED__ || (typeof wc.isDestroyed === "function" && wc.isDestroyed())) return;
+            let isHub = false;
+            try {
+              const u = require("./utils");
+              if (u && typeof u.isCatcherWebContents === "function" && u.isCatcherWebContents(wc)) return;
+              if (u && typeof u.getHubWindows === "function" && typeof u.getHubWebContents === "function") {
+                isHub = u.getHubWindows().some((w) => w && !w.__isWebviewPopupWindow && u.getHubWebContents(w) === wc);
+              }
+            } catch {}
+            if (isHub) attachHubScaleAndCurtain(wc);
+          } catch {}
+        };
+        if (typeof wc.once === "function") {
+          wc.once("dom-ready", maybeAttach);
+        }
       } catch {}
     });
   }
@@ -11780,7 +12012,7 @@ function registerI18nIpc() {
         includeThinking: Boolean(p.includeThinking),
         includeFullLog: Boolean(p.includeFullLog),
         locale: getLocale(),
-        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.6.2",
+        pluginVersion: (meta && (meta.version || meta.pluginVersion)) || "6.7.0",
         outPath,
       });
       return res;
@@ -12533,6 +12765,7 @@ function registerI18nIpc() {
         windowsHide: true,
         env: childEnv,
       });
+      if (child && typeof child.on === "function") child.on("error", () => {});
       if (child && typeof child.unref === "function") child.unref();
       return { ok: true };
     } catch (err) {
@@ -12652,6 +12885,7 @@ function registerI18nIpc() {
                   windowsHide: true,
                   windowsVerbatimArguments: true,
                 });
+                if (child && typeof child.on === "function") child.on("error", () => {});
                 if (child && typeof child.unref === "function") child.unref();
               } catch {}
             }
@@ -13201,9 +13435,7 @@ function registerI18nIpc() {
       if (!wc || (typeof wc.isDestroyed === "function" && wc.isDestroyed())) {
         return { ok: false, error: "WINDOW_NOT_FOUND" };
       }
-      const win =
-        (BrowserWindow && typeof BrowserWindow.fromWebContents === "function" ? BrowserWindow.fromWebContents(wc) : null) ||
-        (BaseWindow && typeof BaseWindow.fromWebContents === "function" ? BaseWindow.fromWebContents(wc) : null);
+      const win = resolveWindowForWebContents(wc);
       if (!win || (typeof win.isDestroyed === "function" && win.isDestroyed())) {
         return { ok: false, error: "WINDOW_NOT_FOUND" };
       }
@@ -13484,6 +13716,7 @@ function registerI18nIpc() {
       }
       const filtered = stripSecuritySensitiveImportFields(rawSettings, { allowSecurityFields });
       const settingsToSave = filtered.settings;
+      delete settingsToSave.codexLink; // A settings import must never opt in to external consultation.
       if (!allowSecurityFields && Array.isArray(settingsToSave.settingsPresets)) {
         const curS = loadStudioSettings();
         settingsToSave.settingsPresets = settingsToSave.settingsPresets.map((preset) => {
@@ -13739,6 +13972,7 @@ function registerI18nIpc() {
     const msg = rawMsg || (isRu() ? "Связь с рабочим столом активна!" : "Desktop link active!");
     return runRudexPcCli(["run", "--script", `hud "${msg}" 2200`], 3500);
   });
+  handleTrustedStudioIpc("agy-studio:codex-status", async (_event, opts) => getCodexLinkStatus(opts && opts.checkCli === true));
   handleTrustedStudioIpc("agy-studio:video-edit-status", async () => {
     return getVideoEditStatus();
   });
@@ -13967,9 +14201,7 @@ function registerI18nIpc() {
       }
       const sshDir = path.join(os.homedir(), ".ssh");
       const defaultPath = fs.existsSync(sshDir) ? sshDir : os.homedir();
-      const parentWin = event && event.sender && BrowserWindow && typeof BrowserWindow.fromWebContents === "function"
-        ? (BrowserWindow.fromWebContents(event.sender) || undefined)
-        : undefined;
+      const parentWin = (event && event.sender ? resolveWindowForWebContents(event.sender) : null) || getFocusedOrFirstWindow() || undefined;
       const dialogOpts = {
         title: isRu() ? "Выберите файл SSH-ключа" : "Select SSH private key file",
         defaultPath,
@@ -14526,6 +14758,7 @@ function sanitizeSettingsForDiagnostic(rawSettings, mediaDir, redactOpts) {
         readOnly: Boolean(norm.phoneControl && norm.phoneControl.readOnly),
         autoInjectHint: Boolean(norm.phoneControl && norm.phoneControl.autoInjectHint),
       },
+      codexLink: norm.codexLink === true,
       videoEdit: {
         enabled: Boolean(norm.videoEdit && norm.videoEdit.enabled),
         enableNb3Layers: Boolean(norm.videoEdit && norm.videoEdit.enableNb3Layers !== false),
@@ -14761,8 +14994,8 @@ function collectLiveDiagnosticPayload(event, rawRendererSnapshot) {
   }
   let targetWin = null;
   try {
-    if (event && event.sender && BrowserWindow && typeof BrowserWindow.fromWebContents === "function") {
-      targetWin = BrowserWindow.fromWebContents(event.sender);
+    if (event && event.sender) {
+      targetWin = resolveWindowForWebContents(event.sender);
     }
   } catch {}
   if (!targetWin || (targetWin.isDestroyed && targetWin.isDestroyed())) {
@@ -14961,6 +15194,7 @@ exports.DEFAULT_VIDEO_EDIT = DEFAULT_VIDEO_EDIT;
 exports.sanitizeVideoEdit = sanitizeVideoEdit;
 exports.syncVideoEditRuntime = syncVideoEditRuntime;
 exports.getVideoEditStatus = getVideoEditStatus;
+exports.getCodexLinkStatus = getCodexLinkStatus;
 exports.buildPcControlRuleMarkdown = buildPcControlRuleMarkdown;
 exports.buildPcMcpServerEntry = buildPcMcpServerEntry;
 exports.DEFAULT_SSH_FLEET = DEFAULT_SSH_FLEET;

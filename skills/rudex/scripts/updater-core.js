@@ -1539,6 +1539,7 @@ function spawnSilentWindowsWsh(scriptPath, opts = {}) {
       windowsHide: true,
       env: opts.env || process.env,
     });
+    if (child && typeof child.on === "function") child.on("error", () => {});
     if (child && typeof child.unref === "function") child.unref();
     return true;
   } catch (_e) {
@@ -1604,6 +1605,7 @@ function spawnSilentWindowsCommand(exePath, args = [], opts = {}) {
       windowsHide: true,
       env: Object.assign({}, opts.env || process.env, opts.envPatch || {}),
     });
+    if (child && typeof child.on === "function") child.on("error", () => {});
     if (child && typeof child.unref === "function") child.unref();
     return true;
   } catch (_e) {

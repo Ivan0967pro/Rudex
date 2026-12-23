@@ -28,6 +28,7 @@ const MINI_FIELD_KEYS = [
   "chatTokens",
   "model",
   "quota",
+  "quotaIcon",
   "exportBtn",
   "sparkline",
   "persona",
@@ -44,6 +45,7 @@ const DEFAULT_MINI_FIELDS = {
   chatTokens: false,
   model: false,
   quota: false,
+  quotaIcon: true,
   exportBtn: false,
   sparkline: true,
   persona: true,
@@ -421,7 +423,7 @@ const TEXT = {
     quotaClaudeLabel: "Модели Claude и GPT",
     quotaCalibratedBadge: "Точные",
     quotaEstimatedBadge: "Нет данных",
-    quotaCalibrateTip: "Откройте «Посмотреть использование» или Настройки → Модели в Antigravity — Rudex сразу считает реальные % без догадок.",
+    quotaCalibrateTip: "Откройте Настройки → Использование в Antigravity — Rudex сразу считает реальные % без догадок.",
     quotaRemShort: "Осталось:",
     quotaOpenLimitsLink: "Детали лимитов →",
     quotaTableTitle: "Расход по чатам (Неделя / 5ч)",
@@ -495,6 +497,7 @@ const TEXT = {
     fieldChat: "Контекст чата",
     fieldModel: "Название модели",
     fieldQuota: "Лимиты (Нед. / 5ч)",
+    fieldQuotaIcon: "Значок модели (Gemini / Claude)",
     fieldExportBtn: "Кнопка «Скачать контекст»",
     fieldSparkline: "График скорости (TPS)",
     fieldMedStats: "Токены (Ответ / Контекст)",
@@ -841,7 +844,7 @@ const TEXT = {
     quotaClaudeLabel: "Claude & GPT Models",
     quotaCalibratedBadge: "Exact",
     quotaEstimatedBadge: "Not synced",
-    quotaCalibrateTip: "Open View Usage or Settings → Models in Antigravity — Rudex reads real % with zero guesses.",
+    quotaCalibrateTip: "Open Settings → Usage in Antigravity — Rudex reads real % with zero guesses.",
     quotaRemShort: "Remaining:",
     quotaOpenLimitsLink: "Quota details →",
     quotaTableTitle: "Per-Chat Quota Breakdown (Weekly / 5h)",
@@ -915,6 +918,7 @@ const TEXT = {
     fieldChat: "Chat context",
     fieldModel: "Model name",
     fieldQuota: "Quota (Wk / 5h)",
+    fieldQuotaIcon: "Model icon (Gemini / Claude)",
     fieldExportBtn: "Download Context button",
     fieldSparkline: "Speed sparkline (TPS)",
     fieldMedStats: "Tokens (Reply / Context)",
@@ -1100,6 +1104,7 @@ function normalizeMiniFields(raw) {
     chatTokens: src.chatTokens === true,
     model: src.model === true,
     quota: src.quota === true,
+    quotaIcon: src.quotaIcon !== false,
     exportBtn: src.exportBtn === true,
     sparkline: src.sparkline !== false,
     persona: src.persona !== false,
@@ -2039,7 +2044,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.6.2", dictEntries: 4152, dynamicRulesCount: 512 };
+    : { version: "6.7.0", dictEntries: 4159, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -2269,6 +2274,8 @@ function createStudioPanel(options) {
     personaSaveSeq: 0,
     personaSaveInFlight: 0,
     settingsSaveSeq: 0,
+    viewModeSaveInFlight: 0,
+    viewModeSaveInFlightUntil: 0,
     lastRemoteStateSig: "",
     hasActivatedChat: false,
     appZoomSupported: false,
@@ -2342,12 +2349,14 @@ function createStudioPanel(options) {
       optimization: typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceSchemaV3: true, voiceEnabled: true, voiceInputMode: "native", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: false, voiceChunkMs: 40, voiceDspFilter: false, voiceDisableWinIsolation: false, voiceAutoGain: false, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: true, webSearchFreshness: false, animMode: "native", animFixTransitionAll: false, animContainChat: false, animFreezeHidden: false, gpuAccel: false, lsTuningEnabled: false, lsMaxProcs: 0, lsFileWatchMaxDirs: 32768, lsMaxTrackedWorkspaces: 24, storageRamCache: false, chromiumCacheCapMb: 0, geminiFileCacheProtocol: false, smartSelfCheck: false, protectPersonalChrome: false, creativePaintMode: false },
       pcControl: typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: false, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false },
       phoneControl: typeof RUDEX_PHONE_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PHONE_CONTROL_DEFAULTS) : { enabled: false, readOnly: false, autoInjectHint: true },
+      codexLink: false,
       videoEdit: typeof RUDEX_VIDEO_EDIT_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_VIDEO_EDIT_DEFAULTS) : { enabled: false, enableNb3Layers: true },
       sshFleet: typeof RUDEX_SSH_FLEET_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_SSH_FLEET_DEFAULTS, { hosts: [] }) : { enabled: false, defaultHost: "auto", autoInjectRoster: true, strictHostKeyChecking: "accept-new", blockDangerous: true, readOnlyAll: false, connectTimeoutSec: 8, commandTimeoutMs: 30000, persistentPool: true, hosts: [] },
     },
     pcStatus: null,
     phoneStatus: null,
     phoneNeedsRestartHint: false,
+    codexStatus: null, codexChecking: false, codexSaving: false, codexSeq: 0,
     videoEditStatus: null,
     videoEditCheckSeq: 0,
     videoEditSaveSeq: 0,
@@ -3187,7 +3196,13 @@ function createStudioPanel(options) {
   let cachedHostMetrics = null;
   let cachedHostMetricsAt = 0;
   let cachedHostMetricsDrawerOpen = false;
+  let cachedHostMetricsAppFactor = 1;
+  let cachedHostMetricsTitle = "";
   let lastDetectedSidebarEl = null;
+  let lastDetectedHeaderEl = null;
+  let resizeSettleTimers = [];
+  let widgetEnterSettleTimer = null;
+  let observedLayoutEls = new Set();
   let lastChatDockPosAt = 0;
   let scrollBusyHandler = null;
   let scrollBusyClearTimer = null;
@@ -3196,6 +3211,28 @@ function createStudioPanel(options) {
     cachedHostMetrics = null;
     cachedHostMetricsAt = 0;
     cachedHostMetricsDrawerOpen = false;
+    cachedHostMetricsAppFactor = 1;
+    cachedHostMetricsTitle = "";
+  }
+  function markWidgetSettled(el) {
+    if (!el || typeof el.setAttribute !== "function") return;
+    if (el === widgetMountEl && widgetEnterSettleTimer && win && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(widgetEnterSettleTimer); } catch (_e) {}
+      widgetEnterSettleTimer = null;
+    }
+    try { el.setAttribute("data-rx-settled", "1"); } catch (_e) {}
+  }
+  function clearResizeSettleTimers() {
+    if (resizeSettleTimers.length && win && typeof win.clearTimeout === "function") {
+      for (let i = 0; i < resizeSettleTimers.length; i += 1) {
+        try { win.clearTimeout(resizeSettleTimers[i]); } catch (_e) {}
+      }
+    }
+    resizeSettleTimers = [];
+    if (widgetEnterSettleTimer && win && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(widgetEnterSettleTimer); } catch (_e) {}
+    }
+    widgetEnterSettleTimer = null;
   }
   let lastDirtyUiSig = "";
   const TITLEBAR_FAST_DEBOUNCE_MS = 140;
@@ -3623,6 +3660,8 @@ function createStudioPanel(options) {
   let studioResizeState = null;
   let lastBodyClickAt = 0;
   let lastDragEndedAt = 0;
+  let lastWidgetToggleActionAt = 0;
+  let lastWidgetToggleAction = "";
 
   function nowHiRes() {
     try {
@@ -3661,9 +3700,10 @@ function createStudioPanel(options) {
   function parseColorLightness(raw) {
     const s = String(raw || "").trim().toLowerCase();
     if (!s || s === "transparent" || s === "none") return null;
-    const hexM = /^#([0-9a-f]{6})$/i.exec(s);
+    const hexM = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
     if (hexM) {
-      const h = hexM[1];
+      const rawH = hexM[1];
+      const h = rawH.length === 3 ? rawH[0] + rawH[0] + rawH[1] + rawH[1] + rawH[2] + rawH[2] : rawH;
       const r = parseInt(h.slice(0, 2), 16);
       const g = parseInt(h.slice(2, 4), 16);
       const b = parseInt(h.slice(4, 6), 16);
@@ -3676,6 +3716,11 @@ function createStudioPanel(options) {
         if (Number.isFinite(a) && a < 0.25) return null;
       }
       return (parseFloat(rgbM[1]) * 299 + parseFloat(rgbM[2]) * 587 + parseFloat(rgbM[3]) * 114) / 1000 / 255;
+    }
+    const hslM = /^hsla?\(\s*[\d.]+(?:deg|rad|turn)?[,\s]+[\d.]+%?[,\s]+([\d.]+)%/.exec(s);
+    if (hslM) {
+      const l = parseFloat(hslM[1]) / 100;
+      return Number.isFinite(l) ? l : null;
     }
     const okM = /^oklch\(\s*([\d.]+%?)/.exec(s);
     if (okM) {
@@ -3817,7 +3862,7 @@ function createStudioPanel(options) {
     return Math.max(70, Math.min(160, Math.floor(maxEffZoom * appFactor * 100)));
   }
 
-  function syncTheme() {
+  function syncTheme(syncOpts) {
     const appNext = detectAppTheme();
     const next = detectTheme();
     const prevAppTheme = state.appTheme;
@@ -3869,11 +3914,14 @@ function createStudioPanel(options) {
       const maxWidgetEffZoom = Math.max(0.58, Math.min(2.2, (vw - 28) / minWidgetW, (vh - topRes) / minWidgetH));
       const rawWidgetZoom = ((sui.widgetZoom / 100) * vpScale) / appFactor;
       const widgetZoom = Math.max(0.58, Math.min(maxWidgetEffZoom, rawWidgetZoom));
+      state.effectiveWidgetZoom = Number(widgetZoom.toFixed(4));
       const previewZoom = Math.max(0.7, Math.min(1.25, sui.widgetZoom / 100));
       rootEl.style.setProperty("--rx-studio-zoom", studioZoom.toFixed(4));
       rootEl.style.setProperty("--rx-widget-zoom", widgetZoom.toFixed(4));
       rootEl.style.setProperty("--rx-widget-preview-zoom", previewZoom.toFixed(4));
-      clampWidgetToViewport();
+      if (!(syncOpts && syncOpts.skipClamp)) {
+        clampWidgetToViewport();
+      }
 
       const activeApp = spNormalizeAppearance(state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance);
       const preset = spFindThemePreset(activeApp && activeApp.presetId);
@@ -4169,6 +4217,18 @@ function createStudioPanel(options) {
 
   function saveSettingsPatch(patch, saveOpts) {
     const seq = ++state.settingsSaveSeq;
+    const isViewModePatch = Boolean(patch && typeof patch === "object" && Object.prototype.hasOwnProperty.call(patch, "viewMode"));
+    if (isViewModePatch) {
+      state.viewModeSaveInFlight = (state.viewModeSaveInFlight || 0) + 1;
+      state.viewModeSaveInFlightUntil = Date.now() + 2500;
+    }
+    let saveInFlightSettled = false;
+    const finishSaveInFlight = () => {
+      if (!isViewModePatch || saveInFlightSettled) return;
+      saveInFlightSettled = true;
+      state.viewModeSaveInFlight = Math.max(0, (state.viewModeSaveInFlight || 0) - 1);
+      if (state.viewModeSaveInFlight === 0) state.viewModeSaveInFlightUntil = 0;
+    };
     const preserveAppDraft = Boolean(saveOpts && saveOpts.preserveAppearanceDraft);
     const prevThinkRu = Boolean(state.settings.thinkingInRussian);
     const prevWorkLogRu = Boolean(state.settings.workLogInRussian);
@@ -4267,6 +4327,7 @@ function createStudioPanel(options) {
     if (patch.phoneControl && typeof patch.phoneControl === "object") {
       state.settings.phoneControl = normalizePhoneControlLocal(Object.assign({}, prevPhoneControl, patch.phoneControl));
     }
+    if (typeof patch.codexLink === "boolean") state.settings.codexLink = patch.codexLink;
     if (patch.videoEdit && typeof patch.videoEdit === "object") {
       state.settings.videoEdit = normalizeVideoEditLocal(Object.assign({}, prevVideoEdit, patch.videoEdit));
     }
@@ -4314,6 +4375,9 @@ function createStudioPanel(options) {
         try { translator.setCustomLabels(state.settings.customLabels); } catch (_e) {}
       }
     }
+    if (patch && typeof patch === "object" && Object.prototype.hasOwnProperty.call(patch, "viewMode")) {
+      syncTheme({ skipClamp: true });
+    }
     renderStructure();
     if (typeof patch.thinkingInRussian === "boolean" && patch.thinkingInRussian !== prevThinkRu) {
       if (state.settings.thinkingInRussian) scanThinkingBlocks(true);
@@ -4335,6 +4399,7 @@ function createStudioPanel(options) {
         .catch(() => {});
     };
     return Promise.resolve(invokeIpc("agy-studio:save-settings", outPatch)).then((res) => {
+      finishSaveInFlight();
       if (state.destroyed) return res;
       if (seq !== state.settingsSaveSeq) {
         // Unrelated saves (e.g. toggling a widget) do not cancel a pending
@@ -4362,6 +4427,7 @@ function createStudioPanel(options) {
       }
       return res;
     }).catch((err) => {
+      finishSaveInFlight();
       const errMsg = err && err.message ? err.message : "save_failed";
       if (!state.destroyed && seq === state.settingsSaveSeq) {
         reloadAfterSaveFailure();
@@ -4608,6 +4674,17 @@ function createStudioPanel(options) {
 
   function applyRemoteState(remote, forceRender) {
     if (!remote || typeof remote !== "object") return;
+    const rawSettingsPeek = remote.settings && typeof remote.settings === "object" ? remote.settings : remote;
+    if (
+      !forceRender &&
+      state.viewModeSaveInFlight > 0 &&
+      Date.now() < (state.viewModeSaveInFlightUntil || 0) &&
+      rawSettingsPeek &&
+      Object.prototype.hasOwnProperty.call(rawSettingsPeek, "viewMode") &&
+      normalizeViewMode(rawSettingsPeek.viewMode) !== state.settings.viewMode
+    ) {
+      return;
+    }
     const sig = computeSettingsStateSig(remote);
     if (!forceRender && sig && sig === state.lastRemoteStateSig) return;
 
@@ -4778,6 +4855,7 @@ function createStudioPanel(options) {
       if (rawSettings.phoneControl && typeof rawSettings.phoneControl === "object") {
         state.settings.phoneControl = normalizePhoneControlLocal(Object.assign({}, state.settings.phoneControl, rawSettings.phoneControl));
       }
+      if (typeof rawSettings.codexLink === "boolean") state.settings.codexLink = rawSettings.codexLink;
       if (rawSettings.videoEdit && typeof rawSettings.videoEdit === "object") {
         state.settings.videoEdit = normalizeVideoEditLocal(Object.assign({}, state.settings.videoEdit, rawSettings.videoEdit));
       }
@@ -5491,6 +5569,8 @@ function createStudioPanel(options) {
         userMsgCount,
         respCount,
         lastResp,
+        lastUser: userMsgs[userMsgCount - 1],
+        visibleRespText,
         firstUserNorm,
         modelName: detectModelName(activeScope),
         contextLabel: detectContextLabel(),
@@ -5533,9 +5613,12 @@ function createStudioPanel(options) {
   function switchChatIfNeeded(detected, snap) {
     const needActivate = !state.hasActivatedChat || detected.key !== state.activeChatKey;
     if (!needActivate) {
-      if (detected.title && !state.activeChatTitle) {
-        state.activeChatTitle = detected.title;
+      if (detected.title && detected.title !== state.lastObservedHeaderTitle) {
+        state.lastObservedHeaderTitle = detected.title;
+        if (!state.activeChatTitle) state.activeChatTitle = detected.title;
+        invalidateHostMetricsCache();
         updateLiveDom();
+        scheduleOverlayDodgeSync(0, { noGlide: true });
       }
       return { switched: false, promoted: false };
     }
@@ -5739,6 +5822,8 @@ function createStudioPanel(options) {
     state.hasActivatedChat = true;
     state.activeChatKey = detected.key;
     state.activeChatTitle = detected.title;
+    state.lastObservedHeaderTitle = detected.title || "";
+    invalidateHostMetricsCache();
     if (wasActivated && !migrateFromKey && !isPromotion && normPrevKey !== normNextKey) {
       state.exportResult = null;
       state.exportError = "";
@@ -6073,6 +6158,13 @@ function createStudioPanel(options) {
         }
         if (bodyEl && bodyEl.classList && (bodyEl.classList.contains("light") || bodyEl.classList.contains("vscode-light"))) {
           return true;
+        }
+        if (win && typeof win.getComputedStyle === "function" && htmlEl) {
+          const cs = win.getComputedStyle(htmlEl);
+          const l1 = parseColorLightness(cs.getPropertyValue("--background"));
+          if (l1 !== null) return l1 > 0.58;
+          const l2 = parseColorLightness(cs.backgroundColor);
+          if (l2 !== null) return l2 > 0.58;
         }
         if (htmlEl && ((htmlEl.classList && htmlEl.classList.contains("dark")) || (typeof htmlEl.getAttribute === "function" && htmlEl.getAttribute("data-theme") === "dark"))) {
           return false;
@@ -6603,7 +6695,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.6.2";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.7.0";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6641,6 +6733,18 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.7.0": {
+      ru: [
+        { icon: "sparkles", tone: "emerald", tag: "CODEX", title: "Второе мнение из Codex", desc: "По запросу Rudex передаёт вопрос в Codex CLI. В диалоге через MCP можно уточнять ответ. Подключение добровольное." },
+        { icon: "bolt", tone: "amber", tag: "PC", title: "Проверка результата на ПК", desc: "Windows различает стабилизацию окна и истечение времени ожидания. Для Android и VPS доступны короткие проверки состояния." },
+        { icon: "sliders", tone: "blue", tag: "VOICE", title: "Техническая диктовка", desc: "Автозамена распознаёт ADB, SSH, VPS и MCP. Сохраняет переносы строк и код в обратных кавычках." }
+      ],
+      en: [
+        { icon: "sparkles", tone: "emerald", tag: "CODEX", title: "Ask Codex for a second opinion", desc: "Optional CLI and MCP integration with follow-up questions." },
+        { icon: "bolt", tone: "amber", tag: "PC", title: "Verify desktop actions", desc: "Windows distinguishes a stable frame from a timeout. Android and SSH support brief status checks." },
+        { icon: "sliders", tone: "blue", tag: "VOICE", title: "Technical dictation", desc: "Optional cleanup recognizes spoken Russian terms and preserves line breaks and backtick code." }
+      ]
+    },
     "6.6.2": {
       ru: [
         { icon: "sparkles", tone: "emerald", tag: "RECOVERY", title: "Автономный центр обновлений вне app.asar", desc: "Новый модуль rudex-recovery.js работает отдельно от интерфейса Antigravity: даже при полном сбое UI открывается локальный Центр обновлений в браузере и ставит фиксы с GitHub по SHA-256." },
@@ -6878,7 +6982,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.6.2").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.7.0").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -6920,9 +7024,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.6.2" },
+          installed: realU.installed || { version: pluginMeta.version || "6.7.0" },
           remote: {
-            version: pluginMeta.version || "6.6.2",
+            version: pluginMeta.version || "6.7.0",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -6934,7 +7038,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.6.2").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.7.0").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -8678,7 +8782,7 @@ function createStudioPanel(options) {
         const hm = measureHostUiMetrics({ allowCache: true });
         const q2 = (n) => Math.round((Number(n) || 0) / 2);
         const skipCompVert = normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header" && state.lastInlineHeaderParked;
-        const mSig = `${q2(hm.vw)}|${q2(hm.vh)}|${q2(hm.drawerRightReserve)}|${q2(hm.sidebarRight)}|${q2(hm.headerTop)}|${q2(hm.headerBottom)}|${q2(hm.headerRightClear)}|${q2(hm.headerLeftOccupied)}|${q2(hm.composerLeft)}|${q2(hm.composerRight)}|${skipCompVert ? "x|x|x" : `${q2(hm.composerTop)}|${q2(hm.composerBottom)}|${q2(hm.composerTrayTop)}`}`;
+        const mSig = `${q2(hm.vw)}|${q2(hm.vh)}|${q2(hm.drawerRightReserve)}|${q2(hm.sidebarRight)}|${q2(hm.headerTop)}|${q2(hm.headerContentTop)}|${q2(hm.headerBottom)}|${q2(hm.headerRightClear)}|${q2(hm.headerLeftOccupied)}|${q2(hm.composerLeft)}|${q2(hm.composerRight)}|${skipCompVert ? "x|x|x" : `${q2(hm.composerTop)}|${q2(hm.composerBottom)}|${q2(hm.composerTrayTop)}`}`;
         if (mSig !== state.lastHostMetricsSig) {
           state.lastHostMetricsSig = mSig;
           syncNativeOverlayDodgeIfChanged(hm);
@@ -8897,7 +9001,8 @@ function createStudioPanel(options) {
     }
     if (mf.quota) {
       const qd = getActiveChatQuotaDisplay();
-      chips.push(`<span class="metric-chip is-muted num"><span data-live="quotaFam" style="display:inline-flex;align-items:center">${qd.miniHtml}</span><span data-live="quotaMini">${escHtml(qd.miniText)}</span>${tpsQuotaLoaderMarkup(isPreview)}</span>`);
+      const famSpan = mf.quotaIcon ? `<span data-live="quotaFam" style="display:inline-flex;align-items:center">${qd.miniHtml}</span>` : "";
+      chips.push(`<span class="metric-chip is-muted num">${famSpan}<span data-live="quotaMini">${escHtml(qd.miniText)}</span>${tpsQuotaLoaderMarkup(isPreview)}</span>`);
     }
     if (mf.exportBtn) {
       const expLbl = state.exportBusy
@@ -9138,12 +9243,13 @@ function createStudioPanel(options) {
     }
     if (mf.medQuota) {
       const qDisp = getActiveChatQuotaDisplay();
+      const famSpan = mf.quotaIcon ? `<span data-live="quotaFam" style="display:inline-flex;align-items:center">${qDisp.miniHtml}</span>` : "";
       bodySections.push(`
           <div class="med-quota-card">
             <div class="med-quota-line">
               <span>${escHtml(isRuLoc ? "Квота (Нед / 5ч)" : "Quota (Wk / 5h)")}</span>
               <span class="med-quota-chat-right">
-                <span data-live="quotaFam" style="display:inline-flex;align-items:center">${qDisp.miniHtml}</span><span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
+                ${famSpan}<span class="num med-quota-val" style="color:var(--rx-theme-fg-strong, var(--rx-fg-strong));font-weight:600" data-live="quotaMed">${escHtml(qDisp.miniText)}</span>
                 ${tpsQuotaLoaderMarkup(isPreview)}
               </span>
             </div>
@@ -11333,7 +11439,7 @@ function createStudioPanel(options) {
             ${opt.voiceLangPreset === "custom" ? `<input type="text" class="text-input" data-opt-field="voiceCustomLangs" value="${escAttr(opt.voiceCustomLangs || "")}" placeholder="ru-RU, en-US, de-DE" spellcheck="false" autocomplete="off"/>` : ""}
           </div>
           ${optToggle("voiceNativeBadge", isRu ? "Зелёный таймер записи во время диктовки" : "Green Recording Timer Pill", isRu ? "Показывает зелёный таймер записи во время диктовки в стандартном режиме Antigravity («native») без обёртки микрофона и WebAudio-конвейера (выкл. по умолчанию)." : "Shows the green recording timer during dictation in stock native mode without wrapping the microphone or WebAudio pipeline (off by default).")}
-          ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов" : "IT-Term Auto-Cleanup", isRu ? "Убирает двойные пробелы и поправляет термины вроде «гитхаб → GitHub» (выкл. по умолчанию)." : "Fixes double spaces and common developer terms like GitHub (off by default).")}
+          ${optToggle("voiceTextCleanup", isRu ? "Автозамена IT-терминов" : "IT-Term Auto-Cleanup", isRu ? "Распознаёт «эй ди би» как ADB, «ви пи эс» как VPS, а также SSH и MCP. Сохраняет переносы строк и код в обратных кавычках. Выключено по умолчанию." : "Recognizes spoken Russian forms of ADB, VPS, SSH and MCP. Preserves line breaks and backtick code. Off by default.")}
         </div>
       </div>
     `;
@@ -11610,15 +11716,7 @@ function createStudioPanel(options) {
     const curApp = state.appearanceLivePreview ? state.appearanceDraft : s.appearance;
     const heTools = Boolean(curApp && curApp.hiddenElements && curApp.hiddenElements.toolsButton);
     const toolsShown = le.showChatDock !== false && !heTools;
-    const snowAvail = isHostSnowAvailable();
-    const curEff = spResolveComposerEffect(curApp);
-    const curSc = spNormalizeSnowConfig(curApp && curApp.snowConfig);
-    const snowOn = curEff === "snow" && (snowAvail || curSc.engine === "rudex");
-    const autumnOn = curEff === "autumn";
     const dockOffYVal = Number.isFinite(Number(le.dockOffsetY)) ? Math.max(0, Math.min(32, Math.round(Number(le.dockOffsetY)))) : 6;
-    const tpsHidden = s.dockPosition === "hidden" || Boolean(lw.enabled && lw.onlyLimitsMode);
-    const tpsSlot = tpsHidden ? "hidden" : (s.layoutMode === "floating" ? "floating" : normalizeDockPosition(s.dockPosition));
-    const limSlot = !lw.enabled ? "hidden" : (lw.position === "floating" ? "floating" : (lw.position === "inline-header" || lw.layout === "inline-header" ? "inline-header" : (lw.position || "top-right")));
     const dockPlacement = le.dockPlacement || "inline";
 
     return `
@@ -11873,6 +11971,7 @@ function createStudioPanel(options) {
           { key: "sparkline", title: tr.fieldSparkline },
           { key: "medStats", title: tr.fieldMedStats },
           { key: "medQuota", title: tr.fieldMedQuota },
+          { key: "quotaIcon", title: tr.fieldQuotaIcon },
           { key: "medModel", title: tr.fieldMedModel },
           { key: "persona", title: tr.fieldPersona },
           { key: "exportBtn", title: tr.fieldExportBtn },
@@ -11886,6 +11985,7 @@ function createStudioPanel(options) {
           { key: "chatTokens", title: tr.fieldChat },
           { key: "model", title: tr.fieldModel },
           { key: "quota", title: tr.fieldQuota },
+          { key: "quotaIcon", title: tr.fieldQuotaIcon },
           { key: "exportBtn", title: tr.fieldExportBtn },
           { key: "otherWins", title: tr.fieldOtherWins },
         ];
@@ -12101,10 +12201,10 @@ function createStudioPanel(options) {
           <div class="row-item">
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Панель ввода, кнопка «Инструменты» и «Правки на лету»" : "Composer bar, «Tools» chip & Live Edits")}</span>
-              <span class="row-desc">${escHtml(isRu ? "Расположение кнопки «Инструменты» и индикатора контекста настраиваются в «Панели ввода и экране», а тумблеры агента и правки на лету — во вкладке «Агент»." : "«Tools» placement and context meter live under Composer & Screen; agent toggles and Live Edits live under Agent.")}</span>
+              <span class="row-desc">${escHtml(isRu ? "Расположение кнопки «Инструменты» и индикатора контекста настраиваются в «Экран и ввод», а тумблеры агента и правки на лету — во вкладке «Агент»." : "«Tools» placement and context meter live under Screen & Composer; agent toggles and Live Edits live under Agent.")}</span>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-              <button type="button" class="btn btn-sm" data-action="set-widget-subsection" data-val="composer">${escHtml(isRu ? "Панель ввода →" : "Composer →")}</button>
+              <button type="button" class="btn btn-sm" data-action="set-widget-subsection" data-val="composer">${escHtml(isRu ? "Экран и ввод →" : "Screen & Composer →")}</button>
               <button type="button" class="btn btn-sm" data-action="jump-search-hit" data-tab="persona">${escHtml(isRu ? "Агент →" : "Agent →")}</button>
             </div>
           </div>
@@ -12235,7 +12335,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.6.2";
+    const ver = inst.version || pluginMeta.version || "6.7.0";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -12406,8 +12506,8 @@ function createStudioPanel(options) {
             <div class="row-info">
               <span class="row-title">${escHtml(isRu ? "Сбросить все настройки Rudex" : "Reset all Rudex settings")}</span>
               <span class="row-desc">${escHtml(isRu
-                ? "Сбросит тему, обои, углы, шрифты, окно Rudex, виджеты TPS/лимитов, голос, клавиши и PC Control к значениям по умолчанию. Сохранятся: пресеты настроек, профили оформления, шаблоны, характер чатов, язык, черновики и история ввода."
-                : "Resets theme, wallpaper, corners, fonts, Rudex window, TPS/limits widgets, voice, hotkeys, and PC Control to defaults. Preserved: saved settings presets, appearance profiles, templates, chat personas, language, drafts, and input history.")}</span>
+                ? "Сбросит тему, обои, углы, шрифты, окно Rudex, виджеты TPS/лимитов, голос, клавиши и модули ПК/ADB/Codex/Монтаж к значениям по умолчанию. Сохранятся: пресеты настроек, профили оформления, шаблоны, характер чатов, серверы VPS, язык, черновики и история ввода."
+                : "Resets theme, wallpaper, corners, fonts, Rudex window, TPS/limits widgets, voice, hotkeys, and PC/ADB/Codex/Video Edit modules to defaults. Preserved: saved settings presets, appearance profiles, templates, chat personas, VPS servers, language, drafts, and input history.")}</span>
             </div>
             <div style="flex-shrink:0">
               ${state.confirmResetAll ? `
@@ -12450,12 +12550,13 @@ function createStudioPanel(options) {
       { k: "прицел элемент цвет размер переимен скрыть убрать отключить некликабельный турбо плюс модель микрофон отправка проекты сайдбар зоны расположение сдвиг двигать область рамка группа picker inspector rename override hide unhide turbo plus model mic send composer sidebar marquee region", label: isRu ? "Прицел, переименование и скрытие элементов" : "Element Picker, Rename & Hide UI Elements", path: isRu ? "Оформление → Элементы" : "Appearance → Elements", tab: "appearance", appSub: "elements" },
       { k: "лимит квот экран 5ч недел таблиц расход таймер дн час стил дизайн размер удержан модел уведомлен восстановлен закрыт автопродолжен продолж quota limit usage table bar timer days hours style resize lock notify alert reset auto continue resume", label: isRu ? "Лимиты, квоты по чатам, таймер сброса и автопродолжение" : "Limits, Per-Chat Quotas, Reset Timer & Auto-Continue", path: isRu ? "Виджеты → Лимиты и квоты" : "Widgets → Limits & Quotas", tab: "widgets", widgetSub: "limits" },
       { k: "мини окно виджет капсул монитор tps график плавающ закреп размер удержан mini widget capsule monitor chart sparkline dock resize lock", label: isRu ? "Монитор TPS, график и мини-окно (капсула)" : "TPS Monitor, Chart & Mini Widget (Capsule)", path: isRu ? "Виджеты → TPS и монитор" : "Widgets → TPS & Monitor", tab: "widgets", widgetSub: "mini" },
-      { k: "карта экрана панель ввода расположение инструменты налезание пересечение зазор карандаш скриншот аннотатор контекст индикатор кольцо шкала токены шестеренк screen map composer tools placement inline overlap offset pencil badge annotator context window ring bar popover gear", label: isRu ? "Экран, панель ввода, индикатор контекста и кнопка ⚙" : "Screen Map, Composer Bar, Context Ring & ⚙ Button", path: isRu ? "Виджеты → Экран и ввод" : "Widgets → Screen & Composer", tab: "widgets", widgetSub: "composer" },
+      { k: "карта экрана панель ввода расположение инструменты налезание пересечение зазор карандаш скриншот аннотатор контекст индикатор кольцо шкала токены шестеренк screen map composer tools placement inline overlap offset pencil badge annotator context window ring bar popover gear", label: isRu ? "Панель ввода, быстрая расстановка виджетов, контекст и кнопка ⚙" : "Composer Bar, Quick Widget Layout, Context Ring & ⚙ Button", path: isRu ? "Виджеты → Экран и ввод" : "Widgets → Screen & Composer", tab: "widgets", widgetSub: "composer" },
       { k: "инструмент субагент тумблер браузер поиск веб актуальн год на лету правк контекст модел только чтение readonly слепых зон самопроверк chrome localhost стилизац арт рисован творч tool subagent browser web search freshness year live edit experimental blind-spot self-check art creative paint", label: isRu ? "Инструменты агента, веб-поиск и правки на лету" : "Agent Tools, Web Search & Live Edits", path: isRu ? "Агент → Инструменты" : "Agent → Tools", tab: "persona", agentSub: "tools" },
       { k: "характер персона промпт инструкц agents.md persona system prompt", label: isRu ? "Характер агента (для текущего чата)" : "Chat Agent Persona", path: isRu ? "Агент → Характер чата" : "Agent → Chat Persona", tab: "persona", agentSub: "persona" },
       { k: "пресет профиль режим агент preset profile mode", label: isRu ? "Профили поведения агента" : "Agent Behavior Profiles", path: isRu ? "Агент → Профили" : "Agent → Profiles", tab: "persona", agentSub: "presets" },
       { jump: "pc", k: "управление пк компьютер экран окна приложения игры фон мышь paint рисован захват gui тест capcut after effects биты звук громкость буфер обмен монитор snap kill summon shell computer use desktop apps games background audio volume clipboard monitors", label: isRu ? "Управление ПК (фон, GUI-тесты, Paint, CapCut / AE)" : "PC Control (Background, GUI Tests, Paint, CapCut / AE)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
       { jump: "phone", k: "телефон смартфон андроид android adb rudex_phone phone mobile device выключить отключить управление телефоном", label: isRu ? "Управление телефоном (Android / ADB)" : "Phone Control (Android / ADB)", path: isRu ? "Агент → ПК и ADB" : "Agent → PC & ADB", tab: "persona", agentSub: "pc-control" },
+      { jump: "codex-link", k: "связь кодекс ревью консультация codex link agent mcp cli", label: isRu ? "Связь с Codex" : "Connect to Codex", path: isRu ? "Агент → Codex" : "Agent → Codex", tab: "persona", agentSub: "codex-link" },
       { jump: "video-edit", k: "монтаж видео эдит анимация анимац nano banana 3 слои rgba puppet headbop хедбоп beatmap бит биты remotion threejs glsl шейдер ffmpeg capcut after effects rudex-edit video edit animation layers rig", label: isRu ? "Монтаж и анимация (Video Edit + Nano Banana 3)" : "Video Edit & Animation Studio (Nano Banana 3)", path: isRu ? "Агент → Монтаж" : "Agent → Video Edit", tab: "persona", agentSub: "video-edit" },
       { k: "сервер серверы vps ssh флот удаленн хост финка германия proxyjump sftp diff передач файл мульти мульти-впс servers fleet remote host multi-vps", label: isRu ? "Серверы (Мульти-VPS / SSH-флот)" : "Servers (Multi-VPS / SSH Fleet)", path: isRu ? "Агент → Серверы (VPS)" : "Agent → Servers (VPS)", tab: "persona", agentSub: "ssh-fleet" },
       { k: "история черновик сообщен буфер навсегда бессрочно draft history last 20 permanent", label: isRu ? "Черновики и история последних 20 сообщений" : "Drafts & Last 20 Messages History", path: isRu ? "История → Черновики и история" : "History → Drafts & History", tab: "history", historySub: "input" },
@@ -12573,7 +12674,7 @@ function createStudioPanel(options) {
             label: isRu ? "История" : "History",
             ic: "clock",
             title: isRu ? "История, черновики и экспорт" : "History, Drafts & Export",
-            sub: isRu ? "Черновики чатов, последние 20 отправок и экспорт в ZIP" : "Per-chat drafts, last 20 messages & chat ZIP export",
+            sub: isRu ? "Черновики чатов, последние 20 отправок и экспорт в ZIP" : "Chat drafts, last 20 messages & chat ZIP export",
             badge: state.inputHistory && state.inputHistory.draftCount > 0 ? String(state.inputHistory.draftCount) : "",
           },
           {
@@ -12652,7 +12753,7 @@ function createStudioPanel(options) {
             ? "ssh-fleet"
             : (state.activeTab === "video-edit"
                 ? "video-edit"
-                : (["tools", "persona", "presets", "ssh-fleet", "pc-control", "video-edit"].indexOf(state.agentSubTab) >= 0 ? state.agentSubTab : "tools")));
+                : (["tools", "persona", "presets", "ssh-fleet", "pc-control", "video-edit", "codex-link"].indexOf(state.agentSubTab) >= 0 ? state.agentSubTab : "tools")));
       const curSshNorm = typeof rv5NormalizeSshFleet === "function" ? rv5NormalizeSshFleet(state.settings.sshFleet) : (state.settings.sshFleet || { enabled: false, hosts: [] });
       const sshOn = Boolean(curSshNorm.enabled && Array.isArray(curSshNorm.hosts) && curSshNorm.hosts.some((h) => h && h.attached !== false));
       const videoEditOn = Boolean(state.settings.videoEdit && state.settings.videoEdit.enabled === true);
@@ -12662,6 +12763,7 @@ function createStudioPanel(options) {
         { id: "presets", label: isRu ? "Профили" : "Profiles" },
         { id: "ssh-fleet", label: isRu ? "Серверы (VPS)" : "Servers (VPS)", dot: sshOn },
         { id: "pc-control", label: isRu ? "ПК и ADB" : "PC & ADB", dot: pcOn || phoneOn },
+        { id: "codex-link", label: "Codex", dot: state.settings.codexLink === true },
         { id: "video-edit", label: isRu ? "Монтаж" : "Video Edit", dot: videoEditOn },
       ];
       stickySubTabsHtml = `
@@ -12716,6 +12818,8 @@ function createStudioPanel(options) {
             pcControlHtml,
             sshFleetHtml,
             videoEditHtml,
+            codexLink: state.settings.codexLink, codexStatus: state.codexStatus,
+            codexSaving: state.codexSaving, codexChecking: state.codexChecking,
             isRu,
             newAgentPresetName: state.newAgentPresetName,
             agentSubTab: aSub,
@@ -12812,7 +12916,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 19)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.6.2")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.7.0")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -13104,24 +13208,68 @@ function createStudioPanel(options) {
     return { el: bestEl, right: bestRight };
   }
 
+  function syncLayoutResizeTargets(hdrEl, sideEl) {
+    if (!layoutResizeObs || state.destroyed || !doc) return;
+    try {
+      const desired = new Set();
+      if (doc.body) desired.add(doc.body);
+      if (hdrEl && hdrEl.isConnected !== false) {
+        desired.add(hdrEl);
+        if (typeof hdrEl.querySelector === "function") {
+          const tb = hdrEl.querySelector('[data-testid="pane-titlebar-toolbar"]');
+          if (tb) desired.add(tb);
+          const nav = hdrEl.querySelector("nav");
+          if (nav) desired.add(nav);
+        }
+      }
+      if (sideEl && sideEl.isConnected !== false) desired.add(sideEl);
+      const mainEl = typeof doc.querySelector === "function" ? doc.querySelector("main") : null;
+      if (mainEl && mainEl.isConnected !== false) desired.add(mainEl);
+      for (const prev of Array.from(observedLayoutEls)) {
+        if (!desired.has(prev) || prev.isConnected === false) {
+          try { if (typeof layoutResizeObs.unobserve === "function") layoutResizeObs.unobserve(prev); } catch (_e) {}
+          observedLayoutEls.delete(prev);
+        }
+      }
+      for (const nextEl of desired) {
+        if (!observedLayoutEls.has(nextEl)) {
+          try {
+            layoutResizeObs.observe(nextEl);
+            observedLayoutEls.add(nextEl);
+          } catch (_e) {}
+        }
+      }
+    } catch (_e) {}
+  }
+
   function measureHostUiMetrics(opts) {
     const vw = (win && Number(win.innerWidth)) || 1280;
     const vh = (win && Number(win.innerHeight)) || 800;
     const drawerOpenNow = isRightDrawerOpenNow();
+    const appFactorNow = getEffectiveAppFactor();
+    const titleNow = String(state.activeChatTitle || "");
     if (
       opts && opts.allowCache && !opts.force &&
       cachedHostMetrics &&
       (Date.now() - cachedHostMetricsAt) < HOST_METRICS_CACHE_TTL_MS &&
       cachedHostMetrics.vw === vw &&
       cachedHostMetrics.vh === vh &&
-      cachedHostMetricsDrawerOpen === drawerOpenNow
+      cachedHostMetricsDrawerOpen === drawerOpenNow &&
+      cachedHostMetricsAppFactor === appFactorNow &&
+      cachedHostMetricsTitle === titleNow
     ) {
       return cachedHostMetrics;
     }
     let sidebarRight = 0;
     let detectedSidebarEl = null;
+    let detectedHeaderEl = null;
+    let hasHeaderBand = false;
+    let hasAgy242Header = false;
     let headerTop = 0;
+    let headerContentTop = 0;
     let headerBottom = 0;
+    let headerPaneLeft = 0;
+    let headerPaneRight = vw;
     let headerRightClear = 188;
     let headerLeftOccupied = 0;
     const hdrOccupiedSpans = [];
@@ -13131,6 +13279,8 @@ function createStudioPanel(options) {
     let composerTop = 0;
     let composerBottom = 0;
     let composerTrayTop = 0;
+    const navObj = (win && win.navigator) || (typeof navigator !== "undefined" ? navigator : null);
+    const isMacHost = Boolean(navObj && /mac/i.test(String(navObj.platform || navObj.userAgent || "")));
     try {
       if (doc && typeof doc.querySelectorAll === "function") {
         const isSkippedLayoutEl = (el) => {
@@ -13142,21 +13292,82 @@ function createStudioPanel(options) {
           if (role === "dialog" || role === "alertdialog" || role === "menu" || role === "listbox") return true;
           return false;
         };
+        const EXCLUDED_CONTENT_SEL = '[data-main-content-body="true"], [data-main-content-body], [data-testid="conversation-view"], [data-testid="changed-files-card"], [data-side-panel-body="true"], [data-side-panel-body], #rudex-studio-host, [data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="chat-messages"], [data-markdown-root], .markdown-body, .prose, #antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-rudex-live-slot], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+        const isInsideExcludedContent = (el) => {
+          if (!el || el.nodeType !== 1 || isSkippedLayoutEl(el)) return true;
+          if (typeof el.closest === "function") {
+            try {
+              if (el.closest(EXCLUDED_CONTENT_SEL)) return true;
+            } catch (_e) {}
+          }
+          return false;
+        };
         const hasChatOrComposerInside = (el) => {
           if (!el || typeof el.querySelector !== "function") return false;
           try {
-            return Boolean(el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], #antigravity\\.agentSidePanelInputBox, .surface-composer'));
+            return Boolean(el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="conversation-view"], [data-main-content-body], #antigravity\\.agentSidePanelInputBox, .surface-composer'));
           } catch (_e) {
             return false;
           }
         };
         const isVisibleLayoutEl = (el) => {
           if (!el || isSkippedLayoutEl(el)) return false;
+          if (el.style) {
+            if (el.style.display === "none" || el.style.visibility === "hidden") return false;
+            if (el.style.opacity !== "" && parseFloat(el.style.opacity) <= 0.02) return false;
+          }
           if (win && typeof win.getComputedStyle === "function") {
             const cs = win.getComputedStyle(el);
             if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) <= 0.02)) return false;
           }
           return true;
+        };
+        const isRevealToolbarHidden = (el) => {
+          if (!isVisibleLayoutEl(el)) return true;
+          if (el.style && el.style.pointerEvents === "none") return true;
+          if (win && typeof win.getComputedStyle === "function") {
+            const cs = win.getComputedStyle(el);
+            if (cs && cs.pointerEvents === "none") return true;
+          }
+          return false;
+        };
+        const readPadTop = (el) => {
+          if (!el) return 0;
+          let pt = 0;
+          if (win && typeof win.getComputedStyle === "function") {
+            const cs = win.getComputedStyle(el);
+            if (cs && cs.paddingTop) {
+              const parsed = parseFloat(cs.paddingTop);
+              if (Number.isFinite(parsed) && parsed > 0) pt = parsed;
+            }
+          }
+          if (!pt && el.style && el.style.paddingTop) {
+            const parsed = parseFloat(el.style.paddingTop);
+            if (Number.isFinite(parsed) && parsed > 0) pt = parsed;
+          }
+          return Math.max(0, Math.min(16, Math.round(pt)));
+        };
+        const getOverflowClipBounds = (el, stopEl) => {
+          let clipL = -Infinity;
+          let clipR = Infinity;
+          let cur = el;
+          let hops = 0;
+          while (cur && cur.nodeType === 1 && cur !== doc.body && cur !== doc.documentElement && hops < 12) {
+            const st = cur.style;
+            const cs = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(cur) : null;
+            const ox = String((cs && (cs.overflowX || cs.overflow)) || (st && (st.overflowX || st.overflow)) || "");
+            if ((ox === "hidden" || ox === "clip" || ox === "auto" || ox === "scroll") && typeof cur.getBoundingClientRect === "function") {
+              const cr = cur.getBoundingClientRect();
+              if (cr && cr.width > 0) {
+                if (cr.left > clipL) clipL = cr.left;
+                if (cr.right < clipR) clipR = cr.right;
+              }
+            }
+            if (stopEl && cur === stopEl) break;
+            cur = cur.parentElement;
+            hops += 1;
+          }
+          return { clipL, clipR };
         };
         // 1. Measure real visible left sidebar via shared detector (works for <aside> and plain-<div> native Antigravity sidebars)
         const sideInfo = findDetectedLeftSidebarEl(vw, vh);
@@ -13181,42 +13392,125 @@ function createStudioPanel(options) {
             composerTrayTop = trayInfo.anchorTop > 0 ? Math.min(composerTop, trayInfo.anchorTop) : composerTop;
           }
         }
-        // 2. Measure real top chat header bar (below Electron titlebar if present — works on native theme <div> headers too!)
-        let detectedHeaderEl = null;
-        const hdrs = doc.querySelectorAll('header, [data-rudex-bg-header="1"]');
-        for (let i = 0; hdrs && i < hdrs.length; i += 1) {
-          const el = hdrs[i];
-          if (!isVisibleLayoutEl(el)) continue;
-          if (typeof el.getBoundingClientRect !== "function") continue;
-          const r = el.getBoundingClientRect();
-          if (r && r.width > 200 && r.height >= 22 && r.height <= 96 && r.top >= 0 && r.bottom <= 125 && !hasChatOrComposerInside(el)) {
-            if (r.bottom > headerBottom) {
-              headerTop = Math.round(r.top);
-              headerBottom = Math.round(r.bottom);
-              detectedHeaderEl = el;
+        // 2. Deterministic Single-Row Top Titlebar Detection
+        // Priority 1: Exact Antigravity 2.42+ DOM selectors (single-pane [data-main-content-header="true"] or Split View [data-testid="pane-title-bar"])
+        const pickBestTopBar = (list, optsPick) => {
+          let bestEl = null;
+          let bestRect = null;
+          let bestScore = -Infinity;
+          const minW = optsPick.minW;
+          const maxTop = optsPick.maxTop;
+          const minH = optsPick.minH;
+          const maxH = optsPick.maxH;
+          const maxBot = optsPick.maxBot;
+          const scoreFn = optsPick.scoreFn;
+          for (let i = 0; list && i < list.length; i += 1) {
+            const el = list[i];
+            if (!isVisibleLayoutEl(el) || isInsideExcludedContent(el) || hasChatOrComposerInside(el)) continue;
+            if (typeof el.getBoundingClientRect !== "function") continue;
+            const r = el.getBoundingClientRect();
+            if (!r || r.width < minW || r.height < minH || r.height > maxH || r.top < -2 || r.top > maxTop || r.bottom > maxBot) continue;
+            const sc = scoreFn ? scoreFn(el, r) : (-r.top * 10000 + r.width);
+            if (sc > bestScore) {
+              bestScore = sc;
+              bestEl = el;
+              bestRect = r;
             }
           }
+          return bestEl ? { el: bestEl, rect: bestRect } : null;
+        };
+
+        const agyMainHdrs = doc.querySelectorAll('div[data-main-content-header="true"], [data-main-content-header="true"]');
+        let agyPick = agyMainHdrs && agyMainHdrs.length > 0
+          ? pickBestTopBar(agyMainHdrs, { minW: 120, maxTop: 16, minH: 24, maxH: 64, maxBot: 68 })
+          : null;
+        if (!agyPick) {
+          const topPaneBars = doc.querySelectorAll('[data-tiling-pane="top"] [data-testid="pane-title-bar"]');
+          const splitBars = (topPaneBars && topPaneBars.length > 0) ? topPaneBars : doc.querySelectorAll('[data-testid="pane-title-bar"]');
+          if (splitBars && splitBars.length > 0) {
+            const activeScope = typeof resolveActiveConversationScope === "function" ? resolveActiveConversationScope() : null;
+            const activeEl = doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null;
+            agyPick = pickBestTopBar(splitBars, {
+              minW: 120,
+              maxTop: 16,
+              minH: 24,
+              maxH: 64,
+              maxBot: 68,
+              scoreFn: (el, r) => {
+                let s = -r.top * 100 + r.width / 10000;
+                const pane = typeof el.closest === "function" ? el.closest("[data-tiling-pane]") : null;
+                if (pane) {
+                  if (pane.getAttribute && pane.getAttribute("data-tiling-pane") === "top") s += 100;
+                  if (activeScope && typeof pane.contains === "function" && pane.contains(activeScope)) s += 1000;
+                  if (activeEl && typeof pane.contains === "function" && pane.contains(activeEl)) s += 800;
+                  if (typeof pane.querySelector === "function" && pane.querySelector('[data-testid="conversation-view"]')) s += 500;
+                }
+                return s;
+              },
+            });
+          }
         }
-        if (headerBottom === 0) {
+        if (agyPick) {
+          hasAgy242Header = true;
+          hasHeaderBand = true;
+          detectedHeaderEl = agyPick.el;
+          headerTop = Math.round(Math.max(0, agyPick.rect.top));
+          headerBottom = Math.round(agyPick.rect.bottom);
+          headerContentTop = Math.min(Math.max(headerTop, headerBottom - 20), headerTop + readPadTop(agyPick.el));
+          headerPaneLeft = Math.round(Math.max(0, agyPick.rect.left));
+          headerPaneRight = Math.round(Math.min(vw, agyPick.rect.right));
+        }
+
+        // Priority 2: Legacy / fallback semantic headers (prefer TOPMOST top-band bar; NEVER pick lower sub-bars!)
+        if (!hasHeaderBand) {
+          const legacyHdrs = doc.querySelectorAll('header, [role="banner"], [data-rudex-bg-header="1"], [class*="titlebar"], [class*="title-bar"]');
+          let legPick = pickBestTopBar(legacyHdrs, {
+            minW: Math.min(Math.round(vw * 0.35), 320),
+            maxTop: 12,
+            minH: 24,
+            maxH: 58,
+            maxBot: 62,
+          });
+          if (!legPick) {
+            // Older Electron builds with separate 30px window titlebar + chat <header> below it (top: 13..42, bottom <= 96)
+            legPick = pickBestTopBar(legacyHdrs, {
+              minW: 200,
+              maxTop: 42,
+              minH: 22,
+              maxH: 64,
+              maxBot: 96,
+            });
+          }
+          if (legPick) {
+            hasHeaderBand = true;
+            detectedHeaderEl = legPick.el;
+            headerTop = Math.round(Math.max(0, legPick.rect.top));
+            headerBottom = Math.round(legPick.rect.bottom);
+            headerContentTop = Math.min(Math.max(headerTop, headerBottom - 20), headerTop + readPadTop(legPick.el));
+            headerPaneLeft = Math.round(Math.max(0, legPick.rect.left));
+            headerPaneRight = Math.round(Math.min(vw, legPick.rect.right));
+          }
+        }
+
+        // Priority 3: Plain <div> BFS (max depth 6) ONLY if Priority 1 & 2 found nothing — strictly top-band (top <= 12, bottom <= 62)
+        if (!hasHeaderBand) {
           const layoutRoot = (typeof doc.querySelector === "function" && doc.querySelector("#root, #app")) || doc.body;
           if (layoutRoot && layoutRoot.children) {
+            const bfsMatches = [];
             const hq = [{ el: layoutRoot, depth: 0 }];
             let hqh = 0;
             let hScanned = 0;
+            const minBfsW = Math.min(Math.round(vw * 0.35), 320);
             while (hqh < hq.length && hScanned < 120) {
               const cur = hq[hqh++];
               const el = cur.el;
-              if (!el || el.nodeType !== 1 || isSkippedLayoutEl(el)) continue;
+              if (!el || el.nodeType !== 1 || isSkippedLayoutEl(el) || isInsideExcludedContent(el)) continue;
               hScanned += 1;
               if (cur.depth > 0 && typeof el.getBoundingClientRect === "function") {
                 const r = el.getBoundingClientRect();
-                if (r && r.top >= 0 && r.top <= 72 && r.height >= 24 && r.height <= 68 && r.width >= vw * 0.35 && r.bottom <= 116) {
+                if (r && r.top >= -2 && r.top <= 12 && r.height >= 24 && r.height <= 58 && r.width >= minBfsW && r.bottom <= 62) {
                   if (isVisibleLayoutEl(el) && !hasChatOrComposerInside(el)) {
-                    if (r.bottom > headerBottom) {
-                      headerTop = Math.round(r.top);
-                      headerBottom = Math.round(r.bottom);
-                      detectedHeaderEl = el;
-                    }
+                    bfsMatches.push(el);
                   }
                 }
               }
@@ -13226,107 +13520,394 @@ function createStudioPanel(options) {
                 }
               }
             }
+            const bfsPick = pickBestTopBar(bfsMatches, { minW: minBfsW, maxTop: 12, minH: 24, maxH: 58, maxBot: 62 });
+            if (bfsPick) {
+              hasHeaderBand = true;
+              detectedHeaderEl = bfsPick.el;
+              headerTop = Math.round(Math.max(0, bfsPick.rect.top));
+              headerBottom = Math.round(bfsPick.rect.bottom);
+              headerContentTop = Math.min(Math.max(headerTop, headerBottom - 20), headerTop + readPadTop(bfsPick.el));
+              headerPaneLeft = Math.round(Math.max(0, bfsPick.rect.left));
+              headerPaneRight = Math.round(Math.min(vw, bfsPick.rect.right));
+            }
           }
         }
-        // 3. Measure header action buttons & left/center titlebar controls so inline-header & corner widgets NEVER collide on either edge!
-        // CRITICAL: Strictly exclude buttons/links inside the scrollable chat stream, composer, dialogs, or tall scroll containers so scrolling the chat NEVER moves header widgets!
-        const isInsideChatOrScrollContent = (el, elRect) => {
-          if (!el || el.nodeType !== 1) return true;
-          if (typeof el.closest === "function") {
-            try {
-              const inPaneTopBand = Boolean(elRect && headerBottom > 0 && elRect.top >= 0 && elRect.bottom <= headerBottom + 4);
-              const skipSel = inPaneTopBand
-                ? '[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="chat-messages"], [data-markdown-root], .markdown-body, .prose, #antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-rudex-live-slot], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
-                : '[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="conversation-view"], [data-testid="chat-messages"], [data-markdown-root], .markdown-body, .prose, #antigravity\\.agentSidePanelInputBox, .surface-composer, [data-rudex-theme-composer="1"], [data-rudex-live-slot], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
-              if (el.closest(skipSel)) {
-                return true;
-              }
-            } catch (_e) {}
-          }
-          let cur = el.parentElement;
-          let hops = 0;
-          while (cur && cur.nodeType === 1 && cur !== doc.body && cur !== doc.documentElement && hops < 16) {
-            if (detectedHeaderEl && cur === detectedHeaderEl) return false;
-            const tag = String(cur.tagName || "").toUpperCase();
-            if (tag === "HEADER") return false;
-            if (win && typeof win.getComputedStyle === "function") {
-              const cs = win.getComputedStyle(cur);
-              if (cs) {
-                const oy = String(cs.overflowY || cs.overflow || "");
-                const isTallScroll = (oy === "auto" || oy === "scroll" || oy === "overlay") && (Number(cur.scrollHeight) || 0) > (Number(cur.clientHeight) || 0) + 8;
-                if (isTallScroll && typeof cur.getBoundingClientRect === "function") {
-                  const ar = cur.getBoundingClientRect();
-                  if (ar && ar.height > 140) return true;
+
+        // Helper: measure text Range bounds strictly clipped to element + overflow-hidden ancestors
+        const bandTop = hasHeaderBand ? Math.max(0, headerTop - 4) : 0;
+        const bandBottom = hasHeaderBand ? headerBottom + 4 : 62;
+        const measureTextRangeSpan = (rootEl, outerRect, includeDesc) => {
+          let found = false;
+          let minL = Infinity;
+          let maxR = -Infinity;
+          if (typeof doc.createRange !== "function") return null;
+          const clip = getOverflowClipBounds(rootEl, detectedHeaderEl);
+          const scanNode = (node) => {
+            if (!node || !node.childNodes || node.childNodes.length === 0) return;
+            const nodeClip = node !== rootEl ? getOverflowClipBounds(node, rootEl) : null;
+            for (let ni = 0; ni < node.childNodes.length; ni += 1) {
+              const cn = node.childNodes[ni];
+              if (!cn || cn.nodeType !== 3 || !cn.nodeValue || !cn.nodeValue.trim()) continue;
+              try {
+                const rng = doc.createRange();
+                rng.selectNodeContents(cn);
+                const rr = typeof rng.getBoundingClientRect === "function" ? rng.getBoundingClientRect() : null;
+                if (rr && rr.width >= 4 && rr.height >= 6 && rr.bottom >= bandTop - 2 && rr.top <= bandBottom + 4) {
+                  const effL = nodeClip ? Math.max(rr.left, nodeClip.clipL) : rr.left;
+                  const effR = nodeClip ? Math.min(rr.right, nodeClip.clipR) : rr.right;
+                  if (effR > effL + 1) {
+                    if (effL < minL) minL = effL;
+                    if (effR > maxR) maxR = effR;
+                    found = true;
+                  }
                 }
-                if ((oy === "hidden" || oy === "clip" || oy === "auto" || oy === "scroll") && elRect && typeof cur.getBoundingClientRect === "function") {
-                  const ar = cur.getBoundingClientRect();
-                  if (ar && ar.height > 80 && (elRect.top < ar.top - 4 || elRect.bottom > ar.bottom + 4)) return true;
-                }
-              }
+              } catch (_re) {}
             }
-            cur = cur.parentElement;
-            hops += 1;
+          };
+          scanNode(rootEl);
+          if (includeDesc && typeof rootEl.querySelectorAll === "function") {
+            const inner = rootEl.querySelectorAll("span, a, p, h1, h2, h3, div");
+            for (let ii = 0; inner && ii < inner.length && ii < 40; ii += 1) scanNode(inner[ii]);
           }
-          return false;
+          if (!found) return null;
+          const left = Math.max(outerRect.left, clip.clipL, minL);
+          const right = Math.min(outerRect.right, clip.clipR, maxR);
+          return right > left ? { left, right } : null;
         };
-        const btns = doc.querySelectorAll('button, [role="button"], [role="tab"], [role="tablist"], a, header h1, header h2, header [data-testid], header *, [data-rudex-bg-header="1"] *, nav *');
-        let ideLeft = vw;
-        let ideTop = 0;
-        let ideBottom = 0;
-        let topBarMaxBottom = headerBottom;
-        headerLeftOccupied = sidebarRight > 0 ? sidebarRight + 16 : 64;
-        const bandTop = headerBottom > 0 ? Math.max(0, headerTop - 4) : 0;
-        const bandBottom = headerBottom > 0 ? headerBottom + 4 : 72;
-        for (let i = 0; btns && i < btns.length && i < 420; i += 1) {
-          const b = btns[i];
-          if (isSkippedLayoutEl(b)) continue;
-          if (typeof b.getBoundingClientRect !== "function") continue;
-          const r = b.getBoundingClientRect();
-          if (!r || r.width < 12 || r.height < 12 || r.height > 56 || r.top < 0 || r.bottom > 106) continue;
-          if (!isVisibleLayoutEl(b)) continue;
-          if (isInsideChatOrScrollContent(b, r)) continue;
-          if (detectedHeaderEl && headerBottom >= 52 && typeof detectedHeaderEl.contains === "function" && !detectedHeaderEl.contains(b) && r.top >= headerBottom - 2 && r.right <= vw - 260) continue;
-          if (sidebarRight > 0 && r.right <= sidebarRight + 8 && r.top >= Math.max(36, bandTop)) continue;
-          const bTag = String(b.tagName || "").toUpperCase();
-          const bRole = typeof b.getAttribute === "function" ? String(b.getAttribute("role") || "") : "";
-          const isLeafOrCtrl = bTag === "BUTTON" || bTag === "A" || bTag === "INPUT" || bRole === "button" || bRole === "tab" || !b.children || b.children.length === 0;
-          if (isLeafOrCtrl && r.top >= bandTop - 2 && r.bottom <= bandBottom + 4 && r.width <= vw * 0.45) {
-            hdrOccupiedSpans.push([Math.round(r.left), Math.round(r.right)]);
-          }
-          if ((bRole === "tab" || bRole === "tablist") && r.top >= bandTop - 2 && r.bottom <= bandBottom + 6 && composerRight > 0 && r.left >= composerRight - 16) {
-            rightTabStarts.push(Math.round(r.left));
-          }
-          const txt = String(b.textContent || "").trim().toLowerCase();
-          const role = typeof b.getAttribute === "function" ? (b.getAttribute("role") || "") : "";
-          const isIdeBtn = txt.includes("открыть ide") || txt.includes("open ide") || txt.includes("открыть в vs code") || txt.includes("open in vs code");
-          const isTopRightCtrl = r.right > vw - 260 && r.top >= 0 && r.bottom <= 104;
-          const isTopLeftCtrl = r.left < 320 && r.top >= 0 && r.bottom <= 96 && r.height <= 52 && (sidebarRight === 0 || r.bottom <= Math.max(66, bandBottom));
-          const isTopTab = (role === "tab" || role === "tablist") && r.top >= 0 && r.bottom <= 104 && r.right > vw * 0.35;
-          if (isIdeBtn || isTopRightCtrl || isTopLeftCtrl || isTopTab) {
-            if (r.bottom + 6 > topBarMaxBottom) topBarMaxBottom = Math.round(r.bottom) + 6;
-          }
-          if (r.left >= Math.max(0, sidebarRight - 4) && r.right < vw * 0.68 && r.top >= bandTop && r.bottom <= bandBottom && r.width <= vw * 0.55) {
-            if (r.right + 12 > headerLeftOccupied) headerLeftOccupied = Math.round(r.right + 12);
-          }
-          if (r.left >= vw * 0.55 && (isIdeBtn || isTopRightCtrl || (r.top >= bandTop && r.bottom <= bandBottom))) {
-            if (r.left < ideLeft) ideLeft = Math.round(r.left);
-            if (r.bottom > ideBottom) {
-              ideTop = Math.round(r.top);
-              ideBottom = Math.round(r.bottom);
+
+        // 3. Measure exact left & right bounds inside the confirmed titlebar band
+        if (hasAgy242Header && detectedHeaderEl) {
+          const paneW = Math.max(120, headerPaneRight - headerPaneLeft);
+          let leftEdge = Math.max(headerPaneLeft + 8, sidebarRight > 0 ? Math.min(headerPaneRight, sidebarRight) : 8);
+
+          // 3a. Left overlay cluster (logo menu, sidebar toggle, nav arrows, search button)
+          const leftOverlaySeeds = doc.querySelectorAll('[data-testid="app-logo-menu-trigger"], [data-testid="sidebar-toggle"], [data-testid="sidebar-search-button"]');
+          const leftClusterEls = new Set();
+          for (let li = 0; leftOverlaySeeds && li < leftOverlaySeeds.length; li += 1) {
+            const seed = leftOverlaySeeds[li];
+            if (!seed || isInsideExcludedContent(seed)) continue;
+            leftClusterEls.add(seed);
+            let p = seed.parentElement;
+            for (let hop = 0; p && hop < 2 && p !== doc.body && p !== detectedHeaderEl; hop += 1) {
+              if (typeof p.getBoundingClientRect === "function") {
+                const pr = p.getBoundingClientRect();
+                if (pr && pr.top <= bandBottom && pr.height <= 56 && pr.left <= 24 && pr.width < vw * 0.45 && typeof p.querySelectorAll === "function") {
+                  const sibs = p.querySelectorAll('button, [role="button"], a');
+                  for (let si = 0; sibs && si < sibs.length && si < 16; si += 1) leftClusterEls.add(sibs[si]);
+                }
+              }
+              p = p.parentElement;
             }
           }
-        }
-        if (topBarMaxBottom > headerBottom) {
-          if (headerTop <= 0 && ideTop > 0) headerTop = Math.max(0, ideTop - 4);
-          headerBottom = topBarMaxBottom;
-        }
-        if (ideBottom > 0) {
-          if (headerBottom === 0 || ideBottom + 5 > headerBottom) {
-            headerTop = Math.max(0, ideTop - 4);
-            headerBottom = ideBottom + 5;
+          for (const lc of leftClusterEls) {
+            if (!isVisibleLayoutEl(lc) || isInsideExcludedContent(lc) || typeof lc.getBoundingClientRect !== "function") continue;
+            const lr = lc.getBoundingClientRect();
+            if (!lr || lr.width < 8 || lr.height < 8 || lr.top > bandBottom || lr.bottom < bandTop) continue;
+            if (lr.right > leftEdge && lr.right < headerPaneRight - 32) {
+              leftEdge = Math.round(lr.right);
+            }
+            if (lr.right > headerPaneLeft && lr.left < headerPaneRight) {
+              hdrOccupiedSpans.push([Math.round(Math.max(headerPaneLeft, lr.left)), Math.round(Math.min(headerPaneRight, lr.right))]);
+            }
           }
-          const calcClear = Math.round(vw - ideLeft + 18);
-          if (calcClear > 40 && calcClear < vw * 0.72) headerRightClear = calcClear;
+
+          // 3b. Left-side breadcrumbs, cloud icon, and inline left controls inside the active header (excluding right toolbar & announcement slot)
+          const hdrToolbar = typeof detectedHeaderEl.querySelector === "function"
+            ? detectedHeaderEl.querySelector('[data-testid="pane-titlebar-toolbar"]')
+            : null;
+          const isInRightToolbarOrSlot = (el) => {
+            if (!el) return true;
+            if (hdrToolbar && (el === hdrToolbar || (typeof hdrToolbar.contains === "function" && hdrToolbar.contains(el)))) return true;
+            if (typeof el.closest === "function") {
+              try {
+                if (el.closest('[data-testid="pane-titlebar-toolbar"], [data-testid="titlebar-service-announcement-slot"]')) return true;
+              } catch (_e) {}
+            }
+            return false;
+          };
+          const bcSegs = typeof detectedHeaderEl.querySelectorAll === "function"
+            ? detectedHeaderEl.querySelectorAll('[data-testid="breadcrumb-segment"]')
+            : [];
+          const hasBreadcrumbs = Boolean(bcSegs && bcSegs.length > 0);
+          const leftSel = hasBreadcrumbs
+            ? '[data-testid="breadcrumb-segment"], [data-testid="titlebar-cloud-icon"], button, [role="button"], a'
+            : '[data-testid="titlebar-cloud-icon"], nav, button, [role="button"], a, h1, h2, h3';
+          const leftNodes = typeof detectedHeaderEl.querySelectorAll === "function" ? detectedHeaderEl.querySelectorAll(leftSel) : [];
+          let foundLeftContent = false;
+          for (let i = 0; leftNodes && i < leftNodes.length && i < 80; i += 1) {
+            const el = leftNodes[i];
+            if (!isVisibleLayoutEl(el) || isInRightToolbarOrSlot(el) || typeof el.getBoundingClientRect !== "function") continue;
+            const r = el.getBoundingClientRect();
+            if (!r || r.width < 4 || r.height < 8 || r.bottom < bandTop || r.top > bandBottom) continue;
+            const clip = getOverflowClipBounds(el, detectedHeaderEl);
+            let visL = Math.max(headerPaneLeft, r.left, clip.clipL);
+            let visR = Math.min(headerPaneRight, r.right, clip.clipR);
+            if (visR <= visL + 2) continue;
+            const tid = typeof el.getAttribute === "function" ? String(el.getAttribute("data-testid") || "") : "";
+            const tag = String(el.tagName || "").toUpperCase();
+            if ((tid !== "breadcrumb-segment" && tag !== "BUTTON" && tag !== "A") || (visR - visL > paneW * 0.58)) {
+              const spanR = measureTextRangeSpan(el, { left: visL, right: visR }, true);
+              if (spanR) {
+                let padR = 0;
+                const cs = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(el) : null;
+                if (cs && cs.paddingRight) padR = Math.min(16, Math.max(0, parseFloat(cs.paddingRight) || 0));
+                let trailingIconR = spanR.right;
+                if (typeof el.querySelectorAll === "function") {
+                  const icons = el.querySelectorAll("svg, img");
+                  for (let ii = 0; icons && ii < icons.length && ii < 8; ii += 1) {
+                    if (!isVisibleLayoutEl(icons[ii]) || typeof icons[ii].getBoundingClientRect !== "function") continue;
+                    const ir = icons[ii].getBoundingClientRect();
+                    if (ir && ir.width >= 4 && ir.height >= 4) {
+                      trailingIconR = Math.max(trailingIconR, Math.min(visR, ir.right));
+                    }
+                  }
+                }
+                visL = Math.max(visL, spanR.left);
+                visR = Math.min(visR, Math.max(spanR.right, trailingIconR) + padR);
+              } else if (tag === "NAV") {
+                continue;
+              }
+            }
+            if (visR > visL + 2) {
+              foundLeftContent = true;
+              if (visR > leftEdge) leftEdge = Math.round(visR);
+              hdrOccupiedSpans.push([Math.round(visL), Math.round(visR)]);
+            }
+          }
+          if (!foundLeftContent && typeof detectedHeaderEl.querySelectorAll === "function") {
+            const fallbackSpans = detectedHeaderEl.querySelectorAll("span, p");
+            for (let i = 0; fallbackSpans && i < fallbackSpans.length && i < 40; i += 1) {
+              const el = fallbackSpans[i];
+              if (!isVisibleLayoutEl(el) || isInRightToolbarOrSlot(el) || typeof el.getBoundingClientRect !== "function") continue;
+              const rawTxt = String(el.textContent || "").trim();
+              if (!rawTxt) continue;
+              const r = el.getBoundingClientRect();
+              if (!r || r.width < 4 || r.height < 8 || r.bottom < bandTop || r.top > bandBottom) continue;
+              const trSpan = measureTextRangeSpan(el, r, false);
+              if (trSpan && trSpan.right > leftEdge && trSpan.left < headerPaneRight - 60) {
+                leftEdge = Math.round(Math.min(headerPaneRight, trSpan.right));
+                hdrOccupiedSpans.push([Math.round(Math.max(headerPaneLeft, trSpan.left)), Math.round(Math.min(headerPaneRight, trSpan.right))]);
+              }
+            }
+          }
+          headerLeftOccupied = Math.round(leftEdge + 12);
+          if (isMacHost && sidebarRight === 0 && headerTop < 38) {
+            headerLeftOccupied = Math.max(headerLeftOccupied, 86);
+          }
+
+          // 3c. Right-side controls: active pane toolbar + overlay right cluster + custom window controls + right aux sash
+          let rightEdge = headerPaneRight - 8;
+          if (hdrToolbar && !isRevealToolbarHidden(hdrToolbar) && typeof hdrToolbar.getBoundingClientRect === "function") {
+            const tbRect = hdrToolbar.getBoundingClientRect();
+            const tbBtns = typeof hdrToolbar.querySelectorAll === "function"
+              ? hdrToolbar.querySelectorAll('button, [role="button"], a, [data-testid]')
+              : [];
+            let foundTbCtrl = false;
+            for (let bi = 0; tbBtns && bi < tbBtns.length && bi < 48; bi += 1) {
+              const ctrl = tbBtns[bi];
+              if (!ctrl || ctrl === hdrToolbar || !isVisibleLayoutEl(ctrl) || typeof ctrl.getBoundingClientRect !== "function") continue;
+              if (typeof ctrl.querySelector === "function" && ctrl.tagName && String(ctrl.tagName).toUpperCase() === "DIV" && ctrl.querySelector('button, [role="button"], a')) continue;
+              const cr = ctrl.getBoundingClientRect();
+              if (!cr || cr.width < 10 || cr.height < 10 || cr.top > bandBottom || cr.bottom < bandTop) continue;
+              if (cr.left >= headerPaneLeft && cr.left < rightEdge) {
+                rightEdge = Math.round(cr.left);
+                foundTbCtrl = true;
+              }
+              if (cr.right > headerPaneLeft && cr.left < headerPaneRight) {
+                hdrOccupiedSpans.push([Math.round(Math.max(headerPaneLeft, cr.left)), Math.round(Math.min(headerPaneRight, cr.right))]);
+              }
+            }
+            if (!foundTbCtrl && tbRect && tbRect.width > 12 && tbRect.width < paneW * 0.65 && tbRect.left >= headerPaneLeft && tbRect.left < rightEdge) {
+              const csTb = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(hdrToolbar) : null;
+              const padR = csTb && csTb.paddingRight ? (parseFloat(csTb.paddingRight) || 0) : 0;
+              if (tbRect.width > padR + 12) {
+                rightEdge = Math.round(tbRect.left);
+              }
+            }
+          }
+
+          let sawRealWinControls = false;
+          const rightOverlays = doc.querySelectorAll('[data-testid="toggle-maximize-pane"], [data-testid="toggle-aux-sidebar"], [data-testid="window-controls-reserve"], [data-testid="custom-window-controls"], [data-testid="window-control-minimize"], [data-testid="window-control-maximize"], [data-testid="window-control-close"], .window-controls');
+          for (let ri = 0; rightOverlays && ri < rightOverlays.length; ri += 1) {
+            const ov = rightOverlays[ri];
+            if (!isVisibleLayoutEl(ov) || isInsideExcludedContent(ov) || typeof ov.getBoundingClientRect !== "function") continue;
+            const or = ov.getBoundingClientRect();
+            if (!or || or.width < 8 || or.height < 10 || or.top > bandBottom || or.bottom < bandTop) continue;
+            const tid = typeof ov.getAttribute === "function" ? String(ov.getAttribute("data-testid") || "") : "";
+            if (tid === "window-controls-reserve" || tid === "custom-window-controls" || tid.startsWith("window-control-") || (ov.classList && ov.classList.contains("window-controls"))) {
+              sawRealWinControls = true;
+            }
+            if (or.left >= headerPaneLeft && or.left <= headerPaneRight + 4 && or.left < rightEdge) {
+              rightEdge = Math.round(or.left);
+              hdrOccupiedSpans.push([Math.round(Math.max(headerPaneLeft, or.left)), Math.round(Math.min(headerPaneRight, or.right))]);
+            }
+          }
+
+          const auxSash = typeof doc.querySelector === "function" ? doc.querySelector('[data-testid="side-panel-sash"]') : null;
+          if (auxSash && isVisibleLayoutEl(auxSash) && typeof auxSash.getBoundingClientRect === "function") {
+            const sr = auxSash.getBoundingClientRect();
+            if (sr && sr.height > 80 && sr.left > headerPaneLeft + 120 && sr.left - 4 < rightEdge) {
+              rightEdge = Math.round(sr.left) - 4;
+            }
+          }
+
+          if (!isMacHost && headerTop < 38 && headerPaneRight >= vw - 24 && !sawRealWinControls) {
+            let winCtrlReserve = Math.ceil(144 / appFactorNow) + 12;
+            try {
+              const wco = navObj && navObj.windowControlsOverlay;
+              if (wco && wco.visible && typeof wco.getTitlebarAreaRect === "function") {
+                const trArea = wco.getTitlebarAreaRect();
+                if (trArea && trArea.right > 0 && trArea.right < vw) {
+                  winCtrlReserve = Math.max(96, Math.round(vw - trArea.right) + 8);
+                }
+              }
+            } catch (_wcoE) {}
+            rightEdge = Math.min(rightEdge, vw - winCtrlReserve);
+          }
+
+          headerRightClear = Math.max(12, Math.round(vw - rightEdge + 10));
+        } else {
+          // Legacy / fallback measurement strictly bounded to the confirmed topmost header band (NEVER scanning conversation-view or sub-bars!)
+          const isInsideChatOrScrollContent = (el, elRect) => {
+            if (!el || el.nodeType !== 1) return true;
+            if (isInsideExcludedContent(el)) return true;
+            let cur = el.parentElement;
+            let hops = 0;
+            while (cur && cur.nodeType === 1 && cur !== doc.body && cur !== doc.documentElement && hops < 16) {
+              if (detectedHeaderEl && cur === detectedHeaderEl) return false;
+              const tag = String(cur.tagName || "").toUpperCase();
+              if (tag === "HEADER") return false;
+              if (win && typeof win.getComputedStyle === "function") {
+                const cs = win.getComputedStyle(cur);
+                if (cs) {
+                  const oy = String(cs.overflowY || cs.overflow || "");
+                  const isTallScroll = (oy === "auto" || oy === "scroll" || oy === "overlay") && (Number(cur.scrollHeight) || 0) > (Number(cur.clientHeight) || 0) + 8;
+                  if (isTallScroll && typeof cur.getBoundingClientRect === "function") {
+                    const ar = cur.getBoundingClientRect();
+                    if (ar && ar.height > 140) return true;
+                  }
+                  if ((oy === "hidden" || oy === "clip" || oy === "auto" || oy === "scroll") && elRect && typeof cur.getBoundingClientRect === "function") {
+                    const ar = cur.getBoundingClientRect();
+                    if (ar && ar.height > 80 && (elRect.top < ar.top - 4 || elRect.bottom > ar.bottom + 4)) return true;
+                  }
+                }
+              }
+              cur = cur.parentElement;
+              hops += 1;
+            }
+            return false;
+          };
+          const candSet = new Set();
+          const addCandList = (list) => {
+            for (let li = 0; list && li < list.length && candSet.size < 450; li += 1) {
+              if (list[li] && list[li].nodeType === 1) candSet.add(list[li]);
+            }
+          };
+          if (detectedHeaderEl && typeof detectedHeaderEl.querySelectorAll === "function") {
+            addCandList(detectedHeaderEl.querySelectorAll("*"));
+          }
+          addCandList(doc.querySelectorAll('button, [role="button"], [role="tab"], [role="tablist"], a, header h1, header h2, header [data-testid], header *, [data-rudex-bg-header="1"] *, nav *'));
+          const btns = Array.from(candSet);
+          let ideLeft = vw;
+          let ideTop = 0;
+          let ideBottom = 0;
+          let topBarMaxBottom = headerBottom;
+          const leftHeaderCandidates = [];
+          headerLeftOccupied = sidebarRight > 0 ? sidebarRight + 16 : 64;
+          const maxScanBottom = hasHeaderBand ? Math.min(106, headerBottom + 4) : 64;
+          for (let i = 0; i < btns.length; i += 1) {
+            const b = btns[i];
+            if (isSkippedLayoutEl(b)) continue;
+            if (typeof b.getBoundingClientRect !== "function") continue;
+            const r = b.getBoundingClientRect();
+            if (!r || r.width < 12 || r.height < 10 || r.height > 56 || r.top < -2 || r.bottom > maxScanBottom) continue;
+            if (hasHeaderBand && r.bottom < headerTop - 2) continue;
+            if (!isVisibleLayoutEl(b)) continue;
+            if (isInsideChatOrScrollContent(b, r)) continue;
+            if (sidebarRight > 0 && r.right <= sidebarRight + 8 && r.top >= Math.max(36, bandTop)) continue;
+            const inDetectedHdr = Boolean(detectedHeaderEl && typeof detectedHeaderEl.contains === "function" && detectedHeaderEl.contains(b));
+            if (hasHeaderBand && !inDetectedHdr && r.top > headerBottom - 2) continue;
+            const bTag = String(b.tagName || "").toUpperCase();
+            const bRole = typeof b.getAttribute === "function" ? String(b.getAttribute("role") || "") : "";
+            const isInteractiveCtrl = bTag === "BUTTON" || bTag === "A" || bTag === "INPUT" || bRole === "button" || bRole === "tab" || bRole === "tablist";
+            const isMediaLeaf = bTag === "SVG" || bTag === "IMG" || bTag === "CANVAS";
+            const isLeafEl = !b.children || b.children.length === 0;
+            const rawTxt = String(b.textContent || "").trim();
+            if (!isInteractiveCtrl && !isMediaLeaf && isLeafEl && !rawTxt) continue;
+            let effLeft = r.left;
+            let effRight = r.right;
+            if (!isInteractiveCtrl && !isMediaLeaf) {
+              const trSpan = measureTextRangeSpan(b, r, false);
+              if (trSpan) {
+                effLeft = trSpan.left;
+                effRight = trSpan.right;
+              } else if (!isLeafEl) {
+                continue;
+              }
+            } else if (isInteractiveCtrl && r.left >= Math.max(0, sidebarRight - 4) && r.left < vw * 0.55 && r.width > vw * 0.45) {
+              const trBtnSpan = measureTextRangeSpan(b, r, true);
+              if (trBtnSpan) {
+                effLeft = trBtnSpan.left;
+                effRight = trBtnSpan.right;
+              }
+            }
+            const effWidth = effRight - effLeft;
+            if (effWidth < 4) continue;
+            const isLeafOrCtrl = isInteractiveCtrl || isMediaLeaf || isLeafEl;
+            if (isLeafOrCtrl && r.top >= bandTop - 2 && r.bottom <= bandBottom + 4 && effWidth <= vw * 0.45) {
+              hdrOccupiedSpans.push([Math.round(effLeft), Math.round(effRight)]);
+            }
+            if ((bRole === "tab" || bRole === "tablist") && r.top >= bandTop - 2 && r.bottom <= bandBottom + 6 && composerRight > 0 && effLeft >= composerRight - 16) {
+              rightTabStarts.push(Math.round(effLeft));
+            }
+            const txt = rawTxt.toLowerCase();
+            const role = bRole;
+            const isIdeBtn = txt.includes("открыть ide") || txt.includes("open ide") || txt.includes("открыть в vs code") || txt.includes("open in vs code");
+            const isTopRightCtrl = (isInteractiveCtrl || isMediaLeaf) && effRight > vw - 260 && r.top >= -2 && r.bottom <= maxScanBottom;
+            const isTopLeftCtrl = (isInteractiveCtrl || isMediaLeaf) && effLeft < 320 && r.top >= -2 && r.bottom <= maxScanBottom && r.height <= 52 && (sidebarRight === 0 || r.bottom <= Math.max(66, bandBottom));
+            const isTopTab = (role === "tab" || role === "tablist") && r.top >= -2 && r.bottom <= maxScanBottom && effRight > vw * 0.35;
+            if ((isIdeBtn || isTopRightCtrl || isTopLeftCtrl || isTopTab) && (!hasHeaderBand || (inDetectedHdr && r.bottom <= headerBottom + 2))) {
+              if (r.bottom + 6 > topBarMaxBottom) topBarMaxBottom = Math.round(r.bottom) + 6;
+            }
+            if (effLeft >= Math.max(0, sidebarRight - 4) && effLeft < vw * 0.62 && r.top >= bandTop && r.bottom <= bandBottom && !isTopRightCtrl && !isIdeBtn) {
+              leftHeaderCandidates.push({ left: effLeft, right: effRight, width: effWidth });
+            }
+            // Fix A1: Only classify interactive controls / media / IDE buttons into right-side ideLeft (never non-interactive title text at 55-62% vw)
+            if (effLeft >= vw * 0.55 && (isIdeBtn || isTopRightCtrl || ((isInteractiveCtrl || isMediaLeaf) && r.top >= bandTop && r.bottom <= bandBottom))) {
+              if (effLeft < ideLeft) ideLeft = Math.round(effLeft);
+              if (r.bottom > ideBottom) {
+                ideTop = Math.round(r.top);
+                ideBottom = Math.round(r.bottom);
+              }
+            }
+          }
+          if (!hasHeaderBand) {
+            if (topBarMaxBottom > headerBottom) {
+              if (ideTop > 0) headerTop = Math.max(0, ideTop - 4);
+              headerBottom = topBarMaxBottom;
+              headerContentTop = headerTop;
+              hasHeaderBand = true;
+            } else if (ideBottom > 0) {
+              headerTop = Math.max(0, ideTop - 4);
+              headerBottom = ideBottom + 5;
+              headerContentTop = headerTop;
+              hasHeaderBand = true;
+            }
+          } else if (topBarMaxBottom > headerBottom && topBarMaxBottom <= headerBottom + 6) {
+            // Preserve legacy <header> button breathing bottom margin without EVER mutating headerTop!
+            headerBottom = topBarMaxBottom;
+          }
+          if (ideBottom > 0) {
+            const calcClear = Math.round(vw - ideLeft + 18);
+            if (calcClear > 40 && calcClear < vw * 0.72) headerRightClear = calcClear;
+          }
+          const rightBoundCutoff = Math.min(ideLeft < vw ? ideLeft - 8 : vw, vw - headerRightClear + 18);
+          for (let lci = 0; lci < leftHeaderCandidates.length; lci += 1) {
+            const c = leftHeaderCandidates[lci];
+            if ((c.right <= rightBoundCutoff && c.width <= vw * 0.68) || (c.right < vw * 0.68 && c.width <= vw * 0.55)) {
+              if (c.right + 12 > headerLeftOccupied) headerLeftOccupied = Math.round(c.right + 12);
+            }
+          }
         }
       }
     } catch (_e) {}
@@ -13347,27 +13928,27 @@ function createStudioPanel(options) {
     }
     if (headerBottom < 28) {
       headerTop = 30;
+      headerContentTop = 30;
       headerBottom = 68;
     }
-    const navObj = (win && win.navigator) || (typeof navigator !== "undefined" ? navigator : null);
-    const isMacHost = Boolean(navObj && /mac/i.test(String(navObj.platform || navObj.userAgent || "")));
-    if (headerTop < 38) {
+    if (!hasAgy242Header && headerTop < 38) {
       if (!isMacHost) {
-        headerRightClear = Math.max(headerRightClear, 156);
+        const winCaptionFloor = Math.max(156, Math.ceil(144 / appFactorNow) + 12);
+        headerRightClear = Math.max(headerRightClear, winCaptionFloor);
       } else if (sidebarRight === 0) {
         headerLeftOccupied = Math.max(headerLeftOccupied, 86);
       }
     }
-    let headerFreeWidth = Math.max(0, vw - headerRightClear - headerLeftOccupied - 16);
+    let headerFreeWidth = hasAgy242Header
+      ? Math.max(0, vw - headerRightClear - headerLeftOccupied)
+      : Math.max(0, vw - headerRightClear - headerLeftOccupied - 16);
     const hasSplitComposerGeometry = composerRight > composerLeft + 180 && composerRight < vw - 200;
     const compLeftMargin = hasSplitComposerGeometry ? Math.max(0, composerLeft - sidebarRight) : 0;
     const compRightMargin = hasSplitComposerGeometry ? Math.max(0, vw - composerRight) : 0;
     const hasAsymmetricRightPane = hasSplitComposerGeometry && (rightTabStarts.length > 0 || compRightMargin > compLeftMargin + 180);
     const headerSpans = Array.isArray(hdrOccupiedSpans) ? hdrOccupiedSpans.slice() : [];
-    // In Split View (either many right tabs squeeze global headerFreeWidth < 180px, or 1-2 short right-pane tabs
-    // leave empty bar space on top of the right split pane), measure the active chat column's own top header spans
-    // so inline-header parks in the chat header instead of landing on the right pane and getting overlay-hidden.
-    if ((headerFreeWidth < 180 && hasSplitComposerGeometry) || hasAsymmetricRightPane) {
+    // Legacy Split View heuristic (skipped when Antigravity 2.42 exact active pane header was already measured!)
+    if (!hasAgy242Header && ((headerFreeWidth < 180 && hasSplitComposerGeometry) || hasAsymmetricRightPane)) {
       const colMinX = sidebarRight > 0 ? sidebarRight + 10 : Math.max(10, composerLeft - 120);
       let colMaxX = vw - 156;
       if (rightTabStarts.length > 0) {
@@ -13377,7 +13958,6 @@ function createStudioPanel(options) {
       }
       const scanMaxX = Math.max(colMaxX, vw - 12);
       if (scanMaxX - colMinX >= 90) {
-        // Reserve visible non-button chat title text across <header>, detectedHeaderEl (plain <div> header), and active pane top band via Range/leaf rects
         if (doc && typeof doc.querySelectorAll === "function") {
           try {
             const textNodesSet = new Set();
@@ -13392,11 +13972,6 @@ function createStudioPanel(options) {
             if (detectedHeaderEl) {
               addFrom(detectedHeaderEl, "h1, h2, h3, span, a, p, div", 160);
             }
-            const activePane = (typeof resolveActiveConversationScope === "function" && resolveActiveConversationScope())
-              || (typeof doc.querySelector === "function" ? doc.querySelector('[data-testid="conversation-view"]') : null);
-            if (activePane) {
-              addFrom(activePane, "h1, h2, h3, span, a, button", 200);
-            }
             const bandLo = Math.max(0, headerTop - 6);
             const bandHi = headerBottom + 6;
             const maxLeafSpanW = Math.max(240, (colMaxX - colMinX) * 0.92);
@@ -13408,7 +13983,7 @@ function createStudioPanel(options) {
               }
             };
             for (const ht of textNodesSet) {
-              if (!ht || isSkippedLayoutEl(ht)) continue;
+              if (!ht || (hostEl && (ht === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(ht))))) continue;
               const rawTxt = ht.textContent ? String(ht.textContent).trim() : "";
               if (!rawTxt) continue;
               const er = typeof ht.getBoundingClientRect === "function" ? ht.getBoundingClientRect() : null;
@@ -13423,7 +13998,7 @@ function createStudioPanel(options) {
                     rng.selectNodeContents(cn);
                     const rr = typeof rng.getBoundingClientRect === "function" ? rng.getBoundingClientRect() : null;
                     if (rr && rr.width >= 4 && rr.height >= 6 && rr.top >= bandLo - 2 && rr.bottom <= bandHi + 2) {
-                      pushSpan(rr.left, rr.right, true);
+                      pushSpan(Math.max(er.left, rr.left), Math.min(er.right, rr.right), true);
                       measuredViaRange = true;
                     }
                   } catch (_re) {}
@@ -13444,11 +14019,36 @@ function createStudioPanel(options) {
         }
       }
     }
-    const result = { vw, vh, sidebarRight, headerTop, headerBottom, headerRightClear, headerLeftOccupied, headerFreeWidth, headerSpans, composerLeft, composerRight, composerTop, composerBottom, composerTrayTop, drawerRightReserve };
+    const result = {
+      vw,
+      vh,
+      sidebarRight,
+      headerTop,
+      headerContentTop,
+      headerBottom,
+      headerPaneLeft,
+      headerPaneRight,
+      hasAgy242Header,
+      headerRightClear,
+      headerLeftOccupied,
+      headerFreeWidth,
+      headerSpans,
+      composerLeft,
+      composerRight,
+      composerTop,
+      composerBottom,
+      composerTrayTop,
+      drawerRightReserve,
+    };
     if (detectedSidebarEl) lastDetectedSidebarEl = detectedSidebarEl;
+    if (detectedHeaderEl) lastDetectedHeaderEl = detectedHeaderEl;
+    else if (lastDetectedHeaderEl && lastDetectedHeaderEl.isConnected === false) lastDetectedHeaderEl = null;
+    syncLayoutResizeTargets(detectedHeaderEl, detectedSidebarEl);
     cachedHostMetrics = result;
     cachedHostMetricsAt = Date.now();
     cachedHostMetricsDrawerOpen = drawerOpenNow;
+    cachedHostMetricsAppFactor = appFactorNow;
+    cachedHostMetricsTitle = titleNow;
     return result;
   }
 
@@ -13524,8 +14124,8 @@ function createStudioPanel(options) {
     if (prev.ov.length !== next.ov.length) return true;
     const skipCompVert = normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header" && state.lastInlineHeaderParked;
     const keys = skipCompVert
-      ? ["sidebarRight", "headerTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerRight"]
-      : ["sidebarRight", "headerTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerTop", "composerBottom", "composerTrayTop", "composerRight"];
+      ? ["sidebarRight", "headerTop", "headerContentTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerRight"]
+      : ["sidebarRight", "headerTop", "headerContentTop", "headerBottom", "headerRightClear", "headerLeftOccupied", "drawerRightReserve", "vw", "vh", "composerLeft", "composerTop", "composerBottom", "composerTrayTop", "composerRight"];
     for (let i = 0; i < keys.length; i += 1) {
       if (Math.abs((prev.hm[keys[i]] || 0) - (next.hm[keys[i]] || 0)) >= 2) return true;
     }
@@ -13555,7 +14155,15 @@ function createStudioPanel(options) {
       if (!el || el.nodeType !== 1) return true;
       const tag = String(el.tagName || "").toUpperCase();
       if (tag === "MAIN" || tag === "BODY" || tag === "HTML" || tag === "HEADER" || tag === "ASIDE" || el.id === "root" || el.id === "app") return true;
-      if (!allowOpaquePane && typeof el.getAttribute === "function" && el.getAttribute("data-rudex-opaque-pane") === "1") return true;
+      if (typeof el.hasAttribute === "function" && (el.hasAttribute("data-main-content-header") || el.hasAttribute("data-main-content-body"))) return true;
+      if (typeof el.getAttribute === "function") {
+        const dtid = el.getAttribute("data-testid");
+        if (dtid === "pane-title-bar") return true;
+        if (!allowOpaquePane && el.getAttribute("data-rudex-opaque-pane") === "1") return true;
+      }
+      if (el.classList && typeof el.classList.contains === "function") {
+        if (el.classList.contains("agy-shell") || el.classList.contains("agy-inset-shell") || el.classList.contains("agy-sheet")) return true;
+      }
       if (typeof el.closest === "function") {
         try {
           if (el.closest('[data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-rudex-theme-composer="1"]')) {
@@ -13565,7 +14173,7 @@ function createStudioPanel(options) {
       }
       if (typeof el.querySelector === "function") {
         try {
-          if (el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-rudex-theme-composer="1"]')) {
+          if (el.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-rudex-theme-composer="1"], [data-main-content-header], [data-main-content-body]')) {
             return true;
           }
         } catch (_e) {}
@@ -13743,7 +14351,10 @@ function createStudioPanel(options) {
       mountEl.classList.remove("is-overlay-hidden");
     }
     const mode = opts.mode || "top-right";
-    if (mountEl.style) mountEl.style.transform = mode === "middle-right" ? "none" : "";
+    if (mountEl.style) {
+      const mCls = String(mountEl.className || "");
+      mountEl.style.transform = (mode === "middle-right" || mCls.includes("has-explicit-top") || mCls.includes("has-explicit-left")) ? "none" : "";
+    }
     const overlays = Array.isArray(opts.overlays) ? opts.overlays : [];
     const avoidExtra = Array.isArray(opts.avoidExtra) ? opts.avoidExtra.filter(Boolean) : [];
     const hm = opts.hm;
@@ -13774,7 +14385,12 @@ function createStudioPanel(options) {
       ? overlays.filter((ov) => ov && (ov.__isDrawer || (ov.top < hm.headerBottom - 2 && ov.top < baseRect.bottom - 1)))
       : overlays;
     const hits = effectiveOverlays.filter((ov) => rectsOverlapWithPad(baseRect, ov, 2));
-    const hitsSibling = avoidExtra.some((ex) => rectsOverlapWithPad(baseRect, ex, 4));
+    const hitsSibling = avoidExtra.some((ex) => {
+      if (!ex) return false;
+      // An inline-header pill sits cleanly inside the top titlebar; a sibling parked below the header (e.g. medium popover at headerBottom+6) is NOT a collision!
+      if (mode === "inline-header" && baseRect.bottom <= hm.headerBottom + 2 && ex.top >= hm.headerBottom + 2) return false;
+      return rectsOverlapWithPad(baseRect, ex, 4);
+    });
     const hitsComposerDirectly = Boolean(isBottomSlot && compBox && rectsOverlapWithPad(baseRect, compBox, 2));
     if (hits.length === 0 && !hitsComposerDirectly && !hitsSibling) return;
 
@@ -13897,6 +14513,47 @@ function createStudioPanel(options) {
           return;
         }
       }
+      // Strategy 1c (Short window where widget cannot fit above composer): try side gutters beside composer or top-right before hiding
+      if (hits.length === 0) {
+        const rightSideLeft = Math.round(compBox.right + 10);
+        if (rightSideLeft + w <= hm.vw - 8) {
+          const rightSideTop = Math.max(minSafeTop, Math.min(hm.vh - h - 12, Math.round(compBox.bottom - h)));
+          const sideRect = { left: rightSideLeft, top: rightSideTop, right: rightSideLeft + w, bottom: rightSideTop + h };
+          if (!overlapsAnyForbidden(sideRect, 4)) {
+            mountEl.style.bottom = "";
+            mountEl.style.top = `${rightSideTop}px`;
+            mountEl.style.left = "";
+            mountEl.style.right = `${Math.max(8, hm.vw - (rightSideLeft + w))}px`;
+            return;
+          }
+        }
+        const leftSideLeft = Math.max(safeLeft, Math.round(compBox.left - w - 10));
+        if (leftSideLeft >= safeLeft && leftSideLeft + w <= compBox.left - 8) {
+          const leftSideTop = Math.max(minSafeTop, Math.min(hm.vh - h - 12, Math.round(compBox.bottom - h)));
+          const sideRect = { left: leftSideLeft, top: leftSideTop, right: leftSideLeft + w, bottom: leftSideTop + h };
+          if (!overlapsAnyForbidden(sideRect, 4)) {
+            mountEl.style.bottom = "";
+            mountEl.style.top = `${leftSideTop}px`;
+            mountEl.style.right = "";
+            mountEl.style.left = `${leftSideLeft}px`;
+            return;
+          }
+        }
+        const topFbLeft = mode === "bottom-left" ? safeLeft : Math.max(safeLeft, hm.vw - w - 18);
+        const topFbRect = { left: topFbLeft, top: minSafeTop, right: topFbLeft + w, bottom: minSafeTop + h };
+        if (minSafeTop + h <= hm.vh - 12 && !overlapsAnyForbidden(topFbRect, 4)) {
+          mountEl.style.bottom = "";
+          mountEl.style.top = `${minSafeTop}px`;
+          if (mode === "bottom-left") {
+            mountEl.style.right = "";
+            mountEl.style.left = `${topFbLeft}px`;
+          } else {
+            mountEl.style.left = "";
+            mountEl.style.right = `${Math.max(8, hm.vw - (topFbLeft + w))}px`;
+          }
+          return;
+        }
+      }
     }
 
     // Strategy 2: If left-side popover, try shifting to the RIGHT of it
@@ -13967,12 +14624,16 @@ function createStudioPanel(options) {
   function getWidgetRestTransform(el) {
     if (!el) return "";
     const cls = String(el.className || "");
-    return cls.includes("dock-middle-right") || cls.includes("has-explicit-top") ? "none" : "";
+    return cls.includes("dock-middle-right") || cls.includes("has-explicit-top") || cls.includes("has-explicit-left") ? "none" : "";
   }
 
   function cancelWidgetGlide(el) {
     if (!el) return;
     el.__rudexGlideSeq = (el.__rudexGlideSeq || 0) + 1;
+    if (el.__rudexGlideEndHandler && typeof el.removeEventListener === "function") {
+      try { el.removeEventListener("transitionend", el.__rudexGlideEndHandler); } catch (_e) {}
+    }
+    el.__rudexGlideEndHandler = null;
     if (el.__rudexGlideRafId && win && typeof win.cancelAnimationFrame === "function") {
       try { win.cancelAnimationFrame(el.__rudexGlideRafId); } catch (_e) {}
     }
@@ -13984,12 +14645,23 @@ function createStudioPanel(options) {
     } catch (_e) {
       el.__rudexGlideAnim = null;
     }
+    const prevTarget = el.__rudexGlideTarget;
+    el.__rudexGlideTarget = null;
+    if (prevTarget && prevTarget !== el && prevTarget.style) {
+      try {
+        prevTarget.style.transition = "";
+        prevTarget.style.willChange = "";
+        prevTarget.style.transformOrigin = "";
+        prevTarget.style.transform = "";
+      } catch (_e) {}
+    }
     if (el.__rudexGlideTimer && win && typeof win.clearTimeout === "function") {
       try { win.clearTimeout(el.__rudexGlideTimer); } catch (_e) {}
       el.__rudexGlideTimer = null;
     }
     if (typeof el.removeAttribute === "function") {
       try { el.removeAttribute("data-rx-gliding"); } catch (_e) {}
+      try { el.removeAttribute("data-rx-morph"); } catch (_e) {}
     }
     if (el.style) {
       el.style.transition = "";
@@ -14019,6 +14691,7 @@ function createStudioPanel(options) {
 
   function animateWidgetGlide(el, prevRect) {
     if (!el || !prevRect || typeof el.getBoundingClientRect !== "function") return;
+    markWidgetSettled(el);
     const cls = String(el.className || "");
     if (cls.includes("is-hidden") || cls.includes("rx-zen-hidden") || cls.includes("is-overlay-hidden") || cls.includes("is-dragging") || cls.includes("is-resizing")) {
       cancelWidgetGlide(el);
@@ -14042,6 +14715,13 @@ function createStudioPanel(options) {
     const dw = Math.abs(prevRect.width - nextRect.width);
     const dh = Math.abs(prevRect.height - nextRect.height);
     const isSizeMorph = dw >= 18 || dh >= 18;
+    // During S<->M morph, animate the inner widget body instead of transforming the outer
+    // .widget-wrap no-drag cutout over Electron's draggable titlebar (prevents stale HTCAPTION hit-test).
+    const morphBodyEl = isSizeMorph && typeof el.querySelector === "function"
+      ? el.querySelector('[data-widget-body="1"]')
+      : null;
+    const animTarget = (morphBodyEl && typeof morphBodyEl.animate === "function") ? morphBodyEl : el;
+    const targetZoom = animTarget !== el ? Math.max(0.55, Number(state.effectiveWidgetZoom) || 1) : 1;
     const originX = cls.includes("right") || cls.includes("inline-header") ? "right" : (cls.includes("center") ? "center" : "left");
     const originY = cls.includes("bottom") ? "bottom" : "top";
     const rawDx = isSizeMorph
@@ -14056,9 +14736,9 @@ function createStudioPanel(options) {
           ? (prevRect.top + prevRect.height) - (nextRect.top + nextRect.height)
           : prevRect.top - nextRect.top)
       : (prevRect.top - nextRect.top);
-    const dx = Math.round(rawDx * 10) / 10;
-    const dy = Math.round(rawDy * 10) / 10;
-    const dist = Math.hypot(dx, dy);
+    const dx = Math.round((rawDx / targetZoom) * 10) / 10;
+    const dy = Math.round((rawDy / targetZoom) * 10) / 10;
+    const dist = Math.hypot(rawDx, rawDy);
     // 4px movement deadzone prevents jittery micro-repositioning noise (unless S <-> M size morph occurred)
     if (!isSizeMorph && (!Number.isFinite(dist) || dist < 4 || dist > 1800)) return;
     if (isSizeMorph && dist > 1800) return;
@@ -14081,8 +14761,23 @@ function createStudioPanel(options) {
         win.clearTimeout(el.__rudexGlideTimer);
         el.__rudexGlideTimer = null;
       }
+      if (el.__rudexGlideEndHandler && typeof el.removeEventListener === "function") {
+        try { el.removeEventListener("transitionend", el.__rudexGlideEndHandler); } catch (_e) {}
+      }
+      el.__rudexGlideEndHandler = null;
+      const cleanTarget = el.__rudexGlideTarget;
+      el.__rudexGlideTarget = null;
+      if (cleanTarget && cleanTarget !== el && cleanTarget.style) {
+        try {
+          cleanTarget.style.transition = "";
+          cleanTarget.style.willChange = "";
+          cleanTarget.style.transformOrigin = "";
+          cleanTarget.style.transform = "";
+        } catch (_e) {}
+      }
       if (typeof el.removeAttribute === "function") {
         try { el.removeAttribute("data-rx-gliding"); } catch (_e) {}
+        try { el.removeAttribute("data-rx-morph"); } catch (_e) {}
       }
       if (el.style && !String(el.className || "").includes("is-dragging")) {
         el.style.transition = "";
@@ -14090,10 +14785,16 @@ function createStudioPanel(options) {
         el.style.transformOrigin = "";
         el.style.transform = getWidgetRestTransform(el);
       }
+      if (String(el.className || "").includes("dock-inline-header")) {
+        try { void el.offsetHeight; } catch (_e) {}
+      }
     };
-    const isCrossRegionSwap = Number.isFinite(dy) && Math.abs(dy) > 220;
+    const isCrossRegionSwap = !isSizeMorph && Number.isFinite(dy) && Math.abs(dy) > 220;
     if (typeof el.setAttribute === "function") {
       try { el.setAttribute("data-rx-gliding", "1"); } catch (_e) {}
+      if (isSizeMorph) {
+        try { el.setAttribute("data-rx-morph", "1"); } catch (_e) {}
+      }
     }
     // Cross-region slot jumps (e.g. above-composer <-> top subheader): quick in-place opacity cross-fade instead of flying across content
     if (isCrossRegionSwap) {
@@ -14105,6 +14806,7 @@ function createStudioPanel(options) {
             { duration: 110, easing: "ease-out", fill: "none" }
           );
           el.__rudexGlideAnim = fadeAnim;
+          el.__rudexGlideTarget = el;
           const onFadeDone = () => {
             if (el.__rudexGlideSeq !== mySeq) return;
             if (el.__rudexGlideAnim === fadeAnim) el.__rudexGlideAnim = null;
@@ -14124,22 +14826,23 @@ function createStudioPanel(options) {
       return;
     }
     // Prefer GPU compositor WAAPI FLIP (continuous mid-flight retargeting via live getBoundingClientRect before cancel)
-    if (typeof el.animate === "function") {
+    if (typeof animTarget.animate === "function") {
       try {
-        if (el.style) {
-          el.style.willChange = isSizeMorph ? "transform, opacity" : "transform";
-          if (isSizeMorph) el.style.transformOrigin = `${originX} ${originY}`;
+        el.__rudexGlideTarget = animTarget;
+        if (animTarget.style) {
+          animTarget.style.willChange = isSizeMorph ? "transform, opacity" : "transform";
+          if (isSizeMorph) animTarget.style.transformOrigin = `${originX} ${originY}`;
         }
         const keyframes = isSizeMorph
           ? [
-              { transform: fromTransform, opacity: 0.9 },
+              { transform: fromTransform, opacity: 1 },
               { transform: "translate3d(0, 0, 0) scale(1, 1)", opacity: 1 },
             ]
           : [
               { transform: fromTransform },
               { transform: "translate3d(0, 0, 0)" },
             ];
-        const anim = el.animate(
+        const anim = animTarget.animate(
           keyframes,
           { duration: durMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "none" }
         );
@@ -14180,11 +14883,14 @@ function createStudioPanel(options) {
           startTransition();
         }
         if (typeof el.addEventListener === "function") {
-          el.addEventListener("transitionend", function onEnd(ev) {
+          const onEnd = (ev) => {
             if (ev && ev.propertyName && ev.propertyName !== "transform") return;
             if (typeof el.removeEventListener === "function") el.removeEventListener("transitionend", onEnd);
+            if (el.__rudexGlideEndHandler === onEnd) el.__rudexGlideEndHandler = null;
             clearGlideStyle();
-          });
+          };
+          el.__rudexGlideEndHandler = onEnd;
+          el.addEventListener("transitionend", onEnd);
         }
         if (win && typeof win.setTimeout === "function") {
           el.__rudexGlideTimer = win.setTimeout(clearGlideStyle, durMs + 90);
@@ -14207,6 +14913,53 @@ function createStudioPanel(options) {
   let cachedObstacleAt = 0;
   const OBSTACLE_RECTS_CACHE_TTL_MS = 120;
   let cachedWidgetFullRect = null;
+  let cachedTierWidths = null;
+
+  function invalidateWidgetSizeCaches() {
+    cachedWidgetFullRect = null;
+    cachedTierWidths = null;
+  }
+
+  function computeInlinePillShapeSig() {
+    const tr = t();
+    const tel = state.telemetry || {};
+    const mf = normalizeMiniFields(state.settings && state.settings.miniFields);
+    const sui = spNormalizeStudioUi(state.settings && state.settings.studioUi);
+    const statusText = tel.phase === "thinking" ? tr.phaseThinking : (tel.isGenerating ? tr.statusWriting : tr.statusReady);
+    // tabular-nums: same digit count has 0px width delta (prevents 4x/sec streaming reflow storms!)
+    const tpsDigits = String(getDisplayedTps(tel)).length;
+    const tpsUnitText = getDisplayedTpsUnit(tel, tr);
+    const qDisp = getActiveChatQuotaDisplay();
+    const qTxt = qDisp ? qDisp.miniText : "";
+    const qLoading = Boolean(pendingQuotaRefresh);
+    const respLen = mf.respTokens ? (tel.exactRespTokens > 0 ? formatCompact(tel.exactRespTokens) : `~${formatCompact(tel.respTokens)}`).length : 0;
+    const chatLen = mf.chatTokens ? (tel.contextLabel || (tel.exactContextTokens > 0 ? formatCompact(tel.exactContextTokens) : `~${formatCompact(tel.chatTokens)}`)).length : 0;
+    const modelTxt = mf.model ? (tel.modelName || "AI") : "";
+    const otherActive = mf.otherWins !== false && getOtherWindowsTelemetry().some((w) => w.status === "thinking" || w.status === "streaming" || w.status === "generating") ? 1 : 0;
+    const expState = mf.exportBtn ? (state.exportBusy ? 1 : (state.exportJustDone ? 2 : 3)) : 0;
+    return [
+      state.locale,
+      state.settings.pinned ? 1 : 0,
+      sui.widgetTheme,
+      sui.widgetZoom,
+      sui.widgetFontSize,
+      sui.widgetFont,
+      sui.widgetFontCustom,
+      state.effectiveWidgetZoom || state.viewportWidgetScale || 1,
+      getEffectiveAppFactor(),
+      mf.status ? statusText : "",
+      mf.lang ? 1 : 0,
+      mf.tps ? `${tpsDigits}:${tpsUnitText}` : "",
+      respLen,
+      chatLen,
+      modelTxt,
+      qTxt,
+      mf.quota && mf.quotaIcon ? 1 : 0,
+      qLoading ? 1 : 0,
+      otherActive,
+      expState,
+    ].join("|");
+  }
 
   function collectReadableObstacleRects(hm) {
     const nowObs = nowHiRes();
@@ -14405,61 +15158,76 @@ function createStudioPanel(options) {
     const ovStr = (Array.isArray(overlays) ? overlays : []).map((o) => `${o.left},${o.top},${o.right},${o.bottom}`).join(";");
     const modalFlag = (typeof modalVisibleArg === "boolean" ? modalVisibleArg : hasVisibleNativeModal()) ? 1 : 0;
     const skipCompVert = normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header" && state.lastInlineHeaderParked;
+    const inlineTxtPart = normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header"
+      ? `|it:${state.lastInlinePillTextSig || ""}`
+      : "";
     const compPart = skipCompVert
       ? `${hm.composerLeft},x,x,x,${hm.composerRight}`
       : `${hm.composerLeft},${hm.composerTop},${hm.composerBottom},${hm.composerTrayTop},${hm.composerRight}`;
-    return `${ovStr}|s:${hm.sidebarRight}|h:${hm.headerTop},${hm.headerBottom},${hm.headerRightClear},${hm.headerLeftOccupied}|d:${hm.drawerRightReserve}|v:${hm.vw},${hm.vh}|c:${compPart}|m:${modalFlag}`;
+    return `${ovStr}|s:${hm.sidebarRight}|h:${hm.headerTop},${hm.headerContentTop},${hm.headerBottom},${hm.headerRightClear},${hm.headerLeftOccupied}|d:${hm.drawerRightReserve}|v:${hm.vw},${hm.vh}|c:${compPart}|m:${modalFlag}${inlineTxtPart}`;
+  }
+
+  function computeWidgetGlideLayoutKey(hmVal) {
+    const st = state.settings || {};
+    const dockK = normalizeDockPosition(st.dockPosition);
+    const fx = st.floatX === null || st.floatX === undefined ? "" : st.floatX;
+    const fy = st.floatY === null || st.floatY === undefined ? "" : st.floatY;
+    const hmPart = hmVal
+      ? `${hmVal.vw}x${hmVal.vh}:${hmVal.headerBottom}:${hmVal.headerRightClear}:${hmVal.headerLeftOccupied}:${hmVal.drawerRightReserve}`
+      : "";
+    return `${dockK}|${st.viewMode}|${st.layoutMode}|${st.pinned ? 1 : 0}|${fx}|${fy}|${state.effectiveWidgetZoom || 1}|${st.zenMode ? 1 : 0}|${state.viewportTinyHide ? 1 : 0}|${hmPart}`;
   }
 
   function layoutWidgetsPaired(hmArg, overlaysArg, includeLimits, preCaptured) {
     const noGlide = Boolean(preCaptured && preCaptured.noGlide);
     const modalVisible = preCaptured && typeof preCaptured.modalVisible === "boolean" ? preCaptured.modalVisible : hasVisibleNativeModal();
     syncSeasonalNativeModalIfChanged(modalVisible);
-    const canGlideW = Boolean(!noGlide && widgetMountEl && !dragState && !widgetResizeState);
-    const canGlideL = Boolean(!noGlide && includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState);
-    const prevW = preCaptured && preCaptured.prevW !== undefined ? preCaptured.prevW : (canGlideW ? captureWidgetVisualRect(widgetMountEl) : null);
-    const prevL = preCaptured && preCaptured.prevL !== undefined ? preCaptured.prevL : (canGlideL ? captureWidgetVisualRect(limitsMountEl) : null);
-    if (widgetMountEl && !dragState && !widgetResizeState) cancelWidgetGlide(widgetMountEl);
-    if (includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState) cancelWidgetGlide(limitsMountEl);
     const hm = hmArg || measureHostUiMetrics({ allowCache: true });
+    const nextGlideLayoutKey = computeWidgetGlideLayoutKey(hm);
+    const skipW = Boolean(
+      preCaptured &&
+      preCaptured.preserveActiveWidgetGlide &&
+      widgetMountEl &&
+      widgetMountEl.__rudexGlideAnim &&
+      widgetMountEl.__rudexGlideLayoutKey === nextGlideLayoutKey
+    );
+    const canGlideW = Boolean(!skipW && !noGlide && widgetMountEl && !dragState && !widgetResizeState);
+    const canGlideL = Boolean(!noGlide && includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState);
+    const prevW = skipW ? null : (preCaptured && preCaptured.prevW !== undefined ? preCaptured.prevW : (canGlideW ? captureWidgetVisualRect(widgetMountEl) : null));
+    const prevL = preCaptured && preCaptured.prevL !== undefined ? preCaptured.prevL : (canGlideL ? captureWidgetVisualRect(limitsMountEl) : null);
+    if (!skipW && widgetMountEl && !dragState && !widgetResizeState) cancelWidgetGlide(widgetMountEl);
+    if (includeLimits !== false && limitsMountEl && !limitsDragState && !limitsResizeState) cancelWidgetGlide(limitsMountEl);
     const overlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
     const snapWidgetBox = () => {
       if (!widgetMountEl) return { left: 0, top: 0, width: 0, height: 0, cls: "", raw: null };
       const cls = String(widgetMountEl.className || "");
       const vis = Boolean(cls && !cls.includes("is-hidden") && !cls.includes("is-overlay-hidden"));
       const r = vis ? measureWidgetBoxRect() : null;
+      const compactFlag = cls.includes("is-compact-auto") ? 3 : (cls.includes("is-compact-mid") ? 2 : (cls.includes("is-compact-soft") ? 1 : 0));
       return {
         left: r ? Math.round(r.left) : 0,
         top: r ? Math.round(r.top) : 0,
         width: r ? Math.round(r.width) : 0,
         height: r ? Math.round(r.height) : 0,
-        cls: `${vis ? 1 : 0}:${cls.includes("is-compact-auto") ? 1 : 0}:${cls}`,
+        cls: `${vis ? 1 : 0}:${compactFlag}:${cls}`,
         raw: r,
       };
     };
-    // Batch initial HUD box reads before writes to avoid interleaved reflows
-    const beforeW = snapWidgetBox();
+    // Batch initial HUD box reads before writes; always lay out Mini FIRST so Limits yields cleanly without ever pushing Mini out of inline-header
+    const beforeW = skipW ? null : snapWidgetBox();
     const preLimBox = includeLimits !== false && limitsMountEl && typeof limitsMountEl.querySelector === "function"
       ? limitsMountEl.querySelector(".rx-limits-box")
       : null;
     const preLimRect = preLimBox && typeof preLimBox.getBoundingClientRect === "function" ? preLimBox.getBoundingClientRect() : null;
-    if (includeLimits !== false) {
-      renderLimitsWidgetMount(hm, overlays, { deferGlide: true, noGlide, modalVisible, preWidgetRect: beforeW.raw, preLimRect });
+    if (!skipW) {
+      applyWidgetPosition(hm, overlays, { deferGlide: true, noGlide, modalVisible, preWidgetRect: beforeW.raw });
+      if (widgetMountEl) widgetMountEl.__rudexGlideLayoutKey = nextGlideLayoutKey;
     }
-    applyWidgetPosition(hm, overlays, { deferGlide: true, noGlide, modalVisible, preWidgetRect: beforeW.raw });
     if (includeLimits !== false) {
       const afterW = snapWidgetBox();
-      const tpsGeomChanged =
-        beforeW.left !== afterW.left ||
-        beforeW.top !== afterW.top ||
-        beforeW.width !== afterW.width ||
-        beforeW.height !== afterW.height ||
-        beforeW.cls !== afterW.cls;
-      if (tpsGeomChanged) {
-        renderLimitsWidgetMount(hm, overlays, { deferGlide: true, noGlide, modalVisible, preWidgetRect: afterW.raw });
-      }
+      renderLimitsWidgetMount(hm, overlays, { deferGlide: true, noGlide, modalVisible, preWidgetRect: afterW.raw, preLimRect });
     }
-    if (!noGlide && prevW) animateWidgetGlide(widgetMountEl, prevW);
+    if (!skipW && !noGlide && prevW) animateWidgetGlide(widgetMountEl, prevW);
     if (!noGlide && prevL) animateWidgetGlide(limitsMountEl, prevL);
   }
 
@@ -14468,13 +15236,17 @@ function createStudioPanel(options) {
     const modalVisible = hasVisibleNativeModal();
     syncSeasonalNativeModalIfChanged(modalVisible);
     if (!isAnyWidgetVisibleForDodge()) return;
-    const hm = hmPre || measureHostUiMetrics({ allowCache: true });
+    const forceSync = Boolean(syncOpts && syncOpts.force);
+    const reuseHost = Boolean(syncOpts && syncOpts.reuseHostMetrics);
+    const hm = hmPre || measureHostUiMetrics((forceSync && !reuseHost) ? { force: true } : { allowCache: true });
     const overlays = collectNativeOverlayRects(hm.vw, hm.vh);
     const modalFlag = modalVisible ? 1 : 0;
     const nextSnap = { hm, ov: overlays, modalFlag };
     const sig = buildOverlayDodgeSig(hm, overlays, modalVisible);
-    if (sig === state.lastOverlayDodgeSig) return;
-    if (!isOverlayDodgeDeltaSignificant(state.lastOverlayDodgeSnap, nextSnap)) return;
+    if (!forceSync) {
+      if (sig === state.lastOverlayDodgeSig) return;
+      if (!isOverlayDodgeDeltaSignificant(state.lastOverlayDodgeSnap, nextSnap)) return;
+    }
     state.lastOverlayDodgeSig = sig;
     state.lastOverlayDodgeSnap = nextSnap;
     layoutWidgetsPaired(hm, overlays, true, { noGlide: Boolean(syncOpts && syncOpts.noGlide), modalVisible });
@@ -14535,6 +15307,17 @@ function createStudioPanel(options) {
     const lockedCls = s.pinned ? " is-locked" : "";
     const isFloatingPos = s.layoutMode === "floating" && typeof s.floatX === "number" && typeof s.floatY === "number";
     const uiModeCls = s.pinned && s.layoutMode !== "floating" ? " is-docked-ui" : " is-floating-ui";
+    const resizeCls = widgetResizeState ? (widgetResizeState.armed ? " is-resizing" : " is-resize-holding") : "";
+    const setAutoMaxWVar = (pxVal) => {
+      if (!widgetMountEl || !widgetMountEl.style) return;
+      if (pxVal > 0) {
+        if (typeof widgetMountEl.style.setProperty === "function") widgetMountEl.style.setProperty("--rx-auto-max-w", `${pxVal}px`);
+        else widgetMountEl.style["--rx-auto-max-w"] = `${pxVal}px`;
+      } else {
+        if (typeof widgetMountEl.style.removeProperty === "function") widgetMountEl.style.removeProperty("--rx-auto-max-w");
+        else widgetMountEl.style["--rx-auto-max-w"] = "";
+      }
+    };
     widgetMountEl.setAttribute("data-widget-theme", sui.widgetTheme);
     widgetMountEl.setAttribute("data-widget-scale", sui.widgetScale);
     if (shouldHide) {
@@ -14545,6 +15328,8 @@ function createStudioPanel(options) {
       widgetMountEl.style.right = "";
       widgetMountEl.style.bottom = "";
       widgetMountEl.style.transform = "";
+      widgetMountEl.style.maxWidth = "";
+      setAutoMaxWVar(0);
       return;
     }
 
@@ -14563,24 +15348,37 @@ function createStudioPanel(options) {
       widgetMountEl.style.right = "";
       widgetMountEl.style.bottom = "";
       widgetMountEl.style.transform = "";
+      widgetMountEl.style.maxWidth = "";
+      setAutoMaxWVar(0);
     };
     if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer && (isRightSideDockBelowHeader || (isFloatingPos && Number(s.floatX) + estW > hm.vw - hm.drawerRightReserve - 12 && Number(s.floatY) + estH > drawerTop))) {
       hideWidgetForDrawer();
       return;
     }
 
-    // Bidirectional HUD collision avoidance: batch live Limits rect read BEFORE mutating widgetMountEl classes/inline offsets
+    // Bidirectional HUD collision avoidance: skip same-slot docked Limits (Limits yields to Mini in inline-header & shared docks)
     const avoidExtra = [];
-    if (limitsMountEl && limitsMountEl.className && !limitsMountEl.className.includes("rx-zen-hidden") && !limitsMountEl.className.includes("is-overlay-hidden")) {
+    const lwCfg = s && s.limitsWidget ? s.limitsWidget : null;
+    const lwEffPosNow = lwCfg && lwCfg.enabled
+      ? ((lwCfg.layoutMode === "floating" && typeof lwCfg.floatX === "number" && typeof lwCfg.floatY === "number")
+          ? "floating"
+          : (lwCfg.position === "inline-header" || lwCfg.layout === "inline-header" ? "inline-header" : (lwCfg.position || "top-right")))
+      : "";
+    const limYieldsToMini = !isFloatingPos && Boolean(lwEffPosNow && lwEffPosNow === dock);
+    if (!limYieldsToMini && limitsMountEl && limitsMountEl.className && !limitsMountEl.className.includes("rx-zen-hidden") && !limitsMountEl.className.includes("is-overlay-hidden")) {
       const lBox = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector(".rx-limits-box") : null;
       const lr = lBox && typeof lBox.getBoundingClientRect === "function" ? lBox.getBoundingClientRect() : null;
       if (lr && lr.width > 20 && lr.height > 14) {
         avoidExtra.push({ left: Math.round(lr.left), top: Math.round(lr.top), right: Math.round(lr.right), bottom: Math.round(lr.bottom) });
       }
     }
-    const wasCompact = String(widgetMountEl.className || "").includes("is-compact-auto");
-    const nextBaseCls = "widget-wrap" + lockedCls + uiModeCls;
-    const wMetricKey = `${s.viewMode}|${sui.widgetTheme}|${sui.widgetScale}|${state.viewportWidgetScale || 1}|${getEffectiveAppFactor()}|${String(widgetMountEl.textContent || "").length}`;
+    const prevClsStr = String(widgetMountEl.className || "");
+    const wasCompact = /\bis-compact-(?:auto|mid|soft)\b/.test(prevClsStr);
+    const nextBaseCls = isFloatingPos
+      ? ("widget-wrap" + lockedCls + uiModeCls + resizeCls)
+      : (`widget-wrap dock-${dock}${lockedCls}${uiModeCls}${resizeCls}`);
+    const shapeSig = computeInlinePillShapeSig();
+    const wMetricKey = `${isFloatingPos ? "float" : dock}|${s.viewMode}|${shapeSig}`;
     if (widgetMountEl.className !== nextBaseCls) widgetMountEl.className = nextBaseCls;
     if (widgetMountEl.style.left) widgetMountEl.style.left = "";
     if (widgetMountEl.style.top) widgetMountEl.style.top = "";
@@ -14588,12 +15386,42 @@ function createStudioPanel(options) {
     if (widgetMountEl.style.bottom) widgetMountEl.style.bottom = "";
     if (widgetMountEl.style.transform) widgetMountEl.style.transform = "";
     if (widgetMountEl.style.maxWidth) widgetMountEl.style.maxWidth = "";
+    setAutoMaxWVar(0);
+
+    const measureNaturalTierRect = () => {
+      const r = measureWidgetBoxRect();
+      let extraW = 0;
+      let baseW = r ? r.width : 0;
+      let baseH = r ? r.height : 0;
+      try {
+        if (widgetMountEl && typeof widgetMountEl.getAttribute === "function" && widgetMountEl.getAttribute("data-rx-settled") !== "1" && typeof widgetMountEl.querySelector === "function") {
+          const bodyEl = widgetMountEl.querySelector('[data-widget-body="1"]');
+          if (bodyEl && Number(bodyEl.offsetWidth) > 30 && Number(bodyEl.offsetHeight) > 16) {
+            const effZ = Number(state.effectiveWidgetZoom) || 1;
+            baseW = Math.max(baseW, Math.round(bodyEl.offsetWidth * effZ));
+            baseH = Math.max(baseH, Math.round(bodyEl.offsetHeight * effZ));
+          }
+        }
+        if (typeof widgetMountEl.querySelector === "function") {
+          const ldr = widgetMountEl.querySelector(".tps-quota-loader.is-loading");
+          if (ldr && typeof ldr.getBoundingClientRect === "function") {
+            const lr = ldr.getBoundingClientRect();
+            if (lr && lr.width < 12) extraW = Math.ceil(16 - lr.width);
+          }
+        }
+      } catch (_e) {}
+      if (!r) return null;
+      const finalW = baseW + extraW;
+      return (finalW !== r.width || baseH !== r.height)
+        ? { left: r.left, top: r.top, right: r.right + (finalW - r.width), bottom: r.top + baseH, width: finalW, height: baseH }
+        : r;
+    };
 
     let wRect = preRect;
-    if (wasCompact) {
+    if (wasCompact || cachedWidgetFullRect === null || cachedWidgetFullRect.key !== wMetricKey || (!isFloatingPos && !prevClsStr.includes(`dock-${dock}`))) {
       wRect = (cachedWidgetFullRect && cachedWidgetFullRect.key === wMetricKey)
         ? cachedWidgetFullRect
-        : measureWidgetBoxRect();
+        : measureNaturalTierRect();
     }
     const wW = wRect && wRect.width > 30 ? Math.round(wRect.width) : estW;
     const wH = wRect && wRect.height > 18 ? Math.round(wRect.height) : estH;
@@ -14613,9 +15441,12 @@ function createStudioPanel(options) {
     let inlineHeaderPlacedInBar = false;
     let placeInlineHeaderFallbackSlot = null;
     const dodgeOpts = { hm, overlays: resolvedOverlays, avoidExtra, width: wW, height: wH, mode: isFloatingPos ? "floating" : dock };
+    const wasInlineParkedPrev = Boolean(state.lastInlineHeaderParked);
     state.lastInlineHeaderParked = false;
     widgetMountEl.style.maxWidth = "";
     if (isFloatingPos) {
+      state.lastInlineTier = "";
+      state.lastInlineTierVw = 0;
       const fx = Math.max(8, Math.round(s.floatX));
       const fy = Math.max(8, Math.round(s.floatY));
       widgetMountEl.style.left = `${fx}px`;
@@ -14624,7 +15455,7 @@ function createStudioPanel(options) {
       dodgeOpts.left = parseInt(widgetMountEl.style.left, 10) || fx;
       dodgeOpts.top = parseInt(widgetMountEl.style.top, 10) || fy;
     } else {
-      widgetMountEl.className = `widget-wrap dock-${dock}${lockedCls}${uiModeCls}`;
+      widgetMountEl.className = `widget-wrap dock-${dock}${lockedCls}${uiModeCls}${resizeCls}`;
       const safeLeft = hm.sidebarRight > 0 ? hm.sidebarRight + 16 : 16;
       const safeTop = hm.headerBottom + 12;
       const baseHeaderRightClear = keepVisibleForWidgetsDrawer && s.viewMode === "medium" ? Math.max(hm.headerRightClear, hm.drawerRightReserve + 10) : hm.headerRightClear;
@@ -14640,6 +15471,8 @@ function createStudioPanel(options) {
         }
       }
       placeInlineHeaderFallbackSlot = () => {
+        state.lastInlineTier = "";
+        state.lastInlineTierVw = 0;
         // Tier 2: candidate-slot obstacle-scoring placer (never covers readable chat message text!)
         let chatColRightEst = hm.vw - 22;
         for (let oi = 0; oi < resolvedOverlays.length; oi += 1) {
@@ -14649,17 +15482,15 @@ function createStudioPanel(options) {
           }
         }
         const chatColWidth = Math.max(0, chatColRightEst - safeLeft);
-        // Only compress the fallback pill when the real available slot width cannot fit the full pill (wW).
-        // Use an intermediate `.is-compact-mid` tier (keeps dot + TPS + RU + Studio gear visible!)
-        // before collapsing all the way down to `.is-compact-auto` (dot + TPS only) on ultra-narrow columns (<168px).
         const availSlotW = chatColWidth > 0 ? Math.max(0, chatColWidth - 20) : Math.max(0, hm.vw - 32);
         let compactTier = "full";
         if (availSlotW > 0 && wW > availSlotW) {
           compactTier = availSlotW >= 168 ? "mid" : "auto";
         }
-        const slotW = compactTier === "auto" ? Math.min(wW, 112) : (compactTier === "mid" ? Math.min(wW, Math.max(156, Math.min(210, availSlotW))) : wW);
+        const slotW = compactTier === "auto" ? Math.min(wW, 132) : (compactTier === "mid" ? Math.min(wW, Math.max(156, Math.min(210, availSlotW))) : wW);
         const compactCls = compactTier === "auto" ? " is-compact-auto" : (compactTier === "mid" ? " is-compact-mid" : "");
-        widgetMountEl.className = `widget-wrap dock-${dock}${compactCls}${lockedCls}${uiModeCls}`;
+        widgetMountEl.className = `widget-wrap dock-${dock}${compactCls}${lockedCls}${uiModeCls}${resizeCls}`;
+        setAutoMaxWVar(0);
         const pickedSlot = pickSmartAutoFallbackSlot(hm, slotW, wH, resolvedOverlays, avoidExtra);
         widgetMountEl.style.top = `${pickedSlot.top}px`;
         widgetMountEl.style.left = `${pickedSlot.left}px`;
@@ -14682,54 +15513,193 @@ function createStudioPanel(options) {
       };
       inlineHeaderPlacedInBar = false;
       if (dock === "inline-header") {
-        // Native header integration:
-        // - Full flush pill when wW fits inside headerFreeWidth
-        // - Tier 1: Ultra-compact pill (.is-compact-auto: up to 112px CSS max-width) when 74px <= headerFreeWidth < wW
-        // - Tier 2: Obstacle-scoring zero-overlap fallback slot when even compact pill cannot fit in header
-        const headerCanFitFull = s.viewMode !== "medium" && (hm.vw <= 0 || wW <= effHeaderFreeW);
-        const headerCanFitCompact = s.viewMode !== "medium" && !headerCanFitFull && effHeaderFreeW >= 74;
+        // Native header integration (progressive 4-tier fit with 14px step-up hysteresis & strict left/right guards):
+        // - Tier 0 (full): full pill when wW fits inside strictFreeW
+        // - Tier 1 (soft): dot + RU + TPS + quota + actions (no status text, no orphaned '|')
+        // - Tier 2 (mid): dot + RU + TPS + actions (also hides quota)
+        // - Tier 3 (auto): ultra-compact pill (dot + TPS up to 132px; hover reveals RU + actions)
+        // - Tier 4: obstacle-scoring zero-overlap fallback slot when even auto cannot fit (<74px)
+        const effLeftBound = typeof dodgeOpts.headerLeftBound === "number"
+          ? dodgeOpts.headerLeftBound
+          : Math.max(hm.headerLeftOccupied || 0, hm.sidebarRight > 0 ? hm.sidebarRight + 12 : 12);
+        const minRightBound = Math.max(8, Math.round(effHeaderRightClear));
+        const strictFreeW = hm.vw > 0
+          ? Math.max(0, Math.min(effHeaderFreeW, hm.vw - minRightBound - effLeftBound))
+          : effHeaderFreeW;
+        const stepOrder = ["", "soft", "mid", "auto"];
+        const sameViewportWidth = wasInlineParkedPrev && Math.abs((state.lastInlineTierVw || 0) - hm.vw) <= 8;
+        const prevTierRank = sameViewportWidth ? stepOrder.indexOf(state.lastInlineTier || "") : 0;
+        const TIER_HYSTERESIS_PX = 14;
+        const needPadForRank = (rank) => (sameViewportWidth && prevTierRank > rank ? TIER_HYSTERESIS_PX : 0);
+
+        const vpFac = typeof state.viewportWidgetScale === "number" && Number.isFinite(state.viewportWidgetScale) ? state.viewportWidgetScale : 1;
+        const zScale = Math.max(0.55, Math.min(1.6, ((Number(sui.widgetZoom) || 100) / 100) * vpFac / getEffectiveAppFactor()));
+        const getTierMetrics = (tierId, minFallbackW) => {
+          if (cachedTierWidths && cachedTierWidths.key === wMetricKey && cachedTierWidths[tierId]) {
+            return cachedTierWidths[tierId];
+          }
+          widgetMountEl.className = `widget-wrap dock-${dock} is-compact-${tierId}${lockedCls}${uiModeCls}${resizeCls}`;
+          const mr = measureNaturalTierRect();
+          const mw = mr && mr.width > 30 ? Math.round(mr.width) : 0;
+          const mh = mr && mr.height >= 18 && mr.height <= 64 ? Math.round(mr.height) : 0;
+          const entry = { w: mw, h: mh, minFallbackW };
+          if (!cachedTierWidths || cachedTierWidths.key !== wMetricKey) {
+            cachedTierWidths = { key: wMetricKey };
+          }
+          if (mw > 30) cachedTierWidths[tierId] = entry;
+          return entry;
+        };
+
+        const headerCanFitFull = s.viewMode !== "medium" && (hm.vw <= 0 || (wW + needPadForRank(0)) <= strictFreeW);
+        let inlineCompactTier = "";
+        let placedW = wW;
+        let measuredCompactH = 0;
+        let autoNaturalW = Math.round(132 * zScale);
+        if (s.viewMode !== "medium" && !headerCanFitFull && strictFreeW >= 74) {
+          const tiers = [
+            { id: "soft", rank: 1, minFallbackW: 225 },
+            { id: "mid", rank: 2, minFallbackW: 164 },
+          ];
+          for (let ti = 0; ti < tiers.length; ti += 1) {
+            const trTier = tiers[ti];
+            const tm = getTierMetrics(trTier.id, trTier.minFallbackW);
+            const mw = tm.w;
+            const pad = needPadForRank(trTier.rank);
+            const fits = mw > 30 ? ((mw + pad) <= strictFreeW) : (strictFreeW >= trTier.minFallbackW + pad);
+            if (fits) {
+              inlineCompactTier = trTier.id;
+              placedW = mw > 30 ? mw : Math.min(wW, Math.max(156, strictFreeW));
+              if (tm.h >= 18 && tm.h <= 64) measuredCompactH = tm.h;
+              break;
+            }
+          }
+          if (!inlineCompactTier) {
+            inlineCompactTier = "auto";
+            const autoM = getTierMetrics("auto", 112);
+            autoNaturalW = autoM.w > 30 ? autoM.w : Math.round(132 * zScale);
+            placedW = Math.min(wW, Math.max(74, Math.min(autoNaturalW, strictFreeW)));
+            if (autoM.h >= 18 && autoM.h <= 64) measuredCompactH = autoM.h;
+          }
+        }
+        const headerCanFitCompact = Boolean(inlineCompactTier);
         if (headerCanFitFull || headerCanFitCompact) {
           inlineHeaderPlacedInBar = true;
           state.lastInlineHeaderParked = true;
           state.lastAutoFallbackSlotId = "";
-          const hdrH = Math.max(28, hm.headerBottom - hm.headerTop);
-          const vpFac = typeof state.viewportWidgetScale === "number" && Number.isFinite(state.viewportWidgetScale) ? state.viewportWidgetScale : 1;
-          const zScale = Math.max(0.55, Math.min(1.6, ((Number(sui.widgetZoom) || 100) / 100) * vpFac / getEffectiveAppFactor()));
+          const hdrTopBase = typeof hm.headerContentTop === "number" && hm.headerContentTop >= hm.headerTop && hm.headerContentTop < hm.headerBottom
+            ? hm.headerContentTop
+            : hm.headerTop;
+          const hdrH = Math.max(28, hm.headerBottom - hdrTopBase);
           const pillH = headerCanFitCompact
-            ? Math.round(26 * zScale)
+            ? (measuredCompactH || Math.round(27 * zScale))
             : (wRect && wRect.height >= 18 && wRect.height <= 64 ? Math.round(wRect.height) : Math.round(27 * zScale));
-          const topVal = Math.max(4, Math.round(hm.headerTop + (hdrH - pillH) / 2));
-          let placedW = wW;
-          if (headerCanFitCompact) {
-            widgetMountEl.className = `widget-wrap dock-${dock} is-compact-auto${lockedCls}${uiModeCls}`;
-            placedW = Math.min(wW, Math.max(74, Math.min(112, effHeaderFreeW)));
+          const minTopFloor = hm.hasAgy242Header ? 2 : 4;
+          let topVal = Math.max(minTopFloor, Math.round(hdrTopBase + (hdrH - pillH) / 2));
+          widgetMountEl.className = inlineCompactTier
+            ? `widget-wrap dock-${dock} is-compact-${inlineCompactTier}${lockedCls}${uiModeCls}${resizeCls}`
+            : `widget-wrap dock-${dock}${lockedCls}${uiModeCls}${resizeCls}`;
+          if (!headerCanFitFull) {
             dodgeOpts.width = placedW;
           }
-          const minRightBound = Math.max(8, Math.round(effHeaderRightClear));
-          const maxRightBound = Math.max(8, hm.vw - placedW - Math.max(8, hm.sidebarRight + 8));
-          const clampedRight = hm.vw > 0 ? Math.min(maxRightBound, minRightBound) : minRightBound;
+          // NEVER push clampedRight below minRightBound (which would overlap right controls / window caption buttons!)
+          const clampedRight = minRightBound;
           widgetMountEl.style.left = "";
           widgetMountEl.style.top = `${topVal}px`;
           widgetMountEl.style.right = `${clampedRight}px`;
-          if (headerCanFitCompact) {
+          const applyAutoWidthCap = (availCapPx) => {
             const availHover = Math.max(placedW, Math.min(360, hm.vw - clampedRight - Math.max(8, hm.sidebarRight + 8)));
             widgetMountEl.style.maxWidth = `${availHover}px`;
+            const cssCapPx = Math.floor(availCapPx / zScale);
+            if (availCapPx > 0 && cssCapPx < 132) {
+              setAutoMaxWVar(Math.max(56, cssCapPx));
+            } else {
+              setAutoMaxWVar(0);
+            }
+          };
+          if (inlineCompactTier === "auto") {
+            applyAutoWidthCap(strictFreeW);
           } else {
             widgetMountEl.style.maxWidth = "";
+            setAutoMaxWVar(0);
           }
-          dodgeOpts.top = topVal;
-          dodgeOpts.right = clampedRight;
+          // Post-placement physical left-edge verification guard: handles real Chromium overflow including left <= 0!
+          if (hm.vw > 0 && effLeftBound > 0) {
+            const isRealPositionedRect = (pr) => Boolean(
+              pr && pr.width > 30 && (
+                pr.left !== 0 ||
+                Math.abs(pr.right - (hm.vw - clampedRight)) <= 12
+              )
+            );
+            let tierIdx = stepOrder.indexOf(inlineCompactTier);
+            if (tierIdx < 0) tierIdx = 0;
+            let placedRect = measureWidgetBoxRect();
+            while (isRealPositionedRect(placedRect) && placedRect.left < effLeftBound - 1 && tierIdx < stepOrder.length - 1) {
+              tierIdx += 1;
+              inlineCompactTier = stepOrder[tierIdx];
+              widgetMountEl.className = inlineCompactTier
+                ? `widget-wrap dock-${dock} is-compact-${inlineCompactTier}${lockedCls}${uiModeCls}${resizeCls}`
+                : `widget-wrap dock-${dock}${lockedCls}${uiModeCls}${resizeCls}`;
+              if (inlineCompactTier === "auto") {
+                applyAutoWidthCap(strictFreeW);
+              } else {
+                widgetMountEl.style.maxWidth = "";
+                setAutoMaxWVar(0);
+              }
+              placedRect = measureWidgetBoxRect();
+              if (placedRect && placedRect.width > 30) {
+                placedW = Math.round(placedRect.width);
+                dodgeOpts.width = placedW;
+                if (placedRect.height >= 18 && placedRect.height <= 64) {
+                  topVal = Math.max(minTopFloor, Math.round(hdrTopBase + (hdrH - Math.round(placedRect.height)) / 2));
+                  widgetMountEl.style.top = `${topVal}px`;
+                }
+              }
+            }
+            if (isRealPositionedRect(placedRect) && placedRect.left < effLeftBound - 1) {
+              const availFinal = hm.vw - clampedRight - effLeftBound;
+              if (inlineCompactTier === "auto" && availFinal >= 74) {
+                applyAutoWidthCap(availFinal);
+                dodgeOpts.width = Math.floor(availFinal);
+                dodgeOpts.top = topVal;
+                dodgeOpts.right = clampedRight;
+                state.lastInlineTier = inlineCompactTier;
+                state.lastInlineTierVw = hm.vw;
+              } else if (placeInlineHeaderFallbackSlot) {
+                inlineHeaderPlacedInBar = false;
+                state.lastInlineHeaderParked = false;
+                placeInlineHeaderFallbackSlot();
+              }
+            } else {
+              dodgeOpts.top = topVal;
+              dodgeOpts.right = clampedRight;
+              state.lastInlineTier = inlineCompactTier;
+              state.lastInlineTierVw = hm.vw;
+            }
+          } else {
+            dodgeOpts.top = topVal;
+            dodgeOpts.right = clampedRight;
+            state.lastInlineTier = inlineCompactTier;
+            state.lastInlineTierVw = hm.vw;
+          }
         } else if (s.viewMode === "medium") {
-          const popTop = hm.headerBottom + 6;
-          const popRight = Math.max(14, effHeaderRightClear);
-          widgetMountEl.className = `widget-wrap dock-${dock} is-header-popover${lockedCls}${uiModeCls}`;
+          state.lastInlineTier = "";
+          state.lastInlineTierVw = 0;
+          const maxPopTop = hm.vh > 0 ? Math.max(8, hm.vh - wH - 10) : hm.headerBottom + 6;
+          const popTop = Math.min(maxPopTop, Math.max(8, hm.headerBottom + 6));
+          const desiredRight = Math.max(14, effHeaderRightClear);
+          const maxPopRight = hm.vw > 0 ? Math.max(8, hm.vw - wW - Math.max(8, safeLeft)) : desiredRight;
+          const popRight = hm.vw > 0 ? Math.max(8, Math.min(maxPopRight, desiredRight)) : desiredRight;
+          widgetMountEl.className = `widget-wrap dock-${dock} is-header-popover${lockedCls}${uiModeCls}${resizeCls}`;
           widgetMountEl.style.top = `${popTop}px`;
           widgetMountEl.style.right = `${popRight}px`;
           widgetMountEl.style.maxWidth = "";
+          setAutoMaxWVar(0);
           dodgeOpts.mode = "top-right";
           dodgeOpts.top = popTop;
           dodgeOpts.right = popRight;
         } else if (hm.drawerRightReserve > 0 && !keepVisibleForWidgetsDrawer) {
+          state.lastInlineTier = "";
+          state.lastInlineTierVw = 0;
           commitOverlayDodgeSig();
           hideWidgetForDrawer();
           return;
@@ -14737,16 +15707,26 @@ function createStudioPanel(options) {
           placeInlineHeaderFallbackSlot();
         }
       } else if (dock === "top-right") {
-        widgetMountEl.style.top = `${safeTop}px`;
-        widgetMountEl.style.right = "18px";
-        dodgeOpts.top = safeTop;
-        dodgeOpts.right = 18;
+        state.lastInlineTier = "";
+        state.lastInlineTierVw = 0;
+        const trTop = hm.vh > 0 ? Math.max(8, Math.min(safeTop, Math.max(8, hm.vh - wH - 8))) : safeTop;
+        const trRight = hm.vw > 0 ? Math.max(8, Math.min(18, Math.max(8, hm.vw - wW - Math.max(8, safeLeft)))) : 18;
+        widgetMountEl.style.top = `${trTop}px`;
+        widgetMountEl.style.right = `${trRight}px`;
+        dodgeOpts.top = trTop;
+        dodgeOpts.right = trRight;
       } else if (dock === "top-left") {
-        widgetMountEl.style.top = `${safeTop}px`;
-        widgetMountEl.style.left = `${safeLeft}px`;
-        dodgeOpts.top = safeTop;
-        dodgeOpts.left = safeLeft;
+        state.lastInlineTier = "";
+        state.lastInlineTierVw = 0;
+        const tlTop = hm.vh > 0 ? Math.max(8, Math.min(safeTop, Math.max(8, hm.vh - wH - 8))) : safeTop;
+        const tlLeft = hm.vw > 0 ? Math.max(8, Math.min(safeLeft, Math.max(8, hm.vw - wW - 8))) : safeLeft;
+        widgetMountEl.style.top = `${tlTop}px`;
+        widgetMountEl.style.left = `${tlLeft}px`;
+        dodgeOpts.top = tlTop;
+        dodgeOpts.left = tlLeft;
       } else if (dock === "top-center") {
+        state.lastInlineTier = "";
+        state.lastInlineTierVw = 0;
         let colRight = hm.drawerRightReserve > 0 ? Math.max(safeLeft + wW, hm.vw - hm.drawerRightReserve - 12) : (hm.vw - 12);
         for (let oi = 0; oi < resolvedOverlays.length; oi += 1) {
           const ov = resolvedOverlays[oi];
@@ -14754,32 +15734,48 @@ function createStudioPanel(options) {
             colRight = Math.min(colRight, Math.round(ov.left - 12));
           }
         }
-        const centerLeft = Math.max(safeLeft, Math.min(Math.max(safeLeft, colRight - wW), Math.round((safeLeft + colRight - wW) / 2)));
-        widgetMountEl.style.top = `${safeTop}px`;
+        const rawCenter = Math.round((safeLeft + colRight - wW) / 2);
+        const centerLeft = Math.max(8, Math.min(Math.max(8, hm.vw - wW - 8), Math.max(safeLeft, Math.min(Math.max(safeLeft, colRight - wW), rawCenter))));
+        const tcTop = hm.vh > 0 ? Math.max(8, Math.min(safeTop, Math.max(8, hm.vh - wH - 8))) : safeTop;
+        widgetMountEl.className = `widget-wrap dock-${dock} has-explicit-left${lockedCls}${uiModeCls}${resizeCls}`;
+        widgetMountEl.style.top = `${tcTop}px`;
         widgetMountEl.style.left = `${centerLeft}px`;
-        dodgeOpts.top = safeTop;
+        widgetMountEl.style.transform = "none";
+        dodgeOpts.top = tcTop;
         dodgeOpts.left = centerLeft;
       } else if (dock === "bottom-left") {
+        state.lastInlineTier = "";
+        state.lastInlineTierVw = 0;
+        const blLeft = hm.vw > 0 ? Math.max(8, Math.min(safeLeft, Math.max(8, hm.vw - wW - 8))) : safeLeft;
         widgetMountEl.style.bottom = "14px";
-        widgetMountEl.style.left = `${safeLeft}px`;
+        widgetMountEl.style.left = `${blLeft}px`;
         dodgeOpts.bottom = 14;
-        dodgeOpts.left = safeLeft;
+        dodgeOpts.left = blLeft;
       } else if (dock === "bottom-right") {
+        state.lastInlineTier = "";
+        state.lastInlineTierVw = 0;
+        const brRight = hm.vw > 0 ? Math.max(8, Math.min(18, Math.max(8, hm.vw - wW - Math.max(8, safeLeft)))) : 18;
         widgetMountEl.style.bottom = "14px";
-        widgetMountEl.style.right = "18px";
+        widgetMountEl.style.right = `${brRight}px`;
         dodgeOpts.bottom = 14;
-        dodgeOpts.right = 18;
+        dodgeOpts.right = brRight;
       } else if (dock === "middle-right") {
+        state.lastInlineTier = "";
+        state.lastInlineTierVw = 0;
         let midTop = Math.max(safeTop, Math.round((hm.vh - wH) / 2));
         if (hm.composerTop > safeTop + wH + 14 && hm.composerRight > hm.vw - wW - 36) {
           midTop = Math.min(midTop, Math.max(safeTop, Math.round(hm.composerTop - wH - 14)));
         }
-        widgetMountEl.className = `widget-wrap dock-${dock} has-explicit-top${lockedCls}${uiModeCls}`;
+        if (hm.vh > 0) {
+          midTop = Math.max(8, Math.min(midTop, Math.max(8, hm.vh - wH - 12)));
+        }
+        const mrRight = hm.vw > 0 ? Math.max(8, Math.min(18, Math.max(8, hm.vw - wW - Math.max(8, safeLeft)))) : 18;
+        widgetMountEl.className = `widget-wrap dock-${dock} has-explicit-top${lockedCls}${uiModeCls}${resizeCls}`;
         widgetMountEl.style.top = `${midTop}px`;
-        widgetMountEl.style.right = "18px";
+        widgetMountEl.style.right = `${mrRight}px`;
         widgetMountEl.style.transform = "none";
         dodgeOpts.top = midTop;
-        dodgeOpts.right = 18;
+        dodgeOpts.right = mrRight;
       }
     }
     if (allowDodge) {
@@ -14787,8 +15783,6 @@ function createStudioPanel(options) {
       if (
         inlineHeaderPlacedInBar &&
         placeInlineHeaderFallbackSlot &&
-        rightSplitPaneLeft > 0 &&
-        rightSplitPaneLeft < hm.vw &&
         widgetMountEl.classList &&
         typeof widgetMountEl.classList.contains === "function" &&
         widgetMountEl.classList.contains("is-overlay-hidden")
@@ -14816,16 +15810,29 @@ function createStudioPanel(options) {
       const vh = Number(win.innerHeight) || 0;
       if (vw <= 40 || vh <= 40) return;
       const rect = measureWidgetBoxRect();
-      const w = rect && rect.width > 20 ? rect.width : 240;
-      const h = rect && rect.height > 16 ? rect.height : 40;
+      const isMed = state.settings.viewMode === "medium";
+      const w = rect && rect.width > 20 ? rect.width : (isMed ? 276 : 240);
+      const h = rect && rect.height > 16 ? rect.height : (isMed ? 248 : 40);
       const maxX = Math.max(8, vw - w - 8);
       const maxY = Math.max(8, vh - h - 8);
       const curX = typeof state.settings.floatX === "number" ? state.settings.floatX : 18;
       const curY = typeof state.settings.floatY === "number" ? state.settings.floatY : 18;
-      const nextX = Math.min(maxX, Math.max(8, Math.round(curX)));
+      let nextX = Math.min(maxX, Math.max(8, Math.round(curX)));
       let nextY = Math.min(maxY, Math.max(8, Math.round(curY)));
-      // Protect composer, native queue/approval tray & Send button from being covered on window shrink
       const hm = hmArg || measureHostUiMetrics({ allowCache: true });
+      // Guard top-right Windows caption controls so floating widget never traps — □ ×
+      const navObj = (win && win.navigator) || (typeof navigator !== "undefined" ? navigator : null);
+      const isMacHost = Boolean(navObj && /mac/i.test(String(navObj.platform || navObj.userAgent || "")));
+      const captionBandH = Math.max(44, hm.headerBottom || 46);
+      const captionZoneLeft = vw - (hm.hasAgy242Header ? 112 : Math.max(120, Math.ceil(144 / getEffectiveAppFactor())));
+      if (!isMacHost && nextY < captionBandH && nextX + w > captionZoneLeft) {
+        if (captionZoneLeft - w - 8 >= 8) {
+          nextX = Math.round(captionZoneLeft - w - 8);
+        } else {
+          nextY = Math.min(maxY, Math.max(captionBandH + 6, nextY));
+        }
+      }
+      // Protect composer, native queue/approval tray & Send button from being covered on window shrink
       const effCompTop = hm.composerTrayTop > 0 && hm.composerTop > 0 ? Math.min(hm.composerTop, hm.composerTrayTop) : hm.composerTop;
       if (hm.composerRight > hm.composerLeft && hm.composerBottom > effCompTop) {
         const wBox = { left: nextX, top: nextY, right: nextX + w, bottom: nextY + h };
@@ -14945,6 +15952,14 @@ function createStudioPanel(options) {
       setField(liveWidget, "quotaMed", qMiniText, false);
       if (liveWidget.quotaLoader) patchQuotaLoaders(liveWidget.quotaLoader);
       setField(liveWidget, "chatQuotaMed", qChatSpendText, false);
+      if (normalizeDockPosition(state.settings && state.settings.dockPosition) === "inline-header" && state.settings.viewMode !== "medium") {
+        const inlineLiveSig = computeInlinePillShapeSig();
+        if (inlineLiveSig !== state.lastInlinePillTextSig) {
+          state.lastInlinePillTextSig = inlineLiveSig;
+          invalidateWidgetSizeCaches();
+          scheduleOverlayDodgeSync(0, { noGlide: true, force: true, reuseHostMetrics: true });
+        }
+      }
       if (state.settings.layoutMode === "floating" && !dragState && win) {
         const vpSig = `${Number(win.innerWidth) || 0}x${Number(win.innerHeight) || 0}`;
         if (vpSig !== state.lastClampVpSig) {
@@ -15286,24 +16301,47 @@ function createStudioPanel(options) {
       const suiForKey = spNormalizeStudioUi(state.settings.studioUi);
       const gearBehKey = suiForKey.widgetGearBehavior || "widget-settings";
       const mfForKey = state.settings.miniFields || {};
-      const widgetStructKey = `${state.settings.viewMode}|${state.locale}|${state.settings.pinned ? 1 : 0}|${state.settings.layoutMode}|${gearBehKey}|${suiForKey.widgetTheme}|${suiForKey.pinnedResizeEnabled !== false ? 1 : 0}|${hasActiveChatPersona() ? 1 : 0}|${(state.chatPersona && state.chatPersona.activePreset) || ""}|${Boolean(state.exportBusy)}|${Boolean(state.exportDoneHint)}|${JSON.stringify(mfForKey)}|${state.otherWindows ? state.otherWindows.length : 0}`;
+      const widgetStructKey = `${state.settings.viewMode}|${state.locale}|${state.settings.pinned ? 1 : 0}|${state.settings.layoutMode}|${gearBehKey}|${suiForKey.widgetTheme}|${suiForKey.pinnedResizeEnabled !== false ? 1 : 0}|${hasActiveChatPersona() ? 1 : 0}|${(state.chatPersona && state.chatPersona.activePreset) || ""}|${Boolean(state.exportBusy)}|${Boolean(state.exportJustDone)}|${JSON.stringify(mfForKey)}|${Array.isArray(state.otherWindowTelemetry) ? state.otherWindowTelemetry.length : 0}`;
       const hasLiveWidgetChild = typeof widgetMountEl.querySelector === "function" && Boolean(widgetMountEl.querySelector('[data-widget-body="1"]'));
+      const hadVisibleWidgetBefore = Boolean(hasLiveWidgetChild || preCapW);
       if (widgetMountEl.__rudexLastStructKey === widgetStructKey && widgetMountEl.innerHTML && hasLiveWidgetChild) {
         patchedWidgetInPlace = true;
       } else {
+        invalidateWidgetSizeCaches();
+        if (hadVisibleWidgetBefore) {
+          markWidgetSettled(widgetMountEl);
+        } else {
+          if (widgetEnterSettleTimer && win && typeof win.clearTimeout === "function") {
+            try { win.clearTimeout(widgetEnterSettleTimer); } catch (_e) {}
+            widgetEnterSettleTimer = null;
+          }
+          if (typeof widgetMountEl.removeAttribute === "function") {
+            try { widgetMountEl.removeAttribute("data-rx-settled"); } catch (_e) {}
+          }
+        }
         const bodyMarkup = state.settings.viewMode === "medium"
           ? renderMediumCardMarkup()
           : renderMiniCapsuleMarkup(false);
         widgetMountEl.innerHTML = bodyMarkup + `<span class="resize-hud-badge" data-role="widgetResizeHud"></span>`;
         widgetMountEl.__rudexLastStructKey = widgetStructKey;
         state.lastSparkMedSig = `${state.telemetry.isGenerating ? 1 : 0}|${(state.telemetry.samples || []).join(",")}`;
+        if (!hadVisibleWidgetBefore && win && typeof win.setTimeout === "function") {
+          widgetEnterSettleTimer = win.setTimeout(() => {
+            widgetEnterSettleTimer = null;
+            if (!state.destroyed) markWidgetSettled(widgetMountEl);
+          }, 220);
+        }
       }
     }
     if (popoverMountEl) {
       renderPopoverStructure();
     }
     if (!(renderOpts && renderOpts.skipWidgetLayout)) {
-      layoutWidgetsPaired(null, null, true, { prevW: preCapW, prevL: preCapL });
+      layoutWidgetsPaired(null, null, true, {
+        prevW: preCapW,
+        prevL: preCapL,
+        preserveActiveWidgetGlide: Boolean(patchedWidgetInPlace && widgetMountEl && widgetMountEl.__rudexGlideAnim),
+      });
     }
     if (updateToastMountEl) {
       renderUpdateToast();
@@ -15399,6 +16437,18 @@ function createStudioPanel(options) {
       enabled: src.enabled === true,
       enableNb3Layers: src.enableNb3Layers !== false,
     };
+  }
+
+  function refreshCodexStatus(checkCli = false) {
+    const seq = ++state.codexSeq;
+    state.codexChecking = true;
+    const finish = res => {
+      if (state.destroyed || seq !== state.codexSeq) return;
+      state.codexChecking = false;
+      state.codexStatus = res || null;
+      if (state.isOpen && state.activeTab === "persona" && state.agentSubTab === "codex-link") renderStructure();
+    };
+    return Promise.resolve().then(() => invokeIpc("agy-studio:codex-status", { checkCli })).then(finish, () => finish(null));
   }
 
   function refreshVideoEditStatus() {
@@ -16151,6 +17201,9 @@ function createStudioPanel(options) {
     const lw = typeof rv5NormalizeLimitsWidget === "function" ? rv5NormalizeLimitsWidget(state.settings.limitsWidget) : state.settings.limitsWidget;
     const hidden = !lw || !lw.enabled || Boolean(state.settings.zenMode) || Boolean(state.viewportTinyHide) || modalVisible;
     const hideLimitsNow = () => {
+      if (limitsMountEl.className === "rx-limits-mount rx-zen-hidden" && !limitsMountEl.__rudexLastHtml && !limitsMountEl.innerHTML) {
+        return;
+      }
       cancelWidgetGlide(limitsMountEl);
       limitsMountEl.className = "rx-limits-mount rx-zen-hidden";
       limitsMountEl.innerHTML = "";
@@ -16182,7 +17235,8 @@ function createStudioPanel(options) {
       hideLimitsNow();
       return;
     }
-    const nextLimCls = `rx-limits-mount ${posCls}`.trim();
+    const limResizeCls = limitsResizeState ? (limitsResizeState.armed ? " is-resizing" : " is-resize-holding") : "";
+    const nextLimCls = `rx-limits-mount ${posCls}${limResizeCls}`.trim();
     const limClsChanged = limitsMountEl.className !== nextLimCls;
     if (limClsChanged) limitsMountEl.className = nextLimCls;
     if (limitsMountEl.style.left) limitsMountEl.style.left = "";
@@ -16225,7 +17279,7 @@ function createStudioPanel(options) {
       limitsMountEl.__rudexLastSizeKey = limSizeKey;
     }
     const bw = br && br.width > 30 ? Math.round(br.width) : (lw.width > 0 ? lw.width : (lw.layout === "card" ? 268 : 220));
-    const bh = br && br.height > 20 ? Math.round(br.height) : (lw.layout === "card" ? 172 : 42);
+    const bh = br && br.height > 20 ? Math.round(br.height) : (lw.layout === "card" ? 172 : (effPos === "inline-header" ? Math.round(28 * (effScale / 100)) : 42));
     const baseLimOverlays = Array.isArray(overlaysArg) ? overlaysArg : collectNativeOverlayRects(hm.vw, hm.vh);
     const limDrawerOverlayRect = hm.drawerRightReserve > 0
       ? { left: Math.max(0, hm.vw - hm.drawerRightReserve), top: drawerTop, right: hm.vw, bottom: hm.vh, width: hm.drawerRightReserve, height: Math.max(120, hm.vh - drawerTop), __isDrawer: true }
@@ -16256,8 +17310,15 @@ function createStudioPanel(options) {
     const dodgeOpts = { hm, overlays: resolvedLimOverlays, avoidExtra, width: bw, height: bh, mode: effPos };
 
     if (effPos === "floating" && typeof lw.floatX === "number" && typeof lw.floatY === "number") {
-      const nx = Math.max(8, Math.min(Math.max(8, hm.vw - bw - 8), Math.round(lw.floatX)));
-      const ny = Math.max(8, Math.min(Math.max(8, hm.vh - bh - 8), Math.round(lw.floatY)));
+      let nx = Math.max(8, Math.min(Math.max(8, hm.vw - bw - 8), Math.round(lw.floatX)));
+      let ny = Math.max(8, Math.min(Math.max(8, hm.vh - bh - 8), Math.round(lw.floatY)));
+      const isWinLimHost = typeof win !== "undefined" && win && win.navigator && /Win/i.test(String(win.navigator.platform || ""));
+      const limWinClear = hm.headerRightClear > 0 ? Math.max(96, Math.min(220, hm.headerRightClear)) : 148;
+      if (isWinLimHost && hm.vw > 0 && ny < Math.max(44, hm.headerBottom) && (nx + bw) > (hm.vw - limWinClear)) {
+        const safeLimX = hm.vw - limWinClear - bw - 8;
+        if (safeLimX >= 8) nx = Math.min(nx, safeLimX);
+        else ny = Math.max(ny, Math.max(46, hm.headerBottom + 6));
+      }
       limitsMountEl.style.left = `${nx}px`;
       limitsMountEl.style.top = `${ny}px`;
       dodgeOpts.left = nx;
@@ -16269,7 +17330,10 @@ function createStudioPanel(options) {
       const miniRect = miniLiveRect;
       const miniH = miniRect && miniRect.height > 16 ? Math.round(miniRect.height) : 34;
       const miniW = miniRect && miniRect.width > 40 ? Math.round(miniRect.width) : 220;
-      const sameSlot = miniVisible && effPos === miniDock;
+      const sameSlotBase = miniVisible && effPos === miniDock;
+      const sameSlot = effPos === "inline-header"
+        ? (sameSlotBase && state.settings.viewMode !== "medium" && Boolean(state.lastInlineHeaderParked))
+        : sameSlotBase;
       const splitLimHdr = effPos === "inline-header" && lw.layout !== "card"
         ? resolveSplitViewHeaderGap(hm, resolvedLimOverlays, safeLeft, hm.headerRightClear, 74)
         : null;
@@ -16277,6 +17341,10 @@ function createStudioPanel(options) {
       if (splitLimHdr && splitLimHdr.splitApplied && splitLimHdr.headerLeftBound !== undefined) {
         dodgeOpts.headerLeftBound = splitLimHdr.headerLeftBound;
       }
+
+      const clampLimTop = (rawTop) => (hm.vh > 0 ? Math.max(8, Math.min(rawTop, Math.max(8, hm.vh - bh - 8))) : Math.max(8, rawTop));
+      const clampLimLeft = (rawLeft) => (hm.vw > 0 ? Math.max(8, Math.min(rawLeft, Math.max(8, hm.vw - bw - 8))) : Math.max(8, rawLeft));
+      const clampLimRight = (rawRight) => (hm.vw > 0 ? Math.max(8, Math.min(rawRight, Math.max(8, hm.vw - bw - Math.max(8, safeLeft)))) : Math.max(8, rawRight));
 
       if (effPos === "inline-header") {
         const rightVal = effHeaderRightClear + (sameSlot ? miniW + 10 : 0);
@@ -16289,7 +17357,7 @@ function createStudioPanel(options) {
         const fitsInHeader = lw.layout !== "card" && (hm.vw <= 0 || bw <= availHeaderW);
         const hasRightSplitPane = Boolean(splitLimHdr && splitLimHdr.rightSplitPaneLeft > 0 && splitLimHdr.rightSplitPaneLeft < hm.vw);
         const placeLimitsInlineOverflow = () => {
-          const stackUnderMini = sameSlot && !state.lastInlineHeaderParked;
+          const stackUnderMini = sameSlotBase && (state.settings.viewMode === "medium" || !state.lastInlineHeaderParked);
           if (hasRightSplitPane && typeof pickSmartAutoFallbackSlot === "function") {
             const prevTpsSlot = state.lastAutoFallbackSlotId;
             state.lastAutoFallbackSlotId = state.lastLimAutoFallbackSlotId || "";
@@ -16301,35 +17369,39 @@ function createStudioPanel(options) {
               state.lastAutoFallbackSlotId = prevTpsSlot;
             }
             if (picked) {
-              limitsMountEl.style.top = `${picked.top}px`;
-              limitsMountEl.style.left = `${picked.left}px`;
+              limitsMountEl.style.top = `${clampLimTop(picked.top)}px`;
+              limitsMountEl.style.left = `${clampLimLeft(picked.left)}px`;
               limitsMountEl.style.right = "";
               dodgeOpts.mode = picked.id === "header-center-compact"
                 ? "inline-header"
                 : (picked.id === "bottom-right-margin" || picked.id === "above-composer-right-gutter"
                     ? "bottom-right"
                     : (picked.id === "above-composer-left-gutter" ? "bottom-left" : "top-left"));
-              dodgeOpts.top = picked.top;
-              dodgeOpts.left = picked.left;
+              dodgeOpts.top = clampLimTop(picked.top);
+              dodgeOpts.left = clampLimLeft(picked.left);
               delete dodgeOpts.right;
               delete dodgeOpts.headerLeftBound;
               return;
             }
           }
-          const fbTop = safeTop + (stackUnderMini ? miniH + 10 : 0);
+          const fbTop = clampLimTop(safeTop + (stackUnderMini ? miniH + 10 : 0));
+          const fbRight = clampLimRight(18);
           limitsMountEl.style.top = `${fbTop}px`;
           limitsMountEl.style.left = "";
-          limitsMountEl.style.right = "18px";
+          limitsMountEl.style.right = `${fbRight}px`;
           dodgeOpts.mode = "top-right";
           dodgeOpts.top = fbTop;
-          dodgeOpts.right = 18;
+          dodgeOpts.right = fbRight;
           delete dodgeOpts.left;
           delete dodgeOpts.headerLeftBound;
         };
         if (fitsInHeader) {
-          const hdrH = Math.max(28, hm.headerBottom - hm.headerTop);
+          const hdrTopBase = typeof hm.headerContentTop === "number" && hm.headerContentTop >= hm.headerTop && hm.headerContentTop < hm.headerBottom
+            ? hm.headerContentTop
+            : hm.headerTop;
+          const hdrH = Math.max(28, hm.headerBottom - hdrTopBase);
           const limPillH = br && br.height >= 18 && br.height <= 64 ? Math.round(br.height) : Math.round(28 * (effScale / 100));
-          const topVal = Math.max(4, Math.round(hm.headerTop + (hdrH - limPillH) / 2));
+          const topVal = Math.max(hm.hasAgy242Header ? 2 : 4, Math.round(hdrTopBase + (hdrH - limPillH) / 2));
           limitsMountEl.style.top = `${topVal}px`;
           limitsMountEl.style.right = `${rightVal}px`;
           dodgeOpts.top = topVal;
@@ -16351,19 +17423,21 @@ function createStudioPanel(options) {
           placeLimitsInlineOverflow();
         }
       } else if (effPos === "top-right") {
-        const topVal = safeTop + (sameSlot ? miniH + 10 : 0);
+        const topVal = clampLimTop(safeTop + (sameSlot ? miniH + 10 : 0));
+        const rVal = clampLimRight(18);
         limitsMountEl.style.top = `${topVal}px`;
-        limitsMountEl.style.right = "18px";
+        limitsMountEl.style.right = `${rVal}px`;
         dodgeOpts.top = topVal;
-        dodgeOpts.right = 18;
+        dodgeOpts.right = rVal;
       } else if (effPos === "top-left") {
-        const topVal = safeTop + (sameSlot ? miniH + 10 : 0);
+        const topVal = clampLimTop(safeTop + (sameSlot ? miniH + 10 : 0));
+        const lVal = clampLimLeft(safeLeft);
         limitsMountEl.style.top = `${topVal}px`;
-        limitsMountEl.style.left = `${safeLeft}px`;
+        limitsMountEl.style.left = `${lVal}px`;
         dodgeOpts.top = topVal;
-        dodgeOpts.left = safeLeft;
+        dodgeOpts.left = lVal;
       } else if (effPos === "top-center") {
-        const topVal = safeTop + (sameSlot ? miniH + 10 : 0);
+        const topVal = clampLimTop(safeTop + (sameSlot ? miniH + 10 : 0));
         let colRight = hm.drawerRightReserve > 0 ? Math.max(safeLeft + bw, hm.vw - hm.drawerRightReserve - 12) : (hm.vw - 12);
         for (let oi = 0; oi < resolvedLimOverlays.length; oi += 1) {
           const ov = resolvedLimOverlays[oi];
@@ -16371,33 +17445,39 @@ function createStudioPanel(options) {
             colRight = Math.min(colRight, Math.round(ov.left - 12));
           }
         }
-        const centerLeft = Math.max(safeLeft, Math.min(Math.max(safeLeft, colRight - bw), Math.round((safeLeft + colRight - bw) / 2)));
+        const rawCenter = Math.round((safeLeft + colRight - bw) / 2);
+        const centerLeft = clampLimLeft(Math.max(safeLeft, Math.min(Math.max(safeLeft, colRight - bw), rawCenter)));
         limitsMountEl.style.top = `${topVal}px`;
         limitsMountEl.style.left = `${centerLeft}px`;
+        limitsMountEl.style.transform = "none";
         dodgeOpts.top = topVal;
         dodgeOpts.left = centerLeft;
       } else if (effPos === "bottom-right") {
-        const botVal = 14 + (sameSlot ? miniH + 10 : 0);
+        const botVal = hm.vh > 0 ? Math.max(8, Math.min(14 + (sameSlot ? miniH + 10 : 0), Math.max(8, hm.vh - bh - 8))) : (14 + (sameSlot ? miniH + 10 : 0));
+        const rVal = clampLimRight(18);
         limitsMountEl.style.bottom = `${botVal}px`;
-        limitsMountEl.style.right = "18px";
+        limitsMountEl.style.right = `${rVal}px`;
         dodgeOpts.bottom = botVal;
-        dodgeOpts.right = 18;
+        dodgeOpts.right = rVal;
       } else if (effPos === "bottom-left") {
-        const botVal = 14 + (sameSlot ? miniH + 10 : 0);
+        const botVal = hm.vh > 0 ? Math.max(8, Math.min(14 + (sameSlot ? miniH + 10 : 0), Math.max(8, hm.vh - bh - 8))) : (14 + (sameSlot ? miniH + 10 : 0));
+        const lVal = clampLimLeft(safeLeft);
         limitsMountEl.style.bottom = `${botVal}px`;
-        limitsMountEl.style.left = `${safeLeft}px`;
+        limitsMountEl.style.left = `${lVal}px`;
         dodgeOpts.bottom = botVal;
-        dodgeOpts.left = safeLeft;
+        dodgeOpts.left = lVal;
       } else if (effPos === "middle-right") {
         let midTop = Math.max(safeTop, Math.round((hm.vh - bh) / 2)) + (sameSlot ? miniH + 10 : 0);
         if (hm.composerTop > safeTop + bh + 14 && hm.composerRight > hm.vw - bw - 36) {
           midTop = Math.min(midTop, Math.max(safeTop, Math.round(hm.composerTop - bh - 14)));
         }
+        midTop = clampLimTop(midTop);
+        const rVal = clampLimRight(18);
         limitsMountEl.style.top = `${midTop}px`;
-        limitsMountEl.style.right = "18px";
+        limitsMountEl.style.right = `${rVal}px`;
         limitsMountEl.style.transform = "none";
         dodgeOpts.top = midTop;
-        dodgeOpts.right = 18;
+        dodgeOpts.right = rVal;
       }
     }
     if (canGlide) {
@@ -16430,7 +17510,7 @@ function createStudioPanel(options) {
         hasAttr("data-popover-popup") ||
         (slot && /(?:popover|hover-?card|tooltip|dropdown|select|menu)/i.test(slot)) ||
         (typeof d.closest === "function" && Boolean(d.closest('[data-popover-popup], [data-radix-popper-content-wrapper], [data-base-ui-positioner], [data-slot*="popover"]'))) ||
-        (typeof d.querySelector === "function" && Boolean(d.querySelector('[data-testid="context-usage-panel"], [data-testid="model-quota-panel"], [data-testid*="background-task"]')))
+        (typeof d.querySelector === "function" && Boolean(d.querySelector('[data-testid="context-usage-panel"], [data-testid="model-quota-panel"], [data-testid*="background-task"], [data-testid="conversation-list-sidebar"]')))
       ) {
         return true;
       }
@@ -19518,18 +20598,20 @@ function createStudioPanel(options) {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 5px !important;
+  gap: 6px !important;
   height: 28px !important;
   padding: 0 8px !important;
+  box-sizing: border-box !important;
   border-radius: 9999px !important;
   border: 1px solid transparent !important;
   background: transparent !important;
   background-color: transparent !important;
   box-shadow: none !important;
-  color: var(--muted-foreground, #87888f) !important;
+  color: var(--foreground, currentColor) !important;
   font-family: inherit !important;
-  font-size: 12px !important;
-  font-weight: 500 !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
   line-height: 1 !important;
   white-space: nowrap !important;
   flex-shrink: 0 !important;
@@ -19541,11 +20623,11 @@ function createStudioPanel(options) {
 [data-rudex-inline-tools="1"]:hover,
 [data-rudex-inline-tools="1"][data-open="1"] {
   background-color: var(--secondary, rgba(255, 255, 255, 0.075)) !important;
-  color: var(--foreground, #ffffff) !important;
+  color: var(--foreground, currentColor) !important;
 }
 [data-rudex-inline-tools="1"][data-active="1"] {
   position: relative !important;
-  color: var(--foreground, #ffffff) !important;
+  color: var(--foreground, currentColor) !important;
   background-color: color-mix(in srgb, var(--primary, #2f71e3) 12%, transparent) !important;
   border-color: color-mix(in srgb, var(--primary, #2f71e3) 26%, transparent) !important;
 }
@@ -19578,10 +20660,10 @@ function createStudioPanel(options) {
   width: 24px !important;
 }
 [data-rudex-inline-tools="1"] .rx-it-icon {
-  width: 13.5px !important;
-  height: 13.5px !important;
+  width: 14px !important;
+  height: 14px !important;
   flex-shrink: 0 !important;
-  opacity: 0.85 !important;
+  opacity: 0.92 !important;
   transition: color 140ms ease, opacity 140ms ease !important;
 }
 [data-rudex-inline-tools="1"]:hover .rx-it-icon,
@@ -19596,14 +20678,20 @@ function createStudioPanel(options) {
   width: 12px !important;
   height: 12px !important;
   flex-shrink: 0 !important;
-  opacity: 0.6 !important;
+  opacity: 0.82 !important;
   transition: transform 140ms ease, opacity 140ms ease !important;
 }
 [data-rudex-inline-tools="1"][data-open="1"] .rx-it-chev {
   transform: rotate(180deg) !important;
-  opacity: 0.9 !important;
+  opacity: 1 !important;
 }
 [data-rudex-inline-tools="1"] .rx-it-label {
+  font-family: inherit !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  letter-spacing: inherit !important;
+  line-height: 1 !important;
+  color: inherit !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
   max-width: 150px !important;
@@ -20655,7 +21743,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const dockSshNorm = typeof rv5NormalizeSshFleet === "function" ? rv5NormalizeSshFleet(state.settings.sshFleet) : (state.settings.sshFleet || { enabled: false, showComposerBar: false, hosts: [] });
     const dockSshAll = dockSshNorm.enabled && Array.isArray(dockSshNorm.hosts) ? dockSshNorm.hosts : [];
     const dockSshAttached = dockSshAll.filter((h) => h && h.attached !== false);
-    if (dockSshAttached.length > 0 && (state.agentPopoverOpen || state.sshPopoverOpen)) ensureChatSshTargetLoaded(dockChatKey);
+    if (dockSshAttached.length > 0 && (state.agentPopoverOpen || state.sshPopoverOpen || dockSshNorm.showComposerBar === true)) ensureChatSshTargetLoaded(dockChatKey);
     const dockSshTarget = (state.sshUi && state.sshUi.chatTargets && state.sshUi.chatTargets[dockChatKey]) || dockSshNorm.defaultHost || "auto";
     const dockDisc = state.sshUi && state.sshUi.discovered && typeof state.sshUi.discovered === "object" ? state.sshUi.discovered : null;
     const nextHtml = rv5BuildChatDockHtml({
@@ -20776,99 +21864,14 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function renderModelUsagePopover() {
     if (!usagePopMountEl) return;
-    if (!state.usagePopOpen || state.settings.zenMode) {
-      setUsagePopTooltipGuard(false);
-      if (state.lastUsagePopHtml !== "" || usagePopMountEl.style.display !== "none") {
-        state.lastUsagePopHtml = "";
-        usagePopMountEl.innerHTML = "";
-        usagePopMountEl.style.display = "none";
-      }
-      return;
+    state.usagePopOpen = false;
+    setUsagePopTooltipGuard(false);
+    if (state.lastUsagePopHtml !== "" || usagePopMountEl.style.display !== "none") {
+      state.lastUsagePopHtml = "";
+      usagePopMountEl.innerHTML = "";
+      usagePopMountEl.style.display = "none";
     }
-    setUsagePopTooltipGuard(true);
-    const isRu = state.locale !== "en";
-    const qs = state.quotaSummary || {};
-    const fams = qs.families || {};
-    const gem = fams.gemini || {};
-    const cla = fams.claudeGpt || {};
-    const renderRow = (label, rem, _isEst, resetStr) => {
-      const hasVal = typeof rem === "number" && Number.isFinite(rem);
-      const pctText = hasVal
-        ? `${Math.max(0, Math.min(100, Math.round(rem)))}% ${isRu ? "осталось" : "left"}`
-        : (isRu ? "Нет снимка" : "No data");
-      return `
-        <div class="rx-usage-row">
-          <div class="rx-usage-row-left">
-            <span class="rx-usage-lbl">${escHtml(label)}</span>
-            ${resetStr ? `<span class="rx-usage-reset">${escHtml(isRu ? `Сбросится через ${resetStr}` : `Resets in ${resetStr}`)}</span>` : ""}
-          </div>
-          <span class="rx-usage-row-right">${escHtml(pctText)}${buildUsageRingSvg(rem)}</span>
-        </div>
-      `;
-    };
-    const renderFamSec = (title, d) => {
-      const has5 = typeof d.fiveHourRem === "number" && Number.isFinite(d.fiveHourRem);
-      const hasW = typeof d.weeklyRem === "number" && Number.isFinite(d.weeklyRem);
-      return `
-        <div class="rx-usage-sec">
-          <span class="rx-usage-sec-title">${escHtml(title)}</span>
-          ${hasW || !has5 ? renderRow(isRu ? "Недельный лимит" : "Weekly limit", d.weeklyRem, d.weeklyEstimated, d.weeklyReset) : ""}
-          ${has5 || !hasW ? renderRow(isRu ? "Лимит (5 ч)" : "5-hour limit", d.fiveHourRem, d.fiveHourEstimated, d.fiveHourReset) : ""}
-        </div>
-      `;
-    };
-    const lockNoteHtml = state.telemetry && state.telemetry.isGenerating
-      ? `<div class="rx-usage-lock-note">${escHtml(isRu ? "Агент сейчас работает — сменить модель в этом чате нельзя, но лимиты доступны для просмотра." : "Agent is running — model switching is locked in this chat, but limits remain viewable.")}</div>`
-      : `<div class="rx-usage-lock-note">${escHtml(isRu ? "Смена модели в этом чате сейчас недоступна, но лимиты доступны для просмотра." : "Model switching is currently locked in this chat, but limits remain viewable.")}</div>`;
-    const nextHtml = `
-      <div class="rx-usage-pop" role="dialog" aria-label="${escAttr(isRu ? "Использование моделей" : "Model Usage")}">
-        <div class="rx-usage-head">
-          <span class="rx-usage-title">${escHtml(isRu ? "Использование" : "Usage")}</span>
-          <div style="display:flex;align-items:center;gap:4px">
-            ${!state.telemetry || !state.telemetry.isGenerating ? `<button type="button" class="rx-lim-btn" data-action="sync-limits-now" title="${escAttr(isRu ? "Обновить лимиты сейчас" : "Sync limits now")}">${iconSvg("refresh", 12)}</button>` : ""}
-            <button type="button" class="rx-lim-btn" data-action="close-model-usage-pop" title="${escAttr(isRu ? "Закрыть" : "Close")}">${iconSvg("close", 12)}</button>
-          </div>
-        </div>
-        ${lockNoteHtml}
-        ${renderFamSec(isRu ? "Модели Gemini" : "Gemini Models", gem)}
-        ${renderFamSec(isRu ? "Модели Claude и GPT" : "Claude & GPT Models", cla)}
-        <div class="rx-usage-foot">
-          <button type="button" class="rx-usage-foot-btn" data-action="open-native-usage-settings">${escHtml(isRu ? "Настройки Antigravity →" : "Antigravity Settings →")}</button>
-        </div>
-      </div>
-    `;
-    if (nextHtml !== state.lastUsagePopHtml) {
-      state.lastUsagePopHtml = nextHtml;
-      usagePopMountEl.innerHTML = nextHtml;
-    }
-    usagePopMountEl.style.display = "block";
-    const vw = (win && Number(win.innerWidth)) || 1280;
-    const vh = (win && Number(win.innerHeight)) || 800;
-    const hm = measureHostUiMetrics();
-    let rect = state.usagePopAnchor;
-    try {
-      const trig = doc && typeof doc.querySelector === "function" ? doc.querySelector('[data-testid="model-selector-trigger"]') : null;
-      if (trig && typeof trig.getBoundingClientRect === "function") {
-        const r = trig.getBoundingClientRect();
-        if (r && r.width > 10 && r.height > 8) rect = r;
-      }
-    } catch (_e) {}
-    const popBox = typeof usagePopMountEl.querySelector === "function" ? usagePopMountEl.querySelector(".rx-usage-pop") : null;
-    const popRect = popBox && typeof popBox.getBoundingClientRect === "function" ? popBox.getBoundingClientRect() : null;
-    const popW = popRect && popRect.width > 100 ? Math.round(popRect.width) : 316;
-    const popH = popRect && popRect.height > 80 ? Math.round(popRect.height) : 310;
-    const minLeft = Math.max(12, hm.sidebarRight > 0 ? hm.sidebarRight + 12 : 12);
-    const maxRight = Math.max(minLeft + popW, vw - 12 - (hm.drawerRightReserve > 0 ? hm.drawerRightReserve : 0));
-    const desiredLeft = rect
-      ? (rect.left > vw * 0.45 ? Math.round(rect.right - popW) : Math.round(rect.left))
-      : Math.round((minLeft + maxRight) / 2 - popW / 2);
-    const left = Math.max(minLeft, Math.min(maxRight - popW, desiredLeft));
-    const maxBottom = Math.max(14, vh - popH - Math.max(12, hm.headerBottom > 0 ? hm.headerBottom + 8 : 12));
-    const bottom = rect ? Math.max(14, Math.min(maxBottom, Math.round(vh - rect.top + 10))) : 88;
-    usagePopMountEl.style.left = `${left}px`;
-    usagePopMountEl.style.bottom = `${bottom}px`;
-    usagePopMountEl.style.top = "";
-    usagePopMountEl.style.right = "";
+    return;
   }
 
   function openNativeAntigravityUsageSettings() {
@@ -20892,7 +21895,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (isExcludedHostEl(it) || isHiddenAncestor(it, doc.body)) continue;
           const tLow = String(it.textContent || it.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().toLowerCase();
           if (tLow.length > 48) continue;
-          if (tLow === "модели" || tLow === "models" || tLow.includes("модели и использован") || tLow.includes("models & usage") || tLow.includes("models and usage")) hasModels = true;
+          if (tLow === "использование" || tLow === "usage" || tLow === "модели" || tLow === "models" || tLow.includes("модели и использован") || tLow.includes("models & usage") || tLow.includes("models and usage")) hasModels = true;
           if (tLow === "общие" || tLow === "основные" || tLow === "general" || tLow === "внешний вид" || tLow === "appearance" || tLow === "браузер" || tLow === "browser") hasGeneral = true;
           if (hasGeneral && hasModels) return true;
         }
@@ -20902,20 +21905,30 @@ button[data-rudex-local-rec-mic="1"] svg {
     const trySelectModelsTab = () => {
       try {
         const items = doc.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="tab"], [role="dialog"] a, main button, main [role="tab"], main a, nav button, aside button, [data-rudex-bg-sidebar="1"] button');
+        let bestBtn = null;
+        let bestPriority = 0;
         for (let j = 0; items && j < items.length; j += 1) {
           const it = items[j];
           if (isExcludedHostEl(it) || isHiddenAncestor(it, doc.body)) continue;
           const tLow = String(it.textContent || it.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().toLowerCase();
           if (!tLow || tLow.length > 48) continue;
-          if (tLow === "модели" || tLow === "models" || tLow.includes("модели и использован") || tLow.includes("models & usage") || tLow.includes("models and usage")) {
-            if (typeof it.click === "function") it.click();
-            if (win && typeof win.setTimeout === "function") {
-              win.setTimeout(() => scrapeDomQuotaSnapshot(true), 320);
-            } else {
-              scrapeDomQuotaSnapshot(true);
-            }
-            return true;
+          let prio = 0;
+          if (tLow === "использование" || tLow === "usage") prio = 3;
+          else if (tLow.includes("модели и использован") || tLow.includes("models & usage") || tLow.includes("models and usage")) prio = 2;
+          else if (tLow === "модели" || tLow === "models") prio = 1;
+          if (prio > bestPriority) {
+            bestPriority = prio;
+            bestBtn = it;
           }
+        }
+        if (bestBtn) {
+          if (typeof bestBtn.click === "function") bestBtn.click();
+          if (win && typeof win.setTimeout === "function") {
+            win.setTimeout(() => scrapeDomQuotaSnapshot(true), 320);
+          } else {
+            scrapeDomQuotaSnapshot(true);
+          }
+          return true;
         }
       } catch (_e2) {}
       return false;
@@ -26236,9 +27249,10 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "set-agent-subtab") {
       clearPendingConfirms();
       const s = actionEl.getAttribute("data-val") || "tools";
-      state.agentSubTab = s === "persona" || s === "presets" || s === "pc-control" || s === "ssh-fleet" || s === "video-edit" ? s : "tools";
+      state.agentSubTab = s === "persona" || s === "presets" || s === "pc-control" || s === "ssh-fleet" || s === "video-edit" || s === "codex-link" ? s : "tools";
       if (state.agentSubTab === "pc-control") refreshPcEngineStatus();
       if (state.agentSubTab === "ssh-fleet") refreshSshEngineStatus();
+      if (state.agentSubTab === "codex-link") refreshCodexStatus();
       if (state.agentSubTab === "video-edit") refreshVideoEditStatus();
       renderStructure();
       return;
@@ -27946,6 +28960,29 @@ button[data-rudex-local-rec-mic="1"] svg {
       }, () => {});
       return;
     }
+    if (action === "codex-link-toggle") {
+      if (state.codexSaving) return;
+      const previous = state.settings.codexLink === true;
+      state.codexSaving = true;
+      state.codexSeq++;
+      state.codexStatus = null;
+      const done = ok => {
+        if (state.destroyed) return;
+        state.codexSaving = false;
+        if (!ok) state.settings.codexLink = previous;
+        refreshCodexStatus();
+      };
+      saveSettingsPatch({ codexLink: !previous }, { onSaved() { done(true); }, onFailure() { done(false); } });
+      renderStructure();
+      return;
+    }
+    if (action === "codex-link-check") {
+      if (!state.codexSaving && state.settings.codexLink && !state.codexChecking) {
+        refreshCodexStatus(true);
+        renderStructure();
+      }
+      return;
+    }
     if (action === "video-edit-toggle-field") {
       const field = actionEl.getAttribute("data-field") || "";
       if (field === "enabled" || field === "enableNb3Layers") {
@@ -28318,6 +29355,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (state.agentSubTab === "ssh-fleet" && state.sshUi.status === null) {
           refreshSshEngineStatus();
         }
+        if (state.agentSubTab === "codex-link") refreshCodexStatus();
         if (state.agentSubTab === "video-edit") {
           refreshVideoEditStatus();
         }
@@ -28432,8 +29470,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       const defAp = typeof RUDEX_AGENT_PROFILE_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_AGENT_PROFILE_DEFAULTS) : { enabled: false };
       const rawDefOpt = typeof DEFAULT_OPTIMIZATION_SETTINGS !== "undefined" ? Object.assign({}, DEFAULT_OPTIMIZATION_SETTINGS) : { voiceSchemaV2: true, voiceSchemaV3: true, voiceSchemaV4: true, voiceEnabled: true, voiceInputMode: "native", voiceLangPreset: "auto", voiceCustomLangs: "", voiceExplicitLang: false, voiceChunkMs: 40, voiceDspFilter: false, voiceDisableWinIsolation: false, voiceAutoGain: false, voiceVerbatimMode: false, voiceFastFinalize: false, voicePauseHeavyUi: true, voiceTextCleanup: false, voiceShowBadge: false, voiceNativeBadge: false, webSearchFreshness: false, animMode: "native", animFreezeHidden: false };
       const defOpt = normalizeOptimizationV4(Object.assign({}, rawDefOpt, { voiceSchemaV4: true }), null).optimization;
-      const defPc = typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false };
+      const defPc = typeof RUDEX_PC_CONTROL_DEFAULTS !== "undefined" ? Object.assign({}, RUDEX_PC_CONTROL_DEFAULTS) : { enabled: false, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, cursorMode: "snappy", selfHealSynonyms: true, selfHealOcr: true, globalSummonEnabled: false };
       const defPhone = normalizePhoneControlLocal(typeof RUDEX_PHONE_CONTROL_DEFAULTS !== "undefined" ? RUDEX_PHONE_CONTROL_DEFAULTS : null);
+      const defVideoEdit = normalizeVideoEditLocal(typeof RUDEX_VIDEO_EDIT_DEFAULTS !== "undefined" ? RUDEX_VIDEO_EDIT_DEFAULTS : null);
       state.appearanceDraft = spCloneAppearance(defApp);
       state.greetingDraft = spCloneGreeting(defGreet);
       state.appearanceDirty = false;
@@ -28451,7 +29490,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       const optCtrl = ensureRudexOptimizer();
       if (optCtrl) {
         lastAppliedOptSig = "";
-        optCtrl.apply(defOpt, state.locale);
+        optCtrl.apply(Object.assign({}, defOpt, { composerDraftsEnabled: true }), state.locale);
       }
       syncHostVoiceInputModeFlag(defOpt.voiceInputMode, { forceCleanup: true });
       syncHostSeasonalSnowStorage(wantsNativeHostSnow(defApp));
@@ -28484,6 +29523,8 @@ button[data-rudex-local-rec-mic="1"] svg {
         optimization: defOpt,
         pcControl: defPc,
         phoneControl: defPhone,
+        codexLink: false,
+        videoEdit: defVideoEdit,
       });
       setToast(state.locale !== "en" ? "Все настройки сброшены по умолчанию" : "All settings reset to defaults", false);
       renderStructure();
@@ -28815,8 +29856,11 @@ button[data-rudex-local-rec-mic="1"] svg {
       }
       return;
     }
-    if (action === "to-medium") { setViewMode("medium"); return; }
-    if (action === "to-mini") { setViewMode("mini"); return; }
+    if (action === "to-medium" || action === "to-mini") {
+      if (lastWidgetToggleAction === action && Date.now() - lastWidgetToggleActionAt < 250) return;
+      setViewMode(action === "to-medium" ? "medium" : "mini");
+      return;
+    }
     if (action === "set-view-mode") {
       setViewMode(actionEl.getAttribute("data-val") === "medium" ? "medium" : "mini");
       return;
@@ -28889,7 +29933,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.6.2").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.7.0").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -30272,7 +31316,9 @@ button[data-rudex-local-rec-mic="1"] svg {
         const strVal = String(rawVal || (sub === "widgetFont" ? "inherit" : "")).trim();
         const uiPatch = { [sub]: strVal };
         state.settings.studioUi = spNormalizeStudioUi(Object.assign({}, state.settings.studioUi, uiPatch));
-        syncTheme();
+        invalidateWidgetSizeCaches();
+        syncTheme({ skipClamp: true });
+        layoutWidgetsPaired(null, null, true, { noGlide: true });
         if (sub === "widgetFont") {
           flushDebouncedSettingsSave("studioUi", { studioUi: uiPatch });
           renderStructure();
@@ -30286,7 +31332,15 @@ button[data-rudex-local-rec-mic="1"] svg {
       const uiPatch = { [sub]: val };
       if (sub === "widgetZoom") uiPatch.widgetScale = widgetZoomToBucket(val);
       state.settings.studioUi = spNormalizeStudioUi(Object.assign({}, state.settings.studioUi, uiPatch));
-      syncTheme();
+      const affectsWidgetGeom = sub === "widgetZoom" || sub === "widgetFontSize" || sub === "appScale";
+      if (affectsWidgetGeom) {
+        invalidateWidgetSizeCaches();
+        if (sub === "appScale") invalidateHostMetricsCache();
+      }
+      syncTheme(affectsWidgetGeom ? { skipClamp: true } : undefined);
+      if (affectsWidgetGeom) {
+        layoutWidgetsPaired(null, null, true, { noGlide: true });
+      }
       const pctFields = sub === "widgetOpacity" || sub === "appScale" || sub === "studioScale" || sub === "widgetZoom";
       const suiLabel = pctFields
         ? `${val}%`
@@ -30512,8 +31566,24 @@ button[data-rudex-local-rec-mic="1"] svg {
 
   function handlePointerDown(e) {
     if (!widgetMountEl || !e || (typeof e.button === "number" && e.button !== 0)) return;
-    const tEl = e.target;
+    const rawTarget = e.target;
+    const tEl = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
     if (!tEl || typeof tEl.closest !== "function") return;
+    const viewToggleBtn = tEl.closest('[data-action="to-medium"], [data-action="to-mini"]');
+    if (viewToggleBtn) {
+      const toggleAct = viewToggleBtn.getAttribute("data-action") || "";
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+      if (widgetResizeState) {
+        cancelPendingResizeHold(widgetResizeState, widgetMountEl);
+        widgetResizeState = null;
+      }
+      if (dragState) dragState = null;
+      lastWidgetToggleActionAt = Date.now();
+      lastWidgetToggleAction = toggleAct;
+      setViewMode(toggleAct === "to-medium" ? "medium" : "mini");
+      return;
+    }
     if (tEl.closest('[data-no-drag="1"]') || tEl.closest("button")) return;
 
     if (state.settings.pinned) {
@@ -30547,6 +31617,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         holdTimer: null,
       };
       widgetResizeState = st;
+      markWidgetSettled(widgetMountEl);
       if (widgetMountEl.classList && typeof widgetMountEl.classList.add === "function") {
         widgetMountEl.classList.add("is-resize-holding");
       }
@@ -30576,6 +31647,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     const handle = tEl.closest('[data-drag-handle="1"]');
     if (!handle) return;
 
+    markWidgetSettled(widgetMountEl);
     cancelWidgetGlide(widgetMountEl);
 
     const rect = measureWidgetBoxRect() || { left: 16, top: 16, width: 220, height: 36 };
@@ -30653,9 +31725,11 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (state.destroyed || !widgetMountEl) return;
         const zVal = widgetResizeState ? widgetResizeState.currentZoom : nextZoom;
         invalidateHostMetricsCache();
+        invalidateWidgetSizeCaches();
         const hmNow = measureHostUiMetrics({ force: true });
-        syncTheme();
+        syncTheme({ skipClamp: true });
         clampWidgetToViewport(hmNow);
+        applyWidgetPosition(hmNow, null, { noGlide: true });
         renderLimitsWidgetMount(hmNow, null, { noGlide: true });
         const hud = typeof widgetMountEl.querySelector === "function" ? widgetMountEl.querySelector('[data-role="widgetResizeHud"]') : null;
         if (hud) hud.textContent = `${zVal}%`;
@@ -30805,7 +31879,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       dragState.moved = true;
       safeSetPointerCapture(widgetMountEl, dragState.pointerId);
       cancelWidgetGlide(widgetMountEl);
-      widgetMountEl.className = "widget-wrap is-dragging";
+      widgetMountEl.className = "widget-wrap is-floating-ui is-dragging";
       widgetMountEl.style.left = `${Math.round(dragState.origLeft)}px`;
       widgetMountEl.style.top = `${Math.round(dragState.origTop)}px`;
       widgetMountEl.style.right = "auto";
@@ -30982,7 +32056,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           handleActionClick(target);
           return;
         }
-        if (target.closest('[data-widget-body="1"]') && Date.now() - lastDragEndedAt > 250) {
+        if (target.closest('[data-widget-body="1"]') && Date.now() - lastDragEndedAt > 250 && Date.now() - lastWidgetToggleActionAt > 250) {
           lastBodyClickAt = 0;
           setOpen(true);
           return;
@@ -31863,9 +32937,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       const runResizeLayout = () => {
         if (state.destroyed) return;
         invalidateHostMetricsCache();
-        syncTheme();
+        markWidgetSettled(widgetMountEl);
+        markWidgetSettled(limitsMountEl);
+        syncTheme({ skipClamp: true });
         const hmResize = measureHostUiMetrics({ force: true });
-        clampWidgetToViewport(hmResize);
         layoutWidgetsPaired(hmResize, null, true, { noGlide: true });
         positionPopover();
         positionChatDock(hmResize);
@@ -31875,7 +32950,19 @@ button[data-rudex-local-rec-mic="1"] svg {
           annotatorCtrl.fitCanvasDisplay();
         }
       };
+      const scheduleResizeSettle = () => {
+        clearResizeSettleTimers();
+        if (!win || typeof win.setTimeout !== "function") return;
+        for (const ms of [140, 540]) {
+          const tid = win.setTimeout(() => {
+            resizeSettleTimers = resizeSettleTimers.filter((id) => id !== tid);
+            if (!state.destroyed) runResizeLayout();
+          }, ms);
+          resizeSettleTimers.push(tid);
+        }
+      };
       resizeHandler = () => {
+        scheduleResizeSettle();
         if (win && typeof win.requestAnimationFrame === "function") {
           if (resizeRafId) return;
           resizeRafId = win.requestAnimationFrame(() => {
@@ -33078,23 +34165,10 @@ button[data-rudex-local-rec-mic="1"] svg {
       };
       doc.addEventListener("pointerdown", outsidePopoverHandler, true);
 
-      let lastUsagePopInterceptAt = 0;
       modelTriggerClickHandler = (e) => {
         if (state.destroyed || !e || (typeof e.button === "number" && e.button !== 0)) return;
         if (hostEl && e.target && (e.target === hostEl || (typeof hostEl.contains === "function" && hostEl.contains(e.target)))) return;
-        let trig = null;
-        if (e.target && typeof e.target.closest === "function") {
-          trig = e.target.closest('[data-testid="model-selector-trigger"]');
-        }
-        if (!trig && typeof doc.querySelector === "function" && typeof e.clientX === "number" && typeof e.clientY === "number") {
-          const cand = doc.querySelector('[data-testid="model-selector-trigger"]');
-          if (cand && typeof cand.getBoundingClientRect === "function") {
-            const r = cand.getBoundingClientRect();
-            if (r && r.width > 12 && r.height > 8 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
-              trig = cand;
-            }
-          }
-        }
+        const trig = e.target && typeof e.target.closest === "function" ? e.target.closest('[data-testid="model-selector-trigger"]') : null;
         if (!trig) return;
         const isDisabled = Boolean(
           trig.disabled ||
@@ -33102,35 +34176,10 @@ button[data-rudex-local-rec-mic="1"] svg {
         );
         if (!isDisabled && !state.telemetry.isGenerating) {
           scheduleQuotaDomScrapeBurst();
-          return;
-        }
-        lastUsagePopInterceptAt = Date.now();
-        if (typeof e.preventDefault === "function") e.preventDefault();
-        if (typeof e.stopPropagation === "function") e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-        state.usagePopOpen = !state.usagePopOpen;
-        if (state.usagePopOpen) {
-          try { if (typeof trig.blur === "function") trig.blur(); } catch (_e) {}
-          try { state.usagePopAnchor = typeof trig.getBoundingClientRect === "function" ? trig.getBoundingClientRect() : null; } catch (_e) {}
-          invokeIpc("agy-studio:get-quota-summary", { chatKey: state.activeChatKey || "__new__", forceFresh: true }).then((qs) => {
-            if (!state.destroyed && qs) {
-              applyQuotaSummary(qs);
-            }
-          });
-        }
-        renderModelUsagePopover();
-      };
-      modelTriggerSuppressClickHandler = (e) => {
-        if (!e || Date.now() - lastUsagePopInterceptAt > 400) return;
-        const trig = e.target && typeof e.target.closest === "function" ? e.target.closest('[data-testid="model-selector-trigger"]') : null;
-        if (trig) {
-          if (typeof e.preventDefault === "function") e.preventDefault();
-          if (typeof e.stopPropagation === "function") e.stopPropagation();
-          if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
         }
       };
+      modelTriggerSuppressClickHandler = null;
       doc.addEventListener("pointerdown", modelTriggerClickHandler, true);
-      doc.addEventListener("click", modelTriggerSuppressClickHandler, true);
     }
   }
 
@@ -33304,6 +34353,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             holdTimer: null,
           };
           limitsResizeState = rs;
+          markWidgetSettled(limitsMountEl);
           if (limitsMountEl.classList && typeof limitsMountEl.classList.add === "function") {
             limitsMountEl.classList.add("is-resize-holding");
           }
@@ -33330,6 +34380,7 @@ button[data-rudex-local-rec-mic="1"] svg {
           return;
         }
         if (!tEl.closest('[data-limits-drag="1"]') && !tEl.closest(".rx-lim-head") && !tEl.closest(".rx-limits-box")) return;
+        markWidgetSettled(limitsMountEl);
         cancelWidgetGlide(limitsMountEl);
         const boxEl = typeof limitsMountEl.querySelector === "function" ? limitsMountEl.querySelector(".rx-limits-box") : null;
         const targetEl = boxEl || limitsMountEl;
@@ -33599,9 +34650,16 @@ button[data-rudex-local-rec-mic="1"] svg {
           if (Array.isArray(muts)) {
             let sawOverlayChange = false;
             let sawRealOverlayNode = false;
+            let sawHeaderTitleMut = false;
             let sawSettingsDialog = false;
             let sawDialogClosed = false;
             let hitOverlay = false;
+            const HEADER_MUT_SEL = '[data-main-content-header="true"], [data-main-content-header], [data-testid="pane-title-bar"], [data-testid="breadcrumb-segment"], [data-testid="pane-titlebar-toolbar"], header';
+            const isInsideHeaderMutTarget = (node) => {
+              const el = node && node.nodeType === 1 ? node : (node && node.parentElement);
+              if (!el || typeof el.closest !== "function") return false;
+              try { return Boolean(el.closest(HEADER_MUT_SEL)); } catch (_e) { return false; }
+            };
             const REAL_OVERLAY_SEL = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-popover-popup], [data-slot*="popover"], [data-slot*="dropdown"], [data-slot*="sheet"], [data-slot*="drawer"], .animate-overview-panel, [data-testid*="overview"], [data-testid*="side-panel"], [data-testid*="right-panel"], [data-testid*="artifact-panel"], [data-testid*="browser-panel"], [data-rudex-opaque-pane="1"], iframe, webview';
             const isRealOverlayEl = (node) => {
               if (!node || node.nodeType !== 1) return false;
@@ -33635,6 +34693,9 @@ button[data-rudex-local-rec-mic="1"] svg {
             };
             for (let mi = 0; mi < muts.length; mi += 1) {
               const m = muts[mi];
+              if (m && isInsideHeaderMutTarget(m.target)) {
+                sawHeaderTitleMut = true;
+              }
               const mChatOnly = isChatOnlyMutTarget(m && m.target);
               const added = m && m.addedNodes;
               const removed = m && m.removedNodes;
@@ -33675,9 +34736,9 @@ button[data-rudex-local-rec-mic="1"] svg {
             if (sawRealOverlayNode || sawDialogClosed) {
               syncSeasonalNativeModalIfChanged();
             }
-            if (sawRealOverlayNode) {
+            if (sawRealOverlayNode || sawHeaderTitleMut) {
               invalidateHostMetricsCache();
-              scheduleOverlayDodgeSync(0);
+              scheduleOverlayDodgeSync(0, sawHeaderTitleMut && !sawRealOverlayNode ? { noGlide: true } : undefined);
             } else if (sawOverlayChange) {
               scheduleOverlayDodgeSync(120);
             }
@@ -33719,8 +34780,7 @@ button[data-rudex-local-rec-mic="1"] svg {
             scheduleOverlayDodgeSync(0, { noGlide: true });
           }
         });
-        const mainEl = typeof doc.querySelector === "function" ? doc.querySelector("main") : null;
-        layoutResizeObs.observe(mainEl || doc.body);
+        syncLayoutResizeTargets(lastDetectedHeaderEl, lastDetectedSidebarEl);
       } catch (_e) {}
     }
 
@@ -34030,6 +35090,9 @@ button[data-rudex-local-rec-mic="1"] svg {
       } else if (reqTab === "ssh-fleet") {
         state.activeTab = "persona";
         state.agentSubTab = "ssh-fleet";
+      } else if (reqTab === "codex-link") {
+        state.activeTab = "persona";
+        state.agentSubTab = "codex-link";
       } else if (reqTab === "video-edit") {
         state.activeTab = "persona";
         state.agentSubTab = "video-edit";
@@ -34065,7 +35128,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         }
       }
       if (opts.widgetSub) state.widgetSubSection = normalizeWidgetSubSection(opts.widgetSub);
-      if (opts.agentSub) state.agentSubTab = ["tools", "persona", "presets", "ssh-fleet", "pc-control", "video-edit"].indexOf(String(opts.agentSub)) >= 0 ? String(opts.agentSub) : "tools";
+      if (opts.agentSub) state.agentSubTab = ["tools", "persona", "presets", "ssh-fleet", "pc-control", "video-edit", "codex-link"].indexOf(String(opts.agentSub)) >= 0 ? String(opts.agentSub) : "tools";
       if (opts.themeTarget && reqTab === "appearance") state.themeModeFilter = "all";
       if (opts.appSubTab) state.appearanceSubTab = normalizeAppearanceSubTab(opts.appSubTab);
       if (opts.historySub) state.historySubTab = String(opts.historySub) === "export" ? "export" : "input";
@@ -34176,6 +35239,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         if (state.agentSubTab === "ssh-fleet" && state.sshUi.status === null) {
           refreshSshEngineStatus();
         }
+        if (state.agentSubTab === "codex-link") refreshCodexStatus();
         if (state.agentSubTab === "video-edit") {
           refreshVideoEditStatus();
         }
@@ -34194,6 +35258,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         const selector = /^[a-z0-9-]+$/.test(id)
           ? `.theme-card[data-id="${id}"]`
           : (opts.jump === "phone" ? '[data-action="phone-toggle-field"][data-field="enabled"]'
+            : opts.jump === "codex-link" ? '[data-action="codex-link-toggle"]'
             : (opts.jump === "video-edit" ? '[data-action="video-edit-toggle-field"][data-field="enabled"]'
               : (opts.jump === "pc" ? '[data-action="pc-toggle-field"][data-field="enabled"]' : (opts.jump === "ssh" ? '[data-action="ssh-toggle-enabled"]' : ""))));
         const hit = selector && modalMountEl.querySelector(selector);
@@ -34313,7 +35378,17 @@ button[data-rudex-local-rec-mic="1"] svg {
     syncWcvPortalOverlay(true);
     finishQuotaRefresh(null);
     cachedObstacleRects = null;
-    cachedWidgetFullRect = null;
+    invalidateWidgetSizeCaches();
+    clearResizeSettleTimers();
+    observedLayoutEls.clear();
+    lastDetectedHeaderEl = null;
+    dragState = null;
+    limitsDragState = null;
+    wpDragState = null;
+    state.viewModeSaveInFlight = 0;
+    state.viewModeSaveInFlightUntil = 0;
+    lastWidgetToggleActionAt = 0;
+    lastWidgetToggleAction = "";
     orphanLiveEditFlushInFlight = false;
     autoFlushedLiveEditIds.clear();
     orphanLiveEditOriginById.clear();

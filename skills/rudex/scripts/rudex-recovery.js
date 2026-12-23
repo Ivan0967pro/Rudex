@@ -76,8 +76,9 @@ function writeJsonAtomicSafe(filePath, data) {
 
 function resolveUserDataDir(opts = {}) {
   if (opts && opts.userDataDir) return path.resolve(opts.userDataDir);
-  if (process.env.AGY_STUDIO_USER_DATA && process.env.AGY_STUDIO_USER_DATA.trim()) {
-    return path.resolve(process.env.AGY_STUDIO_USER_DATA.trim());
+  const envUd = process.env.AGY_STUDIO_USER_DATA || process.env.AGY_STUDIO_USER_DATA_DIR || process.env.ANTIGRAVITY_USER_DATA_DIR;
+  if (envUd && String(envUd).trim()) {
+    return path.resolve(String(envUd).trim());
   }
   try {
     const inst = getInstallMod();
@@ -186,9 +187,9 @@ function getRecoveryStatus(opts = {}) {
     const metaMatchesAsar = Boolean(
       patchMeta &&
       ((asarSig && patchMeta.sourceAsarSig === asarSig) ||
-        (info.appVersion && patchMeta.appVersion === info.appVersion && repStatus === "staged"))
+        (info.appVersion && patchMeta.appVersion === info.appVersion && (repStatus === "staged" || repStatus === "handover")))
     );
-    if (metaMatchesAsar || (repStatus === "staged" && appDirPresent && patchMeta)) {
+    if (metaMatchesAsar || ((repStatus === "staged" || repStatus === "handover") && appDirPresent && patchMeta)) {
       state = "staged";
       stateDetail = `Patch for Antigravity ${info.appVersion || ""} is staged and ready to activate on restart`;
     } else if (repStatus === "failed" || repStatus === "eacces" || repStatus === "unsupported") {
@@ -281,16 +282,21 @@ function buildRecoveryToastWsh(opts = {}) {
   const resDir = String(opts.resourcesDir || "");
   const udDir = String(opts.userDataDir || "");
   const pluginDir = String(opts.pluginDir || "");
-  const aumid = String(opts.aumid || "Antigravity");
+  const aumid = String(opts.aumid || "electron.app.Antigravity");
 
-  const btn1Text = kind === "staged"
-    ? (isRu ? "Перезапустить и вернуть Rudex" : "Restart & restore Rudex")
-    : (isRu ? "Открыть Центр обновлений" : "Open Update Center");
-  const btn1Arg = kind === "staged" ? "relaunch" : "open-ui";
+  const isHandoverInfo = kind === "handover";
+  const btn1Text = isHandoverInfo
+    ? ""
+    : (kind === "staged"
+      ? (isRu ? "Перезапустить и вернуть Rudex" : "Restart & restore Rudex")
+      : (isRu ? "Открыть Центр обновлений" : "Open Update Center"));
+  const btn1Arg = isHandoverInfo ? "" : (kind === "staged" ? "relaunch" : "open-ui");
   const btn2Text = kind === "staged"
     ? (isRu ? "Центр обновлений" : "Update Center")
     : "";
   const btn2Arg = kind === "staged" ? "open-ui" : "";
+  const defaultBodyAction = kind === "staged" ? "relaunch" : "open-ui";
+  const waitTimeoutSec = isHandoverInfo ? 0 : 90;
 
   const wshEsc = updaterCore.wshEscapeJsString;
   const psScript = [
@@ -301,10 +307,27 @@ function buildRecoveryToastWsh(opts = {}) {
     "$b1Arg = [string]$env:RUDEX_REC_BTN1_ARG;",
     "$b2Txt = [string]$env:RUDEX_REC_BTN2_TEXT;",
     "$b2Arg = [string]$env:RUDEX_REC_BTN2_ARG;",
+    "$defAct = [string]$env:RUDEX_REC_DEF_ACT;",
+    "$waitSec = [int]$env:RUDEX_REC_WAIT_SEC;",
     "$aumid = [string]$env:RUDEX_REC_AUMID;",
     "$esc = { param($s) [System.Security.SecurityElement]::Escape([string]$s) };",
+    "$runAction = { param($actName)",
+    "  $act = if ($actName) { [string]$actName } else { $defAct };",
+    "  if (-not $act) { $act = 'open-ui' }",
+    "  $runner = [string]$env:RUDEX_REC_RUNNER;",
+    "  if (-not $runner) { $runner = 'node' }",
+    "  $env:ELECTRON_RUN_AS_NODE = '1';",
+    "  $env:ELECTRON_NO_ASAR = '1';",
+    "  if ($act -eq 'relaunch' -and $env:RUDEX_REC_INSTALL_JS -and (Test-Path -LiteralPath $env:RUDEX_REC_INSTALL_JS)) {",
+    "    Start-Process -FilePath $runner -ArgumentList ('\"' + $env:RUDEX_REC_INSTALL_JS + '\" --relaunch --delay 2') -WindowStyle Hidden;",
+    "  } elseif ($env:RUDEX_REC_RECOVERY_JS -and (Test-Path -LiteralPath $env:RUDEX_REC_RECOVERY_JS)) {",
+    "    Start-Process -FilePath $runner -ArgumentList ('\"' + $env:RUDEX_REC_RECOVERY_JS + '\" --ui') -WindowStyle Hidden;",
+    "  }",
+    "};",
+    "$shown = $false;",
     "try {",
     "  $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime];",
+    "  $null = [Windows.UI.Notifications.ToastActivatedEventArgs, Windows.UI.Notifications, ContentType = WindowsRuntime];",
     "  $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime];",
     "  $actXml = '';",
     "  if ($b1Txt) {",
@@ -314,39 +337,66 @@ function buildRecoveryToastWsh(opts = {}) {
     "    $actXml += '<action content=\"' + (& $esc $b2Txt) + '\" arguments=\"' + (& $esc $b2Arg) + '\"/>';",
     "  }",
     "  $actionsNode = if ($actXml) { '<actions>' + $actXml + '</actions>' } else { '' };",
-    "  $xmlStr = '<toast duration=\"long\"><visual><binding template=\"ToastGeneric\"><text>' + (& $esc $tTitle) + '</text><text>' + (& $esc $tBody) + '</text></binding></visual>' + $actionsNode + '</toast>';",
+    "  $durAttr = if ($waitSec -gt 0) { ' duration=\"long\"' } else { '' };",
+    "  $xmlStr = '<toast' + $durAttr + '><visual><binding template=\"ToastGeneric\"><text>' + (& $esc $tTitle) + '</text><text>' + (& $esc $tBody) + '</text></binding></visual>' + $actionsNode + '</toast>';",
     "  $doc = New-Object Windows.Data.Xml.Dom.XmlDocument;",
     "  $doc.LoadXml($xmlStr);",
     "  $toast = New-Object Windows.UI.Notifications.ToastNotification $doc;",
-    "  $null = Register-ObjectEvent -InputObject $toast -EventName Activated -SourceIdentifier 'RudexRecoveryToast';",
-    "  $shown = $false;",
-    "  foreach ($id in @($aumid, '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe')) {",
+    "  if ($waitSec -gt 0) {",
+    "    $null = Register-ObjectEvent -InputObject $toast -EventName Activated -SourceIdentifier 'RudexRecoveryToast';",
+    "  }",
+    "  $psAumid = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';",
+    "  $candIds = @();",
+    "  if ($aumid) { $candIds += $aumid }",
+    "  if ($aumid -ne 'electron.app.Antigravity') { $candIds += 'electron.app.Antigravity' }",
+    "  $candIds += $psAumid;",
+    "  foreach ($id in $candIds) {",
     "    if (-not $id) { continue }",
     "    try {",
-    "      [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show($toast);",
+    "      $hasAgyLnk = ($id -eq 'electron.app.Antigravity') -and ((Test-Path -LiteralPath (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Antigravity.lnk')) -or (Test-Path -LiteralPath (Join-Path $env:ProgramData 'Microsoft\\Windows\\Start Menu\\Programs\\Antigravity.lnk')));",
+    "      $isKnown = ($id -eq $psAumid) -or $hasAgyLnk -or (Test-Path -LiteralPath ('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\' + $id)) -or (Test-Path -LiteralPath ('HKCU:\\Software\\Classes\\AppUserModelId\\' + $id));",
+    "      if (-not $isKnown) { continue }",
+    "      $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id);",
+    "      if ($id -ne $psAumid -and $notifier.Setting -ne [Windows.UI.Notifications.NotificationSetting]::Enabled) { continue }",
+    "      $notifier.Show($toast);",
     "      $shown = $true; break;",
     "    } catch {}",
     "  }",
-    "  if ($shown) {",
-    "    $ev = Wait-Event -SourceIdentifier 'RudexRecoveryToast' -Timeout 25;",
+    "  if ($shown -and $waitSec -gt 0) {",
+    "    $ev = Wait-Event -SourceIdentifier 'RudexRecoveryToast' -Timeout $waitSec;",
     "    if ($ev) {",
     "      $act = '';",
-    "      try { $act = [string]$ev.SourceEventArgs.Arguments } catch {}",
+    "      try { $ta = [Windows.UI.Notifications.ToastActivatedEventArgs]$ev.SourceEventArgs; $act = [string]$ta.Arguments } catch {}",
+    "      if (-not $act) { try { $act = [string]$ev.SourceEventArgs.Arguments } catch {} }",
     "      Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue;",
-    "      if (-not $act) { $act = 'open-ui' }",
-    "      $runner = [string]$env:RUDEX_REC_RUNNER;",
-    "      if (-not $runner) { $runner = 'node' }",
-    "      $env:ELECTRON_RUN_AS_NODE = '1';",
-    "      $env:ELECTRON_NO_ASAR = '1';",
-    "      if ($act -eq 'relaunch' -and $env:RUDEX_REC_INSTALL_JS -and (Test-Path -LiteralPath $env:RUDEX_REC_INSTALL_JS)) {",
-    "        Start-Process -FilePath $runner -ArgumentList @($env:RUDEX_REC_INSTALL_JS, '--relaunch', '--delay', '1') -WindowStyle Hidden;",
-    "      } elseif ($env:RUDEX_REC_RECOVERY_JS -and (Test-Path -LiteralPath $env:RUDEX_REC_RECOVERY_JS)) {",
-    "        Start-Process -FilePath $runner -ArgumentList @($env:RUDEX_REC_RECOVERY_JS, '--ui') -WindowStyle Hidden;",
-    "      }",
+    "      & $runAction $act;",
     "    }",
     "  }",
-    "  Unregister-Event -SourceIdentifier 'RudexRecoveryToast' -ErrorAction SilentlyContinue;",
+    "  if ($waitSec -gt 0) { Unregister-Event -SourceIdentifier 'RudexRecoveryToast' -ErrorAction SilentlyContinue; }",
     "} catch {}",
+    "if (-not $shown) {",
+    "  try {",
+    "    Add-Type -AssemblyName System.Windows.Forms;",
+    "    Add-Type -AssemblyName System.Drawing;",
+    "    $ni = New-Object System.Windows.Forms.NotifyIcon;",
+    "    $ni.Icon = [System.Drawing.SystemIcons]::Information;",
+    "    $ni.BalloonTipTitle = $tTitle;",
+    "    $ni.BalloonTipText = $tBody;",
+    "    $ni.Visible = $true;",
+    "    if ($waitSec -gt 0) {",
+    "      $null = Register-ObjectEvent -InputObject $ni -EventName BalloonTipClicked -SourceIdentifier 'RudexRecoveryBalloon';",
+    "    }",
+    "    $ni.ShowBalloonTip(15000);",
+    "    if ($waitSec -gt 0) {",
+    "      $bev = Wait-Event -SourceIdentifier 'RudexRecoveryBalloon' -Timeout 25;",
+    "      if ($bev) { Remove-Event -EventIdentifier $bev.EventIdentifier -ErrorAction SilentlyContinue; & $runAction $defAct; }",
+    "      Unregister-Event -SourceIdentifier 'RudexRecoveryBalloon' -ErrorAction SilentlyContinue;",
+    "    } else {",
+    "      Start-Sleep -Seconds 6;",
+    "    }",
+    "    $ni.Visible = $false; $ni.Dispose();",
+    "  } catch {}",
+    "}",
   ].join(" ");
   const b64 = Buffer.from(psScript, "utf16le").toString("base64");
 
@@ -361,6 +411,8 @@ function buildRecoveryToastWsh(opts = {}) {
     `  env('RUDEX_REC_BTN1_ARG') = ${wshEsc(btn1Arg)};`,
     `  env('RUDEX_REC_BTN2_TEXT') = ${wshEsc(btn2Text)};`,
     `  env('RUDEX_REC_BTN2_ARG') = ${wshEsc(btn2Arg)};`,
+    `  env('RUDEX_REC_DEF_ACT') = ${wshEsc(defaultBodyAction)};`,
+    `  env('RUDEX_REC_WAIT_SEC') = '${waitTimeoutSec}';`,
     `  env('RUDEX_REC_AUMID') = ${wshEsc(aumid)};`,
     `  env('RUDEX_REC_RUNNER') = ${wshEsc(runnerExe)};`,
     `  env('RUDEX_REC_INSTALL_JS') = ${wshEsc(installJs)};`,
@@ -368,7 +420,7 @@ function buildRecoveryToastWsh(opts = {}) {
     `  if (${wshEsc(resDir)}) env('ANTIGRAVITY_RESOURCES_DIR') = ${wshEsc(resDir)};`,
     `  if (${wshEsc(udDir)}) env('AGY_STUDIO_USER_DATA') = ${wshEsc(udDir)};`,
     `  if (${wshEsc(pluginDir)}) env('RUDEX_PLUGIN_DIR') = ${wshEsc(pluginDir)};`,
-    `  sh.Run('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${b64}', 0, true);`,
+    `  sh.Run('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -STA -EncodedCommand ${b64}', 0, true);`,
     "} catch (e) {",
     "} finally {",
     "  try { fso.DeleteFile(WScript.ScriptFullName, true); } catch (e2) {}",
@@ -385,6 +437,17 @@ function buildNotificationCopy(opts = {}) {
   const remVer = String(opts.remoteVersion || "").trim().replace(/^v/i, "");
   const instVer = String(opts.installedVersion || "").trim().replace(/^v/i, "");
 
+  if (kind === "handover") {
+    return isRu
+      ? {
+          title: `Rudex · Активируем патч для Antigravity ${appVer ? `v${appVer}` : ""}`.trim(),
+          body: `Обновление Antigravity установлено. Перезапускаем окно на пару секунд, чтобы сразу вернуть интерфейс Rudex.`,
+        }
+      : {
+          title: `Rudex · Activating patch for Antigravity ${appVer ? `v${appVer}` : ""}`.trim(),
+          body: `Antigravity update installed. Restarting briefly to restore the Rudex interface automatically.`,
+        };
+  }
   if (kind === "update-available") {
     return isRu
       ? {
@@ -496,6 +559,7 @@ function showRecoveryNotification(opts = {}) {
         ],
         { detached: true, stdio: "ignore" }
       );
+      if (child && typeof child.on === "function") child.on("error", () => {});
       if (child && typeof child.unref === "function") child.unref();
       if (dedupeKey) markNotifyKeySent(userDataDir, dedupeKey);
       return { ok: true, platform: "darwin", title, body };
@@ -505,7 +569,8 @@ function showRecoveryNotification(opts = {}) {
   }
 
   try {
-    const child = spawn("notify-send", ["-a", "Rudex", title, body], { detached: true, stdio: "ignore" });
+    const child = spawn("notify-send", ["-a", "Rudex", "--", title, body], { detached: true, stdio: "ignore" });
+    if (child && typeof child.on === "function") child.on("error", () => {});
     if (child && typeof child.unref === "function") child.unref();
     if (dedupeKey) markNotifyKeySent(userDataDir, dedupeKey);
     return { ok: true, platform: "linux", title, body };
@@ -700,11 +765,13 @@ function openUrlInBrowser(urlStr) {
         stdio: "ignore",
         windowsHide: true,
       });
+      if (child && typeof child.on === "function") child.on("error", () => {});
       if (child && typeof child.unref === "function") child.unref();
       return true;
     }
     const opener = process.platform === "darwin" ? "open" : "xdg-open";
     const child = spawn(opener, [urlStr], { detached: true, stdio: "ignore" });
+    if (child && typeof child.on === "function") child.on("error", () => {});
     if (child && typeof child.unref === "function") child.unref();
     return true;
   } catch {
@@ -1293,6 +1360,23 @@ async function runCli() {
     return;
   }
 
+  if (args.has("--notify-handover")) {
+    const appVersion = readCliOpt(argv, "--app-version");
+    const sig = readCliOpt(argv, "--sig");
+    const st = getRecoveryStatus({ userDataDir, pluginDir });
+    showRecoveryNotification({
+      kind: "handover",
+      dedupeKey: sig ? `handover:${sig}` : `handover:${appVersion || st.appVersion}`,
+      appVersion: appVersion || st.appVersion,
+      installedVersion: st.installedVersion,
+      resourcesDir: st.resourcesDir,
+      exePath: st.exePath,
+      userDataDir,
+      pluginDir,
+    });
+    return;
+  }
+
   if (args.has("--notify-staged")) {
     const appVersion = readCliOpt(argv, "--app-version");
     const sig = readCliOpt(argv, "--sig");
@@ -1370,7 +1454,7 @@ async function runCli() {
     return;
   }
 
-  console.log("Usage: node rudex-recovery.js [--ui | --status | --check-bg | --notify-staged | --notify-broken | --self-update [--relaunch]]");
+  console.log("Usage: node rudex-recovery.js [--ui | --status | --check-bg | --notify-handover | --notify-staged | --notify-broken | --self-update [--relaunch]]");
 }
 
 if (require.main === module) {

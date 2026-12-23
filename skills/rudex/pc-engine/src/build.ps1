@@ -81,7 +81,7 @@ $refs = @(
     (Join-Path $winmdDir 'Windows.Storage.winmd')
 )
 
-$argList = @('/nologo', '/target:exe', '/platform:x64', '/optimize+', '/unsafe+', '/langversion:5', '/warn:4', "/out:$outExe")
+$argList = @('/nologo', '/codepage:65001', '/target:exe', '/platform:x64', '/optimize+', '/unsafe+', '/langversion:5', '/warn:4', "/out:$outExe")
 foreach ($r in $refs) { $argList += "/reference:$r" }
 $argList += $csFiles
 

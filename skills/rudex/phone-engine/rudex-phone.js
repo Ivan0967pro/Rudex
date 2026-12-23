@@ -514,16 +514,22 @@ function truncateSmart(str, maxBytes) {
   };
 }
 
-function getDefaultUserDataDir() {
-  if (process.env.RUDEX_USER_DATA_DIR) return process.env.RUDEX_USER_DATA_DIR;
+function getDefaultUserDataDir(env = process.env) {
+  const src = env && typeof env === "object" ? env : process.env;
+  if (src.RUDEX_USER_DATA_DIR && String(src.RUDEX_USER_DATA_DIR).trim()) {
+    return path.resolve(String(src.RUDEX_USER_DATA_DIR).trim());
+  }
+  if (src.AGY_STUDIO_USER_DATA && String(src.AGY_STUDIO_USER_DATA).trim()) {
+    return path.resolve(String(src.AGY_STUDIO_USER_DATA).trim());
+  }
   const home = os.homedir();
   if (process.platform === "win32") {
-    return path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "Antigravity");
+    return path.join(src.APPDATA || path.join(home, "AppData", "Roaming"), "Antigravity");
   }
   if (process.platform === "darwin") {
     return path.join(home, "Library", "Application Support", "Antigravity");
   }
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "Antigravity");
+  return path.join(src.XDG_CONFIG_HOME || path.join(home, ".config"), "Antigravity");
 }
 
 function isLoopbackHost(host) {
@@ -627,7 +633,8 @@ function sanitizePhoneConfig(raw) {
   if (raw.adbPort != null) cfg.adbPort = clampInt(raw.adbPort, 1, 65535, DEFAULT_ADB_PORT);
   if (typeof raw.adbPath === "string") cfg.adbPath = cleanStr(raw.adbPath, 512);
   if (typeof raw.defaultSerial === "string" && raw.defaultSerial.trim()) {
-    cfg.defaultSerial = cleanStr(raw.defaultSerial, 128);
+    // Keep an invalid configured target distinguishable from intentional "auto".
+    cfg.defaultSerial = isSafeAdbSerial(raw.defaultSerial) ? raw.defaultSerial.trim() : null;
   }
   if (raw.defaultMaxDim != null) cfg.defaultMaxDim = clampInt(raw.defaultMaxDim, 240, 4096, DEFAULT_MAX_DIM);
   if (raw.defaultQuality != null) cfg.defaultQuality = clampInt(raw.defaultQuality, 30, 95, DEFAULT_JPEG_QUALITY);
@@ -3546,7 +3553,7 @@ function findMatchingUiNode(nodes, criterion) {
 function createPhoneEngine(opts = {}) {
   const hasExplicitConfigPath = Boolean(opts.configPath);
   const hasExplicitUserDataDir = Boolean(opts.userDataDir);
-  const userDataDir = opts.userDataDir || (hasExplicitConfigPath ? path.dirname(opts.configPath) : getDefaultUserDataDir());
+  const userDataDir = opts.userDataDir || (hasExplicitConfigPath ? path.dirname(opts.configPath) : getDefaultUserDataDir(opts.env || process.env));
   const configPath = opts.configPath || path.join(userDataDir, "rudex_phone_config.json");
   const settingsPath = path.join(userDataDir, "agy_studio_settings.json");
   const allowWhenDisabled = Boolean(opts.allowWhenDisabled);
@@ -3606,6 +3613,9 @@ function createPhoneEngine(opts = {}) {
     downscaler.preferredBackend = cachedCfg.imageBackend;
     if (endpointChanged) {
       for (const key of Array.from(pools.keys())) _drainPool(key);
+      // Serial numbers and UI coordinates are only meaningful on the old ADB server.
+      deviceState.clear();
+      daemonStartedByUs = false;
     }
   }
 
@@ -3769,19 +3779,22 @@ function createPhoneEngine(opts = {}) {
     }
   }
 
-  async function resolveSerial(requestedSerial) {
+  async function resolveSerial(requestedSerial, listedDevices) {
     const cfg = loadConfig();
-    const req = cleanStr(requestedSerial || "", 128);
+    if (requestedSerial != null && !isSafeAdbSerial(requestedSerial)) {
+      throw new AdbProtocolError("Pass a valid 'serial' or omit it to use automatic selection.", "INVALID_SERIAL");
+    }
+    const req = requestedSerial == null ? "" : requestedSerial.trim();
     if (req && req !== "auto") {
-      if (!isSafeAdbSerial(req)) {
-        throw new AdbProtocolError(`Invalid device serial: ${req}`, "INVALID_SERIAL");
-      }
       return req;
+    }
+    if (cfg.defaultSerial == null) {
+      throw new AdbProtocolError("The configured default serial is invalid. Pass an explicit 'serial'.", "INVALID_SERIAL");
     }
     if (cfg.defaultSerial && cfg.defaultSerial !== "auto" && isSafeAdbSerial(cfg.defaultSerial)) {
       return cfg.defaultSerial;
     }
-    const devs = await client.listDevices(3000);
+    const devs = listedDevices || await client.listDevices(3000);
     const online = devs.filter((d) => d.online);
     if (online.length === 1) return online[0].serial;
     if (online.length === 0) {
@@ -3999,6 +4012,7 @@ function createPhoneEngine(opts = {}) {
     for (const key of Array.from(pools.keys())) {
       _drainPool(key);
     }
+    deviceState.clear();
     downscaler.destroy();
   }
 
@@ -4070,7 +4084,14 @@ function createPhoneEngine(opts = {}) {
     if (action === "warmup") {
       const t0 = performance.now();
       const devices = await client.listDevices(3000);
-      const online = devices.filter((d) => d.online);
+      // Only a call without a serial should warm all connected devices.
+      const selected = args.serial == null ? null : await resolveSerial(args.serial, devices);
+      const online = devices.filter((d) => d.online && (!selected || d.serial === selected));
+      if (selected && !online.length) {
+        const found = devices.find((d) => d.serial === selected);
+        const code = !found ? "DEVICE_NOT_FOUND" : found.state === "unauthorized" ? "DEVICE_UNAUTHORIZED" : "DEVICE_OFFLINE";
+        throw new AdbProtocolError(`Cannot warm device '${selected}' (${found ? found.state : "not found"}).`, code);
+      }
       // Warm independent devices concurrently without an unbounded burst of shells.
       const warmed = new Array(online.length);
       let next = 0;
@@ -4088,12 +4109,35 @@ function createPhoneEngine(opts = {}) {
       };
       await Promise.all(Array.from({ length: Math.min(3, online.length) }, warmNext));
       if (destroyed) throw new AdbProtocolError("Phone engine has been destroyed", "ENGINE_DESTROYED");
-      return { ok: true, action, daemon, devices, warmed, elapsedMs: +(performance.now() - t0).toFixed(2) };
+      return {
+        ok: warmed.every(r => r.ok), action, daemon, devices: selected ? online : devices, warmed,
+        elapsedMs: +(performance.now() - t0).toFixed(2),
+      };
     }
 
     if (action === "info") {
       const t0 = performance.now();
+      const detail = args.detail === undefined ? "full" : args.detail;
+      if (detail !== "full" && detail !== "brief") {
+        throw new AdbProtocolError("Use detail 'brief' or 'full'.", "INVALID_ARGS");
+      }
       const serial = await resolveSerial(args.serial);
+      if (detail === "brief") {
+        // Check the foreground component alone. A window title, an underlying activity
+        // or a missing focus line is not evidence that the desired page is visible.
+        const res = await runShell(serial, "dumpsys window 2>/dev/null | grep -m1 'mCurrentFocus='", {
+          timeoutMs: 3000, maxBytes: 2048, idempotent: true,
+        });
+        const focus = res.ok && /mCurrentFocus=Window\{\S+\s+u\d+\s+([A-Za-z0-9_.$-]+\/[A-Za-z0-9_.$-]+)(?=[\s}])/.exec(res.stdout);
+        const st = getDeviceState(serial);
+        if (!focus || st.focusedActivity !== focus[1]) invalidateUiSnapshot(serial);
+        st.focusedActivity = focus ? focus[1] : null;
+        return {
+          ok: Boolean(focus), action, detail, serial, focused_activity: st.focusedActivity,
+          error_code: focus ? undefined : "FOCUS_UNAVAILABLE",
+          transport: res.transport, elapsedMs: +(performance.now() - t0).toFixed(2),
+        };
+      }
       // Single batched shell command fetches model, OS, SDK, display, battery, IP, VPN, top activity!
       const probeCmd = [
         "echo MODEL=$(getprop ro.product.model)",
@@ -4139,6 +4183,7 @@ function createPhoneEngine(opts = {}) {
         const sizeChanged = !Array.isArray(prevPhys) || prevPhys[0] !== physicalSize[0] || prevPhys[1] !== physicalSize[1];
         devSt.physicalSize = physicalSize;
         if (sizeChanged) {
+          invalidateUiSnapshot(serial);
           devSt.imageSize = null;
           devSt.scale = null;
           devSt.dhash64 = null;
@@ -4151,7 +4196,7 @@ function createPhoneEngine(opts = {}) {
       const mDens = mOvDens || /(\d+)/.exec(kv.WMDENS || "");
       const mBatLvl = /level:\s*(\d+)/i.exec(kv.BAT || "");
       const mBatTemp = /temperature:\s*(\d+)/i.exec(kv.BAT || "");
-      const mAct = /u0\s+([A-Za-z0-9_.$-]+\/[A-Za-z0-9_.$-]+)/.exec(kv.FOCUS || "");
+      const mAct = /u\d+\s+([A-Za-z0-9_.$-]+\/[A-Za-z0-9_.$-]+)/.exec(kv.FOCUS || "");
       const interfaces = (kv.IP || "").split("|").map((x) => x.trim()).filter(Boolean);
       const hasVpn = interfaces.some((x) => /^tun\d+:/i.test(x));
       return {
@@ -4192,15 +4237,21 @@ function createPhoneEngine(opts = {}) {
     }
 
     if (action === "disconnect") {
-      const addr = cleanStr(args.address || args.serial || "", 255);
-      if (addr && !isSafeHostPort(addr)) throw new AdbProtocolError("Invalid 'address' format.", "INVALID_ARGS");
+      const requested = args.address ?? args.serial;
+      if (requested != null && !isSafeHostPort(requested)) throw new AdbProtocolError("Invalid 'address' format.", "INVALID_ARGS");
+      const addr = requested == null ? "" : requested.trim();
       const cmd = addr ? `host:disconnect:${addr}` : "host:disconnect:";
       const msg = await client.hostQuery(cmd, { timeoutMs: 5000 });
       if (addr) {
         _drainPool(addr);
-        if (!/:\d{1,5}$/.test(addr)) _drainPool(`${addr}:5555`);
+        deviceState.delete(addr);
+        if (!/:\d{1,5}$/.test(addr)) {
+          _drainPool(`${addr}:5555`);
+          deviceState.delete(`${addr}:5555`);
+        }
       } else {
         for (const key of Array.from(pools.keys())) _drainPool(key);
+        deviceState.clear();
       }
       return { ok: true, action, address: addr || "all", message: redactSecrets(msg.trim()) };
     }
@@ -4269,7 +4320,8 @@ function createPhoneEngine(opts = {}) {
       return `(if command -v timeout >/dev/null 2>&1; then timeout ${sec} ${uiaCmd}; else ${uiaCmd}; fi)`;
     };
     // Skip /dev/tty on subsequent calls once this device's non-PTY shell returned ENXIO (cuts dump RTTs up to 2x!)
-    const dumpOrder = stDump.ttyUnsupported ? ["stdout", "tmpfile"] : ["tty", "stdout", "tmpfile"];
+    const dumpOrder = stDump.ttyUnsupported ? ["stdout"] : ["tty", "stdout"];
+    if (!cfg.readOnly) dumpOrder.push("tmpfile");
 
     let dumpMethod = dumpOrder[0];
     let parsed = { hasHierarchy: false, nodes: [], totalRawNodes: 0, truncated: false };
@@ -4421,6 +4473,10 @@ function createPhoneEngine(opts = {}) {
 
     const capMs = +(performance.now() - tCap0).toFixed(2);
     if (!extracted) {
+      st.imageSize = null;
+      st.dhash64 = null;
+      st.screenObservedAt = 0;
+      st.scale = null;
       if (execErr && execErr.code && execErr.code !== "ADB_FAIL" && execErr.code !== "ADB_CLOSED") {
         throw execErr;
       }
@@ -4521,10 +4577,21 @@ function createPhoneEngine(opts = {}) {
 
     let ui = null;
     let screen = null;
+    let screenError = null;
     let fallbackTriggered = false;
 
     if (mode === "both") {
-      [ui, screen] = await Promise.all([captureUi(serial, args), captureScreen(serial, args)]);
+      // Some TV surfaces expose usable nodes while producing invalid frames. Keep
+      // those nodes, but don't treat a transport, permission or save error as partial.
+      [ui, screen] = await Promise.all([
+        captureUi(serial, args),
+        captureScreen(serial, args).catch((err) => {
+          if (err.code !== "SCREENCAP_INVALID" || args.save_path) throw err;
+          screenError = err;
+          return null;
+        }),
+      ]);
+      if (screenError && (ui.status !== "ok" || !ui.nodes.length)) throw screenError;
     } else {
       if (mode === "ui" || mode === "auto") {
         ui = await captureUi(serial, args);
@@ -4540,6 +4607,7 @@ function createPhoneEngine(opts = {}) {
       ok: true,
       serial,
       mode,
+      ...(screenError && { partial: true, screen_error: screenError.code }),
       fallback_to_screen: fallbackTriggered || undefined,
       physical_size: (screen && screen.physical_size) || st.physicalSize || undefined,
       elapsedMs: +(performance.now() - t0).toFixed(2),
@@ -5341,12 +5409,13 @@ function getToolsSchema() {
   return [
     {
       name: "phone_devices",
-      description: "Discover and manage Android devices (phones, Android TV, emulators) over persistent ADB TCP smartsocket (127.0.0.1:5037) without restarting adb. Supports list, single-call batched info, Wi-Fi connect/disconnect/pair/tcpip, mDNS discovery, pool warmup, and adb_binaries.",
+      description: "Manage Android phones, TV and emulators over ADB. Use list for targets, info with detail=brief for window focus, full for device status. Also supports Wi-Fi pairing and connections, mDNS, warmup and adb_binaries.",
       inputSchema: {
         type: "object",
         properties: {
           action: { type: "string", enum: ["list", "info", "connect", "disconnect", "pair", "tcpip", "warmup", "mdns", "adb_binaries"], default: "list" },
-          serial: { type: "string", description: "Target ADB device serial (auto-selected when exactly 1 online device is connected)." },
+          detail: { type: "string", enum: ["brief", "full"], default: "full", description: "For info, brief checks only the focused activity. Full includes device and connection details." },
+          serial: { type: "string", description: "ADB device serial. For warmup omit to warm all online devices, or pass one serial." },
           address: { type: "string", description: "Host:port for Wi-Fi ADB connect/disconnect/pair (e.g. '192.168.1.50:5555')." },
           code: { type: "string", description: "6-digit pairing code for Wireless Debugging pair action." },
           port: { type: "integer", description: "TCP port for tcpip action (default 5555)." },
@@ -5354,11 +5423,11 @@ function getToolsSchema() {
         },
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      annotations: { title: "Manage Android ADB Devices", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     {
       name: "phone_observe",
-      description: "Observe Android UI. auto tries UI nodes, then a screenshot if UI is unavailable. ui returns nodes only. screen requests an image. both requests both. Inspect uia_status, node_count and actual image availability.",
+      description: "Observe Android UI. auto tries nodes then a screenshot if unavailable. ui returns nodes. screen requests an image. both runs both and may return nodes with a partial screen_error. Inspect uia_status, node_count and image availability.",
       inputSchema: {
         type: "object",
         properties: {
@@ -5379,7 +5448,7 @@ function getToolsSchema() {
         },
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+      annotations: { title: "Observe Android UI & Screen", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     {
       name: "phone_run",
@@ -5417,7 +5486,7 @@ function getToolsSchema() {
         },
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+      annotations: { title: "Run Android UI & Shell Actions", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     {
       name: "phone_file",
@@ -5442,7 +5511,7 @@ function getToolsSchema() {
         required: ["remote_path"],
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+      annotations: { title: "Transfer & Manage Android Files", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
   ];
 }
@@ -5484,15 +5553,27 @@ function startStdioMcpServer(engineOpts = {}) {
       stdoutClosed = true;
       if (isPipeCloseErr(err)) shutdownAndExit(0);
     });
+    process.stdout.on("close", () => {
+      stdoutClosed = true;
+      shutdownAndExit(0);
+    });
   }
   if (process.stdin && typeof process.stdin.on === "function") {
     process.stdin.on("error", (err) => {
       stdinEnded = true;
       if (isPipeCloseErr(err)) shutdownAndExit(0);
     });
+    process.stdin.on("close", () => {
+      stdinEnded = true;
+      maybeExit();
+    });
   }
 
   function maybeExit() {
+    if (stdoutClosed) {
+      shutdownAndExit(0);
+      return;
+    }
     if (stdinEnded && inFlight === 0) {
       if (stdoutClosed) shutdownAndExit(0);
       else process.stdout.write("", () => shutdownAndExit(0));
@@ -5599,6 +5680,9 @@ function startStdioMcpServer(engineOpts = {}) {
   const cleanSig = () => shutdownAndExit(0);
   process.on("SIGINT", cleanSig);
   process.on("SIGTERM", cleanSig);
+  process.on("SIGHUP", cleanSig);
+  process.on("SIGBREAK", cleanSig);
+  process.on("exit", () => { try { engine.downscaler.destroy(); } catch {} });
 }
 
 async function runDirectCli(argv, defaults = {}) {

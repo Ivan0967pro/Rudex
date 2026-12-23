@@ -27,6 +27,10 @@ namespace WinPilot
         public static string GetConfigPath()
         {
             string envDir = Environment.GetEnvironmentVariable("AGY_STUDIO_USER_DATA");
+            if (string.IsNullOrEmpty(envDir))
+            {
+                envDir = Environment.GetEnvironmentVariable("RUDEX_USER_DATA_DIR");
+            }
             if (!string.IsNullOrEmpty(envDir))
             {
                 return Path.Combine(envDir.Trim(), "rudex_pc_config.json");

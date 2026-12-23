@@ -84,13 +84,22 @@ function resolveBinary(cmd) {
       if (first) resolved = first;
     }
   } catch (_e) {}
-  if (!resolved && process.platform !== "win32") {
-    const extraDirs = process.platform === "darwin"
-      ? ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", path.join(os.homedir(), ".local", "bin")]
-      : ["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", path.join(os.homedir(), ".local", "bin")];
-    const dirs = pathEnv.split(path.delimiter).filter(Boolean).concat(extraDirs);
+  if (!resolved) {
+    const isWin = process.platform === "win32";
+    const exeName = isWin && !/\.(?:exe|cmd|bat)$/i.test(cmd) ? `${cmd}.exe` : cmd;
+    const extraDirs = isWin
+      ? [
+          path.join(os.homedir(), "scoop", "shims"),
+          path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Microsoft", "WinGet", "Links"),
+          "C:\\ProgramData\\chocolatey\\bin",
+          "C:\\ffmpeg\\bin",
+        ]
+      : (process.platform === "darwin"
+        ? ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", path.join(os.homedir(), ".local", "bin")]
+        : ["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", path.join(os.homedir(), ".local", "bin")]);
+    const dirs = pathEnv.split(path.delimiter).map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter(Boolean).concat(extraDirs);
     for (let i = 0; i < dirs.length; i += 1) {
-      const cand = path.join(dirs[i], cmd);
+      const cand = path.join(dirs[i], exeName);
       if (isExecutableFileSafe(cand)) {
         resolved = cand;
         break;
@@ -565,8 +574,8 @@ function exportCapCutDraft(specOrPath, opts = {}) {
       missingMedia.push(String(rawSrc));
     }
   }
-  if (scene.audio && scene.audio.path && !fs.existsSync(scene.audio.path)) {
-    missingMedia.push(String(scene.audio.path));
+  if (scene.audio_path && !fs.existsSync(scene.audio_path)) {
+    missingMedia.push(String(scene.audio_path));
   }
   if (missingMedia.length > 0 && !allowMissingMedia) {
     const err = new Error(`Missing required media file(s): ${missingMedia.join(", ")}`);

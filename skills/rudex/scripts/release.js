@@ -538,6 +538,8 @@ async function runCli() {
       "rudex-pc-unix.test.js",
       "chrome-devtools-launcher.test.js",
       "rudex-wave0-regressions.test.js",
+      "rudex-partner.test.js",
+      "rudex-pc-cycle.test.js",
     ].map((f) => path.join(REPO_ROOT, "tests", f));
     const missingSuiteFiles = requiredSuiteFiles.filter((p) => !fs.existsSync(p));
     if (missingSuiteFiles.length > 0) {

@@ -1,57 +1,71 @@
 ---
 name: rudex-ssh
 description: >-
-  Multi-VPS SSH fleet management inside a single Antigravity chat via rudex_ssh MCP
-  (Windows/macOS/Linux): switch freely between attached remote servers (e.g. prod, staging, eu),
-  run commands concurrently across hosts, read/edit/diff remote files, and stream files
-  directly between VPS servers. Use ONLY for attached remote VPS/SSH tasks; never
-  replace native tools for the current local workspace.
+  Use rudex_ssh to check attached VPS hosts, run scoped admin tasks and compare
+  or transfer remote files. Управление ВПС и серверами по SSH. Keep local work local.
 ---
 
-# Rudex SSH Fleet — Multi-VPS in One Chat (`rudex_ssh`)
+# Rudex SSH Fleet
 
-> [!IMPORTANT]
-> **Strict Supplement Rule — Never Override Native Local Tools:**
-> - **Current local workspace files, git, builds, tests:** keep using native `run_command` / `read_file` / `edit_file` / `write_file`.
-> - **Remote attached VPS servers (`prod`, `staging`, `eu`, etc.):** use `call_mcp_tool` with `ServerName: "rudex_ssh"`.
-> - **Lazy MCP schema rule:** read `<appDataDir>/mcp/rudex_ssh/<ToolName>.json` once via `read_file` before your first call to that tool if schemas are lazy-loaded.
-> - **Never invent credentials or read private keys:** runtime authentication uses system OpenSSH (`~/.ssh/config`, `IdentityFile`, `~/.ssh/rudex/` managed keys, `ProxyJump`, `ssh-agent`). Servers can be onboarded in **Rudex Studio → Агент → Серверы (VPS)** via login+password (one-time `SSH_ASKPASS` key install; passwords are never stored), guided `RDXVPS1:` pairing token, or SSH key import/path.
+Use native workspace tools for local files, builds and tests. Use the
+`rudex_ssh` MCP server for attached VPS hosts. If tool schemas are lazy-loaded,
+read the relevant `<appDataDir>/mcp/rudex_ssh/<ToolName>.json` once.
 
-## Verify progress
+## Pick the target and check
 
-Use a single status request for the relevant attached hosts. Report each host separately. In warmup results, `skipped` counts hosts for which no worker was opened. If a batch partially completes, verify the state of unfinished tasks before any retry and never repeat successful writes.
+- Reuse the attached roster in context or call `ssh_hosts` with `action: "list"`.
+  Send an explicit `host` ID or `hosts` array. Use the requested subset. A
+  status call with neither targets all attached hosts.
+- For “сервер отвечает?” use `ssh_hosts` with
+  `{"action":"status","hosts":["stage","prod"],"detail":"brief"}` and the
+  actual IDs. This probes the SSH shell. It says nothing about app health.
+  Omit `detail` for OS, load, memory, uptime and disk.
+- On `AMBIGUOUS_HOST`, use the candidates to clarify. On `HOST_CHANGED` or
+  `HOST_NOT_FOUND`, refresh the roster and verify the intended destination
+  before selecting it again. Never substitute another attached server.
+- In voice mode, repeat the selected label when similar names could be
+  confused. For example, “Слышу «прод». Ты имеешь в виду основной сервер
+  или тестовый?” Report each result by host, using its badge and ID when
+  badges overlap. Keep credentials, private links and configuration secrets
+  out of replies and speech.
 
-## Autonomous Multi-VPS Switching Workflow
+## Group related work
 
-When the user connects multiple VPS hosts in **Rudex Studio → Агент → Серверы (VPS)** and writes a combined request (for example: *«почини сервис на prod и проверь баг с БД на staging»*):
+Use a single `ssh_exec` call for related tasks. Separate MCP calls may run
+serially. Adapt these examples to the selected hosts.
 
-1. **Discover hosts only if missing from prompt context:** if the `[Rudex Multi-VPS Fleet]` roster is already in context, jump straight to action; otherwise call `ssh_hosts({ action: "list" })`.
-2. **Switch seamlessly without asking permission:** pass `host` (by short `id`, `sshHost`, label, or alias such as `"prod"`, `"staging"`, `"eu"`) explicitly on every call. Never silently guess if `AMBIGUOUS_HOST` is returned — ask the user using the returned `candidates`.
-3. **True concurrency & batching inside ONE `ssh_exec` call (IMPORTANT):**
-   - Antigravity runs sibling `call_mcp_tool` calls **serially** — **NEVER** rely on separate `call_mcp_tool` calls in one turn for simultaneous execution (e.g. cross-host `tcpdump` + probe will NOT overlap!).
-   - Same command on several servers: `ssh_exec({ hosts: ["prod", "staging", "eu"], command: "df -h / && uptime" })` or `hosts: "all"`.
-   - Multiple sequential checks on one host in **1 SSH RTT**: `ssh_exec({ host: "staging", commands: ["uptime", "free -m", "df -h /", "systemctl is-active postgresql"] })` (`continue_on_error: false` stops on first failure). Each `commands[]` step runs in an isolated subshell (`cd` and variables do not persist across steps).
-   - Different subtasks across different servers simultaneously in **1 MCP call** (supports `delay_ms` for staggered capture+probe!):
-     `ssh_exec({ tasks: [{ id: "cap", host: "eu", command: "timeout 6 tcpdump -c 20 -ni any port 443" }, { id: "probe", host: "prod", delay_ms: 800, command: "curl -sI --max-time 3 https://example.com" }] })`.
-   - **Default shell is POSIX `/bin/sh` (`dash` on Debian/Ubuntu)** — NOT `bash`! Avoid `set -o pipefail` / `[[ ]]` / arrays under default `shell: "sh"`, or pass **`shell: "bash"`** explicitly when bashisms are needed.
-   - **Inline output budget:** `ssh_exec` defaults to **~8,500 bytes** total (auto-divided across multi-host/`tasks` calls) to avoid disk spill & extra `read_file` turns. Pass `max_output_bytes: 65536` explicitly when full logs are required. On `CMD_TIMEOUT`, partial `stdout`/`stderr` tail is returned (`partial: true`).
-4. **Always attribute outputs with `[BADGE]`:** label every finding, diff, log snippet, and fix with `[PROD]`, `[STAGING]`, `[EU]` so servers are never confused.
-5. **Prefer `ssh_file` over inline `cat`/`sed`:** `ssh_file` avoids shell quoting bugs, transfers UTF-8 cleanly, preserves file modes, checks SHA-256 races on `edit`, and supports `backup: true` before risky config edits (`nginx.conf`, `sshd_config`, `.service`, `.env`).
-6. **Compare & move files across VPS effortlessly:**
-   - Diff configs: `ssh_file({ action: "diff", host: "staging", path: "/etc/nginx/nginx.conf", other_host: "eu" })` (supports `"local"` on either side).
-   - Copy directly between servers: `ssh_transfer({ from_host: "prod", from_path: "/tmp/dump.sql", to_host: "staging", to_path: "/tmp/dump.sql", compress: true })` (streams via local Node.js with SHA-256 verification — works even when VPS A and VPS B cannot SSH to each other).
+```json
+{"hosts":["stage","prod"],"command":"df -h /"}
+```
 
-## Available MCP Tools (`ServerName: "rudex_ssh"`)
+```json
+{"host":"stage","commands":["uptime","free -m"],"continue_on_error":false}
+```
 
-- **`ssh_hosts`** *(read-only by default)* — `list | status | ping | warmup | use | discover | history | disconnect` (parallel multi-host health checks & persistent worker warmup).
-- **`ssh_exec`** — Run `command`, single-RTT `commands[]` (isolated subshells), or truly parallel `tasks[]` across `host` / `hosts` (`shell: "sh"` default, ~8.5 KiB inline output budget, zero-temp-file pooled workers; never auto-retries dropped writes — check state before retrying `SSH_DISCONNECTED_INFLIGHT`).
-- **`ssh_file`** — `read | write | edit | list | stat | grep | diff | mkdir | delete` (1-pass remote gzip, server-side line slicing, atomic temp+`mv`, SHA-256 race check, optional `backup: true`).
-- **`ssh_transfer`** — Stream `local <-> vps` or `vps A <-> vps B` with `compress: true | false | "auto"` (auto-compresses known files >= 16 KiB), `backup: true`, and end-to-end SHA-256 verification (2PC on `vps->vps`). *(Full parameter schemas live in `<appDataDir>/mcp/rudex_ssh/*.json`.)*
+```json
+{"tasks":[{"host":"stage","command":"uptime"},{"host":"prod","command":"df -h /"}]}
+```
 
-## Safety Rules
+- `commands` run sequentially in isolated subshells in one round-trip.
+  Directory and variable changes do not persist. Use POSIX `sh` syntax by
+  default. Select `shell: "bash"` only where available and needed.
+- Keep output focused. The default inline budget is about 8,500 bytes,
+  shared across tasks. `CMD_TIMEOUT` can include partial output. If a batch
+  partially completes or returns `SSH_DISCONNECTED_INFLIGHT`, inspect the
+  unfinished tasks before any retry. Never repeat successful writes.
+- Prefer `ssh_file` for read, stat, list, grep, diff and edits. For example,
+  `{"action":"diff","host":"stage","path":"/etc/nginx/nginx.conf","other_host":"prod"}`.
+  Edits include a SHA-256 race check. Use `backup: true` for risky changes,
+  validate syntax before a reload and verify one host before wider rollout.
+- `ssh_transfer` streams between explicitly chosen endpoints through the local
+  process with SHA-256 verification. Check source, destination and overwrite
+  intent first. Use `"local"` only for requested local transfers or comparisons.
 
-- **Respect Read-Only (`RO`) locks:** never try to circumvent a `READ_ONLY_BLOCKED` error; report the inspection findings and note which server is locked to Read-Only in Rudex Studio.
-- **Dangerous commands (`CONFIRM_DANGEROUS_REQUIRED`):** when `reboot`, `shutdown`, firewall flush/reset, stopping `sshd`, `DROP DATABASE`, `TRUNCATE TABLE`, `docker system prune -a`, or recursive delete is needed, **ask the user first** naming the exact `[HOST]` and command before setting `confirm_dangerous: true`.
-- **Protect SSH & firewall access:** when editing `/etc/ssh/sshd_config`, nginx, or firewall rules, pass `backup: true`, validate syntax (`sshd -t`, `nginx -t`) before reloading, and never run changes blindly across all servers at once — verify on one host first when possible.
-- **No secret leaks:** never dump private keys (`~/.ssh/id_*`), full `.env` passwords, or tokens verbatim into chat replies.
-- **MCP restart fallback:** if `call_mcp_tool` / `rudex_ssh` temporarily disappears after an IDE restart, run `%USERPROFILE%\.gemini\config\plugins\rudex\skills\rudex\ssh-engine\ssh-runner.cmd --direct status|probe|discover` (Windows) or `~/.gemini/config/plugins/rudex/skills/rudex/ssh-engine/ssh-runner.sh --direct status|probe|discover` (macOS/Linux) via `run_command` to verify OpenSSH & host health.
+## Limits
+
+Respect `READ_ONLY_BLOCKED`. For `CONFIRM_DANGEROUS_REQUIRED`, pause the
+change and ask about the exact host and action before setting
+`confirm_dangerous: true`. Do not bypass these decisions through another tool.
+If the server is absent, check **Rudex Studio → Агент → Серверы (VPS)**
+and the attached list. Runtime authentication is handled by OpenSSH.
+Never read private keys or request passwords in chat.

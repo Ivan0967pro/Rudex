@@ -163,7 +163,7 @@ function stripRudexMcpEntries(mcpJsonPath, opts) {
         kLow === "rudex-phone" ||
         kLow === "winpilot" ||
         kLow === "winpilot_winpilot-desktop" ||
-        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)/.test(cmdStr)
+        /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)|rudex-codex[\\/]scripts[\\/]bridge\.js/.test(cmdStr)
       ) {
         delete servers[key];
         dirty = true;
@@ -297,6 +297,7 @@ function runUninstall(options = {}) {
     path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_pc"),
     path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_ssh"),
     path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_phone"),
+    path.join(effHome, ".gemini", "antigravity", "mcp", "rudex_codex"),
     path.join(effHome, ".gemini", "antigravity", "mcp", "winpilot_winpilot-desktop"),
   ];
   if (isDryRun) {

@@ -115,6 +115,7 @@ function createVirtualFleetSpawn(opts = {}) {
   };
   const spawnCounts = {};
   const healthCalls = [];
+  const briefCalls = [];
   const recordedArgvs = [];
 
   const getStore = (target) => {
@@ -151,6 +152,10 @@ function createVirtualFleetSpawn(opts = {}) {
     }
     if (s.includes("BIG_OUTPUT_20K")) {
       return { rc: 0, out: "HEAD_MARK\n" + "X".repeat(20000) + "\nTAIL_MARK\n", err: "" };
+    }
+    if (s.includes("__RUDEX_STATUS_OK__")) {
+      briefCalls.push({ target, script: s });
+      return { rc: 0, out: target === "vps-no-reply" ? "login banner\n" : "__RUDEX_STATUS_OK__\n", err: "" };
     }
     if (s.includes("os=$(") && (s.includes("load=$(") || s.includes("/proc/loadavg"))) {
       healthCalls.push(target);
@@ -527,10 +532,86 @@ function createVirtualFleetSpawn(opts = {}) {
     return proc;
   };
 
-  return { spawnFn, vfs, spawnCounts, recordedArgvs, healthCalls };
+  return { spawnFn, vfs, spawnCounts, recordedArgvs, healthCalls, briefCalls };
 }
 
 describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
+  it("SSH brief | live shell only, separate from full probes, no success for banners", async (t) => {
+    const mock = createVirtualFleetSpawn();
+    const eng = sshMod.createSshEngine({
+      staticConfig: {
+        enabled: true, persistentPool: true, readOnlyAll: true,
+        hosts: [{ id: "ru", sshHost: "vps-ru" }, { id: "other", sshHost: "vps-no-reply" }],
+      },
+      sshBin: "mock-ssh", spawnFn: mock.spawnFn, platform: "win32", disableAutoWarmup: true,
+    });
+    t.after(() => eng.destroy());
+    const status = (args) => eng.executeTool("ssh_hosts", { action: "status", ...args });
+    const [all, one, full] = await Promise.all([
+      status({ detail: "brief" }),
+      status({ host: "ru", detail: "brief" }),
+      status({ host: "ru" }),
+    ]);
+    assert.equal(all.online, 1);
+    assert.equal(all.total, 2);
+    assert.equal(all.ok, false);
+    assert.equal(all.results[1].error, "NO_PROBE_REPLY");
+    assert.equal(one.ok, true);
+    assert.equal(one.results[0].readOnly, true);
+    assert.equal(one.results[0].id, "ru");
+    assert.equal(one.results[0].transport, "pool");
+    assert.equal(one.results[0].user, undefined);
+    assert.equal(one.results[0].disk, undefined);
+    assert.equal(full.results[0].os, "Ubuntu 24.04.1 LTS");
+    assert.deepEqual(mock.healthCalls, ["vps-ru"]);
+    assert.equal(mock.briefCalls.length, 2, "overlapping brief calls must share their live probe");
+    for (const { script } of mock.briefCalls) {
+      assert.match(script, /^printf /);
+      assert.doesNotMatch(script, /df |awk |\/proc\/|os-release|getent|whoami/);
+    }
+    await status({ detail: "brief", hosts: ["ru", "ru"] });
+    assert.equal(mock.briefCalls.length, 3, "no cached reply after completion");
+    assert.equal((await status({ detail: "unknown" })).error, "INVALID_ARGS");
+    assert.equal((await status({ host: false })).error, "INVALID_ARGS");
+    assert.equal(mock.briefCalls.length, 3);
+    assert.equal(mock.healthCalls.length, 1);
+    assert.deepEqual(eng.getToolsSchema()[0].inputSchema.properties.detail.enum, ["brief", "full"]);
+  });
+
+  it("SSH brief | a stale selection never redirects work to the remaining VPS or a reused id", async (t) => {
+    const mock = createVirtualFleetSpawn();
+    const config = {
+      enabled: true, hosts: [{ id: "stage", sshHost: "vps-ru" }, { id: "prod", sshHost: "vps-fi" }],
+    };
+    const eng = sshMod.createSshEngine({
+      staticConfig: config, sshBin: "mock-ssh", spawnFn: mock.spawnFn, platform: "win32", disableAutoWarmup: true,
+    });
+    t.after(() => eng.destroy());
+    const select = host => eng.executeTool("ssh_hosts", { action: "use", host });
+    const check = () => eng.executeTool("ssh_exec", { command: "WHOAMI_CHECK" });
+    assert.equal((await select("stage")).activeDefault, "stage");
+    config.hosts[0].attached = false;
+    assert.equal((await check()).error, "HOST_NOT_FOUND");
+    assert.equal((await eng.executeTool("ssh_file", { action: "stat", path: "/tmp/example" })).error, "HOST_NOT_FOUND");
+    config.hosts[0].attached = true;
+    config.hosts[0].sshHost = "vps-de";
+    assert.equal((await check()).error, "HOST_CHANGED");
+    assert.equal((await select(["prod"])).error, "INVALID_ARGS");
+    assert.equal((await eng.executeTool("ssh_hosts", { action: "disconnect", hosts: ["stage"] })).error, "INVALID_ARGS");
+    assert.equal(mock.recordedArgvs.length, 0);
+    assert.equal((await select("stage")).ok, true);
+    const actual = await check();
+    assert.equal(actual.ok, true);
+    assert.match(actual.stdout, /host=vps-de/);
+    assert.equal(mock.spawnCounts["vps-fi"], undefined);
+    config.hosts[0].attached = false;
+    await select("local");
+    assert.equal((await check()).error, "HOST_REQUIRED");
+    assert.equal(mock.spawnCounts["vps-fi"], undefined);
+    await select("auto");
+    assert.match((await check()).stdout, /host=vps-fi/);
+  });
+
   it("validates syntax, EOL conventions, preload bundle, and ZIP manifest", () => {
     const jsFiles = [
       "skills/rudex/ssh-engine/rudex-ssh.js",
@@ -3538,5 +3619,148 @@ describe("Rudex Multi-VPS SSH Fleet (rudex-ssh)", () => {
     } finally {
       engDrop.destroy();
     }
+  });
+
+  it("supports per-chat VPS Off toggle in Agent Tools UI, SSH popover, and hook enforcement", () => {
+    const { rv5BuildChatDockHtml } = require(path.join(REPO_ROOT, "skills", "rudex", "resources", "rudex-v5-ui.js"));
+    const hookSrcPath = path.join(REPO_ROOT, "skills", "rudex", "scripts", "rudex-hook.js");
+    const hosts = [
+      { id: "ru", label: "RU", badge: "RU", sshHost: "ru.example", attached: true, readOnly: false },
+      { id: "fi", label: "FI", badge: "FI", sshHost: "fi.example", attached: true, readOnly: false },
+    ];
+    const htmlOn = rv5BuildChatDockHtml({
+      agentProfile: { enabled: false },
+      defaultProfile: { enabled: false },
+      personaEnabled: false,
+      sshFleetInfo: { enabled: true, showComposerBar: true, activeTarget: "auto", hosts, allHosts: hosts },
+      popoverOpen: true,
+      sshPopoverOpen: true,
+      isRu: true,
+    });
+    assert.ok(htmlOn.includes('data-action="ssh-set-chat-target" data-val="off"'), "Tools and SSH popovers must render VPS off toggle");
+    assert.ok(htmlOn.includes(">Вкл</button>"), "VPS toggle pill must show Вкл when active");
+    assert.ok(htmlOn.includes("Выключить VPS в этом чате"), "SSH popover must show disable VPS option");
+
+    const htmlOff = rv5BuildChatDockHtml({
+      agentProfile: { enabled: false },
+      defaultProfile: { enabled: false },
+      personaEnabled: false,
+      sshFleetInfo: { enabled: true, showComposerBar: true, activeTarget: "off", hosts, allHosts: hosts },
+      popoverOpen: true,
+      sshPopoverOpen: false,
+      isRu: true,
+    });
+    assert.ok(htmlOff.includes("VPS · Выкл"), "Composer SSH pill must indicate VPS · Выкл");
+    assert.ok(htmlOff.includes('data-action="ssh-set-chat-target" data-val="auto"'), "VPS off pill must toggle back to auto");
+    assert.ok(htmlOff.includes("is-muted-off"), "VPS off pill must use muted-off styling");
+    assert.ok(htmlOff.includes(">Выкл</button>"), "VPS toggle pill must show Выкл when disabled");
+
+    // Hook enforcement: __new__ = off suppresses fleet injection, persists to convId on step 0, and denies rudex_ssh PreToolUse
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-ssh-off-"));
+    try {
+      const cfg = { enabled: true, defaultHost: "auto", autoInjectRoster: true, hosts };
+      fs.writeFileSync(path.join(tmp, "rudex_ssh_config.json"), JSON.stringify(cfg), "utf8");
+      fs.writeFileSync(path.join(tmp, "agy_studio_ssh_fleet.flag"), "1:2\n", "utf8");
+      fs.writeFileSync(path.join(tmp, "agy_studio_tool_policy.flag"), "1\n", "utf8");
+      fs.writeFileSync(path.join(tmp, "rudex_ssh_chat_targets.json"), JSON.stringify({ version: 1, targets: { __new__: { target: "off", updatedAt: Date.now() } } }), "utf8");
+      const convId = "11111111-2222-4333-8444-555555555555";
+      const env = Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmp });
+      const runHook = (eventName, payloadObj) => {
+        const res = cp.spawnSync(process.execPath, [hookSrcPath, `--event=${eventName}`], {
+          input: JSON.stringify(payloadObj),
+          encoding: "utf8",
+          env,
+        });
+        assert.equal(res.status, 0, res.stderr);
+        return JSON.parse(res.stdout || "{}");
+      };
+      const ss = runHook("SessionStart", { hookEventName: "SessionStart", conversationId: convId, initialNumSteps: 0 });
+      const ssText = JSON.stringify(ss);
+      assert.equal(ssText.includes("[Rudex Multi-VPS Fleet]"), false, "VPS=off must suppress Multi-VPS Fleet injection");
+      assert.equal(fs.existsSync(path.join(tmp, "agy_studio_ssh_fleet.flag")), true, "Per-chat VPS=off must NOT delete global fleet flag");
+      const savedTargets = JSON.parse(fs.readFileSync(path.join(tmp, "rudex_ssh_chat_targets.json"), "utf8"));
+      assert.equal(savedTargets.targets[convId] && savedTargets.targets[convId].target, "off", "New chat must persist VPS=off under its conversationId");
+
+      const preDeny = runHook("PreToolUse", {
+        hookEventName: "PreToolUse",
+        conversationId: convId,
+        stepIdx: 3,
+        tool_name: "call_mcp_tool",
+        tool_input: { ServerName: "rudex_ssh", ToolName: "ssh_exec", Arguments: { host: "ru", command: "uptime" } },
+      });
+      assert.equal(preDeny.decision, "deny", "PreToolUse must deny rudex_ssh (call_mcp_tool) when chat has VPS=off");
+
+      const preDenyDirect = runHook("PreToolUse", {
+        hookEventName: "PreToolUse",
+        conversationId: convId,
+        stepIdx: 4,
+        tool_name: "mcp_rudex_ssh_ssh_exec",
+        tool_input: { host: "ru", command: "uptime" },
+      });
+      assert.equal(preDenyDirect.decision, "deny", "PreToolUse must deny direct mcp_rudex_ssh_* when chat has VPS=off");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("v6.7.0 engine audit: tracks active one-shot procs for sync tree-kill on destroy, complete MCP annotations & ssh-runner.sh cross-OS PATH", async () => {
+    // 1) MCP tool annotations complete on all 4 tools
+    const engAnno = sshMod.createSshEngine({ staticConfig: { enabled: true, hosts: [] } });
+    try {
+      const tools = engAnno.getToolsSchema();
+      assert.equal(tools.length, 4);
+      for (const tool of tools) {
+        assert.ok(tool.annotations && typeof tool.annotations.title === "string" && tool.annotations.title.length > 0, `${tool.name} missing title`);
+        assert.equal(typeof tool.annotations.readOnlyHint, "boolean", `${tool.name} missing readOnlyHint`);
+        assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name} missing destructiveHint`);
+        assert.equal(typeof tool.annotations.idempotentHint, "boolean", `${tool.name} missing idempotentHint`);
+        assert.equal(typeof tool.annotations.openWorldHint, "boolean", `${tool.name} missing openWorldHint`);
+      }
+      assert.equal(tools.find((x) => x.name === "ssh_hosts").annotations.readOnlyHint, true);
+      assert.equal(tools.find((x) => x.name === "ssh_exec").annotations.destructiveHint, true);
+    } finally {
+      engAnno.destroy();
+    }
+
+    // 2) Active one-shot child process is tracked and force-killed synchronously on destroy({ sync: true })
+    const killedSignals = [];
+    const killFnCalls = [];
+    let resolveSpawned;
+    const spawnedPromise = new Promise((r) => { resolveSpawned = r; });
+    const hangingSpawn = () => {
+      const p = new EventEmitter();
+      p.stdin = new PassThrough();
+      p.stdout = new PassThrough();
+      p.stderr = new PassThrough();
+      p.pid = 424242;
+      p.exitCode = null;
+      p.signalCode = null;
+      p.kill = (sig) => {
+        killedSignals.push(sig || "DEFAULT");
+        p.exitCode = 137;
+        p.emit("close", 137);
+      };
+      resolveSpawned();
+      return p;
+    };
+    const engKill = sshMod.createSshEngine({
+      platform: "linux",
+      staticConfig: { enabled: true, persistentPool: false, hosts: [{ id: "ru", label: "RU", badge: "RU", sshHost: "h", attached: true }] },
+      spawnFn: hangingSpawn,
+      killFn: (pid, sig) => { killFnCalls.push([pid, sig]); },
+    });
+    const pendingExec = engKill.executeTool("ssh_exec", { host: "ru", command: "sleep 60", timeout_ms: 5000 }).catch(() => null);
+    await spawnedPromise;
+    engKill.destroy({ sync: true });
+    await pendingExec;
+    assert.ok(killFnCalls.some(([pid, sig]) => pid === -424242 && sig === "SIGKILL"), `Expected sync SIGKILL to -pid group, got ${JSON.stringify(killFnCalls)}`);
+    assert.ok(killedSignals.includes("SIGKILL"), `Expected proc.kill('SIGKILL'), got ${JSON.stringify(killedSignals)}`);
+
+    // 3) ssh-runner.sh strict LF, no BOM, Homebrew/MacPorts/Linuxbrew/ASDF/snapd PATH
+    const shBytes = fs.readFileSync(path.join(REPO_ROOT, "skills", "rudex", "ssh-engine", "ssh-runner.sh"));
+    assert.equal(shBytes.includes(0x0d), false, "ssh-runner.sh must be strict LF");
+    assert.equal(shBytes[0] === 0xef && shBytes[1] === 0xbb && shBytes[2] === 0xbf, false, "ssh-runner.sh must have no BOM");
+    const shText = shBytes.toString("utf8");
+    assert.ok(shText.includes("/opt/homebrew/bin") && shText.includes("/opt/local/bin") && shText.includes("/var/lib/snapd/snap/bin/*") && shText.includes("ASDF_DATA_DIR"));
   });
 });

@@ -258,6 +258,8 @@ namespace WinPilot
                 }
             }
 
+            if (hwnd != 0)
+                throw new InvalidOperationException("Window closed or has no drawable bounds; full desktop capture refused");
             int vx = NativeWin32.GetSystemMetrics(NativeWin32.SM_XVIRTUALSCREEN);
             int vy = NativeWin32.GetSystemMetrics(NativeWin32.SM_YVIRTUALSCREEN);
             int vw = NativeWin32.GetSystemMetrics(NativeWin32.SM_CXVIRTUALSCREEN);
@@ -709,8 +711,11 @@ namespace WinPilot
             }
 
             int ox, oy;
-            using (Bitmap bmp = CaptureWindowOrRegion(hwnd, out ox, out oy))
+            bool blank;
+            string method;
+            using (Bitmap bmp = CaptureWindowOrRegion(hwnd, out ox, out oy, out blank, out method))
             {
+                if (blank) throw new InvalidOperationException("Cannot sample a blank or unavailable window");
                 using (Bitmap small = new Bitmap(16, 16, PixelFormat.Format32bppArgb))
                 {
                     using (Graphics g = Graphics.FromImage(small))
@@ -995,8 +1000,11 @@ namespace WinPilot
             // Use the exact same capture + HighQualityBilinear ComputeDHash64 pipeline as SaveAnnotatedScreenshotIfChanged
             // so wait_change and screenshot(only_if_changed:true) produce bit-for-bit identical 64-bit hashes (no COLORONCOLOR vs Bilinear drift).
             int ox, oy;
-            using (Bitmap bmp = CaptureWindowOrRegion(hwnd, out ox, out oy))
+            bool blank;
+            string method;
+            using (Bitmap bmp = CaptureWindowOrRegion(hwnd, out ox, out oy, out blank, out method))
             {
+                if (blank) throw new InvalidOperationException("Cannot hash a blank or unavailable window");
                 return ComputeDHash64(bmp);
             }
         }
@@ -1062,74 +1070,85 @@ namespace WinPilot
                     return blankRes;
                 }
 
-                ulong curHash = ComputeDHash64(src);
-                frameHash = FormatDHashHex(curHash);
-                ulong prevHash;
-                if (maxHamming >= 0 && TryParseDHashHex(sinceHash, out prevHash) && HammingDistance64(prevHash, curHash) <= maxHamming)
-                {
-                    unchanged = true;
-                    return null;
-                }
+                return EncodeScreenshotIfChanged(src, ox, oy, rawW, rawH, captureMethod, elements, somOverlay, showGrid,
+                    maxWidth, quality, outPath, includeBase64, saveToDisk, sinceHash, maxHamming, out unchanged, out frameHash);
+            }
+        }
 
-                int srcW = src.Width;
-                int srcH = src.Height;
-                int origW = (captureMethod == "fullscreen_scaled" && rawW > srcW) ? rawW : srcW;
-                int origH = (captureMethod == "fullscreen_scaled" && rawH > srcH) ? rawH : srcH;
-                double bmpScale = 1.0;
-                if (maxWidth > 0 && srcW > maxWidth)
-                {
-                    bmpScale = (double)maxWidth / srcW;
-                }
-                int outW = Math.Max(1, (int)Math.Round(srcW * bmpScale));
-                int outH = Math.Max(1, (int)Math.Round(srcH * bmpScale));
-                double scale = (origW == srcW) ? bmpScale : ((double)outW / origW);
+        // Separate encoding from OS capture so the delta and resize paths can run on memory-only frames.
+        internal static CaptureResult EncodeScreenshotIfChanged(Bitmap src, int ox, int oy, int rawW, int rawH,
+            string captureMethod, List<ElementInfo> elements, bool somOverlay, bool showGrid, int maxWidth,
+            int quality, string outPath, bool includeBase64, bool saveToDisk, string sinceHash, int maxHamming,
+            out bool unchanged, out string frameHash)
+        {
+            unchanged = false;
+            ulong curHash = ComputeDHash64(src);
+            frameHash = FormatDHashHex(curHash);
+            ulong prevHash;
+            if (maxHamming >= 0 && TryParseDHashHex(sinceHash, out prevHash) && HammingDistance64(prevHash, curHash) <= maxHamming)
+            {
+                unchanged = true;
+                return null;
+            }
 
-                bool needsOverlay = showGrid || (somOverlay && elements != null && elements.Count > 0);
-                if (bmpScale >= 0.999 && !needsOverlay)
-                {
-                    // Zero-copy fast path: encode src directly without allocating/redrawing a second Bitmap!
-                    CaptureResult directRes = SaveJpeg(src, ox, oy, origW, origH, srcW, srcH, scale, quality, outPath, includeBase64, "shot", saveToDisk);
-                    directRes.FrameHash = frameHash;
-                    directRes.IsBlankFallback = false;
-                    directRes.CaptureMethod = captureMethod;
-                    return directRes;
-                }
+            int srcW = src.Width;
+            int srcH = src.Height;
+            int origW = (captureMethod == "fullscreen_scaled" && rawW > srcW) ? rawW : srcW;
+            int origH = (captureMethod == "fullscreen_scaled" && rawH > srcH) ? rawH : srcH;
+            double bmpScale = 1.0;
+            if (maxWidth > 0 && srcW > maxWidth)
+            {
+                bmpScale = (double)maxWidth / srcW;
+            }
+            int outW = Math.Max(1, (int)Math.Round(srcW * bmpScale));
+            int outH = Math.Max(1, (int)Math.Round(srcH * bmpScale));
+            double scale = (origW == srcW) ? bmpScale : ((double)outW / origW);
 
-                Bitmap canvas = (bmpScale < 0.999)
-                    ? FastDownscale24(src, outW, outH)
-                    : new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
-                using (canvas)
+            bool needsOverlay = showGrid || (somOverlay && elements != null && elements.Count > 0);
+            if (bmpScale >= 0.999 && !needsOverlay)
+            {
+                // Zero-copy fast path: encode src directly without allocating/redrawing a second Bitmap!
+                CaptureResult directRes = SaveJpeg(src, ox, oy, origW, origH, srcW, srcH, scale, quality, outPath, includeBase64, "shot", saveToDisk);
+                directRes.FrameHash = frameHash;
+                directRes.IsBlankFallback = false;
+                directRes.CaptureMethod = captureMethod;
+                return directRes;
+            }
+
+            Bitmap canvas = (bmpScale < 0.999)
+                ? FastDownscale24(src, outW, outH)
+                : new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
+            using (canvas)
+            {
+                if (bmpScale >= 0.999 || needsOverlay)
                 {
-                    if (bmpScale >= 0.999 || needsOverlay)
+                    using (Graphics g = Graphics.FromImage(canvas))
                     {
-                        using (Graphics g = Graphics.FromImage(canvas))
+                        g.CompositingQuality = CompositingQuality.HighSpeed;
+                        g.SmoothingMode = needsOverlay ? SmoothingMode.AntiAlias : SmoothingMode.HighSpeed;
+                        if (bmpScale >= 0.999)
                         {
-                            g.CompositingQuality = CompositingQuality.HighSpeed;
-                            g.SmoothingMode = needsOverlay ? SmoothingMode.AntiAlias : SmoothingMode.HighSpeed;
-                            if (bmpScale >= 0.999)
-                            {
-                                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                                g.DrawImage(src, 0, 0, outW, outH);
-                            }
+                            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                            g.DrawImage(src, 0, 0, outW, outH);
+                        }
 
-                            if (showGrid)
-                            {
-                                DrawCoordinateGrid(g, ox, oy, origW, origH, outW, outH, scale, 200);
-                            }
+                        if (showGrid)
+                        {
+                            DrawCoordinateGrid(g, ox, oy, origW, origH, outW, outH, scale, 200);
+                        }
 
-                            if (somOverlay && elements != null && elements.Count > 0)
-                            {
-                                DrawSomBadges(g, ox, oy, origW, origH, scale, elements);
-                            }
+                        if (somOverlay && elements != null && elements.Count > 0)
+                        {
+                            DrawSomBadges(g, ox, oy, origW, origH, scale, elements);
                         }
                     }
-
-                    CaptureResult res = SaveJpeg(canvas, ox, oy, origW, origH, outW, outH, scale, quality, outPath, includeBase64, "shot", saveToDisk);
-                    res.FrameHash = frameHash;
-                    res.IsBlankFallback = false;
-                    res.CaptureMethod = captureMethod;
-                    return res;
                 }
+
+                CaptureResult res = SaveJpeg(canvas, ox, oy, origW, origH, outW, outH, scale, quality, outPath, includeBase64, "shot", saveToDisk);
+                res.FrameHash = frameHash;
+                res.IsBlankFallback = false;
+                res.CaptureMethod = captureMethod;
+                return res;
             }
         }
 

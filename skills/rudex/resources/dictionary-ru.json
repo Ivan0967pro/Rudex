@@ -4150,5 +4150,12 @@
   "Markdown artifact width": "Ширина артефакта Markdown",
   "Open the Swarm UI": "Открыть панель роя",
   "Swarm UI": "Панель роя",
-  "Usage limits": "Лимиты использования"
+  "Usage limits": "Лимиты использования",
+  "Preferences": "Предпочтения",
+  "Keyboard Shortcuts": "Сочетания клавиш",
+  "Manage project folders and settings.": "Управление папками и настройками проекта.",
+  "Mcp Tools": "Инструменты MCP",
+  "Select model": "Выбрать модель",
+  "Browse Plugins": "Обзор плагинов",
+  "Search Settings": "Поиск настроек"
 }

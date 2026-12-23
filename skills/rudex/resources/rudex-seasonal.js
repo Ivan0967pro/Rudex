@@ -2154,6 +2154,9 @@ function createAutumnLeavesEngine(opts) {
 
     let needsFixed = false;
     let clipAncestor = null;
+    let hClipAncestor = null;
+    let padLeft = FALL_PAD_X;
+    let padRight = FALL_PAD_X;
     const isAnyVertClipping = (cs) => {
       if (!cs) return false;
       const oy = String(cs.overflowY || "").toLowerCase();
@@ -2161,22 +2164,55 @@ function createAutumnLeavesEngine(opts) {
       return oy === "hidden" || oy === "clip" || oy === "auto" || oy === "scroll" ||
         ov === "hidden" || ov === "clip" || ov === "auto" || ov === "scroll";
     };
+    const isAnyHorizClipping = (cs, node) => {
+      if (cs) {
+        const ox = String(cs.overflowX || "").toLowerCase();
+        const ov = String(cs.overflow || "").toLowerCase();
+        if (ox === "hidden" || ox === "clip" || ox === "auto" || ox === "scroll" ||
+            ov === "hidden" || ov === "clip" || ov === "auto" || ov === "scroll") {
+          return true;
+        }
+      }
+      if (node && typeof node.getAttribute === "function") {
+        if (node.hasAttribute && (node.hasAttribute("data-main-content-body") || node.hasAttribute("data-tiling-pane"))) return true;
+        const tid = String(node.getAttribute("data-testid") || "");
+        if (tid === "conversation-view" || tid === "chat-container") return true;
+      }
+      return false;
+    };
     if (isAnyVertClipping(ocs)) {
       needsFixed = true;
-    } else if (rect && outer.parentElement) {
+    }
+    if (rect && outer.parentElement) {
       const refTop = useCardRim && cardRect ? cardRect.top : rect.top;
+      const refLeft = useCardRim && cardRect ? cardRect.left : rect.left;
+      const refRight = useCardRim && cardRect ? cardRect.right : rect.right;
+      const hasValidHorizRect = Number.isFinite(refLeft) && Number.isFinite(refRight) && refRight > refLeft;
       let anc = outer.parentElement;
-      for (let hop = 0; hop < 4 && anc && anc !== doc.body && anc !== doc.documentElement; hop += 1) {
+      for (let hop = 0; hop < 10 && anc && anc !== doc.body && anc !== doc.documentElement; hop += 1) {
         const acs = safeComputedStyle(anc);
-        if (isAnyVertClipping(acs) && typeof anc.getBoundingClientRect === "function") {
-          try {
-            const ar = anc.getBoundingClientRect();
-            if (ar && ar.height > 0 && ar.top > refTop - 116) {
-              needsFixed = true;
-              clipAncestor = anc;
-              break;
-            }
-          } catch (_e) {}
+        let ar = null;
+        const vertClip = hop < 4 && !needsFixed && isAnyVertClipping(acs);
+        const horizClip = hasValidHorizRect && isAnyHorizClipping(acs, anc);
+        if ((vertClip || horizClip) && typeof anc.getBoundingClientRect === "function") {
+          try { ar = anc.getBoundingClientRect(); } catch (_e) { ar = null; }
+        }
+        if (vertClip && ar && ar.height > 0 && ar.top > refTop - 116) {
+          needsFixed = true;
+          clipAncestor = anc;
+        }
+        if (horizClip && ar && ar.width > 0 && ar.right > ar.left) {
+          // Recover immediately if a prior wide seasonal canvas programmatically scrolled an overflow-x:hidden pane
+          if (acs && String(acs.overflowX || "").toLowerCase() === "hidden" && typeof anc.scrollLeft === "number" && anc.scrollLeft > 0) {
+            try { anc.scrollLeft = 0; } catch (_e) {}
+          }
+          const availL = Math.max(0, Math.floor(refLeft - ar.left));
+          const availR = Math.max(0, Math.floor(ar.right - refRight));
+          if (availL < padLeft || availR < padRight) {
+            padLeft = Math.min(padLeft, availL);
+            padRight = Math.min(padRight, availR);
+            if (!hClipAncestor) hClipAncestor = anc;
+          }
         }
         anc = anc.parentElement;
       }
@@ -2202,6 +2238,9 @@ function createAutumnLeavesEngine(opts) {
       isSplitCard,
       useCardRim,
       clipAncestor,
+      hClipAncestor,
+      padLeft,
+      padRight,
       rL,
       rR,
       cardRL,
@@ -5203,11 +5242,13 @@ function createAutumnLeavesEngine(opts) {
     const originTop = usedCardAnchor && !hasCustomSnowY
       ? Math.round(anchorRect.top - fallTopOffset)
       : Math.round(rect.top - fallTopOffset + ((m && m.snowY) || 0));
+    const padL = m && Number.isFinite(m.padLeft) ? m.padLeft : FALL_PAD_X;
+    const boxLeft = originLeft + (FALL_PAD_X - padL);
     entry.fallOriginLeft = originLeft;
     entry.fallOriginTop = originTop;
-    if (entry.lastFallLeft !== originLeft) {
-      entry.lastFallLeft = originLeft;
-      entry.fallEl.style.left = `${originLeft}px`;
+    if (entry.lastFallLeft !== boxLeft) {
+      entry.lastFallLeft = boxLeft;
+      entry.fallEl.style.left = `${boxLeft}px`;
     }
     if (entry.lastFallTop !== originTop) {
       entry.lastFallTop = originTop;
@@ -5405,22 +5446,36 @@ function createAutumnLeavesEngine(opts) {
     }
 
     const cw = m.w + FALL_PAD_X * 2;
+    const padL = Number.isFinite(m.padLeft) ? m.padLeft : FALL_PAD_X;
+    const padR = Number.isFinite(m.padRight) ? m.padRight : FALL_PAD_X;
+    const boxW = m.w + padL + padR;
+    const clippedX = padL < FALL_PAD_X || padR < FALL_PAD_X;
     const ch = getFallCanvasHeight();
     const fallTopOffset = getFallTopOffset();
     const dpr = getDpr();
+
+    if (resizeObserver && entry.observedHClip !== (m.hClipAncestor || null)) {
+      if (entry.observedHClip) {
+        try { resizeObserver.unobserve(entry.observedHClip); } catch (_e) {}
+      }
+      entry.observedHClip = m.hClipAncestor || null;
+      if (entry.observedHClip && entry.observedHClip !== entry.outer && entry.observedHClip !== entry.card) {
+        try { resizeObserver.observe(entry.observedHClip); } catch (_e) {}
+      }
+    }
 
     if (entry.fallEl && entry.fallEl.style) {
       entry.fallEl.style.transition = "";
       entry.fallEl.style.opacity = "";
       if (entry.fixedMode) {
         entry.fallEl.style.position = "fixed";
-        entry.fallEl.style.width = `${cw}px`;
+        entry.fallEl.style.width = `${boxW}px`;
         entry.fallEl.style.height = `${ch}px`;
         // Keep strictly below headers (z=30) & dropdown menus/submenus/popovers (z>=20..50)
         entry.fallEl.style.zIndex = "12";
         entry.fallEl.style.pointerEvents = "none";
         entry.fallEl.style.contain = "layout";
-        entry.fallEl.style.overflow = "visible";
+        entry.fallEl.style.overflow = clippedX ? "hidden" : "visible";
         entry.lastModalCheckAt = 0;
         entry.fixedPosDirty = true;
         entry.lastFallLeft = undefined;
@@ -5430,15 +5485,22 @@ function createAutumnLeavesEngine(opts) {
         ensureRelativePosition(entry.outer, "savedOuterPos", entry);
         entry.fallEl.style.position = "absolute";
         entry.fallEl.style.display = "";
-        // Compensate CSS padding-box origin of position:absolute inside bordered outer element
-        entry.fallEl.style.left = `${Math.round((m.xOffset || 0) - (m.outerBL || 0) - FALL_PAD_X)}px`;
+        // Compensate CSS padding-box origin of position:absolute inside bordered outer element,
+        // while clamping horizontal overhang strictly inside narrow/split panes so scrollWidth NEVER grows!
+        entry.fallEl.style.left = `${Math.round((m.xOffset || 0) - (m.outerBL || 0) - padL)}px`;
         entry.fallEl.style.top = `${Math.round(-fallTopOffset + (m.snowY || 0) - (m.outerBT || 0))}px`;
-        entry.fallEl.style.width = `${cw}px`;
+        entry.fallEl.style.width = `${boxW}px`;
         entry.fallEl.style.height = `${ch}px`;
         entry.fallEl.style.zIndex = "8";
         entry.fallEl.style.pointerEvents = "none";
         entry.fallEl.style.contain = "layout";
-        entry.fallEl.style.overflow = "visible";
+        entry.fallEl.style.overflow = clippedX ? "hidden" : "visible";
+      }
+    }
+    if (entry.fallCanvas && entry.fallCanvas.style) {
+      const nextMarginL = padL < FALL_PAD_X ? `${-(FALL_PAD_X - padL)}px` : "";
+      if (entry.fallCanvas.style.marginLeft !== nextMarginL) {
+        entry.fallCanvas.style.marginLeft = nextMarginL;
       }
     }
 
@@ -5531,6 +5593,7 @@ function createAutumnLeavesEngine(opts) {
       lastModalCovered: false,
       savedOuterPos: null,
       savedCardPos: null,
+      observedHClip: null,
       inputHandler: null,
       keyHandler: null,
       compEndHandler: null,
@@ -5643,7 +5706,11 @@ function createAutumnLeavesEngine(opts) {
       if (entry.card && entry.card !== outer) {
         try { resizeObserver.unobserve(entry.card); } catch (_e) {}
       }
+      if (entry.observedHClip && entry.observedHClip !== outer && entry.observedHClip !== entry.card) {
+        try { resizeObserver.unobserve(entry.observedHClip); } catch (_e) {}
+      }
     }
+    entry.observedHClip = null;
     if (intersectionObserver) {
       try { intersectionObserver.unobserve(outer); } catch (_e) {}
     }
@@ -5862,7 +5929,12 @@ function createAutumnLeavesEngine(opts) {
               continue;
             }
             targets.forEach((st) => {
-              if (st.card === el) markResized(st, roEntry, true);
+              if (st.card === el) {
+                markResized(st, roEntry, true);
+              } else if (st.observedHClip === el) {
+                st.metricsDirty = true;
+                if (st.fixedMode) st.fixedPosDirty = true;
+              }
             });
           }
           if (reducedMotion && active) {

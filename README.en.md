@@ -5,7 +5,7 @@
   <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.6.2-d97757?style=flat-square" alt="Version 6.6.2" height="20" />
+    <img src="https://img.shields.io/badge/version-6.7.0-d97757?style=flat-square" alt="Version 6.7.0" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -23,11 +23,13 @@
     <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v662">v6.6.2</a> · <a href="#whats-new-in-v661">v6.6.1</a> · <a href="#whats-new-in-v660">v6.6.0</a>
+    <a href="#whats-new-in-v670">v6.7.0</a> · <a href="#whats-new-in-v662">v6.6.2</a> · <a href="#whats-new-in-v661">v6.6.1</a> · <a href="#whats-new-in-v660">v6.6.0</a>
   </p>
 </div>
 
 ---
+
+**[Project map](docs/START.md)** · [Codex](skills/rudex-codex/SKILL.md) · [Desktop](skills/rudex-pc/SKILL.md) · [Android](skills/rudex-phone/SKILL.md) · [SSH](skills/rudex-ssh/SKILL.md)
 
 ## Highlights
 
@@ -45,7 +47,7 @@
 
 ## Installation
 
-> **Zero MCP servers out of the box (strict opt-in):** fresh installs leave `rudex_pc`, `rudex_phone`, and `rudex_ssh` disabled (`enabled: false`, no `mcp_config.json` written). UI language defaults to **English** on non-Russian systems automatically. Pass `node skills/rudex/scripts/install.js --ui-only` to force all MCP bridges off even when upgrading. See [SECURITY.md](SECURITY.md) for threat model, network hosts, decoded `hooks.json` loader, and `SHA-256` verification.
+> **Zero MCP servers out of the box (strict opt-in):** fresh installs leave `rudex_pc`, `rudex_phone`, `rudex_ssh`, and `rudex_codex` disabled (`enabled: false`, no `mcp_config.json` written). UI language defaults to **English** on non-Russian systems automatically. Pass `node skills/rudex/scripts/install.js --ui-only` to force all MCP bridges off even when upgrading. See [SECURITY.md](SECURITY.md) for threat model, network hosts, decoded `hooks.json` loader, and `SHA-256` verification.
 
 ### Windows 10 / 11 (PowerShell)
 
@@ -122,7 +124,7 @@ Three optional MCP bridges (**all disabled by default**; enable individually in 
 - **`rudex-ssh`** — manage multiple VPS servers inside one chat via system OpenSSH (parallel multi-host `ssh_exec`, exact-match file edit/diff, two-phase streaming `vps → vps` transfers with pre-rename `SHA-256`, per-host Read-Only). Supports 3 onboarding flows: one-shot password-to-Ed25519 setup (passwords are never saved), short `RDXVPS1:` pairing token with `known_hosts` verification, or SSH key / command import.
 
 ### 7. RU ↔ EN Localization & Zero-Token Thinking Translator
-First launch follows your OS/Electron locale (`en` for all non-Russian locales, `ru` for `ru*`), switchable live with `Ctrl+Alt+L` — covering 4,152 dictionary entries, 512 dynamic rules, and native Electron menus/tray/dialogs/notifications. An optional toggle translates agent `Thinking` blocks without spending model tokens, backed by Google Translate (with pre-send secret masking) or local **LibreTranslate** (`127.0.0.1`).
+First launch follows your OS/Electron locale (`en` for all non-Russian locales, `ru` for `ru*`), switchable live with `Ctrl+Alt+L` — covering 4,159 dictionary entries, 513 dynamic rules, and native Electron menus/tray/dialogs/notifications. An optional toggle translates agent `Thinking` blocks without spending model tokens, backed by Google Translate (with pre-send secret masking) or local **LibreTranslate** (`127.0.0.1`).
 
 ### 8. Clean Voice Input & Safe Rollback
 Voice dictation stays locked to native Antigravity (`native`) with zero audio-graph interference unless you enable one of 5 opt-in tweaks (BCP-47 language hint, verbatim mode, fast finalize, recording timer pill, IT-term auto-replace). Before patching, Rudex backs up the untouched `resources/app.asar.orig-<version>`, checks every patched script with `vm.Script`, survives official Antigravity updates via `versionGuard` and background recovery hooks, and fully restores stock state on uninstall.
@@ -139,14 +141,14 @@ Open **Rudex Studio** with `Ctrl+Alt+P` (`Cmd+Alt+P` on macOS). Every module is 
 - **Appearance, Themes & Fonts:** 19 themes, custom color overrides (background, sidebar, cards, borders, text, accent), 4 mixable UI styles (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`), 6 corner radius presets (`0px` sharp → `pill`/`editorial`), blur/opacity/border controls, 6 font slots, 8 font pairings, optional Google Fonts *(off by default)*, independent app/studio/widget scaling, custom greeting & composer placeholder, hide 11 built-in UI blocks, Zen UI (`Ctrl+Alt+H`), named profiles, JSON import/export, Undo/Redo.
 - **Wallpapers & Visual Effects:** Image, GIF, and video wallpapers with recent galleries, 13 built-in gradients (`linear`/`radial`/`mesh`), crop/rotate/flip/zoom (`Ctrl + wheel`), video speed, opacity/blur/brightness/contrast/saturation/vignette, automatic `WebContentsView` browser cutout, Canvas2D snow (4 palettes) and autumn leaves (5 shapes, 4 palettes) with FPS limit (`Auto 30/60`, `30`, `60`, `max`) and background-window pause.
 - **Element Inspector (`Ctrl+Alt+E`):** Target any DOM block for color, background/opacity, border, radius, typography, padding/margin, alignment, shadow, drag/pixel offset, rename, or hide; pause all or emergency reset (`Ctrl+Alt+Shift+R`).
-- **Widgets & Quotas:** Mini status/TPS pill with 6 skins (`glass`, `claude`, `island`, `minimal`, `solid`, `neon`), `inline-header` / top-center / free positioning, smart collision avoidance (including Split View), multi-window indicator (`+N`), RPC-backed 5h & weekly quota card (`Gemini`, `Claude / GPT`) with docked/embedded/floating modes and interactive Screen Map.
+- **Widgets & Quotas:** Mini status/TPS pill with 6 skins (`glass`, `claude`, `island`, `minimal`, `solid`, `neon`), `inline-header` / top-center / free positioning, smart collision avoidance (including Split View), multi-window indicator (`+N`), RPC-backed 5h & weekly quota card (`Gemini`, `Claude / GPT`) with docked/embedded/floating modes and 1-click UI integration.
 - **Chat, Drafts & Screenshots:** Mid-turn Live Edits (text, files, screenshots, voice), per-chat & New Chat persistent drafts, 20-item send history with attachments, full ZIP chat export, built-in screenshot annotator (`Ctrl+Alt+S`) with Undo/Redo, clickable task-done and quota-reset desktop notifications *(when-closed notifications off by default)*.
 - **Voice Input:** Locked native Antigravity streaming engine (`native`) with 5 opt-in options *(all off by default)*: BCP-47 language preference, verbatim mode, fast finalize, recording timer indicator, and IT-term replacement.
 - **Agent & AGY Workshop:** Per-chat Agent Console (`Ctrl+Alt+A`) and isolated chat persona, reusable profiles, `cautious` / `readonly` `PreToolUse` policy modes, visual viewer/editor for **Rules**, **Skills**, **MCP**, and **Hooks**.
 - **PC Control (`rudex-pc`, opt-in):** Background window/app/process/clipboard/volume control, Windows UIA3/OCR and background capture (`allowHostShell: false` by default), `desktop_paint`, optional `rudex-motion.js` CLI, preview Unix backend `rudex-pc-unix.js`.
 - **Android ADB (`rudex-phone`, opt-in):** Loopback (`127.0.0.1:5037`) TCP smartsocket over USB/Wi-Fi, persistent shell pool, compact UI tree with `@eN` TTL cache, inline JPEG/PNG screenshots, batched DSL scripts, octal-checked file transfer, `readOnly` mode.
 - **Multi-VPS SSH (`rudex-ssh`, opt-in):** Parallel `ssh_exec`, persistent OpenSSH pooling, safe read/write/edit/diff/grep in `ssh_file`, two-phase `vps → vps` transfer with pre-rename `SHA-256`, per-host/global Read-Only & danger guards, secret redaction, 3 onboarding modes.
-- **Localization & Translation:** Auto OS locale detection (`agy_locale.json`), instant `RU ↔ EN` switch (`Ctrl+Alt+L`), 4,152 entries + 512 dynamic rules, Electron shell translation, opt-in zero-token translation of `Thinking` and progress labels (Google Translate with redaction or local LibreTranslate).
+- **Localization & Translation:** Auto OS locale detection (`agy_locale.json`), instant `RU ↔ EN` switch (`Ctrl+Alt+L`), 4,159 entries + 513 dynamic rules, Electron shell translation, opt-in zero-token translation of `Thinking` and progress labels (Google Translate with redaction or local LibreTranslate).
 - **Lifecycle & Diagnostics:** 1-command cross-OS install/uninstall, `--dry-run` preview on both installer and uninstaller, `--ui-only` mode, `SHA256SUMS.txt`-verified in-app updates, post-update auto-repatch & `versionGuard`, tombstone flag (`rudex_uninstalled.flag`), and privacy-redacted JSON diagnostic snapshot.
 
 </details>
@@ -241,6 +243,14 @@ Before touching anything, the installer preserves `app.asar.orig-<version>`. Run
 </details>
 
 ---
+
+## What's New in v6.7.0
+
+- **Seamless Antigravity post-update recovery (v2.43.0+)** — automatic one-shot handover restart after NSIS/Squirrel updates plus fixed Windows Toast notifications (`electron.app.Antigravity` / `-STA` / fallback).
+- **Antigravity v2.43.0 compatibility & all 19 themes** — split `Settings → Usage` support, WCV backdrop sync with zero black boxes across theme/wallpaper switches, File Viewer / CSV / sandboxed iframe guards, `BaseWindow`+`WebContentsView` support, and full MCP annotations for Auto mode.
+- **Narrow / split-pane layout fix** — fixed left-side chat & composer clipping behind the sidebar (`rudex-seasonal.js` horizontal clamping + composer footer shrinking across all 4 UI styles and 19 themes).
+- **Clean composer without Tab predictions** — completely removed Tab next-message suggestions (per-chat drafts and last-20 history preserved), plus fixed Reset All defaults and Studio contrast.
+- **Studio → Agent → Codex, `guide.js` & cross-OS engines** — opt-in Codex link (`codex_consult` / `codex_queue`), `guide.js` search + `--health`, faster PC/Android/SSH status checks, clean `rudex_ssh` teardown with zero leftover processes, and improved IT-term dictation cleanup.
 
 ## What's New in v6.6.2
 

@@ -110,25 +110,34 @@ function killSpawnedTree(proc, opts = {}) {
   if (!proc) return;
   const plat = opts.platform || process.platform;
   const isReal = Boolean(opts.isRealSpawn);
+  const sync = Boolean(opts.sync);
   const killFn = typeof opts.killFn === "function" ? opts.killFn : process.kill;
   const pid = typeof proc.pid === "number" && proc.pid > 0 ? proc.pid : 0;
+  const alive = proc.exitCode === null && proc.signalCode === null;
   if ((isReal || typeof opts.killFn === "function") && pid) {
     if (plat === "win32") {
-      try {
-        const tk = cp.spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-        tk.on("error", () => {});
-        if (typeof tk.unref === "function") tk.unref();
-      } catch {}
+      if (isReal && alive) {
+        try {
+          if (sync) {
+            cp.spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 1500 });
+          } else {
+            const tk = cp.spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+            tk.on("error", () => {});
+            if (typeof tk.unref === "function") tk.unref();
+          }
+        } catch {}
+      }
     } else {
       // Kill the entire POSIX process group so ProxyJump (-J) sub-ssh children are reaped
+      const firstSig = sync ? "SIGKILL" : "SIGTERM";
       let groupKilled = false;
       try {
-        killFn(-pid, "SIGTERM");
+        killFn(-pid, firstSig);
         groupKilled = true;
       } catch {
-        try { killFn(pid, "SIGTERM"); } catch {}
+        try { killFn(pid, firstSig); } catch {}
       }
-      if (opts.escalateSigkill) {
+      if (!sync && opts.escalateSigkill) {
         const delayMs = clampInt(opts.sigkillDelayMs, 50, 5000, 400);
         const kt = setTimeout(() => {
           if (groupKilled) {
@@ -140,7 +149,7 @@ function killSpawnedTree(proc, opts = {}) {
       }
     }
   }
-  try { proc.kill(); } catch {}
+  try { proc.kill(sync ? "SIGKILL" : undefined); } catch {}
 }
 
 function utf8HeadEnd(buf, maxLen) {
@@ -628,7 +637,7 @@ function detectSshBinary(opts = {}) {
     }
     return "ssh.exe";
   }
-  for (const cand of ["/usr/bin/ssh", "/usr/local/bin/ssh", "/opt/homebrew/bin/ssh"]) {
+  for (const cand of ["/usr/bin/ssh", "/usr/local/bin/ssh", "/opt/homebrew/bin/ssh", "/opt/local/bin/ssh", "/home/linuxbrew/.linuxbrew/bin/ssh"]) {
     try {
       if (fsMod.existsSync(cand)) return cand;
     } catch {}
@@ -659,7 +668,7 @@ function detectSshKeygenBinary(opts = {}) {
       localApp ? path.join(localApp, "Programs", "Git", "usr", "bin", "ssh-keygen.exe") : ""
     );
   } else {
-    cands.push("/usr/bin/ssh-keygen", "/usr/local/bin/ssh-keygen", "/opt/homebrew/bin/ssh-keygen");
+    cands.push("/usr/bin/ssh-keygen", "/usr/local/bin/ssh-keygen", "/opt/homebrew/bin/ssh-keygen", "/opt/local/bin/ssh-keygen", "/home/linuxbrew/.linuxbrew/bin/ssh-keygen");
   }
   for (const cand of cands) {
     if (!cand) continue;
@@ -2869,11 +2878,13 @@ class PersistentSshWorker {
     }
     if (p) {
       if (optsClose.forceTreeKill) {
+        try { if (p.stdin && !p.stdin.destroyed) p.stdin.destroy(); } catch {}
         killSpawnedTree(p, {
           platform: (this.opts && this.opts.platform) || process.platform,
           isRealSpawn: Boolean(this.opts && this.opts.isRealSpawn),
           killFn: this.opts && this.opts.killFn,
           escalateSigkill: true,
+          sync: Boolean(optsClose.sync),
           sigkillDelayMs: this.opts && this.opts.sigkillDelayMs,
         });
       } else {
@@ -3196,10 +3207,26 @@ function createSshEngine(opts = {}) {
   let cachedConfig = null;
   let cachedMtime = -1;
   let sessionDefaultHost = ""; // in-memory override from ssh_hosts(action:"use")
+  let sessionHostSignature = "";
   let destroyed = false;
   const pendingHealth = new Map();
   const workersByHost = new Map(); // hostId -> PersistentSshWorker[]
   const detachedWorkers = new Set(); // busy workers retired on hostSignature change
+  const activeProcs = new Set(); // active one-shot / streaming transfer child processes
+  const trackChildProc = (proc) => {
+    if (!proc) return proc;
+    activeProcs.add(proc);
+    const untrack = () => activeProcs.delete(proc);
+    if (typeof proc.once === "function") {
+      proc.once("close", untrack);
+      proc.once("exit", untrack);
+      proc.once("error", untrack);
+    } else if (typeof proc.on === "function") {
+      proc.on("close", untrack);
+      proc.on("error", untrack);
+    }
+    return proc;
+  };
   const waitQueuesByHost = new Map(); // hostId -> Array<waiter>
   const nonPosixHosts = new Set();
   const noPosixShHosts = new Set();
@@ -3272,18 +3299,23 @@ function createSshEngine(opts = {}) {
     }
   };
 
-  const exitControlMasterBestEffort = (entry) => {
+  const exitControlMasterBestEffort = (entry, sync = false) => {
     if (platform === "win32" || !entry || !entry.controlPath || !entry.target) return;
     try {
       if (!fsMod.existsSync(entry.controlPath)) return;
-      const p = spawnFn(sshBin, [
+      const cmArgs = [
         "-O", "exit",
         "-S", entry.controlPath,
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=2",
         "-o", "LogLevel=ERROR",
         "--", entry.target,
-      ], { stdio: "ignore", windowsHide: true, shell: false });
+      ];
+      if (sync && spawnFn === cp.spawn) {
+        cp.spawnSync(sshBin, cmArgs, { stdio: "ignore", windowsHide: true, shell: false, timeout: 1000 });
+        return;
+      }
+      const p = spawnFn(sshBin, cmArgs, { stdio: "ignore", windowsHide: true, shell: false });
       if (p && typeof p.on === "function") p.on("error", () => {});
       if (p && typeof p.unref === "function") p.unref();
     } catch {}
@@ -3332,21 +3364,25 @@ function createSshEngine(opts = {}) {
     void reason;
   };
 
-  const disconnectHost = (hostId) => {
+  const disconnectHost = (hostId, disconnectOpts = {}) => {
     pendingHealth.clear();
+    const closeOpts = disconnectOpts && disconnectOpts.forceTreeKill
+      ? { forceTreeKill: true, sync: Boolean(disconnectOpts.sync) }
+      : undefined;
+    const syncCm = Boolean(disconnectOpts && disconnectOpts.sync);
     let closed = 0;
     if (!hostId || hostId === "all" || hostId === "*") {
       for (const hid of Array.from(waitQueuesByHost.keys())) flushWaiters(hid, "disconnect");
       for (const list of workersByHost.values()) {
-        for (const w of list) { w.close(); closed += 1; }
+        for (const w of list) { w.close(closeOpts); closed += 1; }
       }
       workersByHost.clear();
       for (const dw of Array.from(detachedWorkers)) {
-        dw.close();
+        dw.close(closeOpts);
         closed += 1;
       }
       detachedWorkers.clear();
-      for (const entry of controlMastersByHost.values()) exitControlMasterBestEffort(entry);
+      for (const entry of controlMastersByHost.values()) exitControlMasterBestEffort(entry, syncCm);
       controlMastersByHost.clear();
       nonPosixHosts.clear();
       noPosixShHosts.clear();
@@ -3354,18 +3390,18 @@ function createSshEngine(opts = {}) {
     }
     flushWaiters(hostId, "disconnect");
     const list = workersByHost.get(hostId) || [];
-    for (const w of list) { w.close(); closed += 1; }
+    for (const w of list) { w.close(closeOpts); closed += 1; }
     workersByHost.delete(hostId);
     for (const dw of Array.from(detachedWorkers)) {
       if (dw.host && dw.host.id === hostId) {
-        dw.close();
+        dw.close(closeOpts);
         detachedWorkers.delete(dw);
         closed += 1;
       }
     }
     const cmEntry = controlMastersByHost.get(hostId);
     if (cmEntry) {
-      exitControlMasterBestEffort(cmEntry);
+      exitControlMasterBestEffort(cmEntry, syncCm);
       controlMastersByHost.delete(hostId);
     }
     nonPosixHosts.delete(hostId);
@@ -3391,10 +3427,23 @@ function createSshEngine(opts = {}) {
   }, 60000);
   if (idleTimer && typeof idleTimer.unref === "function") idleTimer.unref();
 
-  const destroy = () => {
+  const destroy = (destroyOpts = {}) => {
     destroyed = true;
     clearInterval(idleTimer);
-    disconnectHost("all");
+    const sync = Boolean(destroyOpts && destroyOpts.sync);
+    disconnectHost("all", { forceTreeKill: true, sync });
+    for (const proc of Array.from(activeProcs)) {
+      activeProcs.delete(proc);
+      try { if (proc.stdin && !proc.stdin.destroyed) proc.stdin.destroy(); } catch {}
+      killSpawnedTree(proc, {
+        platform,
+        isRealSpawn: spawnFn === cp.spawn,
+        killFn: opts.killFn,
+        escalateSigkill: true,
+        sync,
+        sigkillDelayMs: opts.sigkillDelayMs,
+      });
+    }
   };
 
   const runOneShotRaw = (host, cfg, remoteCmd, runOpts = {}) => {
@@ -3405,12 +3454,12 @@ function createSshEngine(opts = {}) {
     const maxCap = runOpts.rawBuffer ? (runOpts.maxBytes || HARD_TRANSFER_MAX_BYTES) : Math.max(HARD_MAX_OUTPUT_BYTES * 2, (runOpts.maxBytes || DEFAULT_MAX_OUTPUT_BYTES) * 2);
 
     return new Promise((resolve, reject) => {
-      const proc = spawnFn(sshBin, args, {
+      const proc = trackChildProc(spawnFn(sshBin, args, {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         shell: false,
         detached: platform !== "win32",
-      });
+      }));
       const outChunks = [];
       const errChunks = [];
       let outLen = 0;
@@ -3942,9 +3991,13 @@ function createSshEngine(opts = {}) {
     return lines.join("\n");
   };
 
-  const probeSingleHost = async (host, cfg, timeoutMs = 10000) => {
+  const probeSingleHost = async (host, cfg, timeoutMs = 10000, detail = "full") => {
     const t0 = Date.now();
-    const probeScript = [
+    // A live shell round-trip, without the inventory subprocesses or account details.
+    // Keep the marker separate from arbitrary login banners and require a successful exit.
+    const brief = detail === "brief";
+    const marker = "__RUDEX_STATUS_OK__";
+    const probeScript = brief ? `printf '%s\\n' '${marker}'` : [
       'os=$(. /etc/os-release 2>/dev/null && printf "%s" "${PRETTY_NAME:-$NAME}" || uname -sr 2>/dev/null || echo unknown)',
       'arch=$(uname -m 2>/dev/null || echo unknown)',
       'read hn </proc/sys/kernel/hostname 2>/dev/null || hn=$(hostname 2>/dev/null || echo unknown)',
@@ -3962,6 +4015,14 @@ function createSshEngine(opts = {}) {
     try {
       const r = await execScriptOnHost(host, cfg, probeScript, { timeoutMs, idempotent: true });
       const latencyMs = Date.now() - t0;
+      if (brief) {
+        const ok = r.exitCode === 0 && String(r.stdout || "").split(/\r?\n/).includes(marker);
+        return {
+          ok, id: host.id, badge: host.badge, readOnly: Boolean(cfg.readOnlyAll || host.readOnly),
+          latencyMs, transport: r.transport,
+          error: ok ? "" : r.exitCode === 0 ? "NO_PROBE_REPLY" : `exit ${r.exitCode}`,
+        };
+      }
       const kv = {};
       for (const line of String(r.stdout || "").split(/\r?\n/)) {
         const eq = line.indexOf("=");
@@ -3991,10 +4052,8 @@ function createSshEngine(opts = {}) {
       return {
         ok: false,
         id: host.id,
-        label: host.label,
+        ...(!brief && { label: host.label, sshHost: host.sshHost, attached: host.attached }),
         badge: host.badge,
-        sshHost: host.sshHost,
-        attached: host.attached,
         readOnly: Boolean(cfg.readOnlyAll || host.readOnly),
         latencyMs: Date.now() - t0,
         error: redactSecrets(err && err.message ? err.message : "PROBE_FAILED"),
@@ -4004,13 +4063,30 @@ function createSshEngine(opts = {}) {
 
   const resolveEffectiveHost = (cfg, requestedHost, optsResolve = {}) => {
     const attached = cfg.hosts.filter((h) => h.attached !== false);
+    if (requestedHost != null && typeof requestedHost !== "string") {
+      return { ok: false, error: "INVALID_ARGS", message: "Pass an explicit host name or omit 'host'." };
+    }
     if (requestedHost && String(requestedHost).trim()) {
       return resolveHostQuery(cfg.hosts, requestedHost, optsResolve);
     }
     const def = sessionDefaultHost || cfg.defaultHost || "auto";
-    if (def && def !== "auto" && def !== "local") {
+    if (def === "local") {
+      return { ok: false, error: "HOST_REQUIRED", message: "Local work is selected. Use local tools or specify the intended remote 'host'." };
+    }
+    if (def && def !== "auto") {
       const found = attached.find((h) => h.id === def);
-      if (found) return { ok: true, host: found };
+      if (found) {
+        if (sessionHostSignature && hostSigOf(found, cfg) !== sessionHostSignature) {
+          return { ok: false, error: "HOST_CHANGED", message: `Connection settings changed for '${def}'. Verify the target and pass 'host' explicitly or select it again.` };
+        }
+        return { ok: true, host: found };
+      }
+      // Another VPS becoming the only attached host does not make it the selected one.
+      return {
+        ok: false, error: "HOST_NOT_FOUND",
+        message: `Selected host '${def}' is no longer attached. Pass an explicit 'host' or select another with ssh_hosts(action:'use').`,
+        available: attached.map((h) => ({ id: h.id, label: h.label, badge: h.badge })),
+      };
     }
     if (attached.length === 1) {
       return { ok: true, host: attached[0] };
@@ -4027,11 +4103,11 @@ function createSshEngine(opts = {}) {
 
   // Only share simultaneous status requests. No TTL, no cached shell results.
   // Include all effective connection options to isolate reloads of the same host ID.
-  const readHealth = async (host, cfg, timeoutMs) => {
-    const key = JSON.stringify([host, { ...cfg, hosts: undefined }, timeoutMs]);
+  const readHealth = async (host, cfg, timeoutMs, detail) => {
+    const key = JSON.stringify([host, { ...cfg, hosts: undefined }, timeoutMs, detail]);
     let job = pendingHealth.get(key);
     if (!job) {
-      job = probeSingleHost(host, cfg, timeoutMs);
+      job = probeSingleHost(host, cfg, timeoutMs, detail);
       pendingHealth.set(key, job);
     }
     try {
@@ -4060,6 +4136,12 @@ function createSshEngine(opts = {}) {
       return { ok: true, count: history.length, entries: history.slice(-limit) };
     }
 
+    if (action === "disconnect" || action === "use") {
+      if (args.hosts != null || (args.host != null && typeof args.host !== "string")) {
+        return { ok: false, error: "INVALID_ARGS", message: "This operation takes a single 'host'." };
+      }
+    }
+
     if (action === "disconnect") {
       let targetId = "all";
       if (args.host && String(args.host).toLowerCase() !== "all") {
@@ -4075,11 +4157,13 @@ function createSshEngine(opts = {}) {
       const q = cleanSingleLine(args.host || "", 80).toLowerCase();
       if (!q || q === "auto" || q === "local") {
         sessionDefaultHost = q || "auto";
+        sessionHostSignature = "";
         return { ok: true, activeDefault: sessionDefaultHost };
       }
       const res = resolveHostQuery(cfg.hosts, q, { onlyAttached: true });
       if (!res.ok) return res;
       sessionDefaultHost = res.host.id;
+      sessionHostSignature = hostSigOf(res.host, cfg);
       return {
         ok: true,
         activeDefault: res.host.id,
@@ -4088,6 +4172,9 @@ function createSshEngine(opts = {}) {
     }
 
     const resolveHostsTargets = () => {
+      if (args.host != null && (typeof args.host !== "string" || !args.host.trim())) {
+        return { ok: false, error: "INVALID_ARGS", message: "Pass a non-empty 'host', or omit it to target the attached fleet." };
+      }
       if (args.host && String(args.host).toLowerCase() !== "all") {
         const r = resolveHostQuery(cfg.hosts, args.host, { onlyAttached: !args.include_detached });
         return r.ok ? { ok: true, targets: [r.host] } : r;
@@ -4142,6 +4229,10 @@ function createSshEngine(opts = {}) {
       if (!cfg.enabled && !opts.allowWhenDisabled) {
         return { ok: false, error: "SSH_FLEET_DISABLED", message: "Rudex Multi-VPS (SSH Fleet) is disabled in Rudex Studio -> Агент -> Серверы (VPS)." };
       }
+      const detail = args.detail === undefined ? "full" : args.detail;
+      if (detail !== "full" && detail !== "brief") {
+        return { ok: false, error: "INVALID_ARGS", message: "Use detail 'brief' or 'full'." };
+      }
       const tr = resolveHostsTargets();
       if (!tr.ok) return tr;
       const targets = tr.targets;
@@ -4149,14 +4240,15 @@ function createSshEngine(opts = {}) {
         return { ok: true, enabled: cfg.enabled, online: 0, total: 0, results: [], summary: "No attached VPS hosts configured." };
       }
       const timeoutMs = clampInt(args.timeout_ms, 2000, 30000, Math.max(8000, (cfg.connectTimeoutSec + 3) * 1000));
-      const results = await Promise.all(targets.map((h) => readHealth(h, cfg, timeoutMs)));
+      const results = await Promise.all(targets.map((h) => readHealth(h, cfg, timeoutMs, detail)));
       const online = results.filter((r) => r.ok).length;
-      const summary = results.map((r) => (
-        r.ok
+      const summary = results.map((r) => {
+        if (detail === "brief") return `[${r.badge}] ${r.id} ${r.ok ? "OK" : "FAIL"} ${r.latencyMs}ms${r.error ? " · " + r.error : ""}`;
+        return r.ok
           ? `[${r.badge}] OK ${r.latencyMs}ms · ${r.os || r.hostname}${r.load ? ` · load ${r.load}` : ""}${r.memory ? ` · RAM ${r.memory}` : ""}${r.disk ? ` · Disk ${r.disk}` : ""}`
-          : `[${r.badge}] FAIL ${r.latencyMs}ms · ${r.error}`
-      )).join("\n");
-      return { ok: online === results.length, online, total: results.length, results, summary };
+          : `[${r.badge}] FAIL ${r.latencyMs}ms · ${r.error}`;
+      }).join("\n");
+      return { ok: online === results.length, online, total: results.length, results, summary, ...(detail === "brief" && { detail }) };
     }
 
     if (action !== "list") {
@@ -5755,7 +5847,7 @@ function createSshEngine(opts = {}) {
       let res;
       try {
         res = await new Promise((resolve, reject) => {
-          const proc = spawnFn(sshBin, baseArgs.concat([buildOneShotShCommand(recvScript)]), { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" });
+          const proc = trackChildProc(spawnFn(sshBin, baseArgs.concat([buildOneShotShCommand(recvScript)]), { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" }));
           let out = "";
           let err = "";
           let bytes = 0;
@@ -5946,7 +6038,7 @@ function createSshEngine(opts = {}) {
       let renamedLocal = false;
       try {
         const res = await new Promise((resolve, reject) => {
-          const proc = spawnFn(sshBin, baseArgs.concat([sendCmd]), { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" });
+          const proc = trackChildProc(spawnFn(sshBin, baseArgs.concat([sendCmd]), { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" }));
           const ws = fsMod.createWriteStream(tmpLocal, { flags: "wx" });
           const gunzip = compress ? zlib.createGunzip() : null;
           const srcStream = gunzip ? proc.stdout.pipe(gunzip) : proc.stdout;
@@ -6122,8 +6214,8 @@ function createSshEngine(opts = {}) {
     let txRes;
     try {
       txRes = await new Promise((resolve, reject) => {
-        const pFrom = spawnFn(sshBin, fromArgs.concat([sendCmd]), { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" });
-        const pTo = spawnFn(sshBin, toArgs.concat([buildOneShotShCommand(recvScript)]), { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" });
+        const pFrom = trackChildProc(spawnFn(sshBin, fromArgs.concat([sendCmd]), { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" }));
+        const pTo = trackChildProc(spawnFn(sshBin, toArgs.concat([buildOneShotShCommand(recvScript)]), { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: false, detached: platform !== "win32" }));
         const gzVerify = compress ? zlib.createGunzip() : null;
         let errFrom = "";
         let errTo = "";
@@ -6337,11 +6429,12 @@ function createSshEngine(opts = {}) {
     {
       name: "ssh_hosts",
       description: "List attached Multi-VPS hosts, ping/probe health in parallel (latency, OS, load, RAM, disk), pre-warm persistent SSH workers (`warmup`), switch default session host, discover hosts from ~/.ssh/config, view audit history, or disconnect idle workers.",
-      annotations: { readOnlyHint: true, idempotentHint: true },
+      annotations: { title: "Manage & Probe SSH Hosts", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         type: "object",
         properties: {
           action: { type: "string", enum: ["list", "status", "ping", "probe", "warmup", "use", "discover", "history", "disconnect"], description: "Operation (default: list)." },
+          detail: { type: "string", enum: ["brief", "full"], default: "full", description: "For status/ping/probe, brief checks only live SSH shell response. Full includes host metrics." },
           host: { type: "string", description: "Host ID, alias, label, or nickname (e.g. 'prod', 'staging', 'eu', 'all', 'auto', 'local')." },
           hosts: { type: "array", items: { type: "string" }, description: "Optional array of hosts for status/ping." },
           include_detached: { type: "boolean", description: "Include saved but detached hosts." },
@@ -6353,6 +6446,7 @@ function createSshEngine(opts = {}) {
     {
       name: "ssh_exec",
       description: "Execute a shell command (`command`), a single-RTT batch of sequential commands (`commands: [...]`), or a parallel multi-host batch (`tasks: [{host, command, cwd?, timeout_ms?}]`) on attached VPS servers. Uses persistent pooled SSH sessions with zero escaping bugs, FIFO queueing, and natural host nicknames (e.g. 'prod', 'staging', 'eu'). Respects Read-Only locks and dangerous-command guards.",
+      annotations: { title: "Execute Remote SSH Commands", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         type: "object",
         properties: {
@@ -6406,6 +6500,7 @@ function createSshEngine(opts = {}) {
     {
       name: "ssh_file",
       description: "Read, write, atomically edit (exact search-and-replace with unified diff), list, stat, grep, diff across two VPSes (or local vs VPS), mkdir, or delete files on attached VPS servers without shell quoting issues.",
+      annotations: { title: "Manage Remote Files over SSH", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         type: "object",
         required: ["action", "path"],
@@ -6451,6 +6546,7 @@ function createSshEngine(opts = {}) {
     {
       name: "ssh_transfer",
       description: "Stream files between local <-> VPS or directly between two VPS servers (e.g. prod -> staging) through local Node.js with SHA-256 verification and optional gzip compression. Works even if VPS A and VPS B have no direct SSH access to each other.",
+      annotations: { title: "Transfer Files over SSH", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         type: "object",
         required: ["from_host", "from_path", "to_host", "to_path"],
@@ -8157,12 +8253,18 @@ function startStdioMcpServer(opts = {}) {
   let inflight = 0;
   let stdinEnded = false;
   let stdoutClosed = false;
+  let exiting = false;
   let warmupTimer = null;
 
   const isPipeCloseErr = (err) => Boolean(err && (err.code === "EPIPE" || err.code === "EOF" || err.code === "ERR_STREAM_DESTROYED"));
-  const shutdownClean = () => {
+  const destroySyncOnce = () => {
     if (warmupTimer) { clearTimeout(warmupTimer); warmupTimer = null; }
-    try { engine.destroy(); } catch {}
+    try { engine.destroy({ sync: true }); } catch {}
+  };
+  const shutdownClean = () => {
+    if (exiting) return;
+    exiting = true;
+    destroySyncOnce();
     process.exit(0);
   };
   if (process.stdout && typeof process.stdout.on === "function") {
@@ -8170,18 +8272,31 @@ function startStdioMcpServer(opts = {}) {
       stdoutClosed = true;
       if (isPipeCloseErr(err)) shutdownClean();
     });
+    process.stdout.on("close", () => {
+      stdoutClosed = true;
+      shutdownClean();
+    });
   }
   if (process.stdin && typeof process.stdin.on === "function") {
     process.stdin.on("error", (err) => {
       stdinEnded = true;
       if (isPipeCloseErr(err)) shutdownClean();
     });
+    process.stdin.on("close", () => {
+      stdinEnded = true;
+      maybeExit();
+    });
   }
 
   const maybeExit = () => {
+    if (exiting) return;
+    if (stdoutClosed) {
+      shutdownClean();
+      return;
+    }
     if (stdinEnded && inflight === 0) {
-      if (warmupTimer) { clearTimeout(warmupTimer); warmupTimer = null; }
-      engine.destroy();
+      exiting = true;
+      destroySyncOnce();
       if (stdoutClosed) process.exit(0);
       else process.stdout.write("", () => process.exit(0));
     }
@@ -8244,13 +8359,12 @@ function startStdioMcpServer(opts = {}) {
     maybeExit();
   });
 
-  const cleanSig = () => {
-    if (warmupTimer) { clearTimeout(warmupTimer); warmupTimer = null; }
-    try { engine.destroy(); } catch {}
-    process.exit(0);
-  };
+  const cleanSig = () => shutdownClean();
   process.on("SIGINT", cleanSig);
   process.on("SIGTERM", cleanSig);
+  process.on("SIGHUP", cleanSig);
+  process.on("SIGBREAK", cleanSig);
+  process.on("exit", destroySyncOnce);
 }
 
 async function runDirectCli(argv) {

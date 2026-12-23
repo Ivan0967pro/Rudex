@@ -43,7 +43,7 @@ append_path_if_dir "$HOME/.local/bin"
 export PATH
 
 is_usable_node() {
-  [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
+  [ -n "$1" ] && [ -f "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
 }
 
 find_node_bin() {

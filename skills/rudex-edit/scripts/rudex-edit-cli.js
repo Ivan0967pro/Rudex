@@ -270,6 +270,49 @@ function isSameResolvedPath(a, b) {
   return pa === pb;
 }
 
+const _mediaBinCache = new Map();
+
+function resolveMediaBinary(cmd) {
+  const envKey = cmd === "ffmpeg" ? "FFMPEG_PATH" : (cmd === "ffprobe" ? "FFPROBE_PATH" : "");
+  const explicit = envKey && process.env[envKey] ? String(process.env[envKey]).trim() : "";
+  if (explicit && fs.existsSync(explicit)) return explicit;
+  const pathEnv = process.env.PATH || process.env.Path || "";
+  const cacheKey = `${pathEnv}|${cmd}`;
+  if (_mediaBinCache.has(cacheKey)) return _mediaBinCache.get(cacheKey);
+  const isWin = process.platform === "win32";
+  const exe = isWin && !/\.(?:exe|cmd|bat)$/i.test(cmd) ? `${cmd}.exe` : cmd;
+  const dirs = pathEnv.split(path.delimiter).map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter(Boolean);
+  const home = os.homedir();
+  const extraDirs = isWin
+    ? [
+        path.join(home, "scoop", "shims"),
+        path.join(process.env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Microsoft", "WinGet", "Links"),
+        "C:\\ProgramData\\chocolatey\\bin",
+        "C:\\ffmpeg\\bin",
+      ]
+    : (process.platform === "darwin"
+      ? ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", path.join(home, ".local", "bin")]
+      : ["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", path.join(home, ".local", "bin")]);
+  let resolved = cmd;
+  const seen = new Set();
+  for (const dir of dirs.concat(extraDirs)) {
+    if (!dir) continue;
+    const norm = isWin ? dir.toLowerCase() : dir;
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    const cand = path.join(dir, exe);
+    try {
+      const st = fs.statSync(cand);
+      if (!st.isFile()) continue;
+      if (!isWin) fs.accessSync(cand, fs.constants.X_OK);
+      resolved = cand;
+      break;
+    } catch {}
+  }
+  _mediaBinCache.set(cacheKey, resolved);
+  return resolved;
+}
+
 function decodeAudioToMonoFloat(inputPath, wavOutPath) {
   const absIn = path.resolve(inputPath);
   if (!fs.existsSync(absIn)) {
@@ -278,6 +321,7 @@ function decodeAudioToMonoFloat(inputPath, wavOutPath) {
   if (wavOutPath && isSameResolvedPath(absIn, wavOutPath)) {
     throw new RangeError(`Refusing to overwrite input audio file with --wav-out: ${absIn}`);
   }
+  const ffmpegBin = resolveMediaBinary("ffmpeg");
 
   // Fast pure-Node path for uncompressed PCM WAV
   if (/\.wav$/i.test(absIn)) {
@@ -287,7 +331,7 @@ function decodeAudioToMonoFloat(inputPath, wavOutPath) {
         const outAbs = path.resolve(wavOutPath);
         fs.mkdirSync(path.dirname(outAbs), { recursive: true });
         const wRes = spawnSync(
-          "ffmpeg",
+          ffmpegBin,
           ["-y", "-v", "error", "-i", absIn, "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", outAbs],
           { windowsHide: true }
         );
@@ -300,7 +344,7 @@ function decodeAudioToMonoFloat(inputPath, wavOutPath) {
   }
 
   const res = spawnSync(
-    "ffmpeg",
+    ffmpegBin,
     ["-v", "error", "-i", absIn, "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "f32le", "pipe:1"],
     { maxBuffer: 256 * 1024 * 1024, windowsHide: true }
   );
@@ -317,7 +361,7 @@ function decodeAudioToMonoFloat(inputPath, wavOutPath) {
     const outAbs = path.resolve(wavOutPath);
     fs.mkdirSync(path.dirname(outAbs), { recursive: true });
     const wRes = spawnSync(
-      "ffmpeg",
+      ffmpegBin,
       ["-y", "-v", "error", "-i", absIn, "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", outAbs],
       { windowsHide: true }
     );
@@ -1211,9 +1255,11 @@ function validateRender(videoPath, opts = {}) {
   if (!fs.existsSync(absVid)) throw new Error(`Rendered video not found: ${absVid}`);
   const outDir = path.resolve(opts.outDir || path.join(path.dirname(absVid), "qa"));
   fs.mkdirSync(outDir, { recursive: true });
+  const ffprobeBin = resolveMediaBinary("ffprobe");
+  const ffmpegBin = resolveMediaBinary("ffmpeg");
 
   const probe = spawnSync(
-    "ffprobe",
+    ffprobeBin,
     ["-v", "error", "-show_format", "-show_streams", "-print_format", "json", absVid],
     { encoding: "utf8", windowsHide: true }
   );
@@ -1236,7 +1282,7 @@ function validateRender(videoPath, opts = {}) {
   let audioRmsDb = null;
   if (aStream) {
     const aRes = spawnSync(
-      "ffmpeg",
+      ffmpegBin,
       ["-v", "info", "-nostats", "-i", absVid, "-map", "0:a:0", "-vn", "-af", "astats=metadata=0:reset=0", "-f", "null", "-"],
       { encoding: "utf8", windowsHide: true }
     );
@@ -1253,7 +1299,7 @@ function validateRender(videoPath, opts = {}) {
 
   // Blackdetect & Freezedetect audit (handles both closed and unclosed end-of-file intervals!)
   const vfRes = spawnSync(
-    "ffmpeg",
+    ffmpegBin,
     ["-v", "info", "-i", absVid, "-vf", "blackdetect=d=0.12:pix_th=0.05,freezedetect=n=0.002:d=0.5", "-an", "-f", "null", "-"],
     { encoding: "utf8", windowsHide: true }
   );
@@ -1291,7 +1337,7 @@ function validateRender(videoPath, opts = {}) {
   const overviewPath = path.join(outDir, "overview_qa.jpg");
   const sampleFps = durationSec > 0.2 ? 16 / durationSec : 4;
   const ovRes = spawnSync(
-    "ffmpeg",
+    ffmpegBin,
     [
       "-y", "-v", "error", "-i", absVid,
       "-vf", `fps=${sampleFps.toFixed(4)},scale=320:-2,tile=4x4:padding=4:margin=4:color=black`,
@@ -1307,7 +1353,7 @@ function validateRender(videoPath, opts = {}) {
   const renderSelectedSheet = (frameList, cols, rows, outPath) => {
     const expr = frameList.map((f) => `eq(n\\,${f})`).join("+");
     let res = spawnSync(
-      "ffmpeg",
+      ffmpegBin,
       [
         "-y", "-v", "error", "-i", absVid,
         "-vf", `select=${expr},scale=280:-2,tile=${cols}x${rows}:padding=3:margin=4:color=0x111111`,
@@ -1317,7 +1363,7 @@ function validateRender(videoPath, opts = {}) {
     );
     if (res.status !== 0 || !fs.existsSync(outPath)) {
       res = spawnSync(
-        "ffmpeg",
+        ffmpegBin,
         [
           "-y", "-v", "error", "-i", absVid,
           "-vf", `select=${expr},scale=280:-2,tile=${cols}x${rows}:padding=3:margin=4:color=0x111111`,
@@ -1492,7 +1538,9 @@ function validateRender(videoPath, opts = {}) {
 function masterFfmpeg(inPath, outPath, opts = {}) {
   const absIn = path.resolve(inPath);
   const absOut = path.resolve(outPath);
-  fs.mkdirSync(path.dirname(absOut), { recursive: true });
+  if (isSameResolvedPath(absIn, absOut)) {
+    throw new RangeError(`Refusing to overwrite input video file with master-ffmpeg output: ${absIn}`);
+  }
 
   const vfParts = [];
   if (opts.fps !== undefined) {
@@ -1549,8 +1597,12 @@ function masterFfmpeg(inPath, outPath, opts = {}) {
     args.push("-c:v", "libx264", "-preset", "slow", "-crf", crf, "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart", "-c:a", "aac", "-b:a", "192k");
   }
   args.push(absOut);
+  if (!fs.existsSync(absIn)) {
+    throw new Error(`Input video not found: ${absIn}`);
+  }
+  fs.mkdirSync(path.dirname(absOut), { recursive: true });
 
-  const res = spawnSync("ffmpeg", args, { encoding: "utf8", windowsHide: true });
+  const res = spawnSync(resolveMediaBinary("ffmpeg"), args, { encoding: "utf8", windowsHide: true });
   if (res.error || res.status !== 0) {
     throw new Error(`FFmpeg master failed: ${res.error ? res.error.message : res.stderr}`);
   }

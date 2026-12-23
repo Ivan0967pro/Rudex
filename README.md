@@ -5,7 +5,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.6.2-d97757?style=flat-square" alt="Version 6.6.2" height="20" />
+    <img src="https://img.shields.io/badge/version-6.7.0-d97757?style=flat-square" alt="Version 6.7.0" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -24,11 +24,13 @@
     <a href="#удаление-и-cli">CLI и удаление</a> ·
     <a href="SECURITY.ru.md">Безопасность</a> ·
     <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
-    <a href="#что-нового-в-v662">v6.6.2</a> · <a href="#что-нового-в-v661">v6.6.1</a> · <a href="#что-нового-в-v660">v6.6.0</a>
+    <a href="#что-нового-в-v670">v6.7.0</a> · <a href="#что-нового-в-v662">v6.6.2</a> · <a href="#что-нового-в-v661">v6.6.1</a> · <a href="#что-нового-в-v660">v6.6.0</a>
   </p>
 </div>
 
 ---
+
+**[Карта проекта](docs/START.md)** · [Подключить Codex](skills/rudex-codex/SKILL.md) · [Управление ПК](skills/rudex-pc/SKILL.md) · [Телефон и ТВ](skills/rudex-phone/SKILL.md) · [Серверы](skills/rudex-ssh/SKILL.md)
 
 ## Главное
 
@@ -60,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh |
 
 **Требования:** Google Antigravity 2.0 (Windows 10/11, macOS или Linux) и Node.js `>= 18.19` *(рекомендуется `20.6+`)*.
 
-> **По умолчанию `0` MCP-серверов (строгий opt-in):** на чистой установке `rudex_pc`, `rudex_phone` и `rudex_ssh` выключены и включаются вручную в **Rudex Studio → Агент** (флаг `node skills/rudex/scripts/install.js --ui-only` принудительно отключает их и при обновлении). Подробнее о модели угроз, хостах, `hooks.json` и проверке `SHA-256` — в [SECURITY.ru.md](SECURITY.ru.md) и [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+> **По умолчанию `0` MCP-серверов (строгий opt-in):** на чистой установке `rudex_pc`, `rudex_phone`, `rudex_ssh` и `rudex_codex` выключены и включаются вручную в **Rudex Studio → Агент** (флаг `node skills/rudex/scripts/install.js --ui-only` принудительно отключает их и при обновлении). Подробнее о модели угроз, хостах, `hooks.json` и проверке `SHA-256` — в [SECURITY.ru.md](SECURITY.ru.md) и [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -102,7 +104,7 @@ curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh |
 ## Подробнее о главном
 
 ### 1. Перевод RU ↔ EN и мысли агента
-Интерфейс переключается на лету по `Ctrl+Alt+L` — словарь на 4 152 записи, 512 динамических правил и системные модули Electron (меню, трей, диалоги, уведомления). Отдельно можно включить автоперевод мыслей (`Thinking`) и шагов `Работал …` без траты токенов модели — через Google Translate (с маскировкой секретов) или локальный **LibreTranslate** (`127.0.0.1`).
+Интерфейс переключается на лету по `Ctrl+Alt+L` — словарь на 4 159 записи, 513 динамических правил и системные модули Electron (меню, трей, диалоги, уведомления). Отдельно можно включить автоперевод мыслей (`Thinking`) и шагов `Работал …` без траты токенов модели — через Google Translate (с маскировкой секретов) или локальный **LibreTranslate** (`127.0.0.1`).
 
 ### 2. Live Edits (дополнения на лету)
 Не нужно жать «Стоп» и терять ход, если забыл важную деталь. Отправляешь текст, файл, скриншот или голосовое прямо во время работы агента — он подхватывает дополнение на следующем шаге. При отмене хода неотправленный текст возвращается обратно в поле ввода.
@@ -140,7 +142,7 @@ curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh |
 ### Язык и перевод
 - Переключение интерфейса **RU ↔ EN** без перезапуска (`Ctrl+Alt+L`).
 - Автоопределение языка ОС при первой установке, хранение выбора в `agy_locale.json`.
-- Словарь на **4 152** строки + **512** динамических правил (`495` базовых + `17` для swarm-интерфейса).
+- Словарь на **4 159** строки + **513** динамических правил (`496` базовых + `17` для swarm-интерфейса).
 - Перевод системных частей Electron: меню, трей, диалоги, уведомления, окно обновлений.
 - Отдельный тумблер перевода мыслей агента (`Thinking`) без расхода токенов модели *(выкл. по умолчанию)*.
 - Отдельный тумблер перевода хода работы (`Работал …`) без расхода токенов модели *(выкл. по умолчанию)*.
@@ -186,7 +188,7 @@ curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh |
 - Индикатор и список других запущенных окон Antigravity (`+N`).
 - Отдельная карточка реальных квот (`Gemini`, `Claude / GPT`: недельный и 5-часовой лимит + таймер сброса + расход текущего чата), читаемых из RPC Antigravity.
 - Закреплённый, встроенный или плавающий режим окна лимитов + режим «Только лимиты».
-- Настройка видимых индикаторов виджета и интерактивная «Карта экрана».
+- Настройка видимых индикаторов виджета и быстрая интеграция панели ввода в 1 клик.
 
 ### Чат, черновики и скриншоты
 - **Live Edits** — отправка дополнений (текст, файл, скриншот, голос) во время работы агента без отмены текущего хода; возврат неотправленных правок в поле ввода при отмене.
@@ -324,6 +326,14 @@ node skills/rudex/scripts/install.js --dry-run
 </details>
 
 ---
+
+## Что нового в v6.7.0
+
+- **Бесшовное восстановление после обновлений Antigravity (v2.43.0+)** — автоматический однократный handover-перезапуск после NSIS/Squirrel-обновления и исправленные уведомления Windows Toast (`electron.app.Antigravity` / `-STA` / fallback).
+- **Совместимость с Antigravity v2.43.0 и все 19 тем** — поддержка разделённой вкладки `Settings → Usage`, синхронизация WCV backdrop без чёрных блоков при смене тем/обоев, защита File Viewer / CSV / sandboxed iframe, `BaseWindow`+`WebContentsView` и полные аннотации MCP для Auto mode.
+- **Фикс адаптации узкого / разделённого экрана** — устранено смещение и обрезка чата и поля ввода слева за сайдбаром (клиппинг `rudex-seasonal.js` + сужение тулбара композера во всех 4 стилях UI и 19 темах).
+- **Чистый ввод без подсказок на Tab** — полностью удалены подсказки следующего сообщения по Tab (черновики по чатам и история 20 запросов сохранены), исправлен полный сброс настроек и контрастность Studio.
+- **Studio → Агент → Codex, `guide.js` и движки (Win/macOS/Linux)** — opt-in модуль Codex (`codex_consult` / `codex_queue`), поиск `guide.js` + `--health`, быстрые проверки PC/Android/SSH, чистый teardown `rudex_ssh` без висящих процессов и улучшенная диктовка IT-терминов.
 
 ## Что нового в v6.6.2
 

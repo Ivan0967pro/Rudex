@@ -221,8 +221,9 @@ function classifyConversationRole(payload) {
 }
 
 function getUserDataDir() {
-  if (process.env.AGY_STUDIO_USER_DATA && process.env.AGY_STUDIO_USER_DATA.trim()) {
-    return path.resolve(process.env.AGY_STUDIO_USER_DATA.trim());
+  const envUd = process.env.AGY_STUDIO_USER_DATA || process.env.AGY_STUDIO_USER_DATA_DIR || process.env.ANTIGRAVITY_USER_DATA_DIR;
+  if (envUd && String(envUd).trim()) {
+    return path.resolve(String(envUd).trim());
   }
   if (process.platform === "win32") {
     return path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Antigravity");
@@ -2051,7 +2052,7 @@ function hasFreshOnExitActivateLock(userDataDir, now) {
 function isReadOnlyLinuxBundlePath(resourcesDir) {
   if (process.platform !== "linux" || !resourcesDir) return "";
   const norm = String(resourcesDir).replace(/\\/g, "/");
-  if (/^\/tmp\/\.mount_/i.test(norm)) return "AppImage FUSE mount (read-only/ephemeral)";
+  if (/^\/tmp\/\.mount_|(?:^|\/)\.mount_[^/]+(?:\/|$)/i.test(norm)) return "AppImage FUSE mount (read-only/ephemeral)";
   if (/^\/(?:var\/lib\/snapd\/)?snap\//i.test(norm)) return "Snap squashfs package (read-only)";
   if (/\/flatpak\/app\//i.test(norm)) {
     try { fs.accessSync(resourcesDir, fs.constants.W_OK); } catch { return "Flatpak package (read-only)"; }
@@ -2143,6 +2144,7 @@ function checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, insta
             windowsHide: true,
             env: childEnv,
           });
+          if (child && typeof child.on === "function") child.on("error", () => {});
           if (child && typeof child.unref === "function") child.unref();
         }
       } catch {}
@@ -2210,6 +2212,23 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
     const stName = String(prev.status || "").toLowerCase();
     const ageMs = now - (Number(prev.lastAt) || 0);
     const prevAttempts = Number(prev.attempts) || 0;
+    if (stName === "handover") {
+      if (ageMs < 35 * 1000) {
+        return;
+      }
+      if (freshExitLock || ageMs < 90 * 60 * 1000) {
+        if (prev.stagedNotifiedSig !== sig) {
+          safeWriteJsonAtomic(statePath, Object.assign({}, prev, { status: "staged", stagedNotifiedSig: sig }));
+          injectSteps.push({
+            systemMessage: {
+              systemMessage: `[Rudex · Патч для Antigravity v${curVer} уже готов] После обновления Antigravity патч Rudex уже пересобран в resources/app, но текущее окно ещё запущено со стоковым app.asar. Чтобы сразу вернуть интерфейс Rudex, нужен один перезапуск Antigravity (команда: node "${installJsPath}" --relaunch --delay 5 --resume-chat auto).`,
+            },
+          });
+        }
+        checkOutOfBandUpdateForInactiveRudex(userDataDir, rudexDir, info, installJsPath, injectSteps, now);
+        return;
+      }
+    }
     if (stName === "staged" && (freshExitLock || ageMs < 90 * 60 * 1000)) {
       if (prev.stagedNotifiedSig !== sig) {
         safeWriteJsonAtomic(statePath, Object.assign({}, prev, { stagedNotifiedSig: sig }));
@@ -2412,6 +2431,7 @@ function runAutoRepatchGuard(userDataDir, payload, injectSteps) {
         windowsHide: true,
         env: childEnv,
       });
+      if (child && typeof child.on === "function") child.on("error", () => {});
       if (child && typeof child.unref === "function") child.unref();
     }
     injectSteps.push({
@@ -2453,7 +2473,7 @@ function buildAgentProfileDirective(prof, pcEnabled, opts) {
   const safetyMode = prof.readOnly === true ? "readonly" : prof.safetyMode;
 
   if (!forSubagent && subMode === "parallel") {
-    lines.push("- СУБАГЕНТЫ (ВКЛ): сразу разбивай сложные и многокомпонентные задачи на независимые потоки и параллельно делегируй их через invoke_subagent (research / self) реальным вызовом инструмента в этом же шаге (никогда не завершай ответ текстом «Запускаю субагента» без вызова invoke_subagent).");
+    lines.push("- СУБАГЕНТЫ (ВКЛ): делегируй независимые части сложной задачи через доступный invoke_subagent или swarm. Одним окном, устройством или редактируемым файлом управляет один исполнитель. Привлекай Codex только по запросу пользователя.");
   } else if (subMode === "off") {
     lines.push("- СУБАГЕНТЫ (СТРОГО ВЫКЛ): НЕ запускай субагентов, рои и воркфлоу (invoke_subagent, swarm и run_workflow запрещены политикой чата; исключение — встроенный субагент browser, если он не отключён отдельно). Выполняй задачу самостоятельно.");
   }
@@ -3202,6 +3222,8 @@ function runPreToolUseEngine(userDataDir, payload) {
   }
 
   const isDirectMcp = /^mcp_/i.test(toolName);
+  const isCodexPartner = /^mcp_rudex[-_]codex_/i.test(toolName) ||
+    (toolName === "call_mcp_tool" && /^rudex[-_]codex$/i.test(String(toolArgs.ServerName || "")));
   const directPcMatch =
     /^mcp_(?:rudex[_-])?pc_(.+)$/i.exec(toolName) ||
     /^mcp_[a-z0-9_-]*winpilot[a-z0-9_-]*_(desktop_.+)$/i.exec(toolName) ||
@@ -3290,6 +3312,16 @@ function runPreToolUseEngine(userDataDir, payload) {
             return {
               decision: "deny",
               reason: "[Rudex · Серверы (VPS)] Мульти-VPS SSH-флот отключён пользователем в Rudex Studio → Агент → Серверы (VPS).",
+            };
+          }
+          const sshStepNum = payload && payload.stepIdx != null
+            ? (Number(payload.stepIdx) || 0)
+            : (Number(payload.initialNumSteps) || 0);
+          const chatSshTarget = resolveChatSshTarget(userDataDir, role.convId, role.parentConvId, role.rootConvId, role.isChildOrWorker, sshStepNum, sshCfg);
+          if (chatSshTarget === "off") {
+            return {
+              decision: "deny",
+              reason: "[Rudex · Серверы (VPS)] VPS-инструменты отключены пользователем для этого чата (Инструменты → VPS → Выкл).",
             };
           }
         } else if (isPhoneServerName(srvLow)) {
@@ -3437,7 +3469,7 @@ function runPreToolUseEngine(userDataDir, payload) {
             };
           }
         }
-        if (prof.subagents === "off" && (toolName === "invoke_subagent" || toolName === "swarm" || toolName === "run_workflow")) {
+        if (prof.subagents === "off" && (isCodexPartner || toolName === "invoke_subagent" || toolName === "swarm" || toolName === "run_workflow")) {
           const isBrowserSub = toolName === "invoke_subagent" && String(toolArgs.TypeName || "").toLowerCase() === "browser";
           if (!isBrowserSub || effBrowser === "off") {
             return {
@@ -3462,6 +3494,10 @@ function runPreToolUseEngine(userDataDir, payload) {
           }
         }
         if (effSafety === "cautious") {
+          if (isCodexPartner) return {
+            decision: "force_ask",
+            reason: "[Rudex] Подтвердите передачу вопроса в Codex. Запрос может расходовать лимит вашей учётной записи.",
+          };
           if (toolName === "run_command" || toolName === "send_command_input") {
             return {
               decision: "force_ask",
@@ -3980,26 +4016,38 @@ function loadSshFleetConfig(userDataDir) {
 }
 
 function resolveChatSshTarget(userDataDir, convId, parentConvId, rootConvId, isSubagent, stepNum, cfg) {
-  const store = readJsonSafe(path.join(userDataDir, "rudex_ssh_chat_targets.json"));
+  const targetsPath = path.join(userDataDir, "rudex_ssh_chat_targets.json");
+  const store = readJsonSafe(targetsPath);
   const map = store && typeof store === "object" && store.targets && typeof store.targets === "object" ? store.targets : {};
   const validIds = new Set((cfg.hosts || []).filter((h) => h.attached !== false).map((h) => String(h.id).toLowerCase()));
   const pick = (k) => {
     if (!k) return "";
     const entry = map[k] || map[`conv:${k}`];
     const t = entry && typeof entry.target === "string" ? entry.target.trim().toLowerCase() : "";
-    if (t === "local" || validIds.has(t)) return t;
+    if (t === "local" || t === "off" || validIds.has(t)) return t;
     return "";
   };
   let found = pick(convId);
   if (!found && isSubagent) found = pick(parentConvId) || pick(rootConvId);
-  if (!found && stepNum <= 1) found = pick("__new__");
+  if (!found && stepNum <= 1) {
+    const fromNew = pick("__new__");
+    if (fromNew) {
+      found = fromNew;
+      if (convId && fromNew === "off" && !isSubagent) {
+        try {
+          const nextMap = Object.assign({}, map, { [convId]: { target: "off", updatedAt: Date.now() } });
+          safeWriteJsonAtomic(targetsPath, { version: 1, targets: nextMap });
+        } catch {}
+      }
+    }
+  }
   if (found) return found;
   const def = String(cfg.defaultHost || "auto").toLowerCase();
-  return (def === "local" || validIds.has(def)) ? def : "auto";
+  return (def === "local" || def === "off" || validIds.has(def)) ? def : "auto";
 }
 
 function buildSshFleetDirective(cfg, activeTarget) {
-  if (!cfg || !cfg.enabled || cfg.autoInjectRoster === false) return "";
+  if (!cfg || !cfg.enabled || cfg.autoInjectRoster === false || activeTarget === "off") return "";
   const attached = (cfg.hosts || []).filter((h) => h && h.attached !== false);
   if (attached.length === 0) return "";
   const cleanInline = (v, maxLen) => String(v || "").replace(/[\r\n\x00-\x1f\x7f]+/g, " ").trim().slice(0, maxLen);
@@ -4096,7 +4144,7 @@ function runSshFleetEngine(userDataDir, payload, injectSteps) {
     }
     try { safeWriteJsonAtomic(anchorsPath, store); } catch {}
   }
-  if (!directive) {
+  if (!directive && activeTarget !== "off") {
     const anyOn = Object.values(anchors).some((a) => a && a.enabled === true);
     if (!anyOn) {
       try { if (fs.existsSync(flagPath)) fs.unlinkSync(flagPath); } catch {}
@@ -4174,6 +4222,215 @@ function runOsSummonPickupEngine(userDataDir, payload, injectSteps) {
       systemMessage: formatOsSummonContext(rawSummon),
     },
   });
+}
+
+const ORPHANED_WAIT_RU_RE = /(?:^|[\s.,!—–-])(?:подожду|подожд[ёе]м|жду(?:,\s*|\s+)(?:немного|ещ[ёе]|пока|загрузк|открыт|запуск|появлен|завершен|главн|окончан|ответ|меню)|сейчас\s+(?:подожду|проверю|гляну|дождусь|продолжу)|скоро\s+проверю|дождусь\s+(?:загрузк|открыт|появлен|завершен|главн|меню)|проверю\s+(?:ещ[ёе]\s+раз|чуть\s+позже|через\s+\d+|через\s+пару|через\s+несколько|главн|окн|меню|статус|экран)|через\s+(?:несколько|пару|\d+)\s*(?:сек|с\.|минут))/iu;
+const ORPHANED_WAIT_EN_RE = /(?:\b(?:i(?:'ll|\s+will)\s+(?:wait|check\s+(?:back|again|in\s+a|shortly|once)|continue\s+(?:once|after))|waiting\s+(?:a\s+(?:moment|few|bit|second)|for\s+.{1,50}\s+to\s+(?:load|open|finish|start|launch))|let\s+me\s+wait|checking\s+(?:again|back)\s+(?:shortly|in\s+a))\b)/i;
+const ORPHANED_WAIT_USER_HANDOFF_RE = /(?:напиши|скажи|подтверди|разреши|нажми\s+[«"]?разрешить|дай\s+знать|сообщи\s+когда|когда\s+будешь\s+готов|если\s+хочешь|если\s+нужно|уточни|выбери|пришли|ответь|let\s+me\s+know|please\s+(?:confirm|click|allow|approve|reply|tell)|when\s+you(?:'re|\s+are)\s+ready|would\s+you\s+like)/iu;
+const ORPHANED_WAIT_TERMINAL_RE = /(?:^|[\s.,!—–-])(?:готово|выполнено|завершено|задача\s+выполнена|не\s+удалось|ошибка|заблокировано|остановлено|прервано|completed|finished|failed|blocked|stopped)(?=$|[\s.,!—–-])/iu;
+
+function inspectOrphanedWaitTail(transcriptPath) {
+  if (typeof transcriptPath !== "string" || !transcriptPath.trim()) return null;
+  let fd = -1;
+  try {
+    if (!fs.existsSync(transcriptPath)) return null;
+    fd = fs.openSync(transcriptPath, "r");
+    const st = fs.fstatSync(fd);
+    const total = st.size || 0;
+    if (total <= 0) return null;
+    const readLen = Math.min(total, 65536);
+    const baseOffset = total - readLen;
+    const buf = Buffer.allocUnsafe(readLen);
+    const bytesRead = fs.readSync(fd, buf, 0, readLen, baseOffset);
+    if (bytesRead <= 0) return null;
+    const view = buf.subarray(0, bytesRead);
+
+    let pos = 0;
+    if (baseOffset > 0) {
+      const firstNl = view.indexOf(0x0a);
+      if (firstNl < 0) return null;
+      pos = firstNl + 1;
+    }
+
+    let lastUserSig = "";
+    let hadToolCallInTurn = false;
+    const runningTaskIds = new Set();
+    const pendingSubagents = new Set();
+    let lastRec = null;
+
+    while (pos < view.length) {
+      const nl = view.indexOf(0x0a, pos);
+      const end = nl >= 0 ? nl : view.length;
+      const lineBuf = view.subarray(pos, end);
+      const lineOffset = baseOffset + pos;
+      pos = nl >= 0 ? nl + 1 : view.length;
+      const trimmed = lineBuf.toString("utf8").trim();
+      if (!trimmed || trimmed[0] !== "{") continue;
+
+      let obj = null;
+      try {
+        obj = JSON.parse(trimmed);
+      } catch {
+        // Fallback for oversized lines: preserve running/tool signals without breaking JSONL scan
+        const head = trimmed.slice(0, 600);
+        if (/"(?:source|type)"\s*:\s*"(?:USER_EXPLICIT|USER_INPUT)"/.test(head)) {
+          const sm = /"step_index"\s*:\s*(\d+)/.exec(head);
+          lastUserSig = `${sm ? sm[1] : "x"}:${lineOffset}`;
+          hadToolCallInTurn = false;
+          runningTaskIds.clear();
+          pendingSubagents.clear();
+          lastRec = { kind: "user", stepIndex: sm ? Number(sm[1]) : NaN };
+        } else if (/"status"\s*:\s*"RUNNING"/.test(head)) {
+          const tm = /task id:\s*([A-Za-z0-9_/-]+)/i.exec(trimmed.slice(0, 2000));
+          runningTaskIds.add(tm ? tm[1] : `anon:${lineOffset}`);
+          lastRec = { kind: "generic" };
+        } else if (/"tool_calls"\s*:\s*\[/.test(head)) {
+          hadToolCallInTurn = true;
+          lastRec = { kind: "model_tools" };
+        } else {
+          lastRec = { kind: "other" };
+        }
+        continue;
+      }
+      if (!obj || typeof obj !== "object") continue;
+
+      const src = String(obj.source || obj.role || "").toUpperCase();
+      const typ = String(obj.type || "").toUpperCase();
+      const status = String(obj.status || "").toUpperCase();
+      const stepIndex = obj.step_index != null && Number.isFinite(Number(obj.step_index)) ? Number(obj.step_index) : NaN;
+      const content = typeof obj.content === "string" ? obj.content : "";
+
+      if (src === "USER_EXPLICIT" || src === "USER" || typ === "USER_INPUT") {
+        lastUserSig = `${Number.isFinite(stepIndex) ? stepIndex : "x"}:${lineOffset}`;
+        hadToolCallInTurn = false;
+        runningTaskIds.clear();
+        pendingSubagents.clear();
+        lastRec = { kind: "user", stepIndex };
+        continue;
+      }
+
+      if (src === "SYSTEM" || src === "SYSTEM_SDK" || typ === "SYSTEM_MESSAGE") {
+        const senderMatch = /\bsender=([^\s\]]+)/.exec(content);
+        if (senderMatch && senderMatch[1]) {
+          runningTaskIds.delete(senderMatch[1]);
+          pendingSubagents.delete(senderMatch[1]);
+        }
+        const finishedMatch = /Task id "([^"]+)" finished/i.exec(content);
+        if (finishedMatch && finishedMatch[1]) {
+          runningTaskIds.delete(finishedMatch[1]);
+        }
+        lastRec = { kind: "system", stepIndex };
+        continue;
+      }
+
+      if (typ === "PLANNER_RESPONSE" || (src === "MODEL" && typ !== "GENERIC")) {
+        const calls = Array.isArray(obj.tool_calls) ? obj.tool_calls : [];
+        if (calls.length > 0) {
+          hadToolCallInTurn = true;
+          lastRec = { kind: "model_tools", stepIndex, calls };
+        } else {
+          lastRec = { kind: "model_text", stepIndex, content };
+        }
+        continue;
+      }
+
+      if (typ === "GENERIC") {
+        if (status === "RUNNING") {
+          const tm = /task id:\s*([A-Za-z0-9_/-]+)/i.exec(content);
+          runningTaskIds.add(tm ? tm[1] : `anon:${lineOffset}`);
+        } else if (status === "DONE" && /"conversationId"\s*:\s*"([0-9a-f-]{36})"/i.test(content)) {
+          const cm = /"conversationId"\s*:\s*"([0-9a-f-]{36})"/i.exec(content);
+          if (cm && cm[1] && lastRec && lastRec.kind === "model_tools" &&
+              Array.isArray(lastRec.calls) && lastRec.calls.some((c) => c && c.name === "invoke_subagent")) {
+            pendingSubagents.add(cm[1]);
+          }
+        }
+        lastRec = { kind: "generic", stepIndex };
+      }
+    }
+
+    return {
+      lastUserSig,
+      hadToolCallInTurn,
+      hasActiveBackground: runningTaskIds.size > 0 || pendingSubagents.size > 0,
+      lastRec,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (fd >= 0) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function isOrphanedWaitMessage(rawText) {
+  const txt = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!txt || txt.length > 360) return false;
+  if (txt.includes("?")) return false;
+  // A requested handoff or a wait for the user must not wake the agent.
+  if (/(?:жду|подожду|дождусь)[^.!]{0,80}(?:вас|тебя|ответа пользователя|вашего|твоего|подтверждени|разрешени|голосов|нажм[её]шь|нажм[её]те|скажешь|скажете)|(?:please|waiting for|wait for|until)\s+(?:the user|you\b|your\b|approval|confirmation|permission|voice input)|(?:нажми|отметь|подтвердите|произнеси)\s/iu.test(txt)) return false;
+  if (ORPHANED_WAIT_USER_HANDOFF_RE.test(txt)) return false;
+  if (ORPHANED_WAIT_TERMINAL_RE.test(txt)) return false;
+  return ORPHANED_WAIT_RU_RE.test(txt) || ORPHANED_WAIT_EN_RE.test(txt);
+}
+
+function runOrphanedWaitStopGuard(userDataDir, payload, role) {
+  if (!payload || typeof payload !== "object") return null;
+  if (payload.fullyIdle === false) return null;
+  if ((Number(payload.executionNum) || 0) >= 3) return null;
+  if (!role || role.isChildOrWorker || !role.convId) return null;
+
+  const trPath = typeof payload.transcriptPath === "string" ? payload.transcriptPath.trim() : "";
+  if (!trPath) return null;
+
+  // Respect readonly chat profiles: never nudge continuations when readonly is active
+  if (fs.existsSync(path.join(userDataDir, "agy_studio_agent_profile.flag"))) {
+    const prof = resolveEffectiveAgentProfile(userDataDir, role.convId, role.parentConvId, false, {
+      eventName: "Stop",
+      stepNum: Number(payload.initialNumSteps) || 0,
+      readOnly: true,
+    });
+    if (prof && (prof.readOnly === true || prof.safetyMode === "readonly")) return null;
+  }
+
+  const tail = inspectOrphanedWaitTail(trPath);
+  if (!tail || !tail.hadToolCallInTurn || tail.hasActiveBackground) return null;
+  if (!tail.lastRec || tail.lastRec.kind !== "model_text") return null;
+  if (!isOrphanedWaitMessage(tail.lastRec.content)) return null;
+
+  // Bounded anti-loop guard: at most 2 automatic wakeups per user turn and never twice for the same model step
+  const anchorsPath = path.join(userDataDir, "studio_wait_stop_anchors.json");
+  const rawStore = readJsonSafe(anchorsPath);
+  const anchors = rawStore && typeof rawStore === "object" && rawStore.anchors && typeof rawStore.anchors === "object"
+    ? rawStore.anchors
+    : {};
+  const turnSig = tail.lastUserSig || `no-user:${Number(payload.initialNumSteps) || 0}`;
+  const stepKey = Number.isFinite(tail.lastRec.stepIndex) ? tail.lastRec.stepIndex : -1;
+  const now = Date.now();
+  const prev = anchors[role.convId] || null;
+  const sameTurn = Boolean(prev && prev.turnSig === turnSig && now - (Number(prev.updatedAt) || 0) < 15 * 60 * 1000);
+  if (sameTurn) {
+    if (stepKey >= 0 && Number(prev.lastStepIndex) === stepKey) return null;
+    if ((Number(prev.count) || 0) >= 2) return null;
+  }
+  anchors[role.convId] = {
+    turnSig,
+    count: sameTurn ? (Number(prev.count) || 0) + 1 : 1,
+    lastStepIndex: stepKey,
+    updatedAt: now,
+  };
+  try {
+    safeWriteJsonAtomic(anchorsPath, { version: 1, anchors: pruneAnchors(anchors) });
+  } catch {}
+
+  return {
+    decision: "continue",
+    reason:
+      "[Rudex · Защита от «холостого ожидания»]\n" +
+      "Ты завершил ход текстом о том, что подождёшь, но НЕ вызвал ни таймер `schedule`, ни инструмент ожидания (`desktop_run` wait / `wait_settle` / `wait_ocr`) — без активной задачи или таймера чат остановится и не продолжит работу сам.\n" +
+      "Если приложение, игра или страница ещё загружаются — немедленно вызови `schedule` (например, `DurationSeconds: 15..20`) или ожидание в `rudex_pc` и доведи задачу пользователя до конца. Если задача уже завершена или нужно действие пользователя — явно сообщи об этом.",
+  };
 }
 
 function runDeepModeStopGuard(userDataDir, payload) {
@@ -4284,7 +4541,8 @@ function main() {
   if (eventName === "Stop") {
     const hasLe = fs.existsSync(leFlagPath);
     const hasAgent = fs.existsSync(agentFlagPath);
-    if (!hasLe && !hasAgent) {
+    const hasTranscript = Boolean(payload && typeof payload.transcriptPath === "string" && payload.transcriptPath.trim());
+    if (!hasLe && !hasAgent && !hasTranscript) {
       outAndExit({});
     }
     const term = String(payload.terminationReason || "");
@@ -4301,6 +4559,10 @@ function main() {
         }
         outAndExit(stopRes);
       }
+    }
+    if (hasTranscript) {
+      const waitRes = runOrphanedWaitStopGuard(userDataDir, payload, stopRole);
+      if (waitRes) outAndExit(waitRes);
     }
     if (hasAgent) {
       const deepRes = runDeepModeStopGuard(userDataDir, payload);

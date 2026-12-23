@@ -65,5 +65,5 @@ node "<rudex-pc-dir>/scripts/rudex-motion.js" export-ae --spec "scratch/project.
 | 8-значный hex | Формат **`#RRGGBBAA`** (в отличие от `desktop_paint`, где `#AARRGGBB`; AE отбрасывает альфу текста). |
 | `font_size` | **CapCut** делит значение на `6`; **AE** использует как есть. |
 | `beats` / `generate_bpm_beats` | Даже при пустом `beats: []` генерируются синтетические биты по `bpm`; чтобы отключить их, явно передай `generate_bpm_beats: false`. |
-| Несуществующие файлы слоёв | Молча пропускаются при экспорте (в CapCut без поля `skipped_layers`). |
+| Несуществующие файлы слоёв / аудио | В **CapCut** экспорт падает с `MISSING_MEDIA_FILE` до создания каталога (для пропуска передай `--allow-missing-media` — пропущенные пути вернутся в `missing_media_skipped`); в **AE** слои пропускаются со счётчиком `skipped_layers`. |
 | Доп. поля проекта и слоёв | Проект: `audio_start`, `background`, `auto_beats`, `beat_sensitivity`, `beat_offset`. Слой: `source_start`, `rotation`, `flip_x`, `has_audio`. |

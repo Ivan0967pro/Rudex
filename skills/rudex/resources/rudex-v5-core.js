@@ -227,6 +227,7 @@ const RUDEX_LIMITS_DEFAULTS = {
   families: "both",
   show5h: true,
   showWeekly: true,
+  showFamilyIcon: true,
   showResetTimer: true,
   resetFormat: "short",
   resetPosition: "header",
@@ -726,6 +727,7 @@ function rv5NormalizeLimitsWidget(raw) {
   if (merged.resetPosition !== "inline" && merged.resetPosition !== "below") merged.resetPosition = "header";
   if (["auto", "glass", "minimal", "solid", "island", "neon"].indexOf(merged.stylePreset) < 0) merged.stylePreset = "auto";
   merged.pinnedResizeEnabled = merged.pinnedResizeEnabled !== false;
+  merged.showFamilyIcon = merged.showFamilyIcon !== false;
   merged.width = Math.round(rv5ClampFinite(merged.width, 0, 960, RUDEX_LIMITS_DEFAULTS.width));
   merged.fontSize = Math.round(rv5ClampFinite(merged.fontSize, 8, 32, RUDEX_LIMITS_DEFAULTS.fontSize));
   merged.bgOpacity = Math.round(rv5ClampFinite(merged.bgOpacity, 20, 100, RUDEX_LIMITS_DEFAULTS.bgOpacity));
@@ -983,7 +985,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
     const r5 = !isPillMode && cfg.showResetTimer && d.fiveHourReset ? 1 : 0;
     return `${r.id}:${sw}${s5}${rw}${r5}`;
   }).join(",");
-  const structKey = `${effLayForStruct}|${stylePreset}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${customVars}|${activeFam}|${rowStructParts}`;
+  const structKey = `${effLayForStruct}|${stylePreset}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${cfg.showFamilyIcon !== false ? 1 : 0}|${customVars}|${activeFam}|${rowStructParts}`;
 
   if (isPillMode) {
     const effLay = cfg.position === "inline-header" ? "inline-header" : cfg.layout;
@@ -1002,7 +1004,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
         parts.push(`<span class="rx-lim-kv"><i class="rx-lim-dot" data-lim-dot="${r.id}-5h" style="background:${c}"></i>${label5h} <b data-lim-val="${r.id}-5h">${fmtVal(r.data.fiveHourRem)}</b></span>`);
       }
       const famTip = (isRu ? "Семейство моделей: " : "Model family: ") + r.label + (r.id === activeFam ? (isRu ? " (выбрано сейчас)" : " (currently selected)") : "");
-      return `<span class="rx-lim-fam${r.id === activeFam ? " is-active-fam" : ""}" title="${rv5EscapeHtml(famTip)}">${rv5FamilyIconSvg(r.id, 12)}<strong>${rv5EscapeHtml(r.label)}</strong> ${parts.join(" · ")}</span>`;
+      return `<span class="rx-lim-fam${r.id === activeFam ? " is-active-fam" : ""}" title="${rv5EscapeHtml(famTip)}">${cfg.showFamilyIcon !== false ? rv5FamilyIconSvg(r.id, 12) : ""}<strong>${rv5EscapeHtml(r.label)}</strong> ${parts.join(" · ")}</span>`;
     }).join('<span class="rx-lim-sep">|</span>');
     return `
       <div class="rx-limits-box is-${rv5EscapeHtml(effLay)}${styleCls}${customCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" data-lim-struct="${rv5EscapeHtml(structKey)}" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
@@ -1045,7 +1047,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
           return `
             <div class="rx-lim-row">
               <div class="rx-lim-row-top">
-                <span class="rx-lim-name${r.id === activeFam ? " is-active-fam" : ""}" title="${rv5EscapeHtml(r.id === activeFam ? (isRu ? "Выбрано сейчас" : "Currently selected") : r.label)}">${rv5FamilyIconSvg(r.id, 12)}<span>${rv5EscapeHtml(r.label)}</span></span>
+                <span class="rx-lim-name${r.id === activeFam ? " is-active-fam" : ""}" title="${rv5EscapeHtml(r.id === activeFam ? (isRu ? "Выбрано сейчас" : "Currently selected") : r.label)}">${cfg.showFamilyIcon !== false ? rv5FamilyIconSvg(r.id, 12) : ""}<span>${rv5EscapeHtml(r.label)}</span></span>
                 ${rPos === "header" && combinedReset ? `<span class="rx-lim-reset">${clockIconSvg}<span data-lim-reset="${r.id}-comb">${rv5EscapeHtml(combinedReset)}</span></span>` : ""}
               </div>
               ${showWRow ? `
@@ -1068,7 +1070,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
             </div>
           `;
         }).join("")}
-        ${!hasAnyValues && !isPreview ? `<div class="rx-lim-tip">${isRu ? "Синхронизируется автоматически при открытии Настройки → Модели и использование" : "Auto-syncs when opening Settings → Models & Usage"}</div>` : ""}
+        ${!hasAnyValues && !isPreview ? `<div class="rx-lim-tip">${isRu ? "Синхронизируется автоматически при открытии Настройки → Использование" : "Auto-syncs when opening Settings → Usage"}</div>` : ""}
       </div>
       ${resizeGripHtml}
       ${resizeHudHtml}
@@ -1149,7 +1151,7 @@ function rv5PatchLimitsWidgetDom(mountEl, cfgRaw, quotaSummary, activeModelName,
     const r5 = !isPillMode && cfg.showResetTimer && d.fiveHourReset ? 1 : 0;
     return `${r.id}:${sw}${s5}${rw}${r5}`;
   }).join(",");
-  const nextStruct = `${effLayForStruct}|${cfg.stylePreset || "auto"}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${customVars}|${activeFam}|${rowStructParts}`;
+  const nextStruct = `${effLayForStruct}|${cfg.stylePreset || "auto"}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${cfg.showFamilyIcon !== false ? 1 : 0}|${customVars}|${activeFam}|${rowStructParts}`;
   if (prevStruct !== nextStruct) return false;
 
   const fmtVal = (rem) => {
@@ -1863,7 +1865,7 @@ function rv5BuildExtraShadowCss() {
 .rx-limits-mount.pos-bottom-right { bottom: 14px; right: 18px; }
 .rx-limits-mount.pos-bottom-left { bottom: 14px; left: 268px; }
 .rx-limits-mount.is-dragging { z-index: 81; }
-.rx-limits-mount.pos-inline-header { top: 34px; right: 204px; max-width: calc(100vw - 380px); z-index: 81; }
+.rx-limits-mount.pos-inline-header { top: 9px; right: 204px; max-width: calc(100vw - 380px); z-index: 81; }
 .rx-limits-box {
   position: relative;
   box-sizing: border-box;
@@ -2575,19 +2577,42 @@ function rv5BuildExtraShadowCss() {
   flex-direction: column;
   padding: 6px;
   border-radius: 14px;
-  background: rgba(20, 20, 24, 0.96);
+  background: color-mix(in srgb, var(--rx-theme-surface, #141418) 94%, rgba(20, 20, 24, 0.94));
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  border: 1px solid var(--rx-theme-border-strong, rgba(255, 255, 255, 0.10));
   box-shadow: 0 22px 54px -12px rgba(0, 0, 0, 0.78), 0 4px 14px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: var(--rx-theme-fg, #e4e4e7);
   animation: rxPopIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .studio-root[data-app-theme="light"] .rx-ssh-popover {
-  background: rgba(255, 255, 255, 0.97);
-  border-color: rgba(15, 23, 42, 0.11);
+  --rx-bg: var(--rx-theme-bg, #f4f5f7);
+  --rx-surface: var(--rx-theme-surface, #ffffff);
+  --rx-surface-2: var(--rx-theme-surface-2, #eceef2);
+  --rx-fg: var(--rx-theme-fg, #262730);
+  --rx-fg-strong: var(--rx-theme-fg-strong, #141418);
+  --rx-muted: var(--rx-theme-muted, #60646c);
+  --rx-border: var(--rx-theme-border, rgba(15, 23, 42, 0.075));
+  --rx-border-strong: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.13));
+  --rx-hover: rgba(15, 23, 42, 0.05);
+  background: color-mix(in srgb, var(--rx-theme-surface, #ffffff) 96%, transparent);
+  border-color: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.11));
   box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.22), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
-  color: #18181b;
+  color: var(--rx-theme-fg-strong, #18181b);
+}
+.studio-root[data-app-theme="dark"] .rx-ssh-popover {
+  --rx-bg: var(--rx-theme-bg, #141418);
+  --rx-surface: var(--rx-theme-surface, #141418);
+  --rx-surface-2: var(--rx-theme-surface-2, #1c1c22);
+  --rx-fg: var(--rx-theme-fg, #c4c5ce);
+  --rx-fg-strong: var(--rx-theme-fg-strong, #f4f5f8);
+  --rx-muted: var(--rx-theme-muted, #8a8b94);
+  --rx-border: var(--rx-theme-border, rgba(255, 255, 255, 0.065));
+  --rx-border-strong: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.09));
+  --rx-hover: rgba(255, 255, 255, 0.05);
+  background: color-mix(in srgb, var(--rx-theme-surface, #141418) 94%, rgba(20, 20, 24, 0.94));
+  border-color: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.10));
+  color: var(--rx-theme-fg, #e4e4e7);
 }
 .rx-ssh-pop-search-wrap {
   display: flex;
@@ -4057,9 +4082,6 @@ function rv5BuildExtraShadowCss() {
   font-family: var(--rx-font-mono);
 }
 /* Smooth widget motion guard & inline UX helpers */
-.widget-wrap.dock-middle-right.has-explicit-top {
-  transform: none;
-}
 .rx-limits-mount.is-resizing,
 .rx-limits-mount.is-resizing * {
   transition: none !important;
@@ -4070,26 +4092,6 @@ function rv5BuildExtraShadowCss() {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
-}
-.rx-dirty-confirm-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 9px 14px;
-  margin: 0;
-  background: color-mix(in srgb, var(--rx-warn, #f59e0b) 14%, var(--rx-surface));
-  border-bottom: 1px solid color-mix(in srgb, var(--rx-warn, #f59e0b) 42%, transparent);
-  font-size: 12px;
-  color: var(--rx-fg-strong);
-  flex-shrink: 0;
-}
-.rx-dirty-confirm-acts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 .rx-quickstart-card {
   display: flex;

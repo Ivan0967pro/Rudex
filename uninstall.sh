@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.6.2 -- Uninstaller for macOS & Linux (Restores Stock English UI)
+# Rudex v6.7.0 -- Uninstaller for macOS & Linux (Restores Stock English UI)
 # =============================================================================
 set -e
 
 echo "========================================================"
-echo "  Rudex v6.6.2 -- Uninstaller (Restore English UI)"
+echo "  Rudex v6.7.0 -- Uninstaller (Restore English UI)"
 echo "========================================================"
 echo ""
 
@@ -271,10 +271,19 @@ run_js_as_sudo() {
   local target_script="$2"
   shift 2
   if [ "$RUNTIME_MODE" = "node" ]; then
-    sudo env HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$res_dir" "$RUNNER_BIN" "$target_script" "$@"
+    set -- "$RUNNER_BIN" "$target_script" "$@"
   else
-    sudo env HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$res_dir" ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
+    set -- ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
   fi
+  [ -n "${XDG_DATA_HOME:-}" ] && set -- "XDG_DATA_HOME=$XDG_DATA_HOME" "$@"
+  [ -n "${XDG_CONFIG_HOME:-}" ] && set -- "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" "$@"
+  [ -n "${RUDEX_PLUGIN_DIR:-}" ] && set -- "RUDEX_PLUGIN_DIR=$RUDEX_PLUGIN_DIR" "$@"
+  [ -n "${ANTIGRAVITY_CONFIG_DIR:-}" ] && set -- "ANTIGRAVITY_CONFIG_DIR=$ANTIGRAVITY_CONFIG_DIR" "$@"
+  [ -n "${RUDEX_AGY_CONFIG_DIR:-}" ] && set -- "RUDEX_AGY_CONFIG_DIR=$RUDEX_AGY_CONFIG_DIR" "$@"
+  [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ] && set -- "ANTIGRAVITY_USER_DATA_DIR=$ANTIGRAVITY_USER_DATA_DIR" "$@"
+  [ -n "${AGY_STUDIO_USER_DATA:-}" ] && set -- "AGY_STUDIO_USER_DATA=$AGY_STUDIO_USER_DATA" "$@"
+  [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ] && set -- "AGY_STUDIO_USER_DATA_DIR=$AGY_STUDIO_USER_DATA_DIR" "$@"
+  sudo env HOME="$TARGET_USER_HOME" ANTIGRAVITY_RESOURCES_DIR="$res_dir" "$@"
 }
 
 run_js_as_user() {
@@ -282,10 +291,19 @@ run_js_as_user() {
   shift
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && command -v sudo >/dev/null 2>&1; then
     if [ "$RUNTIME_MODE" = "node" ]; then
-      sudo -u "$SUDO_USER" -H env HOME="$TARGET_USER_HOME" "$RUNNER_BIN" "$target_script" "$@"
+      set -- "$RUNNER_BIN" "$target_script" "$@"
     else
-      sudo -u "$SUDO_USER" -H env HOME="$TARGET_USER_HOME" ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
+      set -- ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
     fi
+    [ -n "${XDG_DATA_HOME:-}" ] && set -- "XDG_DATA_HOME=$XDG_DATA_HOME" "$@"
+    [ -n "${XDG_CONFIG_HOME:-}" ] && set -- "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" "$@"
+    [ -n "${RUDEX_PLUGIN_DIR:-}" ] && set -- "RUDEX_PLUGIN_DIR=$RUDEX_PLUGIN_DIR" "$@"
+    [ -n "${ANTIGRAVITY_CONFIG_DIR:-}" ] && set -- "ANTIGRAVITY_CONFIG_DIR=$ANTIGRAVITY_CONFIG_DIR" "$@"
+    [ -n "${RUDEX_AGY_CONFIG_DIR:-}" ] && set -- "RUDEX_AGY_CONFIG_DIR=$RUDEX_AGY_CONFIG_DIR" "$@"
+    [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ] && set -- "ANTIGRAVITY_USER_DATA_DIR=$ANTIGRAVITY_USER_DATA_DIR" "$@"
+    [ -n "${AGY_STUDIO_USER_DATA:-}" ] && set -- "AGY_STUDIO_USER_DATA=$AGY_STUDIO_USER_DATA" "$@"
+    [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ] && set -- "AGY_STUDIO_USER_DATA_DIR=$AGY_STUDIO_USER_DATA_DIR" "$@"
+    sudo -u "$SUDO_USER" -H env HOME="$TARGET_USER_HOME" "$@"
   else
     run_js "$target_script" "$@"
   fi
@@ -461,10 +479,16 @@ write_uninstall_tombstone() {
   local ud=""
   if [ -n "${AGY_STUDIO_USER_DATA:-}" ]; then
     ud="${AGY_STUDIO_USER_DATA%/}"
+  elif [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ]; then
+    ud="${AGY_STUDIO_USER_DATA_DIR%/}"
+  elif [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ]; then
+    ud="${ANTIGRAVITY_USER_DATA_DIR%/}"
   elif [ "$(uname -s)" = "Darwin" ]; then
     ud="$TARGET_USER_HOME/Library/Application Support/Antigravity"
+  elif [ -n "${XDG_CONFIG_HOME:-}" ] && [ "$TARGET_USER_HOME" = "$HOME" ]; then
+    ud="${XDG_CONFIG_HOME%/}/Antigravity"
   else
-    ud="${XDG_CONFIG_HOME:-$TARGET_USER_HOME/.config}/Antigravity"
+    ud="$TARGET_USER_HOME/.config/Antigravity"
   fi
   [ -n "$ud" ] || return 0
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && command -v sudo >/dev/null 2>&1; then

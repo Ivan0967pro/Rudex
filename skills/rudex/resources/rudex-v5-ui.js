@@ -600,6 +600,7 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
  * Tab 1: Clean Agent Hub — Simple Auto-by-default Toggles + New-Chat Default + Inline Live Edits + Persona.
  */
 function rv5RenderAgentHubTabHtml(ctx) {
+  if (ctx.agentSubTab === "codex-link") return rv5RenderCodexLinkTabHtml(ctx);
   const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, pcControlHtml, sshFleetHtml, videoEditHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
   const openDisc = openDisclosures && typeof openDisclosures === "object" ? openDisclosures : {};
   const opt = optimization && typeof optimization === "object" ? optimization : {};
@@ -749,9 +750,9 @@ function rv5RenderAgentHubTabHtml(ctx) {
         <div class="row-item">
           <div class="row-info">
             <span class="row-title">${isRu ? "Кнопка «Инструменты», контекстное окно и панель ввода" : "«Tools» Button, Context Meter & Composer Bar"}</span>
-            <span class="row-desc">${isRu ? "Показ, расположение, зазор над вводом и индикатор контекста настраиваются в «Панель ввода и экран»." : "Visibility, placement, vertical gap, and model context window meter live under Composer & Screen."}</span>
+            <span class="row-desc">${isRu ? "Показ, расположение, зазор над вводом и индикатор контекста настраиваются в «Экран и ввод»." : "Visibility, placement, vertical gap, and model context window meter live under Screen & Composer."}</span>
           </div>
-          <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="jump-search-hit" data-tab="widgets" data-widget-sub="composer">${isRu ? "Панель ввода ↗" : "Composer ↗"}</button>
+          <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="jump-search-hit" data-tab="widgets" data-widget-sub="composer">${isRu ? "Экран и ввод ↗" : "Screen & Composer ↗"}</button>
         </div>
       </div>
 
@@ -1103,6 +1104,7 @@ function rv5RenderLimitsTabHtml(ctx) {
         <div class="card">
           <div class="row-item"><span class="row-title">${isRu ? "Показывать недельный лимит" : "Show Weekly limit"}</span><button type="button" class="switch${lw.showWeekly ? " is-on" : ""}" role="switch" aria-checked="${lw.showWeekly ? "true" : "false"}" data-action="toggle-limits-bool" data-field="showWeekly" aria-label="${rv5EscapeHtml(isRu ? "Показывать недельный лимит" : "Show Weekly limit")}"><span class="switch-thumb"></span></button></div>
           <div class="row-item"><span class="row-title">${isRu ? "Показывать лимит 5ч" : "Show 5h limit"}</span><button type="button" class="switch${lw.show5h ? " is-on" : ""}" role="switch" aria-checked="${lw.show5h ? "true" : "false"}" data-action="toggle-limits-bool" data-field="show5h" aria-label="${rv5EscapeHtml(isRu ? "Показывать лимит 5ч" : "Show 5h limit")}"><span class="switch-thumb"></span></button></div>
+          <div class="row-item"><span class="row-title">${isRu ? "Значок модели (Gemini / Claude)" : "Model icon (Gemini / Claude)"}</span><button type="button" class="switch${lw.showFamilyIcon !== false ? " is-on" : ""}" role="switch" aria-checked="${lw.showFamilyIcon !== false ? "true" : "false"}" data-action="toggle-limits-bool" data-field="showFamilyIcon" aria-label="${rv5EscapeHtml(isRu ? "Значок модели (Gemini / Claude)" : "Model icon (Gemini / Claude)")}"><span class="switch-thumb"></span></button></div>
           <div class="row-item">
             <div class="row-info">
               <span class="row-title">${isRu ? "Показывать таймер до обновления лимитов" : "Show time until limit reset"}</span>
@@ -1609,7 +1611,11 @@ function rv5BuildChatDockHtml(ctx) {
     let pillActive = false;
     let pillExtraBadges = "";
     if (sfAttached.length > 0) {
-      if (curTarget === "local") {
+      if (curTarget === "off") {
+        pillIco = sshTermIco;
+        pillLabel = isRu ? "VPS · Выкл" : "VPS · Off";
+        pillActive = false;
+      } else if (curTarget === "local") {
         pillIco = sshPcIco;
         pillLabel = isRu ? "Этот компьютер" : "This computer";
       } else if (curHostObj) {
@@ -1625,15 +1631,17 @@ function rv5BuildChatDockHtml(ctx) {
       }
     }
     const pillTip = sfAttached.length > 0
-      ? (isRu
-          ? `Мульти-VPS (${sfAttached.length} в окне) · Цель чата: ${curTarget === "auto" ? "Авто (агент переключается сам)" : curTarget}. Клик — открыть список SSH-хостов`
-          : `Multi-VPS (${sfAttached.length} attached) · Chat target: ${curTarget}. Click to open SSH hosts`)
+      ? (curTarget === "off"
+          ? (isRu ? "VPS-инструменты выключены для этого чата · Клик — включить или выбрать хост" : "VPS tools are disabled for this chat · Click to enable or choose a host")
+          : (isRu
+              ? `Мульти-VPS (${sfAttached.length} в окне) · Цель чата: ${curTarget === "auto" ? "Авто (агент переключается сам)" : curTarget}. Клик — открыть список SSH-хостов`
+              : `Multi-VPS (${sfAttached.length} attached) · Chat target: ${curTarget}. Click to open SSH hosts`))
       : (isRu ? "SSH-хост и Мульти-VPS · Клик для подключения серверов" : "SSH Host & Multi-VPS · Click to connect servers");
 
     if (showSshPill) {
       sshPillHtml = `
         <button type="button" class="rx-ssh-pill${pillActive ? " is-active" : ""}${sshPopoverOpen ? " is-open" : ""}" data-action="toggle-ssh-popover" title="${rv5EscapeHtml(pillTip)}">
-          ${sfAttached.length > 0 && curTarget !== "local" ? '<span class="rx-ssh-dot" aria-hidden="true"></span>' : ""}
+          ${sfAttached.length > 0 && curTarget !== "local" && curTarget !== "off" ? '<span class="rx-ssh-dot" aria-hidden="true"></span>' : ""}
           ${pillIco}
           <span class="rx-ssh-pill-lbl">${rv5EscapeHtml(pillLabel)}</span>
           ${pillExtraBadges}
@@ -1693,6 +1701,13 @@ function rv5BuildChatDockHtml(ctx) {
                   <span class="rx-ssh-pop-item-txt">${isRu ? "Этот компьютер" : "This computer"}</span>
                 </span>
                 ${curTarget === "local" ? `<span class="rx-ssh-pop-chk">${checkIco}</span>` : ""}
+              </button>
+              <button type="button" class="rx-ssh-pop-item${curTarget === "off" ? " is-selected" : ""}" data-action="ssh-set-chat-target" data-val="off" data-ssh-search-item="${rv5EscapeHtml("выкл выключить отключить off disable none")}"${matchQ("выкл выключить отключить off disable none") ? "" : ' style="display:none"'}>
+                <span class="rx-ssh-pop-item-main">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M4.2 11.8l7.6-7.6"/></svg>
+                  <span class="rx-ssh-pop-item-txt">${isRu ? "Выключить VPS в этом чате" : "Disable VPS in this chat"}</span>
+                </span>
+                ${curTarget === "off" ? `<span class="rx-ssh-pop-chk">${checkIco}</span>` : ""}
               </button>
               ${sfAll.map((h) => {
                 const isAtt = h.attached !== false;
@@ -1901,16 +1916,19 @@ function rv5BuildChatDockHtml(ctx) {
                 </div>
               `;
             }
+            const isVpsOff = curT === "off";
             return `
               <div class="rx-pop-divider"></div>
               <div style="display:flex;flex-direction:column;gap:5px;padding:3px 2px 2px">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                  <span class="rx-pop-row-lbl" style="font-size:11.5px">${popIco('<rect x="2.2" y="2.6" width="11.6" height="4.2" rx="1.2"/><rect x="2.2" y="9.2" width="11.6" height="4.2" rx="1.2"/><circle cx="4.6" cy="4.7" r=".6" fill="currentColor"/><circle cx="4.6" cy="11.3" r=".6" fill="currentColor"/>')}<span>${isRu ? `VPS (${sfHosts.length})` : `VPS (${sfHosts.length})`}</span></span>
+                <div class="rx-pop-row" style="padding:0">
+                  <span class="rx-pop-row-lbl">${popIco('<rect x="2.2" y="2.6" width="11.6" height="4.2" rx="1.2"/><rect x="2.2" y="9.2" width="11.6" height="4.2" rx="1.2"/><circle cx="4.6" cy="4.7" r=".6" fill="currentColor"/><circle cx="4.6" cy="11.3" r=".6" fill="currentColor"/>')}<span>${isRu ? `VPS (${sfHosts.length})` : `VPS (${sfHosts.length})`}</span></span>
                   <div class="rx-pop-row-ctrl">
                     <button type="button" class="rx-pop-edit-btn" data-action="ssh-open-add-modal" title="${isRu ? "Добавить новый VPS" : "Add new VPS"}">+</button>
                     <button type="button" class="rx-pop-edit-btn" data-action="open-ssh-tab" title="${isRu ? "Настроить серверы (VPS)" : "Configure VPS servers"}">↗</button>
+                    <button type="button" class="rx-pop-pill${isVpsOff ? " is-muted-off" : " is-on"}" data-action="ssh-set-chat-target" data-val="${isVpsOff ? "auto" : "off"}" title="${rv5EscapeHtml(isVpsOff ? (isRu ? "Включить VPS-инструменты для этого чата" : "Enable VPS tools for this chat") : (isRu ? "Выключить VPS-инструменты для этого чата" : "Disable VPS tools for this chat"))}">${isVpsOff ? (isRu ? "Выкл" : "Off") : (isRu ? "Вкл" : "On")}</button>
                   </div>
                 </div>
+                ${isVpsOff ? "" : `
                 <div style="display:flex;flex-wrap:wrap;gap:4px">
                   <button type="button" class="rx-pop-pill${curT === "auto" ? " is-on" : ""}" style="padding:2px 7px;font-size:11px" data-action="ssh-set-chat-target" data-val="auto" title="${isRu ? "Агент сам переключается между всеми VPS по смыслу задачи" : "Agent auto-switches across all attached VPS hosts"}">${isRu ? "Авто" : "Auto"}</button>
                   <button type="button" class="rx-pop-pill${curT === "local" ? " is-on" : ""}" style="padding:2px 7px;font-size:11px" data-action="ssh-set-chat-target" data-val="local" title="${isRu ? "Фокус на локальной машине (VPS только при явном упоминании)" : "Focus local machine unless VPS explicitly named"}">${isRu ? "Лок." : "Local"}</button>
@@ -1920,6 +1938,7 @@ function rv5BuildChatDockHtml(ctx) {
                     return `<button type="button" class="rx-pop-pill${sel ? " is-on" : ""}" style="padding:2px 7px;font-size:11px" data-action="ssh-set-chat-target" data-val="${rv5EscapeHtml(h.id)}" title="${rv5EscapeHtml(`${h.label}${roTag}${h.role ? ` — ${h.role}` : ""}`)}">${rv5EscapeHtml(h.badge || h.id)}${h.readOnly ? '<span style="opacity:.65;font-size:9.5px;margin-left:2px">RO</span>' : ""}</button>`;
                   }).join("")}
                 </div>
+                `}
               </div>
             `;
           })()}
@@ -1985,7 +2004,7 @@ function rv5InjectImageEditTriggers(doc, isRu, onEditImage) {
     const dialogs = doc.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     const isNonLightboxDialog = (dlgNode) => {
       if (!dlgNode || typeof dlgNode.querySelector !== "function") return false;
-      if (dlgNode.querySelector('nav, aside, [role="tablist"], [role="switch"], input, select, textarea')) return true;
+      if (dlgNode.querySelector('nav, aside, [role="tablist"], [role="switch"], input, select, textarea, iframe, table, [data-testid*="file-viewer" i]')) return true;
       if (typeof dlgNode.querySelectorAll === "function") {
         const btns = dlgNode.querySelectorAll("button");
         let nativeBtnCount = 0;
@@ -2001,6 +2020,7 @@ function rv5InjectImageEditTriggers(doc, isRu, onEditImage) {
       if (!im || (im.closest && im.closest("#rudex-studio-host"))) return false;
       const src = String(im.getAttribute ? (im.getAttribute("src") || "") : (im.src || ""));
       if (!src) return false;
+      if (im.complete === true && typeof im.naturalWidth === "number" && im.naturalWidth === 0) return false;
       if (typeof im.getBoundingClientRect !== "function") return false;
       const rect = im.getBoundingClientRect();
       if (!rect) return false;
@@ -2165,10 +2185,10 @@ function rv5InjectNativeSettingsEntries(doc, isRu, onOpenTab) {
       const matchesNav = (el) => {
         if (!el || (el.closest && el.closest("#rudex-studio-host"))) return false;
         const items = el.querySelectorAll("button, a, [role='tab']");
-        if (items.length < 2 || items.length > 20) return false;
+        if (items.length < 2 || items.length > 28) return false;
         const txt = (el.textContent || "").toLowerCase();
-        if (txt.length > 700) return false;
-        const hasCoreA = txt.includes("модели") || txt.includes("models") || txt.includes("браузер") || txt.includes("browser") || txt.includes("горячие клавиши") || txt.includes("keybindings");
+        if (txt.length > 950) return false;
+        const hasCoreA = txt.includes("модели") || txt.includes("models") || txt.includes("использование") || txt.includes("usage") || txt.includes("браузер") || txt.includes("browser") || txt.includes("горячие клавиши") || txt.includes("keybindings");
         const hasCoreB = txt.includes("основные") || txt.includes("общие") || txt.includes("general") || txt.includes("внешний вид") || txt.includes("оформление") || txt.includes("appearance") || txt.includes("уведомления") || txt.includes("notifications");
         return hasCoreA && hasCoreB;
       };
@@ -3795,6 +3815,32 @@ function rv5RenderSshFleetTabHtml(ctx) {
   `;
 }
 
+function rv5RenderCodexLinkTabHtml(ctx) {
+  const t = (ru, en) => ctx.isRu ? ru : en;
+  const on = ctx.codexLink === true, st = ctx.codexStatus;
+  const title = t("Связь с Codex", "Connect to Codex");
+  const status = ctx.codexSaving ? t("Сохранение…","Saving…")
+    : !on ? t("Выключено", "Off")
+    : ctx.codexChecking ? t("Проверка…", "Checking…")
+    : !st || !st.registered ? t("Регистрация MCP не подтверждена. Проверь установку плагина Rudex.", "MCP registration unconfirmed. Check the Rudex installation.")
+    : st.cli === false ? t("Не удалось проверить Codex CLI. Проверь установку и PATH.", "Could not verify Codex CLI. Check installation and PATH.")
+    : st.cli === true ? t("MCP настроен · CLI найден · вход не проверялся", "MCP configured · CLI found · login untested")
+    : t("MCP настроен · CLI ещё не проверен", "MCP configured · CLI not checked yet");
+  return `<div class="section-group rx-edit">
+    <div class="card rx-engine-card">
+      <div class="row-item">
+        <div class="row-info"><span class="row-title">${title}</span>
+          <span class="row-desc" role="status">${status}</span></div>
+        <button type="button" class="switch${on ? " is-on" : ""}" role="switch" aria-checked="${on}" aria-label="${title}" data-action="codex-link-toggle" ${ctx.codexSaving ? "disabled" : ""}><span class="switch-thumb"></span></button>
+      </div>
+      <div class="row-item"><span class="row-desc">${t("По запросу агент передаёт текст в Codex CLI и получает ответ. Консультация работает в режиме чтения и расходует лимит Codex. Исключи секреты.", "On request, the agent sends text to Codex CLI and receives a reply. Consultations use read-only mode and count toward Codex limits. Omit secrets.")}</span></div>
+      ${on ? `<div class="row-item"><div class="row-info">
+        <span class="row-title">${t("«Попроси Codex проверить мой план»", "“Ask Codex to review my plan”")}</span>
+        <span class="row-desc">${t("Обнови список MCP или открой новый чат. Проверка CLI не отправляет вопрос.", "Refresh MCP or open a new chat. The CLI check sends no prompt.")}</span>
+        </div><button type="button" class="subtab-btn" data-action="codex-link-check" ${ctx.codexChecking || ctx.codexSaving ? "disabled" : ""}>${t("Проверить CLI", "Check CLI")}</button></div>` : ""}
+    </div></div>`;
+}
+
 function rv5RenderVideoEditTabHtml(ctx) {
   const c = ctx && typeof ctx === "object" ? ctx : {};
   const isRu = c.isRu !== false;
@@ -3854,6 +3900,7 @@ if (typeof module !== "undefined" && module.exports) {
     rv5RenderWorkshopHtml,
     rv5RenderPcControlTabHtml,
     rv5RenderSshFleetTabHtml,
+    rv5RenderCodexLinkTabHtml,
     rv5RenderVideoEditTabHtml,
     rv5RenderInputHistoryHtml,
     rv5BuildChatDockHtml,

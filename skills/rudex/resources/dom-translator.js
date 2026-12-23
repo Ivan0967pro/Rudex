@@ -369,7 +369,9 @@ function createDomTranslator(options) {
       return true;
     }
     const tid = getAttrSafe(el, "data-testid");
-    if (tid && HARD_EXCLUDED_TESTIDS.has(tid)) return true;
+    if (tid && (HARD_EXCLUDED_TESTIDS.has(tid) || /(?:^|-)(?:csv|tsv|spreadsheet|file-viewer-content|file-content|raw-file|code-viewer|diff-viewer|html-preview|svg-preview)(?:$|-)/i.test(tid))) {
+      return true;
+    }
     return false;
   }
 
@@ -1299,9 +1301,18 @@ function createDomTranslator(options) {
 
   let activeVisitedRoots = null;
 
+  function isSandboxedPreviewIframe(iframeEl) {
+    if (!iframeEl || iframeEl.nodeType !== 1) return true;
+    if (getAttrSafe(iframeEl, "sandbox") !== null || getAttrSafe(iframeEl, "srcdoc") !== null) return true;
+    if (isHardExcludedElement(iframeEl, false) || isInsideProtectedChatContent(iframeEl)) return true;
+    const tid = String(getAttrSafe(iframeEl, "data-testid") || "").toLowerCase();
+    if (tid && /(?:preview|file-viewer|html|svg|artifact|sandbox)/.test(tid)) return true;
+    return false;
+  }
+
   function syncIframeDocument(iframeEl) {
     if (destroyed || !iframeEl || iframeEl.nodeType !== 1) return;
-    if (isHardExcludedElement(iframeEl, false)) return;
+    if (isSandboxedPreviewIframe(iframeEl)) return;
     try {
       const idoc = iframeEl.contentDocument;
       if (!idoc || idoc === doc) return;
@@ -1327,6 +1338,7 @@ function createDomTranslator(options) {
 
   function registerIframeElement(iframeEl) {
     if (destroyed || isDestroying || !iframeEl || iframeEl.nodeType !== 1) return;
+    if (isSandboxedPreviewIframe(iframeEl)) return;
     if (iframeLoadListeners.size > 0) pruneDetachedExtraRoots();
     if (!iframeLoadListeners.has(iframeEl) && !observedIframes.has(iframeEl) && typeof iframeEl.addEventListener === "function") {
       observedIframes.add(iframeEl);

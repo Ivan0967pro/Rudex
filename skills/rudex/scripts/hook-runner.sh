@@ -50,6 +50,10 @@ emit_fallback() {
     _ud=""
     if [ -n "${AGY_STUDIO_USER_DATA:-}" ]; then
       _ud="${AGY_STUDIO_USER_DATA%/}"
+    elif [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ]; then
+      _ud="${AGY_STUDIO_USER_DATA_DIR%/}"
+    elif [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ]; then
+      _ud="${ANTIGRAVITY_USER_DATA_DIR%/}"
     elif [ "$(uname -s)" = "Darwin" ]; then
       _ud="$HOME/Library/Application Support/Antigravity"
     else

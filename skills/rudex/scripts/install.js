@@ -48,8 +48,9 @@ function shouldSkipPluginSyncEntry(srcPath, entryName, isDir) {
  * Resolve Antigravity desktop userData directory across Windows, macOS, Linux.
  */
 function getUserDataDir(env = process.env, platform = process.platform) {
-  if (env && env.AGY_STUDIO_USER_DATA && String(env.AGY_STUDIO_USER_DATA).trim()) {
-    return path.resolve(String(env.AGY_STUDIO_USER_DATA).trim());
+  const envUd = env && (env.AGY_STUDIO_USER_DATA || env.AGY_STUDIO_USER_DATA_DIR || env.ANTIGRAVITY_USER_DATA_DIR);
+  if (envUd && String(envUd).trim()) {
+    return path.resolve(String(envUd).trim());
   }
   const home = (env && (platform === "win32" ? (env.USERPROFILE || env.HOME) : (env.HOME || env.USERPROFILE))) || os.homedir();
   if (platform === "win32") {
@@ -107,6 +108,10 @@ function detectAntigravity(options = {}) {
       path.join(localApp, "Programs", "Antigravity", "resources"),
       path.join(localApp, "Programs", "Google Antigravity", "resources"),
       path.join(localApp, "Antigravity", "resources"),
+      // App-container launches may redirect LOCALAPPDATA to a package directory.
+      // Keep the explicit override and configured locations first.
+      path.join(homeDir, "AppData", "Local", "Programs", "Antigravity", "resources"),
+      path.join(homeDir, "AppData", "Local", "Programs", "Google Antigravity", "resources"),
       path.join(progFiles, "antigravity", "resources"),
       path.join(progFiles, "Antigravity", "resources"),
       path.join(progFiles, "Google Antigravity", "resources"),
@@ -761,7 +766,7 @@ function readPluginMeta(resourcesDir = RESOURCES_SRC_DIR, pluginJsonPath = PLUGI
   } catch (_e) {}
 
   const commitMeta = resolveSourceCommitMeta(path.dirname(pluginJsonPath));
-  const versionStr = pkg.version || "6.6.2";
+  const versionStr = pkg.version || "6.7.0";
   let releaseHighlights = [];
   try {
     const readmePath = path.join(path.dirname(pluginJsonPath), "README.md");
@@ -1265,7 +1270,7 @@ const INSTALL_PRE_TOOL_USE_READONLY_TOKENS = [
 const INSTALL_PRE_TOOL_USE_CAUTIOUS_TOKENS = ["run_command", "send_command_input", "delete_file", "move_file", "call_mcp_tool", "mcp_.*"];
 const INSTALL_PRE_TOOL_USE_WEB_SEARCH_OFF_TOKENS = ["search_web", "read_url_content", "web_search"];
 const INSTALL_PRE_TOOL_USE_BROWSER_OFF_TOKENS = ["invoke_subagent", "browser_.*", "call_mcp_tool", "mcp_.*"];
-const INSTALL_PRE_TOOL_USE_SUBAGENTS_OFF_TOKENS = ["invoke_subagent", "swarm", "run_workflow"];
+const INSTALL_PRE_TOOL_USE_SUBAGENTS_OFF_TOKENS = ["invoke_subagent", "swarm", "run_workflow", "call_mcp_tool", "mcp_rudex[-_]codex_.*"];
 const INSTALL_PRE_TOOL_USE_MCP_POLICY_TOKENS = ["call_mcp_tool", "mcp_.*"];
 
 /**
@@ -1327,7 +1332,8 @@ function buildPluginMcpConfig(targetDir, opts = {}) {
   const sshEnabled = Boolean(opts && opts.sshEnabled === true);
   // Default enabled when rudex-phone.js exists on disk; when skipExistsCheck:true and omitted, stay off for legacy unit tests.
   const phoneEnabled = opts && typeof opts.phoneEnabled === "boolean" ? opts.phoneEnabled : !skipExists;
-  if (!pcEnabled && !sshEnabled && !phoneEnabled) return null;
+  const codexEnabled = opts.codexEnabled === true;
+  if (!pcEnabled && !sshEnabled && !phoneEnabled && !codexEnabled) return null;
   const posixJoin = (...segs) => segs.join("/").replace(/\\/g, "/").replace(/\/+/g, "/");
   const servers = {};
 
@@ -1446,6 +1452,75 @@ function buildPluginMcpConfig(targetDir, opts = {}) {
     }
   }
 
+  let cachedPosixMcpNode = undefined;
+  const getPosixMcpNode = () => {
+    if (cachedPosixMcpNode !== undefined) return cachedPosixMcpNode;
+    cachedPosixMcpNode = "";
+    if (!skipExists && process.platform !== "win32") {
+      const env = process.env;
+      const home = env.HOME || os.homedir();
+      const cands = [
+        process.execPath && /(?:^|\/)node$/i.test(process.execPath) && !(process.versions && process.versions.electron) && isCurrentNodeMajorAtLeast(18) ? process.execPath : "",
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "/opt/local/bin/node",
+        "/home/linuxbrew/.linuxbrew/bin/node",
+        "/usr/bin/node",
+        env.VOLTA_HOME ? path.join(env.VOLTA_HOME, "bin", "node") : "",
+        path.join(home, ".volta", "bin", "node"),
+        path.join(home, ".local", "share", "mise", "shims", "node"),
+        path.join(home, ".mise", "shims", "node"),
+        path.join(env.ASDF_DATA_DIR || path.join(home, ".asdf"), "shims", "node"),
+        path.join(home, ".local", "share", "fnm", "aliases", "default", "bin", "node"),
+        path.join(home, "Library", "Application Support", "fnm", "aliases", "default", "bin", "node"),
+        path.join(home, ".fnm", "aliases", "default", "bin", "node"),
+        path.join(home, ".local", "bin", "node"),
+      ];
+      try {
+        const nvmDir = path.join(env.NVM_DIR || path.join(home, ".nvm"), "versions", "node");
+        if (fs.existsSync(nvmDir)) {
+          const vers = fs.readdirSync(nvmDir)
+            .map((d) => ({ d, m: /^v?(\d+)\.(\d+)\.(\d+)/.exec(d) }))
+            .filter((x) => x.m && parseInt(x.m[1], 10) >= 18)
+            .sort((a, b) => (parseInt(b.m[1], 10) - parseInt(a.m[1], 10)) || (parseInt(b.m[2], 10) - parseInt(a.m[2], 10)) || (parseInt(b.m[3], 10) - parseInt(a.m[3], 10)));
+          for (const v of vers) cands.push(path.join(nvmDir, v.d, "bin", "node"));
+        }
+      } catch (_nvmErr) {}
+      for (const c of cands) {
+        if (!c) continue;
+        try {
+          fs.accessSync(c, fs.constants.X_OK);
+          if (c === process.execPath) {
+            cachedPosixMcpNode = c;
+            break;
+          }
+          const r = spawnSync(c, ["-v"], { encoding: "utf8", timeout: 1500 });
+          const m = r && r.status === 0 && r.stdout ? String(r.stdout).trim().match(/^v?(\d+)/) : null;
+          if (m && parseInt(m[1], 10) >= 18) {
+            cachedPosixMcpNode = c;
+            break;
+          }
+        } catch (_e) {}
+      }
+    }
+    return cachedPosixMcpNode;
+  };
+
+  if (codexEnabled && opts.settingsPath) {
+    const entryFs = path.join(targetDir, "skills", "rudex-codex", "scripts", "bridge.js");
+    const entry = platform === "win32"
+      ? entryFs.replace(/\//g, "\\")
+      : posixJoin(String(targetDir).replace(/\\/g, "/"), "skills", "rudex-codex", "scripts", "bridge.js");
+    const settingsArg = platform === "win32"
+      ? String(opts.settingsPath).replace(/\//g, "\\")
+      : String(opts.settingsPath).replace(/\\/g, "/");
+    if (skipExists || fs.existsSync(entryFs)) {
+      servers.codex = {
+        command: platform === "win32" ? (getWinMcpNode() || "node") : (getPosixMcpNode() || "node"),
+        args: [entry, "mcp", settingsArg],
+      };
+    }
+  }
   return Object.keys(servers).length > 0 ? { mcpServers: servers } : null;
 }
 
@@ -1832,15 +1907,16 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
   }
   writeFileAtomicUtf8(path.join(targetDir, "hooks.json"), JSON.stringify(hooksObj, null, 2) + "\n");
 
-  // Strict opt-in MCP config: fresh installs start with all 3 bridges disabled (0 MCP servers)
+  // Strict opt-in MCP config: fresh installs start with all bridges disabled (0 MCP servers)
   // until the user explicitly enables them in Rudex Studio -> Agent (preserving existing enabled: true configs).
-  // Passing syncOpts.uiOnly === true forces all 3 MCP bridges off and updates persisted toggle files.
+  // Passing syncOpts.uiOnly === true forces all MCP bridges off and updates persisted toggle files.
   const targetMcpPath = path.join(targetDir, "mcp_config.json");
   const forceUiOnly = Boolean(syncOpts && syncOpts.uiOnly === true);
   let pcEnabled = false;
   let sshEnabled = false;
   let phoneEnabled = false;
   let videoEditEnabled = false;
+  let codexEnabled = false;
   try {
     const userDataDir = effUserDataDir;
     const pcCfgRaw = path.join(userDataDir, "rudex_pc_config.json");
@@ -1883,6 +1959,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
         try {
           const stObj = getSt();
           let changed = false;
+          if (stObj.codexLink === true) { stObj.codexLink = false; changed = true; }
           for (const key of ["pcControl", "phoneControl", "sshFleet", "videoEdit"]) {
             if (stObj[key] && typeof stObj[key] === "object" && stObj[key].enabled === true) {
               stObj[key] = Object.assign({}, stObj[key], { enabled: false });
@@ -1915,6 +1992,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
         if (parsedSt && parsedSt.phoneControl && parsedSt.phoneControl.enabled === true) phoneEnabled = true;
       }
       const parsedStForVe = getSt();
+      codexEnabled = parsedStForVe.codexLink === true;
       if (parsedStForVe && parsedStForVe.videoEdit && parsedStForVe.videoEdit.enabled === true) {
         videoEditEnabled = true;
       }
@@ -1944,7 +2022,18 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     }
   } catch (_ve) {}
 
-  const mcpObj = buildPluginMcpConfig(targetDir, { platform: effPlatform, pcEnabled, sshEnabled, phoneEnabled });
+  // Codex belongs to this plugin. Never edit the user's global MCP registry.
+  const linkDir = path.join(targetDir, "skills", "rudex-codex");
+  if (fs.existsSync(linkDir) && !fs.lstatSync(linkDir).isSymbolicLink()) {
+    const active = path.join(linkDir, "SKILL.md");
+    const hidden = active + ".disabled";
+    if (fs.existsSync(active) && fs.existsSync(hidden)) fs.unlinkSync(hidden);
+    if (!codexEnabled && fs.existsSync(active)) fs.renameSync(active, hidden);
+    if (codexEnabled && fs.existsSync(hidden)) fs.renameSync(hidden, active);
+    codexEnabled = codexEnabled && fs.existsSync(active);
+  } else codexEnabled = false;
+  const mcpObj = buildPluginMcpConfig(targetDir, { platform: effPlatform, pcEnabled, sshEnabled, phoneEnabled,
+    codexEnabled, settingsPath: path.join(effUserDataDir, "agy_studio_settings.json") });
   if (mcpObj) {
     writeFileAtomicUtf8(targetMcpPath, JSON.stringify(mcpObj, null, 2) + "\n");
   } else if (fs.existsSync(targetMcpPath)) {
@@ -2012,7 +2101,7 @@ function syncPluginToGlobalConfig(repoRoot = PLUGIN_ROOT, syncOpts = {}) {
     clearUninstallTombstones(targetDir, effUserDataDir);
   }
   try {
-    let pkgVer = "6.6.2";
+    let pkgVer = "6.7.0";
     try {
       const repoPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "plugin.json"), "utf8"));
       if (repoPkg && typeof repoPkg.version === "string" && repoPkg.version.trim()) {
@@ -2967,6 +3056,7 @@ function spawnRecoveryHelperDetached(extraArgs, info) {
       windowsHide: true,
       env: childEnv,
     });
+    if (child && typeof child.on === "function") child.on("error", () => {});
     if (child && typeof child.unref === "function") child.unref();
     return true;
   } catch (_e) {
@@ -3059,6 +3149,7 @@ function scheduleDetachedRelaunch(opts = {}) {
     } catch (_e) {}
     if (!launched) {
       const child = spawn(wscriptExe, ["//B", "//Nologo", "//E:JScript", scriptPath], { detached: true, stdio: "ignore", windowsHide: true });
+      if (child && typeof child.on === "function") child.on("error", () => {});
       pid = child && child.pid ? child.pid : 0;
       if (child && typeof child.unref === "function") child.unref();
     }
@@ -3074,6 +3165,7 @@ function scheduleDetachedRelaunch(opts = {}) {
       : "");
   if (!shCmd) return { ok: false, error: "EXE_NOT_FOUND" };
   const child = spawn("/bin/sh", ["-c", shCmd], { detached: true, stdio: "ignore" });
+  if (child && typeof child.on === "function") child.on("error", () => {});
   const pid = child && child.pid ? child.pid : 0;
   if (child && typeof child.unref === "function") child.unref();
   return { ok: true, delaySec, pid, resumeChat: resumePath ? resumeId : "" };
@@ -3528,7 +3620,8 @@ function spawnOnExitActivatorIfNeeded(info, extraOpts = {}) {
         try { fs.unlinkSync(lockPath); } catch (_ul) {}
         return false;
       }
-      const child = spawn("sh", [shPath], { detached: true, stdio: "ignore" });
+      const child = spawn("/bin/sh", [shPath], { detached: true, stdio: "ignore" });
+      if (child && typeof child.on === "function") child.on("error", () => {});
       if (child && typeof child.unref === "function") child.unref();
       return true;
     } catch (_e) {
@@ -3769,6 +3862,108 @@ function appendRepatchLog(userDataDir, line) {
   }
 }
 
+function parsePosixPsEtimeSec(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return NaN;
+  let days = 0;
+  let rest = s;
+  const dashIdx = rest.indexOf("-");
+  if (dashIdx !== -1) {
+    days = parseInt(rest.slice(0, dashIdx), 10);
+    if (!Number.isFinite(days) || days < 0) return NaN;
+    rest = rest.slice(dashIdx + 1);
+  }
+  const parts = rest.split(":").map((p) => parseInt(p, 10));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+  if (parts.length === 2) return days * 86400 + parts[0] * 60 + parts[1];
+  if (parts.length === 3) return days * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return NaN;
+}
+
+function getRunningAntigravityUiAgeSec(platform = process.platform) {
+  try {
+    if (platform === "win32") {
+      const psCmd = [
+        "$now = Get-Date;",
+        "$procs = Get-CimInstance Win32_Process -Filter \"Name = 'Antigravity.exe'\" -ErrorAction Stop | Where-Object {",
+        "  $cl = [string]$_.CommandLine;",
+        "  $cl -notmatch 'sidecar_sdk|--import=|install\\.js|rudex-recovery\\.js|--type=utility|--type=crashpad-handler' -and",
+        "  ($cl -match '--type=renderer|--type=gpu-process|--app-path=' -or $cl -notmatch '--type=')",
+        "};",
+        "$ages = @($procs | Where-Object { $_.CreationDate } | ForEach-Object { [int][Math]::Max(0, ($now - $_.CreationDate).TotalSeconds) });",
+        "if ($ages.Count -eq 0) { Write-Output '0:-1:-1' } else { Write-Output ($ages.Count.ToString() + ':' + (($ages | Measure-Object -Maximum).Maximum) + ':' + (($ages | Measure-Object -Minimum).Minimum)) }",
+      ].join(" ");
+      const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", psCmd], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 4500,
+      });
+      if (!r || r.status !== 0) return { ok: false, count: -1, oldestAgeSec: Infinity, newestAgeSec: Infinity };
+      const m = /^(\d+):(-?\d+):(-?\d+)$/.exec(String(r.stdout || "").trim().split(/\r?\n/).pop() || "");
+      if (!m) return { ok: false, count: -1, oldestAgeSec: Infinity, newestAgeSec: Infinity };
+      return {
+        ok: true,
+        count: Number(m[1]),
+        oldestAgeSec: Number(m[2]) >= 0 ? Number(m[2]) : Infinity,
+        newestAgeSec: Number(m[3]) >= 0 ? Number(m[3]) : Infinity,
+      };
+    }
+    const r = spawnSync("ps", ["-eo", "etime=,args="], { encoding: "utf8", timeout: 3000 });
+    if (!r || r.status !== 0) return { ok: false, count: -1, oldestAgeSec: Infinity, newestAgeSec: Infinity };
+    const ages = [];
+    for (const ln of String(r.stdout || "").split(/\r?\n/)) {
+      const m = /^\s*([0-9:-]+)\s+(.+)$/.exec(ln);
+      if (!m) continue;
+      const argsStr = m[2] || "";
+      const isAgy = /(?:^|\/)(?:google )?antigravi(?:ty)?(?:\s|$)/i.test(argsStr) ||
+        /\/Contents\/MacOS\/(?:Google )?Antigravity\b/i.test(argsStr);
+      if (!isAgy) continue;
+      if (/sidecar_sdk|--import=|install\.js|rudex-recovery\.js|language_server|--type=utility|--type=crashpad/i.test(argsStr)) continue;
+      const sec = parsePosixPsEtimeSec(m[1]);
+      if (Number.isFinite(sec)) ages.push(sec);
+    }
+    if (ages.length === 0) return { ok: true, count: 0, oldestAgeSec: Infinity, newestAgeSec: Infinity };
+    return {
+      ok: true,
+      count: ages.length,
+      oldestAgeSec: Math.max(...ages),
+      newestAgeSec: Math.min(...ages),
+    };
+  } catch (_e) {
+    return { ok: false, count: -1, oldestAgeSec: Infinity, newestAgeSec: Infinity };
+  }
+}
+
+function evaluatePostUpdateHandoverEligibility(opts = {}) {
+  const env = opts.env || process.env;
+  const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+  if (!opts.postUpdateHandover) return { eligible: false, reason: "flag_not_set" };
+  if (env && env.RUDEX_DISABLE_POST_UPDATE_HANDOVER === "1") return { eligible: false, reason: "disabled_by_env" };
+  if (env && env.NODE_TEST_CONTEXT && !opts.allowInTest) return { eligible: false, reason: "test_context" };
+  if (opts.autoHandoverSetting === false) return { eligible: false, reason: "disabled_by_setting" };
+  if (opts.hasTombstone) return { eligible: false, reason: "tombstone_present" };
+  if (!opts.hasPatchedMeta || !opts.hasOrigBackup || !opts.hasLaunchTarget) {
+    return { eligible: false, reason: "incomplete_staged_patch" };
+  }
+  const currentSig = String(opts.currentSig || "").trim();
+  if (opts.prevState && currentSig && opts.prevState.handoverAttemptedSig === currentSig) {
+    return { eligible: false, reason: "already_attempted_for_sig" };
+  }
+  const startedAt = Number(opts.startedAt) || 0;
+  const maxWindowMs = Number.isFinite(opts.maxWindowMs) ? opts.maxWindowMs : 5 * 60 * 1000;
+  if (!startedAt || now - startedAt < -5000 || now - startedAt > maxWindowMs) {
+    return { eligible: false, reason: "outside_update_window" };
+  }
+  const procInfo = opts.uiProcInfo || { ok: false, count: -1, oldestAgeSec: Infinity };
+  if (!procInfo.ok) return { eligible: false, reason: "proc_probe_failed" };
+  if (procInfo.count <= 0) return { eligible: false, reason: "no_ui_running" };
+  const maxUiAgeSec = Number.isFinite(opts.maxUiAgeSec) ? opts.maxUiAgeSec : 90;
+  if (!Number.isFinite(procInfo.oldestAgeSec) || procInfo.oldestAgeSec > maxUiAgeSec) {
+    return { eligible: false, reason: "ui_session_too_old" };
+  }
+  return { eligible: true, reason: "fresh_post_update_boot" };
+}
+
 function recordRepatchState(userDataDir, patchObj) {
   try {
     if (!userDataDir) return;
@@ -3785,22 +3980,24 @@ function recordRepatchState(userDataDir, patchObj) {
     if (patchObj.status === "failed") {
       attempts = sameSig ? Math.max(1, Number(prev.attempts) || 0) : 1;
     }
-    writeFileAtomicUtf8(
-      statePath,
-      JSON.stringify(
-        {
-          sig,
-          sigMs,
-          appVersion: String(patchObj.appVersion || (prev && prev.appVersion) || ""),
-          status: String(patchObj.status || "failed"),
-          attempts,
-          lastAt: Date.now(),
-          error: String(patchObj.error || "").slice(0, 300),
-        },
-        null,
-        2
-      ) + "\n"
-    );
+    const nextObj = {
+      sig,
+      sigMs,
+      appVersion: String(patchObj.appVersion || (prev && prev.appVersion) || ""),
+      status: String(patchObj.status || "failed"),
+      attempts,
+      lastAt: Date.now(),
+      error: String(patchObj.error || "").slice(0, 300),
+    };
+    const stagedNotifiedSig = typeof patchObj.stagedNotifiedSig === "string"
+      ? patchObj.stagedNotifiedSig
+      : (sameSig && prev && typeof prev.stagedNotifiedSig === "string" ? prev.stagedNotifiedSig : "");
+    if (stagedNotifiedSig) nextObj.stagedNotifiedSig = stagedNotifiedSig;
+    const handoverAttemptedSig = typeof patchObj.handoverAttemptedSig === "string"
+      ? patchObj.handoverAttemptedSig
+      : (sameSig && prev && typeof prev.handoverAttemptedSig === "string" ? prev.handoverAttemptedSig : "");
+    if (handoverAttemptedSig) nextObj.handoverAttemptedSig = handoverAttemptedSig;
+    writeFileAtomicUtf8(statePath, JSON.stringify(nextObj, null, 2) + "\n");
   } catch (_e) {}
 }
 
@@ -3839,7 +4036,7 @@ function updatePluginInstallMetaFingerprint(pluginDir, fields) {
 function detectReadOnlyLinuxBundle(resourcesDir, effPlatform) {
   if (effPlatform !== "linux" || !resourcesDir) return "";
   const norm = String(resourcesDir).replace(/\\/g, "/");
-  if (/^\/tmp\/\.mount_/i.test(norm)) return "AppImage ephemeral FUSE mount (/tmp/.mount_*)";
+  if (/^\/tmp\/\.mount_|(?:^|\/)\.mount_[^/]+(?:\/|$)/i.test(norm)) return "AppImage ephemeral FUSE mount (.mount_*)";
   if (/^\/(?:var\/lib\/snapd\/)?snap\//i.test(norm)) return "Snap read-only squashfs package";
   if (/\/flatpak\/app\//i.test(norm)) {
     try { fs.accessSync(resourcesDir, fs.constants.W_OK); } catch (_e) { return "Flatpak read-only package"; }
@@ -4166,19 +4363,115 @@ function runInstall(options = {}) {
     if (info.exePath) {
       console.log(`AGY_EXE=${info.exePath}`);
     }
+    const resolvedSig = sourceAsarSig || preSig || "";
+    const wantPostUpdateHandover = Boolean(
+      options.postUpdateHandover || (effEnv && effEnv.RUDEX_POST_UPDATE_HANDOVER === "1")
+    );
+    const postUpdateStartedAt = Number(
+      options.postUpdateStartedAt || (effEnv && effEnv.RUDEX_POST_UPDATE_STARTED_AT) || 0
+    );
+    const readHandoverContext = () => {
+      let prevState = null;
+      let autoHandoverSetting = true;
+      try {
+        const sp = path.join(effUserDataDir, "rudex_repatch_state.json");
+        if (fs.existsSync(sp)) prevState = JSON.parse(fs.readFileSync(sp, "utf8"));
+      } catch (_psErr) {}
+      try {
+        const stp = path.join(effUserDataDir, "agy_studio_settings.json");
+        if (fs.existsSync(stp)) {
+          const parsed = JSON.parse(fs.readFileSync(stp, "utf8"));
+          if (parsed && parsed.autoHandoverAfterUpdate === false) autoHandoverSetting = false;
+        }
+      } catch (_stErr) {}
+      const hasBackup = Boolean(
+        (retiredBackupPath && fs.existsSync(retiredBackupPath)) ||
+        findBackups(info.resourcesDir).length > 0
+      );
+      return {
+        prevState,
+        autoHandoverSetting,
+        hasTombstone: hasUninstallTombstone({ userDataDir: effUserDataDir }),
+        hasPatchedMeta: fs.existsSync(path.join(info.appDir, PATCH_META_FILENAME)),
+        hasOrigBackup: hasBackup,
+        hasLaunchTarget: Boolean(info.exePath || (effPlatform === "darwin" && info.appBundlePath)),
+      };
+    };
+
     if (asarLocked) {
-      if (options.onExitActivate) {
+      let activatorCmdPath = "";
+      let handoverScheduled = false;
+      if (wantPostUpdateHandover && !options.relaunch) {
+        const hCtx = readHandoverContext();
+        const uiProcInfo = getRunningAntigravityUiAgeSec(effPlatform);
+        const hEval = evaluatePostUpdateHandoverEligibility({
+          postUpdateHandover: true,
+          env: effEnv,
+          autoHandoverSetting: hCtx.autoHandoverSetting,
+          hasTombstone: hCtx.hasTombstone,
+          hasPatchedMeta: hCtx.hasPatchedMeta,
+          hasOrigBackup: hCtx.hasOrigBackup,
+          hasLaunchTarget: hCtx.hasLaunchTarget,
+          prevState: hCtx.prevState,
+          currentSig: resolvedSig,
+          startedAt: postUpdateStartedAt,
+          uiProcInfo,
+        });
+        appendRepatchLog(
+          effUserDataDir,
+          `post-update handover check: eligible=${hEval.eligible} reason=${hEval.reason} uiCount=${uiProcInfo.count} oldestAgeSec=${uiProcInfo.oldestAgeSec}`
+        );
+        if (hEval.eligible) {
+          const handoverCmdPath = writeApplyRestartCmd(info, {
+            outPath: path.join(os.tmpdir(), `rudex-activate-${Date.now()}.cmd`),
+            removeAsar: true,
+          }) || "";
+          if (handoverCmdPath) {
+            activatorCmdPath = handoverCmdPath;
+            saveState("handover", "", {
+              sig: resolvedSig,
+              handoverAttemptedSig: resolvedSig,
+              attempts: 0,
+            });
+            const rel = scheduleDetachedRelaunch({
+              delaySec: 2,
+              info,
+              platform: effPlatform,
+              env: effEnv,
+              userDataDir: effUserDataDir,
+              exePath: info.exePath || "",
+              appBundlePath: info.appBundlePath || "",
+              activatorPath: handoverCmdPath,
+            });
+            if (rel && rel.ok) {
+              handoverScheduled = true;
+              console.log(`POST_UPDATE_HANDOVER=SCHEDULED DELAY=${rel.delaySec}`);
+              // Keep passive on-exit watcher armed as belt-and-suspenders fallback (exits cleanly in 500ms once app.asar is retired)
+              if (options.onExitActivate) {
+                spawnOnExitActivatorIfNeeded(info, { expectedAsarSize: sourceAsarSize, expectedAsarMtimeSec: sourceAsarMtimeSec });
+              }
+              spawnRecoveryHelperDetached([
+                "--notify-handover",
+                "--app-version", String(info.appVersion || ""),
+                "--sig", String(resolvedSig),
+              ], info);
+            } else {
+              appendRepatchLog(effUserDataDir, `post-update handover schedule failed: ${(rel && rel.error) || "unknown"}`);
+            }
+          }
+        }
+      }
+      if (!handoverScheduled && options.onExitActivate) {
         if (spawnOnExitActivatorIfNeeded(info, { expectedAsarSize: sourceAsarSize, expectedAsarMtimeSec: sourceAsarMtimeSec })) {
           console.log("ON_EXIT_ACTIVATOR=ARMED");
         }
         spawnRecoveryHelperDetached([
           "--notify-staged",
           "--app-version", String(info.appVersion || ""),
-          "--sig", String(sourceAsarSig || preSig || ""),
+          "--sig", String(resolvedSig),
         ], info);
       }
-      let activatorCmdPath = "";
-      if (!options.onExitActivate || options.writeRestartCmd || options.relaunch) {
+      if (!activatorCmdPath && (!options.onExitActivate || options.writeRestartCmd || options.relaunch)) {
         const activatorOutPath = options.writeRestartCmd
           ? path.join(os.homedir(), "Desktop", "Rudex-Apply-Restart.cmd")
           : path.join(os.tmpdir(), `rudex-activate-${Date.now()}.cmd`);
@@ -4190,16 +4483,76 @@ function runInstall(options = {}) {
         }
       }
       console.log("STATUS=LOCKED_NEEDS_ACTIVATOR");
-      saveState("staged", "", { sig: sourceAsarSig || preSig, attempts: 0 });
-      return { status: "LOCKED_NEEDS_ACTIVATOR", exePath: info.exePath || "", appBundlePath: info.appBundlePath || "", activatorPath: activatorCmdPath };
+      if (!handoverScheduled) {
+        saveState("staged", "", { sig: resolvedSig, attempts: 0 });
+      }
+      return { status: "LOCKED_NEEDS_ACTIVATOR", handoverScheduled, exePath: info.exePath || "", appBundlePath: info.appBundlePath || "", activatorPath: activatorCmdPath };
     } else {
+      let handoverScheduled = false;
+      if (effPlatform !== "win32" && retiredLiveAsar && options.onExitActivate && !options.relaunch) {
+        const uiProcInfo = getRunningAntigravityUiAgeSec(effPlatform);
+        if (wantPostUpdateHandover) {
+          const hCtx = readHandoverContext();
+          const hEval = evaluatePostUpdateHandoverEligibility({
+            postUpdateHandover: true,
+            env: effEnv,
+            autoHandoverSetting: hCtx.autoHandoverSetting,
+            hasTombstone: hCtx.hasTombstone,
+            hasPatchedMeta: hCtx.hasPatchedMeta,
+            hasOrigBackup: hCtx.hasOrigBackup,
+            hasLaunchTarget: hCtx.hasLaunchTarget,
+            prevState: hCtx.prevState,
+            currentSig: resolvedSig,
+            startedAt: postUpdateStartedAt,
+            uiProcInfo,
+          });
+          appendRepatchLog(
+            effUserDataDir,
+            `post-update posix handover check: eligible=${hEval.eligible} reason=${hEval.reason} uiCount=${uiProcInfo.count} oldestAgeSec=${uiProcInfo.oldestAgeSec}`
+          );
+          if (hEval.eligible) {
+            saveState("handover", "", {
+              sig: resolvedSig,
+              handoverAttemptedSig: resolvedSig,
+              attempts: 0,
+            });
+            const rel = scheduleDetachedRelaunch({
+              delaySec: 2,
+              info,
+              platform: effPlatform,
+              env: effEnv,
+              userDataDir: effUserDataDir,
+              exePath: info.exePath || "",
+              appBundlePath: info.appBundlePath || "",
+            });
+            if (rel && rel.ok) {
+              handoverScheduled = true;
+              console.log(`POST_UPDATE_HANDOVER=SCHEDULED DELAY=${rel.delaySec}`);
+              spawnRecoveryHelperDetached([
+                "--notify-handover",
+                "--app-version", String(info.appVersion || ""),
+                "--sig", String(resolvedSig),
+              ], info);
+            }
+          }
+        }
+        if (!handoverScheduled && uiProcInfo.count > 0) {
+          spawnRecoveryHelperDetached([
+            "--notify-staged",
+            "--app-version", String(info.appVersion || ""),
+            "--sig", String(resolvedSig),
+          ], info);
+        }
+      }
       if (options.writeRestartCmd) {
         const cmdPath = writeApplyRestartCmd(info, { removeAsar: false });
         if (cmdPath) console.log(`RESTART_CMD=${cmdPath}`);
       }
       console.log("STATUS=ACTIVATED");
-      saveState("ok", "", { sig: sourceAsarSig || preSig, attempts: 0 });
-      return { status: "ACTIVATED", exePath: info.exePath || "", appBundlePath: info.appBundlePath || "", activatorPath: "" };
+      if (!handoverScheduled) {
+        saveState("ok", "", { sig: resolvedSig, attempts: 0 });
+      }
+      return { status: "ACTIVATED", handoverScheduled, exePath: info.exePath || "", appBundlePath: info.appBundlePath || "", activatorPath: "" };
     }
   } catch (installErr) {
     if (retiredLiveAsar && retiredBackupPath && fs.existsSync(retiredBackupPath) && info.asarPath && !fs.existsSync(info.asarPath)) {
@@ -4408,10 +4761,12 @@ function main() {
     console.log("STATUS=PLUGIN_ONLY");
   } else if (!wantRelaunch || args.has("--install")) {
     const onExitActivate = args.has("--on-exit-activate");
+    const postUpdateHandover = args.has("--post-update-handover") || process.env.RUDEX_POST_UPDATE_HANDOVER === "1";
     installResult = runInstall({
       syncPlugin: !args.has("--no-sync-plugin"),
       clearTombstone: args.has("--clear-tombstone") && !onExitActivate,
       onExitActivate,
+      postUpdateHandover,
       writeRestartCmd: args.has("--write-restart-cmd"),
       relaunch: wantRelaunch,
       force: args.has("--force") || args.has("-f"),
@@ -4478,6 +4833,9 @@ module.exports = {
   clearUninstallTombstones,
   updatePluginInstallMetaFingerprint,
   recordRepatchState,
+  parsePosixPsEtimeSec,
+  getRunningAntigravityUiAgeSec,
+  evaluatePostUpdateHandoverEligibility,
   writeApplyRestartCmd,
   writeResumeChatRequest,
   scheduleDetachedRelaunch,

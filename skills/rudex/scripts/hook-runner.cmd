@@ -85,6 +85,8 @@ exit /b 0
 if not defined IS_PRETOOL goto emit_fallback_empty
 set "RUDEX_UD="
 if defined AGY_STUDIO_USER_DATA set "RUDEX_UD=%AGY_STUDIO_USER_DATA%"
+if not defined RUDEX_UD if defined AGY_STUDIO_USER_DATA_DIR set "RUDEX_UD=%AGY_STUDIO_USER_DATA_DIR%"
+if not defined RUDEX_UD if defined ANTIGRAVITY_USER_DATA_DIR set "RUDEX_UD=%ANTIGRAVITY_USER_DATA_DIR%"
 if not defined RUDEX_UD if defined APPDATA set "RUDEX_UD=%APPDATA%\Antigravity"
 if not defined RUDEX_UD goto emit_fallback_allow
 if not exist "%RUDEX_UD%\agy_studio_tool_policy.flag" goto emit_fallback_allow

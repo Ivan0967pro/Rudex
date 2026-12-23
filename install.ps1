@@ -568,6 +568,16 @@ function Find-UsableNodeExe {
         (Join-RudexPath $homeDir @(".fnm", "aliases", "default", "bin", "node")),
         (Join-RudexPath $homeDir @(".local", "bin", "node"))
       )
+      $nvmRoot = if ($env:NVM_DIR) { $env:NVM_DIR } else { Join-RudexPath $homeDir @(".nvm") }
+      $nvmVersionsDir = Join-RudexPath $nvmRoot @("versions", "node")
+      if (Test-Path -LiteralPath $nvmVersionsDir -PathType Container) {
+        $nvmDirs = @(Get-ChildItem -LiteralPath $nvmVersionsDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+          $_.Name -match '^v?(\d+)\.(\d+)\.(\d+)' -and ([int]$Matches[1] -ge 18)
+        } | Sort-Object -Descending -Property @{ Expression = { [void]($_.Name -match '^v?(\d+)\.(\d+)\.(\d+)'); [int]$Matches[1] } }, @{ Expression = { [void]($_.Name -match '^v?(\d+)\.(\d+)\.(\d+)'); [int]$Matches[2] } }, @{ Expression = { [void]($_.Name -match '^v?(\d+)\.(\d+)\.(\d+)'); [int]$Matches[3] } })
+        foreach ($nd in $nvmDirs) {
+          $cands += (Join-RudexPath $nd.FullName @("bin", "node"))
+        }
+      }
     }
   }
   $seen = @{}
@@ -891,7 +901,7 @@ function Invoke-RudexUninstallAction([string]$UninstallJsPath, [bool]$ShouldRemo
   }
 }
 
-Write-Host "Rudex v6.6.2 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.7.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-RudexPath $LocalRepoRoot @("skills", "rudex", "scripts", "install.js")

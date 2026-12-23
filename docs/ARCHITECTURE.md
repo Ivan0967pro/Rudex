@@ -1,6 +1,6 @@
 # Архитектура репозитория Rudex
 
-Краткая карта файлов для быстрой навигации и независимого аудита.
+[Подобрать модуль по задаче](START.md) · [Проверить выпуск](RELEASE.md)
 
 ## Корень репозитория
 
@@ -14,7 +14,7 @@
 | `SECURITY.md` | Модель угроз, список сетевых доменов, 17 патчащихся файлов, разбор `hooks.json` и бинарников |
 | `.github/workflows/ci.yml` | CI: сборка `rudex-pc.exe` из исходников на Windows, синтаксис POSIX/Bash-скриптов на Linux/macOS, все тест-сьюты |
 | `.agent/rules/release.md` | Чек-лист синхронизации версии и публикации релиза |
-| `tests/` | 8 наборов автотестов на встроенном `node:test` (без внешних зависимостей; для TS-тестов `rudex-edit` нужен Node `>= 22.18`) |
+| `tests/` | 10 наборов автотестов на встроенном `node:test` (без внешних зависимостей; для TS-тестов `rudex-edit` нужен Node `>= 22.18`) |
 | `docs/screenshots/` | Скриншоты для `README.md` (не включаются в релизный ZIP) |
 
 ## Скиллы (точки входа для ИИ-агента)
@@ -26,6 +26,8 @@
 | `skills/rudex-phone/SKILL.md` | Правила работы с `rudex_phone` (Android / TV / эмуляторы по ADB) |
 | `skills/rudex-ssh/SKILL.md` | Правила работы с `rudex_ssh` (мульти-VPS флот по SSH) |
 | `skills/rudex-edit/SKILL.md` | Опциональная студия видеомонтажа и 2D-анимации (аудио-DSP, Remotion, WebGL/GLSL, Nano Banana 3, CapCut/AE) |
+
+В проекте дополнительно доступен [rudex-project](../.agent/skills/rudex-project/SKILL.md). Его задача — найти нужный модуль в исходниках. Установочный пакет содержит [rudex-codex](../skills/rudex-codex/SKILL.md), интеграцию для явных запросов второго мнения. Команда `node skills/rudex/scripts/guide.js --health` проверяет наличие конфигурации без обращения к устройствам.
 
 ## Ядро патчера и Electron main (`skills/rudex/scripts/`)
 
@@ -54,7 +56,7 @@
 | `theme-engine.js` | ~11.5k строк | 19 тем, стили UI (`Claude Code` / `Codex` / `OpenCode` / `Liquid Glass`), обои/градиенты, маскирование непрозрачных панелей, валидация `elementOverrides` («Прицел») |
 | `rudex-seasonal.js` | ~6.7k строк | Canvas2D-движок сезонных эффектов (снег, осенние листья) с учётом `reduced-motion` и видимости |
 | `rudex-optimizer.js` | ~4.6k строк | Main-world мост для квот из RPC, voice-помощники поверх штатного `native` (`voiceSchemaV4`) |
-| `dom-translator.js` + `dictionary-ru.json` | ~1.8k строк + 4 152 ключа | React-безопасный перевод DOM (`RU ↔ EN`), 495 базовых / 512 динамических правил, ShadowRoot и iframe |
+| `dom-translator.js` + `dictionary-ru.json` | ~1.8k строк + 4 159 ключа | React-безопасный перевод DOM (`RU ↔ EN`), 495 базовых / 512 динамических правил, ShadowRoot и iframe |
 | `telemetry-engine.js` | ~1.3k строк | Локальный подсчёт скорости декодирования (TPS), времени генерации и сворачиваемых блоков |
 | `rudex-annotator.js` | ~1.1k строк | Аннотатор скриншотов до `3840px` PNG (`blur`, фигуры, текст, зум/пан, `Undo/Redo`, режим `append`) |
 | `rudex-v5-core.js` / `rudex-v5-ui.js` | — | Общие дефолты, санитайзеры и UI-утилиты Studio |
@@ -75,3 +77,5 @@
 6. `tests/rudex-edit.test.js` — аудио-DSP, Beatmap v2, Nano Banana 3 PNG/слои, `puppetPhysics.ts`, `validate-render`, тумблер `videoEdit`.
 7. `tests/rudex-next.test.js` — рендерер Studio, виджеты, Live Edits, вкладка Монтажа, темы и локализация.
 8. `tests/rudex-wave0-regressions.test.js` — регрессии сохранности данных, безопасности, ускорений и GLSL/CameraRig.
+9. `tests/rudex-partner.test.js` — выбор модуля, диагностика, обмен вопросами с тестовым исполнителем, очередь, профили и голос.
+10. `tests/rudex-pc-cycle.test.js` — тест Windows-сборки на искусственных кадрах и таймерах без нажатий.

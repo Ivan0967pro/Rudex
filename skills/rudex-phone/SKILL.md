@@ -1,8 +1,8 @@
 ---
 name: rudex-phone
 description: >-
-  Use rudex_phone for requested Android phone, Android TV and emulator tasks
-  over USB or Wi-Fi. Supports screen inspection, app control and file transfer.
+  Use rudex_phone for ADB control of Android phones, TV and emulators over USB or
+  Wi-Fi, including app checks, UI actions and files. Телефон, телевизор, АДБ.
 ---
 
 # Rudex Phone
@@ -20,18 +20,26 @@ at the point it matters. Any reliable observation can work.
   Look for a new signal before repeating a test. Keep cause and observation
   separate. A successful workaround alone doesn't identify the cause.
 
-## Pick what helps
+## Pick the shortest useful check
 
 Use the persistent `rudex_phone` MCP connection for the selected device.
 Read the relevant schema once from `<appDataDir>/mcp/rudex_phone/<ToolName>.json`
-if the host hasn't loaded it. Keep the same serial once selected.
+if the host hasn't loaded it. Keep the same serial once selected. If multiple
+devices match, use `phone_devices` with `list` and ask which target to use.
+In voice mode, distinguish the TV and phone by model where possible. Avoid
+reading out addresses, pairing codes or device IDs.
 
-- `phone_devices` offers `list`, `info` (model, connectivity, display, focus),
-  `connect`, `disconnect`, `pair`, `tcpip`, `warmup`, `mdns` and `adb_binaries`.
-  Wireless debugging uses separate pairing and connection ports.
+- For “какое приложение сейчас открыто?” use `phone_devices` with
+  `{"action":"info","serial":"<serial>","detail":"brief"}`. It reads window
+  focus only. `FOCUS_UNAVAILABLE` means the component is unknown. Use full
+  `info` for connectivity, battery, model or display. `warmup` without a serial
+  warms **all** online devices. `disconnect` without an address or serial
+  targets all network devices. Pairing and connection ports differ on Wi-Fi.
 - `phone_observe` is read-only. `auto` tries UI nodes, then requests an image
   if UI is unavailable. `ui` returns nodes only, `screen` requests an image,
-  `both` requests both. For an animated TV surface, a frame often helps.
+  `both` runs both in parallel. If `partial` and `screen_error` are present,
+  inspect the available nodes. Do not infer a current image. For an animated TV
+  surface, request `screen` directly when a frame is what matters.
 - `phone_run` accepts structured `steps` or a compact `script`. Examples below
   are independent. Batch predictable steps. An unexpected dialog or uncertain
   focus is a useful point to look again. Known deeplinks are optional.
@@ -39,11 +47,11 @@ if the host hasn't loaded it. Keep the same serial once selected.
   file operations. Keep private artifacts local.
 
 ```json
-{"steps":[{"action":"open","package":"org.example.tv"}],"post_observe":"auto"}
+{"serial":"<serial>","steps":[{"action":"open","package":"org.example.tv"}],"post_observe":"auto"}
 ```
 
 ```json
-{"script":"key RIGHT; key OK","post_observe":"screen"}
+{"serial":"<serial>","script":"key RIGHT; key OK","post_observe":"screen"}
 ```
 
 On TV, D-pad keys work well with visible focus. `open` supports TV launchers.

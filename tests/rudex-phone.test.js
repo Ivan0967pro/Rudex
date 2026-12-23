@@ -12,6 +12,131 @@ const crypto = require("node:crypto");
 
 const phone = require(path.resolve(__dirname, "..", "skills", "rudex", "phone-engine", "rudex-phone.js"));
 
+// Hermetic process-wide isolation so tests never read host %APPDATA%\Antigravity\rudex_phone_config.json
+const _TEST_ISOLATED_PHONE_USER_DATA = !process.env.RUDEX_USER_DATA_DIR && !process.env.AGY_STUDIO_USER_DATA
+  ? fs.mkdtempSync(path.join(os.tmpdir(), "rudex-phone-test-ud-"))
+  : "";
+if (_TEST_ISOLATED_PHONE_USER_DATA) {
+  process.env.AGY_STUDIO_USER_DATA = _TEST_ISOLATED_PHONE_USER_DATA;
+  process.on("exit", () => {
+    try { fs.rmSync(_TEST_ISOLATED_PHONE_USER_DATA, { recursive: true, force: true }); } catch {}
+  });
+}
+
+// Inject the entire transport. No daemon, sockets, user profile or installed SDK.
+function phoneFixture(t, config = {}) {
+  const engine = phone.createPhoneEngine({
+    config: { enabled: true, persistentShell: false, imageBackend: "none", ...config },
+    autoStartDaemon: false, env: {}, spawnFn: () => assert.fail("unexpected process"),
+  });
+  t.after(() => engine.destroy());
+  const calls = [];
+  const c = engine.client;
+  c.connectSocket = async () => assert.fail("unexpected socket");
+  c.getVersion = async () => ({ version: 41, hex: "0029" });
+  c.listDevices = async () => phone.parseDevicesLong("tablet device\ntv device\nold offline\n");
+  c.shellOneshot = async (serial, command, options) => {
+    calls.push({ serial, command, options });
+    return { ok: true, stdout: "", exitCode: 0, transport: "oneshot" };
+  };
+  return { engine, c, calls, devices: args => engine.executeTool("phone_devices", args) };
+}
+
+test("Phone brief | focus only, work profiles, no window titles or fallback to stale foreground", async (t) => {
+  const { engine, c, calls, devices } = phoneFixture(t, { readOnly: true });
+  const base = c.shellOneshot;
+  let stdout = "  mCurrentFocus=Window{f432 u10 org.example.tv/.Player}\n";
+  c.shellOneshot = async (...args) => ({ ...await base(...args), stdout });
+  const request = { action: "info", detail: "brief", serial: "tv" };
+  const res = await devices(request);
+  assert.equal(res.ok, true);
+  assert.equal(res.focused_activity, "org.example.tv/.Player");
+  assert.equal(res.interfaces, undefined);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].serial, "tv");
+  assert.equal(calls[0].options.timeoutMs, 3000);
+  assert.match(calls[0].command, /mCurrentFocus/);
+  assert.doesNotMatch(calls[0].command, /getprop|battery|screencap|uiautomator|default_input_method|addr show/);
+  engine.deviceState.get("tv").nodes = [{ text: "previous" }];
+  stdout = "mCurrentFocus=Window{abcd u10 PRIVATE_TITLE}\nmFocusedApp=ActivityRecord{abcd u10 org.example.tv/.Player}";
+  const missing = await devices(request);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error_code, "FOCUS_UNAVAILABLE");
+  assert.equal(missing.focused_activity, null);
+  assert.equal(engine.deviceState.get("tv").nodes.length, 0);
+  assert.doesNotMatch(JSON.stringify(missing), /PRIVATE_TITLE/);
+  await assert.rejects(devices({ ...request, detail: "bad" }), { code: "INVALID_ARGS" });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(phone.getToolsSchema()[0].inputSchema.properties.detail.enum, ["brief", "full"]);
+});
+
+test("Phone brief | warmup honors serial and rejects bad targets without another shell", async (t) => {
+  const { devices, calls, c } = phoneFixture(t);
+  const req = serial => devices({ action: "warmup", serial });
+  const one = await req("tv");
+  assert.deepEqual(one.warmed.map(d => d.serial), ["tv"]);
+  assert.deepEqual(one.devices.map(d => d.serial), ["tv"]);
+  await assert.rejects(req("old"), { code: "DEVICE_OFFLINE" });
+  await assert.rejects(req("other"), { code: "DEVICE_NOT_FOUND" });
+  await assert.rejects(req("auto"), { code: "AMBIGUOUS_DEVICE" });
+  for (const serial of [false, ["tv"], "", "a".repeat(129), "tv\x00"]) {
+    await assert.rejects(req(serial), { code: "INVALID_SERIAL" });
+  }
+  assert.deepEqual(calls.map(x => x.serial), ["tv"]);
+  const all = await devices({ action: "warmup" });
+  assert.deepEqual(all.warmed.map(d => d.serial), ["tablet", "tv"]);
+  c.shellOneshot = async () => ({ ok: false, exitCode: 1, stdout: "" });
+  assert.equal((await req("tv")).ok, false);
+  c.listDevices = async () => phone.parseDevicesLong("tv device");
+  await assert.rejects(devices({ action: "info", serial: ["other"] }), { code: "INVALID_SERIAL" });
+  const bad = phoneFixture(t, { defaultSerial: "a".repeat(129) });
+  bad.c.listDevices = c.listDevices;
+  await assert.rejects(bad.devices({ action: "info" }), { code: "INVALID_SERIAL" });
+  assert.equal(bad.calls.length, 0);
+});
+
+test("Phone brief | disconnect and display changes clear stale UI on the intended serial", async (t) => {
+  const { devices, c, engine } = phoneFixture(t);
+  const st = { nodes: [{ text: "old" }], observedAt: Date.now(), physicalSize: [320, 480], imageSize: [160, 240] };
+  engine.deviceState.set("tv", st);
+  engine.deviceState.set("tablet:5555", { sdk: 34 });
+  c.shellOneshot = async () => ({ ok: true, stdout: "WMSIZE=Physical size: 480x320\nFOCUS=Window{abc u10 org.example/.Main}" });
+  const full = await devices({ action: "info", serial: "tv" });
+  assert.equal(full.focused_activity, "org.example/.Main");
+  assert.equal(st.nodes.length, 0);
+  assert.equal(st.observedAt, 0);
+  assert.equal(st.imageSize, null);
+  const disconnected = [];
+  c.hostQuery = async cmd => { disconnected.push(cmd); return "ok"; };
+  await assert.rejects(devices({ action: "disconnect", address: [] }), { code: "INVALID_ARGS" });
+  await devices({ action: "disconnect", address: "tablet" });
+  assert.deepEqual(disconnected, ["host:disconnect:tablet"]);
+  assert.deepEqual([...engine.deviceState.keys()], ["tv"]);
+  await devices({ action: "disconnect" });
+  assert.equal(engine.deviceState.size, 0);
+});
+
+test("Phone brief | preserve usable UI if image is invalid, avoid temp writes in read-only", async (t) => {
+  const { engine, c, calls } = phoneFixture(t, { readOnly: true });
+  const base = c.shellOneshot;
+  c.execRaw = async () => Buffer.from("no PNG");
+  const observe = () => engine.executeTool("phone_observe", { mode: "both", serial: "tv" });
+  const xml = '<hierarchy rotation="0"><node class="android.widget.Button" text="Play" bounds="[10,10][50,50]" clickable="true" /></hierarchy>';
+  c.shellOneshot = async (...args) => ({ ...await base(...args), stdout: xml });
+  const r = await observe();
+  assert.equal(r.partial, true);
+  assert.equal(r.screen_error, "SCREENCAP_INVALID");
+  assert.equal(r.node_count, 1);
+  assert.equal(r.screen, undefined);
+  assert.match(r.ui_dsl, /Play/);
+  c.execRaw = async () => { throw new phone.AdbProtocolError("offline", "DEVICE_OFFLINE"); };
+  await assert.rejects(observe(), { code: "DEVICE_OFFLINE" });
+  c.execRaw = async () => Buffer.from("no PNG");
+  c.shellOneshot = async (...args) => ({ ...await base(...args), stdout: "ENXIO /dev/tty" });
+  await assert.rejects(observe(), { code: "SCREENCAP_INVALID" });
+  assert.ok(calls.every(call => !call.command.includes("/data/local/tmp/")));
+});
+
 // =============================================================================
 // Synthetic Minimal 8-bit RGB PNG Generator (zero deps)
 // =============================================================================
@@ -1022,9 +1147,10 @@ test("10. Full MCP stdio JSON-RPC round-trip (NDJSON: initialize, ping, tools/li
   }
 });
 
-test("11. MCP Content-Length framing & concurrent FIFO shell pool burst reuse", async () => {
+test("11. MCP Content-Length framing & concurrent FIFO shell pool burst reuse", async (t) => {
   const mock = createMockAdbServer();
   const port = await mock.start();
+  t.after(() => mock.stop());
   const engine = phone.createPhoneEngine({ adbPort: port, autoStartDaemon: false, imageBackend: "none" });
   try {
     await engine.executeTool("phone_devices", { action: "warmup" });
@@ -1071,7 +1197,6 @@ test("11. MCP Content-Length framing & concurrent FIFO shell pool burst reuse", 
   } finally {
     child.stdin.end();
     await new Promise((r) => child.once("exit", r));
-    await mock.stop();
   }
 });
 
@@ -2535,3 +2660,35 @@ test("TV | 6.4.9 a failed partial capture never returns an inline image", () =>
     assert.equal(res._mcpContent, undefined);
     assert.match(res.verification_hint, /before repeating/);
   }));
+
+test("v6.7.0 engine audit: AGY_STUDIO_USER_DATA fallback, full MCP annotations, and phone-runner.sh cross-OS PATH/LF", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-phone-v670-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "rudex_phone_config.json"), JSON.stringify({ enabled: false }), "utf8");
+  const eng = phone.createPhoneEngine({
+    env: { AGY_STUDIO_USER_DATA: dir },
+    autoStartDaemon: false,
+    imageBackend: "none",
+  });
+  t.after(() => eng.destroy());
+  await assert.rejects(() => eng.executeTool("phone_devices", { action: "list" }), { code: "PHONE_DISABLED" });
+
+  const schema = phone.getToolsSchema();
+  assert.equal(schema.length, 4);
+  for (const tool of schema) {
+    assert.ok(tool.annotations && typeof tool.annotations.title === "string" && tool.annotations.title.length > 0, `${tool.name} missing annotations.title`);
+    assert.equal(typeof tool.annotations.readOnlyHint, "boolean", `${tool.name} missing readOnlyHint`);
+    assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name} missing destructiveHint`);
+    assert.equal(typeof tool.annotations.idempotentHint, "boolean", `${tool.name} missing idempotentHint`);
+    assert.equal(typeof tool.annotations.openWorldHint, "boolean", `${tool.name} missing openWorldHint`);
+  }
+  const obsTool = schema.find((x) => x.name === "phone_observe");
+  assert.equal(obsTool.annotations.readOnlyHint, true);
+  assert.equal(obsTool.annotations.destructiveHint, false);
+
+  const runnerBytes = fs.readFileSync(path.resolve(__dirname, "..", "skills", "rudex", "phone-engine", "phone-runner.sh"));
+  assert.equal(runnerBytes.includes(0x0d), false, "phone-runner.sh must be strict LF");
+  assert.equal(runnerBytes[0] === 0xef && runnerBytes[1] === 0xbb && runnerBytes[2] === 0xbf, false, "phone-runner.sh must have no BOM");
+  const runnerText = runnerBytes.toString("utf8");
+  assert.ok(runnerText.includes("/opt/homebrew/bin") && runnerText.includes("/opt/local/bin") && runnerText.includes("/home/linuxbrew/.linuxbrew/bin") && runnerText.includes("ASDF_DATA_DIR"));
+});

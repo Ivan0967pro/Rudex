@@ -140,7 +140,7 @@ function patchMainJs(src, stampVersion, warnings) {
                     _path.join(_cfgDir, "mcp_config.json"),
                 ];
                 const _launcherRe = /(?:^|[\\\\/])chrome-devtools-launcher\\.mjs$/i;
-                const _rudexMcpCmdRe = /rudex-pc\\.exe|rudex-pc-unix\\.js|pc-engine[\\\\/]pc-runner\\.sh|rudex-ssh\\.js|ssh-engine[\\\\/]ssh-runner\\.(?:sh|cmd)|rudex-phone\\.js|phone-engine[\\\\/]phone-runner\\.(?:sh|cmd)/;
+                const _rudexMcpCmdRe = /rudex-pc\\.exe|rudex-pc-unix\\.js|pc-engine[\\\\/]pc-runner\\.sh|rudex-ssh\\.js|ssh-engine[\\\\/]ssh-runner\\.(?:sh|cmd)|rudex-phone\\.js|phone-engine[\\\\/]phone-runner\\.(?:sh|cmd)|rudex-codex[\\\\/]scripts[\\\\/]bridge\\.js/;
                 for (let _mi = 0; _mi < _mcpFiles.length; _mi += 1) {
                     const _mp = _mcpFiles[_mi];
                     try {

@@ -12,6 +12,35 @@ if [ ! -f "$SERVER_JS" ]; then
   exit 1
 fi
 
+# GUI-launched Electron/IDE apps (especially macOS launchd) inherit minimal PATH=/usr/bin:/bin:/usr/sbin:/sbin.
+# Export standard Homebrew/MacPorts/Linuxbrew/user tool directories so node, adb, ffmpeg, and magick are discoverable.
+append_path_if_dir() {
+  if [ -n "$1" ] && [ -d "$1" ]; then
+    case ":${PATH:-}:" in
+      *":$1:"*) ;;
+      *) PATH="${PATH:+$PATH:}$1" ;;
+    esac
+  fi
+}
+prepend_path_if_dir() {
+  if [ -n "$1" ] && [ -d "$1" ]; then
+    case ":${PATH:-}:" in
+      *":$1:"*) ;;
+      *) PATH="$1${PATH:+:$PATH}" ;;
+    esac
+  fi
+}
+if [ "$(uname -s)" = "Darwin" ]; then
+  prepend_path_if_dir "/opt/local/bin"
+  prepend_path_if_dir "/usr/local/bin"
+  prepend_path_if_dir "/opt/homebrew/bin"
+else
+  append_path_if_dir "/home/linuxbrew/.linuxbrew/bin"
+  append_path_if_dir "/usr/local/bin"
+fi
+append_path_if_dir "$HOME/.local/bin"
+export PATH
+
 is_usable_node() {
   [ -n "$1" ] && [ -f "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(parseInt(process.versions.node,10)>=18?0:1)' >/dev/null 2>&1
 }
@@ -89,13 +118,14 @@ find_node_bin() {
     done
   }
   nvm_root="${NVM_DIR:-$HOME/.nvm}"
+  asdf_root="${ASDF_DATA_DIR:-$HOME/.asdf}"
   scan_versioned_nodes \
     "$nvm_root"/versions/node/*/bin/node \
     "$HOME/.local/share/fnm/node-versions"/*/installation/bin/node \
     "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin/node \
     "$HOME/.fnm/node-versions"/*/installation/bin/node \
     "$HOME/.local/share/mise/installs/node"/*/bin/node \
-    "$HOME/.asdf/installs/nodejs"/*/bin/node
+    "$asdf_root/installs/nodejs"/*/bin/node
   if [ -n "$latest_nvm" ]; then
     printf '%s\n' "$latest_nvm"
     return 0

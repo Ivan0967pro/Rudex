@@ -180,25 +180,31 @@ function resolveVoiceLanguageCodes(opt, locale) {
  */
 function cleanDictationText(text) {
   if (typeof text !== "string" || !text) return text || "";
-  const leadingSpace = /^\s/.test(text);
-  const trailingSpace = /\s$/.test(text);
-  let out = text.replace(/[ \t]{2,}/g, " ").trim();
-  if (!out) return leadingSpace || trailingSpace ? " " : "";
-  // Remove space before standard punctuation marks
-  out = out.replace(/\s+([.,!?;:])/g, "$1");
-  // Normalize unambiguous Russian ASR misrecognitions of Antigravity / Rudex / dev terms (zero Russian homonym risk)
-  out = out
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:антигра[еюи]те|анти\s*гравити)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Antigravity")
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ру\s+декс|рудекс)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Rudex")
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ги[тд]\s*ха[бх]|ги[тд]ха)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1GitHub")
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])кишировани([еяюи]|ем|ям|ями|ях)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1кэшировани$2")
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])пауэр\s+шелл(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1PowerShell")
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])тайп\s+скрипт(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1TypeScript")
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])джава\s+скрипт(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1JavaScript")
-    .replace(/(^|[^\p{L}\p{M}\p{N}_])веб\s+сокет(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1WebSocket");
-  // Collapse immediate exact word stutter ("привет привет" -> "привет"), skipping numbers/short prepositions
-  out = out.replace(/(^|[^\p{L}\p{M}\p{N}_])([\p{L}\p{M}]{3,})\s+\2(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1$2");
-  return (leadingSpace ? " " : "") + out + (trailingSpace ? " " : "");
+  // This function is also serialized into the renderer. Keep all helpers local.
+  // Reserve literals before cleanup. A partially dictated open code span stays
+  // untouched until the closing delimiter arrives in a later transcript.
+  const protectedText = /(\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60]*(?:\x60|$)|"[^"\r\n]*"|«[^»\r\n]*»|(?:https?:\/\/|[a-z]:[\\/]|\\\\|\.{0,2}\/|--)[^\s]+|(?<![\p{L}\d_.+-])[\p{L}\d_.+-]+@[\p{L}\d_.-]+|\r\n?|\n)/giu;
+  return text.split(protectedText).map((part, i) => {
+    if (i % 2 || !part) return part;
+    let out = part.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.,!?;:])/g, "$1");
+    // Normalize common Russian transcriptions of technical terms.
+    out = out
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:антигра[еюи]те|анти\s*гравити)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Antigravity")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ру\s+декс|рудекс)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Rudex")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:эй[ -]ди[ -]би|а[ -]дэ[ -]бэ|адб)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1ADB")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ви[ -]пи[ -]эс|вэ[ -]пэ[ -]эс|впс)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1VPS")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])эс[ -]эс[ -]эйч(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1SSH")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])эм[ -]си[ -]пи(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1MCP")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])оупен[ -]эй[ -]ай[ -]кодекс(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1OpenAI Codex")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ги[тд]\s*ха[бх]|ги[тд]ха)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1GitHub")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])кишировани([еяюи]|ем|ям|ями|ях)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1кэшировани$2")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])пауэр\s+шелл(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1PowerShell")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])тайп\s+скрипт(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1TypeScript")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])джава\s+скрипт(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1JavaScript")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])веб\s+сокет(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1WebSocket");
+    // Restrict stutter removal to prose. Keep Latin arguments, numbers and negations.
+    return out.replace(/(^|[^\p{L}\p{M}\p{N}_])((?!(?:нет|нельзя|стоп|никогда|ничего|очень)[ \t])[а-яё]{3,})[ \t]+\2(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1$2");
+  }).join("");
 }
 
 /**
@@ -511,7 +517,7 @@ function guardInterimTranscript(segState, incomingText, nowMs) {
  * the verbatim live draft and recovers any genuinely new trailing words spoken right before Stop.
  */
 function reconcileVerbatimFinalTranscript(draftText, finalText) {
-  const draft = typeof draftText === "string" ? draftText.trim() : "";
+  let draft = typeof draftText === "string" ? draftText.trim() : "";
   const finalStr = typeof finalText === "string" ? finalText.trim() : "";
   if (!draft) return finalStr;
   if (!finalStr) return draft;
@@ -531,8 +537,30 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
     return out;
   };
 
+  // A streaming recognizer may join a list number to the preceding acronym.
+  // Only restore the split if the other pass contains the exact boundary at
+  // the same location. Keep version identifiers, literals and URLs intact.
+  if (/\b(?:ADB|MCP|SSH|VPS)[1-9]\b/i.test(draft) && !/[\x60"«»/\\]/.test(draft)) {
+    const ordinals = ["", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять"];
+    const fields = tokenize(finalStr);
+    const streamed = tokenize(draft);
+    for (let i = 1; i < streamed.length && i + 1 < fields.length; i++) {
+      const match = /^(adb|mcp|ssh|vps)([1-9])$/.exec(streamed[i].norm);
+      if (!match) continue;
+      if (fields[i].norm !== match[1] || fields[i+1].norm !== ordinals[+match[2]] ||
+          !/^[.!?]\s+$/.test(finalStr.slice(fields[i].end, fields[i+1].start)) ||
+          !streamed.slice(0,i).every((word,j) => fields[j].norm === word.norm)) break;
+      draft = draft.slice(0,streamed[i].start) + finalStr.slice(fields[i].start,fields[i+1].end) +
+        draft.slice(streamed[i].end);
+      break;
+    }
+  }
+
+  const isNegative = word => /^(?:не|нет|ни|никогда|ничего|нельзя|запрещено|стоп|no|not|never|stop)$/.test(word);
+  const protectedWord = word => isNegative(word) || /\d/.test(word);
   const wordsClose = (a, b, allowPrefix, allowClippedRestore) => {
     if (a === b) return true;
+    if (protectedWord(a) || protectedWord(b)) return false;
     if (allowPrefix && a.length >= 2 && b.startsWith(a)) return true;
     // Allow isFinal to restore a streaming-clipped word onset/coda (e.g. interim "ывает" -> final "срабатывает", "антивиру" -> "антивирус")
     if (allowClippedRestore && a.length >= 4 && b.length > a.length && (b.endsWith(a) || b.startsWith(a))) return true;
@@ -573,6 +601,21 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
   const fWords = tokenize(finalStr);
   if (dWords.length === 0) return finalStr;
   if (fWords.length === 0) return draft;
+  // A fuzzy match or an unmatched final word must never reverse a refusal.
+  // Prefer the pass with the explicit negative when only one pass has it.
+  const negatives = words => words.filter(w => isNegative(w.norm)).map(w => w.norm);
+  const dNeg = negatives(dWords), fNeg = negatives(fWords);
+  if (dNeg.length && !fNeg.length) return draft;
+  if (fNeg.length && !dNeg.length && fWords.length >= dWords.length) return finalStr;
+  if (dNeg.length && dNeg.join(" ") !== fNeg.join(" ")) return draft;
+  // A changed digit in the same position is a correction, not a trailing word
+  // to append (e.g. "port 5432" must not become "port 5432 5433").
+  for (let i=0; i<Math.min(dWords.length, fWords.length); i++) {
+    if (dWords[i].norm === fWords[i].norm) continue;
+    if (/\d/.test(dWords[i].norm) && /\d/.test(fWords[i].norm)) return draft;
+    break;
+  }
+
 
   // Ordered forward match of every draft word inside finalStr
   let preserveAll = false;
@@ -607,7 +650,7 @@ function reconcileVerbatimFinalTranscript(draftText, finalText) {
       }
     }
     const needBeforeLast = dWords.length - 1;
-    if (matchedBeforeLast === needBeforeLast && (lastMatched || dWords.length >= 4 && fi < fWords.length)) {
+    if (matchedBeforeLast === needBeforeLast && (lastMatched || dWords.length >= 4 && fi < fWords.length && !protectedWord(dWords[dWords.length - 1].norm))) {
       preserveAll = true;
     }
   }
@@ -1107,7 +1150,10 @@ html[data-rudex-mic-error="1"] button[aria-label="Остановить запи�
 }
 html[data-theme="light"] #rudex-voice-badge,
 body[data-theme="light"] #rudex-voice-badge,
-html.light #rudex-voice-badge {
+body[data-agy-theme="light"] #rudex-voice-badge,
+html[data-rudex-theme-mode="light"] #rudex-voice-badge,
+html.light #rudex-voice-badge,
+body.light #rudex-voice-badge {
   color: rgba(17, 19, 24, 0.92);
   background: rgba(255, 255, 255, 0.86);
   border-color: rgba(10, 12, 16, 0.09);
@@ -1132,7 +1178,10 @@ html.light #rudex-voice-badge {
 }
 html[data-theme="light"] #rudex-voice-badge.is-mic-error,
 body[data-theme="light"] #rudex-voice-badge.is-mic-error,
-html.light #rudex-voice-badge.is-mic-error {
+body[data-agy-theme="light"] #rudex-voice-badge.is-mic-error,
+html[data-rudex-theme-mode="light"] #rudex-voice-badge.is-mic-error,
+html.light #rudex-voice-badge.is-mic-error,
+body.light #rudex-voice-badge.is-mic-error {
   background: rgba(254, 242, 242, 0.94);
   border-color: rgba(239, 68, 68, 0.34);
   color: #991b1b;
@@ -1164,7 +1213,10 @@ html.light #rudex-voice-badge.is-mic-error {
 }
 html[data-theme="light"] #rudex-voice-badge.is-mic-error .rx-vb-time,
 body[data-theme="light"] #rudex-voice-badge.is-mic-error .rx-vb-time,
-html.light #rudex-voice-badge.is-mic-error .rx-vb-time {
+body[data-agy-theme="light"] #rudex-voice-badge.is-mic-error .rx-vb-time,
+html[data-rudex-theme-mode="light"] #rudex-voice-badge.is-mic-error .rx-vb-time,
+html.light #rudex-voice-badge.is-mic-error .rx-vb-time,
+body.light #rudex-voice-badge.is-mic-error .rx-vb-time {
   color: #b91c1c;
 }
 @media (prefers-reduced-motion: reduce) {

@@ -31,9 +31,9 @@ namespace WinPilot
             if (string.IsNullOrWhiteSpace(reqProto))
                 return DefaultProtocolVersion;
             reqProto = reqProto.Trim();
-            if (reqProto == "2024-11-05" || reqProto == "2025-03-26" || reqProto == "2025-06-18")
+            if (reqProto == "2024-11-05" || reqProto == "2025-03-26" || reqProto == "2025-06-18" || reqProto == "2025-11-25")
                 return reqProto;
-            return "2025-03-26";
+            return "2025-06-18";
         }
 
         private static bool DrainBytes(Stream s, long count)
@@ -456,7 +456,7 @@ namespace WinPilot
         {
             return "Rudex PC v6.3.0 (Windows, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state, MS Paint/editors, and live local GUI E2E verification — never replace native CLI/code/browser/image-generator/animation tools. " +
                    "Fast loop: (1) Call desktop_observe() once (format defaults to 'compact': e1 Btn Save 420,180) with short semantic @eN refs (~25-35% fewer bytes); " +
-                   "(2) Batch multiple actions + wait <ms> + wait_settle + expect_text/expect_element/expect_window in ONE desktop_run call using @eN refs (prefers native UIA3 patterns, O(1) lookup, returns top-3 fuzzy @eN hints on miss); " +
+                   "(2) Bind hwnd and batch actions + expect_text/expect_element with timeout in ONE desktop_run, after:'observe' for fresh UI. Use wait_settle only for visual checks; timed_out is not success. Never replay completed steps after after_error. " +
                    "(3) Re-check screenshots with only_if_changed:true (plus since_hash/frame_hash) to skip redundant JPEG encoding; inline defaults to true on screenshot/crop (1 call, no extra read_file turn; pass inline:false to write temp disk file only); " +
                    "(4) Use annotated:true (SoM e1/e2 badges), zoom_rect:[x,y,w,h], max_width/quality, or coord_space:'norm1000'|'image' only when visual precision is required. " +
                    "Keep background:true (default); pass background:false with hwnd/window for modifier hotkeys (Ctrl+S/C/L), drag, move, hold, or unfocused Electron/Canvas/game/mirrored phone windows that ignore background input.";
@@ -475,15 +475,22 @@ namespace WinPilot
             tools.Add(Tool("desktop_run",
                 "Execute a batched Windows GUI script (DSL `script` or JSON `actions`) with optional post-action verify (`after`). Background-first (UIA3 semantic patterns + Win32 PostMessage, zero cursor/focus hijack) unless `background: false`. Supports short `@eN` refs (`click @e12`, `dblclick @e12`, `rclick @e12`, `hover @e12`, `type @e12 \"text\"`, `focus @e12`, `toggle @e12`, `select @e12`, `read @e12`, `drag @e1 @e2`, `scroll @e5 -3`), adaptive `wait_change [ms]`, atomic assertions (`expect_text \"Saved\" [ms]`, `expect_element \"Submit\" [ms]`, `expect_window \"Notepad\" [ms]`), multi-space `coord_space`, and top-3 fuzzy recovery `@eN` suggestions on miss. Legacy verbs: switch, open, click_name, click_id, click_ocr, click, type, keys, hotkey, scroll, scroll_into_view, fill_dialog, goto, new_tab, explorer, select_file, media, volume, mute, clip_get, clip_set, wait, wait_ocr, wait_settle, wait_text_gone.",
                 Props(
-                    Prop("script", "string", "Semicolon-separated DSL script, e.g. click @e3; type @e4 \"hello\" enter; wait_settle 2000; expect_text \"Sent\""),
-                    PropArray("actions", "object", "Optional structured JSON action batch: [{op, ref?, id?, name?, text?, x?, y?, x2?, y2?, delta_y?, timeout_ms?, coord_space?}]"),
+                    Prop("script", "string", "Semicolon-separated DSL, e.g. click @e3; expect_text \"Properties\" 1500. For a visual-only check use wait_settle 2000."),
+                    PropArray("actions", "object", "For live use one {op:click_exact,name:button,before:priorLabel} with live_expect or a single click/scroll. Batch: [{op, ref?, id?, name?, text?, x?, y?, x2?, y2?, delta_y?, timeout_ms?, coord_space?}]"),
                     Prop("window", "string", "Optional window title/process to bind before running"),
                     Prop("hwnd", "integer", "Optional exact window handle to bind before running"),
                     PropEnum("coord_space", "Coordinate space for raw x/y: screen (default) | window | image | norm1000", "screen", "window", "image", "norm1000"),
                     Prop("background", "boolean", "Default true: background-only UIA3/PostMessage with zero cursor/focus hijack. Set false only if foreground physical input is explicitly required."),
-                    PropEnum("after", "Optional post-action verify: none (default) | observe | colors | ocr | som | scan | screenshot | diff | snapshot", "none", "observe", "colors", "ocr", "som", "scan", "screenshot", "diff", "snapshot"),
+                    PropEnum("after", "Use live for a single background click/scroll with exact hwnd: event-driven fresh UIA. Check live_status; event alone is not success. Other modes default to none.", "none", "live", "observe", "colors", "ocr", "som", "scan", "screenshot", "diff", "snapshot"),
                     Prop("inline", "boolean", "For after='screenshot'/'som': attach base64 JPEG inline (default true)"),
-                    Prop("after_wait_ms", "integer", "Max wait_visual_change ms before after-verify"),
+                    PropEnum("format", "For after=observe, compact returns short refs and coordinates (default full)", "compact", "full"),
+                    Prop("live_expect", "string", "after=live: optional exact UI name expected after click, max 240 chars. Never repeat an unconfirmed action."),
+                    Prop("after_wait_ms", "integer", "Visual wait before after-verify. Terminal waits and successful same-window text/element name assertions skip the implicit delay."),
+                    Prop("only_if_changed", "boolean", "For after=screenshot, omit similar images (dHash distance <= 2). Not proof of success."),
+                    Prop("since_hash", "string", "Prior screenshot frame_hash for only_if_changed, same window"),
+                    Prop("max_width", "integer", "For after=screenshot, max width (inline default 768)"),
+                    Prop("quality", "integer", "For after=screenshot, JPEG 20-100 (inline default 55)"),
+                    Prop("save_to_disk", "boolean", "For after=screenshot/som, also save inline image to disk (default false)"),
                     Prop("compact_trace", "boolean", "Return compact summary + data step outputs (default true)")
                 ), null,
                 Annotations("Run Desktop Actions", false, true, false, true)));

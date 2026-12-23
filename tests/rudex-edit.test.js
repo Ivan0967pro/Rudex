@@ -799,3 +799,28 @@ test("i18n-main syncVideoEditRuntime flips SKILL.md <-> SKILL.md.disabled and ge
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });
+
+test("v6.7.0 engine audit: masterFfmpeg rejects missing input and same-path overwrite; CapCut checks missing audio_path", (t) => {
+  const editCli = require(path.join(REPO_ROOT, "skills", "rudex-edit", "scripts", "rudex-edit-cli.js"));
+  const motion = require(path.join(REPO_ROOT, "skills", "rudex-pc", "scripts", "rudex-motion.js"));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-edit-v670-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const fakeVid = path.join(tmp, "clip.mp4");
+  assert.throws(() => editCli.masterFfmpeg(fakeVid, path.join(tmp, "out.mp4")), /Input video not found/);
+  fs.writeFileSync(fakeVid, "fake-mp4");
+  assert.throws(() => editCli.masterFfmpeg(fakeVid, fakeVid), /Refusing to overwrite input video file/);
+
+  assert.throws(
+    () => motion.exportCapCutDraft({
+      title: "missing-audio",
+      width: 1080,
+      height: 1920,
+      fps: 30,
+      duration_ms: 1000,
+      audio_path: path.join(tmp, "does-not-exist.wav"),
+      layers: [],
+    }, { outputDir: path.join(tmp, "capcut-out") }),
+    (err) => err && err.code === "MISSING_MEDIA_FILE"
+  );
+});

@@ -436,14 +436,14 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.6.2");
+  assert.equal(pkg.version, "6.7.0");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
   assert.ok(fs.existsSync(path.join(RES_DIR, "rudex-annotator.js")), "rudex-annotator.js must exist");
   assert.equal(typeof dictionary, "object");
   assert.ok(Object.keys(dictionary).length >= 4000);
-  assert.equal(DYNAMIC_RULES.length, 495);
+  assert.equal(DYNAMIC_RULES.length, 496);
 
   const hooks = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "hooks.json"), "utf8"));
   const group = hooks["rudex-studio"];
@@ -4663,21 +4663,22 @@ test("Modal dimming z-index, right appearance drawer offset, light-theme live ed
     const limTopPx = parseInt(limMount.style.top || "0", 10);
     assert.ok(limTopPx >= 78, `Expected top-right Limits widget to sit cleanly below top-right [◫] button (bottom=64), got top=${limMount.style.top}`);
 
-    // Clicking disabled model-selector-trigger while agent is running opens Usage popover with live limits
+    // Clicking disabled model-selector-trigger while agent is running MUST stay native (no custom Rudex Usage popover)
+    let modelPdPrevented = false;
     const pdEvt = {
       type: "pointerdown",
       button: 0,
       target: modelBtn,
       clientX: 460,
       clientY: 835,
-      preventDefault() {},
-      stopPropagation() {},
-      stopImmediatePropagation() {},
+      preventDefault() { modelPdPrevented = true; },
+      stopPropagation() { modelPdPrevented = true; },
+      stopImmediatePropagation() { modelPdPrevented = true; },
     };
     for (const fn of docPointerDownFns) fn(pdEvt);
     const usageMount = host.shadowRoot.querySelector(".rx-usage-pop-mount");
-    assert.ok(usageMount && usageMount.innerHTML.includes("Использование"), "Clicking disabled model selector must open Usage popover");
-    assert.ok(usageMount.innerHTML.includes("57%") && usageMount.innerHTML.includes("12%"), "Usage popover must show live Gemini 57% / 12% limits");
+    assert.equal(modelPdPrevented, false, "Disabled model selector click must not be intercepted by Rudex");
+    assert.ok(!usageMount || usageMount.innerHTML === "", "Clicking disabled model selector must NOT open custom Usage popover");
   } finally {
     panel.destroy();
     global.rv5SyncLiveChatBubbles = prevSyncLive;
@@ -5004,29 +5005,28 @@ test("Final polish: live-edit bubble matches native user bubble style, Claude Co
     panel.init();
     const host = pDoc.getElementById("rudex-studio-host");
     const root = host.shadowRoot ? host.shadowRoot.querySelector(".studio-root") : host.querySelector(".studio-root");
-    const pdEvt = { type: "pointerdown", button: 0, target: trig, clientX: 860, clientY: 774, composedPath: () => [trig, pDoc.body], preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} };
-    for (const fn of docPointerDownFns) fn(pdEvt);
-    assert.equal(pDoc.documentElement.getAttribute("data-rudex-usage-pop-open"), "1", "Opening usage popover must activate native tooltip guard");
-    const usageMount = root.querySelector(".rx-usage-pop-mount");
-    assert.ok(usageMount && usageMount.innerHTML.includes('data-action="close-model-usage-pop"'), "Usage popover must render ✕ close button");
-    assert.equal(usageMount.innerHTML.includes("open-limits-from-usage-pop"), false, "Usage popover must NOT render redundant Limits Widget button");
-
-    // Repeated pollStream ticks must NOT overwrite unchanged innerHTML (which previously broke clicking ✕!)
-    const sentinel = pDoc.createElement("span");
-    sentinel.setAttribute("data-sentinel", "1");
-    usageMount.appendChild(sentinel);
-    panel.pollStream();
-    assert.ok(usageMount.contains(sentinel), "Repeated pollStream ticks must NOT re-write unchanged usage popover innerHTML");
-
-    // Simulate clicking ✕ close button on root click handler
-    const closeTarget = {
-      closest: (sel) => (sel === "[data-action]" || sel === "button" ? { getAttribute: (a) => (a === "data-action" ? "close-model-usage-pop" : null) } : null),
+    let pdBlocked = false;
+    const pdEvt = {
+      type: "pointerdown",
+      button: 0,
+      target: trig,
+      clientX: 860,
+      clientY: 774,
+      composedPath: () => [trig, pDoc.body],
+      preventDefault() { pdBlocked = true; },
+      stopPropagation() { pdBlocked = true; },
+      stopImmediatePropagation() { pdBlocked = true; },
     };
-    const rootClickFns = Array.from((root.listeners && root.listeners.get("click")) || []);
-    assert.ok(rootClickFns.length > 0, "rootEl must have click handler attached");
-    for (const fn of rootClickFns) fn({ type: "click", target: closeTarget });
-    assert.equal(pDoc.documentElement.getAttribute("data-rudex-usage-pop-open"), null, "Closing usage popover via ✕ must clear tooltip guard");
-    assert.equal(usageMount.style.display, "none", "Clicking ✕ must close usage popover");
+    for (const fn of docPointerDownFns) fn(pdEvt);
+    assert.equal(pdBlocked, false, "Clicking disabled model selector must leave native Antigravity handling untouched");
+    assert.equal(pDoc.documentElement.getAttribute("data-rudex-usage-pop-open"), null, "Native tooltip guard must remain inactive");
+    const usageMount = root.querySelector(".rx-usage-pop-mount");
+    assert.ok(!usageMount || usageMount.style.display === "none", "Custom usage popover must stay hidden");
+    assert.equal(usageMount.innerHTML, "", "Custom usage popover must remain empty");
+
+    // Repeated pollStream ticks must keep usage popover closed
+    panel.pollStream();
+    assert.equal(usageMount.style.display, "none", "pollStream must keep usage popover hidden");
 
     // 4) Auth / Sign-in screen hides mini-widget & limits widget automatically
     pDoc.body.removeChild(trig);
@@ -11516,7 +11516,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.6.2", "plugin.json must be bumped to 6.6.2");
+  assert.equal(pkg.version, "6.7.0", "plugin.json must be bumped to 6.7.0");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -13439,7 +13439,10 @@ test("Rudex v5.8.0: Background PC Engine v7.2 (processes + off-screen Paint), ze
       assert.ok(typeof appResp.matches[0].name === "string" && typeof appResp.matches[0].target === "string");
 
       const skillDoc = fs.readFileSync(path.join(REPO_ROOT, "skills", "rudex-pc", "SKILL.md"), "utf8");
-      assert.ok(skillDoc.includes("chrome-devtools") && skillDoc.includes("chrome://inspect/#remote-debugging"), "rudex-pc SKILL.md must route personal browser/YouTube tasks to background chrome-devtools");
+      assert.equal(skillDoc.includes("\r"), false, "skills/rudex-pc/SKILL.md must use LF line endings");
+      assert.ok(skillDoc.includes("new_tab") && skillDoc.includes("personal desktop browser"), "rudex-pc SKILL.md must route explicit personal desktop browser tasks directly via rudex_pc new_tab/goto");
+      assert.ok(skillDoc.includes("chrome-devtools") && skillDoc.includes("chrome://inspect/#remote-debugging") && skillDoc.includes("strictly for web debugging"), "rudex-pc SKILL.md must reserve chrome-devtools strictly for web debugging / explicit DevTools");
+      assert.ok(skillDoc.includes("mcp_config.json"), "rudex-pc SKILL.md must warn against snooping mcp_config.json or pre-reading unused schemas");
       assert.ok(skillDoc.includes("background_style"), "rudex-pc SKILL.md must document silent background_style launch");
 
       const paintResp = JSON.parse(JSON.parse(lines[3]).result.content[0].text);
@@ -14125,6 +14128,55 @@ test("Rudex v5.8.0 full audit: Limits customization + hold-to-resize lock, zero-
   }
 });
 
+test("v6.7.0 Tab inline composer predictions are fully removed (frontend exports, Drafts & History UI, settings reset) while drafts/history stay intact", () => {
+  const sp = require(path.join(RES_DIR, "studio-panel.js"));
+  for (const k of ["spCreatePredictions", "spShowPrediction", "spLocalPrediction"]) {
+    assert.equal(sp[k], undefined, `studio-panel.js must not export ${k}`);
+  }
+  const { rv5RenderInputHistoryHtml } = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  for (const isRu of [true, false]) {
+    const html = rv5RenderInputHistoryHtml({ isRu, composerPredictionsEnabled: true, predictionCloudEnabled: true, predictionKeyAvailable: true });
+    assert.doesNotMatch(html, /toggle-composer-predictions|toggle-prediction-cloud|Flash-Lite|RUDEX_GEMINI_API_KEY|Подсказки следующего|Next message suggestions/);
+  }
+  const PRED_RE = /spLocalPrediction|spShowPrediction|spCreatePredictions|composerPredictionsEnabled|predictionCloudEnabled|predictionKeyAvailable|agy-studio:predict|data-rudex-predict|toggle-composer-predictions|toggle-prediction-cloud|RUDEX_GEMINI_API_KEY|createPredictionService|gemini-3\.1-flash-lite/;
+  for (const rel of [
+    "skills/rudex/resources/studio-panel.js",
+    "skills/rudex/resources/rudex-v5-ui.js",
+    "skills/rudex/resources/rudex-v5-core.js",
+    "skills/rudex/resources/studio-styles.js",
+    "skills/rudex/resources/dictionary-ru.json",
+    "skills/rudex/resources/dynamic-rules-ru.js",
+    "skills/rudex/scripts/install.js",
+    "skills/rudex/scripts/electron-shell.js",
+    "README.md",
+    "README.en.md",
+  ]) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.doesNotMatch(text, PRED_RE, `${rel} must have zero Tab-prediction leftovers`);
+  }
+  // i18n-main.js may only mention legacy keys inside a stale-key cleanup list, never as live settings/IPC/service.
+  const mainSrc = fs.readFileSync(path.join(SCRIPTS_DIR, "i18n-main.js"), "utf8");
+  assert.doesNotMatch(mainSrc, /agy-studio:predict|createPredictionService|predictionKeyAvailable|RUDEX_GEMINI_API_KEY|gemini-3\.1-flash-lite|generativelanguage\.googleapis\.com\/v1beta\/models/);
+  assert.doesNotMatch(mainSrc, /composerPredictionsEnabled:\s*src\.|predictionCloudEnabled:\s*src\./);
+
+  // Drafts & Last-20 history and the draft ghost-text guard remain.
+  const spSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+  assert.ok(spSrc.includes("isRecentlyClearedGhostText"), "Composer drafts ghost-text guard must be preserved");
+  assert.ok(spSrc.includes("composerDraftsEnabled"), "Composer drafts setting must be preserved");
+  // Reset All restores Codex link and video edit defaults; quota calibration points to v2.43.0 Settings > Usage.
+  const resetIdx = spSrc.indexOf('if (action === "confirm-reset-all-settings")');
+  assert.ok(resetIdx > 0);
+  const resetBlock = spSrc.slice(resetIdx, resetIdx + 6000);
+  assert.match(resetBlock, /codexLink:\s*false/);
+  assert.match(resetBlock, /videoEdit:\s*defVideoEdit/);
+  assert.ok(spSrc.includes("Настройки → Использование") && spSrc.includes("Settings → Usage"));
+  // Stale amber dirty-confirm-bar override no longer hijacks .rx-dirty-modal.
+  const { rv5BuildExtraShadowCss } = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  if (typeof rv5BuildExtraShadowCss === "function") {
+    assert.doesNotMatch(rv5BuildExtraShadowCss(), /rx-dirty-confirm-bar/);
+  }
+});
+
 function loadI18nMainFresh(userDataDir, customIpcMain) {
   const Module = require("module");
   const origLoad = Module._load;
@@ -14722,7 +14774,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.6.2", "plugin.json must be bumped to 6.6.2");
+  assert.equal(pluginManifest.version, "6.7.0", "plugin.json must be bumped to 6.7.0");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15357,11 +15409,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.6.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.6.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.6.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.6.2"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.6.2"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.7.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.7.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.7.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.7.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.7.0"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19080,7 +19132,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.6.2");
+  assert.equal(readiness.version, "6.7.0");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19088,7 +19140,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.6.2.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.7.0.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -19557,7 +19609,7 @@ test("Persona per-chat isolation & New Chat reset + Paint Studio v8.0 hand-drawn
           { tool: "heart", x: 230, y: 205, r: 9, fill: "#FF6B8B" },
         ],
       }), "utf8");
-      const r1 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      const r1 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8", windowsHide: true, env: { ...process.env, AGY_STUDIO_USER_DATA: tmpPaintDir } });
       assert.equal(r1.status, 0, r1.stderr);
       const res1 = JSON.parse(fs.readFileSync(outFile, "utf8"));
       assert.equal(res1.status, "completed");
@@ -19576,7 +19628,7 @@ test("Persona per-chat isolation & New Chat reset + Paint Studio v8.0 hand-drawn
           { tool: "arc", cx: 320, cy: 310, rx: 28, ry: 14, start_angle: 15, sweep_angle: 150, color: "#5E3440", size: 3, taper: true },
         ],
       }), "utf8");
-      const r2 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      const r2 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8", windowsHide: true, env: { ...process.env, AGY_STUDIO_USER_DATA: tmpPaintDir } });
       assert.equal(r2.status, 0, r2.stderr);
       const res2 = JSON.parse(fs.readFileSync(outFile, "utf8"));
       assert.equal(res2.commands_executed, 1);
@@ -19586,7 +19638,7 @@ test("Persona per-chat isolation & New Chat reset + Paint Studio v8.0 hand-drawn
         image_path: winPng,
         open_in_paint: false,
       }), "utf8");
-      const r3 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      const r3 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8", windowsHide: true, env: { ...process.env, AGY_STUDIO_USER_DATA: tmpPaintDir } });
       assert.equal(r3.status, 0, r3.stderr);
       const res3 = JSON.parse(fs.readFileSync(outFile, "utf8"));
       assert.equal(res3.status, "completed");
@@ -19597,7 +19649,7 @@ test("Persona per-chat isolation & New Chat reset + Paint Studio v8.0 hand-drawn
       fs.writeFileSync(cmdFilePath, JSON.stringify([{ tool: "circle", cx: 100, cy: 100, r: 30, fill: "#3B82F6" }]), "utf8");
       const filePng = path.join(tmpPaintDir, "win_from_file.png");
       fs.writeFileSync(reqFile, JSON.stringify({ action: "draw", mode: "background", width: 240, height: 240, output_path: filePng, open_in_paint: false, commands_file: cmdFilePath }), "utf8");
-      const r4 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      const r4 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8", windowsHide: true, env: { ...process.env, AGY_STUDIO_USER_DATA: tmpPaintDir } });
       assert.equal(r4.status, 0, r4.stderr);
       const res4 = JSON.parse(fs.readFileSync(outFile, "utf8"));
       assert.equal(res4.ok, true);
@@ -19605,7 +19657,7 @@ test("Persona per-chat isolation & New Chat reset + Paint Studio v8.0 hand-drawn
       assert.ok(fs.existsSync(filePng));
 
       fs.writeFileSync(reqFile, JSON.stringify({ action: "draw", mode: "background", commands: [] }), "utf8");
-      const r5 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      const r5 = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8", windowsHide: true, env: { ...process.env, AGY_STUDIO_USER_DATA: tmpPaintDir } });
       const res5 = JSON.parse(fs.readFileSync(outFile, "utf8"));
       assert.equal(res5.ok, false, "Empty commands array must fail explicitly instead of producing a blank canvas");
       assert.ok(String(res5.error || "").includes("commands_file"));
@@ -19803,7 +19855,7 @@ test("Persona per-chat isolation & New Chat reset + Paint Studio v8.0 hand-drawn
         output_path: compWinOut,
         open_in_paint: false,
       }), "utf8");
-      const rc = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8" });
+      const rc = spawnSync(pcExe, ["--direct", "desktop_paint", "--req-file", reqFile, "--out-file", outFile], { encoding: "utf8", windowsHide: true, env: { ...process.env, AGY_STUDIO_USER_DATA: tmpPaintDir } });
       assert.equal(rc.status, 0, rc.stderr);
       const compWinRes = JSON.parse(fs.readFileSync(outFile, "utf8"));
       assert.equal(compWinRes.ok, true, JSON.stringify(compWinRes));
@@ -20271,7 +20323,7 @@ test("Rudex v6.0.3 Full Audit — Hook anti-stealing & subagent dedup, missing-w
         const reqF = path.join(tmpPc, `${tool}-${Math.random().toString(36).slice(2)}.req.json`);
         const outF = path.join(tmpPc, `${tool}-${Math.random().toString(36).slice(2)}.out.json`);
         fs.writeFileSync(reqF, JSON.stringify(req), "utf8");
-        spawnSync(pcExe, ["--direct", tool, "--req-file", reqF, "--out-file", outF], { encoding: "utf8" });
+        spawnSync(pcExe, ["--direct", tool, "--req-file", reqF, "--out-file", outF], { encoding: "utf8", windowsHide: true, env: { ...process.env, AGY_STUDIO_USER_DATA: tmpPc } });
         return JSON.parse(fs.readFileSync(outF, "utf8"));
       };
       const missWin = "__RUDEX_NONEXISTENT_WINDOW_99999__";
@@ -20903,7 +20955,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.6.2") || readmeRaw.includes("## Что нового в v6.6.2")) && readmeRaw.includes("version-6.6.2"), "README.md must include v6.6.2 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.7.0") || readmeRaw.includes("## Что нового в v6.7.0")) && readmeRaw.includes("version-6.7.0"), "README.md must include v6.7.0 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -22050,9 +22102,9 @@ test("Rudex v6.2.0 UI Overhaul, Context Window & Autumn Leaves", async () => {
     const keyRe = /^\s*"((?:[^"\\]|\\.)*)"\s*:/gm;
     let km;
     while ((km = keyRe.exec(dictRaw)) !== null) dictKeys.push(JSON.parse(`"${km[1]}"`));
-    assert.equal(dictKeys.length, 4152, "dictionary-ru.json must have 4152 entries");
+    assert.equal(dictKeys.length, 4159, "dictionary-ru.json must have 4159 entries");
     assert.equal(dictKeys.length, new Set(dictKeys).size, "dictionary-ru.json must have 0 duplicate keys");
-    assert.equal(DYNAMIC_RULES.length, 495, "DYNAMIC_RULES must have 495 entries");
+    assert.equal(DYNAMIC_RULES.length, 496, "DYNAMIC_RULES must have 496 entries");
     assert.ok(dictionary["Search settings"], "dictionary-ru.json must translate Search settings");
     assert.ok(dictionary["Context Window"], "dictionary-ru.json must translate Context Window");
 
@@ -22299,9 +22351,9 @@ test("Rudex v6.2.0 Physics, Smart Widgets, Limits Parity, Translation & Fast MCP
     const keyRe = /^\s*"((?:[^"\\]|\\.)*)"\s*:/gm;
     let km;
     while ((km = keyRe.exec(dictRaw)) !== null) dictKeys.push(JSON.parse(`"${km[1]}"`));
-    assert.equal(dictKeys.length, 4152);
+    assert.equal(dictKeys.length, 4159);
     assert.equal(dictKeys.length, new Set(dictKeys).size, "dictionary-ru.json must have 0 duplicate keys");
-    assert.equal(DYNAMIC_RULES.length, 495);
+    assert.equal(DYNAMIC_RULES.length, 496);
     assert.equal(applyDynamicRules("5/7 steps"), "5/7 шагов");
     assert.equal(applyDynamicRules("5/7 steps. Show plan"), "5/7 шагов. Показать план");
     assert.equal(applyDynamicRules("Plan, 5 of 7 steps done"), "План: выполнено 5 из 7 шагов");
@@ -24375,8 +24427,8 @@ test("v6.2.0 Audit Remediation — i18n (ReDoS <25ms, gender/plural/3rd-person, 
   const dict = JSON.parse(fs.readFileSync(path.join(RES_DIR, "dictionary-ru.json"), "utf8"));
 
   // 1) dynamic-rules-ru.js counts, ReDoS bound, gender, plural, 3rd-person, rule #481
-  assert.equal(Object.keys(dict).length, 4152, "dictionary-ru.json must have exact 4152 keys");
-  assert.equal(dyn.DYNAMIC_RULES.length, 495, "DYNAMIC_RULES must have 495 base rules");
+  assert.equal(Object.keys(dict).length, 4159, "dictionary-ru.json must have exact 4159 keys");
+  assert.equal(dyn.DYNAMIC_RULES.length, 496, "DYNAMIC_RULES must have 496 base rules");
   assert.ok(Array.isArray(dyn.SWARM_DYNAMIC_RULES) && dyn.SWARM_DYNAMIC_RULES.length === 17, "SWARM_DYNAMIC_RULES must export 17 rules");
 
   const evilInput = "Explored " + "and explored ".repeat(28) + "!";
@@ -24682,8 +24734,11 @@ test("v6.2.0 Audit Remediation — install.js, updater-core.js, electron-shell.j
   assert.equal(updaterCore.extractCommitShaFromReleaseBody(body), "abcdef1234567890abcdef1234567890abcdef12");
   assert.equal(updaterCore.extractCommitShaFromReleaseBody("Only random 1111111111111111111111111111111111111111 hash"), "");
 
-  // 5) Slim release ZIP < 2 MB + 55 REQUIRED_RELEASE_REL_PATHS (including rudex-recovery.js, rudex-seasonal.js, mcp-stdio.js, rudex-ssh, rudex-phone, rudex-edit & chrome-devtools-launcher.mjs)
-  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 55, "REQUIRED_RELEASE_REL_PATHS must track all 55 core runtime files");
+  // 5) Slim release ZIP < 2 MB + 60 REQUIRED_RELEASE_REL_PATHS (including rudex-recovery.js, rudex-seasonal.js, mcp-stdio.js, rudex-ssh, rudex-phone, rudex-edit & chrome-devtools-launcher.mjs)
+  assert.equal(zipBuilder.REQUIRED_RELEASE_REL_PATHS.length, 60, "REQUIRED_RELEASE_REL_PATHS must track all 60 core runtime files");
+  for (const rel of ["skills/rudex/pc-engine/live-stream.js", "skills/rudex/scripts/guide.js", "skills/rudex/references/maintenance.md", "skills/rudex-codex/SKILL.md", "skills/rudex-codex/scripts/bridge.js"]) {
+    assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes(rel), rel);
+  }
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/scripts/rudex-recovery.js"), "rudex-recovery.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/scripts/mcp-stdio.js"), "mcp-stdio.js must be required in release ZIP");
   assert.ok(zipBuilder.REQUIRED_RELEASE_REL_PATHS.includes("skills/rudex/resources/rudex-seasonal.js"), "rudex-seasonal.js must be required in release ZIP");
@@ -25548,7 +25603,7 @@ test("v6.2.0 Final Polish Regressions", async () => {
   // 7) install.js / uninstall.js: dynamicRulesCount === 508, uninstall.sh synced, size-mismatch preserves rudex-patch-meta.json
   const tmpInst = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-v620-fp-inst-"));
   try {
-    assert.equal(installer.readPluginMeta().dynamicRulesCount, 512, "readPluginMeta().dynamicRulesCount must equal 512 (495 + 17)");
+    assert.equal(installer.readPluginMeta().dynamicRulesCount, 513, "readPluginMeta().dynamicRulesCount must equal 513 (496 + 17)");
     const syncHome = path.join(tmpInst, "home");
     const syncPluginsBase = path.join(syncHome, ".gemini", "config", "plugins");
     const syncUd = path.join(tmpInst, "ud");
@@ -27564,7 +27619,7 @@ test("Dynamic minimal PreToolUse matcher, SSH fleet directive fix & incremental 
       [{ webSearchFreshness: true }, "search_web|web_search"],
       [{ webSearchOff: true }, "search_web|read_url_content|web_search"],
       [{ browserOff: true }, "invoke_subagent|browser_.*|call_mcp_tool|mcp_.*"],
-      [{ subagentsOff: true }, "invoke_subagent|swarm|run_workflow"],
+      [{ subagentsOff: true }, "invoke_subagent|swarm|run_workflow|call_mcp_tool|mcp_rudex[-_]codex_.*"],
       [{ cautious: true }, "run_command|send_command_input|delete_file|move_file|call_mcp_tool|mcp_.*"],
       [{ disabledTools: ["mcp:custom-db", "ask_question"] }, "call_mcp_tool|mcp_.*|ask_question"],
     ];
@@ -31669,4 +31724,1696 @@ test("v6.6.2 Standalone Update & Recovery Center, GitHub 403 web-redirect fallba
   const patchedMain = optMod.patchAntigravityMainBundle(fakeMainBundle);
   assert.equal(patchedMain.changed, true);
   assert.ok(patchedMain.code.includes("512e3") && patchedMain.code.includes("сверхвысокий"));
+});
+
+test("Rudex 6.7.0 Stop guard catches orphaned 'I'll wait' stall without active schedule/task, respects active timers & anti-loop cap, and rudex-pc SKILL.md documents fast browser/game waits", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-wait-guard-"));
+  const hookScript = path.join(SCRIPTS_DIR, "rudex-hook.js");
+  const convId = "7f2ef576-5825-4c19-ba7b-35fd52685498";
+  const trPath = path.join(tmpDir, "transcript.jsonl");
+  const runStop = (payload) => {
+    const r = spawnSync(process.execPath, [hookScript], {
+      input: JSON.stringify(payload),
+      env: Object.assign({}, process.env, { AGY_STUDIO_USER_DATA: tmpDir }),
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse((r.stdout || "{}").trim() || "{}");
+  };
+  const writeLines = (arr) => fs.writeFileSync(trPath, arr.map((o) => JSON.stringify(o)).join("\n") + "\n", "utf8");
+
+  try {
+    // 1) Active RUNNING schedule task -> MUST NOT nudge (exact steps 59-61 replay)
+    writeLines([
+      { step_index: 42, source: "USER_EXPLICIT", type: "USER_INPUT", content: "Открой Minecraft 1.20.1" },
+      { step_index: 59, source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "schedule", args: { DurationSeconds: "15" } }] },
+      { step_index: 60, source: "MODEL", type: "GENERIC", status: "RUNNING", content: `Tool is running as a background task with task id: ${convId}/task-60` },
+      { step_index: 61, source: "MODEL", type: "PLANNER_RESPONSE", content: "Запустил Minecraft 1.20.1 в Prism Launcher. Жду, пока игра откроется и загрузится главное меню." },
+    ]);
+    assert.deepEqual(
+      runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath: trPath }),
+      {},
+      "Active RUNNING schedule task in transcript must prevent orphaned-wait Stop nudge"
+    );
+
+    // 2) Timer finished, screenshot read, model says 'Подожду немного и проверю главное меню.' with NO tool_calls -> MUST continue
+    writeLines([
+      { step_index: 42, source: "USER_EXPLICIT", type: "USER_INPUT", content: "Открой Minecraft 1.20.1" },
+      { step_index: 59, source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "schedule", args: { DurationSeconds: "15" } }] },
+      { step_index: 60, source: "MODEL", type: "GENERIC", status: "RUNNING", content: `Tool is running as a background task with task id: ${convId}/task-60` },
+      { step_index: 62, source: "SYSTEM", type: "SYSTEM_MESSAGE", content: `[Message] sender=${convId}/task-60 content=Check Minecraft` },
+      { step_index: 65, source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_observe" } }] },
+      { step_index: 67, source: "MODEL", type: "GENERIC", status: "DONE", content: "{\"ok\":true}" },
+      { step_index: 70, source: "MODEL", type: "PLANNER_RESPONSE", content: "Minecraft Forge `1.20.1` загружает моды (`LOAD_REGISTRIES`). Подожду немного и проверю главное меню." },
+    ]);
+    // fullyIdle:false must still suppress
+    assert.deepEqual(
+      runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: false, transcriptPath: trPath }),
+      {},
+      "fullyIdle=false must always suppress orphaned-wait Stop guard"
+    );
+    // fullyIdle:true must wake agent up
+    const wake1 = runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath: trPath });
+    assert.equal(wake1.decision, "continue", "Orphaned 'Подожду немного...' without active timer must return decision=continue");
+    assert.ok(String(wake1.reason || "").includes("schedule"), "Continue reason must instruct using schedule or rudex_pc wait");
+
+    // Same step_index must never trigger twice
+    assert.deepEqual(
+      runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath: trPath }),
+      {},
+      "Same step_index must not trigger a duplicate continue"
+    );
+
+    // Second distinct orphaned wait ("Жду, пока...") in same user turn triggers once more (cap = 2), third must stop
+    writeLines([
+      { step_index: 42, source: "USER_EXPLICIT", type: "USER_INPUT", content: "Открой Minecraft 1.20.1" },
+      { step_index: 71, source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_observe" } }] },
+      { step_index: 73, source: "MODEL", type: "PLANNER_RESPONSE", content: "Всё ещё грузится. Жду, пока появится главное меню." },
+    ]);
+    const wake2 = runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath: trPath });
+    assert.equal(wake2.decision, "continue", "Comma form 'Жду, пока...' should trigger 2nd wakeup");
+
+    writeLines([
+      { step_index: 42, source: "USER_EXPLICIT", type: "USER_INPUT", content: "Открой Minecraft 1.20.1" },
+      { step_index: 74, source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_observe" } }] },
+      { step_index: 76, source: "MODEL", type: "PLANNER_RESPONSE", content: "Подожду ещё пару секунд и проверю экран." },
+    ]);
+    assert.deepEqual(
+      runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath: trPath }),
+      {},
+      "Anti-loop cap must stop after 2 wakeups in the same user turn"
+    );
+
+    // 3) New user turn: legitimate handoffs, questions, completions & no-tool chats must NOT trigger
+    const nonTriggerReplies = [
+      "Подожду, пока вы нажмёте кнопку.",
+      "Жду ответа пользователя.",
+      "Подожду голосовой команды.",
+      "I'll wait for your confirmation.",
+      "I'll wait until you open the window.",
+      "Готово, взял красный цветок в руки и закрыл инвентарь.",
+      "Подожду — напиши, когда подтвердишь вход в аккаунт.",
+      "Подожду немного, продолжить проверку?",
+      "Ошибка запуска Minecraft Forge — проверь лог.",
+    ];
+    nonTriggerReplies.forEach((msg, idx) => {
+      writeLines([
+        { step_index: 100 + idx * 10, source: "USER_EXPLICIT", type: "USER_INPUT", content: `Запрос ${idx}` },
+        { step_index: 101 + idx * 10, source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "call_mcp_tool", args: { ServerName: "rudex_pc", ToolName: "desktop_observe" } }] },
+        { step_index: 102 + idx * 10, source: "MODEL", type: "PLANNER_RESPONSE", content: msg },
+      ]);
+      assert.deepEqual(
+        runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath: trPath }),
+        {},
+        `Must not trigger on legitimate reply: ${msg}`
+      );
+    });
+
+    // Pure text chat without tool calls in turn must NOT trigger
+    writeLines([
+      { step_index: 200, source: "USER_EXPLICIT", type: "USER_INPUT", content: "Подожди секунду" },
+      { step_index: 201, source: "MODEL", type: "PLANNER_RESPONSE", content: "Хорошо, подожду немного." },
+    ]);
+    assert.deepEqual(
+      runStop({ hookEventName: "Stop", conversationId: convId, terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath: trPath }),
+      {},
+      "Pure text turn with zero tool calls must never trigger orphaned-wait Stop guard"
+    );
+
+    // 4) rudex-pc SKILL.md documents schedule / no-stall wait rule & skips redundant screenshots when UIA suffices
+    const pcSkill = fs.readFileSync(path.join(REPO_ROOT, "skills", "rudex-pc", "SKILL.md"), "utf8");
+    assert.equal(pcSkill.includes("\r"), false, "skills/rudex-pc/SKILL.md must remain LF-only");
+    assert.ok(pcSkill.includes("schedule({DurationSeconds:") && pcSkill.includes("without taking a redundant screenshot"), "rudex-pc SKILL.md must document schedule wait rule and skipping redundant screenshots");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Rudex 6.7.0 inline-header unmaximized fix: skips empty spacers/wrappers, measures title Range, progressive soft/mid/auto tiers & CSS", async () => {
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+  const { buildStudioStyles } = require(path.join(RES_DIR, "studio-styles.js"));
+  const css = buildStudioStyles();
+  assert.ok(css.includes(".widget-wrap.is-compact-soft .mini-pill"), "studio-styles.js must define .is-compact-soft");
+  assert.ok(css.includes(".pill-sep:has(+ .metric-chip.is-muted)"), "studio-styles.js must hide orphaned pill separators");
+  assert.ok(css.includes(".widget-wrap.is-compact-auto .mini-pill:hover .lang-pill-btn"), "studio-styles.js must reveal lang button on hover in compact-auto");
+  assert.ok(css.includes("max-width: 132px;") || css.includes("max-width: min(var(--rx-auto-max-w, 132px)"), "studio-styles.js must allow 132px in compact-auto for 3-4 digit TPS");
+
+  const { doc, win } = createMockDom();
+  win.innerWidth = 960;
+  win.innerHeight = 600;
+  win.navigator = { platform: "Win32" };
+  win.electronNativeAPI = { customWindowControls: true };
+  let titleRightEdge = 480;
+  let rightBtnLeft = 780;
+  let headerRightEdge = 960;
+  doc.createRange = () => ({
+    selectNodeContents() {},
+    getBoundingClientRect: () => ({ left: 240, top: 10, right: titleRightEdge, bottom: 30, width: titleRightEdge - 240, height: 20 }),
+  });
+
+  const titleBar = doc.createElement("header");
+  titleBar.getBoundingClientRect = () => ({ left: 0, top: 0, right: headerRightEdge, bottom: 44, width: headerRightEdge, height: 44 });
+  const flexWrap = doc.createElement("div");
+  flexWrap.getBoundingClientRect = () => ({ left: 0, top: 0, right: headerRightEdge - 156, bottom: 44, width: headerRightEdge - 156, height: 44 });
+  const titleSpan = doc.createElement("span");
+  const titleText = "Rudex Windows Voice Vision Agent Review";
+  titleSpan.textContent = titleText;
+  Object.defineProperty(titleSpan, "childNodes", { get: () => [{ nodeType: 3, nodeValue: titleText }] });
+  titleSpan.getBoundingClientRect = () => ({ left: 240, top: 8, right: rightBtnLeft - 8, bottom: 34, width: rightBtnLeft - 248, height: 26 });
+  const spacerDiv = doc.createElement("div");
+  spacerDiv.getBoundingClientRect = () => ({ left: titleRightEdge, top: 0, right: rightBtnLeft, bottom: 44, width: Math.max(0, rightBtnLeft - titleRightEdge), height: 44 });
+  const rightBtn = doc.createElement("button");
+  rightBtn.textContent = "⋮";
+  rightBtn.getBoundingClientRect = () => ({ left: rightBtnLeft, top: 6, right: rightBtnLeft + 24, bottom: 34, width: 24, height: 28 });
+  const closeBtn = doc.createElement("button");
+  closeBtn.textContent = "×";
+  closeBtn.getBoundingClientRect = () => ({ left: headerRightEdge - 46, top: 0, right: headerRightEdge, bottom: 44, width: 46, height: 44 });
+  flexWrap.appendChild(titleSpan);
+  flexWrap.appendChild(spacerDiv);
+  flexWrap.appendChild(rightBtn);
+  titleBar.appendChild(flexWrap);
+  titleBar.appendChild(closeBtn);
+  doc.body.appendChild(titleBar);
+  const modelBtn = doc.createElement("button");
+  modelBtn.setAttribute("data-testid", "model-selector-trigger");
+  modelBtn.textContent = "Gemini 4 Neon";
+  modelBtn.getBoundingClientRect = () => ({ left: 100, top: 550, right: 240, bottom: 580, width: 140, height: 30 });
+  doc.body.appendChild(modelBtn);
+
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      on() {},
+      removeListener() {},
+      send() {},
+      async invoke(ch) {
+        if (ch === "agy-studio:get-state") {
+          return {
+            locale: "ru",
+            settings: {
+              panelEnabled: true,
+              pinned: true,
+              viewMode: "mini",
+              layoutMode: "docked",
+              dockPosition: "inline-header",
+              studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    },
+  });
+
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 20));
+    const host = doc.getElementById("rudex-studio-host");
+    const widgetMount = host.shadowRoot.querySelector(".widget-wrap");
+    const measureByTier = () => {
+      const cls = String(widgetMount.className || "");
+      const width = cls.includes("is-compact-auto") ? 112 : cls.includes("is-compact-mid") ? 165 : cls.includes("is-compact-soft") ? 215 : 280;
+      return { left: 0, top: 0, right: width, bottom: 26, width, height: 26 };
+    };
+    const origQs = widgetMount.querySelector.bind(widgetMount);
+    widgetMount.querySelector = (sel) => {
+      const found = origQs(sel);
+      if (sel === '[data-widget-body="1"]' && found) found.getBoundingClientRect = measureByTier;
+      return found;
+    };
+    widgetMount.getBoundingClientRect = measureByTier;
+
+    const triggerRelayout = () => panel.applyRemoteState({
+      settings: {
+        dockPosition: "inline-header",
+        studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+      },
+    }, true);
+
+    // 1) Half-screen 960x600: wide wrapper + empty spacer ignored, Range title stops at 480 -> free=254 -> soft
+    const hmSoft = panel.measureHostUiMetrics({ force: true });
+    assert.equal(hmSoft.headerLeftOccupied, 492, `Empty spacer & flex wrapper must not inflate headerLeftOccupied (got ${hmSoft.headerLeftOccupied})`);
+    assert.equal(hmSoft.headerFreeWidth, 254, `headerFreeWidth must reflect real open gap (got ${hmSoft.headerFreeWidth})`);
+    triggerRelayout();
+    assert.ok(widgetMount.className.includes("is-compact-soft"), `Expected is-compact-soft at 254px free gap, got ${widgetMount.className}`);
+    assert.equal(widgetMount.style.maxWidth, "", "soft tier must not clamp hover maxWidth");
+
+    // 2) Tighter 194px free gap -> mid (keeps RU + actions, hides quota)
+    titleRightEdge = 540;
+    const hmMid = panel.measureHostUiMetrics({ force: true });
+    assert.equal(hmMid.headerFreeWidth, 194);
+    triggerRelayout();
+    assert.ok(widgetMount.className.includes("is-compact-mid"), `Expected is-compact-mid at 194px free gap, got ${widgetMount.className}`);
+
+    // 3) Very tight 134px free gap -> auto
+    titleRightEdge = 600;
+    const hmAuto = panel.measureHostUiMetrics({ force: true });
+    assert.equal(hmAuto.headerFreeWidth, 134);
+    triggerRelayout();
+    assert.ok(widgetMount.className.includes("is-compact-auto"), `Expected is-compact-auto at 134px free gap, got ${widgetMount.className}`);
+    assert.ok(widgetMount.style.maxWidth !== "", "auto tier must set hover maxWidth");
+
+    // 4) Widening back to 1440x900 recovers full pill cleanly
+    win.innerWidth = 1440;
+    win.innerHeight = 900;
+    headerRightEdge = 1440;
+    rightBtnLeft = 1260;
+    titleRightEdge = 480;
+    const hmFull = panel.measureHostUiMetrics({ force: true });
+    assert.ok(hmFull.headerFreeWidth > 600);
+    triggerRelayout();
+    assert.equal(/\bis-compact-/.test(widgetMount.className), false, `Widened window must recover full pill, got ${widgetMount.className}`);
+    assert.equal(widgetMount.style.maxWidth, "");
+
+    // 5) Live quota growth triggers immediate inline-header relayout (steps down instead of overlapping)
+    win.innerWidth = 960;
+    win.innerHeight = 600;
+    headerRightEdge = 960;
+    rightBtnLeft = 780;
+    titleRightEdge = 480;
+    let grownFullWidth = false;
+    const origMeasure = () => {
+      const cls = String(widgetMount.className || "");
+      const width = cls.includes("is-compact-auto") ? 112
+        : cls.includes("is-compact-mid") ? 165
+          : cls.includes("is-compact-soft") ? 215
+            : (grownFullWidth ? 360 : 220);
+      return { left: 0, top: 0, right: width, bottom: 26, width, height: 26 };
+    };
+    widgetMount.getBoundingClientRect = origMeasure;
+    widgetMount.querySelector = (sel) => {
+      const found = origQs(sel);
+      if (sel === '[data-widget-body="1"]' && found) found.getBoundingClientRect = origMeasure;
+      return found;
+    };
+    triggerRelayout();
+    assert.equal(/\bis-compact-/.test(widgetMount.className), false, `Short pill (220px) must fit in 254px gap, got ${widgetMount.className}`);
+    grownFullWidth = true;
+    panel.applyQuotaSummary({
+      activeFamily: "gemini",
+      families: {
+        gemini: { fiveHourRem: 56, weeklyRem: 24, fiveHourVerified: true, weeklyVerified: true },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(widgetMount.className.includes("is-compact-soft"), `Live quota growth to 360px must step down to is-compact-soft, got ${widgetMount.className}`);
+
+    // 6) Post-placement physical left-edge guard steps down when rendered DOM rect crosses effLeftBound
+    let physicalGuard = true;
+    const physicalMeasure = () => {
+      const cls = String(widgetMount.className || "");
+      if (physicalGuard) {
+        if (cls.includes("is-compact-auto")) return { left: 640, top: 9, right: 752, bottom: 35, width: 112, height: 26 };
+        if (cls.includes("is-compact-mid")) return { left: 580, top: 9, right: 745, bottom: 35, width: 165, height: 26 };
+        // Simulate soft/full overflowing past effLeftBound (492) in real Chromium
+        return { left: 420, top: 9, right: 745, bottom: 35, width: 325, height: 26 };
+      }
+      return origMeasure();
+    };
+    widgetMount.getBoundingClientRect = physicalMeasure;
+    widgetMount.querySelector = (sel) => {
+      const found = origQs(sel);
+      if (sel === '[data-widget-body="1"]' && found) found.getBoundingClientRect = physicalMeasure;
+      return found;
+    };
+    triggerRelayout();
+    assert.ok(widgetMount.className.includes("is-compact-mid"), `Physical left<effLeftBound guard must step down until left>=492, got ${widgetMount.className}`);
+    physicalGuard = false;
+
+    // 7) Long title reaching past 68% of vw on narrow 760px window still counted (not dropped)
+    win.innerWidth = 760;
+    headerRightEdge = 760;
+    rightBtnLeft = 610;
+    titleRightEdge = 540; // 540 / 760 = 71% > 68%
+    const hmNarrow = panel.measureHostUiMetrics({ force: true });
+    assert.equal(hmNarrow.headerLeftOccupied, 552, `Long title reaching 71% vw on 760px window must still be counted (got ${hmNarrow.headerLeftOccupied})`);
+  } finally {
+    if (typeof panel.destroy === "function") panel.destroy();
+  }
+
+  // 8) Plain <div> header (no <header>, no [data-rudex-bg-header="1"]) under native theme is still detected
+  const plain = createMockDom();
+  plain.win.innerWidth = 960;
+  plain.win.innerHeight = 600;
+  plain.win.navigator = { platform: "Win32" };
+  plain.win.electronNativeAPI = { customWindowControls: true };
+  plain.doc.createRange = () => ({
+    selectNodeContents() {},
+    getBoundingClientRect: () => ({ left: 240, top: 10, right: 480, bottom: 30, width: 240, height: 20 }),
+  });
+  const rootDiv = plain.doc.createElement("div");
+  rootDiv.id = "root";
+  const plainHdr = plain.doc.createElement("div");
+  plainHdr.getBoundingClientRect = () => ({ left: 0, top: 0, right: 960, bottom: 44, width: 960, height: 44 });
+  const plainTitle = plain.doc.createElement("span");
+  const plainTitleTxt = "Rudex Windows Voice Vision Agent Review";
+  plainTitle.textContent = plainTitleTxt;
+  Object.defineProperty(plainTitle, "childNodes", { get: () => [{ nodeType: 3, nodeValue: plainTitleTxt }] });
+  plainTitle.getBoundingClientRect = () => ({ left: 240, top: 8, right: 760, bottom: 34, width: 520, height: 26 });
+  const plainClose = plain.doc.createElement("button");
+  plainClose.textContent = "×";
+  plainClose.getBoundingClientRect = () => ({ left: 914, top: 0, right: 960, bottom: 44, width: 46, height: 44 });
+  plainHdr.appendChild(plainTitle);
+  plainHdr.appendChild(plainClose);
+  rootDiv.appendChild(plainHdr);
+  plain.doc.body.appendChild(rootDiv);
+  const plainPanel = createStudioPanel({
+    document: plain.doc,
+    window: plain.win,
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      on() {}, removeListener() {}, send() {},
+      async invoke(ch) {
+        if (ch === "agy-studio:get-state") {
+          return { locale: "ru", settings: { panelEnabled: true, pinned: true, viewMode: "mini", layoutMode: "docked", dockPosition: "inline-header" } };
+        }
+        return { ok: true };
+      },
+    },
+  });
+  try {
+    plainPanel.init();
+    await new Promise((r) => setTimeout(r, 20));
+    const hmPlain = plainPanel.measureHostUiMetrics({ force: true });
+    assert.equal(hmPlain.headerLeftOccupied, 492, `Plain <div> header title must be detected via BFS + querySelectorAll('*') (got ${hmPlain.headerLeftOccupied})`);
+  } finally {
+    if (typeof plainPanel.destroy === "function") plainPanel.destroy();
+  }
+});
+
+test("Rudex 6.7.0 Antigravity 2.42 real titlebar, anti-drift across repeated resizes, Split View, Aux Pane, streaming zero-thrash, hysteresis & all-dock clamping", async () => {
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+  const { buildStudioStyles } = require(path.join(RES_DIR, "studio-styles.js"));
+  const { createThemeEngine } = require(path.join(RES_DIR, "theme-engine.js"));
+  const { rv5BuildExtraShadowCss } = require(path.join(RES_DIR, "rudex-v5-core.js"));
+
+  // 1) CSS polish assertions (no orphaned '|', overflow clip, double-anim guard, boot top:9px, accent halo, med-body scroll)
+  const css = buildStudioStyles();
+  const extraCss = rv5BuildExtraShadowCss();
+  assert.ok(css.includes(".widget-wrap.is-compact-soft .mini-pill .status-chip + .pill-sep"), "compact-soft must hide orphaned separator after dot-only status-chip");
+  assert.ok(css.includes(".widget-wrap.is-compact-mid .mini-pill .status-chip + .pill-sep"), "compact-mid must hide orphaned separator after dot-only status-chip");
+  assert.ok(css.includes(".widget-wrap.is-compact-auto .mini-pill .rx-other-win-badge"), "compact-auto must hide other-window badge");
+  assert.ok(/\.widget-wrap\.is-compact-auto \.mini-pill\s*\{[^}]*overflow:\s*hidden;/.test(css), "compact-auto pill must clip overflow");
+  assert.ok(css.includes('.widget-wrap[data-rx-gliding="1"] .mini-pill'), "data-rx-gliding='1' must suppress child enter keyframes");
+  assert.ok(/\.widget-wrap\.dock-inline-header\s*\{[^}]*top:\s*9px;/.test(css), "dock-inline-header CSS fallback must use top: 9px (not 34px)");
+  assert.ok(/\.rx-limits-mount\.pos-inline-header\s*\{[^}]*top:\s*9px;/.test(extraCss), "rx-limits-mount.pos-inline-header CSS fallback must use top: 9px");
+  assert.ok(css.includes(".studio-root .mini-pill .status-dot.is-live { box-shadow:0 0 0 3px var(--rx-accent-soft) }"), "live dot halo must use --rx-accent-soft");
+  assert.ok(css.includes(".widget-wrap.dock-inline-header .resize-hud-badge"), "inline-header resize HUD badge must flip below pill");
+  assert.ok(/\.med-body\s*\{[^}]*overflow-y:\s*auto;/.test(css), "med-body must scroll vertically on short viewports");
+
+  // 2) Real Antigravity 2.42.0 Windows DOM with changed-files-card ("3 files changed / Проверить") strictly below titlebar
+  const { doc, win } = createMockDom();
+  const winListeners = {};
+  win.addEventListener = (type, fn) => {
+    if (!winListeners[type]) winListeners[type] = [];
+    winListeners[type].push(fn);
+  };
+  win.removeEventListener = (type, fn) => {
+    if (!winListeners[type]) return;
+    winListeners[type] = winListeners[type].filter((x) => x !== fn);
+  };
+  win.dispatchEvent = (ev) => {
+    const list = (winListeners[ev.type] || []).slice();
+    for (let i = 0; i < list.length; i += 1) list[i](ev);
+  };
+  win.innerWidth = 1920;
+  win.innerHeight = 1080;
+  win.navigator = { platform: "Win32" };
+  win.electronNativeAPI = { customWindowControls: true };
+  let bodyMutCb = null;
+  win.MutationObserver = class {
+    constructor(cb) { this._cb = cb; }
+    observe(target) { if (target === doc.body) bodyMutCb = this._cb; }
+    disconnect() {}
+  };
+  let sidebarW = 256;
+  let titleEnd = 520;
+  let toolbarBtnLeft = 1700;
+  let mainHdrMeasureCount = 0;
+
+  // Build real 2.42 shell
+  const shell = doc.createElement("div");
+  shell.className = "agy-inset-shell";
+  const sidebar = doc.createElement("div");
+  sidebar.setAttribute("data-testid", "conversation-list-sidebar");
+  sidebar.getBoundingClientRect = () => ({ left: 0, top: 0, right: sidebarW, bottom: win.innerHeight, width: sidebarW, height: win.innerHeight });
+
+  const mainHdr = doc.createElement("div");
+  mainHdr.setAttribute("data-main-content-header", "true");
+  mainHdr.style.paddingTop = "4px";
+  mainHdr.getBoundingClientRect = () => {
+    mainHdrMeasureCount += 1;
+    return { left: sidebarW, top: 0, right: win.innerWidth, bottom: 46, width: win.innerWidth - sidebarW, height: 46 };
+  };
+  const bcNav = doc.createElement("nav");
+  const wsSeg = doc.createElement("a");
+  wsSeg.setAttribute("data-testid", "breadcrumb-segment");
+  wsSeg.textContent = "antigravity-ru";
+  wsSeg.getBoundingClientRect = () => ({ left: sidebarW + 12, top: 11, right: sidebarW + 120, bottom: 39, width: 108, height: 28 });
+  const chatSeg = doc.createElement("span");
+  chatSeg.setAttribute("data-testid", "breadcrumb-segment");
+  const chatTitleText = "Аудит и правка виджета в шапке Antigravity 2.42";
+  chatSeg.textContent = chatTitleText;
+  chatSeg.getBoundingClientRect = () => ({ left: sidebarW + 132, top: 11, right: titleEnd, bottom: 39, width: Math.max(40, titleEnd - (sidebarW + 132)), height: 28 });
+  bcNav.appendChild(wsSeg);
+  bcNav.appendChild(chatSeg);
+  mainHdr.appendChild(bcNav);
+
+  const toolbar = doc.createElement("div");
+  toolbar.setAttribute("data-testid", "pane-titlebar-toolbar");
+  toolbar.getBoundingClientRect = () => ({ left: toolbarBtnLeft, top: 4, right: win.innerWidth, bottom: 46, width: win.innerWidth - toolbarBtnLeft, height: 42 });
+  const moreBtn = doc.createElement("button");
+  moreBtn.setAttribute("data-testid", "titlebar-more-actions");
+  moreBtn.textContent = "⋮";
+  moreBtn.getBoundingClientRect = () => ({ left: toolbarBtnLeft, top: 11, right: toolbarBtnLeft + 28, bottom: 39, width: 28, height: 28 });
+  const ideBtn = doc.createElement("button");
+  ideBtn.setAttribute("data-testid", "open-editor-single");
+  ideBtn.textContent = "Open in IDE";
+  ideBtn.getBoundingClientRect = () => ({ left: toolbarBtnLeft + 32, top: 11, right: toolbarBtnLeft + 112, bottom: 39, width: 80, height: 28 });
+  toolbar.appendChild(moreBtn);
+  toolbar.appendChild(ideBtn);
+  mainHdr.appendChild(toolbar);
+
+  const winCtrls = doc.createElement("div");
+  winCtrls.setAttribute("data-testid", "custom-window-controls");
+  winCtrls.getBoundingClientRect = () => ({ left: win.innerWidth - 96, top: 0, right: win.innerWidth, bottom: 46, width: 96, height: 46 });
+
+  // Sub-bar trap strictly inside [data-main-content-body="true"] > [data-testid="conversation-view"]
+  const mainBody = doc.createElement("div");
+  mainBody.setAttribute("data-main-content-body", "true");
+  mainBody.getBoundingClientRect = () => ({ left: sidebarW, top: 46, right: win.innerWidth, bottom: win.innerHeight, width: win.innerWidth - sidebarW, height: win.innerHeight - 46 });
+  const convView = doc.createElement("div");
+  convView.setAttribute("data-testid", "conversation-view");
+  const changedCard = doc.createElement("div");
+  changedCard.setAttribute("data-testid", "changed-files-card");
+  changedCard.getBoundingClientRect = () => ({ left: sidebarW + 24, top: 50, right: win.innerWidth - 24, bottom: 84, width: win.innerWidth - sidebarW - 48, height: 34 });
+  const changedHdr = doc.createElement("div");
+  changedHdr.setAttribute("data-testid", "changed-files-card-header");
+  changedHdr.textContent = "3 files changed";
+  changedHdr.getBoundingClientRect = () => ({ left: sidebarW + 24, top: 50, right: win.innerWidth - 24, bottom: 84, width: win.innerWidth - sidebarW - 48, height: 34 });
+  const reviewBtn = doc.createElement("button");
+  reviewBtn.setAttribute("data-testid", "changed-files-card-review");
+  reviewBtn.textContent = "Проверить";
+  reviewBtn.getBoundingClientRect = () => ({ left: win.innerWidth - 130, top: 54, right: win.innerWidth - 34, bottom: 80, width: 96, height: 26 });
+  changedHdr.appendChild(reviewBtn);
+  changedCard.appendChild(changedHdr);
+  convView.appendChild(changedCard);
+  mainBody.appendChild(convView);
+
+  shell.appendChild(sidebar);
+  shell.appendChild(mainHdr);
+  shell.appendChild(mainBody);
+  doc.body.appendChild(shell);
+  doc.body.appendChild(winCtrls);
+
+  // Verify theme-engine NEVER stamps data-rudex-bg-header="1" onto changed-files-card inside [data-main-content-body]
+  const te = createThemeEngine({ document: doc, window: win });
+  try {
+    te.apply({ presetId: "claude-code-dark", wallpaper: { type: "none" } });
+    assert.equal(changedCard.getAttribute("data-rudex-bg-header"), null, "changed-files-card inside main-content-body must NEVER be tagged data-rudex-bg-header='1'");
+    assert.equal(changedHdr.getAttribute("data-rudex-bg-header"), null, "changed-files-card-header must NEVER be tagged data-rudex-bg-header='1'");
+  } finally {
+    te.destroy();
+  }
+
+  let nextMockTps = 0;
+  let deferredSavePromise = null;
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    buildStyles: buildStudioStyles,
+    telemetryEngine: {
+      processTick({ tel }) {
+        if (nextMockTps > 0) {
+          tel.isGenerating = true;
+          tel.phase = "writing";
+          tel.tps = nextMockTps;
+          tel.avgTps = nextMockTps;
+        }
+        return {};
+      },
+    },
+    ipcRenderer: {
+      on() {}, removeListener() {}, send() {},
+      async invoke(ch) {
+        if (ch === "agy-studio:save-settings" && deferredSavePromise) {
+          return deferredSavePromise;
+        }
+        if (ch === "agy-studio:get-state") {
+          return {
+            locale: "ru",
+            settings: {
+              panelEnabled: true,
+              pinned: true,
+              viewMode: "mini",
+              layoutMode: "docked",
+              dockPosition: "inline-header",
+              miniFields: { status: true, lang: true, tps: true, quota: true },
+              studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+            },
+          };
+        }
+        return { ok: true };
+      },
+    },
+  });
+
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 25));
+    const host = doc.getElementById("rudex-studio-host");
+    const widgetMount = host.shadowRoot.querySelector(".widget-wrap");
+    const realPosMeasure = () => {
+      const cls = String(widgetMount.className || "");
+      const width = cls.includes("is-compact-auto") ? 114
+        : cls.includes("is-compact-mid") ? 168
+          : cls.includes("is-compact-soft") ? 228
+            : 340;
+      const rightPx = parseInt(widgetMount.style.right, 10) || 0;
+      const topPx = parseInt(widgetMount.style.top, 10) || 0;
+      const left = rightPx > 0 ? (win.innerWidth - rightPx - width) : (parseInt(widgetMount.style.left, 10) || 0);
+      return { left, top: topPx, right: left + width, bottom: topPx + 27, width, height: 27 };
+    };
+    const origQs = widgetMount.querySelector.bind(widgetMount);
+    widgetMount.querySelector = (sel) => {
+      const found = origQs(sel);
+      if (sel === '[data-widget-body="1"]' && found) found.getBoundingClientRect = realPosMeasure;
+      return found;
+    };
+    widgetMount.getBoundingClientRect = realPosMeasure;
+
+    const triggerResizeCycle = (vw, vh, nextTitleEnd, nextTbLeft) => {
+      win.innerWidth = vw;
+      win.innerHeight = vh;
+      titleEnd = nextTitleEnd;
+      toolbarBtnLeft = nextTbLeft;
+      const hm = panel.measureHostUiMetrics({ force: true });
+      panel.applyRemoteState({
+        settings: {
+          dockPosition: "inline-header",
+          miniFields: { status: true, lang: true, tps: true, quota: true },
+          studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+        },
+      }, true);
+      return hm;
+    };
+
+    // Repeated resize sequence: 1920 -> 960 -> 760 -> 680 -> 1920 -> 960
+    const hm1920 = triggerResizeCycle(1920, 1080, 520, 1700);
+    assert.equal(hm1920.hasAgy242Header, true);
+    assert.equal(hm1920.headerTop, 0);
+    assert.equal(hm1920.headerContentTop, 4);
+    assert.equal(hm1920.headerBottom, 46);
+    assert.equal(widgetMount.style.top, "12px", "27px pill in 4..46 content band must center at top=12px (center 25.5px)");
+    assert.equal(/\bis-compact-/.test(widgetMount.className), false, `1920px must render full pill, got ${widgetMount.className}`);
+
+    // Half-screen 960x600: titleEnd=480 (+12=492), toolbarBtnLeft=756 (clear=960-756+10=214) -> free=254 -> soft (228px)
+    const hm960 = triggerResizeCycle(960, 600, 480, 756);
+    assert.equal(hm960.headerTop, 0, "960px must NEVER drift headerTop onto changed-files-card");
+    assert.equal(hm960.headerBottom, 46, "960px must NEVER drift headerBottom onto changed-files-card");
+    assert.equal(widgetMount.style.top, "12px");
+    assert.ok(widgetMount.className.includes("is-compact-soft"), `960px (254px free) must pick is-compact-soft, got ${widgetMount.className}`);
+    assert.ok(realPosMeasure().left >= hm960.headerLeftOccupied, "soft pill must not overlap chat title");
+    assert.ok(realPosMeasure().right <= toolbarBtnLeft - 8, "soft pill must not overlap right toolbar");
+
+    // Narrow 760x600: titleEnd=365 (+12=377), toolbarBtnLeft=568 (clear=202) -> free=181 -> mid (168px)
+    const hm760 = triggerResizeCycle(760, 600, 365, 568);
+    assert.equal(hm760.headerTop, 0);
+    assert.equal(hm760.headerBottom, 46);
+    assert.ok(widgetMount.className.includes("is-compact-mid"), `760px (181px free) must pick is-compact-mid, got ${widgetMount.className}`);
+    assert.ok(realPosMeasure().left >= hm760.headerLeftOccupied);
+
+    // Very tight 680x600: titleEnd=340 (+12=352), toolbarBtnLeft=492 (clear=198) -> free=130 -> auto (114px)
+    const hm680 = triggerResizeCycle(680, 600, 340, 492);
+    assert.equal(hm680.headerTop, 0);
+    assert.equal(hm680.headerBottom, 46);
+    assert.ok(widgetMount.className.includes("is-compact-auto"), `680px (130px free) must pick is-compact-auto, got ${widgetMount.className}`);
+
+    // Back to maximized 1920x1080 -> recovers full pill with zero drift
+    const hmBack1920 = triggerResizeCycle(1920, 1080, 520, 1700);
+    assert.equal(hmBack1920.headerTop, 0);
+    assert.equal(hmBack1920.headerBottom, 46);
+    assert.equal(widgetMount.style.top, "12px");
+    assert.equal(/\bis-compact-/.test(widgetMount.className), false, "Maximizing back must recover full pill");
+
+    // Back to 960x600 again -> stays at 12px in soft tier (no cumulative drift!)
+    const hmBack960 = triggerResizeCycle(960, 600, 480, 756);
+    assert.equal(hmBack960.headerTop, 0);
+    assert.equal(hmBack960.headerBottom, 46);
+    assert.equal(widgetMount.style.top, "12px");
+    assert.ok(widgetMount.className.includes("is-compact-soft"));
+
+    // 3) Hysteresis at same viewport width (960px):
+    // chatSeg.left = 256+132 = 388; titleEnd = 420 (width 32px > 20) -> leftOccupied = 432.
+    // toolbarBtnLeft = 786 -> rightClear = 960 - 786 + 10 = 184 -> free = 960 - 184 - 432 = 344.
+    // fullW = 340 <= 344, but 340 + 14 = 354 > 344 -> hysteresis keeps is-compact-soft!
+    titleEnd = 420;
+    toolbarBtnLeft = 786;
+    panel.measureHostUiMetrics({ force: true });
+    panel.applyRemoteState({
+      settings: {
+        dockPosition: "inline-header",
+        miniFields: { status: true, lang: true, tps: true, quota: true },
+        studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+      },
+    }, true);
+    assert.ok(widgetMount.className.includes("is-compact-soft"), `Hysteresis deadband (344 < 340+14) must prevent soft<->full flapping, got ${widgetMount.className}`);
+
+    // Crossing the +14px hysteresis threshold at same vw (toolbarBtnLeft = 802 -> free = 360 >= 354) restores full!
+    toolbarBtnLeft = 802;
+    panel.measureHostUiMetrics({ force: true });
+    panel.applyRemoteState({
+      settings: {
+        dockPosition: "inline-header",
+        miniFields: { status: true, lang: true, tps: true, quota: true },
+        studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+      },
+    }, true);
+    assert.equal(/\bis-compact-/.test(widgetMount.className), false, `Crossing hysteresis deadband (360 >= 354) must restore full pill, got ${widgetMount.className}`);
+
+    // Restore tight 960px soft state for subsequent streaming & mutation checks
+    titleEnd = 480;
+    toolbarBtnLeft = 756;
+    panel.measureHostUiMetrics({ force: true });
+    panel.applyRemoteState({
+      settings: {
+        dockPosition: "inline-header",
+        miniFields: { status: true, lang: true, tps: true, quota: true },
+        studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+      },
+    }, true);
+    assert.ok(widgetMount.className.includes("is-compact-soft"));
+
+    // 4) Zero-thrash on same-digit TPS ticks (241 -> 243 -> 279 -> 312 -> 0 forced mainHdr re-measures!)
+    nextMockTps = 241;
+    panel.pollStream();
+    await new Promise((r) => setTimeout(r, 25));
+    const afterFirst3Digit = mainHdrMeasureCount;
+    nextMockTps = 243;
+    panel.pollStream();
+    nextMockTps = 279;
+    panel.pollStream();
+    nextMockTps = 312;
+    panel.pollStream();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(mainHdrMeasureCount, afterFirst3Digit, `Same-digit tabular-nums TPS ticks must trigger 0 forced host header rescans (${afterFirst3Digit} -> ${mainHdrMeasureCount})`);
+    nextMockTps = 0;
+
+    // 5) Header title characterData mutation invalidates cache and schedules relayout
+    if (bodyMutCb) {
+      titleEnd = 560; // leftOccupied=572, rightClear=214 -> free=174 -> mid (168px)
+      bodyMutCb([{ type: "characterData", target: chatSeg, addedNodes: [], removedNodes: [] }]);
+      await new Promise((r) => setTimeout(r, 35));
+      assert.ok(widgetMount.className.includes("is-compact-mid"), `Header title characterData mutation must re-measure and step down to mid, got ${widgetMount.className}`);
+    }
+
+    // 6) Right Aux Pane docked: mainHdr ends at sash (x=720), pill stays strictly inside main pane!
+    win.innerWidth = 1440;
+    win.innerHeight = 900;
+    const origMainRect = mainHdr.getBoundingClientRect;
+    mainHdr.getBoundingClientRect = () => ({ left: 256, top: 0, right: 720, bottom: 46, width: 464, height: 46 });
+    titleEnd = 420;
+    toolbarBtnLeft = 620;
+    const auxSash = doc.createElement("div");
+    auxSash.setAttribute("data-testid", "side-panel-sash");
+    auxSash.getBoundingClientRect = () => ({ left: 720, top: 0, right: 724, bottom: 900, width: 4, height: 900 });
+    shell.appendChild(auxSash);
+    const hmAux = panel.measureHostUiMetrics({ force: true });
+    assert.equal(hmAux.headerPaneRight, 720);
+    assert.ok(hmAux.headerRightClear >= 1440 - 620 + 10, `Right aux docked must keep clear left of main pane toolbar (got ${hmAux.headerRightClear})`);
+    assert.equal(hmAux.headerFreeWidth, 1440 - hmAux.headerRightClear - hmAux.headerLeftOccupied);
+    shell.removeChild(auxSash);
+    mainHdr.getBoundingClientRect = origMainRect;
+
+    // 7) All other dock modes + med-card popover clamping on narrow/short 640x480 window
+    win.innerWidth = 640;
+    win.innerHeight = 480;
+    sidebarW = 240;
+    titleEnd = 360;
+    toolbarBtnLeft = 500;
+    const setDockTest = (patch) => panel.applyRemoteState({
+      settings: Object.assign({
+        layoutMode: "docked",
+        pinned: true,
+        viewMode: "mini",
+        optimization: { animMode: "off" },
+      }, patch),
+    }, true);
+
+    setDockTest({ dockPosition: "top-center" });
+    assert.ok(widgetMount.className.includes("has-explicit-left"), "top-center must add has-explicit-left to neutralize CSS translateX(-50%)");
+    assert.ok(css.includes(".widget-wrap.dock-top-center.has-explicit-left"), "CSS must neutralize translateX(-50%) when has-explicit-left is set");
+    assert.ok(widgetMount.style.transform === "none" || widgetMount.getAttribute("data-rx-gliding") === "1", `top-center transform must be 'none' (or active FLIP glide), got ${widgetMount.style.transform}`);
+    const tcLeft = parseInt(widgetMount.style.left, 10);
+    assert.ok(tcLeft >= 8 && tcLeft + 340 <= 640, `top-center must clamp horizontally within 640px viewport (got left=${tcLeft})`);
+
+    setDockTest({ dockPosition: "top-left" });
+    const tlLeft = parseInt(widgetMount.style.left, 10);
+    assert.ok(tlLeft >= 8 && tlLeft + 340 <= 640, `top-left must clamp horizontally within 640px viewport (got left=${tlLeft})`);
+
+    setDockTest({ dockPosition: "middle-right", viewMode: "medium" });
+    const mrTop = parseInt(widgetMount.style.top, 10);
+    assert.ok(mrTop >= 8 && mrTop + 27 <= 480, `middle-right must clamp vertically within 480px viewport (got top=${mrTop})`);
+
+    setDockTest({ dockPosition: "inline-header", viewMode: "medium" });
+    assert.ok(widgetMount.className.includes("is-header-popover"));
+    const popRight = parseInt(widgetMount.style.right, 10);
+    assert.ok(popRight >= 8 && (640 - popRight - 340) >= 8, `is-header-popover must clamp inside viewport (got right=${popRight})`);
+
+    // Floating mode guards Windows top-right caption controls
+    setDockTest({ layoutMode: "floating", pinned: false, dockPosition: "bottom-right", floatX: 590, floatY: 6 });
+    const flLeft = parseInt(widgetMount.style.left, 10);
+    const flTop = parseInt(widgetMount.style.top, 10);
+    assert.ok(flTop >= 46 || flLeft + 340 <= 640 - 112, `floating widget must never trap top-right Windows controls (left=${flLeft}, top=${flTop})`);
+
+    // 7b) Verifier #1: Paired Mini + Limits in inline-header — expanding 960 -> 1440 must NEVER drop Mini below titlebar!
+    const limitsMount = host.shadowRoot.querySelector(".rx-limits-mount");
+    assert.ok(limitsMount, "limits mount must exist in shadowRoot");
+    const mockLimMeasure = () => {
+      const rPx = parseInt(limitsMount.style.right, 10) || 0;
+      const tPx = parseInt(limitsMount.style.top, 10) || 0;
+      const w = 180;
+      const left = rPx > 0 ? (win.innerWidth - rPx - w) : (parseInt(limitsMount.style.left, 10) || 0);
+      return { left, top: tPx, right: left + w, bottom: tPx + 27, width: w, height: 27 };
+    };
+    const origLimQs = limitsMount.querySelector.bind(limitsMount);
+    limitsMount.querySelector = (sel) => {
+      const f = origLimQs(sel);
+      if (sel === ".rx-limits-box" && f) f.getBoundingClientRect = mockLimMeasure;
+      return f;
+    };
+    limitsMount.getBoundingClientRect = mockLimMeasure;
+
+    win.innerWidth = 960;
+    win.innerHeight = 600;
+    sidebarW = 256;
+    titleEnd = 480;
+    toolbarBtnLeft = 756;
+    panel.measureHostUiMetrics({ force: true });
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      limitsWidget: { enabled: true, layout: "inline-header", position: "inline-header", scale: 100 },
+    });
+    assert.equal(widgetMount.style.top, "12px", "Paired Mini at 960px must stay centered in titlebar");
+    // Now expand to 1440px so Mini grows from compact-soft (228px) back to full (340px) while Limits was parked adjacent
+    win.innerWidth = 1440;
+    win.innerHeight = 900;
+    titleEnd = 520;
+    toolbarBtnLeft = 1220;
+    panel.measureHostUiMetrics({ force: true });
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      limitsWidget: { enabled: true, layout: "inline-header", position: "inline-header", scale: 100 },
+    });
+    assert.equal(widgetMount.style.top, "12px", "Expanding 960->1440 with paired Limits must NEVER drop Mini out of titlebar");
+    assert.equal(/\bis-compact-/.test(widgetMount.className), false, "Mini must recover full tier at 1440px with paired Limits");
+    assert.ok(limitsMount.style.top === "11px" || limitsMount.style.top === "12px", `Paired Limits must center in 4..46 titlebar band (got ${limitsMount.style.top})`);
+    const miniPairedRight = parseInt(widgetMount.style.right, 10);
+    const limPairedRight = parseInt(limitsMount.style.right, 10);
+    assert.ok(limPairedRight >= miniPairedRight + 340 + 8, `Limits must yield to full Mini (miniRight=${miniPairedRight}, limRight=${limPairedRight})`);
+
+    // When Mini switches to medium popover (below header), Limits must NOT falsely offset by miniW inside empty titlebar
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "medium",
+      limitsWidget: { enabled: true, layout: "inline-header", position: "inline-header", scale: 100 },
+    });
+    assert.ok(limitsMount.style.top === "11px" || limitsMount.style.top === "12px", `Limits stays centered in titlebar when Mini opens medium popover below (got ${limitsMount.style.top})`);
+    assert.equal(parseInt(limitsMount.style.right, 10), miniPairedRight, "Limits must anchor flush to headerRightClear when Mini is a medium popover");
+
+    // Disable limits for next assertions
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      limitsWidget: { enabled: false },
+    });
+
+    // 7c) Verifier #2: Chat auto-rename / title update must invalidate ONCE and NEVER loop 4x/sec on subsequent polls
+    const renameH1 = doc.createElement("h1");
+    renameH1.textContent = "Initial Chat Title";
+    renameH1.getBoundingClientRect = () => ({ left: 268, top: 11, right: 420, bottom: 39, width: 152, height: 28 });
+    doc.body.appendChild(renameH1);
+    panel.pollStream();
+    await new Promise((r) => setTimeout(r, 20));
+    renameH1.textContent = "Renamed Chat Title After First Turn";
+    panel.pollStream();
+    await new Promise((r) => setTimeout(r, 25));
+    const afterRenameCount = mainHdrMeasureCount;
+    panel.pollStream();
+    panel.pollStream();
+    panel.pollStream();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(mainHdrMeasureCount, afterRenameCount, `Renamed chat must NOT trigger repeated header rescans (${afterRenameCount} -> ${mainHdrMeasureCount})`);
+    doc.body.removeChild(renameH1);
+
+    // 7d) Verifier #4: Narrow + zoomed is-compact-auto sets --rx-auto-max-w CSS cap (prevents rightward overflow onto toolbar)
+    assert.ok(css.includes("--rx-auto-max-w"), "CSS must honor --rx-auto-max-w inside is-compact-auto");
+    assert.ok(css.includes("calc((100vw - 24px) / var(--rx-widget-zoom, 1))"), "compact-auto hover must divide max-width by --rx-widget-zoom");
+    // Use 1200x760 (so viewportWidgetScale === 1.0) with long title leaving 88px free at 125% zoom -> cssCap = floor(88 / 1.25) = 70px
+    win.innerWidth = 1200;
+    win.innerHeight = 760;
+    sidebarW = 256;
+    titleEnd = 890; // leftOccupied = 902
+    toolbarBtnLeft = 1000; // rightClear = 1200 - 1000 + 10 = 210 -> free = 1200 - 210 - 902 = 88px (< 132 * 1.25 = 165px)
+    panel.measureHostUiMetrics({ force: true });
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      studioUi: { widgetZoom: 125, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+    });
+    assert.ok(widgetMount.className.includes("is-compact-auto"), `88px free at 125% zoom must pick is-compact-auto, got ${widgetMount.className}`);
+    const autoMaxWProp = typeof widgetMount.style.getPropertyValue === "function"
+      ? widgetMount.style.getPropertyValue("--rx-auto-max-w")
+      : widgetMount.style["--rx-auto-max-w"];
+    const autoMaxWNum = parseInt(autoMaxWProp, 10);
+    assert.ok(autoMaxWNum >= 56 && autoMaxWNum <= 70, `Zoomed narrow auto pill must set --rx-auto-max-w <= 70px (got ${autoMaxWProp})`);
+
+    // 7e) Verifier #3: Hold-to-resize preserves is-resizing across mousemove relayouts
+    win.innerWidth = 1440;
+    win.innerHeight = 900;
+    titleEnd = 520;
+    toolbarBtnLeft = 1220;
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      pinned: true,
+      studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+    });
+    const pinnedBody = doc.createElement("div");
+    pinnedBody.setAttribute("data-widget-body", "1");
+    widgetMount.appendChild(pinnedBody);
+    widgetMount.dispatchEvent({
+      type: "mousedown",
+      button: 0,
+      clientX: 1100,
+      clientY: 24,
+      target: pinnedBody,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assert.ok(widgetMount.className.includes("is-resize-holding"), "mousedown on pinned widget must enter is-resize-holding");
+    await new Promise((r) => setTimeout(r, 480));
+    assert.ok(widgetMount.className.includes("is-resizing"), "holding >=450ms must arm is-resizing");
+    win.dispatchEvent({
+      type: "mousemove",
+      clientX: 1020,
+      clientY: 24,
+      preventDefault() {},
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.ok(widgetMount.className.includes("is-resizing"), "applyWidgetPosition during hold-to-resize must preserve is-resizing class");
+    win.dispatchEvent({
+      type: "mouseup",
+      clientX: 1020,
+      clientY: 24,
+    });
+    assert.equal(widgetMount.className.includes("is-resizing"), false, "mouseup must clear is-resizing");
+
+    // 7f) Resize anti-blink: settled state suppresses rxWidgetIn replay, .is-no-anim is NEVER toggled during resize,
+    //     widget NEVER flickers into is-hidden / is-overlay-hidden, and <=768px sidebar [role="dialog"] does NOT hide widget
+    assert.ok(css.includes('.widget-wrap[data-rx-settled="1"] .mini-pill'), "CSS must suppress entrance keyframes once widget is settled");
+    const addedDuringResize = [];
+    const hiddenDuringResize = [];
+    const origClassListAdd = widgetMount.classList && typeof widgetMount.classList.add === "function"
+      ? widgetMount.classList.add.bind(widgetMount.classList)
+      : null;
+    if (origClassListAdd) {
+      widgetMount.classList.add = (...clsArgs) => {
+        addedDuringResize.push(...clsArgs);
+        return origClassListAdd(...clsArgs);
+      };
+    }
+    try {
+      const resizeSteps = [
+        [1920, 1080, 520, 1700],
+        [1400, 900, 500, 1180],
+        [1150, 720, 480, 940],
+        [960, 600, 480, 756],
+        [1280, 800, 500, 1060],
+      ];
+      for (const [vwS, vhS, tEndS, tbLeftS] of resizeSteps) {
+        win.innerWidth = vwS;
+        win.innerHeight = vhS;
+        titleEnd = tEndS;
+        toolbarBtnLeft = tbLeftS;
+        win.dispatchEvent({ type: "resize" });
+        await new Promise((r) => setTimeout(r, 25));
+        if (widgetMount.className.includes("is-hidden") || widgetMount.className.includes("is-overlay-hidden")) {
+          hiddenDuringResize.push(`${vwS}x${vhS}:${widgetMount.className}`);
+        }
+      }
+      assert.equal(addedDuringResize.includes("is-no-anim"), false, `Resize must NEVER toggle .is-no-anim (would replay rxWidgetIn from opacity:0); added=${addedDuringResize.join(",")}`);
+      assert.equal(widgetMount.getAttribute("data-rx-settled"), "1", "Resize must mark widget data-rx-settled=1");
+      assert.deepEqual(hiddenDuringResize, [], `Widget must NEVER flash hidden during resize steps: ${hiddenDuringResize.join(", ")}`);
+    } finally {
+      if (origClassListAdd) widgetMount.classList.add = origClassListAdd;
+    }
+
+    // Responsive <=768px sidebar dialog containing conversation-list-sidebar must NOT trigger modal-hide
+    const sidebarDlg = doc.createElement("div");
+    sidebarDlg.setAttribute("role", "dialog");
+    sidebarDlg.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 600, width: 260, height: 600 });
+    const convListInDlg = doc.createElement("div");
+    convListInDlg.setAttribute("data-testid", "conversation-list-sidebar");
+    sidebarDlg.appendChild(convListInDlg);
+    doc.body.appendChild(sidebarDlg);
+    try {
+      win.innerWidth = 740;
+      win.innerHeight = 600;
+      titleEnd = 360;
+      toolbarBtnLeft = 560;
+      win.dispatchEvent({ type: "resize" });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(widgetMount.className.includes("is-hidden"), false, `Responsive <=768px sidebar [role="dialog"] must NOT hide widget (${widgetMount.className})`);
+      assert.equal(widgetMount.className.includes("is-overlay-hidden"), false, `Responsive <=768px sidebar [role="dialog"] must NOT overlay-hide widget (${widgetMount.className})`);
+    } finally {
+      doc.body.removeChild(sidebarDlg);
+    }
+
+    // 7g) View-mode toggle (to-medium <-> to-mini) anti-blink & IPC echo glide preservation
+    assert.ok(css.includes(':not([data-rx-morph="1"])'), "CSS must keep backdrop-filter active during S<->M morph ([data-rx-morph='1'])");
+    win.innerWidth = 1440;
+    win.innerHeight = 900;
+    titleEnd = 520;
+    toolbarBtnLeft = 1220;
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      pinned: true,
+      studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+    });
+    const addedDuringToggle = [];
+    const origClassAddToggle = widgetMount.classList && typeof widgetMount.classList.add === "function"
+      ? widgetMount.classList.add.bind(widgetMount.classList)
+      : null;
+    if (origClassAddToggle) {
+      widgetMount.classList.add = (...clsArgs) => {
+        addedDuringToggle.push(...clsArgs);
+        return origClassAddToggle(...clsArgs);
+      };
+    }
+    try {
+      panel.setViewMode("medium");
+      assert.equal(widgetMount.getAttribute("data-rx-settled"), "1", "to-medium must keep widget settled (never replay opacity:0 enter animation)");
+      assert.equal(widgetMount.className.includes("is-hidden"), false, "to-medium must never hide widget");
+      assert.equal(widgetMount.className.includes("is-overlay-hidden"), false, "to-medium must never overlay-hide widget");
+      assert.ok(widgetMount.className.includes("is-header-popover"), `to-medium in inline-header must open is-header-popover, got ${widgetMount.className}`);
+      assert.equal(addedDuringToggle.includes("is-no-anim"), false, "to-medium must never add .is-no-anim");
+
+      // Simulate IPC echo returning identical viewMode while a FLIP glide animation is in flight
+      let glideCancelled = 0;
+      widgetMount.__rudexGlideAnim = {
+        cancel() { glideCancelled += 1; },
+        addEventListener() {},
+      };
+      panel.applyRemoteState({
+        settings: {
+          panelEnabled: true,
+          pinned: true,
+          viewMode: "medium",
+          layoutMode: "docked",
+          dockPosition: "inline-header",
+          studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+        },
+      }, true);
+      assert.equal(glideCancelled, 0, "Identical IPC echo must NOT cancel an in-flight S<->M glide animation");
+      widgetMount.__rudexGlideAnim = null;
+
+      panel.setViewMode("mini");
+      assert.equal(widgetMount.getAttribute("data-rx-settled"), "1", "to-mini must keep widget settled (never replay opacity:0 enter animation)");
+      assert.equal(widgetMount.className.includes("is-hidden"), false, "to-mini must never hide widget");
+      assert.equal(widgetMount.className.includes("is-overlay-hidden"), false, "to-mini must never overlay-hide widget");
+      assert.equal(widgetMount.style.top, "12px", `to-mini must return cleanly to inline-header top=12px, got ${widgetMount.style.top}`);
+      assert.equal(addedDuringToggle.includes("is-no-anim"), false, "to-mini must never add .is-no-anim");
+    } finally {
+      if (origClassAddToggle) widgetMount.classList.add = origClassAddToggle;
+    }
+
+    // 7h) Rapid expand -> collapse -> expand race, pointerdown toggle dedup & Gemini/Claude icon toggle
+    let resolveDeferredSave = null;
+    deferredSavePromise = new Promise((res) => { resolveDeferredSave = res; });
+    try {
+      panel.setViewMode("medium");
+      assert.ok(widgetMount.className.includes("is-header-popover"), "setViewMode('medium') must open medium popover immediately");
+      // Simulate stale non-forced settings-changed broadcast arriving while medium save is still in flight
+      panel.applyRemoteState({
+        settings: {
+          panelEnabled: true,
+          pinned: true,
+          viewMode: "mini",
+          layoutMode: "docked",
+          dockPosition: "inline-header",
+        },
+      }, false);
+      assert.ok(widgetMount.className.includes("is-header-popover"), "Stale 'mini' broadcast during in-flight 'medium' save MUST be ignored");
+      resolveDeferredSave({
+        ok: true,
+        settings: {
+          panelEnabled: true,
+          pinned: true,
+          viewMode: "medium",
+          layoutMode: "docked",
+          dockPosition: "inline-header",
+        },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(widgetMount.className.includes("is-header-popover"), "After save resolves, widget must remain 'medium'");
+    } finally {
+      deferredSavePromise = null;
+    }
+
+    // Instant pointerdown toggle on [data-action="to-mini"] + trailing click dedup & no accidental Studio modal open
+    const modalMount = host.shadowRoot.querySelector(".modal-mount");
+    const toMiniBtn = doc.createElement("button");
+    toMiniBtn.setAttribute("data-action", "to-mini");
+    toMiniBtn.setAttribute("data-no-drag", "1");
+    const fakeBody = doc.createElement("div");
+    fakeBody.setAttribute("data-widget-body", "1");
+    widgetMount.appendChild(toMiniBtn);
+    widgetMount.appendChild(fakeBody);
+    widgetMount.dispatchEvent({
+      type: "mousedown",
+      button: 0,
+      target: toMiniBtn,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assert.equal(widgetMount.className.includes("is-header-popover"), false, "mousedown on to-mini must switch to mini immediately");
+    assert.equal(widgetMount.style.top, "12px", "pointerdown to-mini must return to inline-header top=12px");
+    // Trailing duplicate click on to-mini and on swapped widget body must NOT toggle back or open Studio modal
+    const modalBefore = modalMount ? String(modalMount.innerHTML || "") : "";
+    host.shadowRoot.dispatchEvent({ type: "click", target: toMiniBtn, preventDefault() {}, stopPropagation() {} });
+    host.shadowRoot.dispatchEvent({ type: "click", target: fakeBody, preventDefault() {}, stopPropagation() {} });
+    assert.equal(widgetMount.className.includes("is-header-popover"), false, "Trailing duplicate click on to-mini must not revert view");
+    assert.equal(modalMount ? String(modalMount.innerHTML || "") : "", modalBefore, "Trailing click on swapped widget body must NOT open Studio modal");
+    if (toMiniBtn.parentNode === widgetMount) widgetMount.removeChild(toMiniBtn);
+    if (fakeBody.parentNode === widgetMount) widgetMount.removeChild(fakeBody);
+
+    // Gemini / Claude model icon toggle (miniFields.quotaIcon & limitsWidget.showFamilyIcon & backend sanitizer)
+    panel.applyQuotaSummary({
+      activeFamily: "gemini",
+      families: {
+        gemini: { fiveHourRem: 56, weeklyRem: 24, fiveHourVerified: true, weeklyVerified: true },
+      },
+    });
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      miniFields: { status: true, lang: true, tps: true, quota: true, medQuota: true, quotaIcon: true },
+    });
+    assert.ok(widgetMount.innerHTML.includes('data-live="quotaFam"'), "Mini pill must render Gemini/Claude icon when quotaIcon=true");
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      miniFields: { status: true, lang: true, tps: true, quota: true, medQuota: true, quotaIcon: false },
+    });
+    assert.equal(widgetMount.innerHTML.includes('data-live="quotaFam"'), false, "Mini pill must hide Gemini/Claude icon when quotaIcon=false");
+    assert.equal(widgetMount.innerHTML.includes("rx-qfam"), false, "Mini pill must omit rx-qfam SVG when quotaIcon=false");
+    assert.ok(widgetMount.innerHTML.includes('data-live="quotaMini"'), "Mini pill must keep quota text visible when quotaIcon=false");
+
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "medium",
+      miniFields: { status: true, lang: true, tps: true, quota: true, medQuota: true, quotaIcon: false },
+    });
+    assert.equal(widgetMount.innerHTML.includes('data-live="quotaFam"'), false, "Medium card must hide Gemini/Claude icon when quotaIcon=false");
+    assert.ok(widgetMount.innerHTML.includes('data-live="quotaMed"'), "Medium card must keep quota text visible when quotaIcon=false");
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "medium",
+      miniFields: { status: true, lang: true, tps: true, quota: true, medQuota: true, quotaIcon: true },
+    });
+    assert.ok(widgetMount.innerHTML.includes('data-live="quotaFam"'), "Medium card must render Gemini/Claude icon when quotaIcon=true");
+
+    const v5CoreTest = require(path.join(RES_DIR, "rudex-v5-core.js"));
+    const qsIcon = { families: { gemini: { fiveHourRem: 70, weeklyRem: 90 }, claudeGpt: { fiveHourRem: 60, weeklyRem: 80 } } };
+    const pillWithIcon = v5CoreTest.rv5BuildLimitsWidgetHtml({ enabled: true, layout: "pill", showFamilyIcon: true }, qsIcon, "Gemini", true);
+    const pillNoIcon = v5CoreTest.rv5BuildLimitsWidgetHtml({ enabled: true, layout: "pill", showFamilyIcon: false }, qsIcon, "Gemini", true);
+    const cardWithIcon = v5CoreTest.rv5BuildLimitsWidgetHtml({ enabled: true, layout: "card", showFamilyIcon: true }, qsIcon, "Gemini", true);
+    const cardNoIcon = v5CoreTest.rv5BuildLimitsWidgetHtml({ enabled: true, layout: "card", showFamilyIcon: false }, qsIcon, "Gemini", true);
+    assert.ok(pillWithIcon.includes("rx-lim-fam-icon") || pillWithIcon.includes("viewBox=\"0 0 24 24\""), "Limits pill with showFamilyIcon=true must include family icon SVG");
+    assert.equal(pillNoIcon.includes("rx-lim-fam-icon") || pillNoIcon.includes("#d97757") || pillNoIcon.includes("#4285f4"), false, "Limits pill with showFamilyIcon=false must omit family icon SVG");
+    assert.ok(cardWithIcon.includes("#d97757") || cardWithIcon.includes("#4285f4") || cardWithIcon.includes("rx-lim-fam-icon"), "Limits card with showFamilyIcon=true must include family icon SVG");
+    assert.equal(cardNoIcon.includes("rx-lim-fam-icon") || cardNoIcon.includes("#d97757") || cardNoIcon.includes("#4285f4"), false, "Limits card with showFamilyIcon=false must omit family icon SVG");
+
+    const i18nMainSan = require(path.join(SCRIPTS_DIR, "i18n-main.js"));
+    const defSanIcon = i18nMainSan.sanitizeStudioSettings({});
+    assert.equal(defSanIcon.miniFields.quotaIcon, true, "sanitizeStudioSettings must default miniFields.quotaIcon to true");
+    assert.equal(defSanIcon.limitsWidget.showFamilyIcon, true, "sanitizeStudioSettings must default limitsWidget.showFamilyIcon to true");
+    const offSanIcon = i18nMainSan.sanitizeStudioSettings({ miniFields: { quotaIcon: false }, limitsWidget: { showFamilyIcon: false } });
+    assert.equal(offSanIcon.miniFields.quotaIcon, false, "sanitizeStudioSettings must persist miniFields.quotaIcon=false");
+    assert.equal(offSanIcon.limitsWidget.showFamilyIcon, false, "sanitizeStudioSettings must persist limitsWidget.showFamilyIcon=false");
+
+    // 7i) Repeated mini <-> medium expand/collapse cycles keep outer .widget-wrap stationary (Electron app-region hit-test safety)
+    const wrapM = /^\s*\.widget-wrap\s*\{([^}]*)\}/m.exec(css);
+    assert.ok(wrapM, "CSS must define .widget-wrap");
+    assert.ok(wrapM[1].includes("-webkit-app-region: no-drag") && wrapM[1].includes("app-region: no-drag") && wrapM[1].includes("pointer-events: auto"), ".widget-wrap must own app-region: no-drag and pointer-events: auto");
+    const pillActM = /^\s*\.pill-actions\s*\{([^}]*)\}/m.exec(css);
+    assert.ok(pillActM && pillActM[1].includes("z-index: 2"), ".pill-actions must elevate clickable controls with z-index: 2");
+    setDockTest({
+      dockPosition: "inline-header",
+      viewMode: "mini",
+      pinned: true,
+      studioUi: { widgetZoom: 100, pinnedResizeEnabled: true, widgetGearBehavior: "last-tab" },
+    });
+    let outerMorphAnims = 0;
+    let innerMorphAnims = 0;
+    let lastInnerFinish = null;
+    const origWidgetAnimate = widgetMount.animate;
+    widgetMount.animate = () => {
+      outerMorphAnims += 1;
+      return { cancel() {}, addEventListener() {} };
+    };
+    const origQuerySel = widgetMount.querySelector.bind(widgetMount);
+    const medBodyRect = { left: 934, top: 52, width: 276, height: 248, right: 1210, bottom: 300 };
+    const miniBodyRect = { left: 960, top: 12, width: 250, height: 27, right: 1210, bottom: 39 };
+    const makeMockBodyEl = (rectObj) => ({
+      offsetWidth: rectObj.width,
+      offsetHeight: rectObj.height,
+      style: { transition: "", willChange: "", transformOrigin: "", transform: "" },
+      getBoundingClientRect: () => rectObj,
+      animate() {
+        innerMorphAnims += 1;
+        return {
+          cancel() {},
+          addEventListener(ev, fn) { if (ev === "finish") lastInnerFinish = fn; },
+        };
+      },
+    });
+    const medMockBody = makeMockBodyEl(medBodyRect);
+    const miniMockBody = makeMockBodyEl(miniBodyRect);
+    const activeRect = () => (String(widgetMount.className || "").includes("is-header-popover") ? medBodyRect : miniBodyRect);
+    const activeMockBody = () => (String(widgetMount.className || "").includes("is-header-popover") ? medMockBody : miniMockBody);
+    widgetMount.getBoundingClientRect = activeRect;
+    widgetMount.querySelector = (sel) => {
+      if (sel === '[data-widget-body="1"]') return activeMockBody();
+      return origQuerySel(sel);
+    };
+    try {
+      for (let cycle = 0; cycle < 3; cycle += 1) {
+        // Expand mini -> medium via pointerdown (using text node target inside [data-action="to-medium"])
+        const expBtn = doc.createElement("button");
+        expBtn.setAttribute("data-action", "to-medium");
+        expBtn.setAttribute("data-no-drag", "1");
+        const expText = { nodeType: 3, parentElement: expBtn };
+        widgetMount.appendChild(expBtn);
+        widgetMount.dispatchEvent({
+          type: "mousedown",
+          button: 0,
+          target: expText,
+          preventDefault() {},
+          stopPropagation() {},
+        });
+        assert.ok(widgetMount.className.includes("is-header-popover"), `Cycle ${cycle + 1}: to-medium must expand cleanly`);
+        if (expBtn.parentNode === widgetMount) widgetMount.removeChild(expBtn);
+        if (typeof lastInnerFinish === "function") lastInnerFinish();
+
+        // Collapse medium -> mini via pointerdown
+        const minBtn = doc.createElement("button");
+        minBtn.setAttribute("data-action", "to-mini");
+        minBtn.setAttribute("data-no-drag", "1");
+        widgetMount.appendChild(minBtn);
+        widgetMount.dispatchEvent({
+          type: "mousedown",
+          button: 0,
+          target: minBtn,
+          preventDefault() {},
+          stopPropagation() {},
+        });
+        assert.equal(widgetMount.className.includes("is-header-popover"), false, `Cycle ${cycle + 1}: to-mini must collapse cleanly`);
+        assert.equal(widgetMount.style.top, "12px", `Cycle ${cycle + 1}: to-mini must sit at top=12px`);
+        assert.equal(widgetMount.className.includes("is-hidden"), false);
+        assert.equal(widgetMount.className.includes("is-overlay-hidden"), false);
+        assert.equal(widgetMount.style.transform || "", "", `Cycle ${cycle + 1}: outer .widget-wrap must keep empty transform during S<->M morph`);
+        assert.equal(widgetMount.style.willChange || "", "", `Cycle ${cycle + 1}: outer .widget-wrap must keep empty willChange during S<->M morph`);
+        if (minBtn.parentNode === widgetMount) widgetMount.removeChild(minBtn);
+        if (typeof lastInnerFinish === "function") lastInnerFinish();
+        assert.equal(widgetMount.getAttribute("data-rx-gliding"), null, `Cycle ${cycle + 1}: data-rx-gliding must clear after finish`);
+        assert.equal(widgetMount.getAttribute("data-rx-morph"), null, `Cycle ${cycle + 1}: data-rx-morph must clear after finish`);
+        assert.equal(miniMockBody.style.transform, "", `Cycle ${cycle + 1}: inner body transform must clear after finish`);
+        assert.equal(miniMockBody.style.willChange, "", `Cycle ${cycle + 1}: inner body willChange must clear after finish`);
+      }
+      assert.equal(outerMorphAnims, 0, "S<->M morph must NEVER transform outer .widget-wrap (avoids Electron drag-region desync)");
+      assert.ok(innerMorphAnims >= 6, `All 6 S<->M morphs should animate inner [data-widget-body='1'], got ${innerMorphAnims}`);
+    } finally {
+      widgetMount.animate = origWidgetAnimate;
+      widgetMount.querySelector = origQuerySel;
+    }
+
+    // 7j) Antigravity 2.42 --shell / --shell-canvas & window-controls-reserve theme parity (no dark box behind [◫] and — □ ×)
+    const themeEngineMod = require(path.join(RES_DIR, "theme-engine.js"));
+    const darkClaudeCss = themeEngineMod.buildThemeCss({ presetId: "claude-code-dark" }, { hostTheme: "dark" });
+    const claudeSidebarHex = themeEngineMod.THEME_PRESETS.find((p) => p.id === "claude-code-dark").vars.sidebarBg;
+    assert.ok(darkClaudeCss.includes(`--shell-canvas: ${claudeSidebarHex} !important;`), "Dark solid theme must override --shell-canvas to sidebarBg");
+    assert.ok(darkClaudeCss.includes(`--shell: ${claudeSidebarHex} !important;`), "Dark solid theme must override --shell to sidebarBg");
+    assert.ok(darkClaudeCss.includes('[data-main-content-header="true"]:not(#rudex-studio-host *)'), "Theme CSS must paint Antigravity 2.42 [data-main-content-header] to match --shell-canvas");
+    assert.ok(darkClaudeCss.includes('[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *)'), "Theme CSS must paint Split View top pane-title-bar to match --shell-canvas");
+    assert.ok(darkClaudeCss.includes("body[data-agy-theme] .agy-inset-shell"), "Theme CSS must beat body[data-agy-theme] .agy-inset-shell specificity");
+    assert.ok(darkClaudeCss.includes('[data-testid="window-controls-reserve"]'), "Theme CSS must style window-controls-reserve");
+    assert.ok(darkClaudeCss.includes('[data-testid="legacy-window-controls-reserve"]'), "Theme CSS must style legacy-window-controls-reserve");
+
+    const glassNoWpCss = themeEngineMod.buildThemeCss({ presetId: "liquid-glass", messageStyle: "glass" }, { hostTheme: "dark" });
+    assert.ok(glassNoWpCss.includes("--shell-canvas:") && glassNoWpCss.includes('div:has(> [data-testid="toggle-aux-sidebar"])'), "Glass theme without wallpaper must sync --shell-canvas and avoid double-alpha overlay boxes");
+
+    const nativeSideCss = themeEngineMod.buildThemeCss({ presetId: "native", customSidebarBg: true, sidebarBg: "#24211f" }, { hostTheme: "dark" });
+    assert.ok(nativeSideCss.includes("--shell-canvas: #24211f !important;"), "Native custom sidebar override must override --shell-canvas");
+    assert.ok(nativeSideCss.includes("--shell: #24211f !important;"), "Native custom sidebar override must override --shell");
+
+    const wpCss = themeEngineMod.buildThemeCss({ presetId: "claude-code-dark", wallpaper: { enabled: true, type: "gradient", gradientId: "aurora" } }, { hostTheme: "dark" });
+    assert.ok(wpCss.includes("--shell-canvas: transparent !important;"), "Wallpaper mode must set --shell-canvas transparent");
+    assert.ok(wpCss.includes("--shell: transparent !important;"), "Wallpaper mode must set --shell transparent");
+    assert.ok(wpCss.includes('[data-testid="toggle-aux-sidebar"]:not(:hover)'), "Wallpaper mode must keep toggle-aux-sidebar background transparent when idle");
+  } finally {
+    if (typeof panel.destroy === "function") panel.destroy();
+  }
+
+  // 8) Split View ([data-split-panes="true"] + [data-tiling-pane="top"] [data-testid="pane-title-bar"] + hidden [data-reveal-on-hover])
+  //    + Verifier #5: descendant <span class="truncate"> overflow clipping inside wide breadcrumb wrapper
+  const sv = createMockDom();
+  sv.win.innerWidth = 1440;
+  sv.win.innerHeight = 900;
+  sv.win.navigator = { platform: "Win32" };
+  sv.win.electronNativeAPI = { customWindowControls: true };
+  sv.doc.createRange = () => {
+    let targetNode = null;
+    return {
+      selectNodeContents(n) { targetNode = n; },
+      getBoundingClientRect() {
+        // Simulate unclipped long text inside a 112px overflow:hidden descendant span (extends to x=720 unclipped)
+        if (targetNode && String(targetNode.nodeValue || "").includes("Very Long Truncated")) {
+          return { left: 268, top: 14, right: 720, bottom: 36, width: 452, height: 22 };
+        }
+        return { left: 268, top: 14, right: 380, bottom: 36, width: 112, height: 22 };
+      },
+    };
+  };
+  const splitWrap = sv.doc.createElement("div");
+  splitWrap.setAttribute("data-split-panes", "true");
+  const paneLeft = sv.doc.createElement("div");
+  paneLeft.setAttribute("data-tiling-pane", "top");
+  const leftBar = sv.doc.createElement("div");
+  leftBar.setAttribute("data-testid", "pane-title-bar");
+  leftBar.style.paddingTop = "4px";
+  leftBar.getBoundingClientRect = () => ({ left: 256, top: 0, right: 840, bottom: 46, width: 584, height: 46 });
+  // Wide breadcrumb container (> 58% paneW) holding an overflow:hidden truncated descendant span
+  const leftBc = sv.doc.createElement("a");
+  leftBc.setAttribute("data-testid", "breadcrumb-segment");
+  leftBc.getBoundingClientRect = () => ({ left: 268, top: 11, right: 760, bottom: 39, width: 492, height: 28 });
+  const truncSpan = sv.doc.createElement("span");
+  truncSpan.className = "truncate inline-block";
+  truncSpan.style.overflowX = "hidden";
+  truncSpan.textContent = "Very Long Truncated Split Chat Title That Overflows";
+  truncSpan.getBoundingClientRect = () => ({ left: 268, top: 11, right: 380, bottom: 39, width: 112, height: 28 });
+  leftBc.appendChild(truncSpan);
+  const hiddenHoverTb = sv.doc.createElement("div");
+  hiddenHoverTb.setAttribute("data-testid", "pane-titlebar-toolbar");
+  hiddenHoverTb.setAttribute("data-reveal-on-hover", "true");
+  hiddenHoverTb.style.opacity = "0";
+  hiddenHoverTb.style.pointerEvents = "none";
+  hiddenHoverTb.getBoundingClientRect = () => ({ left: 740, top: 4, right: 840, bottom: 46, width: 100, height: 42 });
+  const hiddenBtn = sv.doc.createElement("button");
+  hiddenBtn.textContent = "⋮";
+  hiddenBtn.getBoundingClientRect = () => ({ left: 750, top: 11, right: 778, bottom: 39, width: 28, height: 28 });
+  hiddenHoverTb.appendChild(hiddenBtn);
+  leftBar.appendChild(leftBc);
+  leftBar.appendChild(hiddenHoverTb);
+  const leftConv = sv.doc.createElement("div");
+  leftConv.setAttribute("data-testid", "conversation-view");
+  paneLeft.appendChild(leftBar);
+  paneLeft.appendChild(leftConv);
+  splitWrap.appendChild(paneLeft);
+  sv.doc.body.appendChild(splitWrap);
+
+  const svPanel = createStudioPanel({
+    document: sv.doc,
+    window: sv.win,
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      on() {}, removeListener() {}, send() {},
+      async invoke(ch) {
+        if (ch === "agy-studio:get-state") {
+          return { locale: "ru", settings: { panelEnabled: true, pinned: true, viewMode: "mini", layoutMode: "docked", dockPosition: "inline-header" } };
+        }
+        return { ok: true };
+      },
+    },
+  });
+  try {
+    svPanel.init();
+    await new Promise((r) => setTimeout(r, 20));
+    const hmSv = svPanel.measureHostUiMetrics({ force: true });
+    assert.equal(hmSv.hasAgy242Header, true);
+    assert.equal(hmSv.headerTop, 0);
+    assert.equal(hmSv.headerContentTop, 4);
+    assert.equal(hmSv.headerBottom, 46);
+    assert.equal(hmSv.headerPaneRight, 840);
+    assert.equal(hmSv.headerLeftOccupied, 392);
+    // Hidden reveal-on-hover toolbar must be ignored -> rightEdge stays at paneRight - 8 = 832 -> clear = 1440 - 832 + 10 = 618
+    assert.equal(hmSv.headerRightClear, 618, `Hidden reveal-on-hover split toolbar must be ignored (got ${hmSv.headerRightClear})`);
+  } finally {
+    if (typeof svPanel.destroy === "function") svPanel.destroy();
+  }
+});
+
+test("Post-update automatic handover, fixed WinRT Toast AUMID/STA/fallback, and Antigravity v2.43.0 Usage settings navigation", async () => {
+  const vm = require("vm");
+  const Module = require("module");
+  const installer = require(path.join(SCRIPTS_DIR, "install.js"));
+  const recovery = require(path.join(SCRIPTS_DIR, "rudex-recovery.js"));
+
+  // 1) evaluatePostUpdateHandoverEligibility guards (fresh boot vs anti-loop vs old session vs opt-out vs probe fail)
+  const now = 1798030120000;
+  const baseOpts = {
+    postUpdateHandover: true,
+    allowInTest: true,
+    env: {},
+    now,
+    autoHandoverSetting: true,
+    hasTombstone: false,
+    hasPatchedMeta: true,
+    hasOrigBackup: true,
+    hasLaunchTarget: true,
+    prevState: { sig: "2.43.0:8688903:1797974660", status: "running" },
+    currentSig: "2.43.0:8688903:1797974660",
+    startedAt: now - 25000,
+    uiProcInfo: { ok: true, count: 4, oldestAgeSec: 6, newestAgeSec: 4 },
+  };
+  assert.deepEqual(installer.evaluatePostUpdateHandoverEligibility(baseOpts), {
+    eligible: true,
+    reason: "fresh_post_update_boot",
+  });
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, { postUpdateHandover: false })).reason,
+    "flag_not_set"
+  );
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, {
+      prevState: { sig: baseOpts.currentSig, handoverAttemptedSig: baseOpts.currentSig },
+    })).reason,
+    "already_attempted_for_sig"
+  );
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, {
+      uiProcInfo: { ok: true, count: 4, oldestAgeSec: 180, newestAgeSec: 170 },
+    })).reason,
+    "ui_session_too_old"
+  );
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, {
+      startedAt: now - 10 * 60 * 1000,
+    })).reason,
+    "outside_update_window"
+  );
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, {
+      autoHandoverSetting: false,
+    })).reason,
+    "disabled_by_setting"
+  );
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, {
+      env: { RUDEX_DISABLE_POST_UPDATE_HANDOVER: "1" },
+    })).reason,
+    "disabled_by_env"
+  );
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, {
+      uiProcInfo: { ok: false, count: -1, oldestAgeSec: Infinity, newestAgeSec: Infinity },
+    })).reason,
+    "proc_probe_failed"
+  );
+  assert.equal(
+    installer.evaluatePostUpdateHandoverEligibility(Object.assign({}, baseOpts, {
+      hasTombstone: true,
+    })).reason,
+    "tombstone_present"
+  );
+  assert.equal(installer.parsePosixPsEtimeSec("00:12"), 12);
+  assert.equal(installer.parsePosixPsEtimeSec("01:02:03"), 3723);
+  assert.equal(installer.parsePosixPsEtimeSec("2-00:00:10"), 172810);
+
+  // 2) recordRepatchState preserves handoverAttemptedSig & stagedNotifiedSig for same sig
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-handover-test-"));
+  const origLoad = Module._load;
+  try {
+    installer.recordRepatchState(tmpDir, {
+      sig: "2.43.0:100:200",
+      appVersion: "2.43.0",
+      status: "handover",
+      handoverAttemptedSig: "2.43.0:100:200",
+      stagedNotifiedSig: "2.43.0:100:200",
+      attempts: 0,
+    });
+    installer.recordRepatchState(tmpDir, {
+      sig: "2.43.0:100:200",
+      appVersion: "2.43.0",
+      status: "staged",
+      attempts: 0,
+    });
+    const savedState = JSON.parse(fs.readFileSync(path.join(tmpDir, "rudex_repatch_state.json"), "utf8"));
+    assert.equal(savedState.handoverAttemptedSig, "2.43.0:100:200");
+    assert.equal(savedState.stagedNotifiedSig, "2.43.0:100:200");
+
+    // 3) Post-update watchers pass --post-update-handover + RUDEX_POST_UPDATE_STARTED_AT with zero taskkill
+    const fakeElectron = {
+      app: { getPath: () => tmpDir, getLocale: () => "ru", getVersion: () => "2.43.0" },
+      ipcMain: { handle() {}, on() {} },
+      BrowserWindow: { getAllWindows: () => [] },
+      Menu: { getApplicationMenu: () => null, setApplicationMenu() {} },
+      dialog: {},
+      shell: {},
+      screen: { getAllDisplays: () => [] },
+      nativeTheme: { shouldUseDarkColors: true },
+    };
+    Module._load = function (request, parent, isMain) {
+      if (request === "electron") return fakeElectron;
+      return origLoad.apply(this, arguments);
+    };
+    const mainPath = require.resolve(path.join(SCRIPTS_DIR, "i18n-main.js"));
+    delete require.cache[mainPath];
+    const i18nMain = require(mainPath);
+
+    if (process.platform === "win32") {
+      const wshOut = path.join(tmpDir, "post-upd-handover.js");
+      i18nMain.writePostAppUpdateWatcherWsh({
+        resDir: "C:\\Users\\Иван\\AppData\\Local\\Programs\\antigravity\\resources",
+        exePath: "C:\\Users\\Иван\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
+        installJs: "C:\\Users\\Иван\\.gemini\\config\\plugins\\rudex\\skills\\rudex\\scripts\\install.js",
+        outPath: wshOut,
+        lockPath: path.join(tmpDir, "post-upd-handover.lock"),
+        startedAt: 1798030000000,
+      });
+      const wshSrc = fs.readFileSync(wshOut, "utf8");
+      assert.equal(/[^\r\n\x20-\x7E]/.test(wshSrc), false);
+      assert.doesNotThrow(() => new vm.Script(wshSrc));
+      assert.equal(/taskkill/i.test(wshSrc), false);
+      assert.ok(wshSrc.includes("RUDEX_POST_UPDATE_HANDOVER"));
+      assert.ok(wshSrc.includes("1798030000000"));
+      assert.ok(wshSrc.includes("--post-update-handover"));
+    }
+
+    const shOut = path.join(tmpDir, "post-upd-handover.sh");
+    i18nMain.writePostAppUpdateWatcherPosix({
+      resDir: "/Applications/Antigravity.app/Contents/Resources",
+      exePath: "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
+      installJs: "/Users/test/.gemini/config/plugins/rudex/skills/rudex/scripts/install.js",
+      outPath: shOut,
+      lockPath: path.join(tmpDir, "post-upd-handover.lock"),
+      startedAt: 1798030000000,
+    });
+    const shSrc = fs.readFileSync(shOut, "utf8");
+    assert.ok(shSrc.includes("UPDATE_STARTED_AT=1798030000000"));
+    assert.ok(shSrc.includes("RUDEX_POST_UPDATE_HANDOVER=1"));
+    assert.ok(shSrc.includes("--post-update-handover"));
+
+    // 4) Recovery Toast WSH uses registered electron.app.Antigravity AUMID, -STA, ToastActivatedEventArgs & Balloon fallback
+    const toastStaged = recovery.buildRecoveryToastWsh({
+      title: "Rudex · Патч готов",
+      body: "Тест уведомления",
+      kind: "staged",
+      isRu: true,
+      installJs: "C:\\Users\\Ivan Petrov\\.gemini\\config\\plugins\\rudex\\skills\\rudex\\scripts\\install.js",
+    });
+    assert.equal(/[^\r\n\x20-\x7E]/.test(toastStaged), false);
+    assert.doesNotThrow(() => new vm.Script(toastStaged));
+    assert.ok(toastStaged.includes("electron.app.Antigravity"), "Default AUMID must be electron.app.Antigravity");
+    assert.ok(toastStaged.includes("-STA -EncodedCommand"), "Recovery Toast PowerShell must run in -STA mode");
+    const encMatch = /-EncodedCommand ([A-Za-z0-9+/=]+)/.exec(toastStaged);
+    assert.ok(encMatch && encMatch[1], "EncodedCommand payload must be present");
+    const decodedPs = Buffer.from(encMatch[1], "base64").toString("utf16le");
+    assert.ok(decodedPs.includes("ToastActivatedEventArgs"), "Toast script must cast ToastActivatedEventArgs for button actions");
+    assert.ok(decodedPs.includes("NotifyIcon"), "Toast script must include WinForms NotifyIcon balloon fallback");
+    assert.ok(decodedPs.includes("'\"' + $env:RUDEX_REC_INSTALL_JS + '\" --relaunch --delay 2'"), "Toast Start-Process must quote paths with spaces");
+
+    const handoverCopy = recovery.buildNotificationCopy({ kind: "handover", isRu: true, appVersion: "2.43.0" });
+    assert.ok(handoverCopy.title.includes("2.43.0"));
+    const toastHandover = recovery.buildRecoveryToastWsh({
+      title: handoverCopy.title,
+      body: handoverCopy.body,
+      kind: "handover",
+      isRu: true,
+    });
+    assert.equal(/[^\r\n\x20-\x7E]/.test(toastHandover), false);
+    assert.doesNotThrow(() => new vm.Script(toastHandover));
+    assert.ok(toastHandover.includes("env('RUDEX_REC_WAIT_SEC') = '0';"), "Handover info toast must not block waiting for click");
+
+    // 5) rudex-recovery getRecoveryStatus treats handover + staged files as staged if app.asar still exists
+    const resDir = path.join(tmpDir, "agy", "resources");
+    const plugDir = path.join(tmpDir, "plug");
+    fs.mkdirSync(path.join(resDir, "app"), { recursive: true });
+    fs.mkdirSync(plugDir, { recursive: true });
+    fs.writeFileSync(path.join(plugDir, "plugin.json"), JSON.stringify({ name: "rudex", version: "6.7.0" }), "utf8");
+    fs.writeFileSync(path.join(resDir, "app.asar"), "STOCK", "utf8");
+    const asarSt = fs.statSync(path.join(resDir, "app.asar"));
+    const asarSig = `2.43.0:${asarSt.size}:${Math.floor(asarSt.mtimeMs / 1000)}`;
+    fs.writeFileSync(path.join(resDir, "app", "rudex-patch-meta.json"), JSON.stringify({ version: "6.7.0", appVersion: "2.43.0", sourceAsarSig: asarSig }), "utf8");
+    fs.writeFileSync(path.join(tmpDir, "rudex_repatch_state.json"), JSON.stringify({ sig: asarSig, appVersion: "2.43.0", status: "handover", handoverAttemptedSig: asarSig, lastAt: Date.now() }), "utf8");
+    const stAfterHandover = recovery.getRecoveryStatus({
+      userDataDir: tmpDir,
+      pluginDir: plugDir,
+      appInfo: { found: true, appVersion: "2.43.0", shellVersion: "2.43.0", resourcesDir: resDir, asarPath: path.join(resDir, "app.asar"), appDir: path.join(resDir, "app"), exePath: "" },
+    });
+    assert.equal(stAfterHandover.state, "staged");
+  } finally {
+    Module._load = origLoad;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 6) studio-panel.js openNativeAntigravityUsageSettings prioritizes Usage over Models (Antigravity v2.43.0 split)
+  const spSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
+  assert.ok(
+    spSrc.includes('if (tLow === "использование" || tLow === "usage") prio = 3;'),
+    "studio-panel.js must prioritize dedicated Usage tab introduced in Antigravity v2.43.0"
+  );
+});
+
+test("v6.7.0 narrow split-pane left-clipping fix (seasonal overhang clamp + scrollLeft heal + all 4 UI styles), oklch none-hue & v2.43.0 WCV/plugin.json/legacy scrubber", () => {
+  const { createAutumnLeavesEngine } = require(path.join(RES_DIR, "rudex-seasonal.js"));
+  const { createThemeEngine, buildThemeCss, THEME_PRESETS } = require(path.join(RES_DIR, "theme-engine.js"));
+
+  // 1) Narrow split-pane (604px main-content-body, 588px composer -> 8px margin each side):
+  //    rudex-seasonal fall overlay clamps padLeft/padRight to 8px, sets overflow:hidden & marginLeft=-88px, and heals stale scrollLeft
+  const makeSeasonalFixture = (paneLeft, paneWidth, compLeft, compWidth, staleScrollLeft) => {
+    const { doc, win } = createMockDom();
+    win.innerWidth = 1920;
+    win.innerHeight = 1080;
+    const pane = doc.createElement("div");
+    pane.setAttribute("data-main-content-body", "true");
+    pane.scrollLeft = staleScrollLeft;
+    pane.getBoundingClientRect = () => ({ left: paneLeft, right: paneLeft + paneWidth, top: 44, bottom: 1080, width: paneWidth, height: 1036 });
+    const outer = doc.createElement("div");
+    outer.classList.add("surface-composer");
+    outer.setAttribute("data-testid", "agent-input-box");
+    outer.setAttribute("data-rudex-theme-composer", "1");
+    outer.getBoundingClientRect = () => ({ left: compLeft, right: compLeft + compWidth, top: 880, bottom: 1030, width: compWidth, height: 150 });
+    const card = doc.createElement("div");
+    card.classList.add("surface-composer-card");
+    card.getBoundingClientRect = () => ({ left: compLeft, right: compLeft + compWidth, top: 880, bottom: 1030, width: compWidth, height: 150 });
+    const ed = doc.createElement("div");
+    ed.setAttribute("contenteditable", "true");
+    ed.setAttribute("role", "textbox");
+    ed.getBoundingClientRect = () => ({ left: compLeft + 12, right: compLeft + compWidth - 12, top: 896, bottom: 960, width: compWidth - 24, height: 64 });
+    card.appendChild(ed);
+    outer.appendChild(card);
+    pane.appendChild(outer);
+    doc.body.appendChild(pane);
+    win.getComputedStyle = (el) => {
+      if (el === pane) return { overflowX: "hidden", overflowY: "hidden", overflow: "hidden", position: "relative" };
+      if (el === outer || el === card) return { overflowX: "visible", overflowY: "visible", overflow: "visible", position: "relative", borderRadius: "16px", borderLeftWidth: "1px", borderTopWidth: "1px" };
+      return { overflowX: "visible", overflowY: "visible", overflow: "visible", position: "static" };
+    };
+    const eng = createAutumnLeavesEngine({ doc, win });
+    eng.apply({ enabled: true, mode: "snow", isLight: false, density: 50, wind: 20, pile: true, cornerGlow: true, palette: "nordic" });
+    eng.syncAnchors();
+    const fallEl = outer.querySelector('[data-rudex-autumn-overlay="fall"]');
+    const fallCanvas = fallEl ? fallEl.querySelector("canvas") : null;
+    const snap = fallEl && fallCanvas ? {
+      overflow: fallEl.style.overflow,
+      width: fallEl.style.width,
+      left: fallEl.style.left,
+      canvasMarginLeft: fallCanvas.style.marginLeft,
+    } : null;
+    eng.destroy();
+    return { pane, snap };
+  };
+
+  const narrow = makeSeasonalFixture(320, 604, 328, 588, 46);
+  assert.ok(narrow.snap, "Snow fall overlay + canvas must mount in narrow split pane");
+  assert.equal(narrow.snap.overflow, "hidden", "Narrow split-pane fall overlay must clip overhang with overflow:hidden");
+  assert.equal(parseInt(narrow.snap.width, 10), 604, "Clamped fall overlay width must stay within 604px pane (588 + 8 + 8)");
+  assert.equal(parseInt(narrow.snap.left, 10), -9, "Clamped fall overlay left must be -(outerBL=1 + padL=8) = -9px, never -96px");
+  assert.equal(parseInt(narrow.snap.canvasMarginLeft, 10), -88, "Inner canvas must shift marginLeft=-(96-8)=-88px to preserve physics alignment");
+  assert.equal(narrow.pane.scrollLeft, 0, "Stale scrollLeft=46 on overflow-x:hidden pane must be reset to 0");
+
+  // 2) Wide pane (1660px pane, 720px centered composer): unclipped 96px overhang stays intact
+  const wide = makeSeasonalFixture(260, 1660, 730, 720, 0);
+  assert.ok(wide.snap);
+  assert.equal(wide.snap.overflow, "visible", "Wide pane keeps unclipped overflow:visible");
+  assert.equal(parseInt(wide.snap.width, 10), 720 + 192, "Wide pane preserves full 96px side overhang");
+  assert.equal(wide.snap.canvasMarginLeft, "", "Wide pane does not offset inner canvas");
+
+  // 3) Theme CSS narrow-pane adaptation across ALL 4 UI styles + ALL 19 themes + WCV opaque html:root --background under wallpaper
+  for (const stylePreset of ["antigravity", "claude-code", "codex", "opencode"]) {
+    const css = buildThemeCss({
+      presetId: "claude-code-dark",
+      uiStyle: { preset: stylePreset, composer: stylePreset, chat: stylePreset, modelSelector: stylePreset },
+      wallpaper: { type: "gradient", gradientId: "midnight-aurora", opacity: 60 },
+    });
+    assert.ok(css.includes("min-width: 0 !important"), `${stylePreset} must enforce min-width: 0 for narrow split-pane flex/grid shrinkage`);
+    assert.ok(css.includes("html:root, html:root.dark"), `${stylePreset} wallpaper CSS must keep opaque --background on html:root for v2.43.0 WCV sync`);
+    assert.ok(css.includes("overflow-wrap: anywhere"), `${stylePreset} must wrap long inline tokens inside narrow panes`);
+  }
+  assert.equal(THEME_PRESETS.length, 19);
+
+  // 4) Tailwind v4 oklch(0.145 0 none) dark header box parsing + healNarrowPaneScrollTrap
+  const { doc: tDoc, win: tWin } = createMockDom();
+  tWin.innerWidth = 1440;
+  tWin.innerHeight = 900;
+  const scrollTrapPane = tDoc.createElement("div");
+  scrollTrapPane.setAttribute("data-main-content-body", "true");
+  scrollTrapPane.scrollLeft = 42;
+  const noneHueBox = tDoc.createElement("div");
+  noneHueBox.textContent = "antigravity-ru / Narrow Header";
+  noneHueBox.getBoundingClientRect = () => ({ left: 280, top: 32, width: 320, height: 26, right: 600, bottom: 58 });
+  tDoc.body.appendChild(scrollTrapPane);
+  tDoc.body.appendChild(noneHueBox);
+  tWin.getComputedStyle = (el) => {
+    if (el === scrollTrapPane) return { overflowX: "hidden", backgroundColor: "rgba(0, 0, 0, 0)", position: "static", backgroundImage: "none" };
+    if (el === noneHueBox) return { backgroundColor: "oklch(0.145 0 none)", position: "static", backgroundImage: "none" };
+    return { backgroundColor: "rgba(0, 0, 0, 0)", position: "static", backgroundImage: "none" };
+  };
+  const te = createThemeEngine({ document: tDoc, window: tWin });
+  try {
+    te.apply({ presetId: "claude-code-dark" });
+    assert.equal(noneHueBox.getAttribute("data-rudex-header-surface"), "clean", "oklch(0.145 0 none) dark header box must be detected and cleaned");
+    assert.equal(scrollTrapPane.scrollLeft, 0, "Theme engine must heal stale scrollLeft > 0 on overflow-x:hidden pane");
+    assert.equal(tDoc.documentElement.getAttribute("data-rudex-theme-mode"), "dark");
+    te.apply({ presetId: "claude-code-light" });
+    assert.equal(tDoc.documentElement.getAttribute("data-rudex-theme-mode"), "light");
+    te.apply({ presetId: "native" });
+    assert.equal(tDoc.documentElement.getAttribute("data-rudex-theme-mode"), null, "Native preset must clear data-rudex-theme-mode");
+  } finally {
+    te.destroy();
+  }
+
+  // 5) plugin.json trimmed to 3 suggestedPrompts (v2.43.0 zero truncation warning) & legacy prediction keys scrubbed safely on disk
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
+  assert.ok(Array.isArray(pkg.suggestedPrompts) && pkg.suggestedPrompts.length <= 3, `suggestedPrompts must be <= 3 for Antigravity v2.43.0 (got ${pkg.suggestedPrompts && pkg.suggestedPrompts.length})`);
+  const tmpScrub = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-pred-scrub-"));
+  try {
+    const settingsPath = path.join(tmpScrub, "agy_studio_settings.json");
+    fs.writeFileSync(settingsPath, JSON.stringify({ composerDraftsEnabled: true, composerPredictionsEnabled: true, predictionCloudEnabled: true }), "utf8");
+    const i18n = loadI18nMainFresh(tmpScrub);
+    i18n.registerI18nIpc();
+    const after = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    assert.equal(after.composerDraftsEnabled, true, "Scrubber must preserve valid settings");
+    assert.equal("composerPredictionsEnabled" in after, false, "Legacy composerPredictionsEnabled must be scrubbed from disk");
+    assert.equal("predictionCloudEnabled" in after, false, "Legacy predictionCloudEnabled must be scrubbed from disk");
+  } finally {
+    fs.rmSync(tmpScrub, { recursive: true, force: true });
+  }
 });

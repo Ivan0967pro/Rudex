@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.6.2 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
+# Rudex v6.7.0 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
 # Local usage:  ./install.sh [--dry-run|--status|--plugin-only|--uninstall|--no-restart|--force]
 # Remote usage: curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 # =============================================================================
@@ -12,7 +12,7 @@ EXPLICIT_BRANCH="${RUDEX_BRANCH:-}"
 BRANCH="${EXPLICIT_BRANCH:-main}"
 
 echo "========================================================"
-echo "  Rudex v6.6.2 -- Installer & Antigravity Patcher"
+echo "  Rudex v6.7.0 -- Installer & Antigravity Patcher"
 echo "========================================================"
 echo ""
 
@@ -337,10 +337,19 @@ run_js_as_user() {
   shift
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && command -v sudo >/dev/null 2>&1; then
     if [ "$RUNTIME_MODE" = "node" ]; then
-      sudo -u "$SUDO_USER" -H env HOME="$TARGET_USER_HOME" RUDEX_ZIP_PATH="${RUDEX_ZIP_PATH:-}" "$RUNNER_BIN" "$target_script" "$@"
+      set -- "$RUNNER_BIN" "$target_script" "$@"
     else
-      sudo -u "$SUDO_USER" -H env HOME="$TARGET_USER_HOME" RUDEX_ZIP_PATH="${RUDEX_ZIP_PATH:-}" ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
+      set -- ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 "$RUNNER_BIN" "$target_script" "$@"
     fi
+    [ -n "${XDG_DATA_HOME:-}" ] && set -- "XDG_DATA_HOME=$XDG_DATA_HOME" "$@"
+    [ -n "${XDG_CONFIG_HOME:-}" ] && set -- "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" "$@"
+    [ -n "${RUDEX_PLUGIN_DIR:-}" ] && set -- "RUDEX_PLUGIN_DIR=$RUDEX_PLUGIN_DIR" "$@"
+    [ -n "${ANTIGRAVITY_CONFIG_DIR:-}" ] && set -- "ANTIGRAVITY_CONFIG_DIR=$ANTIGRAVITY_CONFIG_DIR" "$@"
+    [ -n "${RUDEX_AGY_CONFIG_DIR:-}" ] && set -- "RUDEX_AGY_CONFIG_DIR=$RUDEX_AGY_CONFIG_DIR" "$@"
+    [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ] && set -- "ANTIGRAVITY_USER_DATA_DIR=$ANTIGRAVITY_USER_DATA_DIR" "$@"
+    [ -n "${AGY_STUDIO_USER_DATA:-}" ] && set -- "AGY_STUDIO_USER_DATA=$AGY_STUDIO_USER_DATA" "$@"
+    [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ] && set -- "AGY_STUDIO_USER_DATA_DIR=$AGY_STUDIO_USER_DATA_DIR" "$@"
+    sudo -u "$SUDO_USER" -H env HOME="$TARGET_USER_HOME" RUDEX_ZIP_PATH="${RUDEX_ZIP_PATH:-}" "$@"
   else
     run_js "$target_script" "$@"
   fi
@@ -729,7 +738,25 @@ run_uninstall_fallback() {
   fi
   if [ "$needs_sudo" -eq 1 ]; then
     local tomb_dir="${RUDEX_PLUGIN_DIR:-${ANTIGRAVITY_CONFIG_DIR:-$TARGET_USER_HOME/.gemini/config}/plugins/rudex}"
-    [ -d "$tomb_dir" ] && printf '%s\n' '{"reason":"install-sh-uninstall"}' > "$tomb_dir/.rudex-uninstalled" 2>/dev/null || true
+    [ -d "$tomb_dir" ] && [ ! -L "$tomb_dir/.rudex-uninstalled" ] && printf '%s\n' '{"reason":"install-sh-uninstall"}' > "$tomb_dir/.rudex-uninstalled" 2>/dev/null || true
+    local ud_tomb=""
+    if [ -n "${AGY_STUDIO_USER_DATA:-}" ]; then
+      ud_tomb="${AGY_STUDIO_USER_DATA%/}"
+    elif [ -n "${AGY_STUDIO_USER_DATA_DIR:-}" ]; then
+      ud_tomb="${AGY_STUDIO_USER_DATA_DIR%/}"
+    elif [ -n "${ANTIGRAVITY_USER_DATA_DIR:-}" ]; then
+      ud_tomb="${ANTIGRAVITY_USER_DATA_DIR%/}"
+    elif [ "$OS_TYPE" = "Darwin" ]; then
+      ud_tomb="$TARGET_USER_HOME/Library/Application Support/Antigravity"
+    elif [ -n "${XDG_CONFIG_HOME:-}" ] && [ "$TARGET_USER_HOME" = "$HOME" ]; then
+      ud_tomb="${XDG_CONFIG_HOME%/}/Antigravity"
+    else
+      ud_tomb="$TARGET_USER_HOME/.config/Antigravity"
+    fi
+    if [ -n "$ud_tomb" ]; then
+      mkdir -p "$ud_tomb" 2>/dev/null || true
+      [ -d "$ud_tomb" ] && [ ! -L "$ud_tomb/rudex_uninstalled.flag" ] && printf '1\n' > "$ud_tomb/rudex_uninstalled.flag" 2>/dev/null || true
+    fi
     run_js_as_sudo "$res_dir" "$target_uninstall_js" --resources-only
     handoff_temp_to_sudo_user
     if [ "${#u_args[@]}" -gt 0 ]; then
@@ -1115,7 +1142,7 @@ else
 fi
 
 echo ""
-echo "[Rudex] Rudex v6.6.2 installed cleanly!"
+echo "[Rudex] Rudex v6.7.0 installed cleanly!"
 
 if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   echo "[Rudex] Relaunching Antigravity..."

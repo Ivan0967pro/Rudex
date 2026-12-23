@@ -467,7 +467,9 @@ function isUnsafeImageMagickPath(p) {
 function getUserDataDir(platform, envObj, homeDir) {
   const env = envObj || process.env;
   const home = homeDir || os.homedir();
-  const custom = env && env.AGY_STUDIO_USER_DATA ? String(env.AGY_STUDIO_USER_DATA).trim() : "";
+  const custom = env && (env.AGY_STUDIO_USER_DATA || env.RUDEX_USER_DATA_DIR)
+    ? String(env.AGY_STUDIO_USER_DATA || env.RUDEX_USER_DATA_DIR).trim()
+    : "";
   if (custom) return custom;
   if (platform === "darwin") return path.join(home, "Library", "Application Support", "Antigravity");
   if (platform === "win32") return path.join(env.APPDATA || path.join(home, "AppData", "Roaming"), "Antigravity");
@@ -6079,6 +6081,10 @@ function startStdioMcpServer() {
         process.exit(0);
       }
     });
+    process.stdout.on("close", () => {
+      stdoutClosed = true;
+      process.exit(0);
+    });
   }
   if (process.stdin && typeof process.stdin.on === "function") {
     process.stdin.on("error", (err) => {
@@ -6086,9 +6092,15 @@ function startStdioMcpServer() {
         process.exit(0);
       }
     });
+    process.stdin.on("close", () => {
+      if (stdoutClosed) process.exit(0);
+      else process.stdout.write("", () => process.exit(0));
+    });
   }
   process.on("SIGTERM", () => process.exit(0));
   process.on("SIGINT", () => process.exit(0));
+  process.on("SIGHUP", () => process.exit(0));
+  process.on("SIGBREAK", () => process.exit(0));
 
   const writeResponse = (obj, useContentLengthFraming) => {
     if (stdoutClosed) return;
