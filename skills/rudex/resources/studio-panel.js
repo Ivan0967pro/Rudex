@@ -2044,7 +2044,7 @@ function createStudioPanel(options) {
     : (typeof buildStudioStyles === "function" ? buildStudioStyles : () => "");
   const pluginMeta = opts.pluginMeta && typeof opts.pluginMeta === "object"
     ? opts.pluginMeta
-    : { version: "6.7.0", dictEntries: 4159, dynamicRulesCount: 512 };
+    : { version: "6.7.1", dictEntries: 4159, dynamicRulesCount: 512 };
 
   let domMutationVersion = 0;
   let lastRespExtractCache = { node: null, domVer: -1, childLen: -1, first: null, last: null, rawLen: -1, visibleText: "", floatTok: 0, respTokens: 0, thinkingSec: 0 };
@@ -3203,6 +3203,11 @@ function createStudioPanel(options) {
   let resizeSettleTimers = [];
   let widgetEnterSettleTimer = null;
   let observedLayoutEls = new Set();
+  let observedLayoutSizes = typeof WeakMap === "function" ? new WeakMap() : null;
+  let lastSyncedLayoutHdr = null;
+  let lastSyncedLayoutSide = null;
+  let lastSyncThemeSig = "";
+  let agentPopAnchorLock = null;
   let lastChatDockPosAt = 0;
   let scrollBusyHandler = null;
   let scrollBusyClearTimer = null;
@@ -3870,6 +3875,30 @@ function createStudioPanel(options) {
     state.theme = next;
     if (rootEl) {
       const sui = spNormalizeStudioUi(state.settings.studioUi);
+      const appFactor = state.appZoomSupported ? (sui.appScale / 100) : 1;
+      const vw = (win && Number(win.innerWidth)) || 1280;
+      const vh = (win && Number(win.innerHeight)) || 800;
+      const isDrawer = isRightDrawerOpenNow();
+      const drawerTop = isDrawer ? syncDrawerTopOffsetVar() : 0;
+      const dock = normalizeDockPosition(state.settings.dockPosition);
+      const activeApp = spNormalizeAppearance(state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance);
+      const syncSig = [
+        next, appNext, sui.windowTheme, sui.studioRadius, sui.studioBlur, sui.widgetOpacity,
+        sui.widgetRadius, sui.widgetFontSize || 12, sui.widgetFont || "", sui.widgetFontCustom || "",
+        sui.appScale, sui.studioScale, sui.widgetZoom, state.appZoomSupported ? 1 : 0,
+        vw, vh, isDrawer ? 1 : 0, drawerTop, state.settings.viewMode, dock, state.settings.layoutMode,
+        activeApp.presetId, activeApp.customAccent ? activeApp.accentColor : "",
+        activeApp.customSidebarBg ? activeApp.sidebarBg : "", activeApp.customBorderColor ? activeApp.borderColor : "",
+        activeApp.canvasBg, activeApp.cardBg, activeApp.glassOpacity, activeApp.glassBlur,
+        activeApp.wallpaper ? `${activeApp.wallpaper.type}:${activeApp.wallpaper.mediaUrl ? 1 : 0}` : "",
+        activeApp.uiStyle ? `${activeApp.uiStyle.preset || ""}:${activeApp.uiStyle.composer || ""}:${activeApp.uiStyle.composerRadius || ""}` : "",
+        activeApp.corners ? `${activeApp.corners.mode || ""}:${activeApp.corners.all || ""}:${activeApp.corners.composer || ""}` : "",
+        activeApp.typography ? `${activeApp.typography.uiFont || ""}:${activeApp.typography.uiFontCustom || ""}:${activeApp.typography.monoFont || ""}:${activeApp.typography.monoFontCustom || ""}` : "",
+      ].join("|");
+      if (syncSig === lastSyncThemeSig && prevAppTheme === appNext) {
+        return;
+      }
+      lastSyncThemeSig = syncSig;
       rootEl.setAttribute("data-theme", next);
       rootEl.setAttribute("data-app-theme", appNext);
       rootEl.setAttribute("data-studio-theme", sui.windowTheme);
@@ -3883,11 +3912,6 @@ function createStudioPanel(options) {
         : "";
       if (wfStack) rootEl.style.setProperty("--rx-widget-font-family", wfStack);
       else rootEl.style.removeProperty("--rx-widget-font-family");
-      const appFactor = state.appZoomSupported ? (sui.appScale / 100) : 1;
-      const vw = (win && Number(win.innerWidth)) || 1280;
-      const vh = (win && Number(win.innerHeight)) || 800;
-      const isDrawer = isRightDrawerOpenNow();
-      const drawerTop = isDrawer ? syncDrawerTopOffsetVar() : 0;
       // The narrow layout moves navigation to a second row. Sizing it as a
       // desktop sidebar would shrink the entire panel, even on a tall screen.
       const narrow = !isDrawer && vw <= 700;
@@ -3909,7 +3933,6 @@ function createStudioPanel(options) {
       const isMed = state.settings.viewMode === "medium";
       const minWidgetW = isMed ? 318 : 260;
       const minWidgetH = isMed ? 310 : 36;
-      const dock = normalizeDockPosition(state.settings.dockPosition);
       const topRes = state.settings.layoutMode === "docked" && (dock === "top-right" || dock === "top-left") ? 68 : 28;
       const maxWidgetEffZoom = Math.max(0.58, Math.min(2.2, (vw - 28) / minWidgetW, (vh - topRes) / minWidgetH));
       const rawWidgetZoom = ((sui.widgetZoom / 100) * vpScale) / appFactor;
@@ -3923,7 +3946,6 @@ function createStudioPanel(options) {
         clampWidgetToViewport();
       }
 
-      const activeApp = spNormalizeAppearance(state.appearanceLivePreview ? state.appearanceDraft : state.settings.appearance);
       const preset = spFindThemePreset(activeApp && activeApp.presetId);
       const hasThemePalette = activeApp && activeApp.presetId && activeApp.presetId !== "native";
       rootEl.setAttribute("data-has-theme-palette", hasThemePalette ? "1" : "0");
@@ -4695,6 +4717,20 @@ function createStudioPanel(options) {
     const editingInspector = !forceRender && isInspectorControlActive();
     const prevThinkRu = Boolean(state.settings.thinkingInRussian);
     const prevWorkLogRu = Boolean(state.settings.workLogInRussian);
+    const buildNonDockSig = () => {
+      try {
+        const s = state.settings || {};
+        return JSON.stringify([
+          state.locale, s.panelEnabled, s.pinned, s.viewMode, s.layoutMode, s.dockPosition,
+          s.floatX, s.floatY, s.miniFields, s.appearance, s.studioUi, s.limitsWidget,
+          s.zenMode, s.liveEditInline, s.optimization, s.quotaAutomation, state.quotaAlerts,
+          s.sshFleet, s.greeting, s.customLabels,
+        ]);
+      } catch (_e) { return ""; }
+    };
+    const prevNonDockSig = (!forceRender && !state.isOpen) ? buildNonDockSig() : "";
+    const prevAgentProfJson = (!forceRender && !state.isOpen) ? safeJsonSig(state.chatAgentProfile) : "";
+    const prevDefProfJson = (!forceRender && !state.isOpen) ? safeJsonSig(state.settings.agentProfileDefault) : "";
     if (typeof remote.appZoomSupported === "boolean") {
       state.appZoomSupported = remote.appZoomSupported;
     }
@@ -4923,6 +4959,10 @@ function createStudioPanel(options) {
       syncTheme();
       if (!editingLimits) renderLimitsWidgetMount();
       if (personaUpdatedFromRemote) renderChatDockMount();
+    } else if (!forceRender && !state.isOpen && prevNonDockSig && buildNonDockSig() === prevNonDockSig && !personaUpdatedFromRemote) {
+      if (safeJsonSig(state.chatAgentProfile) !== prevAgentProfJson || safeJsonSig(state.settings.agentProfileDefault) !== prevDefProfJson) {
+        renderChatDockMount();
+      }
     } else {
       renderStructure();
     }
@@ -6695,7 +6735,7 @@ function createStudioPanel(options) {
   function formatUpdateVersionBadge(u) {
     const inst = u && u.installed ? u.installed : null;
     const rem = u && u.remote ? u.remote : null;
-    const instVer = (inst && inst.version) || pluginMeta.version || "6.7.0";
+    const instVer = (inst && inst.version) || pluginMeta.version || "6.7.1";
     const remVer = (rem && rem.version) || "";
     const remShort = (rem && rem.commitShort) || "";
     if (remVer && remVer !== instVer) {
@@ -6733,6 +6773,16 @@ function createStudioPanel(options) {
   }
 
   const WHATS_NEW_CURATED = {
+    "6.7.1": {
+      ru: [
+        { icon: "bolt", tone: "amber", tag: "PERF", title: "Плавный UI на Windows 11", desc: "Убраны глобальные :has() и теговые пересчёты стилей, а также лишние циклы ResizeObserver и MutationObserver." },
+        { icon: "sliders", tone: "blue", tag: "TOOLS", title: "Ноль мерцания в меню «Инструменты»", desc: "Переключение тумблеров обновляет открытый поповер на месте без перезапуска анимации и скачков кнопки." }
+      ],
+      en: [
+        { icon: "bolt", tone: "amber", tag: "PERF", title: "Smooth UI on Windows 11", desc: "Removed global :has() and tag-bucket style storms plus redundant ResizeObserver/MutationObserver relayouts." },
+        { icon: "sliders", tone: "blue", tag: "TOOLS", title: "Zero-flicker Tools popover", desc: "Toggling switches patches the open popover in place without replaying entrance animation or jumping." }
+      ]
+    },
     "6.7.0": {
       ru: [
         { icon: "sparkles", tone: "emerald", tag: "CODEX", title: "Второе мнение из Codex", desc: "По запросу Rudex передаёт вопрос в Codex CLI. В диалоге через MCP можно уточнять ответ. Подключение добровольное." },
@@ -6982,7 +7032,7 @@ function createStudioPanel(options) {
   };
 
   function resolveWhatsNewItems(ver, isRu, payloadItems) {
-    const cleanVer = String(ver || pluginMeta.version || "6.7.0").trim().replace(/^v/i, "");
+    const cleanVer = String(ver || pluginMeta.version || "6.7.1").trim().replace(/^v/i, "");
     const curated = WHATS_NEW_CURATED[cleanVer];
     if (curated) {
       const list = isRu ? curated.ru : curated.en;
@@ -7024,9 +7074,9 @@ function createStudioPanel(options) {
           status: "available",
           available: true,
           dismissed: false,
-          installed: realU.installed || { version: pluginMeta.version || "6.7.0" },
+          installed: realU.installed || { version: pluginMeta.version || "6.7.1" },
           remote: {
-            version: pluginMeta.version || "6.7.0",
+            version: pluginMeta.version || "6.7.1",
             commitShort: (realU.installed && realU.installed.commitShort) || "preview",
             commitMessage: tr.updatePreviewBadge,
           },
@@ -7038,7 +7088,7 @@ function createStudioPanel(options) {
     const showUpdateCard = isPreview || isBusyStage || hasErrOnToast || (Boolean(u.available) && !u.dismissed);
 
     const wnData = realU.whatsNew && typeof realU.whatsNew === "object" ? realU.whatsNew : null;
-    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.7.0").trim().replace(/^v/i, "");
+    const instVerStr = String((realU.installed && realU.installed.version) || pluginMeta.version || "6.7.1").trim().replace(/^v/i, "");
     const wnVerStr = String((wnData && wnData.version) || instVerStr).trim().replace(/^v/i, "");
     const isWhatsNewPreview = Boolean(state.whatsNewPreviewActive);
     const showAutoWhatsNew = Boolean(
@@ -12335,7 +12385,7 @@ function createStudioPanel(options) {
     const uStatus = u.status || "idle";
     const uBusy = uStatus === "checking" || uStatus === "downloading" || uStatus === "verifying" || uStatus === "extracting" || uStatus === "installing" || uStatus === "restarting";
     const inst = u.installed || {};
-    const ver = inst.version || pluginMeta.version || "6.7.0";
+    const ver = inst.version || pluginMeta.version || "6.7.1";
     const verDisplay = inst.commitShort ? `v${ver} · #${inst.commitShort}` : `v${ver}`;
     const dictCount = pluginMeta.dictEntries || 4150;
     const dynCount = pluginMeta.dynamicRulesCount || 512;
@@ -12916,7 +12966,7 @@ function createStudioPanel(options) {
                   <span class="brand-logo-dot">${iconSvg("rudexMark", 19)}</span>
                   <span class="brand-title">${escHtml(tr.brandTitle)}</span>
                 </span>
-                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.7.0")}</span>
+                <span class="brand-ver num">v${escHtml(pluginMeta.version || "6.7.1")}</span>
               </div>
               ${showHeaderSearch ? "" : `
                 <div class="rx-search-wrap">
@@ -13211,19 +13261,27 @@ function createStudioPanel(options) {
   function syncLayoutResizeTargets(hdrEl, sideEl) {
     if (!layoutResizeObs || state.destroyed || !doc) return;
     try {
+      const mainEl = typeof doc.querySelector === "function" ? doc.querySelector("main") : null;
+      if (
+        hdrEl === lastSyncedLayoutHdr &&
+        sideEl === lastSyncedLayoutSide &&
+        observedLayoutEls.size > 0 &&
+        (!hdrEl || observedLayoutEls.has(hdrEl)) &&
+        (!sideEl || observedLayoutEls.has(sideEl)) &&
+        (!mainEl || observedLayoutEls.has(mainEl))
+      ) {
+        let allConnected = true;
+        for (const el of observedLayoutEls) {
+          if (!el || el.isConnected === false) { allConnected = false; break; }
+        }
+        if (allConnected) return;
+      }
+      lastSyncedLayoutHdr = hdrEl || null;
+      lastSyncedLayoutSide = sideEl || null;
       const desired = new Set();
       if (doc.body) desired.add(doc.body);
-      if (hdrEl && hdrEl.isConnected !== false) {
-        desired.add(hdrEl);
-        if (typeof hdrEl.querySelector === "function") {
-          const tb = hdrEl.querySelector('[data-testid="pane-titlebar-toolbar"]');
-          if (tb) desired.add(tb);
-          const nav = hdrEl.querySelector("nav");
-          if (nav) desired.add(nav);
-        }
-      }
+      if (hdrEl && hdrEl.isConnected !== false) desired.add(hdrEl);
       if (sideEl && sideEl.isConnected !== false) desired.add(sideEl);
-      const mainEl = typeof doc.querySelector === "function" ? doc.querySelector("main") : null;
       if (mainEl && mainEl.isConnected !== false) desired.add(mainEl);
       for (const prev of Array.from(observedLayoutEls)) {
         if (!desired.has(prev) || prev.isConnected === false) {
@@ -13352,7 +13410,7 @@ function createStudioPanel(options) {
           let clipR = Infinity;
           let cur = el;
           let hops = 0;
-          while (cur && cur.nodeType === 1 && cur !== doc.body && cur !== doc.documentElement && hops < 12) {
+          while (cur && cur.nodeType === 1 && cur !== doc.body && cur !== doc.documentElement && hops < 8) {
             const st = cur.style;
             const cs = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(cur) : null;
             const ox = String((cs && (cs.overflowX || cs.overflow)) || (st && (st.overflowX || st.overflow)) || "");
@@ -21464,6 +21522,9 @@ button[data-rudex-local-rec-mic="1"] svg {
     const footRect = widthRefEl && typeof widthRefEl.getBoundingClientRect === "function" ? widthRefEl.getBoundingClientRect() : barRect;
     const availBarW = footRect && footRect.width > 0 ? footRect.width : (barRect ? barRect.width : 640);
     // Switch to sleek compact icon-only pill early whenever Turbo or right cluster gets tight so Turbo never overflows or vanishes!
+    // Exclude our own button width from right-cluster math + add hysteresis + freeze while Tools popover is open to prevent compact<->expanded flicker!
+    const prevCompact = Boolean(inlineToolsTriggerEl && typeof inlineToolsTriggerEl.getAttribute === "function" && inlineToolsTriggerEl.getAttribute("data-compact") === "1");
+    const hasMountedCompactAttr = Boolean(inlineToolsTriggerEl && inlineToolsTriggerEl.isConnected !== false && typeof inlineToolsTriggerEl.getAttribute === "function" && inlineToolsTriggerEl.getAttribute("data-compact") !== null);
     const hasTurboInRow = Boolean(footer && typeof footer.querySelector === "function" && footer.querySelector('[data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"]'));
     let rowCrowded = false;
     if (footer && footer.children && footer.children.length >= 2 && footRect && footRect.width > 0) {
@@ -21472,10 +21533,21 @@ button[data-rudex-local-rec-mic="1"] svg {
         const rChild = footer.children[footer.children.length - 1];
         const lr = lChild && typeof lChild.getBoundingClientRect === "function" ? lChild.getBoundingClientRect() : null;
         const rr = rChild && typeof rChild.getBoundingClientRect === "function" ? rChild.getBoundingClientRect() : null;
-        if (lr && rr && (lr.width + rr.width > footRect.width - 28)) rowCrowded = true;
+        if (lr && rr) {
+          let curBtnW = 0;
+          if (inlineToolsTriggerEl && inlineToolsTriggerEl.isConnected !== false && typeof rChild.contains === "function" && rChild.contains(inlineToolsTriggerEl) && typeof inlineToolsTriggerEl.getBoundingClientRect === "function") {
+            const brNow = inlineToolsTriggerEl.getBoundingClientRect();
+            if (brNow && brNow.width > 0) curBtnW = brNow.width;
+          }
+          const otherRightW = Math.max(0, rr.width - curBtnW);
+          const expandedBudgetW = curBtnW > 60 ? Math.max(138, curBtnW) : 148;
+          const marginGuard = prevCompact ? 52 : 24;
+          if (lr.width + otherRightW + expandedBudgetW > footRect.width - marginGuard) rowCrowded = true;
+        }
       } catch (_e) {}
     }
-    const isCompact = placement === "compact-icon" || rowCrowded || (slotKind === "footer" && availBarW < (hasTurboInRow ? 540 : 480)) || (slotKind === "top-bar" && availBarW < 380);
+    const baseCompact = placement === "compact-icon" || rowCrowded || (slotKind === "footer" && availBarW < (hasTurboInRow ? 540 : 480)) || (slotKind === "top-bar" && availBarW < 380);
+    const isCompact = (state.agentPopoverOpen && hasMountedCompactAttr && placement !== "compact-icon") ? prevCompact : baseCompact;
 
     const ap = typeof rv5NormalizeAgentProfile === "function" ? rv5NormalizeAgentProfile(state.chatAgentProfile) : (state.chatAgentProfile || {});
     const isRu = state.locale !== "en";
@@ -21588,7 +21660,32 @@ button[data-rudex-local-rec-mic="1"] svg {
     const popRightLimit = hm.drawerRightReserve > 0
       ? Math.max(240, vw - hm.drawerRightReserve - 12)
       : vw - 8;
+    if (!state.agentPopoverOpen) {
+      agentPopAnchorLock = null;
+    }
     if (state.agentPopoverOpen) {
+      const popW = Math.min(286, Math.max(220, popRightLimit - 16));
+      if (
+        agentPopAnchorLock &&
+        agentPopAnchorLock.vw === vw &&
+        agentPopAnchorLock.vh === vh &&
+        agentPopAnchorLock.drawerRightReserve === hm.drawerRightReserve &&
+        Math.abs(agentPopAnchorLock.compTop - rect.top) <= 6
+      ) {
+        const lk = agentPopAnchorLock;
+        const nextGeomSig = `inline-pop|${lk.popLeft}|${lk.popW}|${lk.popBottom}|${lk.popMaxH}`;
+        if (nextGeomSig !== lastChatDockGeomSig) {
+          lastChatDockGeomSig = nextGeomSig;
+          chatDockMountEl.style.display = "flex";
+          chatDockMountEl.style.left = `${lk.popLeft}px`;
+          chatDockMountEl.style.width = `${lk.popW}px`;
+          chatDockMountEl.style.bottom = `${lk.popBottom}px`;
+          if (typeof chatDockMountEl.style.setProperty === "function") {
+            chatDockMountEl.style.setProperty("--rx-pop-max-h", `${lk.popMaxH}px`);
+          }
+        }
+        return;
+      }
       const hasValidTrigger = Boolean(
         inlineToolsTriggerEl
         && inlineToolsTriggerEl.isConnected
@@ -21597,11 +21694,11 @@ button[data-rudex-local-rec-mic="1"] svg {
       );
       const tr = hasValidTrigger ? inlineToolsTriggerEl.getBoundingClientRect() : null;
       const trUsable = Boolean(tr && tr.width > 8 && tr.height > 8 && tr.left >= 0 && tr.right <= vw && tr.top >= 40 && tr.bottom <= vh + 10);
-      const popW = Math.min(286, Math.max(220, popRightLimit - 16));
       if (trUsable) {
         const popLeft = Math.max(8, Math.min(popRightLimit - popW, Math.round(tr.right - popW)));
         const popBottom = Math.max(12, Math.round(vh - tr.top + 8));
         const popMaxH = Math.max(180, Math.min(620, Math.round(tr.top - 24)));
+        agentPopAnchorLock = { vw, vh, drawerRightReserve: hm.drawerRightReserve, compTop: rect.top, popLeft, popW, popBottom, popMaxH };
         const nextGeomSig = `inline-pop|${popLeft}|${popW}|${popBottom}|${popMaxH}`;
         if (nextGeomSig !== lastChatDockGeomSig) {
           lastChatDockGeomSig = nextGeomSig;
@@ -21619,6 +21716,7 @@ button[data-rudex-local-rec-mic="1"] svg {
         const popLeft = Math.max(8, Math.min(popRightLimit - popW, Math.round(rect.right - popW)));
         const popBottom = Math.max(12, Math.round(vh - rect.top + 8));
         const popMaxH = Math.max(180, Math.min(620, Math.round(rect.top - 24)));
+        agentPopAnchorLock = { vw, vh, drawerRightReserve: hm.drawerRightReserve, compTop: rect.top, popLeft, popW, popBottom, popMaxH };
         const nextGeomSig = `comp-pop|${popLeft}|${popW}|${popBottom}|${popMaxH}`;
         if (nextGeomSig !== lastChatDockGeomSig) {
           lastChatDockGeomSig = nextGeomSig;
@@ -21709,6 +21807,8 @@ button[data-rudex-local-rec-mic="1"] svg {
   function renderChatDockMount() {
     if (!chatDockMountEl || typeof rv5BuildChatDockHtml !== "function") return;
     if (state.settings.zenMode) {
+      state.lastDockPopRole = "";
+      agentPopAnchorLock = null;
       removeInlineComposerToolsTrigger();
       chatDockMountEl.className = "rx-chat-dock rx-zen-hidden";
       if (state.lastChatDockHtml !== "") {
@@ -21790,6 +21890,7 @@ button[data-rudex-local-rec-mic="1"] svg {
       isRu: state.locale !== "en",
     });
     if (!nextHtml) {
+      state.lastDockPopRole = "";
       chatDockMountEl.className = "rx-chat-dock rx-zen-hidden";
       if (state.lastChatDockHtml !== "") {
         state.lastChatDockHtml = "";
@@ -21798,11 +21899,51 @@ button[data-rudex-local-rec-mic="1"] svg {
       syncLiveChatBubbles(false);
       return;
     }
-    chatDockMountEl.className = "rx-chat-dock";
+    const activePopRole = state.agentPopoverOpen
+      ? "agentQuickPopover"
+      : (state.contextPopoverOpen ? "ctxQuickPopover" : (state.sshPopoverOpen && dockSshNorm.enabled ? "sshQuickPopover" : ""));
+    const wasSamePopOpen = Boolean(activePopRole && state.lastDockPopRole === activePopRole);
+    const nextDockCls = wasSamePopOpen ? "rx-chat-dock is-pop-settled" : "rx-chat-dock";
+    if (chatDockMountEl.className !== nextDockCls) {
+      chatDockMountEl.className = nextDockCls;
+    }
     if (nextHtml !== state.lastChatDockHtml) {
       state.lastChatDockHtml = nextHtml;
-      chatDockMountEl.innerHTML = nextHtml;
+      let patchedPopInPlace = false;
+      if (wasSamePopOpen && typeof chatDockMountEl.querySelector === "function" && doc && typeof doc.createElement === "function") {
+        try {
+          const existingPop = chatDockMountEl.querySelector(`[data-role="${activePopRole}"]`);
+          if (existingPop && existingPop.parentNode === chatDockMountEl) {
+            const tmp = doc.createElement("div");
+            tmp.innerHTML = nextHtml;
+            const nextPop = typeof tmp.querySelector === "function" ? tmp.querySelector(`[data-role="${activePopRole}"]`) : null;
+            if (nextPop && typeof nextPop.innerHTML === "string") {
+              const prevScroll = existingPop.scrollTop || 0;
+              if (existingPop.className !== nextPop.className) existingPop.className = nextPop.className;
+              existingPop.innerHTML = nextPop.innerHTML;
+              if (prevScroll > 0) existingPop.scrollTop = prevScroll;
+              const curKids = Array.from(chatDockMountEl.children || []);
+              for (let ki = 0; ki < curKids.length; ki += 1) {
+                if (curKids[ki] !== existingPop && typeof chatDockMountEl.removeChild === "function") {
+                  chatDockMountEl.removeChild(curKids[ki]);
+                }
+              }
+              const nextKids = Array.from(tmp.children || []);
+              for (let ni = 0; ni < nextKids.length; ni += 1) {
+                if (nextKids[ni] !== nextPop && typeof chatDockMountEl.appendChild === "function") {
+                  chatDockMountEl.appendChild(nextKids[ni]);
+                }
+              }
+              patchedPopInPlace = true;
+            }
+          }
+        } catch (_e) {}
+      }
+      if (!patchedPopInPlace) {
+        chatDockMountEl.innerHTML = nextHtml;
+      }
     }
+    state.lastDockPopRole = activePopRole;
     positionChatDock();
     syncLiveChatBubbles(false);
   }
@@ -29933,7 +30074,7 @@ button[data-rudex-local-rec-mic="1"] svg {
     if (action === "dismiss-whats-new") {
       const wn = state.update && state.update.whatsNew;
       const wasAuto = Boolean(wn && wn.show);
-      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.7.0").trim().replace(/^v/i, "");
+      const wnVer = String((wn && wn.version) || (state.update && state.update.installed && state.update.installed.version) || pluginMeta.version || "6.7.1").trim().replace(/^v/i, "");
       state.whatsNewPreviewActive = false;
       if (wasAuto && wnVer) {
         state.whatsNewDismissedVer = wnVer;
@@ -34693,10 +34834,12 @@ button[data-rudex-local-rec-mic="1"] svg {
             };
             for (let mi = 0; mi < muts.length; mi += 1) {
               const m = muts[mi];
-              if (m && isInsideHeaderMutTarget(m.target)) {
-                sawHeaderTitleMut = true;
-              }
               const mChatOnly = isChatOnlyMutTarget(m && m.target);
+              if (!mChatOnly && m && (m.type === "childList" || m.type === "characterData") && isInsideHeaderMutTarget(m.target)) {
+                const mEl = m.target && m.target.nodeType === 1 ? m.target : (m.target && m.target.parentElement);
+                const isHdrSpinner = Boolean(mEl && typeof mEl.closest === "function" && mEl.closest('.animate-spin, .animate-pulse, [role="progressbar"], [role="tooltip"]'));
+                if (!isHdrSpinner) sawHeaderTitleMut = true;
+              }
               const added = m && m.addedNodes;
               const removed = m && m.removedNodes;
               if (!mChatOnly && removed && removed.length) {
@@ -34774,10 +34917,37 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     if (typeof win !== "undefined" && typeof win.ResizeObserver === "function" && doc && doc.body) {
       try {
-        layoutResizeObs = new win.ResizeObserver(() => {
-          if (!state.destroyed && state.mounted) {
+        layoutResizeObs = new win.ResizeObserver((entries) => {
+          if (state.destroyed || !state.mounted) return;
+          let changed = false;
+          let bodyWidthChanged = false;
+          if (Array.isArray(entries) && entries.length > 0 && observedLayoutSizes) {
+            for (let i = 0; i < entries.length; i += 1) {
+              const ent = entries[i];
+              const el = ent && ent.target;
+              if (!el) continue;
+              const cr = ent.contentRect;
+              const w = cr && Number.isFinite(cr.width) ? Math.round(cr.width) : (el.clientWidth || 0);
+              const h = cr && Number.isFinite(cr.height) ? Math.round(cr.height) : (el.clientHeight || 0);
+              const prev = observedLayoutSizes.get(el);
+              observedLayoutSizes.set(el, { w, h });
+              if (!prev) continue;
+              const dw = Math.abs(w - prev.w);
+              const dh = Math.abs(h - prev.h);
+              const tag = el.tagName ? String(el.tagName).toUpperCase() : "";
+              if (tag === "MAIN") {
+                if (dw >= 2) changed = true;
+              } else if (dw >= 2 || dh >= 2) {
+                changed = true;
+                if (el === doc.body && dw >= 2) bodyWidthChanged = true;
+              }
+            }
+          } else {
+            changed = true;
+          }
+          if (changed) {
             invalidateHostMetricsCache();
-            scheduleOverlayDodgeSync(0, { noGlide: true });
+            scheduleOverlayDodgeSync(bodyWidthChanged ? 0 : 80, { noGlide: true });
           }
         });
         syncLayoutResizeTargets(lastDetectedHeaderEl, lastDetectedSidebarEl);
@@ -34805,7 +34975,12 @@ button[data-rudex-local-rec-mic="1"] svg {
 
     if (typeof win !== "undefined" && typeof win.MutationObserver === "function" && doc.documentElement) {
       try {
-        themeObserver = new win.MutationObserver(() => syncTheme());
+        themeObserver = new win.MutationObserver((muts) => {
+          if (Array.isArray(muts) && muts.length > 0 && muts.every((m) => m && m.attributeName === "style")) {
+            if (detectAppTheme() === state.appTheme && detectTheme() === state.theme) return;
+          }
+          syncTheme();
+        });
         themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
       } catch (_e) {}
     }

@@ -2101,6 +2101,11 @@ function rv5BuildExtraShadowCss() {
 .rx-chat-dock:has(.rx-ssh-popover) {
   z-index: 2147483140;
 }
+.rx-chat-dock.is-pop-settled .rx-agent-popover,
+.rx-chat-dock.is-pop-settled .rx-ctx-popover,
+.rx-chat-dock.is-pop-settled .rx-ssh-popover {
+  animation: none !important;
+}
 .rx-chat-dock-row {
   display: flex;
   align-items: center;

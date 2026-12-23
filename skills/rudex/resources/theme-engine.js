@@ -4646,10 +4646,13 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
   const themeTokenRoots = ':root, :root.dark, :root.light, :root[data-theme], :root[data-agy-theme], html, html.dark, html.light, html[data-theme], html[data-agy-theme], body, body.dark, body.light, body[data-theme], body[data-agy-theme], .dark, .light, [data-agy-theme]';
   const sidebarBaseSel = `[data-rudex-bg-sidebar="1"],\naside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},\nnav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},\n[data-testid="sidebar"],\n[data-testid="conversation-list-sidebar"]`;
   const overlayPopupSel = ':where([data-popover-popup], [data-menu-popup], [data-hover-card-popup], .agy-overlay, .agy-overlay.surface-glass, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="select-content"], [data-slot="tooltip-content"], [data-slot="hover-card-content"], [data-radix-popper-content-wrapper] > *):not(#rudex-studio-host):not(#rudex-studio-host *)';
-  const darkDeepClasses = '[class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-zinc-950/95"], [class~="bg-zinc-950/90"], [class~="bg-zinc-950/80"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-neutral-950/95"], [class~="bg-neutral-950/90"], [class~="bg-neutral-950/80"], [class~="bg-gray-950"], [class~="dark:bg-gray-950"], [class~="bg-slate-950"], [class~="dark:bg-slate-950"], [class~="bg-stone-950"], [class~="dark:bg-stone-950"]';
-  const darkCardClasses = '[class~="bg-zinc-900"], [class~="dark:bg-zinc-900"], [class~="bg-zinc-900/95"], [class~="bg-neutral-900"], [class~="dark:bg-neutral-900"], [class~="bg-neutral-900/95"], [class~="bg-gray-900"], [class~="dark:bg-gray-900"], [class~="bg-slate-900"], [class~="dark:bg-slate-900"], [class~="bg-stone-900"], [class~="dark:bg-stone-900"]';
-  const darkSecondaryClasses = '[class~="bg-secondary"], [class~="dark:bg-secondary"], [class~="bg-muted"], [class~="dark:bg-muted"], [class~="bg-zinc-800"], [class~="dark:bg-zinc-800"], [class~="bg-neutral-800"], [class~="dark:bg-neutral-800"], [class~="bg-gray-800"], [class~="dark:bg-gray-800"], [class~="bg-slate-800"], [class~="dark:bg-slate-800"], [class~="bg-stone-800"], [class~="dark:bg-stone-800"]';
-  const darkBoxTags = 'div, section, aside, header, nav, article, form, main, footer, details, summary, table, thead, tbody, tr, th, td, ul, ol, li, button, a, span';
+  const darkDeepClasses = ['.bg-black', '.dark\\:bg-black', '.bg-zinc-950', '.dark\\:bg-zinc-950', '.bg-zinc-950\\/95', '.bg-zinc-950\\/90', '.bg-zinc-950\\/80', '.bg-neutral-950', '.dark\\:bg-neutral-950', '.bg-neutral-950\\/95', '.bg-neutral-950\\/90', '.bg-neutral-950\\/80', '.bg-gray-950', '.dark\\:bg-gray-950', '.bg-slate-950', '.dark\\:bg-slate-950', '.bg-stone-950', '.dark\\:bg-stone-950'];
+  const darkCardClasses = ['.bg-zinc-900', '.dark\\:bg-zinc-900', '.bg-zinc-900\\/95', '.bg-neutral-900', '.dark\\:bg-neutral-900', '.bg-neutral-900\\/95', '.bg-gray-900', '.dark\\:bg-gray-900', '.bg-slate-900', '.dark\\:bg-slate-900', '.bg-stone-900', '.dark\\:bg-stone-900'];
+  const darkSecondaryClasses = ['.bg-secondary', '.dark\\:bg-secondary', '.bg-muted', '.dark\\:bg-muted', '.bg-zinc-800', '.dark\\:bg-zinc-800', '.bg-neutral-800', '.dark\\:bg-neutral-800', '.bg-gray-800', '.dark\\:bg-gray-800', '.bg-slate-800', '.dark\\:bg-slate-800', '.bg-stone-800', '.dark\\:bg-stone-800'];
+  const darkClassSel = (list, excl) => list.map((c) => `${c}${excl}`).join(",\n");
+  const darkDeepExcl = `:not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-backdrop]):not([data-base-ui-backdrop]):not([role="switch"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code):not(svg):not(img)${editorExcl}`;
+  const darkCardExcl = `:not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not([role="switch"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code):not(svg):not(img)${editorExcl}`;
+  const darkSecExcl = `:not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="switch"]):not(pre):not(code):not(svg):not(img)${editorExcl}`;
   const winControlsCss = (inkCol, hoverBgCol) => `
 .window-controls,
 [data-testid="window-controls"] {
@@ -4845,7 +4848,7 @@ ${themeTokenRoots} {
 :where([data-testid="agent-response"], [data-markdown-root], [data-side-panel-body], [data-main-content-body], main) pre code span[style*="color"]:not(#rudex-studio-host *)${editorExcl} {
   filter: brightness(0.52) saturate(1.35) !important;
 }` : ""}
-:where([data-testid="agent-response"], [data-markdown-root], [data-side-panel-body], [data-main-content-body]) div:has(> pre):not(#rudex-studio-host *)${editorExcl} > div:first-child:not(:has(pre)) {
+:where([data-testid="agent-response"], [data-markdown-root]) div:first-child:has(+ pre):not(#rudex-studio-host *)${editorExcl} {
   background-color: ${secondaryHex} !important;
   color: ${vars.fgColor} !important;
   border-color: ${effectiveBorder} !important;
@@ -5187,8 +5190,7 @@ body[data-agy-theme] .agy-inset-shell,
 }
 [data-testid="window-controls-reserve"],
 [data-testid="legacy-window-controls-reserve"],
-div:has(> [data-testid="toggle-aux-sidebar"]),
-div:has(> [data-testid="toggle-maximize-pane"]) {
+[data-rudex-win-ctrl-wrap="1"] {
   background-color: ${vars.sidebarBg} !important;
   background-image: none !important;
 }
@@ -5255,13 +5257,13 @@ ${overlayPopupSel} {
   border-color: ${effectiveBorder} !important;
   color: ${vars.fgColor};
 }
-:where(${darkBoxTags}):where(${darkDeepClasses}):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-backdrop]):not([data-base-ui-backdrop]):not([role="switch"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkDeepClasses, darkDeepExcl)} {
   background-color: ${vars.sidebarBg} !important;
 }
-:where(${darkBoxTags}):where(${darkCardClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not([role="switch"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkCardClasses, darkCardExcl)} {
   background-color: ${vars.cardBg} !important;
 }
-:where(${darkBoxTags}):where(${darkSecondaryClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="switch"]):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkSecondaryClasses, darkSecExcl)} {
   background-color: ${secondaryHex} !important;
 }
 :where(hr, [role="separator"], [data-slot="separator"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([data-panel-resize-handle-id]):not([data-resize-handle]):not([data-panel-resize-handle-enabled]):not([aria-orientation="vertical"]):not([class*="cursor-col-resize"]):not([class*="cursor-ew-resize"]) {
@@ -5322,16 +5324,15 @@ body[data-agy-theme] .agy-inset-shell,
 }
 [data-testid="window-controls-reserve"],
 [data-testid="legacy-window-controls-reserve"],
-div:has(> [data-testid="toggle-aux-sidebar"]),
-div:has(> [data-testid="toggle-maximize-pane"]) {
+[data-rudex-win-ctrl-wrap="1"] {
   background-color: transparent !important;
   background-image: none !important;
 }
 :where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"]):not([data-popover-popup]):not(.agy-overlay):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl},
-:where(${darkBoxTags}):where(${darkCardClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not([role="switch"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkCardClasses, darkCardExcl)} {
   background-color: ${glassCardNoWp} !important;
 }
-:where(${darkBoxTags}):where(${darkDeepClasses}):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-backdrop]):not([data-base-ui-backdrop]):not([role="switch"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkDeepClasses, darkDeepExcl)} {
   background-color: ${glassSidebarNoWp} !important;
 }
 [data-testid="agent-response"] {
@@ -5459,8 +5460,7 @@ body[data-agy-theme] .agy-inset-shell,
 }
 [data-testid="window-controls-reserve"],
 [data-testid="legacy-window-controls-reserve"],
-div:has(> [data-testid="toggle-aux-sidebar"]),
-div:has(> [data-testid="toggle-maximize-pane"]) {
+[data-rudex-win-ctrl-wrap="1"] {
   background-color: ${vars.sidebarBg} !important;
   background-image: none !important;
 }
@@ -5810,8 +5810,7 @@ body[data-agy-theme] .agy-inset-shell,
 }
 [data-testid="window-controls-reserve"],
 [data-testid="legacy-window-controls-reserve"],
-div:has(> [data-testid="toggle-aux-sidebar"]),
-div:has(> [data-testid="toggle-maximize-pane"]),
+[data-rudex-win-ctrl-wrap="1"],
 [data-testid="toggle-aux-sidebar"]:not(:hover),
 [data-testid="toggle-maximize-pane"]:not(:hover) {
   background-color: transparent !important;
@@ -5820,16 +5819,16 @@ div:has(> [data-testid="toggle-maximize-pane"]),
 ${winControlsCss(effSidebarFg, sidebarItemHoverBg)}
 ${hasThemeOverride ? `
 :where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"]):not([data-popover-popup]):not(.agy-overlay):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl},
-:where(${darkBoxTags}):where(${darkCardClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([data-rudex-bg-header="1"]):not([data-rudex-bg-header="1"] *):not(header):not(header *):not([role="switch"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkCardClasses, darkCardExcl)} {
   background-color: ${surfaceBg} !important;
   border-color: ${effectiveBorder} !important;
   color: ${effFg};
 }
-:where(${darkBoxTags}):where(${darkDeepClasses}):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="dialog"]):not([role="alertdialog"]):not([aria-hidden="true"]):not([data-slot*="overlay"]):not([data-slot*="backdrop"]):not([data-backdrop]):not([data-base-ui-backdrop]):not([role="switch"]):not([data-rudex-bg-header="1"] *):not(header *):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkDeepClasses, darkDeepExcl)} {
   background-color: ${sidebarGlassBg} !important;
   color: ${effFg};
 }
-:where(${darkBoxTags}):where(${darkSecondaryClasses}):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([role="switch"]):not(pre):not(code)${editorExcl} {
+${darkClassSel(darkSecondaryClasses, darkSecExcl)} {
   background-color: ${teHexToRgba(secondaryHex, Math.min(92, Math.max(66, baseGlass)))} !important;
   color: ${effFg};
 }
@@ -6698,6 +6697,7 @@ function createThemeEngine(options = {}) {
     "data-rudex-light-text",
     "data-rudex-header-btn-fix",
     "data-rudex-header-surface",
+    "data-rudex-win-ctrl-wrap",
     "data-rudex-sidebar-surface",
     "data-rudex-comp-wrap",
     "data-rudex-comp-dock",
@@ -6867,6 +6867,7 @@ function createThemeEngine(options = {}) {
   let wcvSyncSeq = 0;
   let lastWcvSyncKey = "";
   let hostThemeObserver = null;
+  let hostThemeTimer = 0;
   let pendingFastConfig = null;
   let fastRafId = 0;
   let fastThrottleTimer = 0;
@@ -7531,7 +7532,7 @@ function createThemeEngine(options = {}) {
     if (!doc || typeof doc.querySelectorAll !== "function") return;
     try {
       const marked = doc.querySelectorAll(
-        "[data-rudex-bg-shell], [data-rudex-opaque-pane], [data-rudex-bg-sidebar], [data-rudex-bg-header], [data-rudex-bg-fade], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-theme-composer], [data-rudex-theme-accent-dot], [data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-sidebar-surface], [data-rudex-comp-wrap], [data-rudex-comp-dock], [data-rudex-comp-stack], [data-rudex-comp-top-row], [data-rudex-comp-input-row], [data-rudex-comp-editor], [data-rudex-comp-editor-wrap], [data-rudex-comp-placeholder], [data-rudex-comp-placeholder-inner], [data-rudex-comp-attach-row], [data-rudex-comp-empty-slot], [data-rudex-comp-toolbar], [data-rudex-comp-group], [data-rudex-comp-plus], [data-rudex-comp-mic], [data-rudex-comp-mic-active], [data-rudex-comp-voice], [data-rudex-comp-model], [data-rudex-comp-mode], [data-rudex-comp-send], [data-rudex-empty-response], [data-rudex-transparent-input]"
+        "[data-rudex-bg-shell], [data-rudex-opaque-pane], [data-rudex-bg-sidebar], [data-rudex-bg-header], [data-rudex-bg-fade], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-theme-composer], [data-rudex-theme-accent-dot], [data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-win-ctrl-wrap], [data-rudex-sidebar-surface], [data-rudex-comp-wrap], [data-rudex-comp-dock], [data-rudex-comp-stack], [data-rudex-comp-top-row], [data-rudex-comp-input-row], [data-rudex-comp-editor], [data-rudex-comp-editor-wrap], [data-rudex-comp-placeholder], [data-rudex-comp-placeholder-inner], [data-rudex-comp-attach-row], [data-rudex-comp-empty-slot], [data-rudex-comp-toolbar], [data-rudex-comp-group], [data-rudex-comp-plus], [data-rudex-comp-mic], [data-rudex-comp-mic-active], [data-rudex-comp-voice], [data-rudex-comp-model], [data-rudex-comp-mode], [data-rudex-comp-send], [data-rudex-empty-response], [data-rudex-transparent-input]"
       );
       for (let i = 0; marked && i < marked.length; i += 1) {
         if (marked[i] && marked[i].style && typeof marked[i].style.removeProperty === "function") {
@@ -7589,6 +7590,7 @@ function createThemeEngine(options = {}) {
       "data-rudex-light-text",
       "data-rudex-header-btn-fix",
       "data-rudex-header-surface",
+      "data-rudex-win-ctrl-wrap",
       "data-rudex-sidebar-surface",
       "data-rudex-bg-fade",
       "data-rudex-opaque-pane",
@@ -9426,6 +9428,16 @@ function createThemeEngine(options = {}) {
           const hNodes = hr.querySelectorAll('button, [role="button"], a, div, span, nav, h1, h2, p');
           for (let j = 0; hNodes && j < hNodes.length && j < 120; j += 1) pushTopCand(hNodes[j]);
         }
+        // Tag topbar aux/maximize toggle wrapper parents in O(1) JS instead of global div:has(> ...) CSS selectors
+        try {
+          const ctrlBtns = doc.querySelectorAll('[data-testid="toggle-aux-sidebar"], [data-testid="toggle-maximize-pane"]');
+          for (let ci = 0; ctrlBtns && ci < ctrlBtns.length && ci < 12; ci += 1) {
+            const pEl = ctrlBtns[ci] && ctrlBtns[ci].parentElement;
+            if (pEl && pEl.nodeType === 1 && pEl !== doc.body && pEl !== doc.documentElement && !isProtectedFixNode(pEl)) {
+              recordExtraFix(pEl, "data-rudex-win-ctrl-wrap", "1");
+            }
+          }
+        } catch (_wcErr) {}
         const prevHdrFixes = rootTarget.querySelectorAll('[data-rudex-header-btn-fix="1"], [data-rudex-header-surface="clean"]');
         for (let i = 0; prevHdrFixes && i < prevHdrFixes.length && i < 60; i += 1) pushTopCand(prevHdrFixes[i]);
         // Also scan children of header containers just detected in Pass A/B before Phase 2 stamps data-rudex-bg-header="1"
@@ -9601,12 +9613,25 @@ function createThemeEngine(options = {}) {
             }
             return false;
           };
-          for (let k = 0; k < compAndMainList.length && k < 320; k += 1) {
+          for (let k = 0; k < compAndMainList.length && k < 240; k += 1) {
             const el = compAndMainList[k];
             if (!el || extraFixAttrsByEl.has(el) || isProtectedFixNode(el)) continue;
             if (composerEls.has(el) || headerElSet.has(el)) continue;
             if (el.getAttribute && (el.getAttribute("data-rudex-theme-composer") === "1" || el.getAttribute("data-rudex-bg-header") === "1")) continue;
             if (hasPlannedOrAttrCompAction(el)) continue;
+            const prevFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-fix") : "";
+            const prevTextFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-text") : "";
+            if (prevFix) {
+              recordExtraFix(el, "data-rudex-light-fix", prevFix);
+              continue;
+            }
+            if (prevTextFix === "1") {
+              recordExtraFix(el, "data-rudex-light-text", "1");
+              continue;
+            }
+            const curCls = typeof el.className === "string" ? el.className : "";
+            const cachedClean = lightFixMeta ? lightFixMeta.get(el) : null;
+            if (cachedClean && cachedClean.val === "clean" && cachedClean.cls === curCls) continue;
             if (typeof el.closest === "function") {
               try {
                 if (el.closest('.monaco-editor, .xterm, [data-browser-hole], iframe, [data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-bubble"]')) continue;
@@ -9617,16 +9642,6 @@ function createThemeEngine(options = {}) {
             if (typeof el.getBoundingClientRect === "function") {
               const er = el.getBoundingClientRect();
               if (!er || er.width > vw * 0.72 || er.height > vh * 0.55) continue;
-            }
-            const prevFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-fix") : "";
-            const prevTextFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-text") : "";
-            if (prevFix) {
-              recordExtraFix(el, "data-rudex-light-fix", prevFix);
-              continue;
-            }
-            if (prevTextFix === "1") {
-              recordExtraFix(el, "data-rudex-light-text", "1");
-              continue;
             }
             const cs = win.getComputedStyle(el);
             if (!cs) continue;
@@ -9641,6 +9656,8 @@ function createThemeEngine(options = {}) {
                 if (!bg || bg.a < 0.35 || bg.yiq > 140) {
                   recordExtraFix(el, "data-rudex-light-text", "1");
                 }
+              } else if (lightFixMeta) {
+                lightFixMeta.set(el, { val: "clean", cls: curCls });
               }
             }
           }
@@ -9936,8 +9953,8 @@ function createThemeEngine(options = {}) {
       }
     } catch (_se) {}
     try {
-      const managedAttrs = ["data-rudex-light-fix", "data-rudex-light-text", "data-rudex-header-btn-fix", "data-rudex-header-surface", "data-rudex-timeline-rail", "data-rudex-timeline-pill", "data-rudex-opaque-pane"];
-      const prevFixes = doc.querySelectorAll("[data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-opaque-pane]");
+      const managedAttrs = ["data-rudex-light-fix", "data-rudex-light-text", "data-rudex-header-btn-fix", "data-rudex-header-surface", "data-rudex-win-ctrl-wrap", "data-rudex-timeline-rail", "data-rudex-timeline-pill", "data-rudex-opaque-pane"];
+      const prevFixes = doc.querySelectorAll("[data-rudex-light-fix], [data-rudex-light-text], [data-rudex-header-btn-fix], [data-rudex-header-surface], [data-rudex-win-ctrl-wrap], [data-rudex-timeline-rail], [data-rudex-timeline-pill], [data-rudex-opaque-pane]");
       for (let i = 0; prevFixes && i < prevFixes.length; i += 1) {
         const pf = prevFixes[i];
         if (!pf || typeof pf.removeAttribute !== "function") continue;
@@ -11850,6 +11867,10 @@ function createThemeEngine(options = {}) {
   }
 
   function disconnectHostThemeObserver() {
+    if (hostThemeTimer && win && typeof win.clearTimeout === "function") {
+      try { win.clearTimeout(hostThemeTimer); } catch (_e) {}
+    }
+    hostThemeTimer = 0;
     if (hostThemeObserver && typeof hostThemeObserver.disconnect === "function") {
       try { hostThemeObserver.disconnect(); } catch (_e) {}
     }
@@ -11865,7 +11886,8 @@ function createThemeEngine(options = {}) {
     const htmlEl = doc.documentElement;
     if (!htmlEl) return;
     try {
-      hostThemeObserver = new win.MutationObserver(() => {
+      const checkHostThemeChange = () => {
+        hostThemeTimer = 0;
         if (isEngineDestroyed || isWritingInternalStyle) return;
         if (!currentConfig || currentConfig.presetId !== "native") return;
         const nextSig = buildHostThemeSig();
@@ -11873,6 +11895,17 @@ function createThemeEngine(options = {}) {
         cachedHostThemeSig = "";
         cachedHostIsLight = null;
         applySync(currentConfig);
+      };
+      hostThemeObserver = new win.MutationObserver((muts) => {
+        if (isEngineDestroyed || isWritingInternalStyle) return;
+        if (!currentConfig || currentConfig.presetId !== "native") return;
+        const hasClassOrAttr = Array.isArray(muts) && muts.some((m) => m && m.attributeName !== "style");
+        if (!hasClassOrAttr && typeof win.setTimeout === "function") {
+          if (hostThemeTimer) return;
+          hostThemeTimer = win.setTimeout(checkHostThemeChange, 48);
+          return;
+        }
+        checkHostThemeChange();
       });
       const attrOpts = { attributes: true, attributeFilter: ["class", "data-theme", "data-agy-theme", "style"] };
       hostThemeObserver.observe(htmlEl, attrOpts);

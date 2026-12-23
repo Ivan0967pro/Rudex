@@ -5,7 +5,7 @@
   <p><strong>Расширение для Google Antigravity 2.0: русский язык, дополнения на лету, кастомизация, виджеты, черновики, голос и управление ПК, Android, TV и VPS.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.7.0-d97757?style=flat-square" alt="Version 6.7.0" height="20" />
+    <img src="https://img.shields.io/badge/version-6.7.1-d97757?style=flat-square" alt="Version 6.7.1" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -24,7 +24,7 @@
     <a href="#удаление-и-cli">CLI и удаление</a> ·
     <a href="SECURITY.ru.md">Безопасность</a> ·
     <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
-    <a href="#что-нового-в-v670">v6.7.0</a> · <a href="#что-нового-в-v662">v6.6.2</a> · <a href="#что-нового-в-v661">v6.6.1</a> · <a href="#что-нового-в-v660">v6.6.0</a>
+    <a href="#что-нового-в-v671">v6.7.1</a> · <a href="#что-нового-в-v670">v6.7.0</a> · <a href="#что-нового-в-v662">v6.6.2</a> · <a href="#что-нового-в-v661">v6.6.1</a> · <a href="#что-нового-в-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -326,6 +326,13 @@ node skills/rudex/scripts/install.js --dry-run
 </details>
 
 ---
+
+## Что нового в v6.7.1
+
+- **Плавный интерфейс на Windows 11 (`theme-engine.js`)** — убраны глобальные `:has()` и теговые `[class~="..."]` правила (заменены на O(1) классы и `data-rudex-win-ctrl-wrap`) + кэш светлого сканирования.
+- **Без лишних перерисовок (`studio-panel.js`)** — `ResizeObserver`, `MutationObserver` и `syncTheme()` фильтруют холостые срабатывания и вертикальный рост чата.
+- **Плавный снег и листья (`rudex-seasonal.js`)** — `observedHClip` пересчитывает отступы только при реальном изменении ширины панели, не при стриминге.
+- **Ноль мерцания в меню «Инструменты»** — тумблеры («Субагенты» и др.) обновляют поповер на месте без перезапуска `rxPopIn`, с фиксацией позиции и без скачка компактной кнопки.
 
 ## Что нового в v6.7.0
 

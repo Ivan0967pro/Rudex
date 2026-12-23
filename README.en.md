@@ -5,7 +5,7 @@
   <p><strong>All-in-one UI Studio, Live Edits, real Quota/TPS widgets, per-chat drafts, screenshot annotator, optional RU/EN localization, and opt-in MCP suite (PC, Android ADB, Multi-VPS SSH) for Google Antigravity 2.0.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-6.7.0-d97757?style=flat-square" alt="Version 6.7.0" height="20" />
+    <img src="https://img.shields.io/badge/version-6.7.1-d97757?style=flat-square" alt="Version 6.7.1" height="20" />
     <a href="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml"><img src="https://github.com/Ivan0967pro/Rudex/actions/workflows/ci.yml/badge.svg?style=flat-square" alt="CI" height="20" /></a>
     <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-2f855a?style=flat-square" alt="Windows | macOS | Linux" height="20" />
     <img src="https://img.shields.io/badge/Antigravity-2.0-262624?style=flat-square" alt="Google Antigravity 2.0" height="20" />
@@ -23,7 +23,7 @@
     <a href="#cli--uninstall">CLI &amp; Uninstall</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-    <a href="#whats-new-in-v670">v6.7.0</a> · <a href="#whats-new-in-v662">v6.6.2</a> · <a href="#whats-new-in-v661">v6.6.1</a> · <a href="#whats-new-in-v660">v6.6.0</a>
+    <a href="#whats-new-in-v671">v6.7.1</a> · <a href="#whats-new-in-v670">v6.7.0</a> · <a href="#whats-new-in-v662">v6.6.2</a> · <a href="#whats-new-in-v661">v6.6.1</a> · <a href="#whats-new-in-v660">v6.6.0</a>
   </p>
 </div>
 
@@ -243,6 +243,13 @@ Before touching anything, the installer preserves `app.asar.orig-<version>`. Run
 </details>
 
 ---
+
+## What's New in v6.7.1
+
+- **Smooth UI on Windows 11 (`theme-engine.js`)** — replaced global `:has()` and tag-bucket `[class~="..."]` selectors with O(1) class rules and `data-rudex-win-ctrl-wrap`, plus cached light-mode surface scans.
+- **Zero redundant relayouts (`studio-panel.js`)** — filtered no-op `ResizeObserver`, `MutationObserver`, and `syncTheme()` loops during streaming and vertical chat growth.
+- **Smooth seasonal overlay (`rudex-seasonal.js`)** — `observedHClip` now re-measures horizontal overhang only when pane width actually changes.
+- **Zero-flicker Tools popover** — toggling Subagents and other switches patches the open popover in place without replaying `rxPopIn`, locks popover position, and stops compact-button oscillation.
 
 ## What's New in v6.7.0
 

@@ -5459,7 +5459,14 @@ function createAutumnLeavesEngine(opts) {
         try { resizeObserver.unobserve(entry.observedHClip); } catch (_e) {}
       }
       entry.observedHClip = m.hClipAncestor || null;
+      entry.lastHClipW = 0;
       if (entry.observedHClip && entry.observedHClip !== entry.outer && entry.observedHClip !== entry.card) {
+        if (typeof entry.observedHClip.getBoundingClientRect === "function") {
+          try {
+            const hr = entry.observedHClip.getBoundingClientRect();
+            if (hr && hr.width > 0) entry.lastHClipW = Math.round(hr.width);
+          } catch (_e) {}
+        }
         try { resizeObserver.observe(entry.observedHClip); } catch (_e) {}
       }
     }
@@ -5594,6 +5601,7 @@ function createAutumnLeavesEngine(opts) {
       savedOuterPos: null,
       savedCardPos: null,
       observedHClip: null,
+      lastHClipW: 0,
       inputHandler: null,
       keyHandler: null,
       compEndHandler: null,
@@ -5932,6 +5940,14 @@ function createAutumnLeavesEngine(opts) {
               if (st.card === el) {
                 markResized(st, roEntry, true);
               } else if (st.observedHClip === el) {
+                const rawW = (roEntry && roEntry.contentRect && Number.isFinite(roEntry.contentRect.width))
+                  ? roEntry.contentRect.width
+                  : (typeof el.clientWidth === "number" ? el.clientWidth : 0);
+                const wNow = rawW > 0 ? Math.round(rawW) : 0;
+                if (wNow > 0 && st.lastHClipW > 0 && Math.abs(wNow - st.lastHClipW) <= 1) {
+                  return;
+                }
+                if (wNow > 0) st.lastHClipW = wNow;
                 st.metricsDirty = true;
                 if (st.fixedMode) st.fixedPosDirty = true;
               }

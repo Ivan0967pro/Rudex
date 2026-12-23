@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.7.0");
+  assert.equal(pkg.version, "6.7.1");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -11516,7 +11516,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.7.0", "plugin.json must be bumped to 6.7.0");
+  assert.equal(pkg.version, "6.7.1", "plugin.json must be bumped to 6.7.1");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14774,7 +14774,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.7.0", "plugin.json must be bumped to 6.7.0");
+  assert.equal(pluginManifest.version, "6.7.1", "plugin.json must be bumped to 6.7.1");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15409,11 +15409,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.7.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.7.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.7.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.7.0"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.7.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.7.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.7.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.7.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.7.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.7.1"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19132,7 +19132,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.7.0");
+  assert.equal(readiness.version, "6.7.1");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19140,7 +19140,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.7.0.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.7.1.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20955,7 +20955,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.7.0") || readmeRaw.includes("## Что нового в v6.7.0")) && readmeRaw.includes("version-6.7.0"), "README.md must include v6.7.0 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.7.1") || readmeRaw.includes("## Что нового в v6.7.1")) && readmeRaw.includes("version-6.7.1"), "README.md must include v6.7.1 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -32977,7 +32977,8 @@ test("Rudex 6.7.0 Antigravity 2.42 real titlebar, anti-drift across repeated res
     assert.ok(darkClaudeCss.includes('[data-testid="legacy-window-controls-reserve"]'), "Theme CSS must style legacy-window-controls-reserve");
 
     const glassNoWpCss = themeEngineMod.buildThemeCss({ presetId: "liquid-glass", messageStyle: "glass" }, { hostTheme: "dark" });
-    assert.ok(glassNoWpCss.includes("--shell-canvas:") && glassNoWpCss.includes('div:has(> [data-testid="toggle-aux-sidebar"])'), "Glass theme without wallpaper must sync --shell-canvas and avoid double-alpha overlay boxes");
+    assert.ok(glassNoWpCss.includes("--shell-canvas:") && glassNoWpCss.includes('[data-rudex-win-ctrl-wrap="1"]'), "Glass theme without wallpaper must sync --shell-canvas and use O(1) win-ctrl-wrap attr instead of global div:has");
+    assert.ok(!glassNoWpCss.includes('div:has(> [data-testid="toggle-aux-sidebar"])'), "Theme CSS must not emit global unscoped div:has(> toggle-aux-sidebar)");
 
     const nativeSideCss = themeEngineMod.buildThemeCss({ presetId: "native", customSidebarBg: true, sidebarBg: "#24211f" }, { hostTheme: "dark" });
     assert.ok(nativeSideCss.includes("--shell-canvas: #24211f !important;"), "Native custom sidebar override must override --shell-canvas");
@@ -33415,5 +33416,191 @@ test("v6.7.0 narrow split-pane left-clipping fix (seasonal overhang clamp + scro
     assert.equal("predictionCloudEnabled" in after, false, "Legacy predictionCloudEnabled must be scrubbed from disk");
   } finally {
     fs.rmSync(tmpScrub, { recursive: true, force: true });
+  }
+});
+
+test("v6.7.1 hotfix: Win11 lag remediation (O(1) class selectors, zero global div:has, seasonal height-only RO guard) & zero-flicker Tools popover in-place patching", async () => {
+  const { buildThemeCss, createThemeEngine } = require(path.join(RES_DIR, "theme-engine.js"));
+  const v5Core = require(path.join(RES_DIR, "rudex-v5-core.js"));
+  const v5Ui = require(path.join(RES_DIR, "rudex-v5-ui.js"));
+  const { createAutumnLeavesEngine } = require(path.join(RES_DIR, "rudex-seasonal.js"));
+  Object.assign(globalThis, v5Core, v5Ui);
+
+  // 1) Theme CSS emits O(1) class-indexed dark rules and ZERO global div:has(> toggle-aux/maximize) or nested :not(:has(pre))
+  for (const cfg of [
+    { presetId: "claude-code-dark" },
+    { presetId: "liquid-glass", messageStyle: "glass" },
+    { presetId: "claude-code-dark", wallpaper: { type: "gradient", gradientPreset: "aurora" } },
+  ]) {
+    const css = buildThemeCss(cfg, { hostIsLight: false });
+    assert.ok(!css.includes('div:has(> [data-testid="toggle-aux-sidebar"])'), "Must not emit global div:has(> toggle-aux-sidebar)");
+    assert.ok(!css.includes('div:has(> [data-testid="toggle-maximize-pane"])'), "Must not emit global div:has(> toggle-maximize-pane)");
+    assert.ok(!css.includes(":not(:has(pre))"), "Must not emit nested :not(:has(pre)) inside chat stream");
+    assert.ok(css.includes('[data-rudex-win-ctrl-wrap="1"]'), "Must style O(1) JS-tagged data-rudex-win-ctrl-wrap");
+    assert.ok(css.includes(".bg-black:not(#rudex-studio-host)"), "Dark rules must be class-indexed for O(1) Blink RuleSet lookup");
+  }
+
+  // 2) Theme engine stamps data-rudex-win-ctrl-wrap="1" on aux-sidebar parent and clears it cleanly on native
+  const { doc: teDoc, win: teWin } = createMockDom();
+  teWin.innerWidth = 1440;
+  teWin.innerHeight = 900;
+  const ctrlWrap = teDoc.createElement("div");
+  const auxBtn = teDoc.createElement("button");
+  auxBtn.setAttribute("data-testid", "toggle-aux-sidebar");
+  ctrlWrap.appendChild(auxBtn);
+  teDoc.body.appendChild(ctrlWrap);
+  const te = createThemeEngine({ document: teDoc, window: teWin });
+  try {
+    te.apply({ presetId: "claude-code-dark" });
+    assert.equal(ctrlWrap.getAttribute("data-rudex-win-ctrl-wrap"), "1", "Parent of toggle-aux-sidebar must get data-rudex-win-ctrl-wrap");
+    te.apply({ presetId: "native" });
+    assert.equal(ctrlWrap.getAttribute("data-rudex-win-ctrl-wrap"), null, "Native preset must clear data-rudex-win-ctrl-wrap");
+  } finally {
+    te.destroy();
+  }
+
+  // 3) Seasonal engine ignores height-only ResizeObserver fires on hClipAncestor (prevents streaming relayout thrash)
+  const { doc: sDoc, win: sWin } = createMockDom();
+  sWin.innerWidth = 1280;
+  sWin.innerHeight = 800;
+  let roCb = null;
+  sWin.ResizeObserver = class {
+    constructor(cb) { roCb = cb; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  let paneStyleReads = 0;
+  const pane = sDoc.createElement("div");
+  pane.setAttribute("data-main-content-body", "true");
+  pane.getBoundingClientRect = () => ({ left: 260, top: 44, right: 720, bottom: 800, width: 460, height: 756 });
+  const sComp = sDoc.createElement("div");
+  sComp.classList.add("surface-composer");
+  sComp.setAttribute("data-testid", "agent-input-box");
+  sComp.setAttribute("data-rudex-theme-composer", "1");
+  sComp.getBoundingClientRect = () => ({ left: 272, top: 680, right: 708, bottom: 780, width: 436, height: 100 });
+  const ed = sDoc.createElement("div");
+  ed.setAttribute("contenteditable", "true");
+  ed.setAttribute("role", "textbox");
+  ed.getBoundingClientRect = () => ({ left: 280, top: 690, right: 700, bottom: 740, width: 420, height: 50 });
+  sComp.appendChild(ed);
+  pane.appendChild(sComp);
+  sDoc.body.appendChild(pane);
+  let rafCbs = [];
+  sWin.requestAnimationFrame = (cb) => { rafCbs.push(cb); return rafCbs.length; };
+  sWin.cancelAnimationFrame = () => {};
+  sWin.getComputedStyle = (el) => {
+    if (el === pane) { paneStyleReads += 1; return { overflowX: "hidden", overflowY: "auto", position: "relative" }; }
+    return { overflowX: "visible", overflowY: "visible", position: "static", borderTopLeftRadius: "12px", borderTopRightRadius: "12px" };
+  };
+  const seas = createAutumnLeavesEngine({ doc: sDoc, win: sWin });
+  try {
+    seas.apply({ enabled: true, mode: "snow", isLight: false, density: 40, wind: 15, pile: true, cornerGlow: false, palette: "nordic" });
+    seas.syncAnchors();
+    const afterBootReads = paneStyleReads;
+    assert.ok(typeof roCb === "function", "Seasonal engine must register ResizeObserver");
+    // Fire height-only resize on conversation pane (width unchanged 460 -> 460) and step a rAF frame
+    roCb([{ target: pane, contentRect: { width: 460, height: 920 } }]);
+    const pending1 = rafCbs.splice(0);
+    for (const cb of pending1) cb(1000);
+    assert.equal(paneStyleReads, afterBootReads, "Height-only resize on observedHClip must NOT re-measure composer ancestors");
+    // Width change (460 -> 390) MUST trigger relayout measurement on next rAF
+    pane.getBoundingClientRect = () => ({ left: 260, top: 44, right: 650, bottom: 800, width: 390, height: 756 });
+    roCb([{ target: pane, contentRect: { width: 390, height: 920 } }]);
+    const pending2 = rafCbs.splice(0);
+    for (const cb of pending2) cb(1050);
+    assert.ok(paneStyleReads > afterBootReads, "Width resize on observedHClip must re-measure horizontal clip overhang");
+  } finally {
+    seas.destroy();
+  }
+
+  // 4) Tools popover CSS suppresses rxPopIn when settled & toggling Subagents patches popover in place without unmount or horizontal jump
+  const v5Css = v5Core.rv5BuildExtraShadowCss();
+  assert.ok(v5Css.includes(".rx-chat-dock.is-pop-settled .rx-agent-popover") && v5Css.includes("animation: none !important;"), "V5 CSS must disable rxPopIn animation when .rx-chat-dock.is-pop-settled");
+
+  const { doc: pDoc, win: pWin } = createMockDom();
+  pWin.innerWidth = 1280;
+  pWin.innerHeight = 800;
+  const pComp = pDoc.createElement("div");
+  pComp.setAttribute("data-testid", "composer");
+  pComp.className = "surface-composer";
+  pComp.getBoundingClientRect = () => ({ left: 260, top: 660, right: 860, bottom: 780, width: 600, height: 120 });
+  const pFooter = pDoc.createElement("div");
+  pFooter.className = "agy-composer-footer";
+  pFooter.getBoundingClientRect = () => ({ left: 268, top: 740, right: 852, bottom: 772, width: 584, height: 32 });
+  const pLeft = pDoc.createElement("div");
+  pLeft.getBoundingClientRect = () => ({ left: 268, top: 740, right: 560, bottom: 772, width: 292, height: 32 });
+  const pRight = pDoc.createElement("div");
+  let rightTriggerW = 115;
+  pRight.getBoundingClientRect = () => ({ left: 852 - (165 + rightTriggerW), top: 740, right: 852, bottom: 772, width: 165 + rightTriggerW, height: 32 });
+  const pTurbo = pDoc.createElement("button");
+  pTurbo.setAttribute("data-testid", "permissions-selector-trigger");
+  pRight.appendChild(pTurbo);
+  pFooter.appendChild(pLeft);
+  pFooter.appendChild(pRight);
+  const pEd = pDoc.createElement("div");
+  pEd.setAttribute("contenteditable", "true");
+  pComp.appendChild(pEd);
+  pComp.appendChild(pFooter);
+  pDoc.body.appendChild(pComp);
+
+  let stateUpdatedCb = null;
+  let savedProfile = null;
+  const panel = createStudioPanel({
+    document: pDoc,
+    window: pWin,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        if (ch === "agy-studio:save-chat-agent-profile") {
+          savedProfile = payload.profile;
+          const stPayload = { locale: "ru", chatKey: payload.chatKey || "__new__", chat: { agentProfile: payload.profile }, settings: {} };
+          if (stateUpdatedCb) stateUpdatedCb(null, stPayload);
+          return { ok: true, state: stPayload };
+        }
+        if (ch === "agy-studio:get-state") return { locale: "ru", chatKey: "__new__", settings: {} };
+        return { ok: true };
+      },
+      on: (ch, cb) => { if (ch === "agy-studio:state-updated") stateUpdatedCb = cb; },
+      removeListener: () => {},
+    },
+  });
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 25));
+    const inlineBtn = pFooter.querySelector('[data-rudex-inline-tools="1"]');
+    assert.ok(inlineBtn, "Inline Tools button must mount in composer footer");
+    inlineBtn.getBoundingClientRect = () => ({ left: 570, top: 742, right: 570 + rightTriggerW, bottom: 770, width: rightTriggerW, height: 28 });
+    const initialCompact = inlineBtn.getAttribute("data-compact");
+    inlineBtn.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} });
+
+    const shadow = pDoc.getElementById("rudex-studio-host").shadowRoot;
+    const rootNode = shadow.querySelector(".studio-root");
+    const dockMount = shadow.querySelector(".rx-chat-dock");
+    assert.ok(dockMount, "chatDockMount must exist");
+    assert.equal(dockMount.className, "rx-chat-dock", "First open must allow single entrance animation (not settled yet)");
+    const initialLeft = dockMount.style.left;
+
+    // Simulate label widening ("Инструменты" -> "Субагенты: Вкл" / "Выкл") on toggle clicks
+    rightTriggerW = 152;
+    const toggleSubBtn = {
+      nodeType: 1,
+      getAttribute: (a) => (a === "data-action" ? "quick-toggle-agent" : (a === "data-key" ? "subagents" : null)),
+      closest: (s) => (s === "[data-action]" ? toggleSubBtn : null),
+    };
+    rootNode.dispatchEvent({ type: "click", target: toggleSubBtn, preventDefault() {}, stopPropagation() {} });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(savedProfile && savedProfile.subagents, "parallel", "First click toggles subagents to parallel");
+    assert.ok(dockMount.className.includes("is-pop-settled"), "Subsequent toggle inside open popover must keep is-pop-settled (zero rxPopIn replay)");
+    assert.equal(dockMount.style.left, initialLeft, "Open Tools popover horizontal anchor must stay locked while toggling");
+    assert.equal(inlineBtn.getAttribute("data-compact"), initialCompact, "Inline Tools button must not oscillate compact<->expanded while popover is open");
+
+    // Second click -> subagents: off
+    rootNode.dispatchEvent({ type: "click", target: toggleSubBtn, preventDefault() {}, stopPropagation() {} });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(savedProfile && savedProfile.subagents, "off", "Second click toggles subagents to off");
+    assert.ok(dockMount.className.includes("is-pop-settled"), "Toggling subagents to off must keep is-pop-settled without flickering");
+    assert.equal(dockMount.style.left, initialLeft, "Open Tools popover must remain pixel-locked on subagents=off");
+  } finally {
+    panel.destroy();
   }
 });
