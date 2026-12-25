@@ -31,6 +31,8 @@ namespace WinPilot
             public readonly DateTime CreatedUtc = DateTime.UtcNow;
             public DateTime ExitedUtc = DateTime.MinValue;
             public bool IsPersistentPwsh;
+            public bool OutEof;
+            public bool ErrEof;
             public StreamWriter Utf8Stdin;
         }
 
@@ -317,6 +319,41 @@ namespace WinPilot
             catch { return true; }
         }
 
+        private static bool TryScanDonePrefix(ManagedSession sess, long startTotalOut, string donePrefix, ref long scannedTotalOut, out int foundExitCode, out string rawOut)
+        {
+            foundExitCode = 0;
+            rawOut = "";
+            int relOut = (int)Math.Max(0L, Math.Min((long)sess.OutBuf.Length, startTotalOut - sess.DroppedOutChars));
+            if (sess.DroppedOutChars + sess.OutBuf.Length > scannedTotalOut && sess.OutBuf.Length > relOut)
+            {
+                int overlap = donePrefix.Length + 24;
+                int scanStart = (int)Math.Max((long)relOut, Math.Min((long)sess.OutBuf.Length, scannedTotalOut - sess.DroppedOutChars - overlap));
+                string tail = sess.OutBuf.ToString(scanStart, sess.OutBuf.Length - scanStart);
+                int tailIdx = tail.IndexOf(donePrefix, StringComparison.Ordinal);
+                if (tailIdx >= 0)
+                {
+                    int endTail = tail.IndexOf("__", tailIdx + donePrefix.Length, StringComparison.Ordinal);
+                    if (endTail > tailIdx)
+                    {
+                        string codeStr = tail.Substring(tailIdx + donePrefix.Length, endTail - (tailIdx + donePrefix.Length));
+                        int parsedCode;
+                        if (int.TryParse(codeStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedCode))
+                            foundExitCode = parsedCode;
+                        int absMarkerPos = scanStart + tailIdx;
+                        rawOut = (absMarkerPos > relOut)
+                            ? sess.OutBuf.ToString(relOut, absMarkerPos - relOut).TrimEnd('\r', '\n')
+                            : "";
+                        return true;
+                    }
+                }
+                else
+                {
+                    scannedTotalOut = sess.DroppedOutChars + sess.OutBuf.Length;
+                }
+            }
+            return false;
+        }
+
         private static Dictionary<string, object> ExecuteInPersistentPowerShell(string sessionId, string command, string cwd, int timeoutMs)
         {
             Stopwatch totalSw = Stopwatch.StartNew();
@@ -332,10 +369,9 @@ namespace WinPilot
             if (!string.IsNullOrEmpty(cwd))
             {
                 string expCwd = OsFusionEngine.ExpandSpecialPath(cwd);
-                if (Directory.Exists(expCwd))
-                {
-                    wrapped.Append("Set-Location -LiteralPath '").Append(expCwd.Replace("'", "''")).Append("'; ");
-                }
+                if (!Directory.Exists(expCwd))
+                    throw new DirectoryNotFoundException("Working directory not found: " + expCwd);
+                wrapped.Append("Set-Location -LiteralPath '").Append(expCwd.Replace("'", "''")).Append("'; ");
             }
             wrapped.Append("$global:LASTEXITCODE = 0; $global:__rdx_inner_ok = $true; ");
             wrapped.Append(command);
@@ -375,7 +411,7 @@ namespace WinPilot
 
                 while (cmdSw.ElapsedMilliseconds < timeoutMs)
                 {
-                    if (SafeHasExited(sess.Proc)) { procExited = true; break; }
+                    bool exitedNow = SafeHasExited(sess.Proc);
                     lock (sess.BufLock)
                     {
                         int relOut = (int)Math.Max(0L, Math.Min((long)sess.OutBuf.Length, startTotalOut - sess.DroppedOutChars));
@@ -384,37 +420,38 @@ namespace WinPilot
                         {
                             firstByteAt = cmdSw.ElapsedMilliseconds;
                         }
-                        if (sess.DroppedOutChars + sess.OutBuf.Length > scannedTotalOut && sess.OutBuf.Length > relOut)
+                        if (TryScanDonePrefix(sess, startTotalOut, donePrefix, ref scannedTotalOut, out foundExitCode, out rawOut))
                         {
-                            int overlap = donePrefix.Length + 24;
-                            int scanStart = (int)Math.Max((long)relOut, Math.Min((long)sess.OutBuf.Length, scannedTotalOut - sess.DroppedOutChars - overlap));
-                            string tail = sess.OutBuf.ToString(scanStart, sess.OutBuf.Length - scanStart);
-                            int tailIdx = tail.IndexOf(donePrefix, StringComparison.Ordinal);
-                            if (tailIdx >= 0)
-                            {
-                                int endTail = tail.IndexOf("__", tailIdx + donePrefix.Length, StringComparison.Ordinal);
-                                if (endTail > tailIdx)
-                                {
-                                    string codeStr = tail.Substring(tailIdx + donePrefix.Length, endTail - (tailIdx + donePrefix.Length));
-                                    int parsedCode;
-                                    if (int.TryParse(codeStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedCode))
-                                        foundExitCode = parsedCode;
-                                    int absMarkerPos = scanStart + tailIdx;
-                                    rawOut = (absMarkerPos > relOut)
-                                        ? sess.OutBuf.ToString(relOut, absMarkerPos - relOut).TrimEnd('\r', '\n')
-                                        : "";
-                                    completed = true;
-                                    break;
-                                }
-                            }
-                            else
-                            {
-                                scannedTotalOut = sess.DroppedOutChars + sess.OutBuf.Length;
-                            }
+                            completed = true;
+                            break;
+                        }
+                        if (exitedNow)
+                        {
+                            procExited = true;
+                            break;
                         }
                         int remMs = (int)(timeoutMs - cmdSw.ElapsedMilliseconds);
                         if (remMs <= 0) break;
                         Monitor.Wait(sess.BufLock, Math.Min(remMs, 50));
+                    }
+                }
+
+                if (!completed && procExited)
+                {
+                    try { if (sess.Proc != null) sess.Proc.WaitForExit(150); } catch { }
+                    Stopwatch eofSw = Stopwatch.StartNew();
+                    lock (sess.BufLock)
+                    {
+                        while (!(sess.OutEof && sess.ErrEof) && eofSw.ElapsedMilliseconds < 250)
+                        {
+                            int waitLeft = (int)(250 - eofSw.ElapsedMilliseconds);
+                            if (waitLeft <= 0) break;
+                            Monitor.Wait(sess.BufLock, waitLeft);
+                        }
+                        if (TryScanDonePrefix(sess, startTotalOut, donePrefix, ref scannedTotalOut, out foundExitCode, out rawOut))
+                        {
+                            completed = true;
+                        }
                     }
                 }
 
@@ -459,6 +496,11 @@ namespace WinPilot
                     // Compact buffers if > 256 KB so long sessions never leak RAM
                     if (sess.OutBuf.Length > 262144) { sess.DroppedOutChars += sess.OutBuf.Length; sess.OutBuf.Clear(); sess.ReadPosOut = 0; }
                     if (sess.ErrBuf.Length > 131072) { sess.DroppedErrChars += sess.ErrBuf.Length; sess.ErrBuf.Clear(); sess.ReadPosErr = 0; }
+                }
+
+                if (procExited)
+                {
+                    KillSession(sessionId);
                 }
 
                 totalSw.Stop();
@@ -600,7 +642,9 @@ namespace WinPilot
             if (!string.IsNullOrEmpty(cwd))
             {
                 string exp = OsFusionEngine.ExpandSpecialPath(cwd);
-                if (Directory.Exists(exp)) psi.WorkingDirectory = exp;
+                if (!Directory.Exists(exp))
+                    throw new DirectoryNotFoundException("Working directory not found: " + exp);
+                psi.WorkingDirectory = exp;
             }
 
             psi.UseShellExecute = false;
@@ -848,6 +892,7 @@ namespace WinPilot
                 {
                     if (e.Data == null)
                     {
+                        s.OutEof = true;
                         Monitor.PulseAll(s.BufLock);
                         return;
                     }
@@ -872,6 +917,7 @@ namespace WinPilot
                 {
                     if (e.Data == null)
                     {
+                        s.ErrEof = true;
                         Monitor.PulseAll(s.BufLock);
                         return;
                     }

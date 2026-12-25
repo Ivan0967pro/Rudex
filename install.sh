@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.7.1 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
+# Rudex v6.8.0 -- Cross-Platform Installer & Antigravity Patcher (macOS / Linux)
 # Local usage:  ./install.sh [--dry-run|--status|--plugin-only|--uninstall|--no-restart|--force]
 # Remote usage: curl -fsSL https://raw.githubusercontent.com/Ivan0967pro/Rudex/main/install.sh | bash
 # =============================================================================
@@ -12,7 +12,7 @@ EXPLICIT_BRANCH="${RUDEX_BRANCH:-}"
 BRANCH="${EXPLICIT_BRANCH:-main}"
 
 echo "========================================================"
-echo "  Rudex v6.7.1 -- Installer & Antigravity Patcher"
+echo "  Rudex v6.8.0 -- Installer & Antigravity Patcher"
 echo "========================================================"
 echo ""
 
@@ -389,8 +389,8 @@ is_antigravity_running() {
 close_antigravity() {
   pkill -TERM -f "[s]herpa-onnx-online-websocket-server" 2>/dev/null || true
   if [ "$OS_TYPE" = "Darwin" ]; then
-    osascript -e 'tell application "Antigravity" to quit' 2>/dev/null || true
-    osascript -e 'tell application "Google Antigravity" to quit' 2>/dev/null || true
+    osascript -e 'if application "Antigravity" is running then tell application "Antigravity" to quit' 2>/dev/null || true
+    osascript -e 'if application "Google Antigravity" is running then tell application "Google Antigravity" to quit' 2>/dev/null || true
   else
     pkill -TERM -x "antigravity" 2>/dev/null || true
     pkill -TERM -x "Antigravity" 2>/dev/null || true
@@ -786,8 +786,8 @@ run_uninstall_fallback() {
   fi
 }
 
-INSTALLED_PLUGIN_DIR="$TARGET_USER_HOME/.gemini/config/plugins/rudex"
-if [ ! -d "$INSTALLED_PLUGIN_DIR" ] && [ -d "$HOME/.gemini/config/plugins/rudex" ]; then
+INSTALLED_PLUGIN_DIR="${RUDEX_PLUGIN_DIR:-${ANTIGRAVITY_CONFIG_DIR:-$TARGET_USER_HOME/.gemini/config}/plugins/rudex}"
+if [ ! -d "$INSTALLED_PLUGIN_DIR" ] && [ -z "${RUDEX_PLUGIN_DIR:-}" ] && [ -z "${ANTIGRAVITY_CONFIG_DIR:-}" ] && [ -d "$HOME/.gemini/config/plugins/rudex" ]; then
   INSTALLED_PLUGIN_DIR="$HOME/.gemini/config/plugins/rudex"
 fi
 if [ "$IS_LOCAL_REPO" -eq 0 ]; then
@@ -952,14 +952,82 @@ EOF
     echo "[Rudex] SHA-256 verified OK (${SHORT_SHA}...)."
   fi
 
-  if command -v unzip >/dev/null 2>&1; then
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$ZIP_PATH" "$EXTRACT_DIR" <<'PYEOF'
+import os, stat, sys, zipfile
+zip_path, dest = sys.argv[1], os.path.realpath(sys.argv[2])
+os.makedirs(dest, exist_ok=True)
+with zipfile.ZipFile(zip_path, "r") as zf:
+  total = 0
+  for info in zf.infolist():
+    name = info.filename
+    if not name or "\0" in name or "\\" in name or name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+      raise RuntimeError(f"Unsafe ZIP entry: {name}")
+    parts = [p for p in name.split("/") if p and p != "."]
+    if any(p == ".." for p in parts):
+      raise RuntimeError(f"ZIP traversal blocked: {name}")
+    if stat.S_ISLNK(info.external_attr >> 16):
+      raise RuntimeError(f"ZIP symlink blocked: {name}")
+    if not parts:
+      continue
+    target = os.path.realpath(os.path.join(dest, *parts))
+    if target != dest and not target.startswith(dest + os.sep):
+      raise RuntimeError(f"ZIP escape blocked: {name}")
+    if info.is_dir():
+      os.makedirs(target, exist_ok=True)
+    else:
+      total += info.file_size
+      if total > 200 * 1024 * 1024:
+        raise RuntimeError("ZIP exceeds extracted size limit")
+      os.makedirs(os.path.dirname(target), exist_ok=True)
+      with zf.open(info, "r") as src, open(target, "wb") as dst:
+        while True:
+          chunk = src.read(65536)
+          if not chunk:
+            break
+          dst.write(chunk)
+PYEOF
+  elif command -v unzip >/dev/null 2>&1; then
+    if unzip -Z1 "$ZIP_PATH" | grep -Eq '(^/|^[A-Za-z]:|(^|/)\.\.(/|$)|\\)'; then
+      echo "[ERROR] Blocked unsafe path inside downloaded ZIP archive."
+      exit 1
+    fi
     unzip -qo "$ZIP_PATH" -d "$EXTRACT_DIR"
   elif [ "$OS_TYPE" = "Darwin" ] && command -v ditto >/dev/null 2>&1; then
     ditto -xk "$ZIP_PATH" "$EXTRACT_DIR"
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 -m zipfile -e "$ZIP_PATH" "$EXTRACT_DIR"
   elif command -v python >/dev/null 2>&1; then
-    python -m zipfile -e "$ZIP_PATH" "$EXTRACT_DIR"
+    python - "$ZIP_PATH" "$EXTRACT_DIR" <<'PYEOF'
+import os, stat, sys, zipfile
+zip_path, dest = sys.argv[1], os.path.realpath(sys.argv[2])
+os.makedirs(dest, exist_ok=True)
+with zipfile.ZipFile(zip_path, "r") as zf:
+  total = 0
+  for info in zf.infolist():
+    name = info.filename
+    if not name or "\0" in name or "\\" in name or name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+      raise RuntimeError("Unsafe ZIP entry")
+    parts = [p for p in name.split("/") if p and p != "."]
+    if any(p == ".." for p in parts) or stat.S_ISLNK(info.external_attr >> 16):
+      raise RuntimeError("Unsafe ZIP entry")
+    if not parts:
+      continue
+    target = os.path.realpath(os.path.join(dest, *parts))
+    if target != dest and not target.startswith(dest + os.sep):
+      raise RuntimeError("ZIP escape blocked")
+    if info.is_dir():
+      os.makedirs(target, exist_ok=True)
+    else:
+      total += info.file_size
+      if total > 200 * 1024 * 1024:
+        raise RuntimeError("ZIP exceeds extracted size limit")
+      os.makedirs(os.path.dirname(target), exist_ok=True)
+      with zf.open(info, "r") as src, open(target, "wb") as dst:
+        while True:
+          chunk = src.read(65536)
+          if not chunk:
+            break
+          dst.write(chunk)
+PYEOF
   elif command -v bsdtar >/dev/null 2>&1; then
     bsdtar -xf "$ZIP_PATH" -C "$EXTRACT_DIR"
   elif command -v tar >/dev/null 2>&1 && tar --version 2>/dev/null | grep -qi bsdtar; then
@@ -1142,7 +1210,7 @@ else
 fi
 
 echo ""
-echo "[Rudex] Rudex v6.7.1 installed cleanly!"
+echo "[Rudex] Rudex v6.8.0 installed cleanly!"
 
 if [ "$WAS_RUNNING" -eq 1 ] && [ "$NO_RESTART" -eq 0 ] && ! is_inside_antigravity; then
   echo "[Rudex] Relaunching Antigravity..."

@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 const zlib = require("zlib");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1282,7 +1283,7 @@ async function buildChatExportArchive(options = {}) {
     includeFullLog = false,
     includeThinking = false,
     locale = "ru",
-    pluginVersion = "6.7.1",
+    pluginVersion = "6.8.0",
     outPath = "",
   } = options;
 
@@ -1696,6 +1697,192 @@ function shouldSkipReleaseEntry(entryName, isDir, relPath = "", includeDevFiles 
   return false;
 }
 
+function compactStudioStylesForSlimRelease(rawText) {
+  try {
+    const compacted = rawText.replace(
+      /(function buildStudioStyles\(\)\s*\{\s*return `)([\s\S]*?)(`;)/,
+      (_, head, css, tail) =>
+        head +
+        css
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/^[ \t]+/gm, "")
+          .replace(/[ \t]+$/gm, "")
+          .replace(/\n{2,}/g, "\n") +
+        tail
+    );
+    new vm.Script(compacted);
+    return compacted;
+  } catch {
+    return rawText;
+  }
+}
+
+function compactJsCodeLinesForSlimRelease(rawText) {
+  try {
+    let state = "code";
+    const exprDepths = [];
+    let braceDepth = 0;
+    const out = [];
+    let lineStart = true;
+    let segStart = 0;
+    let i = 0;
+    const n = rawText.length;
+    const flush = (end) => {
+      if (end > segStart) out.push(rawText.slice(segStart, end));
+    };
+    const REGEX_PREV_KEYWORDS = new Set(["return", "case", "await", "yield", "in", "of", "else", "do", "typeof", "void", "delete", "throw", "new", "instanceof"]);
+    const isRegexAfterCloseParen = (closeIdx) => {
+      let depth = 0;
+      let j = closeIdx;
+      while (j >= 0) {
+        const c = rawText.charCodeAt(j);
+        if (c === 41) depth += 1;
+        else if (c === 40) {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+        j -= 1;
+      }
+      if (depth !== 0) return false;
+      j -= 1;
+      while (j >= 0 && (rawText.charCodeAt(j) === 32 || rawText.charCodeAt(j) === 9 || rawText.charCodeAt(j) === 10 || rawText.charCodeAt(j) === 13)) j -= 1;
+      let endKw = j + 1;
+      while (j >= 0) {
+        const c = rawText.charCodeAt(j);
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || (c >= 48 && c <= 57)) j -= 1;
+        else break;
+      }
+      const kw = rawText.slice(j + 1, endKw);
+      return kw === "if" || kw === "while" || kw === "for" || kw === "with";
+    };
+    const isPrevIdentRegexKeyword = (endIdx) => {
+      let j = endIdx;
+      while (j >= 0) {
+        const c = rawText.charCodeAt(j);
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || (c >= 48 && c <= 57)) j -= 1;
+        else break;
+      }
+      const word = rawText.slice(j + 1, endIdx + 1);
+      if (!REGEX_PREV_KEYWORDS.has(word)) return false;
+      while (j >= 0 && (rawText.charCodeAt(j) === 32 || rawText.charCodeAt(j) === 9 || rawText.charCodeAt(j) === 10 || rawText.charCodeAt(j) === 13)) j -= 1;
+      return j < 0 || rawText.charCodeAt(j) !== 46;
+    };
+    while (i < n) {
+      if (lineStart && state === "code") {
+        let j = i;
+        while (j < n && (rawText.charCodeAt(j) === 32 || rawText.charCodeAt(j) === 9)) j += 1;
+        if (j < n && rawText.charCodeAt(j) === 47 && rawText.charCodeAt(j + 1) === 47) {
+          flush(i);
+          while (j < n && rawText.charCodeAt(j) !== 10) j += 1;
+          if (j < n && rawText.charCodeAt(j) === 10) j += 1;
+          i = segStart = j;
+          continue;
+        }
+        if (j < n && (rawText.charCodeAt(j) === 13 || rawText.charCodeAt(j) === 10)) {
+          flush(i);
+          i = segStart = j + (rawText.charCodeAt(j) === 13 && rawText.charCodeAt(j + 1) === 10 ? 2 : 1);
+          continue;
+        }
+        if (j > i) {
+          flush(i);
+          segStart = j;
+        }
+        i = j;
+        lineStart = false;
+      }
+      const ch = rawText.charCodeAt(i);
+      const next = rawText.charCodeAt(i + 1);
+      if (ch === 13 && next === 10) {
+        flush(i);
+        out.push("\n");
+        i += 2;
+        segStart = i;
+        if (state === "line") state = "code";
+        lineStart = true;
+        continue;
+      }
+      if (ch === 10) {
+        i += 1;
+        if (state === "line") state = "code";
+        lineStart = true;
+        continue;
+      }
+      lineStart = false;
+      if (state === "code") {
+        if (ch === 39) { state = "sq"; i += 1; continue; }
+        if (ch === 34) { state = "dq"; i += 1; continue; }
+        if (ch === 96) { state = "tpl"; i += 1; continue; }
+        if (ch === 47 && next === 47) { state = "line"; i += 2; continue; }
+        if (ch === 47 && next === 42) { state = "blk"; i += 2; continue; }
+        if (ch === 47) {
+          let k = i - 1;
+          while (k >= 0 && (rawText.charCodeAt(k) === 32 || rawText.charCodeAt(k) === 9 || rawText.charCodeAt(k) === 10)) k -= 1;
+          const prevCode = k >= 0 ? rawText.charCodeAt(k) : 0;
+          const prevCh = k >= 0 ? rawText[k] : "";
+          const canBeRegex =
+            !prevCode ||
+            "([{:;,=!?&|+-*~^%<>".includes(prevCh) ||
+            (prevCode === 41 && isRegexAfterCloseParen(k)) ||
+            (((prevCode >= 65 && prevCode <= 90) || (prevCode >= 97 && prevCode <= 122)) && isPrevIdentRegexKeyword(k));
+          if (canBeRegex) {
+            i += 1;
+            let inClass = false;
+            while (i < n && rawText.charCodeAt(i) !== 10) {
+              const rc = rawText.charCodeAt(i);
+              i += 1;
+              if (rc === 92 && i < n && rawText.charCodeAt(i) !== 10) { i += 1; continue; }
+              if (rc === 91) inClass = true;
+              else if (rc === 93) inClass = false;
+              else if (rc === 47 && !inClass) break;
+            }
+            continue;
+          }
+        }
+        if (ch === 123) {
+          braceDepth += 1;
+        } else if (ch === 125) {
+          if (exprDepths.length > 0 && exprDepths[exprDepths.length - 1] === braceDepth) {
+            exprDepths.pop();
+            state = "tpl";
+          }
+          braceDepth -= 1;
+        }
+        i += 1;
+      } else if (state === "sq") {
+        i += 1;
+        if (ch === 92 && i < n) i += 1;
+        else if (ch === 39) state = "code";
+      } else if (state === "dq") {
+        i += 1;
+        if (ch === 92 && i < n) i += 1;
+        else if (ch === 34) state = "code";
+      } else if (state === "tpl") {
+        if (ch === 92 && i + 1 < n) { i += 2; continue; }
+        if (ch === 96) { state = "code"; i += 1; continue; }
+        if (ch === 36 && next === 123) {
+          i += 2;
+          braceDepth += 1;
+          exprDepths.push(braceDepth);
+          state = "code";
+          continue;
+        }
+        i += 1;
+      } else if (state === "blk") {
+        i += 1;
+        if (ch === 42 && rawText.charCodeAt(i) === 47) { i += 1; state = "code"; }
+      } else {
+        i += 1;
+      }
+    }
+    flush(n);
+    const compacted = out.join("");
+    new vm.Script(compacted);
+    return compacted;
+  } catch {
+    return rawText;
+  }
+}
+
 function collectPluginReleaseEntries(repoRoot, opts = {}) {
   const resolvedRepo = path.resolve(repoRoot || path.resolve(__dirname, "..", "..", ".."));
   const prefix = typeof opts.prefix === "string" ? opts.prefix.replace(/^\/+|\/+$/g, "") : "rudex";
@@ -1783,6 +1970,17 @@ function collectPluginReleaseEntries(repoRoot, opts = {}) {
         if (!includeDevFiles && rel === "skills/rudex/resources/dictionary-ru.json") {
           const data = Buffer.from(JSON.stringify(JSON.parse(fs.readFileSync(full, "utf8"))));
           entries.push({ name: withPrefix(rel), data, size: data.length, mtime: st.mtime, executable: false });
+        } else if (!includeDevFiles && rel === "skills/rudex/resources/studio-styles.js") {
+          const data = Buffer.from(compactStudioStylesForSlimRelease(fs.readFileSync(full, "utf8")), "utf8");
+          entries.push({ name: withPrefix(rel), data, size: data.length, mtime: st.mtime, executable: false });
+        } else if (
+          !includeDevFiles &&
+          (rel === "skills/rudex/resources/studio-panel.js" ||
+            rel === "skills/rudex/resources/theme-engine.js" ||
+            rel === "skills/rudex/scripts/i18n-main.js")
+        ) {
+          const data = Buffer.from(compactJsCodeLinesForSlimRelease(fs.readFileSync(full, "utf8")), "utf8");
+          entries.push({ name: withPrefix(rel), data, size: data.length, mtime: st.mtime, executable: isExecutableEntryName(rel) });
         } else if (isSh) {
           const lfData = Buffer.from(fs.readFileSync(full, "utf8").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n"), "utf8");
           entries.push({

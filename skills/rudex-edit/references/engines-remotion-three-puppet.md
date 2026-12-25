@@ -117,8 +117,8 @@ Use these ONLY when the creative brief or reference explicitly needs them:
 - **WebGL / GLSL (`components/effects/WebGLPostPass.tsx` + `components/shaders/*.glsl`):** `radial_zoom_blur`, `liquid_warp` (`mirrorUV()`), `edge_chromatic`, `halftone_45` (`L6b`), `crt_scanline`. Never fake directional/radial blur with CSS `filter: blur()`.
 - **Three.js / `@remotion/three`:** Wrap inside `<ThreeCanvas width={width} height={height}>`, drive transforms and `AnimationMixer.setTime(frame / fps)` deterministically from `useCurrentFrame()`, and keep `EffectComposer` linear: `RenderPass → Bloom/SSAO → SMAAPass → OutputPass → FXAAPass`. Dispose geometries/materials/render targets on unmount.
 - **CapCut Desktop / After Effects Export (only when requested):**
-  Build a `<work>/project.json` motion spec (with `name`, `width`, `height`, `fps`, `audio` / `tracks` / `layers` — see `skills/rudex-pc/references/motion-studio.md`), then run:
+  Build a `<work>/project.json` motion spec (with `name`, `width`, `height`, `fps`, `audio_path` / `layers` / `texts` / `subtitles` — see `skills/rudex-pc/references/motion-studio.md`), then run:
   ```bash
-  node <EDIT_ROOT>/scripts/rudex-edit-cli.js export-capcut --spec <work>/project.json --out <work>/capcut-draft
+  node <EDIT_ROOT>/scripts/rudex-edit-cli.js export-capcut --spec <work>/project.json --drafts-dir <work>/capcut-drafts --name <draft-name>
   node <EDIT_ROOT>/scripts/rudex-edit-cli.js export-ae --spec <work>/project.json --out <work>/edit.jsx
   ```

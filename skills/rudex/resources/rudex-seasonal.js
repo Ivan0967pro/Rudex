@@ -557,7 +557,7 @@ function normalizeSeasonalModeConfig(raw, mode, defaults, palettes) {
   const uiStyle = uiRaw === "claude-code" || uiRaw === "codex" || uiRaw === "opencode" ? uiRaw : "antigravity";
   const pmRaw = typeof src.pileMode === "string" ? src.pileMode.trim().toLowerCase() : "";
   const validPm = pmRaw === "none" || pmRaw === "light" || pmRaw === "heavy" ? pmRaw : "";
-  const pileMode = validPm || (src.pile === false ? "none" : defaults.pileMode);
+  const pileMode = src.pile === false ? "none" : (validPm || defaults.pileMode);
   const pile = pileMode !== "none";
 
   return {
@@ -2098,7 +2098,7 @@ function createAutumnLeavesEngine(opts) {
       rR = parsePx(ocs.borderTopRightRadius, 0);
     }
     if (rL === 0 && rR === 0 && !ocs) {
-      const defR = config.uiStyle === "codex" ? 8 : (config.uiStyle === "opencode" ? 6 : 16);
+      const defR = config.uiStyle === "codex" ? 20 : (config.uiStyle === "opencode" ? 6 : 16);
       rL = defR;
       rR = defR;
     }
@@ -3235,7 +3235,8 @@ function createAutumnLeavesEngine(opts) {
       rot: rand(0, Math.PI * 2),
       // Gentle serene drift rotation prevents pixel-crawl shimmer on crisp crystalline snowflakes
       rotSpeed: kind === "crystal" ? rand(-0.28, 0.28) : 0,
-      shimmerPhase: rand(0, Math.PI * 2),
+      driftX: 0,
+      driftY: 0,
       spinExtra: 0,
       alphaScale: kind === "crystal" ? (0.58 + 0.40 * z) : (kind === "disc" ? (0.34 + 0.36 * z) : (0.34 + 0.56 * z)),
       age: randomY ? fadeInDur : 0,
@@ -3295,10 +3296,13 @@ function createAutumnLeavesEngine(opts) {
       baseTilt: rand(-0.45, 0.45),
       roll: rand(0, Math.PI * 2),
       rollSpeed: isTumbler ? rand(-2.1, 2.1) : rand(-0.42, 0.42),
-      pitch: rand(0, Math.PI * 2),
+      // Only tumbling leaves turn edge-on. Gliders rock around one face.
+      pitch: isTumbler ? rand(0, Math.PI * 2) : rand(-0.74, 0.74),
+      driftX: 0,
+      driftY: 0,
       pitchSpeed: (isTumbler ? rand(1.8, 3.2) : rand(0.75, 1.65)) * (Math.random() < 0.5 ? 1 : -1),
       canSettle: Math.random() < (0.72 + 0.20 * z),
-      alphaScale: 0.46 + 0.52 * z,
+      alphaScale: 0.50 + 0.49 * z,
       age: randomY ? fadeInDur : 0,
       fadeInDur,
       cursorTouch: 0,
@@ -3617,6 +3621,11 @@ function createAutumnLeavesEngine(opts) {
 
     const settled = createSettledLeaf(entry, lx, leaf.species, leaf.colorIdx, leaf.size, false, landingH);
     settled.isBack = Math.cos(leaf.pitch || 0) < -0.15;
+    // Blend from the actual impact pose even when the pile nudges
+    // the resting point away from an occupied spot.
+    settled.landX = leaf.x - FALL_PAD_X - settled.lx;
+    settled.landRoll = Math.atan2(Math.sin(leaf.roll - settled.roll), Math.cos(leaf.roll - settled.roll));
+    settled.landScale = Math.max(0.18, Math.abs(Math.cos(leaf.pitch)));
     entry.pile.push(settled);
 
     // Keep pile depth-sorted bottom-to-top so upper sunlit leaves layer cleanly over lower leaves
@@ -4190,7 +4199,8 @@ function createAutumnLeavesEngine(opts) {
     for (let i = 0; i < entry.pile.length; i += 1) {
       const p = entry.pile[i];
       if (p.alpha <= 0.01) continue;
-      const px = FALL_PAD_X + p.lx;
+      const landing = p.age < 0.38 ? 1 - smoothstep(0, 0.38, p.age) : 0;
+      const px = FALL_PAD_X + p.lx + (p.landX || 0) * landing;
       const bounce = p.age < 0.38
         ? -Math.abs(Math.sin((p.age / 0.38) * Math.PI)) * 2.0 * (1 - p.age / 0.38)
         : 0;
@@ -4219,8 +4229,8 @@ function createAutumnLeavesEngine(opts) {
         p.species,
         p.colorIdx,
         p.size,
-        p.roll + (p.wobble || 0) + breezeRustle,
-        p.squashY,
+        p.roll + (p.wobble || 0) + breezeRustle + (p.landRoll || 0) * landing,
+        p.squashY + ((p.landScale || p.squashY) - p.squashY) * landing,
         0,
         p.isBack,
         finalAlpha,
@@ -4230,6 +4240,31 @@ function createAutumnLeavesEngine(opts) {
   };
 
   // === Snow Step & Render ===
+
+  // Relax velocity toward the local airflow. Integrate the exponential
+  // response over the frame, so switching FPS does not change drag.
+  // Pointer and typing impulses remain separate from the ambient flow.
+  const driftParticle = (pt, airX, airY, response, decay, dt) => {
+    const follow = -Math.expm1(-response * dt);
+    const lost = -Math.expm1(-decay * dt);
+    const dx = airX - pt.driftX;
+    const dy = airY - pt.driftY;
+    pt.x += airX * dt - dx * (follow / response) + pt.vxExtra * (lost / decay);
+    pt.y += airY * dt - dy * (follow / response) + pt.vyExtra * (lost / decay);
+    pt.driftX += dx * follow;
+    pt.driftY += dy * follow;
+    pt.vxExtra *= 1 - lost;
+    pt.vyExtra *= 1 - lost;
+    return pt.driftY + pt.vyExtra;
+  };
+
+  const driftSpark = (sp, gravity, drag, dt) => {
+    const lost = -Math.expm1(-dt * drag);
+    sp.x += sp.vx * lost / drag;
+    sp.vx *= 1 - lost;
+    sp.y += (sp.vy + 0.5 * gravity * dt) * dt;
+    sp.vy += gravity * dt;
+  };
 
   const stepAndRenderSnowEntry = (entry, ctx, cw, ch, dpr, dt, staticOnly) => {
     const m = entry.metrics;
@@ -4338,22 +4373,14 @@ function createAutumnLeavesEngine(opts) {
         fl.rot += (fl.rotSpeed + (fl.spinExtra || 0)) * dt;
         fl.spinExtra = (fl.spinExtra || 0) * Math.exp(-dt * 2.4);
 
-        // Gentle spatially varying curl turbulence
-        const turbX = Math.sin(fl.y * 0.022 + simTime * 0.8 + fl.swayPhase * 0.3) * (4.5 + 6 * windNorm) * fl.z;
-        const turbY = Math.cos(fl.x * 0.016 - simTime * 0.55) * 2.4 * fl.z;
-
-        const vx =
-          gust * (18 + 34 * fl.z) +
-          Math.cos(fl.swayPhase) * fl.swayAmp +
-          turbX +
-          fl.vxExtra;
-        const vy =
-          fl.vy + turbY - entry.gustEnergy * 4.5 * fl.z + fl.vyExtra;
-
-        fl.x += vx * dt;
-        fl.y += vy * dt;
-        fl.vxExtra *= Math.exp(-dt * 2.2);
-        fl.vyExtra *= Math.exp(-dt * 2.2);
+        // Neighbouring flakes share eddies. Large crystals respond more
+        // slowly than fine powder, while each keeps its own gentle sway.
+        const wave = fl.y * 0.022 + fl.x * 0.009 + simTime * 0.8;
+        const turbX = Math.sin(wave) * (4.5 + 6 * windNorm) * fl.z;
+        const turbY = -Math.sin(wave) * 2.4 * fl.z;
+        const airX = gust * (18 + 34 * fl.z) + Math.cos(fl.swayPhase) * fl.swayAmp + turbX;
+        const airY = fl.vy + turbY - entry.gustEnergy * 4.5 * fl.z;
+        const vy = driftParticle(fl, airX, airY, 10 - 4 * fl.z, 2.2, dt);
 
         if (fl.fading) {
           fl.fadeOut += dt * (fl.fadeRate || 1.65);
@@ -4432,18 +4459,13 @@ function createAutumnLeavesEngine(opts) {
           entry.sparks.splice(i, 1);
           continue;
         }
-        sp.vy += 11 * dt;
-        sp.vx *= Math.exp(-dt * 1.5);
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
+        driftSpark(sp, 11, 1.5, dt);
       }
     }
 
     // === Snow Render Pass ===
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
-    ctx.imageSmoothingEnabled = true;
-    try { if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "low"; } catch (_e) {}
 
     const puffSprite = getSoftGlowSprite(snowTheme.puff, "snowpuff");
 
@@ -4529,6 +4551,11 @@ function createAutumnLeavesEngine(opts) {
 
   const stepAndRenderEntry = (entry, dt, staticOnly, frameNow) => {
     if (!entry.fallCanvas || !entry.visible) return;
+    const liveDpr = getDpr();
+    if (entry.lastDpr && entry.lastDpr !== liveDpr) {
+      entry.metricsDirty = true;
+      entry.cornerDirty = true;
+    }
     if (entry.metricsDirty) {
       applyEntryLayout(entry);
     } else if (entry.heightOnlyDirty) {
@@ -4583,7 +4610,15 @@ function createAutumnLeavesEngine(opts) {
     const cw = m.w + FALL_PAD_X * 2;
     const ch = getFallCanvasHeight();
     const dpr = getDpr();
-    const ctx = entry.fallCtx || (typeof entry.fallCanvas.getContext === "function" ? (entry.fallCtx = entry.fallCanvas.getContext("2d")) : null);
+    let ctx = entry.fallCtx;
+    if (!ctx && typeof entry.fallCanvas.getContext === "function") {
+      ctx = entry.fallCanvas.getContext("2d");
+      entry.fallCtx = ctx;
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        try { if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "low"; } catch (_e) {}
+      }
+    }
     if (!ctx) return;
 
     if (config.mode === "snow") {
@@ -4661,37 +4696,34 @@ function createAutumnLeavesEngine(opts) {
         const touched = lp ? applyCursorRepel(lf, lp, dt, true) : false;
         if (!touched && lf.cursorTouch) lf.cursorTouch = Math.max(0, lf.cursorTouch - dt * 0.24);
 
-        lf.pitch += (lf.pitchSpeed + (lf.spinExtra || 0) * 0.48 + Math.sin(lf.flutterPhase) * 0.32) * dt;
+        const flutter = Math.sin(lf.flutterPhase);
+        if (lf.isTumbler) {
+          lf.pitch += (lf.pitchSpeed + lf.spinExtra * 0.48 + flutter * 0.32) * dt;
+        } else {
+          const tilt = 0.82 * Math.sin(lf.swayPhase) + 0.29 * flutter + 0.1 * lf.pitchSpeed;
+          lf.pitch += (tilt - lf.pitch) * -Math.expm1(-5 * dt) + lf.spinExtra * 0.28 * dt;
+        }
         const cosP = Math.cos(lf.pitch);
         const flatFactor = Math.abs(cosP); // 1 = broad flat glide, 0 = thin edge-on slip
 
         const swayVx = Math.cos(lf.swayPhase) * lf.swayAmp * (0.56 + 0.58 * flatFactor);
-        const harmonicVx = Math.sin(lf.flutterPhase) * 4.5 * lf.z;
+        const harmonicVx = flutter * 4.5 * lf.z;
         const turbX = Math.sin(lf.y * 0.019 + simTime * 0.72) * (5 + 7 * windNorm) * lf.z;
 
-        const vx = gust * (22 + 44 * lf.z) + swayVx + harmonicVx + turbX + lf.vxExtra;
-        // Aerodynamic lift flare at each horizontal turn apex (briefly slows fall as leaf catches air!)
-        const apexLift = Math.pow(1 - Math.abs(Math.cos(lf.swayPhase)), 2) * flatFactor * 4.8 * lf.z;
-        const vy =
-          lf.vy * (0.68 + 0.60 * (1 - flatFactor)) -
-          apexLift -
-          entry.gustEnergy * 6 * lf.z +
-          lf.vyExtra;
+        const airX = gust * (22 + 44 * lf.z) + swayVx + harmonicVx + turbX;
+        const apexLift = (1 - Math.abs(Math.cos(lf.swayPhase))) ** 2 * flatFactor * 5.2 * lf.z;
+        const airY = lf.vy * (0.74 + 0.56 * (1 - flatFactor)) - apexLift - entry.gustEnergy * 6 * lf.z;
+        const vy = driftParticle(lf, airX, airY, 3.8 + 2.4 * flatFactor, 2.05, dt);
 
         if (lf.isTumbler || Math.abs(lf.spinExtra || 0) > 0.65) {
           lf.roll += (lf.rollSpeed + Math.sin(lf.swayPhase) * 0.55 + (lf.spinExtra || 0)) * dt;
         } else {
           // Graceful pendulum banking coupled to horizontal glide angle (no mechanical propeller spin!)
-          const bankTarget = (lf.baseTilt || 0) + Math.max(-0.92, Math.min(0.92, swayVx * 0.028 + gust * 0.24));
+          const bankTarget = (lf.baseTilt || 0) + Math.max(-0.92, Math.min(0.92, lf.driftX * 0.021 + lf.vxExtra * 0.009));
           const diff = Math.atan2(Math.sin(bankTarget - lf.roll), Math.cos(bankTarget - lf.roll));
           lf.roll += (diff * 2.8 + (lf.spinExtra || 0) + Math.sin(lf.flutterPhase) * 0.16) * dt;
         }
         lf.spinExtra = (lf.spinExtra || 0) * Math.exp(-dt * 2.3);
-
-        lf.x += vx * dt;
-        lf.y += vy * dt;
-        lf.vxExtra *= Math.exp(-dt * 2.05);
-        lf.vyExtra *= Math.exp(-dt * 2.05);
 
         if (lf.fading) {
           lf.fadeOut += dt * (lf.fadeRate || 1.5);
@@ -5014,10 +5046,7 @@ function createAutumnLeavesEngine(opts) {
           entry.sparks.splice(i, 1);
           continue;
         }
-        sp.vy += 12 * dt;
-        sp.vx *= Math.exp(-dt * 1.2);
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
+        driftSpark(sp, 12, 1.2, dt);
       }
     }
 
@@ -5036,7 +5065,7 @@ function createAutumnLeavesEngine(opts) {
         const edgeA = computeEdgeAlpha(d.x, d.y, d.r + 2, cw, ch);
         const spawnA = smoothstep(0, d.fadeInDur || 0.78, d.age === undefined ? 1 : d.age);
         const endA = d.fading ? (1 - smoothstep(0, 1, d.fadeOut || 0)) : 1;
-        const twinkle = 0.50 + 0.50 * Math.sin(d.phase * 1.6);
+        const twinkle = 0.66 + 0.24 * Math.sin(d.phase * 1.1);
         const a = d.alpha * edgeA * spawnA * endA * twinkle;
         if (a <= 0.01) continue;
         ctx.globalAlpha = a;
@@ -5512,8 +5541,10 @@ function createAutumnLeavesEngine(opts) {
     }
 
     const needResize = Boolean(entry.fallCanvas) && (!prevM ||
+      entry.lastDpr !== dpr ||
       entry.fallCanvas.width !== Math.round(cw * dpr) ||
       entry.fallCanvas.height !== Math.round(ch * dpr));
+    entry.lastDpr = dpr;
     if (needResize) {
       entry.fallCanvas.width = Math.round(cw * dpr);
       entry.fallCanvas.height = Math.round(ch * dpr);
@@ -5574,6 +5605,7 @@ function createAutumnLeavesEngine(opts) {
       cornerBlCanvas: null,
       cornerRimEl: null,
       cornerDpr: 0,
+      lastDpr: 0,
       cornerPaintDeferred: false,
       lastCornerBlOp: undefined,
       baseCardH: 0,
@@ -6058,6 +6090,10 @@ function createAutumnLeavesEngine(opts) {
         docHidden = !isVis;
         if (isVis && active && !destroyed) {
           targets.forEach((entry) => {
+            if (entry.lastDpr && entry.lastDpr !== getDpr()) {
+              entry.metricsDirty = true;
+              entry.cornerDirty = true;
+            }
             if (entry.fixedMode) entry.fixedPosDirty = true;
           });
           lastTickMs = 0;

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Rudex v6.7.1 -- Uninstaller for macOS & Linux (Restores Stock English UI)
+# Rudex v6.8.0 -- Uninstaller for macOS & Linux (Restores Stock English UI)
 # =============================================================================
 set -e
 
 echo "========================================================"
-echo "  Rudex v6.7.1 -- Uninstaller (Restore English UI)"
+echo "  Rudex v6.8.0 -- Uninstaller (Restore English UI)"
 echo "========================================================"
 echo ""
 
@@ -343,8 +343,8 @@ is_antigravity_running() {
 close_antigravity() {
   pkill -TERM -f "[s]herpa-onnx-online-websocket-server" 2>/dev/null || true
   if [ "$OS_TYPE" = "Darwin" ]; then
-    osascript -e 'tell application "Antigravity" to quit' 2>/dev/null || true
-    osascript -e 'tell application "Google Antigravity" to quit' 2>/dev/null || true
+    osascript -e 'if application "Antigravity" is running then tell application "Antigravity" to quit' 2>/dev/null || true
+    osascript -e 'if application "Google Antigravity" is running then tell application "Google Antigravity" to quit' 2>/dev/null || true
   else
     pkill -TERM -x "antigravity" 2>/dev/null || true
     pkill -TERM -x "Antigravity" 2>/dev/null || true

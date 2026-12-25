@@ -1187,6 +1187,9 @@ async function runCli(argv) {
   if (cmd === "export_capcut" || cmd === "export-capcut") {
     const specPath = args.spec || args.input || args.i;
     if (!specPath) throw new Error("Missing --spec <project.json>");
+    if (args.out || args.output || args.o) {
+      throw new Error("export-capcut does not accept --out/-o; use --drafts-dir <dir> and --name <draft-name> instead.");
+    }
     const res = exportCapCutDraft(specPath, {
       name: args.name,
       drafts_dir: args.drafts_dir,

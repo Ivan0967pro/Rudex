@@ -1602,7 +1602,9 @@ namespace WinPilot
                 for (int p = 0; p < pngs.Length; p++)
                 {
                     string fn = Path.GetFileName(pngs[p]) ?? "";
-                    if (fn.StartsWith("rudex_paint_art_", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (fn.StartsWith("rudex_paint_art_", StringComparison.OrdinalIgnoreCase) ||
+                        fn.StartsWith("rudex_paint_layer_", StringComparison.OrdinalIgnoreCase) ||
+                        fn.StartsWith("rudex_paint_draw_", StringComparison.OrdinalIgnoreCase)) continue;
                     all.Add(pngs[p]);
                 }
                 if (all.Count <= 16) return;

@@ -436,7 +436,7 @@ test("Manifest & hooks.json follow Rudex v5.0 safe hook architecture (no global 
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
   assert.equal(pkg.name, "rudex");
   assert.equal(pkg.displayName, "Rudex");
-  assert.equal(pkg.version, "6.7.1");
+  assert.equal(pkg.version, "6.8.0");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "updater-core.js")), "updater-core.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "thinking-translator.js")), "thinking-translator.js must exist");
   assert.ok(fs.existsSync(path.join(SCRIPTS_DIR, "agy-workshop.js")), "agy-workshop.js must exist");
@@ -724,7 +724,7 @@ test("Theme engine handles native light/dark, oklch, contrast, blur overscan, an
     },
   }, { hostIsLight: false });
   assert.ok(combinedCss.includes("--primary: #f59e0b"));
-  assert.ok(combinedCss.includes("--sidebar: rgba(10, 22, 20, 0.4)"));
+  assert.ok(combinedCss.includes("--sidebar: rgba(14, 34, 28, 0.4)"));
   assert.ok(combinedCss.includes("border-radius: 16px !important"));
 
   const css = buildThemeCss({
@@ -986,7 +986,7 @@ test("Studio styles and panel UI render without layout/CSS regressions and sync 
     assert.equal(appDockedHtml.includes("modal-sidebar"), false, "Docked drawer hides left sidebar for live canvas view");
     assert.ok(appDockedHtml.includes('data-action="set-message-style"'), "Surface subtab must expose message card style options");
 
-    // Single click on unpinned mini pill opens Studio immediately (no double-click required)
+    // Passive widget surfaces must never route to Studio, even after the drag debounce expires.
     panel.setOpen(false);
     assert.equal(modalMount.innerHTML, "");
     const fakePillTarget = doc.createElement("div");
@@ -994,7 +994,21 @@ test("Studio styles and panel UI render without layout/CSS regressions and sync 
     const rootEl = host && host.shadowRoot ? host.shadowRoot.querySelector(".studio-root") : null;
     rootEl.appendChild(fakePillTarget);
     rootEl.dispatchEvent({ type: "click", target: fakePillTarget });
-    assert.ok(modalMount.innerHTML.includes("modal-shell"), "Single click on unpinned mini pill must immediately open Rudex modal");
+    assert.equal(modalMount.innerHTML, "");
+    panel.setViewMode("medium");
+    const metric = doc.createElement("span");
+    metric.setAttribute("data-live", "tps");
+    fakePillTarget.appendChild(metric);
+    rootEl.dispatchEvent({ type: "click", target: metric });
+    assert.equal(modalMount.innerHTML, "", "Clicking TPS must not open settings");
+    assert.match(widgetMount.innerHTML, /data-action="to-mini"[^>]+aria-expanded="true"/);
+    const gear = doc.createElement("button");
+    gear.setAttribute("data-action", "open-settings");
+    fakePillTarget.appendChild(gear);
+    rootEl.dispatchEvent({ type: "click", target: gear, detail: 1 });
+    assert.equal(modalMount.innerHTML, "", "Release over gear without a matching press must not activate it");
+    rootEl.dispatchEvent({ type: "click", target: gear, detail: 0 });
+    assert.ok(modalMount.innerHTML.includes('data-section="tps"'), "Keyboard activation opens widget controls");
   } finally {
     panel.destroy();
     translator.destroy();
@@ -2848,7 +2862,7 @@ test("Independent app/studio/widget scaling, pinned hold-to-resize, zoom compens
 
     // Idle hover cursor on pinned widget & Studio grip must NOT be nwse-resize (only when .is-resizing is active)
     const stCss = buildStudioStyles();
-    assert.ok(stCss.includes(".widget-wrap.is-locked .mini-pill,\n    .widget-wrap.is-locked .med-card { cursor: pointer; }"));
+    assert.ok(stCss.includes(".widget-wrap.is-locked .mini-pill,\n    .widget-wrap.is-locked .med-card { cursor: default; }"));
     assert.ok(stCss.includes(".widget-wrap.is-resizing .mini-pill,\n    .widget-wrap.is-resizing .med-card {\n      cursor: nwse-resize;"));
     assert.ok(stCss.includes(".modal-shell.is-resizing .modal-resize-grip { cursor: nwse-resize;"));
 
@@ -2923,7 +2937,7 @@ test("Claude Code themes, fonts, Google Fonts loader, one-click suite, full UI c
   const ccLight = THEME_PRESETS.find((p) => p.id === "claude-code-light");
   const ccTerm = THEME_PRESETS.find((p) => p.id === "claude-terminal");
   assert.ok(ccDark && ccDark.vars.accentColor === "#d97757" && ccDark.vars.canvasBg === "#1f1e1d");
-  assert.ok(ccLight && ccLight.vars.accentColor === "#c15f3c" && ccLight.vars.canvasBg === "#f5f3ec" && ccLight.mode === "light");
+  assert.ok(ccLight && ccLight.vars.accentColor === "#b15233" && ccLight.vars.canvasBg === "#f5f3ec" && ccLight.mode === "light");
   assert.ok(ccTerm && ccTerm.vars.canvasBg === "#141413");
   assert.ok(GRADIENT_PRESETS.some((g) => g.id === "claude-ember"));
   assert.ok(GRADIENT_PRESETS.some((g) => g.id === "claude-parchment"));
@@ -2947,7 +2961,7 @@ test("Claude Code themes, fonts, Google Fonts loader, one-click suite, full UI c
   }, { hostIsLight: false });
   assert.ok(ccCss.includes("--background: #1f1e1d !important;"));
   assert.ok(ccCss.includes("--primary: #d97757 !important;"));
-  assert.ok(ccCss.includes("--card: #262624 !important;"));
+  assert.ok(ccCss.includes("--card: #2b2926 !important;"));
   assert.ok(ccCss.includes("--sidebar-background: #1a1918 !important;"));
   assert.ok(ccCss.includes('[data-rudex-bg-sidebar="1"]'));
   assert.ok(ccCss.includes('[data-rudex-bg-header="1"]'));
@@ -3091,7 +3105,7 @@ test("Claude Code themes, fonts, Google Fonts loader, one-click suite, full UI c
     root.dispatchEvent({ type: "click", target: ccLightBtn });
     assert.equal(root.getAttribute("data-theme"), "light");
     assert.equal(root.getAttribute("data-studio-theme"), "claude-light");
-    assert.equal(root.style.getPropertyValue("--rx-accent"), "#c15f3c");
+    assert.equal(root.style.getPropertyValue("--rx-accent"), "#b15233");
     assert.equal(root.style.getPropertyValue("--rx-theme-bg"), "#f5f3ec");
 
     // Switch to Appearance -> Text and click Claude Editorial font pairing
@@ -3276,7 +3290,7 @@ test("Theme engine v4.4.7: wallpaper + Claude Code preserves terracotta accents,
   assert.ok(css.includes('[data-rudex-bg-fade="1"]'), "Wallpaper CSS must clear [data-rudex-bg-fade='1'] fade bars");
   assert.ok(css.includes('[data-rudex-theme-composer="1"]'), "Wallpaper CSS must style [data-rudex-theme-composer='1']");
   assert.ok(css.includes("z-index: 30 !important;"), "Header must stay elevated above scrolling agent responses");
-  assert.ok(css.includes("color: #da7756 !important;"), "Claude Terminal links under wallpaper must remain terracotta (#da7756)");
+  assert.ok(css.includes("color: #ee956e !important;"), "Claude Terminal links under wallpaper must remain terracotta (#ee956e)");
   assert.equal(css.includes("color: #7cb3ff !important;"), false, "Claude Terminal under wallpaper must not revert links to blue #7cb3ff");
   assert.equal(css.includes("color: #f8fafc !important;"), false, "Claude Terminal under wallpaper must preserve terracotta inline code");
 
@@ -4411,6 +4425,13 @@ test("Docked-by-default mini-widget & limits widget, floating switch, corner/fon
       true,
       false
     );
+    for (const layout of ["bars", "card", "pill", "inline-header"]) {
+      const lw = v5Core.rv5NormalizeLimitsWidget({ enabled: true, layout });
+      assert.equal(lw.layout, layout);
+      const html = v5Core.rv5BuildLimitsWidgetHtml(lw, {}, "", true);
+      assert.equal((html.match(/data-action="open-limits-widget-settings"/g) || []).length, 1);
+      assert.ok(html.includes('data-action="toggle-limits-view" aria-expanded="' + (layout === "bars" || layout === "card") + '"'));
+    }
     assert.ok(dockedLimHtml.includes("is-docked-ui"), "Pinned limits widget must render with is-docked-ui class");
     assert.ok(dockedLimHtml.includes("var(--rx-theme-surface"), "Limits widget must adapt background to active theme surface");
     assert.ok(dockedLimHtml.includes('data-action="toggle-limits-pin"'), "Limits widget must expose quick dock/float pin button");
@@ -7769,6 +7790,10 @@ test("Perf & Cache Engine: optimal LS tuning, prompt cache metrics, safe cache c
     fs.utimesSync(orphanTmp, tenMinAgo, tenMinAgo);
     const expiredEdit = path.join(userDataDir, "studio_live_edits", "expired", "old.json");
     fs.writeFileSync(expiredEdit, '{"old":1}');
+    const twentyFiveHoursAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    fs.utimesSync(expiredEdit, twentyFiveHoursAgo, twentyFiveHoursAgo);
+    const freshExpiredEdit = path.join(userDataDir, "studio_live_edits", "expired", "fresh.json");
+    fs.writeFileSync(freshExpiredEdit, '{"fresh":1}');
     const activeQueued = path.join(userDataDir, "studio_live_edits", "queue", "live.json");
     fs.writeFileSync(activeQueued, '{"active":1}');
 
@@ -7811,7 +7836,8 @@ test("Perf & Cache Engine: optimal LS tuning, prompt cache metrics, safe cache c
     assert.equal(fs.existsSync(path.join(userDataDir, "Cookies")), true, "Cookies MUST NEVER be deleted");
     assert.equal(fs.existsSync(path.join(userDataDir, "agy_studio_settings.json")), true, "Studio settings MUST NEVER be deleted");
     assert.equal(fs.existsSync(activeQueued), true, "Active queued live edit MUST NOT be deleted");
-    assert.equal(fs.existsSync(expiredEdit), false, "Expired live edit must be purged");
+    assert.equal(fs.existsSync(expiredEdit), false, "Expired live edit (>=24h) must be purged");
+    assert.equal(fs.existsSync(freshExpiredEdit), true, "Recent expired live edit (<24h) must be preserved");
     assert.equal(fs.existsSync(orphanTmp), false, "Orphaned .tmp file must be purged");
 
     // Run stale app_storage.json pruning
@@ -11516,7 +11542,7 @@ test("Upgrade & Migration Safety (v4.x / v5.0.x -> v5.5.6): preserves every user
 
   // 1) Version consistency check across plugin.json & installers
   const pkg = JSON.parse(fsLocal.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pkg.version, "6.7.1", "plugin.json must be bumped to 6.7.1");
+  assert.equal(pkg.version, "6.8.0", "plugin.json must be bumped to 6.8.0");
 
   // 2) Full legacy v4.x + v5.0.x settings, quota, and drafts migration test
   const tmpDir = fsLocal.mkdtempSync(path.join(osLocal.tmpdir(), "rudex-upgrade-55-"));
@@ -14774,7 +14800,7 @@ test("Rudex v5.9.0 Zero-Quota & Refresh Reliability + Safe Upgrade Migration (v5
 
   // 5) Manifest version bump & updater-core integrity check
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
-  assert.equal(pluginManifest.version, "6.7.1", "plugin.json must be bumped to 6.7.1");
+  assert.equal(pluginManifest.version, "6.8.0", "plugin.json must be bumped to 6.8.0");
   const updaterCore = require("../skills/rudex/scripts/updater-core");
   assert.equal(updaterCore.compareSemver("6.0.0", "5.9.0") > 0, true, "Updater semver must recognize 6.0.0 > 5.9.0");
 });
@@ -15409,11 +15435,11 @@ test("Rudex v5.9.0 audit fixes: run_command PreToolUse gating, opt-in webSearchF
   const skillMd = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8");
   assert.ok(skillMd.includes("Ctrl+Alt+L") && skillMd.includes("Ctrl+Alt+P"), "SKILL.md must list accurate default hotkeys");
   assert.equal(skillMd.includes("Ctrl+Shift+L"), false, "SKILL.md must not list outdated Ctrl+Shift+L hotkey");
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.7.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.7.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.7.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.7.1"));
-  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.7.1"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Install-Rudex.cmd"), "utf8").includes("Rudex v6.8.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "Uninstall-Rudex.cmd"), "utf8").includes("Rudex v6.8.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8").includes("Rudex v6.8.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8").includes("Rudex v6.8.0"));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, "uninstall.sh"), "utf8").includes("Rudex v6.8.0"));
 });
 
 test("Rudex v5.9.1 chat-audit fixes: operator-safe webSearchFreshness, subagent live-edit mirroring & Queue-mode detection, and clean background-safe rudex_pc capture", async () => {
@@ -19132,7 +19158,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   // 6) release.js readiness + archive verification (pure LF .sh scripts, SHA256SUMS.txt, EOCD commit SHA)
   const readiness = releaseMod.validateReleaseReadiness(REPO_ROOT);
   assert.equal(readiness.ok, true, `Release readiness failed: ${readiness.errors.join("; ")}`);
-  assert.equal(readiness.version, "6.7.1");
+  assert.equal(readiness.version, "6.8.0");
 
   const builtRel = await releaseMod.buildAndVerifyReleaseArtifacts({
     repoRoot: REPO_ROOT,
@@ -19140,7 +19166,7 @@ test("Rudex v6.0.1: bundler/old-Antigravity resilience, legacy shell ASAR safety
   });
   try {
     assert.equal(builtRel.ok, true);
-    assert.equal(builtRel.zipName, "rudex-v6.7.1.zip");
+    assert.equal(builtRel.zipName, "rudex-v6.8.0.zip");
     assert.ok(fs.existsSync(builtRel.zipPath) && builtRel.sizeBytes > 100000);
     assert.ok(fs.existsSync(builtRel.sumsPath));
     assert.equal(updaterCore.verifyFileSha256(builtRel.zipPath, builtRel.sha256).ok, true);
@@ -20955,7 +20981,7 @@ test("Rudex v6.1.0 Popover Full Visibility, Crisp 4K Screenshot Annotator, Local
   const pcEn = v5Ui.rv5RenderPcControlTabHtml({ isRu: false, platform: "darwin", pcControl: { enabled: true } });
   assert.ok(pcEn.includes("Strictly supplements native agent tools") && pcEn.includes("CapCut") && pcEn.includes("macOS"), "EN PC Control tab must describe supplement-only scope & platform");
   const readmeRaw = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
-  assert.ok((readmeRaw.includes("## What's New in v6.7.1") || readmeRaw.includes("## Что нового в v6.7.1")) && readmeRaw.includes("version-6.7.1"), "README.md must include v6.7.1 badge and changelog");
+  assert.ok((readmeRaw.includes("## What's New in v6.8.0") || readmeRaw.includes("## Что нового в v6.8.0")) && readmeRaw.includes("version-6.8.0"), "README.md must include v6.8.0 badge and changelog");
 });
 
 test("Rudex v6.1.0 Complete Voice Overhaul — Mendel Rework Lock, Pre-Attached WS, gRPC-Web Framing, Orphan-Sweep Guard, App Storage Sync & Voice Memo Live Edit", async () => {
@@ -25808,7 +25834,7 @@ test("v6.2.0 Final Polish Regressions", async () => {
     }
   }
 
-  // 10) studio-panel.js & theme-engine.js: 0 unlabeled role="switch", 0 unhandled data-action, dynamicRulesCount fallback 508, tePickContrastFg optimal across all 19 themes, teValidMediaUrl rejecting %2e / >240
+  // 10) studio-panel.js & theme-engine.js: 0 unlabeled role="switch", 0 unhandled data-action, dynamicRulesCount fallback 508, tePickContrastFg optimal across all 26 themes, teValidMediaUrl rejecting %2e / >240
   {
     const spSrc = fs.readFileSync(path.join(RES_DIR, "studio-panel.js"), "utf8");
     const v5uSrc = fs.readFileSync(path.join(RES_DIR, "rudex-v5-ui.js"), "utf8");
@@ -25832,7 +25858,7 @@ test("v6.2.0 Final Polish Regressions", async () => {
     const teSandbox = { module: { exports: {} }, exports: {} };
     vm.runInNewContext(`${teSrc}\n;globalThis.__probe = { tePickContrastFg, teRelativeLuminance, teValidMediaUrl };`, teSandbox);
     const { tePickContrastFg, teRelativeLuminance, teValidMediaUrl } = teSandbox.__probe;
-    assert.equal(te.THEME_PRESETS.length, 19, "Expected 19 THEME_PRESETS");
+    assert.equal(te.THEME_PRESETS.length, 26, "Expected 26 THEME_PRESETS");
     const cr = (a, b) => {
       const l1 = teRelativeLuminance(a);
       const l2 = teRelativeLuminance(b);
@@ -26433,7 +26459,9 @@ test("v6.3.0 Post-update What's New card, Main-World media script syntax, and de
   }
   assert.equal(spSrc.includes('<div class="quota-table-wrap">'), false, "Limits tab must omit noisy per-chat/model quota table dump");
   assert.equal(spSrc.includes('<div class="rx-screen-map"'), false, "Screen & Composer tab must omit redundant overlay map diagram");
-  assert.equal(spSrc.includes('<div class="uistyle-live-stage"'), false, "UI Style tab must omit redundant fake mini-chat preview");
+  assert.match(spSrc, /class="uistyle-live-stage"[^>]*data-live="uiStyleStage"/, "UI Style tab must render restored live preview stage");
+  assert.match(spSrc, /class="layer-pill-key"[^>]*>\$\{escHtml\(isRu \? "Тема:" : "Theme:"\)\}<\/span>/, "Layer strip must label Theme chip clearly");
+  assert.match(spSrc, /class="layer-pill-key"[^>]*>\$\{escHtml\(isRu \? "Стиль UI:" : "UI Style:"\)\}<\/span>/, "Layer strip must label UI Style chip clearly");
 });
 
 test("141) Widget indicator customization (S/M/Limits), OS default locale auto-detection & orphaned tail live-edit flush", async () => {
@@ -28518,7 +28546,7 @@ test("v6.3.3 Widget clickability under Electron customWindowControls: app-region
     emitWin({ type: "pointerup", pointerId: 7 });
     assert.deepEqual(releaseLog, [], "Releasing uncaptured short pointerdown must NOT call releasePointerCapture");
     root.dispatchEvent({ type: "click", target: bodyEl });
-    assert.ok(host.shadowRoot.querySelector(".modal-mount").innerHTML.length > 0, "Clicking pinned widget body must open Studio modal");
+    assert.equal(host.shadowRoot.querySelector(".modal-mount").innerHTML, "", "Pinned widget data must be passive");
     panel.setOpen(false);
 
     // Long-press >= 450ms captures pointer only once resize arms, then releases safely
@@ -28544,6 +28572,9 @@ test("v6.3.3 Widget clickability under Electron customWindowControls: app-region
     assert.deepEqual(captureLog, [11], "Crossing floating drag threshold must acquire pointer capture");
     emitWin({ type: "pointerup", pointerId: 11 });
     assert.deepEqual(releaseLog, [11], "Ending floating drag must release acquired pointer capture");
+
+    root.dispatchEvent({ type: "click", target: dragBody });
+    assert.equal(host.shadowRoot.querySelector(".modal-mount").innerHTML, "", "Trailing drag click must stay passive");
 
     // 6) Seasonal pause attributes & transient .is-opening class on centered modal vs right appearance drawer
     let wakeEvents = 0;
@@ -33357,7 +33388,7 @@ test("v6.7.0 narrow split-pane left-clipping fix (seasonal overhang clamp + scro
   assert.equal(parseInt(wide.snap.width, 10), 720 + 192, "Wide pane preserves full 96px side overhang");
   assert.equal(wide.snap.canvasMarginLeft, "", "Wide pane does not offset inner canvas");
 
-  // 3) Theme CSS narrow-pane adaptation across ALL 4 UI styles + ALL 19 themes + WCV opaque html:root --background under wallpaper
+  // 3) Theme CSS narrow-pane adaptation across ALL 4 UI styles + ALL 26 themes + WCV opaque html:root --background under wallpaper
   for (const stylePreset of ["antigravity", "claude-code", "codex", "opencode"]) {
     const css = buildThemeCss({
       presetId: "claude-code-dark",
@@ -33368,7 +33399,7 @@ test("v6.7.0 narrow split-pane left-clipping fix (seasonal overhang clamp + scro
     assert.ok(css.includes("html:root, html:root.dark"), `${stylePreset} wallpaper CSS must keep opaque --background on html:root for v2.43.0 WCV sync`);
     assert.ok(css.includes("overflow-wrap: anywhere"), `${stylePreset} must wrap long inline tokens inside narrow panes`);
   }
-  assert.equal(THEME_PRESETS.length, 19);
+  assert.equal(THEME_PRESETS.length, 26);
 
   // 4) Tailwind v4 oklch(0.145 0 none) dark header box parsing + healNarrowPaneScrollTrap
   const { doc: tDoc, win: tWin } = createMockDom();
@@ -33600,6 +33631,339 @@ test("v6.7.1 hotfix: Win11 lag remediation (O(1) class selectors, zero global di
     assert.equal(savedProfile && savedProfile.subagents, "off", "Second click toggles subagents to off");
     assert.ok(dockMount.className.includes("is-pop-settled"), "Toggling subagents to off must keep is-pop-settled without flickering");
     assert.equal(dockMount.style.left, initialLeft, "Open Tools popover must remain pixel-locked on subagents=off");
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("v6.7.2 fix: 1920x1080 right aux/side panel header parity, zero win-ctrl-wrap clobber & composer/model-selector overflow guards", () => {
+  const { buildThemeCss, createThemeEngine } = require(path.join(RES_DIR, "theme-engine.js"));
+
+  // 1) CSS emits [data-side-panel-header] parity across solid, glass, custom-sidebar, and wallpaper modes,
+  //    guards [data-rudex-win-ctrl-wrap="1"] against clearing promoted header bars, and never emits global div:has(> toggle-aux/maximize)
+  for (const cfg of [
+    { presetId: "claude-code-dark" },
+    { presetId: "liquid-glass", messageStyle: "glass" },
+    { presetId: "native", customSidebarBg: "#1b1a19" },
+    { presetId: "claude-code-dark", wallpaper: { type: "gradient", gradientPreset: "aurora" } },
+  ]) {
+    const css = buildThemeCss(cfg, { hostIsLight: false });
+    assert.ok(css.includes("[data-side-panel-header]"), `Side panel header must be styled for ${cfg.presetId}`);
+    assert.ok(!css.includes('div:has(> [data-testid="toggle-aux-sidebar"])'), "Must keep zero global div:has(> toggle-aux-sidebar)");
+    assert.ok(!css.includes('div:has(> [data-testid="toggle-maximize-pane"])'), "Must keep zero global div:has(> toggle-maximize-pane)");
+  }
+  const glassCss = buildThemeCss({ presetId: "liquid-glass", messageStyle: "glass" }, { hostIsLight: false });
+  assert.ok(
+    glassCss.includes('[data-rudex-win-ctrl-wrap="1"]:not([data-rudex-bg-header="1"]):not([data-main-content-header="true"]):not([data-side-panel-header])'),
+    "Glass no-wallpaper mode must not clear promoted header bars via data-rudex-win-ctrl-wrap"
+  );
+  const wpCss = buildThemeCss({ presetId: "claude-code-dark", wallpaper: { type: "gradient", gradientPreset: "aurora" } }, { hostIsLight: false });
+  assert.ok(
+    wpCss.includes('[data-rudex-win-ctrl-wrap="1"]:not([data-rudex-bg-header="1"]):not([data-main-content-header="true"]):not([data-side-panel-header])'),
+    "Wallpaper mode must not clear promoted header bars via data-rudex-win-ctrl-wrap"
+  );
+
+  // 2) 1920x1080 right aux/side panel header (< 0.35 * vw) gets data-rudex-bg-header="1" without clobbering win-ctrl-wrap or window-controls-reserve
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1920;
+  win.innerHeight = 1080;
+
+  const mainHdr = doc.createElement("div");
+  mainHdr.setAttribute("data-main-content-header", "true");
+  mainHdr.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1505, bottom: 46, width: 1245, height: 46 });
+
+  const rightPane = doc.createElement("div");
+  rightPane.getBoundingClientRect = () => ({ left: 1505, top: 0, right: 1920, bottom: 1080, width: 415, height: 1080 });
+
+  const rightHdr = doc.createElement("div");
+  rightHdr.getBoundingClientRect = () => ({ left: 1505, top: 0, right: 1920, bottom: 46, width: 415, height: 46 });
+
+  const ctrlWrap = doc.createElement("div");
+  ctrlWrap.getBoundingClientRect = () => ({ left: 1756, top: 10, right: 1834, bottom: 38, width: 78, height: 28 });
+  const maxBtn = doc.createElement("button");
+  maxBtn.setAttribute("data-testid", "toggle-maximize-pane");
+  maxBtn.getBoundingClientRect = () => ({ left: 1760, top: 12, right: 1788, bottom: 36, width: 28, height: 24 });
+  const auxBtn = doc.createElement("button");
+  auxBtn.setAttribute("data-testid", "toggle-aux-sidebar");
+  auxBtn.getBoundingClientRect = () => ({ left: 1796, top: 12, right: 1824, bottom: 36, width: 28, height: 24 });
+  ctrlWrap.appendChild(maxBtn);
+  ctrlWrap.appendChild(auxBtn);
+
+  const winReserve = doc.createElement("div");
+  winReserve.setAttribute("data-testid", "window-controls-reserve");
+  winReserve.getBoundingClientRect = () => ({ left: 1848, top: 10, right: 1920, bottom: 38, width: 72, height: 28 });
+
+  rightHdr.appendChild(ctrlWrap);
+  rightHdr.appendChild(winReserve);
+
+  const sideBody = doc.createElement("div");
+  sideBody.setAttribute("data-side-panel-body", "true");
+  sideBody.getBoundingClientRect = () => ({ left: 1505, top: 46, right: 1920, bottom: 1080, width: 415, height: 1034 });
+
+  rightPane.appendChild(rightHdr);
+  rightPane.appendChild(sideBody);
+  doc.body.appendChild(mainHdr);
+  doc.body.appendChild(rightPane);
+
+  win.getComputedStyle = (el) => {
+    if (el === rightHdr) {
+      return { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", borderBottomWidth: "1px", borderBottomColor: "rgba(255, 255, 255, 0.08)", position: "relative", overflowY: "visible" };
+    }
+    if (el === ctrlWrap || el === winReserve) {
+      return { backgroundColor: "rgb(26, 25, 24)", backgroundImage: "none", position: "relative", overflowY: "visible" };
+    }
+    return { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", position: "static", overflowY: "visible" };
+  };
+  doc.elementsFromPoint = (x, y) => {
+    if (y <= 46 && x >= 1505) return x >= 1848 ? [winReserve, rightHdr, rightPane] : [ctrlWrap, rightHdr, rightPane];
+    if (y <= 46 && x >= 260) return [mainHdr];
+    return [];
+  };
+
+  const te = createThemeEngine({ document: doc, window: win });
+  try {
+    te.apply({ presetId: "claude-code-dark" });
+    assert.equal(rightHdr.getAttribute("data-rudex-bg-header"), "1", "1920x1080 right aux pane header (< 0.35 * vw) must receive data-rudex-bg-header=1");
+    assert.equal(ctrlWrap.getAttribute("data-rudex-win-ctrl-wrap"), "1", "Aux/maximize toggle wrapper must still receive data-rudex-win-ctrl-wrap=1");
+    assert.equal(ctrlWrap.getAttribute("data-rudex-header-surface"), null, "win-ctrl-wrap must NOT be clobbered with data-rudex-header-surface=clean");
+    assert.equal(winReserve.getAttribute("data-rudex-header-surface"), null, "window-controls-reserve must NOT be clobbered with data-rudex-header-surface=clean");
+    assert.equal(sideBody.getAttribute("data-rudex-bg-header"), null, "Side panel body must never be marked as header");
+
+    te.apply({ presetId: "native" });
+    assert.equal(rightHdr.getAttribute("data-rudex-bg-header"), null, "Native preset must clear right aux pane data-rudex-bg-header");
+    assert.equal(ctrlWrap.getAttribute("data-rudex-win-ctrl-wrap"), null, "Native preset must clear data-rudex-win-ctrl-wrap");
+  } finally {
+    te.destroy();
+  }
+
+  // 3) Composer multiline overflow guard (claude-code) & single-line model-selector-trigger truncation guard (all 4 UI styles)
+  const ccCss = buildThemeCss({ presetId: "claude-code-dark", uiStyle: { preset: "claude-code", composer: "claude-code", chat: "claude-code", modelSelector: "claude-code" } }, { hostIsLight: false });
+  assert.ok(ccCss.includes("overflow-y: auto !important;") && ccCss.includes("overflow-x: hidden !important;"), "Claude Code composer editor must scroll vertically instead of overflowing onto the toolbar");
+  assert.ok(ccCss.includes("flex-shrink: 0 !important;") && ccCss.includes("height: 32px !important;") && ccCss.includes("max-height: 32px !important;"), "Claude Code toolbar must remain non-shrinking at 32px");
+  for (const styleId of ["antigravity", "claude-code", "codex", "opencode"]) {
+    const css = buildThemeCss({ presetId: "claude-code-dark", uiStyle: { preset: styleId, composer: styleId, chat: styleId, modelSelector: styleId } }, { hostIsLight: false });
+    assert.ok(
+      css.includes(':where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"], [data-rudex-comp-mode="1"])') &&
+      css.includes("white-space: nowrap !important;") &&
+      css.includes("overflow-x: clip !important;") &&
+      css.includes("overflow-y: visible !important;") &&
+      css.includes("text-box-trim: none !important;") &&
+      css.includes("line-height: 1.4 !important;"),
+      `UI style "${styleId}" must keep model-selector-trigger single-line without clipping Cyrillic ascenders/descenders (й/р)`
+    );
+    assert.ok(
+      css.includes(':where([data-testid="model-selector-trigger"], [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] [data-rudex-comp-model="1"]) :where(span, div)'),
+      `UI style "${styleId}" must unclip nested span/div inside model-selector-trigger`
+    );
+  }
+});
+
+test("v6.7.2 Studio UX: optional closeAfterApply window toggle & unified top-center floating toast (zero modal overlap)", async () => {
+  const { buildStudioStyles } = require(path.join(RES_DIR, "studio-styles.js"));
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+
+  // 1) CSS uses unified top-center .rx-floating-toast with icon badge and removes overlapping .modal-global-toast & bare .studio-toast-pill
+  const css = buildStudioStyles();
+  assert.ok(css.includes(".rx-floating-toast {") && css.includes("top: 14px;") && css.includes(".rx-floating-toast::before {"), "Studio CSS must style top-center .rx-floating-toast with status icon");
+  assert.ok(!css.includes(".modal-global-toast {"), "Overlapping bottom .modal-global-toast must be removed");
+  assert.ok(!css.includes(".studio-toast-pill {"), "Bare inline .studio-toast-pill in Appearance footer must be removed");
+
+  // 2) Backend sanitizer defaults closeAfterApply=false and persists true
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-close-apply-"));
+  try {
+    const i18n = loadI18nMainFresh(tmpDir);
+    i18n.registerI18nIpc();
+    const defS = i18n.loadStudioSettings();
+    assert.equal(defS.studioUi.closeAfterApply, false, "closeAfterApply must default to false");
+    const saved = i18n.saveStudioSettings({ studioUi: { closeAfterApply: true } });
+    assert.equal(saved.studioUi.closeAfterApply, true, "closeAfterApply=true must persist via backend sanitizer");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3) Live Studio panel: toggle in Settings -> Rudex Window, keep open when false, close & keep toast visible when true
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1920;
+  win.innerHeight = 1080;
+  let storedSettings = { studioUi: { closeAfterApply: false } };
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    initialLocale: "ru",
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        if (ch === "agy-studio:get-state") return { locale: "ru", chatKey: "__new__", settings: storedSettings };
+        if (ch === "agy-studio:save-settings") {
+          storedSettings = Object.assign({}, storedSettings, payload || {});
+          if (payload && payload.studioUi) {
+            storedSettings.studioUi = Object.assign({}, (storedSettings.studioUi || {}), payload.studioUi);
+          }
+          return { ok: true, settings: storedSettings };
+        }
+        return { ok: true };
+      },
+      on: () => {},
+      removeListener: () => {},
+    },
+  });
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 20));
+    const shadow = doc.getElementById("rudex-studio-host").shadowRoot;
+    const rootNode = shadow.querySelector(".studio-root");
+    const floatToast = shadow.querySelector(".rx-floating-toast");
+    assert.ok(floatToast, "Unified .rx-floating-toast mount must exist");
+
+    // Open Settings -> Rudex Window and verify switch is rendered off by default
+    panel.setOpen(true, { tab: "settings", subTab: "studio" });
+    const modalMount = shadow.querySelector(".modal-mount");
+    assert.ok(modalMount.innerHTML.includes('data-action="toggle-close-after-apply"'), "Settings -> Rudex Window must render toggle-close-after-apply switch");
+    assert.ok(!modalMount.innerHTML.includes("modal-global-toast"), "Modal must not mount overlapping .modal-global-toast");
+
+    // Open Appearance and click Apply while closeAfterApply=false -> stays open + toast renders in .rx-floating-toast
+    panel.setOpen(true, { tab: "appearance", appSubTab: "theme" });
+    const clickAction = (act) => {
+      const btn = { nodeType: 1, getAttribute: (a) => (a === "data-action" ? act : null), closest: (s) => (s === "[data-action]" ? btn : null) };
+      rootNode.dispatchEvent({ type: "click", target: btn, preventDefault() {}, stopPropagation() {} });
+    };
+    clickAction("apply-appearance");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(modalMount.innerHTML.includes("modal-shell"), "With closeAfterApply=false, Apply must keep Studio window open");
+    assert.ok(floatToast.textContent.includes("Оформление сохранено"), "Apply toast must render in unified .rx-floating-toast while modal is open");
+
+    // Enable closeAfterApply via switch -> Apply must close modal AND keep toast visible
+    panel.setOpen(true, { tab: "settings", subTab: "studio" });
+    clickAction("toggle-close-after-apply");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(storedSettings.studioUi.closeAfterApply, true, "Clicking toggle-close-after-apply must persist closeAfterApply=true");
+
+    panel.setOpen(true, { tab: "appearance", appSubTab: "theme" });
+    clickAction("apply-appearance");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(modalMount.innerHTML, "", "With closeAfterApply=true, Apply must close Studio window");
+    assert.ok(floatToast.textContent.includes("Оформление сохранено"), "Unified .rx-floating-toast must stay visible after auto-closing Studio");
+  } finally {
+    panel.destroy();
+  }
+});
+
+test("Rudex Native Antigravity 2.43+ Locale Sync (agy.locale live 2-way sync + startup reconciliation)", async () => {
+  const { buildStudioStyles } = require(path.join(RES_DIR, "studio-styles.js"));
+  const { createStudioPanel } = require(path.join(RES_DIR, "studio-panel.js"));
+
+  // 1) Main process syncHostLocalePreference writes agy.locale & dismisses auto-locale banner while preserving unrelated keys & explicit non-RU locales
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-host-locale-"));
+  try {
+    const appStoragePath = path.join(tmpDir, "app_storage.json");
+    fs.writeFileSync(appStoragePath, JSON.stringify({ "unrelated.key": "keep-me" }), "utf8");
+    const i18nMain = loadI18nMainFresh(tmpDir);
+
+    const resEn = i18nMain.syncHostLocalePreference("en", { userDataDir: tmpDir });
+    assert.equal(resEn.ok, true);
+    assert.equal(resEn.changed, true);
+    let saved = JSON.parse(fs.readFileSync(appStoragePath, "utf8"));
+    assert.equal(saved["agy.locale"], "en");
+    assert.equal(saved["agy.i18n.autoLocaleBannerDismissed"], "true");
+    assert.equal(saved["unrelated.key"], "keep-me", "Unrelated app_storage.json keys must be preserved");
+
+    const resRu = i18nMain.syncHostLocalePreference("ru", { userDataDir: tmpDir });
+    assert.equal(resRu.ok, true);
+    assert.equal(resRu.changed, true);
+    saved = JSON.parse(fs.readFileSync(appStoragePath, "utf8"));
+    assert.equal(saved["agy.locale"], "ru");
+
+    // Explicit non-RU user locale ("de") is preserved when Rudex is in "en" unless force:true
+    saved["agy.locale"] = "de";
+    fs.writeFileSync(appStoragePath, JSON.stringify(saved), "utf8");
+    const resKeepDe = i18nMain.syncHostLocalePreference("en", { userDataDir: tmpDir });
+    assert.equal(resKeepDe.locale, "de", "Explicit non-RU locale must be preserved when syncing 'en' without force");
+    const resForceEn = i18nMain.syncHostLocalePreference("en", { userDataDir: tmpDir, force: true });
+    assert.equal(resForceEn.locale, "en", "force:true must switch agy.locale to 'en'");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2) Live Studio panel: boot syncs unset agy.locale -> Rudex locale, toggle-locale updates agy.locale live, storage:changed syncs 2-way without loop
+  const { doc, win } = createMockDom();
+  win.innerWidth = 1920;
+  win.innerHeight = 1080;
+  const ipcCalls = [];
+  const ipcListeners = new Map();
+  let curTranslatorLocale = "en";
+  const fakeTranslator = {
+    getLocale: () => curTranslatorLocale,
+    setLocale: (l) => { curTranslatorLocale = l === "en" ? "en" : "ru"; },
+  };
+  const panel = createStudioPanel({
+    document: doc,
+    window: win,
+    initialLocale: "en",
+    translator: fakeTranslator,
+    buildStyles: buildStudioStyles,
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        ipcCalls.push({ ch, payload });
+        if (ch === "agy-studio:get-state") return { locale: "en", chatKey: "__new__", settings: {} };
+        if (ch === "storage:get-items") return { "other.key": "1" }; // agy.locale unset (Auto Russian on RU OS)
+        return { ok: true };
+      },
+      on: (ch, fn) => {
+        if (!ipcListeners.has(ch)) ipcListeners.set(ch, []);
+        ipcListeners.get(ch).push(fn);
+      },
+      removeListener: () => {},
+    },
+  });
+  try {
+    panel.init();
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Boot reconciliation: unset agy.locale + Rudex initialLocale="en" must push agy.locale="en"
+    const bootLocaleWrites = ipcCalls.filter((c) => c.ch === "storage:update-items" && c.payload && "agy.locale" in c.payload);
+    assert.equal(bootLocaleWrites.length, 1, "Boot with Rudex 'en' and unset agy.locale must push agy.locale='en'");
+    assert.equal(bootLocaleWrites[0].payload["agy.locale"], "en");
+    assert.equal(bootLocaleWrites[0].payload["agy.i18n.autoLocaleBannerDismissed"], "true");
+
+    // Clicking toggle-locale switches Rudex EN -> RU AND pushes agy.locale="ru" live
+    ipcCalls.length = 0;
+    const shadow = doc.getElementById("rudex-studio-host").shadowRoot;
+    const rootNode = shadow.querySelector(".studio-root");
+    const clickAction = (act, val) => {
+      const btn = {
+        nodeType: 1,
+        getAttribute: (a) => (a === "data-action" ? act : (a === "data-val" ? (val || null) : null)),
+        closest: (s) => (s === "[data-action]" ? btn : null),
+      };
+      rootNode.dispatchEvent({ type: "click", target: btn, preventDefault() {}, stopPropagation() {} });
+    };
+    clickAction("toggle-locale");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(curTranslatorLocale, "ru", "toggle-locale must switch translator to 'ru'");
+    const toRuWrites = ipcCalls.filter((c) => c.ch === "storage:update-items" && c.payload && c.payload["agy.locale"] === "ru");
+    assert.equal(toRuWrites.length, 1, "toggle-locale EN->RU must update Antigravity agy.locale='ru'");
+
+    // Clicking toggle-locale again switches RU -> EN AND pushes agy.locale="en" live
+    ipcCalls.length = 0;
+    clickAction("toggle-locale");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(curTranslatorLocale, "en", "toggle-locale must switch translator back to 'en'");
+    const toEnWrites = ipcCalls.filter((c) => c.ch === "storage:update-items" && c.payload && c.payload["agy.locale"] === "en");
+    assert.equal(toEnWrites.length, 1, "toggle-locale RU->EN must update Antigravity agy.locale='en'");
+
+    // 2-way sync: Antigravity native Settings changing agy.locale -> "ru" via storage:changed updates Rudex WITHOUT echoing storage:update-items
+    ipcCalls.length = 0;
+    const storageCbs = ipcListeners.get("storage:changed") || [];
+    assert.ok(storageCbs.length >= 1, "Studio panel must listen to storage:changed");
+    storageCbs.forEach((fn) => fn({}, { "agy.locale": "ru" }));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(curTranslatorLocale, "ru", "Antigravity storage:changed agy.locale='ru' must sync Rudex to 'ru'");
+    assert.ok(ipcCalls.some((c) => c.ch === "agy-i18n:set-locale" && c.payload === "ru"), "storage:changed must notify agy-i18n:set-locale");
+    assert.equal(
+      ipcCalls.filter((c) => c.ch === "storage:update-items" && c.payload && "agy.locale" in c.payload).length,
+      0,
+      "2-way storage:changed sync must NOT echo back storage:update-items loop"
+    );
   } finally {
     panel.destroy();
   }

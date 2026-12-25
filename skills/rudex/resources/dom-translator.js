@@ -684,9 +684,10 @@ function createDomTranslator(options) {
   }
 
   function translateTrimmed(trimmed) {
-    if (shouldSkipString(trimmed)) return null;
+    if (!trimmed || trimmed.length < 2) return null;
     const direct = exactMap.get(trimmed);
     if (direct !== undefined) return direct;
+    if (shouldSkipString(trimmed)) return null;
     const norm = normalizePunct(trimmed);
     const fromPunct = punctMap.get(norm);
     if (fromPunct !== undefined) return fromPunct;
@@ -740,6 +741,33 @@ function createDomTranslator(options) {
       return false;
     }
     rec.count += 1;
+    return true;
+  }
+
+  function canWriteAllNodes(nodes, nextVals) {
+    if (bypassBurstLimit) return true;
+    const now = Date.now();
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const prevVal = node.nodeValue || "";
+      if (prevVal === nextVals[i]) continue;
+      const rec = nodeWriteBurst.get(node);
+      if (rec && now - rec.start < NODE_BURST_WINDOW_MS && rec.count >= NODE_BURST_MAX_WRITES) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function applySplitTextValues(textNodes, firstVal, firstOpts) {
+    const nextVals = new Array(textNodes.length);
+    nextVals[0] = firstVal;
+    for (let i = 1; i < textNodes.length; i += 1) nextVals[i] = "";
+    if (!canWriteAllNodes(textNodes, nextVals)) return false;
+    if (!applyTextNodeValue(textNodes[0], firstVal, firstOpts)) return false;
+    for (let i = 1; i < textNodes.length; i += 1) {
+      applyTextNodeValue(textNodes[i], "", { markCollapsed: true });
+    }
     return true;
   }
 
@@ -878,7 +906,7 @@ function createDomTranslator(options) {
     return false;
   }
 
-  function tryTranslateSplitTextElement(el) {
+  function tryTranslateSplitTextElement(el, ancestorVerified) {
     if (!el || el.nodeType !== 1) return false;
     if (!el.childNodes || el.childNodes.length < 2) {
       if (splitTranslatedParents.has(el) || hasCollapsedTextChild(el)) {
@@ -886,7 +914,6 @@ function createDomTranslator(options) {
       }
       return false;
     }
-    if (isExcludedForText(el)) return false;
 
     const textNodes = [];
     for (let i = 0; i < el.childNodes.length; i++) {
@@ -899,6 +926,7 @@ function createDomTranslator(options) {
       }
       textNodes.push(ch);
     }
+    if (!ancestorVerified && isExcludedForText(el)) return false;
 
     const originals = textNodes.map((n) => getOriginalText(n));
     if (textNodes.length === 2 && /^<?\d+(?:[.,]\d+)?$/.test(originals[0].trim()) && /^%\s*(?:left|used)$/i.test(originals[1].trim())) {
@@ -914,14 +942,11 @@ function createDomTranslator(options) {
     if (gMatch.matched) {
       const customRes = resolveCustomGreetingForMatch(gMatch);
       if (customRes && greetingConfig.enabled) {
-        if (!applyTextNodeValue(textNodes[0], wrapWhitespace(joined, customRes.titleText))) {
+        if (!applySplitTextValues(textNodes, wrapWhitespace(joined, customRes.titleText))) {
           return false;
         }
         applyGreetingAttrs(el, customRes);
         splitTranslatedParents.add(el);
-        for (let i = 1; i < textNodes.length; i++) {
-          applyTextNodeValue(textNodes[i], "", { markCollapsed: true });
-        }
         return true;
       }
       applyGreetingAttrs(el, null);
@@ -930,17 +955,15 @@ function createDomTranslator(options) {
     const preRu = core && customLabelExactMap.size > 0 ? translateTrimmed(core) : undefined;
     const customOverride = core ? resolveCustomLabel(core, el, preRu) : null;
     if (customOverride !== null) {
-      if (!applyTextNodeValue(textNodes[0], wrapWhitespace(joined, customOverride))) {
+      if (!applySplitTextValues(textNodes, wrapWhitespace(joined, customOverride))) {
         return false;
       }
       splitTranslatedParents.add(el);
-      for (let i = 1; i < textNodes.length; i++) {
-        applyTextNodeValue(textNodes[i], "", { markCollapsed: true });
-      }
       return true;
     }
 
     if (currentLocale === "en") {
+      if (!canWriteAllNodes(textNodes, originals)) return false;
       splitTranslatedParents.delete(el);
       for (let i = 0; i < textNodes.length; i++) {
         applyTextNodeValue(textNodes[i], originals[i]);
@@ -967,13 +990,10 @@ function createDomTranslator(options) {
       return false;
     }
 
-    if (!applyTextNodeValue(textNodes[0], translatedJoined, { markEmpty: translatedJoined === "" })) {
+    if (!applySplitTextValues(textNodes, translatedJoined, { markEmpty: translatedJoined === "" })) {
       return false;
     }
     splitTranslatedParents.add(el);
-    for (let i = 1; i < textNodes.length; i++) {
-      applyTextNodeValue(textNodes[i], "", { markCollapsed: true });
-    }
     return true;
   }
 
@@ -1009,7 +1029,7 @@ function createDomTranslator(options) {
 
     const parent = node.parentElement || node.parentNode;
     if (!skipSplitCheck && parent && parent.nodeType === 1 && parent.childNodes && parent.childNodes.length >= 2) {
-      if (tryTranslateSplitTextElement(parent)) {
+      if (tryTranslateSplitTextElement(parent, ancestorVerified)) {
         return;
       }
     } else if (!skipSplitCheck && parent && parent.nodeType === 1 && splitTranslatedParents.has(parent)) {
@@ -1373,16 +1393,17 @@ function createDomTranslator(options) {
         for (let ci = 0; ci < chromeNodes.length; ci += 1) {
           const cn = chromeNodes[ci];
           if (!cn) continue;
-          let dup = false;
+          if (isHardExcludedElement(cn, false)) continue;
+          let blocked = false;
           let p = cn.parentElement || cn.parentNode;
           while (p && p !== containerEl) {
-            if (chromeSet.has(p)) {
-              dup = true;
+            if (chromeSet.has(p) || (p.nodeType === 1 && isHardExcludedElement(p, false))) {
+              blocked = true;
               break;
             }
             p = p.parentElement || p.parentNode;
           }
-          if (!dup) walkSubtree(cn, false);
+          if (!blocked) walkSubtree(cn, false);
         }
         return;
       }
@@ -1452,7 +1473,7 @@ function createDomTranslator(options) {
       }
       if (root.childNodes && root.childNodes.length >= 2) {
         checkedSplit = true;
-        if (tryTranslateSplitTextElement(root)) {
+        if (tryTranslateSplitTextElement(root, true)) {
           return;
         }
       }
@@ -1483,11 +1504,17 @@ function createDomTranslator(options) {
   }
 
   // Single-pass ancestor classification: 0 = normal UI, 1 = fast-ignored subtree, 2 = markdown prose outside chrome
-  function classifyMutationNode(node, stopOnProse) {
-    let cur = node && node.nodeType === 1 ? node : getParentCrossingShadow(node);
+  function classifyMutationNode(node, stopOnProse, batchCache) {
+    const startEl = node && node.nodeType === 1 ? node : getParentCrossingShadow(node);
+    if (batchCache && startEl && batchCache.has(startEl)) {
+      return batchCache.get(startEl);
+    }
+    const useFullScan = Boolean(batchCache) || !stopOnProse;
+    let cur = startEl;
     let sawInteractiveChrome = false;
     let inMarkdownProse = false;
     let depth = 0;
+    let result = 0;
     while (cur && depth < MAX_ANCESTOR_DEPTH) {
       if (cur.nodeType === 11 && cur.host) {
         cur = cur.host;
@@ -1495,26 +1522,53 @@ function createDomTranslator(options) {
         continue;
       }
       if (cur.nodeType !== 1) break;
-      if (isHardExcludedElement(cur, false)) return 1;
+      if (batchCache && !sawInteractiveChrome && batchCache.has(cur)) {
+        const hit = batchCache.get(cur);
+        result = hit === 1 ? 1 : (inMarkdownProse ? 2 : hit);
+        break;
+      }
+      if (isHardExcludedElement(cur, false)) {
+        result = 1;
+        break;
+      }
       const cid = cur.id || "";
-      if (cid === "rudex-voice-badge") return 1;
+      if (cid === "rudex-voice-badge") {
+        result = 1;
+        break;
+      }
       const tid = getAttrSafe(cur, "data-testid");
-      if (tid === "live-transcript") return 1;
-      if (getAttrSafe(cur, "data-rudex-comp-mic-active") === "1") return 1;
+      if (tid === "live-transcript") {
+        result = 1;
+        break;
+      }
+      if (getAttrSafe(cur, "data-rudex-comp-mic-active") === "1") {
+        result = 1;
+        break;
+      }
       const tag = cur.tagName ? cur.tagName.toUpperCase() : "";
-      if (tag === "CANVAS") return 1;
+      if (tag === "CANVAS") {
+        result = 1;
+        break;
+      }
       if (!inMarkdownProse) {
         if (isChromeInsideContent(cur)) {
           sawInteractiveChrome = true;
         } else if (!sawInteractiveChrome && isContentContainer(cur)) {
-          if (stopOnProse) return 2;
+          if (!useFullScan) {
+            result = 2;
+            break;
+          }
           inMarkdownProse = true;
         }
       }
       cur = getParentCrossingShadow(cur);
       depth += 1;
     }
-    return inMarkdownProse ? 2 : 0;
+    if (result === 0 && inMarkdownProse) result = 2;
+    if (batchCache && startEl) {
+      batchCache.set(startEl, result);
+    }
+    return result;
   }
 
   function isInsideMarkdownProse(node) {
@@ -1630,6 +1684,7 @@ function createDomTranslator(options) {
   function handleMutations(mutations, ownerDoc) {
     if (destroyed || !mutations) return;
     if (currentLocale === "en" && !greetingConfig.enabled && customLabels.length === 0) return;
+    const batchClassCache = mutations.length > 1 ? new Map() : null;
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
       if (m.type === "characterData") {
@@ -1647,7 +1702,7 @@ function createDomTranslator(options) {
             selfCollapsePrevVal.delete(t);
             textOriginals.set(t, "");
             textLastWritten.delete(t);
-            if (classifyMutationNode(t, true) === 0) {
+            if (classifyMutationNode(t, true, batchClassCache) === 0) {
               const p = t.parentElement || t.parentNode;
               if (p && p.nodeType === 1 && splitTranslatedParents.has(p)) {
                 pendingNodes.add(p);
@@ -1661,7 +1716,7 @@ function createDomTranslator(options) {
             consumeSelfCollapsePrevVal(t, m.oldValue);
             continue;
           }
-          if (classifyMutationNode(t, true) !== 0) continue;
+          if (classifyMutationNode(t, true, batchClassCache) !== 0) continue;
           pendingNodes.add(t);
         }
       } else if (m.type === "attributes") {
@@ -1675,7 +1730,7 @@ function createDomTranslator(options) {
           if (el.id === "rudex-studio-host" || el.id === "agy-ru-studio-host") continue;
           if (isDocDictating() && doc && doc.activeElement === el && isHardExcludedElement(el, false)) continue;
           const attrParent = getParentCrossingShadow(el);
-          if (attrParent && isInsideFastIgnoredSubtree(attrParent)) continue;
+          if (attrParent && classifyMutationNode(attrParent, false, batchClassCache) === 1) continue;
           pendingAttrElements.add(el);
         }
       } else if (m.type === "childList") {
@@ -1688,7 +1743,7 @@ function createDomTranslator(options) {
           scheduleFlush();
           continue;
         }
-        const targetClass = classifyMutationNode(m.target, false);
+        const targetClass = classifyMutationNode(m.target, false, batchClassCache);
         if (targetClass === 1) continue;
         const targetInMarkdown = targetClass === 2;
         const targetWasSplit = Boolean(m.target && m.target.nodeType === 1 && (splitTranslatedParents.has(m.target) || hasCollapsedTextChild(m.target)));

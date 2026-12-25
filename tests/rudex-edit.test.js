@@ -9,6 +9,11 @@ const { pathToFileURL } = require("node:url");
 const { spawnSync } = require("node:child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
+const _TEST_ISOLATED_AGY_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-edit-cfg-"));
+process.env.RUDEX_AGY_CONFIG_DIR = _TEST_ISOLATED_AGY_CONFIG_DIR;
+process.on("exit", () => {
+  try { fs.rmSync(_TEST_ISOLATED_AGY_CONFIG_DIR, { recursive: true, force: true }); } catch {}
+});
 const EDIT_SKILL_DIR = path.join(REPO_ROOT, "skills", "rudex-edit");
 const NB3_SCRIPT = path.join(EDIT_SKILL_DIR, "scripts", "nb3-layers.js");
 const CLI_SCRIPT = path.join(EDIT_SKILL_DIR, "scripts", "rudex-edit-cli.js");

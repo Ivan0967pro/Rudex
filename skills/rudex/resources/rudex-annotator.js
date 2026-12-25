@@ -143,21 +143,51 @@ function annDrawStroke(ctx, item) {
     const padY = Math.max(4, Math.round(fs * 0.22));
     const asc = Math.ceil(fs * 0.96);
     const desc = Math.ceil(fs * 0.28);
-    const metrics = ctx.measureText(item.text);
-    const tw = Math.ceil(metrics.width);
-    const boxH = asc + desc + padY * 2;
+    const lineH = Math.ceil(fs * 1.26);
     const canvasW = ctx.canvas && ctx.canvas.width > 0 ? ctx.canvas.width : 0;
     const canvasH = ctx.canvas && ctx.canvas.height > 0 ? ctx.canvas.height : 0;
+    const maxLineW = canvasW > 0 ? Math.max(120, canvasW - padX * 2 - 8) : Infinity;
+    const rawParagraphs = String(item.text).split(/\r?\n/);
+    const lines = [];
+    for (let pi = 0; pi < rawParagraphs.length; pi += 1) {
+      const words = rawParagraphs[pi].split(/(\s+)/);
+      let cur = "";
+      for (let wi = 0; wi < words.length; wi += 1) {
+        const part = words[wi];
+        if (!part) continue;
+        const next = cur ? cur + part : part.trimStart();
+        if (cur && ctx.measureText(next).width > maxLineW) {
+          lines.push(cur.trimEnd());
+          cur = part.trimStart();
+          while (cur && ctx.measureText(cur).width > maxLineW && cur.length > 1) {
+            let cut = Math.max(1, Math.floor((cur.length * maxLineW) / Math.max(1, ctx.measureText(cur).width)));
+            while (cut > 1 && ctx.measureText(cur.slice(0, cut)).width > maxLineW) cut -= 1;
+            lines.push(cur.slice(0, cut));
+            cur = cur.slice(cut);
+          }
+        } else {
+          cur = next;
+        }
+      }
+      if (cur || lines.length === 0) lines.push(cur.trimEnd());
+    }
+    let tw = 0;
+    for (let li = 0; li < lines.length; li += 1) {
+      tw = Math.max(tw, Math.ceil(ctx.measureText(lines[li]).width));
+    }
+    const boxH = asc + desc + (lines.length - 1) * lineH + padY * 2;
     const minX = padX + 2;
     const maxX = canvasW > tw + padX * 2 + 4 ? canvasW - tw - padX - 2 : minX;
     const drawX = canvasW > 0 ? Math.max(minX, Math.min(maxX, item.x)) : item.x;
     const minY = asc + padY + 2;
-    const maxY = canvasH > boxH + 4 ? canvasH - desc - padY - 2 : Infinity;
+    const maxY = canvasH > boxH + 4 ? canvasH - (boxH - asc - padY) - 2 : Infinity;
     const drawY = Math.max(minY, Math.min(maxY, item.y));
-    ctx.fillStyle = "rgba(15, 15, 18, 0.82)";
+    ctx.fillStyle = "rgba(15, 15, 18, 0.84)";
     ctx.fillRect(drawX - padX, drawY - asc - padY, tw + padX * 2, boxH);
     ctx.fillStyle = item.color || "#ef4444";
-    ctx.fillText(item.text, drawX, drawY);
+    for (let li = 0; li < lines.length; li += 1) {
+      ctx.fillText(lines[li], drawX, drawY + li * lineH);
+    }
   }
   ctx.restore();
 }
@@ -206,6 +236,7 @@ function createScreenshotAnnotator(options) {
     statusMsg: "",
     baseImage: null,
     strokes: [],
+    strokesRev: 0,
     undoStack: [],
     redoStack: [],
     drawing: null,
@@ -358,7 +389,7 @@ function createScreenshotAnnotator(options) {
     const found = RUDEX_ANNOTATOR_SIZES.find((s) => s.id === st.sizeId);
     const base = found ? found.width : 4.5;
     // Scale stroke thickness slightly with high-res canvas so strokes feel consistent regardless of image resolution
-    const refScale = canvasEl && canvasEl.width > 0 ? Math.max(0.85, Math.min(2.2, canvasEl.width / 1200)) : 1;
+    const refScale = canvasEl && canvasEl.width > 0 ? Math.max(0.85, Math.min(3.6, canvasEl.width / 1200)) : 1;
     return Math.round(base * refScale * 10) / 10;
   }
 
@@ -470,8 +501,7 @@ function createScreenshotAnnotator(options) {
     ctx.imageSmoothingEnabled = true;
     try { ctx.imageSmoothingQuality = "high"; } catch (_e) {}
     // Offscreen committed-stroke layer cache: while live-dragging a stroke, blit committed base+strokes in 1 drawImage
-    const lastStroke = st.strokes.length > 0 ? st.strokes[st.strokes.length - 1] : null;
-    const layerKey = `${st.captureSeq}:${cw}x${ch}:${st.strokes.length}:${lastStroke ? (lastStroke.id || lastStroke.type || "") : ""}`;
+    const layerKey = `${st.captureSeq}:${cw}x${ch}:${st.strokesRev}:${st.strokes.length}`;
     const canOffscreen = Boolean(doc && typeof doc.createElement === "function" && typeof ctx.drawImage === "function");
     if (canOffscreen) {
       if (!committedLayerCanvas) {
@@ -566,6 +596,7 @@ function createScreenshotAnnotator(options) {
       st.backingScale = computeBackingScale(st.natW || 960, st.natH || 540);
       st.zoom = 1;
       st.strokes = [];
+      st.strokesRev += 1;
       st.undoStack = [];
       st.redoStack = [];
       st.drawing = null;
@@ -720,6 +751,7 @@ function createScreenshotAnnotator(options) {
     st.natH = 0;
     st.backingScale = 0;
     st.strokes = [];
+    st.strokesRev += 1;
     st.undoStack = [];
     st.redoStack = [];
     st.zoom = 1;
@@ -1046,6 +1078,7 @@ function createScreenshotAnnotator(options) {
     st.undoStack.push(st.strokes.slice());
     if (st.undoStack.length > 60) st.undoStack.shift();
     st.redoStack = [];
+    st.strokesRev += 1;
   }
 
   function canUndo() {
@@ -1062,6 +1095,7 @@ function createScreenshotAnnotator(options) {
     } else {
       st.strokes.pop();
     }
+    st.strokesRev += 1;
     invalidateCommittedLayer();
     redrawCanvas();
     updateUndoRedoButtons();
@@ -1074,6 +1108,7 @@ function createScreenshotAnnotator(options) {
     if (st.undoStack.length > 60) st.undoStack.shift();
     const next = st.redoStack.pop();
     st.strokes = Array.isArray(next) ? next : st.strokes.concat([next]);
+    st.strokesRev += 1;
     invalidateCommittedLayer();
     redrawCanvas();
     updateUndoRedoButtons();
@@ -1440,8 +1475,12 @@ function createScreenshotAnnotator(options) {
 
   function selectTool(toolId) {
     if (!toolId) return;
-    st.tool = toolId;
     const hadPendingText = Boolean(st.pendingTextPos);
+    if (hadPendingText) {
+      flushOpenPendingTextSilent();
+      redrawCanvas();
+    }
+    st.tool = toolId;
     st.pendingTextPos = null;
     const barOk = !hadPendingText || syncTextOverlayBarInPlace(false);
     if (!barOk || !syncToolbarSelectionInPlace()) render();
@@ -1614,7 +1653,11 @@ function createScreenshotAnnotator(options) {
       }
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !inTextField) {
-      if (e.code === "Space" || e.key === " ") {
+      const isButtonTarget =
+        rawTag === "BUTTON" ||
+        Boolean(rawTarget && typeof rawTarget.getAttribute === "function" && rawTarget.getAttribute("role") === "button") ||
+        Boolean(rawTarget && typeof rawTarget.closest === "function" && rawTarget.closest('button, [role="button"]'));
+      if (!isButtonTarget && (e.code === "Space" || e.key === " ")) {
         spaceHeld = true;
         syncStagePanCursor();
         if (typeof e.preventDefault === "function") e.preventDefault();
@@ -1673,8 +1716,11 @@ function createScreenshotAnnotator(options) {
       e.key === "F12" ||
       e.code === "F11" ||
       e.code === "F12" ||
+      (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "F4" || e.code === "F4")) ||
+      (isMac && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === "KeyQ" || e.code === "KeyW" || e.code === "KeyH" || e.code === "KeyM" || keyLow === "q" || keyLow === "w" || keyLow === "h" || keyLow === "m")) ||
       ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === "KeyR" || keyLow === "r")) ||
-      ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && (e.code === "KeyI" || e.code === "KeyR" || keyLow === "i" || keyLow === "r"));
+      ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && (e.code === "KeyI" || e.code === "KeyR" || keyLow === "i" || keyLow === "r")) ||
+      (typeof opts.isPassthroughShortcut === "function" && Boolean(opts.isPassthroughShortcut(e)));
     if (isSystemShortcut) return false;
     const isPasteKey = (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyV" || keyLow === "v" || keyLow === "м");
     if (typeof e.stopPropagation === "function") e.stopPropagation();

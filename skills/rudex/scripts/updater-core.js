@@ -384,8 +384,14 @@ function parseAllowedHttpUrl(targetUrl, prevProtocol = "", prevHostname = "") {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
   }
+  if (parsed.username || parsed.password) {
+    throw new Error(`Blocked URL containing credentials: ${parsed.origin}`);
+  }
   const nextHost = parsed.hostname;
   const nextIsLoopback = isLoopbackHostname(nextHost);
+  if (!nextIsLoopback && parsed.port) {
+    throw new Error(`Blocked non-default port in download URL: ${parsed.origin}`);
+  }
   const prevWasRedirect = Boolean(prevProtocol);
   const prevWasLoopback = prevHostname ? isLoopbackHostname(prevHostname) : false;
 
@@ -1453,23 +1459,17 @@ function writeUpdaterRestartScript(exePath, opts = {}) {
     "ping -n 3 127.0.0.1 >nul",
     "taskkill /F /IM Antigravity.exe >nul 2>&1",
     "for /L %%I in (1,1,10) do (",
-    ...(removeAsar
-      ? [
-          '  if exist "!RES_DIR!\\app.asar.orig-*" if exist "!RES_DIR!\\app" (',
-          '    del /F /Q "!RES_DIR!\\app.asar" >nul 2>&1',
-          '    if not exist "!RES_DIR!\\app.asar" goto launch',
-          "  )",
-        ]
-      : []),
     '  tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >nul',
     "  if errorlevel 1 goto launch",
     "  ping -n 2 127.0.0.1 >nul",
     ")",
+    "tasklist /FI \"IMAGENAME eq Antigravity.exe\" 2>nul | find /I \"Antigravity.exe\" >nul",
+    "if not errorlevel 1 goto start_app",
     ":launch"
   );
   if (removeAsar) {
     lines.push(
-      'if exist "!RES_DIR!\\app.asar.orig-*" if exist "!RES_DIR!\\app" (',
+      'if exist "!RES_DIR!\\app.asar.orig-*" if exist "!RES_DIR!\\app" if exist "!RES_DIR!\\app\\rudex-patch-meta.json" (',
       "  for /L %%R in (1,1,6) do (",
       '    if not exist "!RES_DIR!\\app.asar" goto start_app',
       '    del /F /Q "!RES_DIR!\\app.asar" >nul 2>&1',
@@ -1480,6 +1480,8 @@ function writeUpdaterRestartScript(exePath, opts = {}) {
   }
   lines.push(
     ":start_app",
+    'set "ELECTRON_RUN_AS_NODE="',
+    'set "ELECTRON_NO_ASAR="',
     'start "" "!AGY_EXE!"',
     "endlocal",
     'del "%~f0" >nul 2>&1',
@@ -1624,18 +1626,38 @@ function writeUpdaterRestartWsh(exePath, opts = {}) {
   const outPath = opts.outPath || path.join(os.tmpdir(), `rudex-update-restart-${ts}-${rnd}.js`);
   const removeAsar = Boolean(opts.removeAsar && opts.resourcesDir);
   const resDir = opts.resourcesDir || "";
+  const expectedAppVersion = typeof opts.expectedAppVersion === "string" ? opts.expectedAppVersion.trim() : "";
+  const expectedAsarSize = Number(opts.expectedAsarSize) || 0;
+  const expectedAsarMtimeSec = Number(opts.expectedAsarMtimeSec) || 0;
   const lines = [
     "var fso = new ActiveXObject('Scripting.FileSystemObject');",
     "var sh = new ActiveXObject('WScript.Shell');",
     `var agyExe = ${wshEscapeJsString(exePath)};`,
     `var resDir = ${wshEscapeJsString(resDir)};`,
     `var removeAsar = ${removeAsar ? "true" : "false"};`,
-    "function countAgy() {",
+    `var expectedVer = ${wshEscapeJsString(expectedAppVersion)};`,
+    `var expectedSize = ${expectedAsarSize};`,
+    `var expectedMtimeSec = ${expectedAsarMtimeSec};`,
+    "var AGY_UI_QUERY = \"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND NOT CommandLine LIKE '%sidecar_sdk%' AND NOT CommandLine LIKE '%--import=%' AND NOT CommandLine LIKE '%install.js%' AND NOT CommandLine LIKE '%rudex-recovery.js%' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR NOT CommandLine LIKE '%--type=%')\";",
+    "function getAgyPids() {",
     "  try {",
     "    var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\\\\\.\\\\root\\\\cimv2');",
-    "    var procs = wmi.ExecQuery(\"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--type=%' AND CommandLine LIKE '%Antigravity.exe%'))\");",
-    "    return procs.Count;",
-    "  } catch (e) { return 0; }",
+    "    var procs = wmi.ExecQuery(AGY_UI_QUERY);",
+    "    var pids = [];",
+    "    var en = new Enumerator(procs);",
+    "    for (; !en.atEnd(); en.moveNext()) { pids.push(en.item().ProcessId); }",
+    "    return pids;",
+    "  } catch (e) { return null; }",
+    "}",
+    "function countAgy() {",
+    "  var p = getAgyPids();",
+    "  return p === null ? -1 : p.length;",
+    "}",
+    "function killPids(pids, force) {",
+    "  if (!pids || pids.length === 0) return;",
+    "  for (var k = 0; k < pids.length; k++) {",
+    "    try { sh.Run('taskkill ' + (force ? '/F ' : '') + '/PID ' + pids[k], 0, true); } catch (e) {}",
+    "  }",
     "}",
     "function hasOrigBackup(dir) {",
     "  try {",
@@ -1648,23 +1670,46 @@ function writeUpdaterRestartWsh(exePath, opts = {}) {
     "  } catch (e) {}",
     "  return false;",
     "}",
+    "function metaMatchesStaged(metaPath, asarPath) {",
+    "  try {",
+    "    if (!fso.FileExists(metaPath) || !fso.FileExists(asarPath)) return false;",
+    "    var ts = fso.OpenTextFile(metaPath, 1, false);",
+    "    var txt = ts.AtEndOfStream ? '' : String(ts.ReadAll());",
+    "    ts.Close();",
+    "    if (txt.indexOf('\"appVersion\"') < 0) return false;",
+    "    if (expectedVer && txt.indexOf('\"' + expectedVer + '\"') < 0) return false;",
+    "    if (expectedSize > 0) {",
+    "      var af = fso.GetFile(asarPath);",
+    "      if (af.Size !== expectedSize) return false;",
+    "      if (expectedMtimeSec > 0) {",
+    "        var curM = Math.floor(new Date(af.DateLastModified).getTime() / 1000);",
+    "        if (Math.abs(curM - expectedMtimeSec) > 2) return false;",
+    "      }",
+    "    }",
+    "    return true;",
+    "  } catch (e) { return false; }",
+    "}",
     "try {",
     "  WScript.Sleep(1200);",
-    "  if (countAgy() > 0) {",
-    "    try { sh.Run('taskkill /IM Antigravity.exe', 0, true); } catch (e) {}",
+    "  var pids = getAgyPids();",
+    "  if (pids && pids.length > 0) {",
+    "    killPids(pids, false);",
     "    WScript.Sleep(2000);",
     "  }",
-    "  if (countAgy() > 0) {",
-    "    try { sh.Run('taskkill /F /IM Antigravity.exe', 0, true); } catch (e) {}",
+    "  pids = getAgyPids();",
+    "  if (pids && pids.length > 0) {",
+    "    killPids(pids, true);",
     "  }",
+    "  var finalCount = -1;",
     "  for (var i = 0; i < 15; i++) {",
-    "    if (countAgy() === 0) break;",
+    "    finalCount = countAgy();",
+    "    if (finalCount === 0) break;",
     "    WScript.Sleep(600);",
     "  }",
-    "  if (removeAsar && resDir) {",
+    "  if (removeAsar && resDir && finalCount === 0) {",
     "    var asarPath = resDir + '\\\\app.asar';",
     "    var metaPath = resDir + '\\\\app\\\\rudex-patch-meta.json';",
-    "    if (fso.FileExists(asarPath) && fso.FileExists(metaPath) && hasOrigBackup(resDir)) {",
+    "    if (fso.FileExists(asarPath) && metaMatchesStaged(metaPath, asarPath) && hasOrigBackup(resDir)) {",
     "      for (var r = 0; r < 6; r++) {",
     "        if (!fso.FileExists(asarPath)) break;",
     "        try { fso.DeleteFile(asarPath, true); } catch (e) {}",
@@ -1673,6 +1718,8 @@ function writeUpdaterRestartWsh(exePath, opts = {}) {
     "    }",
     "  }",
     "  if (fso.FileExists(agyExe)) {",
+    "    try { var procEnv = sh.Environment('Process'); procEnv.Remove('ELECTRON_RUN_AS_NODE'); } catch (e1) { try { sh.Environment('Process')('ELECTRON_RUN_AS_NODE') = ''; } catch (e1b) {} }",
+    "    try { var procEnv2 = sh.Environment('Process'); procEnv2.Remove('ELECTRON_NO_ASAR'); } catch (e2) { try { sh.Environment('Process')('ELECTRON_NO_ASAR') = ''; } catch (e2b) {} }",
     "    sh.Run('\"' + agyExe + '\"', 1, false);",
     "  }",
     "} catch (e) {",
@@ -1699,6 +1746,25 @@ function parseInstallerKeyValues(stdoutText) {
     else if (line.startsWith("AGY_EXE=")) out.exePath = line.slice("AGY_EXE=".length).trim();
   }
   return out;
+}
+
+// Automatic installs never opt into branch archives, same-version rebuilds
+// or pre-releases, even if a manual installation would allow those.
+function isIdleRelease(settings, installed, remote, idleSeconds, activity, now = Date.now()) {
+  if (settings?.autoInstallUpdates !== true || settings.autoCheckUpdates === false ||
+      !Number.isFinite(idleSeconds) || idleSeconds < 300 || activity?.count !== 0 ||
+      !Number.isFinite(activity.since) || now - activity.since < 90000) return false;
+  return isAutomaticRelease(installed, remote);
+}
+
+function isAutomaticRelease(installed, remote) {
+  if (remote?.source !== "release" || !/^[a-f0-9]{64}$/i.test(remote.sha256 || "")) return false;
+  const version = String(remote.version || "").replace(/^v/,"");
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !/^v?\d+\.\d+\.\d+$/.test(installed?.version || "") ||
+      compareSemver(version, installed.version) <= 0) return false;
+  const url = String(remote.archiveUrl || "").toLowerCase();
+  return ["v"+version, version].some(tag =>
+    url === `https://github.com/${REPO_OWNER.toLowerCase()}/${REPO_NAME.toLowerCase()}/releases/download/${tag}/rudex-v${version}.zip`);
 }
 
 async function installUpdateFromZip(opts = {}) {
@@ -1883,6 +1949,12 @@ async function installUpdateFromZip(opts = {}) {
       pluginJson = prepRes.pluginJson;
     }
 
+    // Download and verification may outlast the idle period.
+    if (opts.beforeInstall) {
+      if (!verifiedSha256 || pluginJson?.name !== "rudex" ||
+          pluginJson.version !== String(remoteMeta.version || "").replace(/^v/,"")) throw new Error("Release manifest mismatch");
+      if (!(await opts.beforeInstall())) throw new Error("RUDEX_UPDATE_DEFERRED");
+    }
     const zipSha = extractCommitShaFromText(zipComment) || String(remoteMeta.commitSha || "");
 
     onProgress("installing");
@@ -1964,6 +2036,8 @@ async function installUpdateFromZip(opts = {}) {
 }
 
 module.exports = {
+  isIdleRelease,
+  isAutomaticRelease,
   REPO_OWNER,
   REPO_NAME,
   DEFAULT_BRANCH,

@@ -17,14 +17,22 @@ function prepareS8(work, destination, aspect = 'source') {
   const jobs = [];
   const asset = (folder, file, target) => {
     if (!file || file.includes('/') || file.includes('\\') || file === '.' || file === '..') throw new Error('Expected a local asset filename');
-    const src = path.join(dir,folder,file);
-    if (!fs.statSync(src).isFile()) throw new Error('Missing asset ' + file);
-    jobs.push([src,target]);
+    const baseDir = fs.realpathSync(path.join(dir, folder));
+    const src = path.join(baseDir, file);
+    if (!fs.existsSync(src)) throw new Error('Missing asset ' + file);
+    const realSrc = fs.realpathSync(src);
+    const rel = path.relative(baseDir, realSrc);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Asset escapes directory: ' + file);
+    if (!fs.statSync(realSrc).isFile()) throw new Error('Missing asset ' + file);
+    jobs.push([realSrc, target]);
   };
   asset('', 'track.wav','public/track.wav');
   for (const layer of manifest.layers) {
-    if (!/\.png$/i.test(layer.file) || (layer.width && layer.width !== manifest.canvas.width) ||
-        (layer.height && layer.height !== manifest.canvas.height)) throw new Error('Bad layer dimensions or format: '+layer.file);
+    if (!/\.png$/i.test(layer.file) ||
+        !Number.isInteger(layer.width) || layer.width <= 0 || layer.width !== manifest.canvas.width ||
+        !Number.isInteger(layer.height) || layer.height <= 0 || layer.height !== manifest.canvas.height) {
+      throw new Error('Bad layer dimensions or format: '+layer.file);
+    }
     asset('puppet-parts', layer.file, 'public/puppet-parts/'+layer.file);
   }
   const pass1 = path.join(dir, 'pass1/layers-manifest.json');

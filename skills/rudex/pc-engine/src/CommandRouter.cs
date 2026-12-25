@@ -4482,16 +4482,44 @@ namespace WinPilot
                 throw new ArgumentException(gotoErr ?? "Blocked URI scheme in goto: only http://, https://, and about:blank are allowed");
             }
 
+            bool isAboutBlank = string.Equals(url, "about:blank", StringComparison.OrdinalIgnoreCase);
             bool openNewTab = JsonLite.GetBool(step, "new_tab", false);
             int maxWait = JsonLite.GetInt(step, "timeout_ms", 4200);
             string winHint = JsonLite.GetStr(step, "window", "браузер");
             if (_preferBackground)
             {
                 IntPtr prevFg = NativeWin32.GetForegroundWindow();
-                ProcessStartInfo bgPsi = new ProcessStartInfo(url);
-                bgPsi.UseShellExecute = true;
-                Process started = Process.Start(bgPsi);
-                if (started != null) { try { started.Dispose(); } catch { } }
+                if (isAboutBlank)
+                {
+                    WindowInfo existingBg = _radar.FindWindowCached(0, winHint, 0);
+                    if (existingBg == null || IsAntigravityWin(existingBg))
+                    {
+                        string[] blankBrowsers = new string[] { "msedge.exe", "chrome.exe" };
+                        bool launchedBlank = false;
+                        for (int bi = 0; bi < blankBrowsers.Length; bi++)
+                        {
+                            try
+                            {
+                                ProcessStartInfo blankPsi = new ProcessStartInfo(blankBrowsers[bi], "about:blank");
+                                blankPsi.UseShellExecute = true;
+                                Process blankProc = Process.Start(blankPsi);
+                                if (blankProc != null) { try { blankProc.Dispose(); } catch { } }
+                                launchedBlank = true;
+                                break;
+                            }
+                            catch { }
+                        }
+                        if (!launchedBlank)
+                            throw new InvalidOperationException("about:blank is not a Windows shell protocol handler and no supported browser (msedge.exe/chrome.exe) could be launched in background mode. Pass background: false with an open browser window or use CDP.");
+                    }
+                }
+                else
+                {
+                    ProcessStartInfo bgPsi = new ProcessStartInfo(url);
+                    bgPsi.UseShellExecute = true;
+                    Process started = Process.Start(bgPsi);
+                    if (started != null) { try { started.Dispose(); } catch { } }
+                }
 
                 Stopwatch bgSw = Stopwatch.StartNew();
                 WindowInfo openedBg = null;

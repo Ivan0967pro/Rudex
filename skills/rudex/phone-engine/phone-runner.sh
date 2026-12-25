@@ -152,6 +152,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
   done
 else
   for cand in \
+    "${APPIMAGE:-}" \
     "/opt/google/antigravity/antigravity" \
     "/opt/antigravity/antigravity" \
     "/opt/Antigravity/Antigravity" \
@@ -159,16 +160,18 @@ else
     "/usr/local/share/antigravity/antigravity" \
     "/usr/lib/antigravity/antigravity" \
     "/usr/lib64/antigravity/antigravity" \
-    "/snap/antigravity/current/antigravity" \
-    "/var/lib/snapd/snap/antigravity/current/antigravity" \
-    "/snap/bin/antigravity" \
-    "/var/lib/flatpak/exports/bin/com.google.Antigravity" \
-    "$HOME/.local/share/flatpak/exports/bin/com.google.Antigravity" \
     "$HOME/.local/share/antigravity/antigravity" \
     "$HOME/.local/share/Antigravity/Antigravity" \
+    "$HOME/.local/opt/antigravity/antigravity" \
     "$HOME/Applications/antigravity/antigravity" \
     "$HOME/Applications/Antigravity/Antigravity" \
-    "${APPIMAGE:-}" \
+    "$HOME/.local/share/flatpak/app/com.google.antigravity/current/active/files/antigravity/antigravity" \
+    "/var/lib/flatpak/app/com.google.antigravity/current/active/files/antigravity/antigravity" \
+    "/snap/antigravity/current/antigravity" \
+    "/snap/antigravity/current/opt/antigravity/antigravity" \
+    "/var/lib/snapd/snap/antigravity/current/antigravity" \
+    "/var/lib/snapd/snap/antigravity/current/opt/antigravity/antigravity" \
+    "/snap/bin/antigravity" \
     "/usr/local/bin/antigravity" \
     "/usr/bin/antigravity" \
     "/usr/bin/Antigravity"; do

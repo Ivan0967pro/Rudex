@@ -183,6 +183,11 @@ function telIsSkippedElement(node) {
   if (telGetAttr(node, "aria-hidden") === "true") return true;
   if (telGetAttr(node, "data-rudex-ignore") === "1") return true;
   if (telGetAttr(node, "data-agy-ru-ignore") === "1") return true;
+  const tid = telGetAttr(node, "data-testid");
+  if (tid) {
+    const lowTid = String(tid).toLowerCase();
+    if (lowTid.includes("thought") || lowTid.includes("thinking")) return true;
+  }
   return false;
 }
 
@@ -370,7 +375,7 @@ function telIsHiddenWithin(node, stopEl) {
 function extractThinkingSeconds(lastRespEl) {
   if (!lastRespEl || typeof lastRespEl.querySelectorAll !== "function") return 0;
   try {
-    const nodes = lastRespEl.querySelectorAll("summary, h6");
+    const nodes = lastRespEl.querySelectorAll('summary, h6, [data-testid="thinking-collapsible-trigger"], [data-testid*="thought-header"], [data-testid*="thinking-header"]');
     if (!nodes || nodes.length === 0) return 0;
     const seen = new Set();
     let sumSec = 0;
@@ -457,6 +462,7 @@ function createEmptyTelemetry() {
     samples: [],
     history: [],
     turnStartMs: 0,
+    lastFinalizedTurnId: 0,
     firstGrowthAt: 0,
     lastGrowthAt: 0,
     preTokenAt: 0,
@@ -512,7 +518,7 @@ function sanitizeTelemetryRecord(raw) {
           const avgTps = telToNonNegInt(h.avgTps);
           const peakTps = telToNonNegInt(h.peakTps);
           const durSec = telToNonNegFloat(h.durSec);
-          return {
+          const item = {
             model: typeof h.model === "string" ? h.model.slice(0, 96) : "",
             tokens: telToNonNegInt(h.tokens),
             exactOutputTokens: telToNonNegInt(h.exactOutputTokens),
@@ -524,6 +530,13 @@ function sanitizeTelemetryRecord(raw) {
             peakTps,
             at: typeof h.at === "string" ? h.at.slice(0, 20) : "",
           };
+          const tid = telToNonNegInt(h.turnId);
+          if (tid > 0) item.turnId = tid;
+          const fam = typeof h.finalizedAtMs === "number" && Number.isFinite(h.finalizedAtMs) && h.finalizedAtMs > 0
+            ? Math.round(h.finalizedAtMs)
+            : 0;
+          if (fam > 0) item.finalizedAtMs = fam;
+          return item;
         })
         .filter((h) => !telIsBogusSpikeEntry(h))
         .slice(0, 8)
@@ -784,7 +797,8 @@ function createTelemetryEngine(options = {}) {
     const parts = [];
     const stack = [root];
     let visited = 0;
-    while (stack.length > 0 && visited < 32) {
+    let totalElChildren = 0;
+    while (stack.length > 0 && visited < 48) {
       const cur = stack.pop();
       if (!cur || cur.nodeType !== 1) continue;
       visited += 1;
@@ -793,16 +807,36 @@ function createTelemetryEngine(options = {}) {
       const st = cur.style;
       const dn = st && st.display === "none" ? 4 : 0;
       const vh = st && st.visibility === "hidden" ? 8 : 0;
-      const flags = h | ah | dn | vh;
+      const openBit = String(cur.tagName || "").toUpperCase() === "DETAILS" && (cur.open === true || (typeof cur.hasAttribute === "function" && cur.hasAttribute("open"))) ? 16 : 0;
+      const flags = h | ah | dn | vh | openBit;
       if (flags !== 0) parts.push(`${visited}:${flags}`);
       const cn = cur.childNodes;
       if (cn && cn.length > 0) {
-        for (let i = cn.length - 1; i >= 0 && stack.length < 48; i -= 1) {
+        totalElChildren += cn.length;
+        for (let i = cn.length - 1; i >= 0 && stack.length < 64; i -= 1) {
           if (cn[i] && cn[i].nodeType === 1) stack.push(cn[i]);
         }
       }
     }
-    return `${visited}|${parts.join(",")}`;
+    let tailSig = "";
+    if (typeof root.querySelectorAll === "function") {
+      try {
+        const keyNodes = root.querySelectorAll("details, [data-markdown-root]");
+        if (keyNodes && keyNodes.length > 0) {
+          let openMask = 0;
+          for (let k = 0; k < keyNodes.length && k < 24; k += 1) {
+            const kn = keyNodes[k];
+            if (!kn) continue;
+            const isOpen = kn.open === true || (typeof kn.hasAttribute === "function" && kn.hasAttribute("open"));
+            const isHid = kn.hidden === true || (kn.style && kn.style.display === "none");
+            if (isOpen) openMask |= (1 << (k % 24));
+            if (isHid) parts.push(`k${k}:h`);
+          }
+          tailSig = `|k${keyNodes.length}:${openMask}`;
+        }
+      } catch (_e) {}
+    }
+    return `${visited}:${totalElChildren}|${parts.join(",")}${tailSig}`;
   }
 
   function readCheapTextSnapshot(node) {
@@ -842,9 +876,7 @@ function createTelemetryEngine(options = {}) {
     const getShape = () => (shape || (shape = readNodeShape(node)));
     if (cached !== undefined) {
       if (hasDomVer && cached.domVer === domVer && cached.internalVer === internalDomVersion) {
-        if (readNodeVisSig(node) === cached.visSig) {
-          return cached.tok;
-        }
+        return cached.tok;
       }
       if (cached.internalVer === internalDomVersion && isLiveBrowserNode(node) && COMPLETED_RECHECK_MS > 0) {
         const s = getShape();
@@ -1517,13 +1549,16 @@ function createTelemetryEngine(options = {}) {
     );
 
     const rawTs =
-      typeof exact.ts === "number"
-        ? exact.ts
-        : (typeof exact.timestampMs === "number"
-            ? exact.timestampMs
-            : (typeof exact.atMs === "number"
-                ? exact.atMs
-                : (typeof exact.createdAtMs === "number" ? exact.createdAtMs : 0)));
+      typeof exact.stepTimestampMs === "number"
+        ? exact.stepTimestampMs
+        : (typeof exact.ts === "number"
+            ? exact.ts
+            : (typeof exact.timestampMs === "number"
+                ? exact.timestampMs
+                : (typeof exact.atMs === "number"
+                    ? exact.atMs
+                    : (typeof exact.createdAtMs === "number" ? exact.createdAtMs : 0))));
+    const stepId = exact.stepId != null && exact.stepId !== "" ? String(exact.stepId) : null;
     const nowMs =
       typeof exact.nowMs === "number" && Number.isFinite(exact.nowMs)
         ? exact.nowMs
@@ -1531,60 +1566,63 @@ function createTelemetryEngine(options = {}) {
     const ageStale =
       typeof exact.ageMs === "number" && Number.isFinite(exact.ageMs) && exact.ageMs > 120000;
     const tsStale = rawTs > 0 && Number.isFinite(rawTs) && nowMs - rawTs > 120000;
-    const isRecent =
-      !tel.isGenerating &&
-      exact.recent !== false &&
-      exact.isRecent !== false &&
-      !ageStale &&
-      !tsStale;
+    const hasCtxOnly = ctxTok > 0 || cacheTok > 0;
+    const canSyncContext = !tel.isGenerating && exact.recent !== false && exact.isRecent !== false;
+    const isRecent = canSyncContext && !ageStale && !tsStale;
     if (!isRecent) return false;
 
     const reqTurnId = exact.turnId != null ? exact.turnId : (exact.turnToken != null ? exact.turnToken : null);
-    if (reqTurnId != null && tel.lastFinalizedTurnId != null && reqTurnId !== tel.lastFinalizedTurnId) {
-      return false;
+    const h0 = (Array.isArray(tel.history) && tel.history.length > 0 && tel.history[0]) ? tel.history[0] : null;
+    const turnMismatch = reqTurnId != null && tel.lastFinalizedTurnId != null && reqTurnId !== tel.lastFinalizedTurnId;
+    const h0TurnMatches = !h0
+      ? !turnMismatch
+      : (reqTurnId != null
+          ? h0.turnId === reqTurnId
+          : (h0.turnId !== undefined && tel.lastFinalizedTurnId != null && h0.turnId === tel.lastFinalizedTurnId));
+    const h0TimeMatches = !(h0 && rawTs > 0 && h0.finalizedAtMs > 0 && rawTs < h0.finalizedAtMs - 15000);
+    const duplicatePrevStep = Boolean(stepId !== null && tel.lastAppliedExactStepId && tel.lastAppliedExactStepId === stepId && h0 && h0.turnId !== tel.lastAppliedExactTurnId);
+
+    // Always allow context-only sync (exactContextTokens / exactCacheTokens) even on restored chats without turnId
+    if (hasCtxOnly) {
+      tel.exactContextTokens = ctxTok;
+      tel.exactCacheTokens = cacheTok;
+      tel.dirty = true;
     }
 
-    const h0 = (Array.isArray(tel.history) && tel.history.length > 0 && tel.history[0]) ? tel.history[0] : null;
-    if (h0) {
-      const matchesTurnPre = reqTurnId != null
-        ? h0.turnId === reqTurnId
-        : (tel.lastFinalizedTurnId == null || h0.turnId === tel.lastFinalizedTurnId);
-      const matchesTimePre = !(rawTs > 0 && h0.finalizedAtMs > 0 && rawTs < h0.finalizedAtMs - 15000);
-      if (!matchesTurnPre || !matchesTimePre) {
-        return false;
-      }
+    if (turnMismatch || !h0TurnMatches || !h0TimeMatches || duplicatePrevStep) {
+      return hasCtxOnly;
     }
 
     tel.exactRespTokens = outTok;
     tel.exactVisibleTokens = visOutTok > 0 ? visOutTok : 0;
-    tel.exactContextTokens = ctxTok;
-    tel.exactCacheTokens = cacheTok;
+    if (!hasCtxOnly) {
+      tel.exactContextTokens = ctxTok;
+      tel.exactCacheTokens = cacheTok;
+    }
 
     if (outTok > 0 && h0) {
-      const matchesTurn = reqTurnId != null
-        ? h0.turnId === reqTurnId
-        : (tel.lastFinalizedTurnId == null || h0.turnId === tel.lastFinalizedTurnId);
-      const matchesTime = !(rawTs > 0 && h0.finalizedAtMs > 0 && rawTs < h0.finalizedAtMs - 15000);
-      if (matchesTurn && matchesTime) {
-        h0.exact = true;
-        h0.exactOutputTokens = outTok;
-        if (visOutTok > 0) {
-          h0.exactVisibleTokens = visOutTok;
-          // Reconcile lastAvgTps against server-calibrated visible BPE token count when transcript has flushed the full turn
-          const domTok = Number(h0.tokens) || 0;
-          const decodeSec = Number(h0.decodeSec || h0.durSec) || 0;
-          if (
-            decodeSec >= 0.25 &&
-            domTok >= 4 &&
-            visOutTok >= domTok * 0.45 &&
-            visOutTok <= domTok * 2.5
-          ) {
-            const exactAvg = Math.min(480, Math.max(1, Math.round(visOutTok / decodeSec)));
-            h0.avgTps = exactAvg;
-            tel.lastAvgTps = exactAvg;
-            tel.peakTps = Math.max(tel.peakTps || 0, exactAvg);
-            h0.peakTps = Math.max(h0.peakTps || 0, exactAvg);
-          }
+      h0.exact = true;
+      h0.exactOutputTokens = outTok;
+      if (stepId !== null) {
+        tel.lastAppliedExactStepId = stepId;
+        tel.lastAppliedExactTurnId = h0.turnId;
+      }
+      if (visOutTok > 0) {
+        h0.exactVisibleTokens = visOutTok;
+        // Reconcile lastAvgTps against server-calibrated visible BPE token count when transcript has flushed the full turn
+        const domTok = Number(h0.tokens) || 0;
+        const decodeSec = Number(h0.decodeSec || h0.durSec) || 0;
+        if (
+          decodeSec >= 0.25 &&
+          domTok >= 4 &&
+          visOutTok >= domTok * 0.45 &&
+          visOutTok <= domTok * 2.5
+        ) {
+          const exactAvg = Math.min(480, Math.max(1, Math.round(visOutTok / decodeSec)));
+          h0.avgTps = exactAvg;
+          tel.lastAvgTps = exactAvg;
+          tel.peakTps = Math.max(tel.peakTps || 0, exactAvg);
+          h0.peakTps = Math.max(h0.peakTps || 0, exactAvg);
         }
       }
     }

@@ -2293,9 +2293,9 @@ function paethPredictor(a, b, c) {
 /**
  * Pure Node.js PNG 64-bit dHash (zero external processes; supports RGB, RGBA, Gray, Gray+A 8-bit).
  */
-function computePngDHashPureJs(buf) {
+function computePngDHashWithKind(buf) {
   const dims = readPngDimensions(buf);
-  if (!dims || dims.width <= 0 || dims.height <= 0) return null;
+  if (!dims || dims.width <= 0 || dims.height <= 0) return { hash: null, perceptual: false };
   let pos = 8;
   let bitDepth = 8;
   let colorType = 6;
@@ -2318,14 +2318,14 @@ function computePngDHashPureJs(buf) {
     pos = ds + len + 4;
   }
   if (bitDepth !== 8 || interlace !== 0 || ![0, 2, 4, 6].includes(colorType) || idatParts.length === 0) {
-    // Fallback deterministic hash prefix for unsupported indexed/interlaced PNG
-    return crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+    // Fallback deterministic hash prefix for unsupported indexed/interlaced PNG (not perceptual dHash!)
+    return { hash: crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16), perceptual: false };
   }
   const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
   const w = dims.width;
   const h = dims.height;
   if (w > 8192 || h > 8192 || w * h > 33554432) {
-    return crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+    return { hash: crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16), perceptual: false };
   }
   const stride = w * bpp;
   const maxInflatedBytes = h * (stride + 1) + 1024;
@@ -2333,9 +2333,9 @@ function computePngDHashPureJs(buf) {
   try {
     raw = zlib.inflateSync(Buffer.concat(idatParts), { maxOutputLength: maxInflatedBytes });
   } catch {
-    return crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+    return { hash: crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16), perceptual: false };
   }
-  if (raw.length < h * (stride + 1)) return null;
+  if (raw.length < h * (stride + 1)) return { hash: null, perceptual: false };
 
   const prev = new Uint8Array(stride);
   const curr = new Uint8Array(stride);
@@ -2359,7 +2359,7 @@ function computePngDHashPureJs(buf) {
       for (let i = 0; i < bpp; i++) curr[i] = (raw[off + i] + paethPredictor(0, prev[i], 0)) & 255;
       for (let i = bpp; i < stride; i++) curr[i] = (raw[off + i] + paethPredictor(curr[i - bpp], prev[i], prev[i - bpp])) & 255;
     } else {
-      return crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+      return { hash: crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16), perceptual: false };
     }
     off += stride;
     const gy = Math.min(7, (y * 8 / h) | 0);
@@ -2387,7 +2387,11 @@ function computePngDHashPureJs(buf) {
       bit += 1;
     }
   }
-  return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+  return { hash: hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0"), perceptual: true };
+}
+
+function computePngDHashPureJs(buf) {
+  return computePngDHashWithKind(buf).hash;
 }
 
 // =============================================================================
@@ -2474,7 +2478,10 @@ class RudexPhoneImgWorker {
       int qual = BitConverter.ToInt32(hdr, 8);
       int flags = BitConverter.ToInt32(hdr, 12);
       ulong sinceHash = BitConverter.ToUInt64(hdr, 16);
-      if (len <= 0) break;
+      if (len <= 0 || len > 33554432) break;
+      if (maxDim < 1) maxDim = 1;
+      if (qual < 20) qual = 20;
+      if (qual > 100) qual = 100;
       byte[] inBuf = new byte[len];
       if (!ReadExact(stdin, inBuf, len)) break;
       using (MemoryStream msIn = new MemoryStream(inBuf, false))
@@ -2552,7 +2559,12 @@ while (ReadExact $stdin $hdr 24) {
   $len = [BitConverter]::ToInt32($hdr, 0)
   $maxDim = [BitConverter]::ToInt32($hdr, 4)
   $qual = [BitConverter]::ToInt32($hdr, 8)
-  if ($len -le 0) { break }
+  $flags = [BitConverter]::ToInt32($hdr, 12)
+  $sinceHash = [BitConverter]::ToUInt64($hdr, 16)
+  if ($len -le 0 -or $len -gt 33554432) { break }
+  if ($maxDim -lt 1) { $maxDim = 1 }
+  if ($qual -lt 20) { $qual = 20 }
+  if ($qual -gt 100) { $qual = 100 }
   $inBuf = New-Object byte[] $len
   if (-not (ReadExact $stdin $inBuf $len)) { break }
   $msIn = New-Object System.IO.MemoryStream(,$inBuf)
@@ -2582,22 +2594,47 @@ while (ReadExact $stdin $hdr 24) {
     }
   }
   $hb.Dispose()
-  $msOut = New-Object System.IO.MemoryStream
-  $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
-  $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$qual)
-  $bmp.Save($msOut, $enc, $ep)
-  $outBytes = $msOut.ToArray()
-  $ep.Dispose(); $msOut.Dispose(); $bmp.Dispose(); $img.Dispose(); $msIn.Dispose()
-  [BitConverter]::GetBytes([int]$outBytes.Length).CopyTo($rh, 0)
-  [BitConverter]::GetBytes([int]$ow).CopyTo($rh, 4)
-  [BitConverter]::GetBytes([int]$oh).CopyTo($rh, 8)
-  [BitConverter]::GetBytes([int]$nw).CopyTo($rh, 12)
-  [BitConverter]::GetBytes([int]$nh).CopyTo($rh, 16)
-  [BitConverter]::GetBytes([uint64]$hash).CopyTo($rh, 20)
-  [BitConverter]::GetBytes([int]64).CopyTo($rh, 28)
-  $stdout.Write($rh, 0, 32)
-  $stdout.Write($outBytes, 0, $outBytes.Length)
-  $stdout.Flush()
+  $hasSince = (($flags -band 1) -ne 0)
+  $thresh = ($flags -shr 8) -band 0xff
+  $dist = 64
+  if ($hasSince) {
+    [uint64]$xor = $hash -bxor $sinceHash
+    $dist = 0
+    while ($xor -ne 0) {
+      $xor = $xor -band ($xor - 1)
+      $dist++
+    }
+  }
+  $skipEncode = $hasSince -and ($dist -le $thresh)
+  if ($skipEncode) {
+    $bmp.Dispose(); $img.Dispose(); $msIn.Dispose()
+    [BitConverter]::GetBytes([int]0).CopyTo($rh, 0)
+    [BitConverter]::GetBytes([int]$ow).CopyTo($rh, 4)
+    [BitConverter]::GetBytes([int]$oh).CopyTo($rh, 8)
+    [BitConverter]::GetBytes([int]$nw).CopyTo($rh, 12)
+    [BitConverter]::GetBytes([int]$nh).CopyTo($rh, 16)
+    [BitConverter]::GetBytes([uint64]$hash).CopyTo($rh, 20)
+    [BitConverter]::GetBytes([int]$dist).CopyTo($rh, 28)
+    $stdout.Write($rh, 0, 32)
+    $stdout.Flush()
+  } else {
+    $msOut = New-Object System.IO.MemoryStream
+    $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$qual)
+    $bmp.Save($msOut, $enc, $ep)
+    $outBytes = $msOut.ToArray()
+    $ep.Dispose(); $msOut.Dispose(); $bmp.Dispose(); $img.Dispose(); $msIn.Dispose()
+    [BitConverter]::GetBytes([int]$outBytes.Length).CopyTo($rh, 0)
+    [BitConverter]::GetBytes([int]$ow).CopyTo($rh, 4)
+    [BitConverter]::GetBytes([int]$oh).CopyTo($rh, 8)
+    [BitConverter]::GetBytes([int]$nw).CopyTo($rh, 12)
+    [BitConverter]::GetBytes([int]$nh).CopyTo($rh, 16)
+    [BitConverter]::GetBytes([uint64]$hash).CopyTo($rh, 20)
+    [BitConverter]::GetBytes([int]$dist).CopyTo($rh, 28)
+    $stdout.Write($rh, 0, 32)
+    $stdout.Write($outBytes, 0, $outBytes.Length)
+    $stdout.Flush()
+  }
 }
 `;
 
@@ -2934,7 +2971,9 @@ class ImageDownscaler {
         if (!fs.existsSync(psExe)) {
           throw new Error("Windows PowerShell executable not found under SystemRoot");
         }
-        fs.mkdirSync(this.cacheDir, { recursive: true });
+        if (!this._secureWinPrivateCacheDir(this.cacheDir)) {
+          throw new Error("Failed to secure private cache directory for PowerShell image worker");
+        }
         const psSrcBuf = Buffer.from(PS_IMG_WORKER_SRC, "utf8");
         const psFullHash = crypto.createHash("sha256").update(psSrcBuf).digest("hex");
         const psHash = psFullHash.slice(0, 12);
@@ -3031,7 +3070,7 @@ class ImageDownscaler {
       const kind = await this._ensureWindowsWorker(backendPref);
       if (kind) {
         try {
-          const pkt = await this._sendToPipeWorker(pngBuf, maxDim, quality, onlyIfChanged && kind === "csharp", sinceHash, hammingThreshold);
+          const pkt = await this._sendToPipeWorker(pngBuf, maxDim, quality, onlyIfChanged, sinceHash, hammingThreshold);
           this._armIdle();
           const jlen = pkt.readInt32LE(0);
           const ow = pkt.readInt32LE(4);
@@ -3052,6 +3091,7 @@ class ImageDownscaler {
             origBytes: pngBuf.length,
             bytes: skipped ? 0 : jlen,
             dhash64,
+            hash_kind: "dhash64",
             hamming: dist,
             changed,
             encodeSkipped: jlen === 0 && skipped,
@@ -3066,9 +3106,12 @@ class ImageDownscaler {
 
     // Fallback: compute pure JS dHash first so `only_if_changed` can skip spawning ffmpeg/sips!
     const dims = readPngDimensions(pngBuf) || { width: 0, height: 0 };
-    const dhash64 = computePngDHashPureJs(pngBuf) || crypto.createHash("sha256").update(pngBuf).digest("hex").slice(0, 16);
-    const dist = sinceHash ? hammingDistanceHex64(dhash64, sinceHash) : null;
-    const changed = sinceHash ? dist > hammingThreshold : true;
+    const dhashInfo = computePngDHashWithKind(pngBuf);
+    const isPerceptualHash = Boolean(dhashInfo.hash && dhashInfo.perceptual);
+    const dhash64 = dhashInfo.hash || crypto.createHash("sha256").update(pngBuf).digest("hex").slice(0, 16);
+    const hashKind = isPerceptualHash ? "dhash64" : "sha256_fallback";
+    const dist = (isPerceptualHash && sinceHash) ? hammingDistanceHex64(dhash64, sinceHash) : null;
+    const changed = (isPerceptualHash && sinceHash) ? dist > hammingThreshold : true;
     const sc = dims.width && dims.height ? Math.min(1, maxDim / Math.max(dims.width, dims.height)) : 1;
     const nw = dims.width ? Math.max(1, Math.round(dims.width * sc)) : 0;
     const nh = dims.height ? Math.max(1, Math.round(dims.height * sc)) : 0;
@@ -3085,6 +3128,7 @@ class ImageDownscaler {
         origBytes: pngBuf.length,
         bytes: 0,
         dhash64,
+        hash_kind: hashKind,
         hamming: dist,
         changed: false,
         encodeSkipped: true,
@@ -3103,6 +3147,7 @@ class ImageDownscaler {
       origBytes: pngBuf.length,
       bytes: data.length,
       dhash64,
+      hash_kind: hashKind,
       hamming: dist,
       changed,
       encodeSkipped: false,
@@ -3231,6 +3276,7 @@ class ImageDownscaler {
       origBytes: pngBuf.length,
       bytes: pngBuf.length,
       dhash64,
+      hash_kind: hashKind,
       hamming: dist,
       changed,
       encodeSkipped: false,
@@ -4509,7 +4555,7 @@ function createPhoneEngine(opts = {}) {
           st.scale = processed.scale;
         }
       }
-      st.dhash64 = processed.dhash64;
+      st.dhash64 = processed.hash_kind === "dhash64" ? processed.dhash64 : null;
     }
     st.screenObservedAt = Date.now();
 
@@ -5619,11 +5665,14 @@ function startStdioMcpServer(engineOpts = {}) {
     }
     if (method === "initialize") {
       if (hasId) {
+        const SUPPORTED_MCP_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+        const reqProto = req.params && typeof req.params.protocolVersion === "string" ? req.params.protocolVersion.trim() : "";
+        const protocolVersion = SUPPORTED_MCP_VERSIONS.includes(reqProto) ? reqProto : "2025-06-18";
         writeMsg({
           jsonrpc: "2.0",
           id: req.id,
           result: {
-            protocolVersion: (req.params && req.params.protocolVersion) || "2024-11-05",
+            protocolVersion,
             capabilities: { tools: {} },
             serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
             instructions: "Persistent Android ADB smartsocket. Choose phone_observe, a direct app action or a short phone_run batch as appropriate. For UI tasks, check the requested outcome. If post_observe fails, check state before repeating an action. Use coord_space='image' for downscaled image coordinates.",

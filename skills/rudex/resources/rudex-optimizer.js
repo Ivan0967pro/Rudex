@@ -183,13 +183,13 @@ function cleanDictationText(text) {
   // This function is also serialized into the renderer. Keep all helpers local.
   // Reserve literals before cleanup. A partially dictated open code span stays
   // untouched until the closing delimiter arrives in a later transcript.
-  const protectedText = /(\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60]*(?:\x60|$)|"[^"\r\n]*"|«[^»\r\n]*»|(?:https?:\/\/|[a-z]:[\\/]|\\\\|\.{0,2}\/|--)[^\s]+|(?<![\p{L}\d_.+-])[\p{L}\d_.+-]+@[\p{L}\d_.-]+|\r\n?|\n)/giu;
+  const protectedText = /(\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\r\n]+\x60|"[^"\r\n]*"|«[^»\r\n]*»|(?:https?:\/\/|[a-z]:[\\/]|\\\\|\.{0,2}\/|--)[^\s]+|(?<![\p{L}\d_.+-])[\p{L}\d_.+-]+@[\p{L}\d_.-]+|\r\n?|\n)/giu;
   return text.split(protectedText).map((part, i) => {
     if (i % 2 || !part) return part;
     let out = part.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.,!?;:])/g, "$1");
     // Normalize common Russian transcriptions of technical terms.
     out = out
-      .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:антигра[еюи]те|анти\s*гравити)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Antigravity")
+      .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:антиграв?[еюи]т[еи]?|анти\s*гравити)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Antigravity")
       .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ру\s+декс|рудекс)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1Rudex")
       .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:эй[ -]ди[ -]би|а[ -]дэ[ -]бэ|адб)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1ADB")
       .replace(/(^|[^\p{L}\p{M}\p{N}_])(?:ви[ -]пи[ -]эс|вэ[ -]пэ[ -]эс|впс)(?=$|[^\p{L}\p{M}\p{N}_])/giu, "$1VPS")
@@ -1887,7 +1887,7 @@ function buildMainWorldVoicePatchScript(initialConfig) {
       }
       const docRef = typeof document !== "undefined" && document ? document : (_win && _win.document ? _win.document : null);
       if (!forceAll && docRef && typeof docRef.querySelector === "function") {
-        const activeBtn = docRef.querySelector('[data-rudex-comp-mic-active="1"], [data-testid="chat-composer-mic"][aria-pressed="true"], [data-testid="aux-pane-floating-composer-mic"][aria-pressed="true"], [data-testid="chat-composer-dictation-finalizing"], button[aria-label="Stop recording"], button[aria-label="Остановить запись"], button[aria-label*="stop dictat" i], button[aria-label*="останов" i][aria-label*="запис" i], button[aria-label="Cancel recording"], button[aria-label="Отменить запись"], [data-testid="voice-call-controls"]');
+        const activeBtn = docRef.querySelector('[data-rudex-comp-mic-active="1"], [data-testid="chat-composer-mic"][aria-pressed="true"], [data-testid="aux-pane-floating-composer-mic"][aria-pressed="true"], [data-testid="chat-composer-dictation-finalizing"], button[aria-label="Stop recording"], button[aria-label="Остановить запись"], button[aria-label*="stop dictat" i], button[aria-label*="останов" i][aria-label*="запис" i], button[aria-label="Cancel recording"], button[aria-label="Отменить запись"], [data-testid="voice-call-controls"], [data-testid*="voice-call"], [data-testid*="live-voice"], [aria-label*="End voice" i], [aria-label*="Завершить голосов" i]');
         if (activeBtn) return;
       }
       const now = Date.now();
@@ -3102,8 +3102,10 @@ function buildMainWorldVoicePatchScript(initialConfig) {
     } catch (_e) {}
   }
 
+  let voiceStateSeq = 0;
   function emitVoiceState(active, extra) {
-    const detail = Object.assign({ active: Boolean(active), languages: cfg.languages || [], mode: "cloud" }, extra || {});
+    voiceStateSeq += 1;
+    const detail = Object.assign({ active: Boolean(active), languages: cfg.languages || [], mode: "cloud", _seq: voiceStateSeq }, extra || {});
     postToPreload("voice-state", detail);
     try {
       const CustEv = typeof CustomEvent === "function" ? CustomEvent : (_win && typeof _win.CustomEvent === "function" ? _win.CustomEvent : null);
@@ -4278,6 +4280,9 @@ function buildMainWorldVoicePatchScript(initialConfig) {
             attachPassiveQuotaListener(this);
             const isCallable = typeof listener === "function" || (listener && typeof listener.handleEvent === "function");
             if (isCallable && isConnectWs(this)) {
+              const isOnce = Boolean(options && typeof options === "object" && options.once === true);
+              const abortSig = options && typeof options === "object" ? options.signal : null;
+              if (abortSig && abortSig.aborted) return;
               let lmap = wsMessageListenersMap.get(this);
               if (!lmap) {
                 lmap = new Map();
@@ -4286,12 +4291,18 @@ function buildMainWorldVoicePatchScript(initialConfig) {
               let wrappedListener = lmap.get(listener);
               if (!wrappedListener) {
                 wrappedListener = function rudexWsListenerWrapper(ev) {
+                  if (isOnce) lmap.delete(listener);
                   return processConnectWsIncoming(this, ev, (eOut) => {
                     if (typeof listener === "function") return listener.call(this, eOut);
                     return listener.handleEvent(eOut);
                   });
                 };
                 lmap.set(listener, wrappedListener);
+                if (abortSig && typeof abortSig.addEventListener === "function") {
+                  try {
+                    abortSig.addEventListener("abort", () => { lmap.delete(listener); }, { once: true });
+                  } catch (_ae) {}
+                }
               }
               return origAddEvt.call(this, type, wrappedListener, options);
             }
@@ -4940,6 +4951,8 @@ function buildMainWorldVoicePatchScript(initialConfig) {
                 inst.addEventListener("error", decRec);
               }
               if (stream && stream.__rudexVoiceMemoStream) return inst;
+              // Skip 12MB chunk buffering when Composer Drafts are disabled (nothing consumes passive composer-file blobs)
+              if (cfg.composerDraftsEnabled === false) return inst;
               // Skip stock Antigravity kDb's 24kbps background STT disaster-recovery recorder so text dictation never emits phantom .webm files
               const bps = options && typeof options === "object" ? Number(options.audioBitsPerSecond) : 0;
               sweepStaleCloudStreams();
@@ -5739,13 +5752,22 @@ function createRudexOptimizer(options = {}) {
     }
   }
 
+  let lastHandledVoiceSeq = 0;
+  function handleIncomingVoiceState(p) {
+    if (!p || typeof p.active !== "boolean") return;
+    const seq = Number(p._seq);
+    if (Number.isFinite(seq) && seq > 0) {
+      if (seq === lastHandledVoiceSeq) return;
+      lastHandledVoiceSeq = seq;
+    }
+    if (!isVoiceSttEnabledNow() && (p.micStatus === "error" || p.reconnecting === true || (p.active && settings.voicePauseHeavyUi === false))) return;
+    setDictating(p.active, p);
+  }
+
   function onVoiceStreamEvent(ev) {
     if (destroyed) return;
     const detail = ev && ev.detail ? ev.detail : null;
-    if (detail && typeof detail.active === "boolean") {
-      if (!isVoiceSttEnabledNow() && (detail.micStatus === "error" || detail.reconnecting === true || (detail.active && settings.voicePauseHeavyUi === false))) return;
-      setDictating(detail.active, detail);
-    }
+    handleIncomingVoiceState(detail);
   }
 
   function isTrustedMsgOrigin(ev) {
@@ -5769,9 +5791,7 @@ function createRudexOptimizer(options = {}) {
   function onWindowMessage(ev) {
     if (destroyed || !ev || ev.source !== win || !isTrustedMsgOrigin(ev) || !ev.data || typeof ev.data !== "object") return;
     if (ev.data.__rudexVoice === "voice-state" && ev.data.payload && typeof ev.data.payload.active === "boolean") {
-      const p = ev.data.payload;
-      if (!isVoiceSttEnabledNow() && (p.micStatus === "error" || p.reconnecting === true || (p.active && settings.voicePauseHeavyUi === false))) return;
-      setDictating(p.active, p);
+      handleIncomingVoiceState(ev.data.payload);
     }
   }
 
@@ -5963,11 +5983,13 @@ function patchAntigravityMainBundle(rawSrc) {
 
   const fallbackBlock =
     `function ${fnName}({conversationId:${idVar},rudexModel:_rxM}){${bodyBeforeNull}` +
-    `var _rxEl=globalThis.__rudexModelTriggerEl;if(!_rxEl||!_rxEl.isConnected){_rxEl=typeof document!=="undefined"&&typeof document.querySelector==="function"?(globalThis.__rudexModelTriggerEl=document.querySelector('[data-testid="model-selector-trigger"]')):null;}` +
     // Reasoning effort ("(xhigh)", "Средний", ...) never changes the context window: strip it from cache keys.
     `var _rxNk=function(s){return String(s||"").toLowerCase().replace(/\\s*\\([^)]*?(?:high|medium|low|minimal|auto|сверх|высок|средн|низк|авто)[^)]*\\)/g,"").replace(/\\s+(?:сверхвысокий|высокий|средний|низкий|авто|xhigh|extra\\s*high|high|medium|low|minimal|thinking|fast)(?=$|\\s|\\))/g,"").replace(/\\s+/g," ").trim();};` +
-    `var _rxDomL=_rxEl?_rxNk(_rxEl.textContent):"";` +
     `var _rxBaseK=_rxNk(_rxM&&(_rxM.label||_rxM.modelId));` +
+    // In Split View multiple model-selector-triggers exist: avoid global cross-pane DOM contamination when _rxM already identifies the model.
+    `var _rxEls=typeof document!=="undefined"&&typeof document.querySelectorAll==="function"?document.querySelectorAll('[data-testid="model-selector-trigger"]'):null;` +
+    `var _rxEl=_rxEls?(_rxEls.length===1?_rxEls[0]:(!_rxBaseK&&_rxEls.length>0?_rxEls[0]:null)):(typeof document!=="undefined"&&typeof document.querySelector==="function"?document.querySelector('[data-testid="model-selector-trigger"]'):null);` +
+    `var _rxDomL=_rxEl?_rxNk(_rxEl.textContent):"";` +
     `var _rxTagM=/\\b([12]m|\\d{2,4}k)\\b/i.exec(_rxDomL);` +
     `var _rxK=_rxBaseK?(_rxTagM&&!_rxBaseK.includes(_rxTagM[1])?_rxBaseK+"|"+_rxTagM[1]:_rxBaseK):_rxDomL;` +
     `var _rxC=globalThis.__rudexCtxMaxCache||(globalThis.__rudexCtxMaxCache=(()=>{try{var p=JSON.parse(localStorage.getItem("rudex.ctxMaxByModel")||"{}");return p&&typeof p==="object"&&!Array.isArray(p)?p:{}}catch(_e){return{}}})());` +
@@ -6192,27 +6214,45 @@ function bootMainWorldNativeContextPatch(options) {
     return false;
   };
 
+  let onScriptError = null;
+  const cleanupErrorListener = () => {
+    if (onScriptError && typeof win.removeEventListener === "function") {
+      try { win.removeEventListener("error", onScriptError, true); } catch (_e) {}
+    }
+    onScriptError = null;
+  };
+
   if (tryConsume()) return true;
 
   if (typeof win.addEventListener === "function") {
-    const onScriptError = (ev) => {
+    onScriptError = (ev) => {
       if (started) {
-        try { win.removeEventListener("error", onScriptError, true); } catch (_e) {}
+        cleanupErrorListener();
         return;
       }
       const tgt = ev && ev.target;
       if (!tgt || String(tgt.tagName || "").toUpperCase() !== "SCRIPT") return;
+      const scriptType = String((typeof tgt.getAttribute === "function" ? tgt.getAttribute("type") : tgt.type) || "").trim().toLowerCase();
+      if (scriptType === "module") return;
       const srcAttr = typeof tgt.getAttribute === "function" ? String(tgt.getAttribute("src") || "") : String(tgt.src || "");
       if (!srcAttr.includes("main.js") || srcAttr.includes("rudex_raw")) return;
       if (tryConsume()) {
-        try { win.removeEventListener("error", onScriptError, true); } catch (_e) {}
+        cleanupErrorListener();
       }
     };
     try { win.addEventListener("error", onScriptError, true); } catch (_e) {}
   }
 
   if (doc.readyState === "loading" && typeof doc.addEventListener === "function") {
-    try { doc.addEventListener("DOMContentLoaded", () => { tryConsume(); }, { once: true }); } catch (_e) {}
+    try {
+      doc.addEventListener("DOMContentLoaded", () => {
+        tryConsume();
+        if (started || hasMountedRoot()) cleanupErrorListener();
+      }, { once: true });
+    } catch (_e) {}
+  }
+  if (typeof win.setTimeout === "function") {
+    try { win.setTimeout(cleanupErrorListener, 12000); } catch (_e) {}
   }
   return true;
 }

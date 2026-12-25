@@ -9,7 +9,7 @@ const THEME_PRESETS = [
     descEn: "Original palette without overrides",
     mode: "native",
     vars: {
-      accentColor: "#2f71e3",
+      accentColor: "#4d8eff",
       canvasBg: "#070708",
       cardBg: "#131317",
       sidebarBg: "#0d0d11",
@@ -19,7 +19,49 @@ const THEME_PRESETS = [
       glassOpacity: 82,
       glassBlur: 12,
       radius: 12,
+    }
+  },
+  {
+    id: "antigravity-dark",
+    nameRu: "Antigravity · Тёмная",
+    nameEn: "Antigravity Dark",
+    descRu: "Графит и небесно-синий",
+    descEn: "Graphite and sky blue",
+    mode: "dark",
+    vars: {
+      glassOpacity: 94,
+      glassBlur: 10,
+      radius: 12,
+      accentColor: "#83b4ff",
+      canvasBg: "#101114",
+      cardBg: "#1b1d21",
+      sidebarBg: "#151619",
+      fgColor: "#f2f4f8",
+      mutedColor: "#a3a9b5",
+      borderColor: "#32363f",
     },
+    pairId: "antigravity-light",
+  },
+  {
+    id: "antigravity-light",
+    nameRu: "Antigravity · Белая",
+    nameEn: "Antigravity White",
+    descRu: "Чистый белый холст, прохладный серый и синий",
+    descEn: "Pure white canvas with cool gray and blue",
+    mode: "light",
+    vars: {
+      glassOpacity: 94,
+      glassBlur: 10,
+      radius: 12,
+      accentColor: "#205ec3",
+      canvasBg: "#ffffff",
+      cardBg: "#f7f9fc",
+      sidebarBg: "#f1f4f8",
+      fgColor: "#20242c",
+      mutedColor: "#565f70",
+      borderColor: "#d8dee8",
+    },
+    pairId: "antigravity-dark",
   },
   {
     id: "claude-code-dark",
@@ -32,57 +74,38 @@ const THEME_PRESETS = [
     vars: {
       accentColor: "#d97757",
       canvasBg: "#1f1e1d",
-      cardBg: "#262624",
+      cardBg: "#2b2926",
       sidebarBg: "#1a1918",
       fgColor: "#faf9f5",
-      mutedColor: "#b3b0a6",
-      borderColor: "#383733",
+      mutedColor: "#bbb6ab",
+      borderColor: "#46423b",
       glassOpacity: 92,
       glassBlur: 10,
       radius: 10,
     },
+    pairId: "claude-code-light",
   },
   {
     id: "claude-code-light",
     nameRu: "Claude Code · Светлая",
     nameEn: "Claude Code Light",
-    descRu: "Тёплый пергамент #F5F3EC без бликов, глубокие чернила и терракота #C15F3C",
-    descEn: "Warm eye-friendly ivory parchment #F5F3EC, charcoal ink, and #C15F3C terracotta",
+    descRu: "Тёплый пергамент, тёмные чернила и обожжённая глина",
+    descEn: "Ivory parchment, dark ink and fired clay",
     mode: "light",
     badge: "Claude Code",
     vars: {
-      accentColor: "#c15f3c",
+      accentColor: "#b15233",
       canvasBg: "#f5f3ec",
-      cardBg: "#fcfbf7",
+      cardBg: "#fffef9",
       sidebarBg: "#ebe8de",
       fgColor: "#1b1a18",
-      mutedColor: "#615e56",
-      borderColor: "#d8d3c6",
+      mutedColor: "#645e54",
+      borderColor: "#d6d0c0",
       glassOpacity: 94,
       glassBlur: 8,
       radius: 10,
     },
-  },
-  {
-    id: "claude-terminal",
-    nameRu: "Claude Code · Терминал",
-    nameEn: "Claude Code Terminal",
-    descRu: "Глубокий уголь #141413 и строгий контраст терминала CLI",
-    descEn: "Deep #141413 Anthropic ink with crisp CLI terminal contrast",
-    mode: "dark",
-    badge: "CLI",
-    vars: {
-      accentColor: "#da7756",
-      canvasBg: "#141413",
-      cardBg: "#1e1e1b",
-      sidebarBg: "#0f0f0e",
-      fgColor: "#f0eee5",
-      mutedColor: "#a09d93",
-      borderColor: "#2e2d29",
-      glassOpacity: 94,
-      glassBlur: 8,
-      radius: 8,
-    },
+    pairId: "claude-code-dark",
   },
   {
     id: "codex-dark",
@@ -95,15 +118,16 @@ const THEME_PRESETS = [
     vars: {
       accentColor: "#e4e4e7",
       canvasBg: "#0b0b0d",
-      cardBg: "#18181c",
+      cardBg: "#191a1e",
       sidebarBg: "#08080a",
       fgColor: "#f4f4f5",
-      mutedColor: "#9d9da7",
-      borderColor: "#29292f",
+      mutedColor: "#abaeb9",
+      borderColor: "#33353b",
       glassOpacity: 92,
       glassBlur: 10,
       radius: 14,
     },
+    pairId: "codex-light",
   },
   {
     id: "codex-light",
@@ -119,33 +143,35 @@ const THEME_PRESETS = [
       cardBg: "#ffffff",
       sidebarBg: "#ededf0",
       fgColor: "#141417",
-      mutedColor: "#656570",
-      borderColor: "#e0e0e6",
+      mutedColor: "#595a66",
+      borderColor: "#d7d8df",
       glassOpacity: 96,
       glassBlur: 8,
       radius: 14,
     },
+    pairId: "codex-dark",
   },
   {
     id: "opencode-dark",
     nameRu: "OpenCode · Тёмная",
     nameEn: "OpenCode Dark",
-    descRu: "Фирменная карбоновая палитра OpenCode (#0A0A0A) с тёплым янтарным акцентом #FAB283",
-    descEn: "Authentic OpenCode carbon dark theme (#0A0A0A) with signature #FAB283 peach-amber accent",
+    descRu: "Фирменная карбоновая палитра OpenCode (#0C0C0C) с тёплым янтарным акцентом #FAB283",
+    descEn: "Authentic OpenCode carbon dark theme (#0C0C0C) with signature #FAB283 peach-amber accent",
     mode: "dark",
     badge: "OpenCode",
     vars: {
       accentColor: "#fab283",
       canvasBg: "#0c0c0c",
-      cardBg: "#181818",
+      cardBg: "#1b1b1b",
       sidebarBg: "#080808",
       fgColor: "#f0f0f0",
-      mutedColor: "#929292",
-      borderColor: "#2a2a2a",
+      mutedColor: "#a6a6a6",
+      borderColor: "#363636",
       glassOpacity: 95,
       glassBlur: 6,
       radius: 6,
     },
+    pairId: "opencode-light",
   },
   {
     id: "opencode-light",
@@ -156,157 +182,18 @@ const THEME_PRESETS = [
     mode: "light",
     badge: "OpenCode",
     vars: {
-      accentColor: "#c96a38",
+      accentColor: "#a84c1f",
       canvasBg: "#f4f4f4",
       cardBg: "#ffffff",
       sidebarBg: "#eaeaea",
       fgColor: "#171717",
-      mutedColor: "#5f5f5f",
-      borderColor: "#d8d8d8",
+      mutedColor: "#595959",
+      borderColor: "#d2d2d2",
       glassOpacity: 96,
       glassBlur: 6,
       radius: 6,
     },
-  },
-  {
-    id: "liquid-glass",
-    nameRu: "Кристальный сапфир",
-    nameEn: "Sapphire Glass",
-    descRu: "Глубокий синий фон, полупрозрачные карточки и мягкое оптическое размытие",
-    descEn: "Deep sapphire backdrop with translucent frosted glass cards and soft optical blur",
-    mode: "dark",
-    vars: {
-      accentColor: "#0a84ff",
-      canvasBg: "#060810",
-      cardBg: "#13192b",
-      sidebarBg: "#0b101d",
-      fgColor: "#f5f7ff",
-      mutedColor: "#9daac4",
-      borderColor: "#2c3959",
-      glassOpacity: 46,
-      glassBlur: 24,
-      radius: 18,
-    },
-  },
-  {
-    id: "obsidian-glass",
-    nameRu: "Обсидиановое стекло",
-    nameEn: "Obsidian Glass",
-    descRu: "Глубокий тёмный неон и матовые стеклянные карточки",
-    descEn: "Deep obsidian tones with frosted glass cards",
-    mode: "dark",
-    vars: {
-      accentColor: "#3b82f6",
-      canvasBg: "#07070a",
-      cardBg: "#14141a",
-      sidebarBg: "#0c0c10",
-      fgColor: "#f2f3f7",
-      mutedColor: "#9ca3b4",
-      borderColor: "#282b38",
-      glassOpacity: 58,
-      glassBlur: 20,
-      radius: 12,
-    },
-  },
-  {
-    id: "midnight-neon",
-    nameRu: "Полуночный неон",
-    nameEn: "Midnight Neon",
-    descRu: "Индиго-палитра с мягким акцентом и свечением фокуса",
-    descEn: "Deep indigo glass with subtle luminous focus ring",
-    mode: "dark",
-    vars: {
-      accentColor: "#6366f1",
-      canvasBg: "#060713",
-      cardBg: "#11152b",
-      sidebarBg: "#0a0c1b",
-      fgColor: "#eef2ff",
-      mutedColor: "#98a6bd",
-      borderColor: "#262d52",
-      glassOpacity: 76,
-      glassBlur: 16,
-      radius: 14,
-    },
-  },
-  {
-    id: "warm-contrast",
-    nameRu: "Тёплый графит",
-    nameEn: "Warm Contrast",
-    descRu: "Мягкий тёмно-янтарный графит с высокой читаемостью",
-    descEn: "Warm charcoal surfaces with crisp contrast",
-    mode: "dark",
-    vars: {
-      accentColor: "#f59e0b",
-      canvasBg: "#100e0c",
-      cardBg: "#1e1a16",
-      sidebarBg: "#14110f",
-      fgColor: "#f6f2eb",
-      mutedColor: "#aca297",
-      borderColor: "#342d25",
-      glassOpacity: 82,
-      glassBlur: 12,
-      radius: 10,
-    },
-  },
-  {
-    id: "light-paper",
-    nameRu: "Светлая бумага",
-    nameEn: "Light Paper",
-    descRu: "Мягкие бумажные поверхности без рези в глазах и чёткая типографика",
-    descEn: "Soft glare-free paper surfaces with crisp ink typography",
-    mode: "light",
-    vars: {
-      accentColor: "#2563eb",
-      canvasBg: "#efede6",
-      cardBg: "#fcfbf8",
-      sidebarBg: "#e5e2d9",
-      fgColor: "#19191d",
-      mutedColor: "#555560",
-      borderColor: "#d4d0c5",
-      glassOpacity: 88,
-      glassBlur: 10,
-      radius: 12,
-    },
-  },
-  {
-    id: "emerald-void",
-    nameRu: "Изумрудная ночь",
-    nameEn: "Emerald Void",
-    descRu: "Глубокий тёмно-изумрудный тон с чистыми контрастами",
-    descEn: "Deep emerald night surfaces with crisp contrast",
-    mode: "dark",
-    vars: {
-      accentColor: "#10b981",
-      canvasBg: "#06100e",
-      cardBg: "#10221e",
-      sidebarBg: "#0a1614",
-      fgColor: "#ecfdf5",
-      mutedColor: "#8cb0a5",
-      borderColor: "#1f3c35",
-      glassOpacity: 76,
-      glassBlur: 14,
-      radius: 12,
-    },
-  },
-  {
-    id: "crimson-noir",
-    nameRu: "Бордовый нуар",
-    nameEn: "Crimson Noir",
-    descRu: "Тёмный винно-бордовый фон и розовый акцент",
-    descEn: "Rich crimson noir backdrop with rose accent",
-    mode: "dark",
-    vars: {
-      accentColor: "#f43f5e",
-      canvasBg: "#11080c",
-      cardBg: "#211118",
-      sidebarBg: "#160a10",
-      fgColor: "#fff1f2",
-      mutedColor: "#b897a1",
-      borderColor: "#3c1f2b",
-      glassOpacity: 78,
-      glassBlur: 14,
-      radius: 12,
-    },
+    pairId: "opencode-dark",
   },
   {
     id: "tokyo-night",
@@ -316,37 +203,18 @@ const THEME_PRESETS = [
     descEn: "Deep Tokyo twilight with luminous blue accent",
     mode: "dark",
     vars: {
-      accentColor: "#7aa2f7",
-      canvasBg: "#090c16",
-      cardBg: "#151b2f",
-      sidebarBg: "#0d111f",
-      fgColor: "#e4eaf3",
-      mutedColor: "#8e9dba",
-      borderColor: "#283354",
+      accentColor: "#85adff",
+      canvasBg: "#111829",
+      cardBg: "#1e2941",
+      sidebarBg: "#171f33",
+      fgColor: "#e7edff",
+      mutedColor: "#a1b4d2",
+      borderColor: "#354665",
       glassOpacity: 76,
       glassBlur: 14,
       radius: 12,
     },
-  },
-  {
-    id: "sakura-dusk",
-    nameRu: "Сумерки сакуры",
-    nameEn: "Sakura Dusk",
-    descRu: "Глубокий сливовый вечер и нежно-розовый акцент",
-    descEn: "Velvet plum dusk with soft sakura rose accent",
-    mode: "dark",
-    vars: {
-      accentColor: "#f472b6",
-      canvasBg: "#120910",
-      cardBg: "#231320",
-      sidebarBg: "#170c15",
-      fgColor: "#fdf2f8",
-      mutedColor: "#be9bb0",
-      borderColor: "#402338",
-      glassOpacity: 76,
-      glassBlur: 15,
-      radius: 14,
-    },
+    pairId: "nordic-frost",
   },
   {
     id: "nordic-frost",
@@ -356,17 +224,312 @@ const THEME_PRESETS = [
     descEn: "Soft glare-free arctic light surfaces with sky blue accent",
     mode: "light",
     vars: {
-      accentColor: "#0284c7",
-      canvasBg: "#eaeff5",
-      cardBg: "#f9fbfd",
-      sidebarBg: "#dfe6ef",
-      fgColor: "#121e30",
-      mutedColor: "#485970",
-      borderColor: "#c2cfe0",
+      accentColor: "#136599",
+      canvasBg: "#eaf1f7",
+      cardBg: "#fbfdff",
+      sidebarBg: "#dfe9f3",
+      fgColor: "#15283d",
+      mutedColor: "#435b70",
+      borderColor: "#b9ccdf",
       glassOpacity: 86,
       glassBlur: 12,
       radius: 12,
     },
+    pairId: "tokyo-night",
+  },
+  {
+    id: "warm-contrast",
+    nameRu: "Тёплый графит",
+    nameEn: "Warm Contrast",
+    descRu: "Мягкий тёмно-янтарный графит с высокой читаемостью",
+    descEn: "Warm charcoal surfaces with crisp contrast",
+    mode: "dark",
+    vars: {
+      accentColor: "#f3b35b",
+      canvasBg: "#181410",
+      cardBg: "#29221c",
+      sidebarBg: "#201a15",
+      fgColor: "#fff5e7",
+      mutedColor: "#c3b29e",
+      borderColor: "#493d32",
+      glassOpacity: 82,
+      glassBlur: 12,
+      radius: 10,
+    },
+    pairId: "light-paper",
+  },
+  {
+    id: "light-paper",
+    nameRu: "Светлая бумага",
+    nameEn: "Light Paper",
+    descRu: "Мягкие бумажные поверхности без рези в глазах и чёткая типографика",
+    descEn: "Soft glare-free paper surfaces with crisp ink typography",
+    mode: "light",
+    vars: {
+      accentColor: "#8d531b",
+      canvasBg: "#f8f4eb",
+      cardBg: "#fffdf9",
+      sidebarBg: "#efe9da",
+      fgColor: "#302820",
+      mutedColor: "#675c4d",
+      borderColor: "#d9d0bc",
+      glassOpacity: 88,
+      glassBlur: 10,
+      radius: 12,
+    },
+    pairId: "warm-contrast",
+  },
+  {
+    id: "emerald-void",
+    nameRu: "Изумрудная ночь",
+    nameEn: "Emerald Void",
+    descRu: "Глубокий тёмно-изумрудный тон с чистыми контрастами",
+    descEn: "Deep emerald night surfaces with crisp contrast",
+    mode: "dark",
+    vars: {
+      accentColor: "#50d7ac",
+      canvasBg: "#081814",
+      cardBg: "#132e26",
+      sidebarBg: "#0e221c",
+      fgColor: "#e8fff6",
+      mutedColor: "#99c5b6",
+      borderColor: "#2c5146",
+      glassOpacity: 76,
+      glassBlur: 14,
+      radius: 12,
+    },
+    pairId: "mint-light",
+  },
+  {
+    id: "mint-light",
+    nameRu: "Мята",
+    nameEn: "Mint",
+    descRu: "Фарфор и прохладная зелень",
+    descEn: "Porcelain and cool greens",
+    mode: "light",
+    vars: {
+      glassOpacity: 94,
+      glassBlur: 10,
+      radius: 12,
+      accentColor: "#0b7056",
+      canvasBg: "#f4fbf7",
+      cardBg: "#ffffff",
+      sidebarBg: "#e3f3eb",
+      fgColor: "#122e26",
+      mutedColor: "#49675c",
+      borderColor: "#c4dfd1",
+    },
+    pairId: "emerald-void",
+  },
+  {
+    id: "sakura-dusk",
+    nameRu: "Сумерки сакуры",
+    nameEn: "Sakura Dusk",
+    descRu: "Глубокий сливовый вечер и нежно-розовый акцент",
+    descEn: "Velvet plum dusk with soft sakura rose accent",
+    mode: "dark",
+    vars: {
+      accentColor: "#f29dce",
+      canvasBg: "#1e1222",
+      cardBg: "#321e35",
+      sidebarBg: "#28192d",
+      fgColor: "#fff1fb",
+      mutedColor: "#c9a7c7",
+      borderColor: "#543454",
+      glassOpacity: 76,
+      glassBlur: 15,
+      radius: 14,
+    },
+    pairId: "sakura-light",
+  },
+  {
+    id: "sakura-light",
+    nameRu: "Сакура на рассвете",
+    nameEn: "Sakura Dawn",
+    descRu: "Светлый розовый и сливовый",
+    descEn: "Pale pink and plum",
+    mode: "light",
+    vars: {
+      glassOpacity: 94,
+      glassBlur: 10,
+      radius: 12,
+      accentColor: "#9c3976",
+      canvasBg: "#fff8fc",
+      cardBg: "#ffffff",
+      sidebarBg: "#f7eaf3",
+      fgColor: "#3b2439",
+      mutedColor: "#70566c",
+      borderColor: "#e8cede",
+    },
+    pairId: "sakura-dusk",
+  },
+  {
+    id: "midnight-neon",
+    nameRu: "Полуночный неон",
+    nameEn: "Midnight Neon",
+    descRu: "Индиго-палитра с мягким акцентом и свечением фокуса",
+    descEn: "Deep indigo glass with subtle luminous focus ring",
+    mode: "dark",
+    optical: true,
+    vars: {
+      accentColor: "#aaa0ff",
+      canvasBg: "#100e24",
+      cardBg: "#201d3c",
+      sidebarBg: "#17152e",
+      fgColor: "#f3f1ff",
+      mutedColor: "#b3afcf",
+      borderColor: "#403b66",
+      glassOpacity: 76,
+      glassBlur: 16,
+      radius: 14,
+    },
+    pairId: "iris-light",
+  },
+  {
+    id: "iris-light",
+    nameRu: "Ирис",
+    nameEn: "Iris",
+    descRu: "Лавандовая дымка и фиолетовый",
+    descEn: "Lavender mist and violet",
+    mode: "light",
+    vars: {
+      glassOpacity: 94,
+      glassBlur: 10,
+      radius: 12,
+      accentColor: "#6343b3",
+      canvasBg: "#f8f7ff",
+      cardBg: "#ffffff",
+      sidebarBg: "#edeafb",
+      fgColor: "#292144",
+      mutedColor: "#5c567c",
+      borderColor: "#d6cfef",
+    },
+    pairId: "midnight-neon",
+  },
+  {
+    id: "crimson-noir",
+    nameRu: "Бордовый нуар",
+    nameEn: "Crimson Noir",
+    descRu: "Тёмный винно-бордовый фон и розовый акцент",
+    descEn: "Rich crimson noir backdrop with rose accent",
+    mode: "dark",
+    vars: {
+      accentColor: "#ff8393",
+      canvasBg: "#1c0c12",
+      cardBg: "#321720",
+      sidebarBg: "#261118",
+      fgColor: "#fff1f3",
+      mutedColor: "#d2a6b0",
+      borderColor: "#58303a",
+      glassOpacity: 78,
+      glassBlur: 14,
+      radius: 12,
+    },
+    pairId: "clay-light",
+  },
+  {
+    id: "clay-light",
+    nameRu: "Розовая глина",
+    nameEn: "Rose Clay",
+    descRu: "Тёплый белый и клюква",
+    descEn: "Warm white and cranberry",
+    mode: "light",
+    vars: {
+      glassOpacity: 94,
+      glassBlur: 10,
+      radius: 12,
+      accentColor: "#a0344c",
+      canvasBg: "#fff7f5",
+      cardBg: "#ffffff",
+      sidebarBg: "#f7e9e5",
+      fgColor: "#391f24",
+      mutedColor: "#74545a",
+      borderColor: "#e5ccca",
+    },
+    pairId: "crimson-noir",
+  },
+  {
+    id: "claude-terminal",
+    nameRu: "Claude Code · Терминал",
+    nameEn: "Claude Code Terminal",
+    descRu: "Глубокий уголь #141413 и строгий контраст терминала CLI",
+    descEn: "Deep #141413 Anthropic ink with crisp CLI terminal contrast",
+    mode: "dark",
+    badge: "CLI",
+    vars: {
+      accentColor: "#ee956e",
+      canvasBg: "#141413",
+      cardBg: "#22211f",
+      sidebarBg: "#0f0f0e",
+      fgColor: "#f0eee5",
+      mutedColor: "#b1aba1",
+      borderColor: "#3c3934",
+      glassOpacity: 94,
+      glassBlur: 8,
+      radius: 8,
+    }
+  },
+  {
+    id: "deep-ocean",
+    nameRu: "Глубина",
+    nameEn: "Deep Ocean",
+    descRu: "Глубокая морская синь и бирюза",
+    descEn: "Deep marine blue and turquoise",
+    mode: "dark",
+    vars: {
+      glassOpacity: 94,
+      glassBlur: 10,
+      radius: 12,
+      accentColor: "#54d6ee",
+      canvasBg: "#071821",
+      cardBg: "#102f3c",
+      sidebarBg: "#0d222e",
+      fgColor: "#e6fbff",
+      mutedColor: "#97becb",
+      borderColor: "#265164",
+    }
+  },
+  {
+    id: "liquid-glass",
+    nameRu: "Кристальный сапфир",
+    nameEn: "Sapphire Glass",
+    descRu: "Глубокий синий фон, полупрозрачные карточки и мягкое оптическое размытие",
+    descEn: "Deep sapphire backdrop with translucent frosted glass cards and soft optical blur",
+    mode: "dark",
+    optical: true,
+    vars: {
+      accentColor: "#62b1ff",
+      canvasBg: "#081326",
+      cardBg: "#152b45",
+      sidebarBg: "#0d1d32",
+      fgColor: "#f3f8ff",
+      mutedColor: "#a1bad7",
+      borderColor: "#355473",
+      glassOpacity: 46,
+      glassBlur: 24,
+      radius: 18,
+    }
+  },
+  {
+    id: "obsidian-glass",
+    nameRu: "Обсидиановое стекло",
+    nameEn: "Obsidian Glass",
+    descRu: "Глубокий тёмный неон и матовые стеклянные карточки",
+    descEn: "Deep obsidian tones with frosted glass cards",
+    mode: "dark",
+    optical: true,
+    vars: {
+      accentColor: "#a6b0d0",
+      canvasBg: "#101015",
+      cardBg: "#20212b",
+      sidebarBg: "#16171f",
+      fgColor: "#f6f6fb",
+      mutedColor: "#a9abbd",
+      borderColor: "#383948",
+      glassOpacity: 58,
+      glassBlur: 20,
+      radius: 12,
+    }
   },
   {
     id: "custom",
@@ -376,18 +539,18 @@ const THEME_PRESETS = [
     descEn: "Full manual control over colors, glass and radius",
     mode: "dark",
     vars: {
-      accentColor: "#2f71e3",
-      canvasBg: "#070709",
-      cardBg: "#141418",
-      sidebarBg: "#0d0d11",
-      fgColor: "#f1f2f6",
-      mutedColor: "#9a9aa6",
-      borderColor: "#282832",
+      accentColor: "#5489e8",
+      canvasBg: "#101115",
+      cardBg: "#1d2027",
+      sidebarBg: "#15171c",
+      fgColor: "#f3f4f8",
+      mutedColor: "#a6acba",
+      borderColor: "#343843",
       glassOpacity: 78,
       glassBlur: 12,
       radius: 12,
-    },
-  },
+    }
+  }
 ];
 
 const GRADIENT_PRESETS = [
@@ -1313,7 +1476,7 @@ function teBuildElementOverridesCss(overrides, paused, cfg) {
         );
       }
       if (st.bgOpacity === 0) {
-        // 0% background opacity must strip ALL background fill, glass blur & shadow while keeping child dots/icons/text at 100% contrast!
+        // 0% bg opacity strips fill/blur/shadow, preserves child contrast
         targetSurface.push("background: transparent !important;");
         targetSurface.push("background-color: transparent !important;");
         targetSurface.push("background-image: none !important;");
@@ -1341,14 +1504,16 @@ function teBuildElementOverridesCss(overrides, paused, cfg) {
           "-webkit-backdrop-filter: none !important;"
         );
       }
-      if (shadowKey === "none" && st.bgOpacity !== 0) {
-        targetSurface.push("box-shadow: none !important;");
-      } else if (shadowKey === "soft") {
-        targetSurface.push("box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.12) !important;");
-      } else if (shadowKey === "medium") {
-        targetSurface.push("box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.38), 0 3px 10px -3px rgba(0, 0, 0, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;");
-      } else if (shadowKey === "deep") {
-        targetSurface.push("box-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.58), 0 8px 22px -6px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;");
+      if (st.bgOpacity !== 0) {
+        if (shadowKey === "none") {
+          targetSurface.push("box-shadow: none !important;");
+        } else if (shadowKey === "soft") {
+          targetSurface.push("box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.12) !important;");
+        } else if (shadowKey === "medium") {
+          targetSurface.push("box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.38), 0 3px 10px -3px rgba(0, 0, 0, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;");
+        } else if (shadowKey === "deep") {
+          targetSurface.push("box-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.58), 0 8px 22px -6px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;");
+        }
       }
       if (st.opacity >= 0 && st.opacity <= 100) {
         outerDecls.push(`opacity: ${(st.opacity / 100).toFixed(2)} !important;`);
@@ -1379,7 +1544,7 @@ function teBuildElementOverridesCss(overrides, paused, cfg) {
         targetSurface.push(`padding: ${st.padding}px !important;`);
       }
       if (st.width > 0) {
-        // Only auto-center dedicated chat/composer zones unless user explicitly chose alignment (prevents pushing sibling flex items!)
+        // Auto-center dedicated chat/composer zones unless alignment set
         const shouldCenter = !st.align && (ov.zone === "composer" || ov.zone === "agent-reply" || ov.zone === "user-bubble");
         outerDecls.push(`width: ${st.width}px !important; max-width: min(100%, ${st.width}px) !important;${shouldCenter ? " margin-inline: auto !important;" : ""}`);
       }
@@ -1448,9 +1613,7 @@ function teBuildElementOverridesCss(overrides, paused, cfg) {
       if (st.fontWeight > 0) subDecls.push(`font-weight: ${st.fontWeight} !important;`);
       if (st.lineHeight > 0) subDecls.push(`line-height: ${st.lineHeight} !important;`);
       if (st.color) subDecls.push(`color: ${st.color} !important;`);
-      const svgGuard = st.color && !ringHex
-        ? ':not([data-testid="quota-progress-circle"]):not(svg):not(circle)'
-        : ':not([data-testid="quota-progress-circle"]):not(circle)';
+      const svgGuard = ':not([data-testid="quota-progress-circle"]):not(circle)';
       const codeIconGuard = ':not(code):not(pre):not(code *):not(pre *):not([class*="codicon"])';
       if (subDecls.length > 0) {
         const descSel = guardedBranches
@@ -2245,6 +2408,8 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   width: 100% !important;
   min-height: ${linePx}px !important;
   max-height: min(40vh, 280px);
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
   padding: 0 36px 0 0 !important;
   margin: 0 !important;
   border: none !important;
@@ -2337,8 +2502,10 @@ ${hasWallpaper ? `[data-rudex-theme-composer="1"] [data-rudex-comp-top-row="1"],
   justify-content: flex-start !important;
   gap: 4px !important;
   box-sizing: border-box !important;
+  flex-shrink: 0 !important;
   min-width: 0 !important;
-  overflow: hidden !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
   ${hasWallpaper ? `padding: 3px 8px !important;
   margin: 5px 0 0 0 !important;
   min-height: 34px !important;
@@ -2511,7 +2678,11 @@ html[data-rudex-mic-error="1"] [data-rudex-theme-composer="1"] [data-rudex-comp-
   min-width: 0 !important;
   max-width: 100% !important;
   flex-shrink: 1 !important;
-  overflow: hidden !important;
+  line-height: 1.4 !important;
+  text-box-trim: none !important;
+  white-space: nowrap !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
   text-overflow: ellipsis !important;
   display: inline-flex !important;
   align-items: center !important;
@@ -2674,17 +2845,17 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   background-color: ${hoverBg} !important;
   color: ${fgCol} !important;
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not(#rudex-studio-host):not(#rudex-studio-host *),
-[data-rudex-theme-composer="1"] ${ccSendAuto}:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]) {
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-testid*="loading"]):not([data-testid*="pending"]):not([aria-busy="true"]):not(:has([class*="animate-spin"])):not(:has([role="progressbar"])):not(#rudex-studio-host):not(#rudex-studio-host *),
+[data-rudex-theme-composer="1"] ${ccSendAuto}:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-testid*="loading"]):not([data-testid*="pending"]):not([aria-busy="true"]):not(:has([class*="animate-spin"])):not(:has([role="progressbar"])) {
   font-size: 0 !important;
   line-height: 0 !important;
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not(#rudex-studio-host):not(#rudex-studio-host *) > *,
-[data-rudex-theme-composer="1"] ${ccSendAuto}:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]) > * {
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-testid*="loading"]):not([data-testid*="pending"]):not([aria-busy="true"]):not(:has([class*="animate-spin"])):not(:has([role="progressbar"])):not(#rudex-studio-host):not(#rudex-studio-host *) > *,
+[data-rudex-theme-composer="1"] ${ccSendAuto}:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-testid*="loading"]):not([data-testid*="pending"]):not([aria-busy="true"]):not(:has([class*="animate-spin"])):not(:has([role="progressbar"])) > * {
   display: none !important;
 }
-[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not(#rudex-studio-host):not(#rudex-studio-host *)::after,
-[data-rudex-theme-composer="1"] ${ccSendAuto}:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"])::after {
+[data-rudex-theme-composer="1"] :where(button, [role="button"])[data-rudex-comp-send="1"]:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-testid*="loading"]):not([data-testid*="pending"]):not([aria-busy="true"]):not(:has([class*="animate-spin"])):not(:has([role="progressbar"])):not(#rudex-studio-host):not(#rudex-studio-host *)::after,
+[data-rudex-theme-composer="1"] ${ccSendAuto}:not([data-testid="input-cancel-button"]):not([data-testid="cancel-invocation-button"]):not([data-testid*="loading"]):not([data-testid*="pending"]):not([aria-busy="true"]):not(:has([class*="animate-spin"])):not(:has([role="progressbar"]))::after {
   content: "";
   display: block;
   width: 16px;
@@ -2847,7 +3018,8 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
-  overflow: hidden !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
 [data-rudex-theme-composer="1"] [data-rudex-inline-tools="1"] {
@@ -2969,7 +3141,7 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   background-color: ${codexSendFg} !important;
 }`.trim());
   } else if (us.composer === "opencode") {
-    // OpenCode SST Desktop / TUI 2026: sharp 6px frame, 3px left accent rail, terminal chevron (❯), mono status bar & square key send
+    // OpenCode SST style: 6px frame, 3px accent rail, mono footer
     const cRad = us.composerRadius > 0 ? us.composerRadius : (cornerComposerRad !== null ? cornerComposerRad : 6);
     const padY = us.composerPadY >= 6 ? us.composerPadY : 10;
     const baseOcBg = hasThemeOverride ? vars.cardBg : (isLight ? "#f6f6f8" : "#131317");
@@ -3134,7 +3306,8 @@ html[data-rudex-ctx-indicator="off"] [data-rudex-theme-composer="1"] [data-rudex
   align-items: center !important;
   justify-content: space-between !important;
   gap: 6px !important;
-  overflow: hidden !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
   font-family: var(--font-mono, "JetBrains Mono", Consolas, monospace) !important;
 }
 [data-rudex-theme-composer="1"] [data-rudex-comp-mode="1"],
@@ -4036,7 +4209,7 @@ function teHasCustomContextWindow(cfg) {
 }
 
 // Returns true when appearance matches out-of-the-box DEFAULT_APPEARANCE (native preset + uiPolish + default Rudex snow).
-// NOTE: CSS injection is skipped only when teNeedsThemeStyleInjection(cfg) is false (all overrides, uiPolish & seasonal CSS off).
+// CSS skipped only when teNeedsThemeStyleInjection(cfg) is false.
 function isAppearanceNativeDefault(raw) {
   const cfg = normalizeAppearance(raw);
   const effSnowEngine = cfg.snowConfig && cfg.snowConfig.engine === "native" ? "native" : "rudex";
@@ -4163,24 +4336,25 @@ body :where(button[class*="rounded-full"]:not(#rudex-studio-host):not(#rudex-stu
 }`
     : "";
 
+  const dirRoundExcl = ':not([class*="rounded-t-"]):not([class*="rounded-b-"]):not([class*="rounded-l-"]):not([class*="rounded-r-"]):not([class*="rounded-tl-"]):not([class*="rounded-tr-"]):not([class*="rounded-bl-"]):not([class*="rounded-br-"]):not([class*="rounded-s-"]):not([class*="rounded-e-"])';
   const linkedFallbackCss = !isCustom
     ? `
-:where([class*="rounded-"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg):not(#rudex-bg *):not([data-rudex-ignore="1"]):not(.rounded-none):not(.rounded-full):not([class*="rounded-full"]):not([role="switch"]):not([role="switch"] *):not([role="radio"]):not(input[type="radio"]):not(input[type="checkbox"]):not(svg):not(svg *):not(.katex):not(.mermaid) {
+:where([class*="rounded-"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(#rudex-bg):not(#rudex-bg *):not([data-rudex-ignore="1"]):not(.rounded-none):not(.rounded-full):not([class*="rounded-full"])${dirRoundExcl}:not([role="switch"]):not([role="switch"] *):not([role="radio"]):not(input[type="radio"]):not(input[type="checkbox"]):not(svg):not(svg *):not(.katex):not(.mermaid) {
   border-radius: ${base}px !important;
 }
-:where([class*="rounded-sm"], [class*="rounded-xs"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"]):not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
+:where([class*="rounded-sm"], [class*="rounded-xs"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"])${dirRoundExcl}:not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
   border-radius: ${sm}px !important;
 }
-:where([class*="rounded-md"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"]):not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
+:where([class*="rounded-md"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"])${dirRoundExcl}:not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
   border-radius: ${md}px !important;
 }
-:where([class*="rounded-lg"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"]):not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
+:where([class*="rounded-lg"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"])${dirRoundExcl}:not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
   border-radius: ${lg}px !important;
 }
-:where([class*="rounded-xl"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"]):not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
+:where([class*="rounded-xl"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"])${dirRoundExcl}:not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
   border-radius: ${xl}px !important;
 }
-:where([class*="rounded-2xl"], [class*="rounded-3xl"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"]):not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
+:where([class*="rounded-2xl"], [class*="rounded-3xl"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([class*="rounded-full"])${dirRoundExcl}:not([role="switch"]):not([role="radio"]):not(svg):not(svg *):not([data-rudex-ignore="1"]) {
   border-radius: ${xl2}px !important;
 }`
     : "";
@@ -4519,6 +4693,9 @@ function buildThemeCss(rawAppearance, options) {
   const effSidebarFg = hasSidebarOverride
     ? (teGetYiq(vars.sidebarBg) > 145 ? "#141417" : "#f1f1f4")
     : (hasThemeOverride ? vars.fgColor : effFg);
+  const effCardFg = (cfg.presetId === "custom" && teIsLightColor(vars.cardBg) !== isLight)
+    ? (teIsLightColor(vars.cardBg) ? "#141418" : "#f1f2f6")
+    : effFg;
   const borderPresetMult = cfg.borderPreset === "contrast" ? 1.55 : (cfg.borderPreset === "airy" ? 0.55 : 1.0);
   const baseBorderAlpha = Math.round(teClamp(cfg.borderStrength, 0, 100, 50) * (isLight ? 0.24 : 0.22) * borderPresetMult) / 100;
   const borderAlpha = Math.min(0.52, baseBorderAlpha);
@@ -4639,10 +4816,14 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
 :where([data-rudex-bg-sidebar="1"], aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"]) :where(button, [role="button"], [role="treeitem"])[aria-expanded]:not(#rudex-studio-host *):not([aria-current="page"]):not([aria-current="true"]):not([data-rudex-sidebar-surface="active"]):hover {
   background-color: ${sidebarItemHoverBg} !important;
 }
-:where([data-rudex-bg-header="1"], [data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"], header:not(#rudex-studio-host *)) :where(div, span, nav, a, button):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-background"], [class~="dark:bg-background"], [class~="bg-sidebar"], [class~="dark:bg-sidebar"]):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]) {
+:where([data-rudex-bg-header="1"], [data-main-content-header="true"], [data-side-panel-header], [data-testid="side-panel-header"], [data-testid="aux-pane-header"], [data-tiling-pane="top"] [data-testid="pane-title-bar"], header:not(#rudex-studio-host *)) :where(div, span, nav, a, button):where([class~="bg-black"], [class~="dark:bg-black"], [class~="bg-zinc-950"], [class~="dark:bg-zinc-950"], [class~="bg-neutral-950"], [class~="dark:bg-neutral-950"], [class~="bg-background"], [class~="dark:bg-background"], [class~="bg-sidebar"], [class~="dark:bg-sidebar"]):not(#rudex-studio-host *):not([role="switch"]):not([role="checkbox"]) {
   background-color: transparent !important;
   background-image: none !important;
 }`;
+  const sideHdrSel = '[data-side-panel-header], [data-testid="side-panel-header"], [data-testid="aux-pane-header"]';
+  const sideHdrSelNs = '[data-side-panel-header]:not(#rudex-studio-host *),\n[data-testid="side-panel-header"]:not(#rudex-studio-host *),\n[data-testid="aux-pane-header"]:not(#rudex-studio-host *)';
+  const headerBaseSel = `[data-rudex-bg-header="1"],\n[data-main-content-header="true"]:not(#rudex-studio-host *),\n${sideHdrSelNs},\n[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),\nheader:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl}`;
+  const shellVarsSel = `.agy-shell,\n.agy-inset-shell,\nbody[data-agy-theme] .agy-shell,\nbody[data-agy-theme] .agy-inset-shell,\n.dark .agy-shell,\n.dark .agy-inset-shell,\n.light .agy-shell,\n.light .agy-inset-shell`;
   const themeTokenRoots = ':root, :root.dark, :root.light, :root[data-theme], :root[data-agy-theme], html, html.dark, html.light, html[data-theme], html[data-agy-theme], body, body.dark, body.light, body[data-theme], body[data-agy-theme], .dark, .light, [data-agy-theme]';
   const sidebarBaseSel = `[data-rudex-bg-sidebar="1"],\naside:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},\nnav[aria-label]:not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl},\n[data-testid="sidebar"],\n[data-testid="conversation-list-sidebar"]`;
   const overlayPopupSel = ':where([data-popover-popup], [data-menu-popup], [data-hover-card-popup], .agy-overlay, .agy-overlay.surface-glass, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="select-content"], [data-slot="tooltip-content"], [data-slot="hover-card-content"], [data-radix-popper-content-wrapper] > *):not(#rudex-studio-host):not(#rudex-studio-host *)';
@@ -4673,13 +4854,15 @@ ${sidebarActiveSel} :where(span, p, a, svg):not([class*="text-green-"]):not([cla
 }`;
   const chunks = [];
 
-  const isGlassTheme = cfg.presetId === "liquid-glass" || cfg.presetId === "obsidian-glass" || cfg.presetId === "midnight-neon";
+  const presetMeta = teFindThemePreset(cfg.presetId);
+  const isGlassTheme = Boolean(presetMeta && presetMeta.optical) || cfg.presetId === "liquid-glass" || cfg.presetId === "obsidian-glass" || cfg.presetId === "midnight-neon";
   const isClaudeTheme = cfg.presetId === "claude-code-dark" || cfg.presetId === "claude-code-light" || cfg.presetId === "claude-terminal";
   const effectiveBlurPx = Math.max(0, Math.round(teClamp(cfg.glassBlur, 0, 36, 12)));
-  const opticalGlassFilter = effectiveBlurPx > 0
-    ? `backdrop-filter: blur(${effectiveBlurPx}px) saturate(195%) brightness(${isLight ? "1.05" : "1.08"}) contrast(1.03); -webkit-backdrop-filter: blur(${effectiveBlurPx}px) saturate(195%) brightness(${isLight ? "1.05" : "1.08"}) contrast(1.03);`
+  const opticalBlurPx = Math.min(16, effectiveBlurPx);
+  const opticalGlassFilter = opticalBlurPx > 0
+    ? `backdrop-filter: blur(${opticalBlurPx}px) saturate(185%) brightness(${isLight ? "1.04" : "1.07"}) contrast(1.02); -webkit-backdrop-filter: blur(${opticalBlurPx}px) saturate(185%) brightness(${isLight ? "1.04" : "1.07"}) contrast(1.02);`
     : "";
-  const overlayGlassFilter = `backdrop-filter: blur(${Math.max(18, effectiveBlurPx)}px) saturate(195%) brightness(${isLight ? "1.04" : "1.06"}); -webkit-backdrop-filter: blur(${Math.max(18, effectiveBlurPx)}px) saturate(195%) brightness(${isLight ? "1.04" : "1.06"});`;
+  const overlayGlassFilter = `backdrop-filter: blur(${Math.min(18, Math.max(12, effectiveBlurPx))}px) saturate(185%) brightness(${isLight ? "1.04" : "1.06"}); -webkit-backdrop-filter: blur(${Math.min(18, Math.max(12, effectiveBlurPx))}px) saturate(185%) brightness(${isLight ? "1.04" : "1.06"});`;
   const glassSheenGrad = isLight
     ? "linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.34) 50%, rgba(255, 255, 255, 0.52) 100%)"
     : "linear-gradient(155deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.025) 45%, rgba(255, 255, 255, 0.06) 100%)";
@@ -4762,13 +4945,13 @@ ${themeTokenRoots} {
   --bg-surface: ${effectiveCard} !important;
   --bg-elevated: ${effectiveCard} !important;
   --surface-1: ${effectiveCard} !important;
-  --card-foreground: ${vars.fgColor} !important;
-  --color-card-foreground: ${vars.fgColor} !important;
+  --card-foreground: ${effCardFg} !important;
+  --color-card-foreground: ${effCardFg} !important;
   --card-border: ${effectiveBorder} !important;
   --popover: ${vars.cardBg} !important;
   --color-popover: ${vars.cardBg} !important;
-  --popover-foreground: ${vars.fgColor} !important;
-  --color-popover-foreground: ${vars.fgColor} !important;
+  --popover-foreground: ${effCardFg} !important;
+  --color-popover-foreground: ${effCardFg} !important;
   --sidebar: ${effectiveSidebar} !important;
   --sidebar-background: ${effectiveSidebar} !important;
   --bg-sidebar: ${effectiveSidebar} !important;
@@ -4778,13 +4961,13 @@ ${themeTokenRoots} {
   --bg-shell: ${effectiveSidebar} !important;
   --bg-header: ${effectiveSidebar} !important;
   --header-background: ${effectiveSidebar} !important;
-  --sidebar-foreground: ${vars.fgColor} !important;
-  --color-sidebar-foreground: ${vars.fgColor} !important;
+  --sidebar-foreground: ${effSidebarFg} !important;
+  --color-sidebar-foreground: ${effSidebarFg} !important;
   --sidebar-border: ${effectiveBorder} !important;
   --color-sidebar-border: ${effectiveBorder} !important;
   --sidebar-accent: ${secondaryHex} !important;
   --color-sidebar-accent: ${secondaryHex} !important;
-  --sidebar-accent-foreground: ${vars.fgColor} !important;
+  --sidebar-accent-foreground: ${effSidebarFg} !important;
   --sidebar-primary: ${vars.accentColor} !important;
   --sidebar-secondary: ${secondaryHex} !important;
   --sidebar-panel: transparent !important;
@@ -4866,7 +5049,7 @@ ${themeTokenRoots} {
   color: ${vars.mutedColor};
 }
 `);
-    // Unify blue/link/accent utility classes, switches, checkboxes, active tabs, menu highlights & unread dots with active theme accent
+    // Unify accent utility classes, switches, tabs & dots
     // NOTE: Always use exact class-token matching [class~="..."] (never substring [class*="..."])
     // so Tailwind modifiers like hover:bg-muted, prose-code:bg-muted, [&_pre]:bg-zinc-900 never fire at rest!
     chunks.push(`
@@ -4878,8 +5061,8 @@ main a:not(#rudex-studio-host *):not([role="button"]),
   text-decoration-color: color-mix(in srgb, ${vars.accentColor} 45%, transparent);
 }
 [data-rudex-theme-accent-dot="1"],
-:where(div, span, button):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *),
-:where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+:where(div, span, button, a):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+:where(a, button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *),
 :where([role="switch"][data-state="checked"], [role="switch"][aria-checked="true"], [role="checkbox"][data-state="checked"], [role="checkbox"][aria-checked="true"], [data-slot="slider-range"], [data-slot="progress-indicator"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   background-color: ${vars.accentColor} !important;
   border-color: ${vars.accentColor} !important;
@@ -4895,10 +5078,10 @@ main a:not(#rudex-studio-host *):not([role="button"]),
 :where([role="switch"][data-state="checked"] > span, [role="switch"][aria-checked="true"] > span, [role="switch"][data-state="checked"] [data-slot="switch-thumb"], [role="switch"][aria-checked="true"] [data-slot="switch-thumb"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   background-color: ${primaryFg} !important;
 }
-:where(div, span, button, [role="button"]):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *),
-:where(div, span, button, [role="button"]):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
-:where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *),
-:where(button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
+:where(div, span, button, a, [role="button"]):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+:where(div, span, button, a, [role="button"]):where([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="dark:bg-blue-500"], [class~="dark:bg-blue-600"], [class~="bg-sky-500"], [class~="bg-indigo-500"], [class~="bg-cyan-500"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
+:where(a, button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *),
+:where(a, button, [role="button"]):where([class~="bg-primary"], [class~="dark:bg-primary"]):not(#rudex-studio-host):not(#rudex-studio-host *) :where(span, svg),
 :where([role="checkbox"][data-state="checked"], [role="checkbox"][aria-checked="true"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${primaryFg} !important;
 }
@@ -4976,7 +5159,7 @@ div[data-no-scroll-jump]:has(> audio) > span {
   [class~="text-slate-50"], [class~="text-slate-100"], [class~="text-slate-200"], [class~="text-slate-300"],
   [class~="dark:text-slate-50"], [class~="dark:text-slate-100"], [class~="dark:text-slate-200"], [class~="dark:text-slate-300"],
   [class~="text-stone-100"], [class~="text-stone-200"], [class~="text-stone-300"]
-):not([class~="bg-primary"]):not([class~="bg-primary"] *):not([class~="dark:bg-primary"]):not([class~="dark:bg-primary"] *):not([class~="bg-blue-500"]):not([class~="bg-blue-500"] *):not([class~="bg-blue-600"]):not([class~="bg-blue-600"] *):not([class~="bg-red-500"]):not([class~="bg-red-500"] *):not([class~="bg-red-600"]):not([class~="bg-red-600"] *):not([class~="bg-destructive"]):not([class~="bg-destructive"] *):not([class~="bg-emerald-500"]):not([class~="bg-emerald-600"]):not([class~="bg-green-500"]):not([class~="bg-green-500"] *):not([class~="bg-green-600"]):not([class~="bg-black"]):not([class~="bg-black"] *):not([data-state="checked"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
+):not([class~="bg-primary"]):not([class~="bg-primary"] *):not([class~="dark:bg-primary"]):not([class~="dark:bg-primary"] *):not([class~="bg-blue-500"]):not([class~="bg-blue-500"] *):not([class~="bg-blue-600"]):not([class~="bg-blue-600"] *):not([class~="bg-red-500"]):not([class~="bg-red-500"] *):not([class~="bg-red-600"]):not([class~="bg-red-600"] *):not([class~="bg-destructive"]):not([class~="bg-destructive"] *):not([class~="bg-emerald-500"]):not([class~="bg-emerald-600"]):not([class~="bg-green-500"]):not([class~="bg-green-500"] *):not([class~="bg-green-600"]):not([data-state="checked"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${vars.fgColor} !important;
 }
 :where(div, span, p, li, button, label, svg):where(
@@ -4986,7 +5169,7 @@ div[data-no-scroll-jump]:has(> audio) > span {
   [class~="text-gray-400"], [class~="text-gray-500"], [class~="dark:text-gray-400"], [class~="dark:text-gray-500"],
   [class~="text-slate-400"], [class~="text-slate-500"], [class~="dark:text-slate-400"], [class~="dark:text-slate-500"],
   [class~="text-stone-400"], [class~="text-stone-500"]
-):not([class~="bg-primary"] *):not([class~="bg-black"] *):not([class~="bg-red-500"] *):not([class~="bg-destructive"] *):not([class~="bg-green-500"] *):not(#rudex-studio-host):not(#rudex-studio-host *) {
+):not([class~="bg-primary"] *):not([class~="bg-red-500"] *):not([class~="bg-destructive"] *):not([class~="bg-green-500"] *):not(#rudex-studio-host):not(#rudex-studio-host *) {
   color: ${vars.mutedColor} !important;
 }
 :where(div, section, button, span, a, li):where(
@@ -5093,8 +5276,81 @@ div[data-no-scroll-jump]:has(> audio) > span {
   color: ${vars.fgColor} !important;
 }
 `);
+    } else if (opts.hostIsLight) {
+      chunks.push(`
+/* Dark-over-Light contrast & light-class neutralization when a dark theme overrides Antigravity's Light DOM */
+:where(div, span, p, h1, h2, h3, h4, h5, h6, li, button, a, label, td, th, svg):where(
+  [class~="text-black"], [class~="text-black/90"], [class~="text-black/80"], [class~="text-black/75"],
+  [class~="text-zinc-950"], [class~="text-zinc-900"], [class~="text-zinc-800"], [class~="text-zinc-700"],
+  [class~="text-neutral-950"], [class~="text-neutral-900"], [class~="text-neutral-800"], [class~="text-neutral-700"],
+  [class~="text-gray-950"], [class~="text-gray-900"], [class~="text-gray-800"], [class~="text-gray-700"],
+  [class~="text-slate-950"], [class~="text-slate-900"], [class~="text-slate-800"], [class~="text-slate-700"],
+  [class~="text-stone-950"], [class~="text-stone-900"], [class~="text-stone-800"], [class~="text-stone-700"]
+):not([class~="bg-primary"]):not([class~="bg-primary"] *):not([class~="bg-amber-300"]):not([class~="bg-yellow-300"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
+  color: ${vars.fgColor} !important;
+}
+:where(div, span, p, li, button, label, svg):where(
+  [class~="text-black/60"], [class~="text-black/50"], [class~="text-black/40"],
+  [class~="text-zinc-600"], [class~="text-neutral-600"], [class~="text-gray-600"], [class~="text-slate-600"], [class~="text-stone-600"]
+):not([class~="bg-primary"] *):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
+  color: ${vars.mutedColor} !important;
+}
+:where(div, section, aside, article, button, a, li, table, th, td, span):where(
+  [class~="bg-white"], [class~="bg-white/95"], [class~="bg-white/90"], [class~="bg-white/80"],
+  [class~="bg-zinc-50"], [class~="bg-zinc-100"], [class~="bg-zinc-200"],
+  [class~="bg-neutral-50"], [class~="bg-neutral-100"], [class~="bg-neutral-200"],
+  [class~="bg-gray-50"], [class~="bg-gray-100"], [class~="bg-gray-200"],
+  [class~="bg-slate-50"], [class~="bg-slate-100"], [class~="bg-slate-200"],
+  [class~="bg-stone-50"], [class~="bg-stone-100"], [class~="bg-stone-200"]
+):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not([role="switch"]):not([data-rudex-comp-send="1"]):not(#rudex-studio-host):not(#rudex-studio-host *):not(pre):not(code):not(svg):not(img)${editorExcl} {
+  background-color: ${effectiveCard} !important;
+  color: ${effCardFg} !important;
+}
+:where(div, section, aside, button, a, input, select, textarea, hr, span):where(
+  [class~="border-black/10"], [class~="border-black/15"], [class~="border-black/20"],
+  [class~="border-zinc-200"], [class~="border-zinc-300"],
+  [class~="border-neutral-200"], [class~="border-neutral-300"],
+  [class~="border-gray-200"], [class~="border-gray-300"],
+  [class~="border-slate-200"], [class~="border-slate-300"]
+):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
+  border-color: ${effectiveBorder} !important;
+}
+:where([data-testid="agent-response"], [data-markdown-root], [data-side-panel-body], [data-main-content-body], main) pre code span[style*="color"]:not(#rudex-studio-host *)${editorExcl} {
+  filter: brightness(1.55) saturate(1.15) !important;
+}
+[data-rudex-dark-fix="sidebar"] {
+  background-color: ${secondaryHex} !important;
+  color: ${effSidebarFg} !important;
+}
+[data-rudex-dark-fix="sidebar-active"] {
+  background-color: ${sidebarItemActiveBg} !important;
+  color: ${effSidebarFg} !important;
+  box-shadow: ${sidebarItemActiveRing} !important;
+  font-weight: 500;
+}
+[data-rudex-dark-fix="sidebar"] :where(span, div, p, a, svg, label):not([class*="text-green-"]):not([class*="text-emerald-"]):not([class*="text-red-"]):not([class*="text-rose-"]):not([class*="text-amber-"]):not([class*="text-success"]):not([class*="text-destructive"]):not([class*="text-warning"]):not([class*="text-diff"]):not([data-diff]):not([style*="color"])${editorExcl},
+[data-rudex-dark-fix="sidebar-active"] :where(span, div, p, a, svg, label):not([class*="text-green-"]):not([class*="text-emerald-"]):not([class*="text-red-"]):not([class*="text-rose-"]):not([class*="text-amber-"]):not([class*="text-success"]):not([class*="text-destructive"]):not([class*="text-warning"]):not([class*="text-diff"]):not([data-diff]):not([style*="color"])${editorExcl} {
+  color: ${effSidebarFg} !important;
+}
+[data-rudex-dark-fix="header"] {
+  background-color: ${secondaryHex} !important;
+  color: ${effSidebarFg} !important;
+  border-color: ${effectiveBorder} !important;
+}
+[data-rudex-dark-fix="surface"] {
+  background-color: ${secondaryHex} !important;
+  color: ${vars.fgColor} !important;
+  border-color: ${effectiveBorder} !important;
+}
+[data-rudex-dark-fix="surface"] :where(span, p, label, svg):not([class*="text-green-"]):not([class*="text-emerald-"]):not([class*="text-red-"]):not([class*="text-rose-"]):not([class*="text-amber-"]):not([class*="text-success"]):not([class*="text-destructive"]):not([class*="text-warning"]):not([class*="text-diff"]):not([data-diff]):not([style*="color"])${editorExcl} {
+  color: ${vars.fgColor} !important;
+}
+[data-rudex-dark-text="1"] {
+  color: ${vars.fgColor} !important;
+}
+`);
     }
-    // Header action button & mismatched inner surface rules are emitted via sidebarFlattenCss for both themed and wallpaper modes.
+    // Header button & surface cleanup via sidebarFlattenCss
     if (!hasWallpaper) {
       const isGlassNoWp = isGlassTheme;
       const shellCanvasBg = isGlassNoWp ? "transparent" : vars.canvasBg;
@@ -5117,7 +5373,8 @@ div[data-no-scroll-jump]:has(> audio) > span {
 html, body {
   background-color: ${vars.canvasBg} !important;
   background-image: ${glassAmbientBgImage} !important;
-  background-attachment: fixed !important;
+  background-size: 100% 100% !important;
+  background-repeat: no-repeat !important;
   color: ${vars.fgColor} !important;
 }
 #root, #app {
@@ -5165,26 +5422,16 @@ ${sidebarBaseSel},
 :where(div, aside, nav):where([class~="bg-sidebar"], [class~="dark:bg-sidebar"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
   background-color: ${vars.sidebarBg} !important;
   border-color: ${effectiveBorder} !important;
-  color: ${vars.fgColor};
+  color: ${effSidebarFg};
 }
-[data-rudex-bg-header="1"],
-[data-main-content-header="true"]:not(#rudex-studio-host *),
-[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
-header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
+${headerBaseSel} {
   background-color: ${vars.sidebarBg} !important;
   border-color: ${effectiveBorder} !important;
-  color: ${vars.fgColor};
+  color: ${effSidebarFg};
   z-index: 30 !important;
   isolation: isolate;
 }
-.agy-shell,
-.agy-inset-shell,
-body[data-agy-theme] .agy-shell,
-body[data-agy-theme] .agy-inset-shell,
-.dark .agy-shell,
-.dark .agy-inset-shell,
-.light .agy-shell,
-.light .agy-inset-shell {
+${shellVarsSel} {
   --shell: ${vars.sidebarBg} !important;
   --shell-canvas: ${vars.sidebarBg} !important;
 }
@@ -5255,16 +5502,19 @@ ${overlayPopupSel} {
 :where([data-slot="card"], [class~="bg-card"], [class~="dark:bg-card"], [class~="bg-popover"], [class~="dark:bg-popover"]):not([data-popover-popup]):not(.agy-overlay):not([data-testid="agent-response"]):not([data-markdown-root]):not([data-slot="collapsible"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl} {
   background-color: ${vars.cardBg} !important;
   border-color: ${effectiveBorder} !important;
-  color: ${vars.fgColor};
+  color: ${effCardFg};
 }
 ${darkClassSel(darkDeepClasses, darkDeepExcl)} {
   background-color: ${vars.sidebarBg} !important;
+  color: ${effSidebarFg} !important;
 }
 ${darkClassSel(darkCardClasses, darkCardExcl)} {
   background-color: ${vars.cardBg} !important;
+  color: ${effCardFg} !important;
 }
 ${darkClassSel(darkSecondaryClasses, darkSecExcl)} {
   background-color: ${secondaryHex} !important;
+  color: ${vars.fgColor} !important;
 }
 :where(hr, [role="separator"], [data-slot="separator"]):not(#rudex-studio-host):not(#rudex-studio-host *):not([data-panel-resize-handle-id]):not([data-resize-handle]):not([data-panel-resize-handle-enabled]):not([aria-orientation="vertical"]):not([class*="cursor-col-resize"]):not([class*="cursor-ew-resize"]) {
   border-color: ${effectiveBorder} !important;
@@ -5303,28 +5553,18 @@ ${sidebarBaseSel} {
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.06);
   ${opticalGlassFilter}
 }
-[data-rudex-bg-header="1"],
-[data-main-content-header="true"]:not(#rudex-studio-host *),
-[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
-header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
+${headerBaseSel} {
   background-color: ${glassSidebarNoWp} !important;
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 100%);
   ${opticalGlassFilter}
 }
-.agy-shell,
-.agy-inset-shell,
-body[data-agy-theme] .agy-shell,
-body[data-agy-theme] .agy-inset-shell,
-.dark .agy-shell,
-.dark .agy-inset-shell,
-.light .agy-shell,
-.light .agy-inset-shell {
+${shellVarsSel} {
   --shell: ${glassSidebarNoWp} !important;
   --shell-canvas: ${glassSidebarNoWp} !important;
 }
 [data-testid="window-controls-reserve"],
 [data-testid="legacy-window-controls-reserve"],
-[data-rudex-win-ctrl-wrap="1"] {
+[data-rudex-win-ctrl-wrap="1"]:not([data-rudex-bg-header="1"]):not([data-main-content-header="true"]):not([data-side-panel-header]) {
   background-color: transparent !important;
   background-image: none !important;
 }
@@ -5439,22 +5679,12 @@ ${sidebarBaseSel},
   color: ${effSidebarFg};
   border-color: ${effectiveBorder} !important;
 }
-[data-rudex-bg-header="1"],
-[data-main-content-header="true"]:not(#rudex-studio-host *),
-[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
-header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
+${headerBaseSel} {
   background-color: ${vars.sidebarBg} !important;
   color: ${effSidebarFg};
   border-color: ${effectiveBorder} !important;
 }
-.agy-shell,
-.agy-inset-shell,
-body[data-agy-theme] .agy-shell,
-body[data-agy-theme] .agy-inset-shell,
-.dark .agy-shell,
-.dark .agy-inset-shell,
-.light .agy-shell,
-.light .agy-inset-shell {
+${shellVarsSel} {
   --shell: ${vars.sidebarBg} !important;
   --shell-canvas: ${vars.sidebarBg} !important;
 }
@@ -5623,9 +5853,8 @@ ${sidebarFlattenCss}`);
     if (cfg.wallpaper.type === "gradient") {
       chunks.push(`
 @keyframes rudex-grad-flow {
-  0% { transform: translate3d(-16%, -14%, 0); }
-  50% { transform: translate3d(16%, 14%, 0); }
-  100% { transform: translate3d(-16%, -14%, 0); }
+  from { transform: rotate(0turn) translate3d(12%, 0, 0) rotate(0turn); }
+  to { transform: rotate(1turn) translate3d(12%, 0, 0) rotate(-1turn); }
 }
 #rudex-bg[data-hidden="1"] [data-role="bg-gradient-flow"],
 html[data-rudex-scrolling="1"] #rudex-bg [data-role="bg-gradient-flow"],
@@ -5635,6 +5864,7 @@ html[data-rudex-streaming="1"] #rudex-bg [data-role="bg-gradient-flow"] {
 @media (prefers-reduced-motion: reduce) {
   #rudex-bg [data-role="bg-gradient-flow"] {
     animation-play-state: paused !important;
+    transform: none !important;
   }
 }
 `);
@@ -5786,10 +6016,7 @@ ${sidebarFlattenCss}
 :where(div, section, aside, header, main, form, button, input, textarea):where([class~="border-zinc-800"], [class~="border-zinc-700"], [class~="dark:border-zinc-800"], [class~="border-neutral-800"], [class~="border-neutral-700"], [class~="dark:border-neutral-800"], [class~="border-white/10"], [class~="border-white/15"], [class~="border-black/10"], [class~="border-border"], [class~="border-input"], [class~="border-sidebar-border"], [class~="border-b"], [class~="border-t"], [class~="border-r"], [class~="border-l"]):not(#rudex-studio-host):not(#rudex-studio-host *)${editorExcl}:not([class~="border-transparent"]):not([class~="border-none"]):not([class~="border-0"]):not([class~="border-blue-500"]):not([class~="border-primary"]):not([class*="border-red-"]):not([class*="border-green-"]):not([class*="border-emerald-"]):not([class*="border-amber-"]) {
   border-color: ${effectiveBorder};
 }
-[data-rudex-bg-header="1"],
-[data-main-content-header="true"]:not(#rudex-studio-host *),
-[data-tiling-pane="top"] [data-testid="pane-title-bar"]:not(#rudex-studio-host *),
-header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"] *)${editorExcl} {
+${headerBaseSel} {
   background-color: ${headerGlassBg} !important;
   border-bottom-color: ${effectiveBorder} !important;
   z-index: 30 !important;
@@ -5797,20 +6024,13 @@ header:not(#rudex-studio-host *):not([role="dialog"] *):not([role="alertdialog"]
   ${msgStyle === "glass" ? "background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, transparent 100%);" : ""}
   ${glassBlurCss}
 }
-.agy-shell,
-.agy-inset-shell,
-body[data-agy-theme] .agy-shell,
-body[data-agy-theme] .agy-inset-shell,
-.dark .agy-shell,
-.dark .agy-inset-shell,
-.light .agy-shell,
-.light .agy-inset-shell {
+${shellVarsSel} {
   --shell: transparent !important;
   --shell-canvas: transparent !important;
 }
 [data-testid="window-controls-reserve"],
 [data-testid="legacy-window-controls-reserve"],
-[data-rudex-win-ctrl-wrap="1"],
+[data-rudex-win-ctrl-wrap="1"]:not([data-rudex-bg-header="1"]):not([data-main-content-header="true"]):not([data-side-panel-header]),
 [data-testid="toggle-aux-sidebar"]:not(:hover),
 [data-testid="toggle-maximize-pane"]:not(:hover) {
   background-color: transparent !important;
@@ -5917,7 +6137,7 @@ ${overlayPopupSel} {
       : (cfg.messageStyle === "minimal" ? "transparent" : "");
     const agentBorder = cfg.messageStyle === "minimal" || cfg.borderStrength === 0 || (cfg.messageStyle === "glass" && cfg.borderStrength === 50)
       ? "none"
-      : `1px solid ${dynamicBorderCol}`;
+      : `1px solid ${effectiveBorder}`;
     const needsAgentPad = agentBorder !== "none" || (Boolean(agentBg) && agentBg !== "transparent");
     chunks.push(`
 [data-testid="agent-response"] {
@@ -5929,7 +6149,7 @@ ${overlayPopupSel} {
 [data-testid="user-message-bubble"],
 [data-testid="user-message-content"]:not([data-testid="user-message-bubble"] *) {
   border-radius: ${cRadii.messages}px !important;
-  border: ${cfg.borderStrength > 0 ? `1px solid ${dynamicBorderCol}` : "none"} !important;
+  border: ${cfg.borderStrength > 0 ? `1px solid ${effectiveBorder}` : "none"} !important;
 }
 [data-rudex-theme-composer="1"],
 form:has(textarea[placeholder])${TE_REAL_COMP_HAS}:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
@@ -5937,7 +6157,7 @@ form:has([contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-comp
 [data-testid="composer"]:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])),
 .composer-container:not([data-rudex-theme-composer="1"] *):not(:has([data-rudex-theme-composer="1"])) {
   border-radius: ${cRadii.composer}px !important;
-  border: ${cfg.borderStrength > 0 ? `1px solid ${dynamicBorderCol}` : "none"} !important;
+  border: ${cfg.borderStrength > 0 ? `1px solid ${effectiveBorder}` : "none"} !important;
 }
 [data-testid="user-message-bubble"] [data-testid="user-message-content"] {
   background: transparent !important;
@@ -5953,7 +6173,7 @@ form:has([contenteditable="true"])${TE_REAL_COMP_HAS}:not([data-rudex-theme-comp
     chunks.push(teBuildCornerRadiusCss(cfg, cRadii));
   }
 
-  // Crisp structural block borders across themes (zero layout shift: no forced padding/margin on collapsibles, no double borders on nested sidebar/composer)
+  // Crisp structural block borders (zero layout shift)
   if ((hasThemeOverride || hasBorderColorOverride || hasBorderPreset || cfg.borderStrength !== 50) && cfg.borderStrength > 0) {
     const keepGlassChrome = Boolean((isGlassTheme || hasWallpaper) && cfg.messageStyle === "glass" && !hasBorderColorOverride && cfg.borderStrength === 50 && !hasBorderPreset);
     const blockBorderCol = keepGlassChrome ? glassSpecBorder : crispBorderCol;
@@ -6296,7 +6516,7 @@ form:has(textarea[placeholder]:focus-within)${TE_REAL_COMP_HAS}:not([data-rudex-
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }${hasThemeOverride || hasWallpaper || hasSidebarOverride ? `
 :where(aside, [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]) :where(a, button, [role="listitem"], [role="treeitem"]):not(#rudex-studio-host *),
-:where(header, [data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"], [data-rudex-bg-header="1"]) :where(button, [role="button"]):not(#rudex-studio-host *) {
+:where(header, [data-main-content-header="true"], ${sideHdrSel}, [data-tiling-pane="top"] [data-testid="pane-title-bar"], [data-rudex-bg-header="1"]) :where(button, [role="button"]):not(#rudex-studio-host *) {
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }` : ""}
 `);
@@ -6311,20 +6531,22 @@ form:has(textarea[placeholder]:focus-within)${TE_REAL_COMP_HAS}:not([data-rudex-
     // High-specificity (3,1,1) end-of-stylesheet overrides placed AFTER all border/bg/uiStyle rules:
     // 1) Strips dark rectangle boxes behind header breadcrumb titles & action buttons (beats (2,X,0) bg-black/bg-card rules!)
     // 2) Strips ALL timeline dot capsule borders, rings, shadows & background fills — leaves ONLY the crisp accent dot!
-    const hdrInnerCleanSuffix = ':where(div, nav, section, h1, h2, h3, p, span):not([role="dialog"]):not([role="dialog"] *):not([role="menu"]):not([role="menu"] *):not([role="listbox"]):not([role="listbox"] *):not([role="tooltip"]):not([role="switch"]):not([role="checkbox"]):not([role="progressbar"]):not([data-slot="badge"]):not([class*="badge"]):not([class*="pill"]):not([class*="rounded-full"]):not([contenteditable="true"]):not([data-rudex-ignore="1"]):not(:hover)';
-    const hdrBtnCleanSuffix = ':where(button, a, [role="button"]):not([class*="bg-primary"]):not([class*="bg-blue-500"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([role="switch"]):not([data-state="open"]):not([data-rudex-ignore="1"]):not(:hover)';
+    const hdrInnerCleanSuffix = ':where(div, nav, section, h1, h2, h3, p, span):not([role="dialog"]):not([role="dialog"] *):not([role="menu"]):not([role="menu"] *):not([role="listbox"]):not([role="listbox"] *):not([role="tooltip"]):not([role="switch"]):not([role="checkbox"]):not([role="progressbar"]):not([role="tab"]):not([role="tab"] *):not([aria-selected="true"]):not([data-state="active"]):not([aria-pressed="true"]):not([data-slot="badge"]):not([class*="badge"]):not([class*="pill"]):not([class*="rounded-full"]):not([contenteditable="true"]):not(input):not(textarea):not(select):not([data-rudex-ignore="1"]):not(:hover)';
+    const hdrBtnCleanSuffix = ':where(button, a, [role="button"]):not([class*="bg-primary"]):not([class*="bg-blue-500"]):not([class*="bg-red-"]):not([class*="bg-emerald-"]):not([role="switch"]):not([role="tab"]):not([aria-selected="true"]):not([data-state="active"]):not([aria-pressed="true"]):not([data-state="open"]):not([data-rudex-ignore="1"]):not(:hover)';
+    const hdrCleanBase = `html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], ${sideHdrSel}, [data-tiling-pane="top"] [data-testid="pane-title-bar"])`;
+    const bgHdrCleanBase = `html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *))`;
     chunks.push(`
 html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-rudex-header-surface="clean"],
 html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-rudex-header-surface="clean"]::before,
 html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) [data-rudex-header-surface="clean"]::after,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrInnerCleanSuffix},
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrInnerCleanSuffix}::before,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrInnerCleanSuffix}::after,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-rudex-bg-header="1"], header:not(#rudex-studio-host *)) ${hdrBtnCleanSuffix},
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrInnerCleanSuffix},
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrInnerCleanSuffix}::before,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrInnerCleanSuffix}::after,
-html:not(#rudex-studio-host):not(#rudex-bg):not(#rudex-studio-theme) :where([data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]) ${hdrBtnCleanSuffix} {
+${bgHdrCleanBase} ${hdrInnerCleanSuffix},
+${bgHdrCleanBase} ${hdrInnerCleanSuffix}::before,
+${bgHdrCleanBase} ${hdrInnerCleanSuffix}::after,
+${bgHdrCleanBase} ${hdrBtnCleanSuffix},
+${hdrCleanBase} ${hdrInnerCleanSuffix},
+${hdrCleanBase} ${hdrInnerCleanSuffix}::before,
+${hdrCleanBase} ${hdrInnerCleanSuffix}::after,
+${hdrCleanBase} ${hdrBtnCleanSuffix} {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -6564,7 +6786,7 @@ html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
   border-radius: inherit !important;
   overflow: hidden !important;
 }${snowDismissCss}${snowStyleAdjustCss}${snowLightFilterCss}
-/* Narrow / split-pane chat column, composer toolbar & Send button anti-clip / anti-break guard */
+/* Split-pane & composer toolbar anti-clip guard */
 :where([data-tiling-pane], [data-main-content-body="true"], [data-main-content-body], [data-testid="conversation-view"], [data-testid="chat-container"]):not(#rudex-studio-host):not(#rudex-studio-host *) {
   min-width: 0 !important;
   max-width: 100% !important;
@@ -6610,7 +6832,8 @@ html[data-rudex-hide-snow-btn="1"] [data-testid="holiday-snow-ridge-hit"] {
 ${activeCompPreset !== "claude-code" ? `.agy-composer-footer > div:first-child:not([data-rudex-comp-plus="1"]) {
   min-width: 0 !important;
   flex: 1 1 auto !important;
-  overflow: hidden !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
 }
 .agy-composer-footer > div:last-child {
   min-width: 0 !important;
@@ -6620,7 +6843,8 @@ ${activeCompPreset !== "claude-code" ? `.agy-composer-footer > div:first-child:n
 }` : `.agy-composer-footer > div:first-child:not([data-rudex-comp-group="1"]):not([data-rudex-comp-plus="1"]) {
   min-width: 0 !important;
   flex: 1 1 auto !important;
-  overflow: hidden !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
 }
 .agy-composer-footer > div:last-child:not([data-rudex-comp-group="1"]) {
   flex-shrink: 0 !important;
@@ -6631,12 +6855,21 @@ ${activeCompPreset !== "claude-code" ? `.agy-composer-footer > div:first-child:n
   min-width: 0 !important;
   flex-shrink: 1 !important;
   max-width: 100% !important;
-  overflow: hidden !important;
+  line-height: 1.4 !important;
+  text-box-trim: none !important;
+  white-space: nowrap !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
   text-overflow: ellipsis !important;
 }
-:where(.agy-composer-footer, [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"]) :where([data-testid="model-selector-trigger"], [data-rudex-comp-model="1"]) > :where(span, div) {
+:where([data-testid="model-selector-trigger"], [data-rudex-theme-composer="1"] [data-rudex-comp-toolbar="1"] [data-rudex-comp-model="1"]) :where(span, div) {
   min-width: 0 !important;
-  overflow: hidden !important;
+  height: auto !important;
+  line-height: 1.4 !important;
+  text-box-trim: none !important;
+  white-space: nowrap !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
   text-overflow: ellipsis !important;
 }
 .agy-composer-footer :where([data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"], button[data-testid="context-usage-indicator"]):not([data-rudex-hard-hidden="1"]) {
@@ -6695,6 +6928,8 @@ function createThemeEngine(options = {}) {
     "data-rudex-theme-accent-dot",
     "data-rudex-light-fix",
     "data-rudex-light-text",
+    "data-rudex-dark-fix",
+    "data-rudex-dark-text",
     "data-rudex-header-btn-fix",
     "data-rudex-header-surface",
     "data-rudex-win-ctrl-wrap",
@@ -6853,6 +7088,7 @@ function createThemeEngine(options = {}) {
   const HIDDEN_SHIELD_EVENTS = ["pointerdown", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "keydown"];
   let bootWallpaperDeferred = Boolean(options.deferWallpaperUntilReady);
   let activeThemeIsLight = false;
+  let activeHostIsLight = false;
   let activeSidebarYiq = 20;
   let lastCssText = "";
   let lastCssInputs = "";
@@ -6968,7 +7204,7 @@ function createThemeEngine(options = {}) {
 
   function computeCcSendTopPx(comp, inputRow, sendBtn, inpEl) {
     if (!comp || !inputRow || typeof inputRow.getBoundingClientRect !== "function") return null;
-    // Always measure relative to composer root (never a child toolbar/strip!) unless offsetParent is an intentional intermediate wrapper
+    // Measure relative to composer root unless offsetParent wraps intentionally
     const op = sendBtn && sendBtn.offsetParent ? sendBtn.offsetParent : null;
     const isOpToolbar = Boolean(op && typeof op.getAttribute === "function" && op.getAttribute("data-rudex-comp-toolbar") === "1");
     const refParent = op && !isOpToolbar && (op === comp || comp.contains(op)) ? op : comp;
@@ -7305,7 +7541,7 @@ function createThemeEngine(options = {}) {
           continue;
         }
       }
-      // Require an actual composer shell (with action controls or semantic surface-composer class), never a bare inner text wrapper
+      // Require actual composer shell, never a bare text wrapper
       const isRealComposerShell =
         comp.id === "antigravity.agentSidePanelInputBox" ||
         teHasClass(comp, "surface-composer") ||
@@ -7588,6 +7824,8 @@ function createThemeEngine(options = {}) {
     const transientAttrs = [
       "data-rudex-light-fix",
       "data-rudex-light-text",
+      "data-rudex-dark-fix",
+      "data-rudex-dark-text",
       "data-rudex-header-btn-fix",
       "data-rudex-header-surface",
       "data-rudex-win-ctrl-wrap",
@@ -8866,6 +9104,72 @@ function createThemeEngine(options = {}) {
 
     lastShellScanAt = Date.now();
 
+    // Per-scan WeakMap caches eliminate duplicate forced reflows (getComputedStyle, getBoundingClientRect, closest)
+    // across Passes A/B/C/D and opaque-pane stacking checks. Rebuilt fresh every scan so styles never go stale.
+    const gcsCache = new WeakMap();
+    const rectCache = new WeakMap();
+    const closestBySel = new Map();
+    const getCs = (node) => {
+      if (!node || node.nodeType !== 1) return null;
+      if (gcsCache.has(node)) return gcsCache.get(node);
+      let cs = null;
+      try { cs = win.getComputedStyle(node); } catch (_e) { cs = null; }
+      gcsCache.set(node, cs);
+      return cs;
+    };
+    const getRect = (node) => {
+      if (!node || node.nodeType !== 1 || typeof node.getBoundingClientRect !== "function") return null;
+      if (rectCache.has(node)) return rectCache.get(node);
+      let r = null;
+      try { r = node.getBoundingClientRect(); } catch (_e) { r = null; }
+      rectCache.set(node, r);
+      return r;
+    };
+    const cachedClosest = (node, sel) => {
+      if (!node || node.nodeType !== 1 || typeof node.closest !== "function" || !sel) return null;
+      let wm = closestBySel.get(sel);
+      if (!wm) {
+        wm = new WeakMap();
+        closestBySel.set(sel, wm);
+      }
+      if (wm.has(node)) return wm.get(node);
+      let res = null;
+      try { res = node.closest(sel); } catch (_e) { res = null; }
+      wm.set(node, res);
+      return res;
+    };
+    const cachedSideRoots = typeof doc.querySelectorAll === "function"
+      ? doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]')
+      : null;
+    const efpCache = new Map();
+    const cachedEfp = (px, py) => {
+      if (typeof doc.elementsFromPoint !== "function") return null;
+      const key = `${px},${py}`;
+      if (efpCache.has(key)) return efpCache.get(key);
+      let hits = null;
+      try { hits = doc.elementsFromPoint(px, py); } catch (_e) { hits = null; }
+      efpCache.set(key, hits);
+      return hits;
+    };
+    const isInsideProtectedCached = (node) => {
+      if (!node || node.nodeType !== 1) return true;
+      if (isSkippedShellNode(node)) return true;
+      if (cachedClosest(node, PROTECTED_OVERLAY_SELECTOR)) return true;
+      let cur = node.parentElement || node.parentNode;
+      while (cur && cur.nodeType === 1) {
+        if (isSkippedShellNode(cur)) return true;
+        cur = cur.parentElement || cur.parentNode;
+      }
+      return false;
+    };
+    const isProtectedForScan = (node) => {
+      if (!node || node.nodeType !== 1) return true;
+      const id = node.id || "";
+      if (id === HOST_ID || id === BG_ID || id === STYLE_ID) return true;
+      if (typeof node.getAttribute === "function" && node.getAttribute(IGNORE_ATTR) === "1") return true;
+      return Boolean(cachedClosest(node, '#rudex-studio-host, #rudex-bg, [data-rudex-ignore="1"]'));
+    };
+
     // Phase 1 (Read-only Pass A: Pruned BFS + Pass B: elementsFromPoint hit-test + Pass C: composer, fade bars & accent dots)
     const queue = [{ el: rootTarget, depth: 0, regionDepth: 0 }];
     let head = 0;
@@ -8879,45 +9183,54 @@ function createThemeEngine(options = {}) {
     let compPartSet = new Set();
     let compDesiredAttrs = new Map();
     let commitComposerWrites = null;
+    const splitPaneCache = new WeakMap();
+    const compContainerCache = new WeakMap();
 
     const isLikelySplitViewPaneNotSidebar = (node, nodeTag) => {
       if (!node || node.nodeType !== 1) return false;
+      if (splitPaneCache.has(node)) return splitPaneCache.get(node);
       const t = nodeTag || String(node.tagName || "").toUpperCase();
-      if (t === "ASIDE" || t === "NAV") return false;
-      const role = typeof node.getAttribute === "function" ? String(node.getAttribute("role") || "").toLowerCase() : "";
-      if (role === "navigation" || role === "complementary") return false;
-      if (t === "MAIN" || role === "main") return true;
-      if (typeof node.querySelector === "function") {
-        try {
-          if (node.querySelector('main, [role="main"], [data-testid="agent-response"], [data-testid="user-message-content"], [data-markdown-root], textarea, [contenteditable="true"], .surface-composer, [data-browser-hole], .monaco-editor, .xterm')) {
-            return true;
+      let res = false;
+      if (t !== "ASIDE" && t !== "NAV") {
+        const role = typeof node.getAttribute === "function" ? String(node.getAttribute("role") || "").toLowerCase() : "";
+        if (role !== "navigation" && role !== "complementary") {
+          if (t === "MAIN" || role === "main") {
+            res = true;
+          } else if (typeof node.querySelector === "function") {
+            try {
+              if (node.querySelector('main, [role="main"], [data-testid="agent-response"], [data-testid="user-message-content"], [data-markdown-root], textarea, [contenteditable="true"], .surface-composer, [data-browser-hole], .monaco-editor, .xterm')) {
+                res = true;
+              }
+            } catch (_e) {}
           }
-        } catch (_e) {}
+        }
       }
-      return false;
+      splitPaneCache.set(node, res);
+      return res;
     };
 
     const isLikelyComposerContainer = (node) => {
       if (!node || node.nodeType !== 1) return false;
+      if (compContainerCache.has(node)) return compContainerCache.get(node);
+      let res = false;
       if (typeof node.hasAttribute === "function" && (node.hasAttribute("data-rudex-theme-composer") || node.hasAttribute("data-rudex-comp-input-row") || node.hasAttribute("data-rudex-comp-stack"))) {
-        return true;
-      }
-      if (typeof node.querySelector === "function") {
+        res = true;
+      } else if (typeof node.querySelector === "function") {
         try {
           if (node.querySelector('textarea, [contenteditable="true"]') && !node.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"]')) {
-            if (typeof node.getBoundingClientRect === "function") {
-              const nr = node.getBoundingClientRect();
-              if (nr && nr.width <= Math.min(Math.round(vw * 0.94), 1180) && nr.height <= Math.max(540, Math.round(vh * 0.78))) {
-                return true;
-              }
+            const nr = getRect(node);
+            if (nr && nr.width <= Math.min(Math.round(vw * 0.94), 1180) && nr.height <= Math.max(540, Math.round(vh * 0.78))) {
+              res = true;
             }
           }
         } catch (_e) {}
       }
-      return false;
+      compContainerCache.set(node, res);
+      return res;
     };
 
     const hasHeaderAncestor = (node) => {
+      if (headerElSet.size === 0) return false;
       let p = node && (node.parentElement || node.parentNode);
       while (p && p.nodeType === 1) {
         if (headerElSet.has(p)) return true;
@@ -8941,16 +9254,18 @@ function createThemeEngine(options = {}) {
         const bgInfo = parseRgbaColor(cs.backgroundColor);
         if (bgInfo && bgInfo.a >= 0.15 && bgInfo.chroma > 36) return false;
       }
-      if (typeof node.closest === "function") {
-        try {
-          if (node.closest('[data-main-content-body="true"], [data-main-content-body], [data-testid="conversation-view"], [data-testid="changed-files-card"], [data-side-panel-body="true"], [data-side-panel-body], [role="alert"], [role="status"], [data-testid*="trust" i], [data-testid*="restricted" i], [data-testid*="banner" i]')) {
-            return false;
-          }
-        } catch (_e) {}
+      if (cachedClosest(node, '[data-main-content-body="true"], [data-main-content-body], [data-testid="conversation-view"], [data-testid="changed-files-card"], [data-side-panel-body="true"], [data-side-panel-body], [role="alert"], [role="status"], [data-testid*="trust" i], [data-testid*="restricted" i], [data-testid*="banner" i]')) {
+        return false;
+      }
+      if (rect.width < vw * 0.42 && cachedClosest(node, 'aside, nav, [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]')) {
+        return false;
+      }
+      if (node.parentElement && cachedClosest(node.parentElement, '[data-main-content-header="true"], [data-side-panel-header], [data-tiling-pane="top"] [data-testid="pane-title-bar"], header')) {
+        return false;
       }
       if (typeof node.querySelector === "function") {
         try {
-          if (node.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], textarea, [contenteditable="true"]')) {
+          if (node.querySelector('[data-testid="agent-response"], [data-testid="user-message-content"], [data-main-content-body], [data-side-panel-body], [data-testid="conversation-view"], [data-testid="chat-container"], main, aside, [data-testid="sidebar"], textarea, [contenteditable="true"]')) {
             return false;
           }
         } catch (_e) {}
@@ -8958,16 +9273,46 @@ function createThemeEngine(options = {}) {
       return true;
     };
 
+    const isWinReserve = (el) => {
+      const tid = el && el.getAttribute && el.getAttribute("data-testid");
+      return tid === "window-controls-reserve" || tid === "legacy-window-controls-reserve";
+    };
+    const isTopPaneHdrRect = (r, minW, minLeft) =>
+      Boolean(r && r.top >= -2 && r.top <= 16 && r.height >= 24 && r.height <= 68 && r.bottom <= 78 && r.width >= (minW || 160) && r.width <= vw + 4 && (!minLeft || r.left >= minLeft));
+    const findOuterTopHdr = (start, minW, maxHops) => {
+      let best = null, bestW = 0, anc = start;
+      for (let hop = 0; anc && hop <= maxHops && anc !== doc.body && anc !== doc.documentElement && anc !== rootTarget; hop += 1) {
+        if (!isSkippedShellNode(anc) && !isWinReserve(anc)) {
+          const ar = getRect(anc);
+          if (isTopPaneHdrRect(ar, minW, 0) && !(anc.getAttribute && anc.getAttribute("data-main-content-header") === "true")) {
+            const acs = getCs(anc);
+            if (isSafeHeaderBar(anc, ar, acs) && ar.width >= bestW) {
+              best = { el: anc, rect: ar, cs: acs };
+              bestW = ar.width;
+            }
+          }
+        }
+        anc = anc.parentElement;
+      }
+      return best;
+    };
+
     const shouldMarkHeader = (node, rect, cs, hasBg) => {
-      if (!isSafeHeaderBar(node, rect, cs)) return false;
-      if (hasHeaderAncestor(node)) return false;
+      if (!isSafeHeaderBar(node, rect, cs) || hasHeaderAncestor(node)) return false;
+      const hasBorderBottom = Boolean(cs && cs.borderBottomWidth && parseFloat(cs.borderBottomWidth) > 0 && teParseBgAlpha(cs.borderBottomColor) >= 0.04);
       if (hasBg) return true;
-      if (!wallpaperActive) return false;
+      if (!wallpaperActive) {
+        if (!themeScanActive || !isTopPaneHdrRect(rect, 160, 140)) return false;
+        if (hasBorderBottom) return true;
+        if (node.hasAttribute && node.hasAttribute("data-side-panel-header")) return true;
+        const tid = node.getAttribute && node.getAttribute("data-testid");
+        if (tid === "pane-title-bar" || tid === "side-panel-header" || tid === "aux-pane-header") return true;
+        try { return Boolean(node.querySelector && node.querySelector('[data-testid="toggle-aux-sidebar"], [data-testid="toggle-maximize-pane"]')); } catch (_e) { return false; }
+      }
       if (typeof node.hasAttribute === "function" && node.hasAttribute("data-rudex-bg-header")) return true;
       const t = String(node.tagName || "").toUpperCase();
       if (t === "HEADER") return true;
       if (cs && (cs.position === "sticky" || cs.position === "fixed" || cs.position === "absolute")) return true;
-      const hasBorderBottom = cs && cs.borderBottomWidth && parseFloat(cs.borderBottomWidth) > 0 && teParseBgAlpha(cs.borderBottomColor) >= 0.04;
       if (hasBorderBottom && rect.height >= 24) return true;
       if (rect.top >= -2 && rect.top <= 84 && rect.height >= 26 && rect.height <= 64 && rect.width >= vw * 0.42) {
         const hasInteractive = typeof node.querySelector === "function"
@@ -8988,42 +9333,39 @@ function createThemeEngine(options = {}) {
       const tag = String(el.tagName || "").toUpperCase();
       let attr = "";
       let hasBg = false;
-      let rect = null;
-      if (typeof el.getBoundingClientRect === "function") {
-        rect = el.getBoundingClientRect();
-        if (rect && rect.width > 0 && rect.height > 0) {
-          if (rect.left <= 16 && rect.width >= 150 && rect.width <= maxSidebarW && rect.height >= vh * 0.65 && !isLikelySplitViewPaneNotSidebar(el, tag)) {
-            attr = "data-rudex-bg-sidebar";
-          } else if (rect.left <= 16 && rect.width >= 180 && rect.width <= maxSidebarW && rect.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(el, tag) && !isLikelyComposerContainer(el)) {
-            attr = "data-rudex-bg-shell";
-          } else if (rect.width >= vw * 0.42 && rect.height >= vh * 0.42 && !isLikelyComposerContainer(el)) {
-            attr = "data-rudex-bg-shell";
-          } else if (rect.top <= 88 && rect.height >= 22 && rect.height <= 74 && rect.width >= vw * 0.35) {
-            attr = "data-rudex-bg-header";
-          }
-          if (attr) {
-            const cs = win.getComputedStyle(el);
-            const isFixedOverlay = cs && cs.position === "fixed" && tag !== "HEADER" && tag !== "ASIDE" && tag !== "NAV";
-            const bgAlpha = cs ? teParseBgAlpha(cs.backgroundColor) : 0;
-            const isTranslucentBackdrop = attr === "data-rudex-bg-shell" && bgAlpha > 0 && bgAlpha < 0.85 && cs && (cs.position === "fixed" || cs.position === "absolute");
-            if (isFixedOverlay || isTranslucentBackdrop) {
-              plans.push({ el, attr: "", hasBg: false });
-            } else {
-              hasBg = hasComputedBgFill(cs);
-              if (attr === "data-rudex-bg-header") {
-                if (shouldMarkHeader(el, rect, cs, hasBg)) {
-                  headerElSet.add(el);
-                  plans.push({ el, attr, hasBg: true });
-                } else {
-                  plans.push({ el, attr: "", hasBg: false });
-                }
-              } else {
-                plans.push({ el, attr, hasBg });
-              }
-            }
-          } else {
+      const rect = getRect(el);
+      if (rect && rect.width > 0 && rect.height > 0) {
+        if (rect.left <= 16 && rect.width >= 150 && rect.width <= maxSidebarW && rect.height >= vh * 0.65 && !isLikelySplitViewPaneNotSidebar(el, tag)) {
+          attr = "data-rudex-bg-sidebar";
+        } else if (rect.left <= 16 && rect.width >= 180 && rect.width <= maxSidebarW && rect.height >= vh * 0.42 && isLikelySplitViewPaneNotSidebar(el, tag) && !isLikelyComposerContainer(el)) {
+          attr = "data-rudex-bg-shell";
+        } else if (rect.width >= vw * 0.42 && rect.height >= vh * 0.42 && !isLikelyComposerContainer(el)) {
+          attr = "data-rudex-bg-shell";
+        } else if ((rect.top <= 88 && rect.height >= 22 && rect.height <= 74 && rect.width >= vw * 0.35) || isTopPaneHdrRect(rect, 160, 140)) {
+          attr = "data-rudex-bg-header";
+        }
+        if (attr) {
+          const cs = getCs(el);
+          const isFixedOverlay = cs && cs.position === "fixed" && tag !== "HEADER" && tag !== "ASIDE" && tag !== "NAV";
+          const bgAlpha = cs ? teParseBgAlpha(cs.backgroundColor) : 0;
+          const isTranslucentBackdrop = attr === "data-rudex-bg-shell" && bgAlpha > 0 && bgAlpha < 0.85 && cs && (cs.position === "fixed" || cs.position === "absolute");
+          if (isFixedOverlay || isTranslucentBackdrop) {
             plans.push({ el, attr: "", hasBg: false });
+          } else {
+            hasBg = hasComputedBgFill(cs);
+            if (attr === "data-rudex-bg-header") {
+              if (shouldMarkHeader(el, rect, cs, hasBg)) {
+                headerElSet.add(el);
+                plans.push({ el, attr, hasBg: true });
+              } else {
+                plans.push({ el, attr: "", hasBg: false });
+              }
+            } else {
+              plans.push({ el, attr, hasBg });
+            }
           }
+        } else {
+          plans.push({ el, attr: "", hasBg: false });
         }
       }
 
@@ -9066,12 +9408,7 @@ function createThemeEngine(options = {}) {
         [Math.round(vw * 0.84), Math.max(90, vh - 115)],
       ];
       for (let pi = 0; pi < probePoints.length; pi += 1) {
-        let hits = null;
-        try {
-          hits = doc.elementsFromPoint(probePoints[pi][0], probePoints[pi][1]);
-        } catch (_e) {
-          hits = null;
-        }
+        const hits = cachedEfp(probePoints[pi][0], probePoints[pi][1]);
         if (!Array.isArray(hits)) continue;
         if (pi <= 3 && hits.length >= 2) passBCenterStacks.push(hits);
         for (let hi = 0; hi < hits.length; hi += 1) {
@@ -9081,7 +9418,7 @@ function createThemeEngine(options = {}) {
             hitEl.nodeType !== 1 ||
             hitEl === doc.documentElement ||
             hitEl === doc.body ||
-            isInsideProtectedOverlay(hitEl)
+            isInsideProtectedCached(hitEl)
           ) {
             continue;
           }
@@ -9099,10 +9436,9 @@ function createThemeEngine(options = {}) {
           hitPointEls.push(hitEl);
           if (visitedSet.has(hitEl)) continue;
           visitedSet.add(hitEl);
-          if (typeof hitEl.getBoundingClientRect !== "function") continue;
-          const r = hitEl.getBoundingClientRect();
+          const r = getRect(hitEl);
           if (!r || r.width <= 0 || r.height <= 0) continue;
-          const hitCs = win.getComputedStyle(hitEl);
+          const hitCs = getCs(hitEl);
           const hitTag = String(hitEl.tagName || "").toUpperCase();
           if (hitCs && hitCs.position === "fixed" && hitTag !== "HEADER" && hitTag !== "ASIDE" && hitTag !== "NAV") {
             continue;
@@ -9118,16 +9454,20 @@ function createThemeEngine(options = {}) {
             const hitBgAlpha = hitCs ? teParseBgAlpha(hitCs.backgroundColor) : 0;
             if (hitBgAlpha > 0 && hitBgAlpha < 0.85 && hitCs && hitCs.position === "absolute") continue;
             hitAttr = "data-rudex-bg-shell";
-          } else if (r.top <= 88 && r.height >= 22 && r.height <= 74 && r.width >= vw * 0.35) {
+          } else if ((r.top <= 88 && r.height >= 22 && r.height <= 74 && r.width >= vw * 0.35) || isTopPaneHdrRect(r, 160, 140)) {
             hitAttr = "data-rudex-bg-header";
           }
           if (hitAttr) {
             const cs = hitCs;
             const hitHasBg = hasComputedBgFill(cs);
             if (hitAttr === "data-rudex-bg-header") {
-              if (shouldMarkHeader(hitEl, r, cs, hitHasBg)) {
-                headerElSet.add(hitEl);
-                plans.push({ el: hitEl, attr: hitAttr, hasBg: true });
+              const promoted = isTopPaneHdrRect(r, 160, 140) ? findOuterTopHdr(hitEl, 160, 5) : null;
+              const hEl = promoted ? promoted.el : hitEl;
+              const hR = promoted ? promoted.rect : r;
+              const hCs = promoted ? promoted.cs : cs;
+              if (!headerElSet.has(hEl) && shouldMarkHeader(hEl, hR, hCs, promoted ? hasComputedBgFill(hCs) : hitHasBg)) {
+                headerElSet.add(hEl);
+                plans.push({ el: hEl, attr: hitAttr, hasBg: true });
               }
             } else {
               plans.push({ el: hitEl, attr: hitAttr, hasBg: hitHasBg });
@@ -9152,7 +9492,7 @@ function createThemeEngine(options = {}) {
 
     // Pass C: Semantic composer container (shared single source of truth), scroll-fade bar cleanup, and sidebar blue unread dot unification
     if ((themeScanActive || wallpaperActive) && typeof doc.querySelectorAll === "function") {
-      const isProtectedForTheme = isProtectedForThemeNode;
+      const isProtectedForTheme = isProtectedForScan;
       const syncedComp = syncComposerPartsNow(rootTarget, vw, vh, { deferWrites: true });
       composerEls = syncedComp.composerEls;
       compPartSet = syncedComp.compPartSet || compPartSet;
@@ -9185,25 +9525,31 @@ function createThemeEngine(options = {}) {
               if (!allowWrappingComposer && node.querySelector('textarea, [contenteditable="true"]')) return;
             } catch (_e) {}
           }
-          if (typeof node.getBoundingClientRect !== "function") return;
-          const fr = node.getBoundingClientRect();
+          const fr = getRect(node);
           if (!fr || fr.height < 6) return;
           if (fr.left <= 20 && fr.width <= maxSidebarW && fr.height >= vh * 0.50) return;
           const maxFadeH = allowWrappingComposer ? Math.min(440, Math.round(vh * 0.54)) : 180;
           if (fr.top < 58 || fr.height > maxFadeH) return;
-          const fcs = win.getComputedStyle(node);
+          const fcs = getCs(node);
           if (!fcs) return;
           const alreadyFade = typeof node.hasAttribute === "function" && node.hasAttribute("data-rudex-bg-fade");
           let hasGradient = Boolean(fcs.backgroundImage && fcs.backgroundImage.indexOf("gradient(") >= 0);
           const hasMask = Boolean((fcs.maskImage && fcs.maskImage !== "none") || (fcs.webkitMaskImage && fcs.webkitMaskImage !== "none"));
-          if (!hasGradient && (allowWrappingComposer || allowNarrowFade)) {
-            try {
-              const bcs = win.getComputedStyle(node, "::before");
-              const acs = win.getComputedStyle(node, "::after");
-              if ((bcs && bcs.backgroundImage && bcs.backgroundImage.indexOf("gradient(") >= 0) || (acs && acs.backgroundImage && acs.backgroundImage.indexOf("gradient(") >= 0)) {
-                hasGradient = true;
-              }
-            } catch (_e) {}
+          if (!hasGradient && !alreadyFade && (allowWrappingComposer || allowNarrowFade)) {
+            const nodeCls = typeof node.className === "string" ? node.className : "";
+            const prevPseudo = lightFixMeta ? lightFixMeta.get(node) : null;
+            const skipPseudo = Boolean(prevPseudo && prevPseudo.pseudoClean && prevPseudo.pseudoCls === nodeCls);
+            if (!skipPseudo) {
+              try {
+                const bcs = win.getComputedStyle(node, "::before");
+                const acs = win.getComputedStyle(node, "::after");
+                if ((bcs && bcs.backgroundImage && bcs.backgroundImage.indexOf("gradient(") >= 0) || (acs && acs.backgroundImage && acs.backgroundImage.indexOf("gradient(") >= 0)) {
+                  hasGradient = true;
+                } else if (lightFixMeta) {
+                  lightFixMeta.set(node, Object.assign({}, prevPseudo, { pseudoClean: true, pseudoCls: nodeCls }));
+                }
+              } catch (_e) {}
+            }
           }
           const isEmptyPointerNone = fcs.pointerEvents === "none" && (!node.children || node.children.length === 0) && !String(node.textContent || "").trim();
           const minW = (allowNarrowFade && isEmptyPointerNone && (hasGradient || hasMask) && fr.top >= vh * 0.45) ? 4 : vw * 0.28;
@@ -9224,11 +9570,9 @@ function createThemeEngine(options = {}) {
           let up = 0;
           while (anc && anc.nodeType === 1 && up < 5) {
             if (anc === doc.body || anc === rootTarget) break;
-            if (typeof anc.getBoundingClientRect === "function") {
-              const ar = anc.getBoundingClientRect();
-              if (ar && info.rect && ar.width >= Math.max(info.rect.width + 40, vw * 0.36)) {
-                tryMarkFade(anc, true, false);
-              }
+            const ar = getRect(anc);
+            if (ar && info.rect && ar.width >= Math.max(info.rect.width + 40, vw * 0.36)) {
+              tryMarkFade(anc, true, false);
             }
             if (anc.children && anc.children.length > 0) {
               for (let si = 0; si < anc.children.length && si < 24; si += 1) {
@@ -9261,14 +9605,12 @@ function createThemeEngine(options = {}) {
             ];
             for (let py = 0; py < probeYs.length; py += 1) {
               for (let px = 0; px < probeXs.length; px += 1) {
-                try {
-                  const chits = doc.elementsFromPoint(probeXs[px], probeYs[py]);
-                  if (Array.isArray(chits)) {
-                    for (let chi = 0; chi < chits.length && chi < 14; chi += 1) {
-                      tryMarkFade(chits[chi], false, true);
-                    }
+                const chits = cachedEfp(probeXs[px], probeYs[py]);
+                if (Array.isArray(chits)) {
+                  for (let chi = 0; chi < chits.length && chi < 14; chi += 1) {
+                    tryMarkFade(chits[chi], false, true);
                   }
-                } catch (_e) {}
+                }
               }
             }
           }
@@ -9318,11 +9660,10 @@ function createThemeEngine(options = {}) {
               const rc = railCands[rci];
               if (!rc || railChecked.has(rc) || isProtectedForTheme(rc) || isRelatedToComposer(rc)) continue;
               railChecked.add(rc);
-              if (typeof rc.closest === "function" && rc.closest('aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-testid="agent-response"], [data-testid="user-message-content"], [data-markdown-root], [data-index]')) continue;
-              if (typeof rc.getBoundingClientRect !== "function") continue;
-              const rr = rc.getBoundingClientRect();
+              if (cachedClosest(rc, 'aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"], [data-testid="agent-response"], [data-testid="user-message-content"], [data-markdown-root], [data-index]')) continue;
+              const rr = getRect(rc);
               if (!rr || rr.width < 8 || rr.width > 48 || rr.height < vh * 0.35) continue;
-              const rcs = win.getComputedStyle(rc);
+              const rcs = getCs(rc);
               if (!rcs) continue;
               const hasRailBg = hasComputedBgFill(rcs) || Boolean(rcs.backgroundImage && rcs.backgroundImage.indexOf("gradient(") >= 0);
               const hasRailBlur = Boolean((rcs.backdropFilter && rcs.backdropFilter !== "none") || (rcs.webkitBackdropFilter && rcs.webkitBackdropFilter !== "none"));
@@ -9331,13 +9672,13 @@ function createThemeEngine(options = {}) {
               const hasTimelineDots = Boolean(railBtns && railBtns.length >= 2);
               if (hasTimelineDots) {
                 recordExtraFix(rc, "data-rudex-timeline-rail", "1");
-                // Also detect any standalone empty wide horizontal capsule/pill inside the rail (>=14px wide) so CSS hides it cleanly while preserving tiny circular dots
+                // Detect empty wide pills inside rail (>=14px), preserve tiny dots
                 try {
                   const railNodes = rc.querySelectorAll("div, span");
                   for (let rni = 0; railNodes && rni < railNodes.length && rni < 120; rni += 1) {
                     const rn = railNodes[rni];
-                    if (!rn || (rn.children && rn.children.length > 0) || typeof rn.getBoundingClientRect !== "function") continue;
-                    const rnr = rn.getBoundingClientRect();
+                    if (!rn || (rn.children && rn.children.length > 0)) continue;
+                    const rnr = getRect(rn);
                     if (rnr && rnr.width >= 14 && rnr.height > 0 && rnr.height <= 26 && rnr.width > rnr.height * 1.25) {
                       recordExtraFix(rn, "data-rudex-timeline-pill", "1");
                     }
@@ -9360,7 +9701,7 @@ function createThemeEngine(options = {}) {
               sideRootSet.add(plans[i].el);
             }
           }
-          const domSides = doc.querySelectorAll('aside, nav, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]');
+          const domSides = cachedSideRoots;
           for (let s = 0; domSides && s < domSides.length; s += 1) {
             sideRootSet.add(domSides[s]);
           }
@@ -9375,11 +9716,10 @@ function createThemeEngine(options = {}) {
               if (!node || checkedDots.has(node)) continue;
               if ((node.children && node.children.length > 0) || (node.childNodes && node.childNodes.length > 0)) continue;
               checkedDots.add(node);
-              if (typeof node.getBoundingClientRect !== "function") continue;
-              const nr = node.getBoundingClientRect();
+              const nr = getRect(node);
               if (!nr || nr.width < 4 || nr.width > 14 || nr.height < 4 || nr.height > 14) continue;
               const alreadyDot = typeof node.hasAttribute === "function" && node.hasAttribute("data-rudex-theme-accent-dot");
-              const ncs = win.getComputedStyle(node);
+              const ncs = getCs(node);
               if (alreadyDot || (ncs && teIsBlueAccentColor(ncs.backgroundColor))) {
                 plans.push({ el: node, attr: "data-rudex-theme-accent-dot", hasBg: true });
               }
@@ -9403,41 +9743,52 @@ function createThemeEngine(options = {}) {
             const role = node.getAttribute("role");
             if (role === "switch" || role === "checkbox") return true;
           }
-          if (typeof node.closest === "function") {
-            try {
-              if (node.closest('#rudex-studio-host, #rudex-bg, pre, code, [data-rudex-ignore="1"]')) return true;
-            } catch (_e) {}
-          }
-          return false;
+          return Boolean(cachedClosest(node, '#rudex-studio-host, #rudex-bg, pre, code, [data-rudex-ignore="1"]'));
         };
 
         // D1. Mismatched dark/black header action buttons (e.g. right sidebar toggle [◫]) AND dark title/wrapper boxes
         // (e.g. "antigravity-ru / Chat Title" rectangle) inside the top 0..86px header band.
         // Gather via header subtrees + horizontal elementsFromPoint sweep + full fallback so long sidebars (>180 buttons) NEVER starve the top bar!
+        const winCtrlWrapSet = new Set();
+        const promoteTopHdr = (startEl, minW, maxHops) => {
+          const found = findOuterTopHdr(startEl, minW, maxHops);
+          if (!found || headerElSet.has(found.el) || isProtectedFixNode(found.el) || hasHeaderAncestor(found.el)) return;
+          headerElSet.add(found.el);
+          plans.push({ el: found.el, attr: "data-rudex-bg-header", hasBg: true });
+        };
+        try {
+          for (const el of doc.querySelectorAll('[data-side-panel-header], [data-testid="side-panel-header"], [data-testid="aux-pane-header"]')) promoteTopHdr(el, 140, 0);
+          for (const bEl of doc.querySelectorAll('[data-side-panel-body]')) {
+            const sib = bEl.previousElementSibling || (bEl.parentElement && bEl.parentElement.firstElementSibling !== bEl ? bEl.parentElement.firstElementSibling : null);
+            if (sib) promoteTopHdr(sib, 140, 0);
+          }
+          for (const btn of doc.querySelectorAll('[data-testid="toggle-aux-sidebar"], [data-testid="toggle-maximize-pane"]')) {
+            const pEl = btn && btn.parentElement;
+            if (pEl && pEl.nodeType === 1 && pEl !== doc.body && pEl !== doc.documentElement && !isProtectedFixNode(pEl)) {
+              winCtrlWrapSet.add(pEl);
+              recordExtraFix(pEl, "data-rudex-win-ctrl-wrap", "1");
+            }
+            promoteTopHdr(pEl, 140, 5);
+          }
+          for (const wr of doc.querySelectorAll('[data-testid="window-controls-reserve"], [data-testid="legacy-window-controls-reserve"]')) {
+            promoteTopHdr(wr && wr.parentElement, 180, 3);
+          }
+        } catch (_wcErr) {}
+
         const topCandSet = new Set();
         const pushTopCand = (el) => {
           if (!el || el.nodeType !== 1 || topCandSet.has(el) || isProtectedFixNode(el)) return;
-          if (el === doc.body || el === doc.documentElement || el === rootTarget || headerElSet.has(el)) return;
-          if (typeof el.hasAttribute === "function" && (el.hasAttribute("data-rudex-bg-header") || el.hasAttribute("data-rudex-bg-sidebar") || el.hasAttribute("data-rudex-bg-shell"))) return;
+          if (el === doc.body || el === doc.documentElement || el === rootTarget || headerElSet.has(el) || winCtrlWrapSet.has(el) || isWinReserve(el)) return;
+          if (el.hasAttribute && (el.hasAttribute("data-rudex-bg-header") || el.hasAttribute("data-rudex-bg-sidebar") || el.hasAttribute("data-rudex-bg-shell") || el.hasAttribute("data-rudex-win-ctrl-wrap"))) return;
           topCandSet.add(el);
         };
-        const hdrRoots = rootTarget.querySelectorAll('header, [data-rudex-bg-header="1"], [data-main-content-header="true"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]');
+        const hdrRoots = rootTarget.querySelectorAll('header, [data-rudex-bg-header="1"], [data-main-content-header="true"], [data-side-panel-header], [data-testid="side-panel-header"], [data-testid="aux-pane-header"], [data-tiling-pane="top"] [data-testid="pane-title-bar"]');
         for (let hi = 0; hdrRoots && hi < hdrRoots.length && hi < 8; hi += 1) {
           const hr = hdrRoots[hi];
           if (!hr || typeof hr.querySelectorAll !== "function") continue;
           const hNodes = hr.querySelectorAll('button, [role="button"], a, div, span, nav, h1, h2, p');
           for (let j = 0; hNodes && j < hNodes.length && j < 120; j += 1) pushTopCand(hNodes[j]);
         }
-        // Tag topbar aux/maximize toggle wrapper parents in O(1) JS instead of global div:has(> ...) CSS selectors
-        try {
-          const ctrlBtns = doc.querySelectorAll('[data-testid="toggle-aux-sidebar"], [data-testid="toggle-maximize-pane"]');
-          for (let ci = 0; ctrlBtns && ci < ctrlBtns.length && ci < 12; ci += 1) {
-            const pEl = ctrlBtns[ci] && ctrlBtns[ci].parentElement;
-            if (pEl && pEl.nodeType === 1 && pEl !== doc.body && pEl !== doc.documentElement && !isProtectedFixNode(pEl)) {
-              recordExtraFix(pEl, "data-rudex-win-ctrl-wrap", "1");
-            }
-          }
-        } catch (_wcErr) {}
         const prevHdrFixes = rootTarget.querySelectorAll('[data-rudex-header-btn-fix="1"], [data-rudex-header-surface="clean"]');
         for (let i = 0; prevHdrFixes && i < prevHdrFixes.length && i < 60; i += 1) pushTopCand(prevHdrFixes[i]);
         // Also scan children of header containers just detected in Pass A/B before Phase 2 stamps data-rudex-bg-header="1"
@@ -9458,12 +9809,13 @@ function createThemeEngine(options = {}) {
           ];
           for (let yi = 0; yi < hdrYs.length; yi += 1) {
             for (let xi = 0; xi < hdrXs.length; xi += 1) {
-              try {
-                const hits = doc.elementsFromPoint(hdrXs[xi], hdrYs[yi]);
-                if (Array.isArray(hits)) {
-                  for (let hi = 0; hi < hits.length && hi < 12; hi += 1) pushTopCand(hits[hi]);
+              const hits = cachedEfp(hdrXs[xi], hdrYs[yi]);
+              if (Array.isArray(hits)) {
+                for (let hi = 0; hi < hits.length && hi < 12; hi += 1) {
+                  if (yi === 0 && xi >= 3) promoteTopHdr(hits[hi], 160, 4);
+                  pushTopCand(hits[hi]);
                 }
-              } catch (_e) {}
+              }
             }
           }
         } else {
@@ -9485,13 +9837,12 @@ function createThemeEngine(options = {}) {
         }
 
         for (const node of topCandSet) {
-          if (!node || typeof node.getBoundingClientRect !== "function") continue;
-          const br = node.getBoundingClientRect();
+          const br = getRect(node);
           if (!br || br.width < 14 || br.height < 14 || br.height > 56 || br.top < -2 || br.bottom > 86) continue;
           // Never strip the full-width top bar container itself
           const tag = String(node.tagName || "").toUpperCase();
           if (tag === "HEADER" || tag === "MAIN" || tag === "ASIDE" || br.width >= vw * 0.62) continue;
-          if (typeof node.closest === "function" && node.closest('aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]')) continue;
+          if (cachedClosest(node, 'aside, [data-testid="sidebar"], [data-rudex-bg-sidebar="1"]')) continue;
           const role = typeof node.getAttribute === "function" ? (node.getAttribute("role") || "") : "";
           const isBtn = tag === "BUTTON" || tag === "A" || role === "button";
           const alreadyBtnFix = typeof node.getAttribute === "function" && node.getAttribute("data-rudex-header-btn-fix") === "1";
@@ -9504,7 +9855,7 @@ function createThemeEngine(options = {}) {
             recordExtraFix(node, "data-rudex-header-surface", "clean");
             continue;
           }
-          const bcs = win.getComputedStyle(node);
+          const bcs = getCs(node);
           if (!bcs) continue;
           const bg = parseRgbaColor(bcs.backgroundColor);
           if (!bg || bg.a < 0.25 || bg.chroma > 36) continue;
@@ -9523,9 +9874,15 @@ function createThemeEngine(options = {}) {
           }
         }
 
-        // D2. Hardcoded dark sidebar/composer/surface chips & invisible light text when a light theme is active over dark Antigravity DOM
-        if (activeThemeIsLight) {
-          const isExplicitLightSideAct = (node) => Boolean(node && node.getAttribute && (
+        // D2. Neutralize hardcoded opposing surfaces & invisible text:
+        // (a) Light theme over dark Antigravity DOM -> data-rudex-light-fix / data-rudex-light-text
+        // (b) Dark theme over light Antigravity DOM -> data-rudex-dark-fix / data-rudex-dark-text
+        // Split into dedicated queues (sidebar, portals/dialogs, main cards, composer/headers) so long lists never starve dialogs or main cards!
+        if (activeThemeIsLight || (!activeThemeIsLight && activeHostIsLight)) {
+          const isLightPass = activeThemeIsLight;
+          const fixAttr = isLightPass ? "data-rudex-light-fix" : "data-rudex-dark-fix";
+          const textAttr = isLightPass ? "data-rudex-light-text" : "data-rudex-dark-text";
+          const isExplicitSideAct = (node) => Boolean(node && node.getAttribute && (
             node.getAttribute("aria-current") === "page" ||
             node.getAttribute("aria-current") === "true" ||
             node.getAttribute("aria-selected") === "true" ||
@@ -9533,72 +9890,72 @@ function createThemeEngine(options = {}) {
             node.getAttribute("data-selected") === "true" ||
             (node.getAttribute("data-state") === "active" && node.getAttribute("role") !== "tab")
           ));
-          const sideContainers = doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]');
+          const isOpposingSideBg = (bg) => isLightPass
+            ? Boolean(bg && bg.a >= 0.35 && ((bg.yiq < 42 && bg.chroma <= 65) || (bg.yiq < 105 && bg.chroma <= 38)))
+            : Boolean(bg && bg.a >= 0.35 && bg.yiq > 180 && bg.chroma <= 34);
+          const isOpposingSideFg = (fg) => isLightPass
+            ? Boolean(fg && fg.a >= 0.45 && fg.yiq > 165 && fg.chroma <= 34)
+            : Boolean(fg && fg.a >= 0.45 && fg.yiq < 90 && fg.chroma <= 34);
+          const isOpposingSurfBg = (bg) => isLightPass
+            ? Boolean(bg && bg.a >= 0.42 && ((bg.yiq < 42 && bg.chroma <= 65) || (bg.yiq < 95 && bg.chroma <= 38)))
+            : Boolean(bg && bg.a >= 0.42 && bg.yiq > 180 && bg.chroma <= 34);
+          const isOpposingSurfFg = (fg, bg) => isLightPass
+            ? Boolean(fg && fg.a >= 0.45 && fg.yiq > 210 && fg.chroma <= 30 && (!bg || bg.a < 0.35 || bg.yiq > 140))
+            : Boolean(fg && fg.a >= 0.45 && fg.yiq < 90 && fg.chroma <= 34 && (!bg || bg.a < 0.35 || bg.yiq < 120));
+
+          const sideContainers = cachedSideRoots;
           const checkedSide = new Set();
           for (let s = 0; sideContainers && s < sideContainers.length && s < 6; s += 1) {
             const sc = sideContainers[s];
             if (!sc || isProtectedFixNode(sc)) continue;
             const items = sc.querySelectorAll("div, a, button, li, section");
-            for (let j = 0; items && j < items.length && j < 260; j += 1) {
+            for (let j = 0; items && j < items.length && j < 320; j += 1) {
               const el = items[j];
               if (!el || checkedSide.has(el) || isProtectedFixNode(el)) continue;
               checkedSide.add(el);
               if (el.getAttribute && el.getAttribute("data-rudex-bg-sidebar") === "1") continue;
               const curCls = typeof el.className === "string" ? el.className : "";
-              const prevFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-fix") : "";
-              const prevTextFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-text") : "";
-              const isAct = isExplicitLightSideAct(el);
+              const prevFix = typeof el.getAttribute === "function" ? el.getAttribute(fixAttr) : "";
+              const prevTextFix = typeof el.getAttribute === "function" ? el.getAttribute(textAttr) : "";
+              const isAct = isExplicitSideAct(el);
               if (prevFix) {
                 const lfMeta = lightFixMeta ? lightFixMeta.get(el) : null;
                 if (prevFix === "sidebar-active") {
                   if (isAct) {
-                    recordExtraFix(el, "data-rudex-light-fix", "sidebar-active");
+                    recordExtraFix(el, fixAttr, "sidebar-active");
                     if (lightFixMeta) lightFixMeta.set(el, { val: "sidebar-active", cls: curCls });
                     continue;
                   }
                   if (lfMeta && lfMeta.cls !== curCls) {
-                    // Active class was removed -> drop stale light fix cleanly instead of freezing grey
                     continue;
                   }
                 } else if (!lfMeta || lfMeta.cls === curCls) {
                   const nextVal = isAct ? "sidebar-active" : "sidebar";
-                  recordExtraFix(el, "data-rudex-light-fix", nextVal);
+                  recordExtraFix(el, fixAttr, nextVal);
                   if (lightFixMeta) lightFixMeta.set(el, { val: nextVal, cls: curCls });
                   continue;
                 }
               }
               if (prevTextFix === "1") {
-                recordExtraFix(el, "data-rudex-light-text", "1");
+                recordExtraFix(el, textAttr, "1");
                 continue;
               }
-              const cs = win.getComputedStyle(el);
+              const cs = getCs(el);
               if (!cs) continue;
               const bg = parseRgbaColor(cs.backgroundColor);
-              if (bg && bg.a >= 0.35 && bg.yiq < 105 && bg.chroma <= 38) {
+              if (isOpposingSideBg(bg)) {
                 const nextVal = isAct ? "sidebar-active" : "sidebar";
-                recordExtraFix(el, "data-rudex-light-fix", nextVal);
+                recordExtraFix(el, fixAttr, nextVal);
                 if (lightFixMeta) lightFixMeta.set(el, { val: nextVal, cls: curCls });
               } else {
                 const fg = parseRgbaColor(cs.color);
-                if (fg && fg.a >= 0.45 && fg.yiq > 165 && fg.chroma <= 34) {
-                  recordExtraFix(el, "data-rudex-light-text", "1");
+                if (isOpposingSideFg(fg)) {
+                  recordExtraFix(el, textAttr, "1");
                 }
               }
             }
           }
 
-          const compAndMainList = Array.from(doc.querySelectorAll('[data-rudex-theme-composer="1"] :where(button, a, div, span), header :where(button, a, div, span), [data-rudex-bg-header="1"] :where(button, a, div, span), [data-main-content-header="true"] :where(button, a, div, span), [data-testid="pane-title-bar"] :where(button, a, div, span), [data-side-panel-body] :where(div, section, button, a, th), [data-testid="changed-files-card"] :where(div, button, a, span), [role="dialog"] :where(div, section, aside, button, a), [data-popover-popup] :where(div, section, button, a)'));
-          const compAndMainSeen = new Set(compAndMainList);
-          for (const cRoot of composerEls) {
-            if (!cRoot || typeof cRoot.querySelectorAll !== "function") continue;
-            const cDesc = cRoot.querySelectorAll("button, a, div, span");
-            for (let ci = 0; cDesc && ci < cDesc.length && compAndMainList.length < 320; ci += 1) {
-              if (cDesc[ci] && !compAndMainSeen.has(cDesc[ci])) {
-                compAndMainSeen.add(cDesc[ci]);
-                compAndMainList.push(cDesc[ci]);
-              }
-            }
-          }
           const hasPlannedOrAttrCompAction = (node) => {
             let cur = node;
             while (cur && cur.nodeType === 1) {
@@ -9613,54 +9970,71 @@ function createThemeEngine(options = {}) {
             }
             return false;
           };
-          for (let k = 0; k < compAndMainList.length && k < 240; k += 1) {
-            const el = compAndMainList[k];
-            if (!el || extraFixAttrsByEl.has(el) || isProtectedFixNode(el)) continue;
-            if (composerEls.has(el) || headerElSet.has(el)) continue;
-            if (el.getAttribute && (el.getAttribute("data-rudex-theme-composer") === "1" || el.getAttribute("data-rudex-bg-header") === "1")) continue;
-            if (hasPlannedOrAttrCompAction(el)) continue;
-            const prevFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-fix") : "";
-            const prevTextFix = typeof el.getAttribute === "function" ? el.getAttribute("data-rudex-light-text") : "";
-            if (prevFix) {
-              recordExtraFix(el, "data-rudex-light-fix", prevFix);
-              continue;
-            }
-            if (prevTextFix === "1") {
-              recordExtraFix(el, "data-rudex-light-text", "1");
-              continue;
-            }
-            const curCls = typeof el.className === "string" ? el.className : "";
-            const cachedClean = lightFixMeta ? lightFixMeta.get(el) : null;
-            if (cachedClean && cachedClean.val === "clean" && cachedClean.cls === curCls) continue;
-            if (typeof el.closest === "function") {
-              try {
-                if (el.closest('.monaco-editor, .xterm, [data-browser-hole], iframe, [data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-bubble"]')) continue;
-              } catch (_ce) {}
-            }
-            // Do not repaint thumbnail containers that wrap an uploaded image or sandboxed preview iframe
-            if (typeof el.querySelector === "function" && el.querySelector("img, video, canvas, iframe")) continue;
-            if (typeof el.getBoundingClientRect === "function") {
-              const er = el.getBoundingClientRect();
-              if (!er || er.width > vw * 0.72 || er.height > vh * 0.55) continue;
-            }
-            const cs = win.getComputedStyle(el);
-            if (!cs) continue;
-            const bg = parseRgbaColor(cs.backgroundColor);
-            if (bg && bg.a >= 0.42 && bg.yiq < 95 && bg.chroma <= 34) {
-              const inHdr = typeof el.closest === "function" && Boolean(el.closest('header, [data-rudex-bg-header="1"], [data-main-content-header="true"], [data-testid="pane-title-bar"]'));
-              recordExtraFix(el, "data-rudex-light-fix", inHdr ? "header" : "surface");
-            } else {
-              const fg = parseRgbaColor(cs.color);
-              if (fg && fg.a >= 0.45 && fg.yiq > 210 && fg.chroma <= 30) {
-                // Only fix light text if its own background is NOT an intentional dark/colored accent pill
-                if (!bg || bg.a < 0.35 || bg.yiq > 140) {
-                  recordExtraFix(el, "data-rudex-light-text", "1");
+
+          const surfaceSeen = new Set();
+          const scanSurfaceQueue = (nodeList, cap, allowLargeCard) => {
+            if (!nodeList) return;
+            let scanned = 0;
+            for (let k = 0; k < nodeList.length && scanned < cap; k += 1) {
+              const el = nodeList[k];
+              if (!el || surfaceSeen.has(el) || extraFixAttrsByEl.has(el) || isProtectedFixNode(el)) continue;
+              surfaceSeen.add(el);
+              if (composerEls.has(el) || headerElSet.has(el)) continue;
+              if (el.getAttribute && (el.getAttribute("data-rudex-theme-composer") === "1" || el.getAttribute("data-rudex-bg-header") === "1")) continue;
+              if (hasPlannedOrAttrCompAction(el)) continue;
+              scanned += 1;
+              const prevFix = typeof el.getAttribute === "function" ? el.getAttribute(fixAttr) : "";
+              const prevTextFix = typeof el.getAttribute === "function" ? el.getAttribute(textAttr) : "";
+              if (prevFix) {
+                recordExtraFix(el, fixAttr, prevFix);
+                continue;
+              }
+              if (prevTextFix === "1") {
+                recordExtraFix(el, textAttr, "1");
+                continue;
+              }
+              const curCls = typeof el.className === "string" ? el.className : "";
+              const cachedClean = lightFixMeta ? lightFixMeta.get(el) : null;
+              if (cachedClean && cachedClean.val === "clean" && cachedClean.cls === curCls) continue;
+              if (cachedClosest(el, '.monaco-editor, .xterm, [data-browser-hole], iframe, [data-markdown-root], [data-testid="agent-response"], [data-testid="user-message-bubble"]')) continue;
+              if (typeof el.querySelector === "function" && el.querySelector("img, video, canvas, iframe")) continue;
+              const er = getRect(el);
+              if (!er || er.width > vw * (allowLargeCard ? 0.86 : 0.72) || er.height > vh * (allowLargeCard ? 0.75 : 0.55)) continue;
+              const cs = getCs(el);
+              if (!cs) continue;
+              const bg = parseRgbaColor(cs.backgroundColor);
+              if (isOpposingSurfBg(bg)) {
+                const inHdr = Boolean(cachedClosest(el, 'header, [data-rudex-bg-header="1"], [data-main-content-header="true"], [data-side-panel-header], [data-testid="pane-title-bar"]'));
+                recordExtraFix(el, fixAttr, inHdr ? "header" : "surface");
+              } else {
+                const fg = parseRgbaColor(cs.color);
+                if (isOpposingSurfFg(fg, bg)) {
+                  recordExtraFix(el, textAttr, "1");
+                } else if (lightFixMeta) {
+                  lightFixMeta.set(el, { val: "clean", cls: curCls });
                 }
-              } else if (lightFixMeta) {
-                lightFixMeta.set(el, { val: "clean", cls: curCls });
+              }
+            }
+          };
+
+          // Queue 1: Portals, dialogs, alerts, menus, popovers, command palette (never starved!)
+          scanSurfaceQueue(doc.querySelectorAll('[role="dialog"] :where(div, section, aside, button, a, span), [role="alertdialog"] :where(div, section, button, a, span), [role="menu"] :where(div, button, a, span), [role="listbox"] :where(div, button, a, span), [data-popover-popup] :where(div, section, button, a, span), [data-menu-popup] :where(div, button, a, span), [cmdk-root] :where(div, button, a, span)'), 160, true);
+          // Queue 2: <main> cards, sections, Overview/Usage/Plugins/Diff cards & side-panel body
+          scanSurfaceQueue(doc.querySelectorAll('main :where([data-slot="card"], section, article, aside, table, th, div[class*="rounded"], button, a), [data-side-panel-body] :where(div, section, button, a, th), [data-testid="changed-files-card"] :where(div, button, a, span)'), 200, true);
+          // Queue 3: Composer & top headers
+          const compAndHdrList = Array.from(doc.querySelectorAll('[data-rudex-theme-composer="1"] :where(button, a, div, span), header :where(button, a, div, span), [data-rudex-bg-header="1"] :where(button, a, div, span), [data-main-content-header="true"] :where(button, a, div, span), [data-side-panel-header] :where(button, a, div, span), [data-testid="pane-title-bar"] :where(button, a, div, span)'));
+          const compSeen = new Set(compAndHdrList);
+          for (const cRoot of composerEls) {
+            if (!cRoot || typeof cRoot.querySelectorAll !== "function") continue;
+            const cDesc = cRoot.querySelectorAll("button, a, div, span");
+            for (let ci = 0; cDesc && ci < cDesc.length && compAndHdrList.length < 220; ci += 1) {
+              if (cDesc[ci] && !compSeen.has(cDesc[ci])) {
+                compSeen.add(cDesc[ci]);
+                compAndHdrList.push(cDesc[ci]);
               }
             }
           }
+          scanSurfaceQueue(compAndHdrList, 180, false);
         }
       } catch (_e) {}
     }
@@ -9682,14 +10056,10 @@ function createThemeEngine(options = {}) {
       const PANE_OVERLAY_EXCL_SEL = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-popup], [data-menu-popup], [data-base-ui-positioner], [data-radix-popper-content-wrapper], [data-radix-focus-guard], [data-slot*="dialog"], [data-slot*="backdrop"], .agy-overlay, [data-testid="agent-response"], [data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid="holiday-snow-overlay"], [data-testid="holiday-frost-overlay"], [data-testid="holiday-snow-ridge-hit"], [data-testid="holiday-frost-dismiss-button"], [data-rudex-autumn-overlay], [data-markdown-root], [data-index], [data-browser-hole], [data-rudex-ignore="1"], #rudex-studio-host, #rudex-bg';
       const isHoleNodeVisible = (hole) => {
         if (!hole || hole.nodeType !== 1) return false;
-        try {
-          const hcs = win.getComputedStyle(hole);
-          if (hcs && (hcs.display === "none" || hcs.visibility === "hidden")) return false;
-          if (typeof hole.getBoundingClientRect === "function") {
-            const hr = hole.getBoundingClientRect();
-            if (hr && hr.width <= 1 && hr.height <= 1) return false;
-          }
-        } catch (_e) {}
+        const hcs = getCs(hole);
+        if (hcs && (hcs.display === "none" || hcs.visibility === "hidden")) return false;
+        const hr = getRect(hole);
+        if (hr && hr.width <= 1 && hr.height <= 1) return false;
         return true;
       };
       const hasVisibleBrowserHole = (el) => {
@@ -9717,17 +10087,11 @@ function createThemeEngine(options = {}) {
           if (role && SHELL_SKIP_ROLES.has(role)) return true;
           if (t === "ASIDE") {
             if (el.getAttribute("data-rudex-bg-sidebar") === "1") return true;
-            if (typeof el.getBoundingClientRect === "function") {
-              const ar = el.getBoundingClientRect();
-              if (ar && ar.left <= 24 && ar.width > 0 && ar.width <= maxSidebarW) return true;
-            }
+            const ar = getRect(el);
+            if (ar && ar.left <= 24 && ar.width > 0 && ar.width <= maxSidebarW) return true;
           }
         }
-        if (typeof el.closest === "function") {
-          try {
-            if (el.closest(PANE_OVERLAY_EXCL_SEL)) return true;
-          } catch (_e) {}
-        }
+        if (cachedClosest(el, PANE_OVERLAY_EXCL_SEL)) return true;
         return false;
       };
       const hasVisibleOverlap = (rA, rB) => {
@@ -9740,7 +10104,7 @@ function createThemeEngine(options = {}) {
       };
       const isVisibleBranch = (el, allowPointerNoneWrap) => {
         if (isPaneSkipped(el)) return false;
-        const cs = win.getComputedStyle(el);
+        const cs = getCs(el);
         if (!cs || cs.display === "none" || cs.visibility === "hidden" || (!allowPointerNoneWrap && cs.pointerEvents === "none")) return false;
         const op = parseFloat(cs.opacity);
         if (Number.isFinite(op) && op <= 0.01) return false;
@@ -9799,12 +10163,11 @@ function createThemeEngine(options = {}) {
         for (let i = 0; i < el.children.length && i < 16; i += 1) {
           const ch = el.children[i];
           if (!ch || ch.nodeType !== 1 || isPaneSkipped(ch)) continue;
-          const ccs = win.getComputedStyle(ch);
+          const ccs = getCs(ch);
           if (!ccs || ccs.display === "none" || ccs.visibility === "hidden") continue;
           const cop = parseFloat(ccs.opacity);
           if (Number.isFinite(cop) && cop <= 0.01) continue;
-          if (typeof ch.getBoundingClientRect !== "function") continue;
-          const cr = ch.getBoundingClientRect();
+          const cr = getRect(ch);
           if (!cr || cr.width <= 0 || cr.height <= 0) continue;
           const cL = Number(cr.left) || 0;
           const cT = Number(cr.top) || 0;
@@ -9822,12 +10185,12 @@ function createThemeEngine(options = {}) {
         if (hasVisibleBrowserHole(aBranch)) return false;
         if (!isVisibleBranch(aBranch, allowPointerNoneWrap) || !isVisibleBranch(bBranch, allowPointerNoneWrap)) return false;
         if (typeof aBranch.getBoundingClientRect !== "function" || typeof bBranch.getBoundingClientRect !== "function") return false;
-        const rA = aBranch.getBoundingClientRect();
+        const rA = getRect(aBranch);
         if (allowPointerNoneWrap) {
-          const aCs = win.getComputedStyle(aBranch);
+          const aCs = getCs(aBranch);
           if (aCs && aCs.pointerEvents === "none" && !hasCoveringOpaqueOrInteractiveChild(aBranch, rA)) return false;
         }
-        if (!hasVisibleOverlap(rA, bBranch.getBoundingClientRect())) return false;
+        if (!hasVisibleOverlap(rA, getRect(bBranch))) return false;
         if (!hasForegroundContent(aBranch) || !hasUnderlyingContent(bBranch)) return false;
         opaquePaneSet.add(aBranch);
         recordExtraFix(aBranch, "data-rudex-opaque-pane", "1");
@@ -9851,7 +10214,7 @@ function createThemeEngine(options = {}) {
             }
             if (isPaneSkipped(node)) continue;
             if (rootTarget !== doc.body && typeof rootTarget.contains === "function" && !rootTarget.contains(node)) continue;
-            const ncs = win.getComputedStyle(node);
+            const ncs = getCs(node);
             if (!ncs || ncs.pointerEvents === "none" || ncs.display === "none" || ncs.visibility === "hidden") continue;
             filtered.push(node);
           }
@@ -9871,7 +10234,7 @@ function createThemeEngine(options = {}) {
       }
       {
         const isSiblingAbove = (cand, candCs, candIdx, sib, sibIdx) => {
-          const sibCs = win.getComputedStyle(sib);
+          const sibCs = getCs(sib);
           const sibPos = sibCs && sibCs.position;
           const sibPositioned = sibPos === "relative" || sibPos === "absolute" || sibPos === "fixed" || sibPos === "sticky";
           const cz = parseInt(candCs.zIndex, 10);
@@ -9897,7 +10260,7 @@ function createThemeEngine(options = {}) {
         } catch (_qe) {}
         fallbackCands.forEach((cand) => {
           if (!cand || opaquePaneSet.has(cand) || !cand.parentElement || !cand.parentElement.children) return;
-          const ccs = win.getComputedStyle(cand);
+          const ccs = getCs(cand);
           if (!ccs || (ccs.position !== "absolute" && ccs.position !== "fixed")) return;
           const sibs = cand.parentElement.children;
           let candIdx = -1;
@@ -9981,10 +10344,15 @@ function createThemeEngine(options = {}) {
 
     // Pass D3: synchronous sidebar surface flattener & live active chat highlight tracker
     const sideRootsFromPlans = [];
+    let phase2MutatedAny = false;
     for (let i = 0; i < plans.length; i += 1) {
-      if (plans[i].attr === "data-rudex-bg-sidebar" && plans[i].el) sideRootsFromPlans.push(plans[i].el);
+      if (plans[i].attr === "data-rudex-bg-sidebar" && plans[i].el) {
+        sideRootsFromPlans.push(plans[i].el);
+      }
+      if (plans[i].attr && plans[i].hasBg) phase2MutatedAny = true;
     }
-    syncSidebarSurfacesNow(sideRootsFromPlans);
+    if (extraFixes.length > 0) phase2MutatedAny = true;
+    syncSidebarSurfacesNow(sideRootsFromPlans, { rectCache, closestBySel, domSides: cachedSideRoots, gcsCache: phase2MutatedAny ? null : gcsCache });
     if (plans.length > 0 || composerEls.size > 0 || sideRootsFromPlans.length > 0 || extraFixes.length > 0) {
       hasPaintedShellScan = true;
     }
@@ -10079,11 +10447,45 @@ function createThemeEngine(options = {}) {
    * - Tracks active chat rows live (explicit aria-current/aria-selected/data-active/data-state="active" AND React class-divergent sibling rows).
    * - NEVER freezes stale "active" or "item" tags across chat switches or hover states: removes attribute immediately (0ms) when state/class clears.
    */
-  function syncSidebarSurfacesNow(extraSideRoots) {
+  function syncSidebarSurfacesNow(extraSideRoots, sharedCache) {
     if ((!wallpaperActive && !themeScanActive) || !doc || !win || typeof win.getComputedStyle !== "function" || isSyncingSidebar) return;
     if (typeof doc.querySelectorAll !== "function") return;
     isSyncingSidebar = true;
     try {
+      // Fresh per-call gcsCache ensures post-Phase-2 computed styles are never stale;
+      // rectCache and closestBySel are safely reused across scanWallpaperShells -> syncSidebarSurfacesNow.
+      const gcsCache = (sharedCache && sharedCache.gcsCache) || new WeakMap();
+      const rectCache = (sharedCache && sharedCache.rectCache) || new WeakMap();
+      const closestBySel = (sharedCache && sharedCache.closestBySel) || new Map();
+      const getCs = (node) => {
+        if (!node || node.nodeType !== 1) return null;
+        if (gcsCache.has(node)) return gcsCache.get(node);
+        let cs = null;
+        try { cs = win.getComputedStyle(node); } catch (_e) { cs = null; }
+        gcsCache.set(node, cs);
+        return cs;
+      };
+      const getRect = (node) => {
+        if (!node || node.nodeType !== 1 || typeof node.getBoundingClientRect !== "function") return null;
+        if (rectCache.has(node)) return rectCache.get(node);
+        let r = null;
+        try { r = node.getBoundingClientRect(); } catch (_e) { r = null; }
+        rectCache.set(node, r);
+        return r;
+      };
+      const cachedClosest = (node, sel) => {
+        if (!node || node.nodeType !== 1 || typeof node.closest !== "function" || !sel) return null;
+        let wm = closestBySel.get(sel);
+        if (!wm) {
+          wm = new WeakMap();
+          closestBySel.set(sel, wm);
+        }
+        if (wm.has(node)) return wm.get(node);
+        let res = null;
+        try { res = node.closest(sel); } catch (_e) { res = null; }
+        wm.set(node, res);
+        return res;
+      };
       const isProtectedSideSurface = (node) => {
         if (!node || node.nodeType !== 1) return true;
         const id = node.id || "";
@@ -10095,12 +10497,7 @@ function createThemeEngine(options = {}) {
           const role = node.getAttribute("role");
           if (role === "switch" || role === "checkbox" || role === "tab") return true;
         }
-        if (typeof node.closest === "function") {
-          try {
-            if (node.closest('#rudex-studio-host, #rudex-bg, pre, code, [data-rudex-ignore="1"]')) return true;
-          } catch (_e) {}
-        }
-        return false;
+        return Boolean(cachedClosest(node, '#rudex-studio-host, #rudex-bg, pre, code, [data-rudex-ignore="1"]'));
       };
       const isExplicitSideActive = (node) => {
         if (!node || typeof node.getAttribute !== "function") return false;
@@ -10125,7 +10522,7 @@ function createThemeEngine(options = {}) {
           if (extraSideRoots[i]) sideRootSet.add(extraSideRoots[i]);
         }
       }
-      const domSides = doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]');
+      const domSides = (sharedCache && sharedCache.domSides) || doc.querySelectorAll('aside, nav[aria-label], [data-testid="sidebar"], [data-testid="conversation-list-sidebar"], [data-rudex-bg-sidebar="1"]');
       for (let s = 0; domSides && s < domSides.length; s += 1) {
         sideRootSet.add(domSides[s]);
       }
@@ -10153,7 +10550,7 @@ function createThemeEngine(options = {}) {
           );
           const rawLeafTxt = !hasConvAttr ? String(el.textContent || "").replace(/\s+/g, " ").trim() : "";
           // Avoid forced reflow getBoundingClientRect() on labeled sidebar chat rows — only measure empty/structural nodes!
-          const rect = (!isInteractiveLeaf || !rawLeafTxt) && typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+          const rect = (!isInteractiveLeaf || !rawLeafTxt) ? getRect(el) : null;
           if (rect && rect.width > 0 && rect.height > 0 && rect.width <= 18 && rect.height <= 18) continue;
           const isAct = isExplicitSideActive(el);
           const prevSurf = typeof el.getAttribute === "function" ? (el.getAttribute("data-rudex-sidebar-surface") || "") : "";
@@ -10184,7 +10581,7 @@ function createThemeEngine(options = {}) {
             desiredSurface.set(el, { val: "panel", cls: curCls });
             continue;
           }
-          const cs = win.getComputedStyle(el);
+          const cs = getCs(el);
           if (!cs) continue;
           const isStickyHeaderRow = cs.position === "sticky";
           if (prevSurf === "item" && (!prevMeta || prevMeta.cls === curCls) && !isNodeHovered(el) && !isAccordionOrPopup && !isStickyHeaderRow) {
@@ -10219,7 +10616,7 @@ function createThemeEngine(options = {}) {
               desiredSurface.set(el, { val: "panel", cls: curCls });
             }
           } else if (!isNodeHovered(el)) {
-            // Only flatten truly opaque pitch-black static cards; collapsible folder headers (aria-expanded) & section headers flatten cleanly to transparent ("panel") instead of sharp full-bleed grey bars!
+            // Flatten opaque black static cards; headers flatten to transparent
             const isPitchBlackStaticItem = Boolean(bg && bg.a >= 0.72 && bg.chroma <= 24 && (activeThemeIsLight ? bg.yiq < 105 : bg.yiq < 36));
             if (isPitchBlackStaticItem) {
               const isFolderOrSectionRow = isAccordionOrPopup || /^(?:проекты|projects|чаты|chats|рабочие области|workspaces)$/i.test(rawLeafTxt);
@@ -11453,7 +11850,7 @@ function createThemeEngine(options = {}) {
       gradFlowChild.style.width = "200%";
       gradFlowChild.style.height = "200%";
       gradFlowChild.style.willChange = "transform";
-      gradFlowChild.style.animation = `rudex-grad-flow ${wp.gradSpeed}s ease-in-out infinite`;
+      gradFlowChild.style.animation = `rudex-grad-flow ${wp.gradSpeed}s linear infinite`;
       attachGradVisibility();
     } else {
       removeGradListeners();
@@ -11467,7 +11864,7 @@ function createThemeEngine(options = {}) {
     }
 
     ensureVignetteLayer(layer, wp);
-    ensureScrim(layer, Math.round(wp.dim * 0.55), isLight);
+    ensureScrim(layer, wp.dim, isLight);
   }
 
   function restoreShieldedNode(el, saved) {
@@ -11909,7 +12306,7 @@ function createThemeEngine(options = {}) {
       });
       const attrOpts = { attributes: true, attributeFilter: ["class", "data-theme", "data-agy-theme", "style"] };
       hostThemeObserver.observe(htmlEl, attrOpts);
-      if (doc.body) hostThemeObserver.observe(doc.body, attrOpts);
+      // Note: observing doc.documentElement catches root theme changes without clobbering doc.body listeners.
     } catch (_e) {
       hostThemeObserver = null;
     }
@@ -12076,6 +12473,10 @@ function createThemeEngine(options = {}) {
     const hasBorderPreset = effectiveConfig.borderPreset !== "crisp";
     const hasSurfaceOverride =
       hasCornersOverride || hasBorderPreset || effectiveConfig.radius !== 12 || effectiveConfig.borderStrength !== 50 || effectiveConfig.messageStyle !== "glass";
+    if (!isFastDrag && prevAppliedPresetId !== null && prevAppliedPresetId !== "native" && !hasThemeOverride) {
+      cachedHostThemeSig = "";
+      cachedHostIsLight = null;
+    }
     const hostIsLight = (isFastDrag && cachedHostIsLight !== null && lastCssText)
       ? cachedHostIsLight
       : resolveEffectiveHostIsLight(effectiveConfig);
@@ -12224,6 +12625,7 @@ function createThemeEngine(options = {}) {
     themeScanActive = hasThemeOverride || hasUiStyle || hasSidebarOverride || hasBorderColorOverride || hasCornersOverride;
     emptyRespWatchActive = hasWallpaper || hasThemeOverride || hasSurfaceOverride || hasUiStyle || hasCornersOverride || hasBorderPreset || effectiveConfig.borderStrength !== 50;
     activeThemeIsLight = Boolean(isLight);
+    activeHostIsLight = Boolean(hostIsLight);
     let resolvedVarsForYiq = null;
     try {
       resolvedVarsForYiq = teResolveThemeVars(effectiveConfig);

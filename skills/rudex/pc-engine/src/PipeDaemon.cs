@@ -585,10 +585,25 @@ namespace WinPilot
             return McpServer.IsAllowedMcpTool(tool) || tool == "desktop_status";
         }
 
-        private static void ThrowPipeRequestFailure(bool timedOut, bool oversized)
+        private static int ComputeClientResponseTimeoutMs(string tool, Dictionary<string, object> args)
+        {
+            int maxReq = 0;
+            if (args != null)
+            {
+                int timeoutMs = JsonLite.GetInt(args, "timeout_ms", 0);
+                int waitMs = JsonLite.GetInt(args, "wait_ms", 0);
+                maxReq = Math.Max(timeoutMs, waitMs);
+            }
+            if (maxReq <= 0 && tool == "desktop_paint") maxReq = 75000;
+            if (maxReq <= 0) return ClientResponseTimeoutMs;
+            int withBuffer = maxReq > 180000 ? 190000 : maxReq + 10000;
+            return Math.Max(ClientResponseTimeoutMs, Math.Min(190000, withBuffer));
+        }
+
+        private static void ThrowPipeRequestFailure(bool timedOut, bool oversized, int responseTimeoutMs)
         {
             if (timedOut)
-                throw new TimeoutException("rudex-pc daemon response timeout after " + ClientResponseTimeoutMs.ToString() + "ms");
+                throw new TimeoutException("rudex-pc daemon response timeout after " + responseTimeoutMs.ToString() + "ms");
             if (oversized)
                 throw new IOException("rudex-pc daemon response oversize (exceeds 16 MiB limit)");
             throw new IOException("rudex-pc daemon closed connection after receiving request");
@@ -678,13 +693,15 @@ namespace WinPilot
             req["args"] = args ?? new Dictionary<string, object>();
             string payload = JsonLite.Serialize(req);
 
+            int responseTimeoutMs = ComputeClientResponseTimeoutMs(tool, args);
+
             string resp;
             bool requestSent;
             bool timedOut;
             bool oversized;
-            if (TryCallPipe(payload, 200, out resp, out requestSent, out timedOut, out oversized)) return resp;
+            if (TryCallPipe(payload, 200, responseTimeoutMs, out resp, out requestSent, out timedOut, out oversized)) return resp;
             if (requestSent)
-                ThrowPipeRequestFailure(timedOut, oversized);
+                ThrowPipeRequestFailure(timedOut, oversized, responseTimeoutMs);
 
             // Spawn background daemon only if no daemon instance mutex is held
             if (tool == "__shutdown")
@@ -700,9 +717,9 @@ namespace WinPilot
             Stopwatch sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < 2500)
             {
-                if (TryCallPipe(payload, 200, out resp, out requestSent, out timedOut, out oversized)) return resp;
+                if (TryCallPipe(payload, 200, responseTimeoutMs, out resp, out requestSent, out timedOut, out oversized)) return resp;
                 if (requestSent)
-                    ThrowPipeRequestFailure(timedOut, oversized);
+                    ThrowPipeRequestFailure(timedOut, oversized, responseTimeoutMs);
                 Thread.Sleep(35);
             }
             throw new TimeoutException("Timed out waiting for rudex-pc daemon pipe");
@@ -728,7 +745,7 @@ namespace WinPilot
             }
         }
 
-        private static bool TryCallPipe(string payload, int timeoutMs, out string response, out bool requestSent, out bool timedOut, out bool oversized)
+        private static bool TryCallPipe(string payload, int timeoutMs, int responseTimeoutMs, out string response, out bool requestSent, out bool timedOut, out bool oversized)
         {
             response = null;
             requestSent = false;
@@ -747,7 +764,7 @@ namespace WinPilot
                         writer.AutoFlush = true;
                         writer.WriteLine(payload);
                         requestSent = true;
-                        response = ReadLineWithTimeout(client, utf8NoBom, ClientResponseTimeoutMs, out timedOut, out oversized);
+                        response = ReadLineWithTimeout(client, utf8NoBom, responseTimeoutMs, out timedOut, out oversized);
                         if (timedOut || oversized) return false;
                         return !string.IsNullOrEmpty(response);
                     }

@@ -326,8 +326,9 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
   const curColor = st.color || cmp.color || "#faf9f5";
   const curBg = st.bgColor || cmp.bgColor || "#262624";
   const curBorder = st.borderColor || cmp.borderColor || "#d97757";
-  const hasCustomBgOp = st.bgOpacity === 0 || (st.bgOpacity !== "" && st.bgOpacity !== null && st.bgOpacity !== undefined && Number.isFinite(Number(st.bgOpacity)) && Number(st.bgOpacity) < 100);
-  const curBgOp = (st.bgColor || hasCustomBgOp) && Number.isFinite(Number(st.bgOpacity))
+  const hasBgOpVal = st.bgOpacity !== "" && st.bgOpacity !== null && st.bgOpacity !== undefined && Number.isFinite(Number(st.bgOpacity));
+  const hasCustomBgOp = hasBgOpVal && Number(st.bgOpacity) < 100;
+  const curBgOp = (st.bgColor || hasCustomBgOp) && hasBgOpVal
     ? Math.round(Number(st.bgOpacity))
     : (Number.isFinite(Number(cmp.bgOpacity)) ? Math.round(Number(cmp.bgOpacity)) : 100);
   const hasAnyOverride = ovs.some((o) => o.id === existing.id || o.selector === sel.selector) || Boolean(existingLabel);
@@ -601,7 +602,7 @@ function rv5BuildElementInspectorHtml(sel, draft, customLabels, systemFonts, isR
  */
 function rv5RenderAgentHubTabHtml(ctx) {
   if (ctx.agentSubTab === "codex-link") return rv5RenderCodexLinkTabHtml(ctx);
-  const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, pcControlHtml, sshFleetHtml, videoEditHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
+  const { agentProfile, defaultProfile, customPresets, liveEditInline, optimization, personaHtml, pcControlHtml, phoneControlHtml, sshFleetHtml, videoEditHtml, isRu, newAgentPresetName, agentSubTab, chatBadgeLabel, openDisclosures, pinnedSkillsDraft } = ctx;
   const openDisc = openDisclosures && typeof openDisclosures === "object" ? openDisclosures : {};
   const opt = optimization && typeof optimization === "object" ? optimization : {};
   const ap = rv5NormalizeAgentProfile(agentProfile);
@@ -905,6 +906,7 @@ function rv5RenderAgentHubTabHtml(ctx) {
   if (sub === "presets") return presetsSectionHtml;
   if (sub === "ssh-fleet") return sshFleetHtml || "";
   if (sub === "pc-control") return pcControlHtml || "";
+  if (sub === "phone-control") return phoneControlHtml || "";
   if (sub === "video-edit") return videoEditHtml || "";
 
   return `
@@ -1045,7 +1047,8 @@ function rv5RenderLimitsTabHtml(ctx) {
       </div>
     </div>
 
-    <div style="display:flex;flex-direction:column;gap:14px;${lw.enabled ? "" : "opacity:0.55"}">
+    ${(() => {
+      const limitsControlsHtml = `
       <div class="section-group">
         <span class="section-label">${isRu ? "Режим окна лимитов" : "Window Mode"}</span>
         <div class="segmented-2">
@@ -1208,8 +1211,12 @@ function rv5RenderLimitsTabHtml(ctx) {
             ` : ""}
           </div>
         </div>
-      </details>
-    </div>
+      </details>`;
+      const bodyMarkup = lw.enabled
+        ? limitsControlsHtml
+        : limitsControlsHtml.replace(/<(button|input|select)(\b(?![^>]*\bdisabled\b)[^>]*)>/gi, "<$1 disabled$2>");
+      return `<div style="display:flex;flex-direction:column;gap:14px;${lw.enabled ? "" : "opacity:0.55;pointer-events:none"}"${lw.enabled ? "" : ' aria-disabled="true" inert'}>${bodyMarkup}</div>`;
+    })()}
 
     <details class="rx-details" data-disc="limitsAutoContinue"${(openDisc.limitsAutoContinue !== undefined ? openDisc.limitsAutoContinue : qa.autoContinueEnabled) ? " open" : ""}>
       <summary>${isRu ? "Уведомления о сбросе и автопродолжение чата" : "Limit Reset Alerts & Auto-Continue"}</summary>
@@ -1761,7 +1768,7 @@ function rv5BuildChatDockHtml(ctx) {
                 <span class="rx-ssh-pop-item-txt">${isRu ? "Подключиться к SSH-хосту…" : "Connect to SSH host…"}</span>
               </span>
             </button>
-            <button type="button" class="rx-ssh-pop-act" data-action="open-ssh-tab" title="${rv5EscapeHtml(isRu ? "Открыть настройки Мульти-VPS в Rudex Studio" : "Open Multi-VPS settings in Rudex Studio")}" style="padding:0 8px;width:auto;font-size:11px">${isRu ? "Все ↗" : "All ↗"}</button>
+            <button type="button" class="rx-ssh-pop-act" data-action="open-ssh-tab" title="${rv5EscapeHtml(isRu ? "Открыть настройки Мульти-VPS в Rudex Studio" : "Open Multi-VPS settings in Rudex Studio")}" style="padding:0 8px;width:auto;font-size:11px">${isRu ? "Настройки ↗" : "Settings ↗"}</button>
           </div>
         </div>
       `;
@@ -1868,7 +1875,7 @@ function rv5BuildChatDockHtml(ctx) {
           <span class="rx-pop-title">${isRu ? "Инструменты агента" : "Agent Tools"}</span>
           <div class="rx-pop-head-actions">
             ${(ap.enabled && baseTags.length > 0) ? `<button type="button" class="rx-pop-head-btn" data-action="reset-agent-auto">${isRu ? "Сброс" : "Reset"}</button>` : ""}
-            <button type="button" class="rx-pop-head-btn" data-action="open-agent-full">${isRu ? "Все ↗" : "All ↗"}</button>
+            <button type="button" class="rx-pop-head-btn" data-action="open-agent-full">${isRu ? "Настройки ↗" : "Settings ↗"}</button>
           </div>
         </div>
         <div class="rx-pop-toggles">
@@ -1891,14 +1898,15 @@ function rv5BuildChatDockHtml(ctx) {
               </div>
             </div>
           `}
-          <div class="rx-pop-divider"></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<circle cx="5" cy="5" r="2"/><circle cx="11.5" cy="6" r="1.7"/><circle cx="7.5" cy="11.5" r="1.9"/><path d="M6.8 5.4l3 .4M5.9 6.8l1 3"/>')}<span>${isRu ? "Субагенты" : "Subagents"}</span></span><button type="button" class="rx-pop-pill ${subSt.cls}" data-action="quick-toggle-agent" data-key="subagents">${subSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.8 1.9 1.8 9.1 0 11M8 2.5c-1.8 1.9-1.8 9.1 0 11"/>')}<span>${isRu ? "Веб-поиск" : "Web Search"}</span></span><button type="button" class="rx-pop-pill ${webSt.cls}" data-action="quick-toggle-agent" data-key="webSearch">${webSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="2.2" y="3" width="11.6" height="10" rx="2"/><path d="M2.2 6h11.6"/>')}<span>${isRu ? "Браузер (UI)" : "Browser"}</span></span><button type="button" class="rx-pop-pill ${brwSt.cls}" data-action="quick-toggle-agent" data-key="browser">${brwSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M5.5 4.2h7.5M5.5 8h7.5M5.5 11.8h5"/><circle cx="3.2" cy="4.2" r=".7" fill="currentColor"/><circle cx="3.2" cy="8" r=".7" fill="currentColor"/><circle cx="3.2" cy="11.8" r=".7" fill="currentColor"/>')}<span>${isRu ? "План перед правками" : "Plan First"}</span></span><button type="button" class="rx-pop-pill ${plnSt.cls}" data-action="quick-toggle-agent" data-key="planFirst">${plnSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M3.2 8.4l3 3 6.6-6.6"/>')}<span>${isRu ? "Автопроверка тестами" : "Auto-Tests"}</span></span><button type="button" class="rx-pop-pill ${verSt.cls}" data-action="quick-toggle-agent" data-key="autoVerify">${verSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M8.8 2.2L4 9h4l-.8 4.8L12 7H8l.8-4.8z"/>')}<span>${isRu ? "Режим «До конца»" : "Finish Deep"}</span></span><button type="button" class="rx-pop-pill ${deepSt.cls}" data-action="quick-toggle-agent" data-key="deepMode">${deepSt.text}</button></div>
-          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="3.5" y="7" width="9" height="6.2" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')}<span>${isRu ? "Только чтение" : "Read-Only"}</span></span><button type="button" class="rx-pop-pill ${roSt.cls}" data-action="quick-toggle-agent" data-key="readonly">${roSt.text}</button></div>
+          <div class="rx-pop-group">${isRu ? "Инструменты" : "Tools"}</div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<circle cx="5" cy="5" r="2"/><circle cx="11.5" cy="6" r="1.7"/><circle cx="7.5" cy="11.5" r="1.9"/><path d="M6.8 5.4l3 .4M5.9 6.8l1 3"/>')}<span>${isRu ? "Субагенты" : "Subagents"}</span></span><button type="button" class="rx-pop-pill ${subSt.cls}" data-action="quick-toggle-agent" data-key="subagents" aria-label="${isRu ? "Субагенты" : "Subagents"} · ${subSt.text}">${subSt.text}</button></div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.8 1.9 1.8 9.1 0 11M8 2.5c-1.8 1.9-1.8 9.1 0 11"/>')}<span>${isRu ? "Веб-поиск" : "Web Search"}</span></span><button type="button" class="rx-pop-pill ${webSt.cls}" data-action="quick-toggle-agent" data-key="webSearch" aria-label="${isRu ? "Веб-поиск" : "Web Search"} · ${webSt.text}">${webSt.text}</button></div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="2.2" y="3" width="11.6" height="10" rx="2"/><path d="M2.2 6h11.6"/>')}<span>${isRu ? "Браузер (UI)" : "Browser"}</span></span><button type="button" class="rx-pop-pill ${brwSt.cls}" data-action="quick-toggle-agent" data-key="browser" aria-label="${isRu ? "Браузер (UI)" : "Browser"} · ${brwSt.text}">${brwSt.text}</button></div>
+          <div class="rx-pop-group">${isRu ? "Режим работы" : "Workflow"}</div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M5.5 4.2h7.5M5.5 8h7.5M5.5 11.8h5"/><circle cx="3.2" cy="4.2" r=".7" fill="currentColor"/><circle cx="3.2" cy="8" r=".7" fill="currentColor"/><circle cx="3.2" cy="11.8" r=".7" fill="currentColor"/>')}<span>${isRu ? "План перед правками" : "Plan First"}</span></span><button type="button" class="rx-pop-pill ${plnSt.cls}" data-action="quick-toggle-agent" data-key="planFirst" aria-label="${isRu ? "План перед правками" : "Plan First"} · ${plnSt.text}">${plnSt.text}</button></div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M3.2 8.4l3 3 6.6-6.6"/>')}<span>${isRu ? "Автопроверка тестами" : "Auto-Tests"}</span></span><button type="button" class="rx-pop-pill ${verSt.cls}" data-action="quick-toggle-agent" data-key="autoVerify" aria-label="${isRu ? "Автопроверка тестами" : "Auto-Tests"} · ${verSt.text}">${verSt.text}</button></div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<path d="M8.8 2.2L4 9h4l-.8 4.8L12 7H8l.8-4.8z"/>')}<span>${isRu ? "Режим «До конца»" : "Finish Deep"}</span></span><button type="button" class="rx-pop-pill ${deepSt.cls}" data-action="quick-toggle-agent" data-key="deepMode" aria-label="${isRu ? "Режим «До конца»" : "Finish Deep"} · ${deepSt.text}">${deepSt.text}</button></div>
+          <div class="rx-pop-row"><span class="rx-pop-row-lbl">${popIco('<rect x="3.5" y="7" width="9" height="6.2" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')}<span>${isRu ? "Только чтение" : "Read-Only"}</span></span><button type="button" class="rx-pop-pill ${roSt.cls}" data-action="quick-toggle-agent" data-key="readonly" aria-label="${isRu ? "Только чтение" : "Read-Only"} · ${roSt.text}">${roSt.text}</button></div>
           ${(() => {
             const sf = sshFleetInfo && typeof sshFleetInfo === "object" ? sshFleetInfo : null;
             if (!sf || sf.enabled !== true) return "";
@@ -3052,6 +3060,50 @@ function rv5RenderInputHistoryHtml(ctx) {
   `;
 }
 
+function rv5EscapeFallback(val) {
+  if (typeof rv5EscapeHtml === "function") return rv5EscapeHtml(val);
+  return String(val == null ? "" : val).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[ch]));
+}
+
+function rv5RenderCapabilitiesDisclosure(opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const items = Array.isArray(o.items) ? o.items : [];
+  const openDisc = o.openDisclosures && typeof o.openDisclosures === "object" ? o.openDisclosures : {};
+  const isOpen = Boolean(o.discKey && openDisc[o.discKey]);
+  const footerHtml = typeof o.footerHtml === "string" ? o.footerHtml : "";
+  return `
+    <div class="section-group rx-capabilities">
+      <details class="rx-details rx-cap-details" data-disc="${rv5EscapeFallback(o.discKey || "")}"${isOpen ? " open" : ""}>
+        <summary>
+          <span class="rx-cap-summary-main">
+            <span class="rx-cap-summary-title">${rv5EscapeFallback(o.title || "")}</span>
+            ${items.length > 0 ? `<span class="rx-cap-count">${items.length}</span>` : ""}
+          </span>
+        </summary>
+        <div class="rx-details-body">
+          <div class="card">
+            ${items.map((cap) => `
+              <div class="row-item">
+                <div class="row-info">
+                  <span class="row-title">${rv5EscapeFallback(cap.title)}</span>
+                  <span class="row-desc">${rv5EscapeFallback(cap.desc)}</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+          ${footerHtml}
+        </div>
+      </details>
+    </div>
+  `;
+}
+
 function rv5RenderPcControlTabHtml(ctx) {
   const c = ctx && typeof ctx === "object" ? ctx : {};
   const isRu = c.isRu !== false;
@@ -3078,40 +3130,40 @@ function rv5RenderPcControlTabHtml(ctx) {
   const statusBadge = !pc.enabled
     ? `<span class="nav-badge">${isRu ? "Выключено" : "Off"}</span>`
     : (pcChecking
-        ? `<span class="nav-badge">${rv5EscapeHtml(isRu ? `Проверка… · ${osLabel}` : `Checking… · ${osLabel}`)}</span>`
+        ? `<span class="nav-badge">${rv5EscapeFallback(isRu ? `Проверка… · ${osLabel}` : `Checking… · ${osLabel}`)}</span>`
         : (pcErr
-            ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeHtml(isRu ? `Требует проверки · ${osLabel}` : `Check engine · ${osLabel}`)}</span>`
-            : `<span class="badge-active">${rv5EscapeHtml(isRu ? `Активно · ${osLabel}` : `Active · ${osLabel}`)}</span>`));
+            ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeFallback(isRu ? `Требует проверки · ${osLabel}` : `Check engine · ${osLabel}`)}</span>`
+            : `<span class="badge-active">${rv5EscapeFallback(isRu ? `Активно · ${osLabel}` : `Active · ${osLabel}`)}</span>`));
 
   const caps = isRu
     ? [
         {
           title: "Запуск и управление приложениями в фоне",
-          desc: "Открывает, сворачивает, меняет размер и нажимает кнопки в установленных программах и играх (Telegram, Discord, Steam, Spotify, Minecraft, Блокнот, Проводник и др.) позади вашего активного окна — без перехвата мыши, клавиатуры и фокуса. Вы спокойно продолжаете работать, пока агент делает задачу в нужном окне. Например: «Открой Spotify и поставь на паузу» или «Запусти игру из Steam».",
+          desc: "Открывает, сворачивает, раскладывает и нажимает кнопки в установленных программах и играх (Telegram, Discord, Steam, Spotify, Minecraft, Блокнот, Проводник и др.) позади вашего активного окна — без перехвата мыши, клавиатуры и фокуса. Вы спокойно продолжаете работать, пока агент решает задачу в нужном окне. Например: «Открой Spotify и поставь на паузу» или «Запусти игру из Steam».",
         },
         {
-          title: "Зрение по экрану, кнопки и распознавание текста (OCR)",
-          desc: "Делает чёткие скриншоты конкретного окна (даже если оно перекрыто другими), находит реальные кнопки, поля ввода и вкладки через дерево элементов ОС (UIA) и читает текст с картинки через OCR — с автоматической проверкой, что клик или ввод действительно сработали.",
+          title: "Зрение по окнам, UIA и распознавание текста (OCR)",
+          desc: "Делает чёткие скриншоты конкретного окна (даже если оно перекрыто другими), находит реальные кнопки, поля ввода и вкладки через дерево элементов ОС (UIA), читает текст через OCR и проверяет стабилизацию кадра — подтверждая, что клик или ввод действительно сработали, а не сорвались по таймауту.",
         },
         {
-          title: "Живая проверка ваших настольных программ и игр",
-          desc: "Умеет сам открыть собранное вами приложение, прокликать интерфейс, заполнить формы, дождаться изменения кадра и сделать скриншот результата для отчёта — удобно для быстрой проверки Windows-, macOS- и Linux-программ без ручного тестирования.",
+          title: "Живая проверка настольных программ и игр",
+          desc: "Сам открывает собранное вами приложение на Windows, macOS или Linux, проходит экран за экраном, заполняет формы, дожидается обновления интерфейса и делает скриншот результата для отчёта — без ручного тестирования.",
         },
         {
-          title: "Окна, звук, буфер обмена и личный браузер",
-          desc: "Помогает навести порядок в окнах (разложить рядом, развернуть, переключить), прочитать или записать буфер обмена, отрегулировать системную громкость и при явной просьбе поработать в вашем уже открытом Chrome или YouTube.",
+          title: "Окна, громкость, буфер обмена и личный браузер",
+          desc: "Раскладывает окна рядом, меняет их размер и переключает фокус, читает или записывает буфер обмена, управляет системной громкостью и — по явной просьбе «в моём браузере» — работает в вашем уже открытом Chrome или YouTube без диалогов DevTools.",
         },
         {
           title: "Рисование в MS Paint и графических редакторах",
-          desc: "Управляет кистями, формами, заливкой, пером с нажимом, штриховкой, слоями и SVG-контурами прямо на холсте MS Paint и других настольных редакторов. Например: «Нарисуй закат в MS Paint» — работает плавно и без навязчивых окон.",
+          desc: "Управляет кистями, формами, заливкой, пером с нажимом, штриховкой, слоями и SVG-контурами прямо на холсте MS Paint и других настольных редакторов. Например: «Нарисуй закат в MS Paint» — плавно и без навязчивых окон.",
         },
         {
-          title: "Монтаж под биты: CapCut и After Effects",
-          desc: "По вашему запросу анализирует аудиодорожку (темп BPM, биты, дропы, громкость) и собирает готовые редактируемые проекты для CapCut и Adobe After Effects (.jsx) — в обычных чатах полностью молчит и не мешает.",
+          title: "Аудио-анализ и связка с CapCut / After Effects",
+          desc: "По запросу анализирует аудиодорожку (темп BPM, биты, дропы, громкость) и готовит редактируемые проекты для CapCut и Adobe After Effects (.jsx) — полностью молчит в обычных чатах и дополняет модуль «Монтаж».",
         },
         {
-          title: "Бережная и безопасная работа",
-          desc: "Подключается только когда вы действительно просите поработать с ПК — в обычных чатах и задачах с кодом тратит 0 лишних токенов. Автоматически скрывает поля паролей на скриншотах и в дереве элементов, защищает само окно Antigravity от случайного закрытия и никогда не подменяет встроенный терминал, браузер или генерацию картинок.",
+          title: "Приватность, безопасность и 0 лишних токенов",
+          desc: "Подключается только по явной просьбе поработать с ПК — в обычных задачах с кодом тратит 0 лишних токенов. Автоматически маскирует поля паролей на скриншотах и в UIA, защищает окно Antigravity от случайного закрытия и никогда не подменяет встроенный терминал, браузер или генерацию картинок.",
         },
       ]
     : [
@@ -3120,16 +3172,16 @@ function rv5RenderPcControlTabHtml(ctx) {
           desc: "Opens, resizes, arranges, and clicks controls inside installed apps and games (Telegram, Discord, Steam, Spotify, Minecraft, Explorer, etc.) behind your active window — without stealing your mouse, keyboard, or focus. Example: “Open Spotify and pause playback” or “Launch my Steam game.”",
         },
         {
-          title: "Window Vision, Native Controls & OCR",
-          desc: "Captures crisp target-window screenshots (even when behind other windows), locates real buttons, inputs, and tabs via OS accessibility trees (UIA), and reads on-screen text with OCR — verifying that each click or keystroke actually took effect.",
+          title: "Window Vision, Native UIA & OCR Verification",
+          desc: "Captures crisp target-window screenshots (even when behind other windows), locates real buttons, inputs, and tabs via OS accessibility trees (UIA), reads text with OCR, and checks frame stabilization to confirm every click or keystroke actually took effect.",
         },
         {
           title: "Live Desktop App & Game Testing",
-          desc: "Opens your local build, clicks through screens, fills in forms, waits for visual changes, and captures verification screenshots quietly in the background across Windows, macOS, and Linux.",
+          desc: "Opens your local build across Windows, macOS, and Linux, clicks through screens, fills forms, waits for visual updates, and captures verification screenshots quietly in the background.",
         },
         {
           title: "Windows, Audio, Clipboard & Personal Browser",
-          desc: "Organizes open windows (snap, resize, restore), reads or writes the clipboard, adjusts system volume, and — when explicitly asked — interacts with your existing Chrome or YouTube session.",
+          desc: "Organizes open windows (snap, resize, restore), reads or writes the clipboard, adjusts system volume, and — when explicitly asked (“in my browser”) — interacts with your already open Chrome or YouTube session without DevTools prompts.",
         },
         {
           title: "Drawing in MS Paint & Desktop Editors",
@@ -3137,29 +3189,13 @@ function rv5RenderPcControlTabHtml(ctx) {
         },
         {
           title: "Beat-Synced CapCut & After Effects Bridge",
-          desc: "On request, analyzes audio tracks (BPM, beats, drops, loudness) and generates ready-to-edit CapCut drafts or Adobe After Effects (.jsx) scripts while staying completely silent during normal work.",
+          desc: "On request, analyzes audio tracks (BPM, beats, drops, loudness) and prepares editable CapCut drafts or Adobe After Effects (.jsx) scripts while staying silent during normal chats.",
         },
         {
           title: "Private, Safe & Zero Overhead",
           desc: "Activates only when you explicitly ask for desktop actions — adding 0 token overhead to regular coding or chat tasks. Automatically masks password fields, protects the host Antigravity window from accidental closing, and never overrides native terminal, browser, or image-generation tools.",
         },
       ];
-
-  const phone = typeof rv5NormalizePhoneControl === "function"
-    ? rv5NormalizePhoneControl(c.phoneControl)
-    : {
-        enabled: Boolean(c.phoneControl && c.phoneControl.enabled === true),
-        readOnly: Boolean(c.phoneControl && c.phoneControl.readOnly === true),
-        autoInjectHint: !(c.phoneControl && c.phoneControl.autoInjectHint === false),
-      };
-  const phoneErr = phone.enabled && c.phoneStatus && c.phoneStatus.ok === false
-    ? String(c.phoneStatus.error || "UNAVAILABLE")
-    : "";
-  const phoneBadge = !phone.enabled
-    ? `<span class="nav-badge">${isRu ? "Выключено" : "Off"}</span>`
-    : (phoneErr
-        ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeHtml(isRu ? "Требует проверки · ADB" : "Check engine · ADB")}</span>`
-        : `<span class="badge-active">${isRu ? "Активно · ADB" : "Active · ADB"}</span>`);
 
   return `
     <div class="section-group">
@@ -3175,20 +3211,99 @@ function rv5RenderPcControlTabHtml(ctx) {
               ? "Выключено по умолчанию. Позволяет агенту работать с приложениями, окнами, буфером обмена и звуком. Когда приложение поддерживает это, агент работает в фоновом режиме без перехвата мыши. Этот режим никогда не заменяет терминал или браузер."
               : "Off by default. Lets the agent work with desktop apps, windows, the clipboard and audio. Where supported, the agent works in the background without moving your pointer. Strictly supplements native agent tools."}</span>
           </div>
-          <button type="button" class="switch${pc.enabled ? " is-on" : ""}" role="switch" aria-checked="${pc.enabled ? "true" : "false"}" data-action="pc-toggle-field" data-field="enabled" aria-label="${rv5EscapeHtml(isRu ? "Продвинутое управление ПК" : "Advanced PC Control")}"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${pc.enabled ? " is-on" : ""}" role="switch" aria-checked="${pc.enabled ? "true" : "false"}" data-action="pc-toggle-field" data-field="enabled" aria-label="${rv5EscapeFallback(isRu ? "Продвинутое управление ПК" : "Advanced PC Control")}"><span class="switch-thumb"></span></button>
         </div>
         ${pcErr ? `
           <div class="row-item">
             <div class="row-info">
               <span class="row-title" style="color:var(--rx-warning)">${isRu ? "Движок Rudex PC сейчас недоступен" : "Rudex PC engine is currently unavailable"}</span>
-              <span class="row-desc">${rv5EscapeHtml(isRu ? `Код: ${pcErr}. Проверьте установку плагина Rudex или перезапустите Antigravity.` : `Code: ${pcErr}. Verify your Rudex plugin installation or restart Antigravity.`)}</span>
+              <span class="row-desc">${rv5EscapeFallback(isRu ? `Код: ${pcErr}. Проверьте установку плагина Rudex или перезапустите Antigravity.` : `Code: ${pcErr}. Verify your Rudex plugin installation or restart Antigravity.`)}</span>
             </div>
-            <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="pc-refresh-status">${rv5UiIcon("refresh", 12)}<span>${isRu ? "Повторить" : "Retry"}</span></button>
+            <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="pc-refresh-status">${typeof rv5UiIcon === "function" ? rv5UiIcon("refresh", 12) : ""}<span>${isRu ? "Повторить" : "Retry"}</span></button>
           </div>
         ` : ""}
       </div>
     </div>
 
+    ${rv5RenderCapabilitiesDisclosure({
+      discKey: "pcCapabilities",
+      title: isRu ? "Возможности управления ПК" : "Desktop capabilities",
+      items: caps,
+      openDisclosures: c.openDisclosures,
+    })}
+  `;
+}
+
+function rv5RenderPhoneControlTabHtml(ctx) {
+  const c = ctx && typeof ctx === "object" ? ctx : {};
+  const isRu = c.isRu !== false;
+  const phone = typeof rv5NormalizePhoneControl === "function"
+    ? rv5NormalizePhoneControl(c.phoneControl)
+    : {
+        enabled: Boolean(c.phoneControl && c.phoneControl.enabled === true),
+        readOnly: Boolean(c.phoneControl && c.phoneControl.readOnly === true),
+        autoInjectHint: !(c.phoneControl && c.phoneControl.autoInjectHint === false),
+      };
+  const phoneSt = c.phoneStatus && typeof c.phoneStatus === "object" ? c.phoneStatus : null;
+  const phoneErr = phone.enabled && phoneSt && phoneSt.ok === false
+    ? String(phoneSt.error || "UNAVAILABLE")
+    : "";
+  const phoneAdbMissing = Boolean(phone.enabled && phoneSt && phoneSt.ok === true && phoneSt.adbFound === false);
+  const phoneBadge = !phone.enabled
+    ? `<span class="nav-badge">${isRu ? "Выключено" : "Off"}</span>`
+    : (phoneErr
+        ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeFallback(isRu ? "Требует проверки · ADB" : "Check engine · ADB")}</span>`
+        : (phoneAdbMissing
+            ? `<span class="nav-badge" style="color:var(--rx-warning);border-color:var(--rx-warning)">${rv5EscapeFallback(isRu ? "ADB не найден" : "ADB not found")}</span>`
+            : `<span class="badge-active">${rv5EscapeFallback(isRu ? "Активно · ADB" : "Active · ADB")}</span>`));
+
+  const phoneCaps = isRu
+    ? [
+        {
+          title: "Смартфоны, Android TV и эмуляторы по USB и Wi-Fi",
+          desc: "Подключается к физическим телефонам, приставкам Android TV и локальным эмуляторам через постоянный smartsocket-движок rudex_phone — без медленного холодного запуска adb на каждый шаг.",
+        },
+        {
+          title: "Экран, дерево интерфейса и быстрые ссылки @eN",
+          desc: "Снимает экран с учётом реального поворота дисплея, разбирает компактное UI-дерево с короткими якорями @eN и делает быстрые проверки состояния приложений без лишнего расхода контекста.",
+        },
+        {
+          title: "Пакетные действия и навигация",
+          desc: "Выполняет цепочки тапов, свайпов, прокрутки, ввода текста, нажатий системных кнопок, запуска и остановки приложений за один вызов, а также свободно переключается между несколькими устройствами.",
+        },
+        {
+          title: "Файлы, логи logcat и диагностика приложений",
+          desc: "Передаёт файлы между ПК и устройством, просматривает каталоги, уведомления, установленные пакеты и свежие логи logcat — удобно для отладки мобильных сборок.",
+        },
+        {
+          title: "Режим «Только чтение (RO)» и мгновенная остановка",
+          desc: "В режиме RO агент может только смотреть список устройств, экран, UI-дерево и файлы — любые нажатия, ввод и записи заблокированы. Выключение тумблера сразу останавливает хуки и движок.",
+        },
+      ]
+    : [
+        {
+          title: "Phones, Android TV & Emulators over USB or Wi-Fi",
+          desc: "Connects to physical phones, Android TV boxes, and emulators via the persistent rudex_phone smartsocket engine — avoiding cold adb startup on every step.",
+        },
+        {
+          title: "Screen Capture, Compact UI Tree & @eN Anchors",
+          desc: "Captures rotation-aware screenshots, extracts filtered UI hierarchies with compact @eN refs, and runs quick app status checks with minimal context usage.",
+        },
+        {
+          title: "Batched Actions & Multi-Device Control",
+          desc: "Runs multi-step taps, swipes, scrolling, text input, hardware keys, app launch/stop scripts in a single call, and switches cleanly across multiple connected devices.",
+        },
+        {
+          title: "File Transfers, Notifications & Logcat Diagnostics",
+          desc: "Pushes and pulls files, lists device directories, inspects notifications, installed packages, and recent logcat output for fast mobile debugging.",
+        },
+        {
+          title: "Read-Only Lock (RO) & Instant Cutoff",
+          desc: "In RO mode, the agent can only inspect devices, screens, UI trees, and file listings — all taps, text entry, and writes are blocked. Turning the toggle off halts hooks and the engine immediately.",
+        },
+      ];
+
+  return `
     <div class="section-group">
       <div class="card rx-engine-card" data-engine="handset">
         <div class="row-item">
@@ -3199,11 +3314,21 @@ function rv5RenderPcControlTabHtml(ctx) {
               ${phoneBadge}
             </div>
             <span class="row-desc">${isRu
-              ? "Постоянный ADB-движок для Android-смартфонов, ТВ и эмуляторов (rudex_phone: экраны, UI-дерево, пакетные действия и передача файлов). При выключении хуки и движок останавливают работу сразу; список MCP-серверов обновится после перезапуска Antigravity."
+              ? "Постоянный ADB-движок для Android-смартфонов, ТВ и эмуляторов (rudex_phone: экраны, UI-дерево, пакетные действия и передача файлов). При выключении хуки и движок останавливают работу сразу; список MCP-сервера обновится после перезапуска Antigravity."
               : "Persistent ADB engine for Android phones, TVs, and emulators (rudex_phone: screenshots, UI tree, batched actions, and file transfers). Turning it off takes effect immediately in hooks and the engine; MCP server registration updates on reload."}</span>
+            ${phone.enabled && phoneSt && phoneSt.adbVersion ? `<span class="row-desc" style="opacity:.75;font-family:var(--rx-font-mono);font-size:11px">${rv5EscapeFallback(phoneSt.adbVersion)}</span>` : ""}
           </div>
-          <button type="button" class="switch${phone.enabled ? " is-on" : ""}" role="switch" aria-checked="${phone.enabled ? "true" : "false"}" data-action="phone-toggle-field" data-field="enabled" aria-label="${rv5EscapeHtml(isRu ? "Улучшенное управление Android (ADB)" : "Enhanced Android Control (ADB)")}"><span class="switch-thumb"></span></button>
+          <button type="button" class="switch${phone.enabled ? " is-on" : ""}" role="switch" aria-checked="${phone.enabled ? "true" : "false"}" data-action="phone-toggle-field" data-field="enabled" aria-label="${rv5EscapeFallback(isRu ? "Улучшенное управление Android (ADB)" : "Enhanced Android Control (ADB)")}"><span class="switch-thumb"></span></button>
         </div>
+        ${phoneAdbMissing ? `
+          <div class="row-item">
+            <div class="row-info">
+              <span class="row-title" style="color:var(--rx-warning)">${isRu ? "Утилита adb не найдена в PATH / Android SDK" : "adb binary not found in PATH / Android SDK"}</span>
+              <span class="row-desc">${isRu ? "Установите Android Platform Tools (или добавьте adb в PATH) и нажмите «Проверить»." : "Install Android Platform Tools (or add adb to PATH) and click Refresh."}</span>
+            </div>
+            <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="phone-refresh-status">${typeof rv5UiIcon === "function" ? rv5UiIcon("refresh", 12) : ""}<span>${isRu ? "Проверить" : "Refresh"}</span></button>
+          </div>
+        ` : ""}
         ${phone.enabled ? `
           <div class="row-item">
             <div class="row-info">
@@ -3212,7 +3337,7 @@ function rv5RenderPcControlTabHtml(ctx) {
                 ? "Разрешает только просмотр устройств, экрана, UI-дерева и списка файлов без нажатий, ввода и записи."
                 : "Allows listing devices, observing the screen/UI tree, and inspecting files without taps, input, or writes."}</span>
             </div>
-            <button type="button" class="switch${phone.readOnly ? " is-on" : ""}" role="switch" aria-checked="${phone.readOnly ? "true" : "false"}" data-action="phone-toggle-field" data-field="readOnly" aria-label="${rv5EscapeHtml(isRu ? "Режим только чтение для ADB" : "ADB read-only mode")}"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${phone.readOnly ? " is-on" : ""}" role="switch" aria-checked="${phone.readOnly ? "true" : "false"}" data-action="phone-toggle-field" data-field="readOnly" aria-label="${rv5EscapeFallback(isRu ? "Режим только чтение для ADB" : "ADB read-only mode")}"><span class="switch-thumb"></span></button>
           </div>
           <div class="row-item">
             <div class="row-info">
@@ -3221,7 +3346,7 @@ function rv5RenderPcControlTabHtml(ctx) {
                 ? "Добавляет короткую системную подсказку использовать rudex_phone MCP вместо ручных команд adb."
                 : "Adds a brief session hint directing Android tasks to rudex_phone MCP instead of shell adb invocations."}</span>
             </div>
-            <button type="button" class="switch${phone.autoInjectHint ? " is-on" : ""}" role="switch" aria-checked="${phone.autoInjectHint ? "true" : "false"}" data-action="phone-toggle-field" data-field="autoInjectHint" aria-label="${rv5EscapeHtml(isRu ? "Подсказка Rudex Phone в новых чатах" : "Auto-inject Rudex Phone hint")}"><span class="switch-thumb"></span></button>
+            <button type="button" class="switch${phone.autoInjectHint ? " is-on" : ""}" role="switch" aria-checked="${phone.autoInjectHint ? "true" : "false"}" data-action="phone-toggle-field" data-field="autoInjectHint" aria-label="${rv5EscapeFallback(isRu ? "Подсказка Rudex Phone в новых чатах" : "Auto-inject Rudex Phone hint")}"><span class="switch-thumb"></span></button>
           </div>
         ` : ""}
         ${c.phoneNeedsRestartHint ? `
@@ -3237,27 +3362,20 @@ function rv5RenderPcControlTabHtml(ctx) {
           <div class="row-item">
             <div class="row-info">
               <span class="row-title" style="color:var(--rx-warning)">${isRu ? "Движок Rudex Phone (ADB) недоступен" : "Rudex Phone (ADB) engine unavailable"}</span>
-              <span class="row-desc">${rv5EscapeHtml(phoneErr)}</span>
+              <span class="row-desc">${rv5EscapeFallback(phoneErr)}</span>
             </div>
-            <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="phone-refresh-status">${rv5UiIcon("refresh", 12)}<span>${isRu ? "Повторить" : "Retry"}</span></button>
+            <button type="button" class="btn btn-sm" style="flex-shrink:0" data-action="phone-refresh-status">${typeof rv5UiIcon === "function" ? rv5UiIcon("refresh", 12) : ""}<span>${isRu ? "Повторить" : "Retry"}</span></button>
           </div>
         ` : ""}
       </div>
     </div>
 
-    <div class="section-group rx-capabilities">
-      <span class="section-label">${isRu ? "Возможности управления ПК" : "Desktop capabilities"}</span>
-      <div class="card">
-        ${caps.map((cap) => `
-          <div class="row-item">
-            <div class="row-info">
-              <span class="row-title">${rv5EscapeHtml(cap.title)}</span>
-              <span class="row-desc">${rv5EscapeHtml(cap.desc)}</span>
-            </div>
-          </div>
-        `).join("")}
-      </div>
-    </div>
+    ${rv5RenderCapabilitiesDisclosure({
+      discKey: "phoneCapabilities",
+      title: isRu ? "Возможности управления Android (ADB)" : "Android (ADB) capabilities",
+      items: phoneCaps,
+      openDisclosures: c.openDisclosures,
+    })}
   `;
 }
 
@@ -3279,6 +3397,7 @@ function rv5RenderSshFleetTabHtml(ctx) {
         hosts: [],
       }, c.sshFleet || {});
   const ui = c.sshUi && typeof c.sshUi === "object" ? c.sshUi : {};
+  const pendingConfirmKey = String(c.pendingConfirmKey || "");
   const st = ui.status && typeof ui.status === "object" ? ui.status : null;
   const probes = ui.probes && typeof ui.probes === "object" ? ui.probes : {};
   const probingIds = ui.probingIds && typeof ui.probingIds === "object" ? ui.probingIds : {};
@@ -3670,7 +3789,9 @@ function rv5RenderSshFleetTabHtml(ctx) {
                 <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-toggle-host-ro" data-id="${rv5EscapeHtml(h.id)}" title="${isRu ? "Переключить защиту «Только чтение»" : "Toggle Read-Only protection"}">${h.readOnly ? (isRu ? "Снять RO" : "Set RW") : (isRu ? "Сделать RO" : "Set RO")}</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-set-default-host" data-id="${rv5EscapeHtml(isDef ? "auto" : h.id)}">${isDef ? (isRu ? "Сбросить в Авто" : "Reset to Auto") : (isRu ? "Основной" : "Make default")}</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-action="ssh-edit-host" data-id="${rv5EscapeHtml(h.id)}">${isRu ? "Изменить" : "Edit"}</button>
-                <button type="button" class="btn btn-sm btn-ghost" style="color:var(--rx-danger, #e5534b)" data-action="ssh-delete-host" data-id="${rv5EscapeHtml(h.id)}">${isRu ? "Удалить" : "Delete"}</button>
+                ${pendingConfirmKey === `ssh-delete-host:${h.id}`
+                  ? `<span class="rx-inline-confirm-row"><button type="button" class="btn btn-sm btn-danger" data-action="ssh-delete-host" data-id="${rv5EscapeHtml(h.id)}" data-confirmed="1">${isRu ? "Точно удалить" : "Confirm delete"}</button><button type="button" class="btn btn-sm btn-ghost" data-action="cancel-inline-confirm">${isRu ? "Нет" : "No"}</button></span>`
+                  : `<button type="button" class="btn btn-sm btn-ghost" style="color:var(--rx-danger, #e5534b)" data-action="ssh-delete-host" data-id="${rv5EscapeHtml(h.id)}">${isRu ? "Удалить" : "Delete"}</button>`}
               </div>
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
@@ -3795,23 +3916,81 @@ function rv5RenderSshFleetTabHtml(ctx) {
       </details>
     </div>
 
-    <div class="section-group">
-      <span class="section-label">${isRu ? "Примеры запросов в одном чате" : "Example Single-Chat Prompts"}</span>
-      <div class="card card-pad" style="display:flex;flex-direction:column;gap:5px;font-size:12px">
-        <span class="row-desc">${isRu
-          ? "• «Почини мне бота на RU и посмотри, что за баг с базой данных на финке»"
-          : "• \"Fix the bot on RU and check what is wrong with the database on Finland\""}</span>
-        <span class="row-desc">${isRu
-          ? "• «Сравни /etc/nginx/nginx.conf на финке и Германии и синхронизируй»"
-          : "• \"Diff /etc/nginx/nginx.conf between FI and DE and sync the fix\""}</span>
-        <span class="row-desc">${isRu
-          ? "• «Проверь на всех трёх серверах место на диске, RAM и статус docker»"
-          : "• \"Check disk space, RAM, and docker status on all three servers in parallel\""}</span>
-        <span class="row-desc">${isRu
-          ? "• «Перекинь /tmp/backup.sql с RU напрямую на Германию со сжатием»"
-          : "• \"Stream /tmp/backup.sql from RU directly to DE with compression\""}</span>
-      </div>
-    </div>
+    ${rv5RenderCapabilitiesDisclosure({
+      discKey: "sshCapabilities",
+      title: isRu ? "Возможности серверов (VPS)" : "VPS server capabilities",
+      openDisclosures: openDisc,
+      items: isRu
+        ? [
+            {
+              title: "Мульти-VPS флот в одном окне",
+              desc: "Подключайте сразу несколько серверов и свободно переключайтесь между ними в одном чате по коротким прозвищам («на RU», «на финке», «на Германии») без лишних уточнений.",
+            },
+            {
+              title: "Параллельные команды и быстрая диагностика",
+              desc: "Запускает проверки диска, RAM, Docker, логов и сервисов сразу на нескольких серверах параллельно за один вызов и маркирует вывод бейджами хостов.",
+            },
+            {
+              title: "Постоянный пул SSH и ProxyJump",
+              desc: "Держит прогретые SSH-соединения (быстрые команды за миллисекунды на Windows, macOS и Linux + ControlMaster на POSIX) и поддерживает вход через бастион (ProxyJump).",
+            },
+            {
+              title: "Файлы, сравнение конфигов (diff) и VPS ↔ VPS",
+              desc: "Читает и аккуратно правит конфиги, сравнивает файлы между разными серверами и переносит данные напрямую с одного VPS на другой со сжатием.",
+            },
+            {
+              title: "Простое подключение и импорт",
+              desc: "Добавляйте хосты по SSH-ключу, паролю с автоустановкой ключа, коду быстрого сопряжения (RDXVPS1) или в один клик импортируйте готовые профили из ~/.ssh/config.",
+            },
+            {
+              title: "Защита от опасных команд и режим RO",
+              desc: "Пароли никогда не пишутся на диск, приватные ключи хранятся локально в ~/.ssh/rudex/. Блокирует разрушительные команды, поддерживает StrictHostKeyChecking и режим «Только чтение» глобально или на выбранном хосте.",
+            },
+          ]
+        : [
+            {
+              title: "Multi-VPS Fleet in a Single Window",
+              desc: "Attach multiple servers at once and switch freely between them in one chat using natural aliases (“on RU”, “on Finland”, “on Germany”) without extra prompts.",
+            },
+            {
+              title: "Parallel Commands & Fleet Diagnostics",
+              desc: "Checks disk, RAM, Docker, logs, and services across multiple hosts in parallel in a single tool call, prefixing every output with its host badge.",
+            },
+            {
+              title: "Persistent SSH Pool & ProxyJump",
+              desc: "Keeps warm SSH sessions for millisecond follow-up commands on Windows, macOS, and Linux (plus ControlMaster on POSIX) with full ProxyJump bastion support.",
+            },
+            {
+              title: "Remote Files, Cross-Host Diff & VPS ↔ VPS Transfer",
+              desc: "Reads and patches configs safely, compares files across servers, and streams transfers directly from one VPS to another with compression.",
+            },
+            {
+              title: "Fast Onboarding & ~/.ssh/config Import",
+              desc: "Connect via SSH key, password with automatic key installation, RDXVPS1 quick-pairing code, or one-click import from your existing ~/.ssh/config.",
+            },
+            {
+              title: "Dangerous Command Guard & Read-Only Mode",
+              desc: "Passwords are never saved to disk and private keys stay locally in ~/.ssh/rudex/. Blocks catastrophic commands, enforces StrictHostKeyChecking, and supports global or per-host Read-Only locks.",
+            },
+          ],
+      footerHtml: `
+        <div class="rx-cap-examples">
+          <span class="rx-cap-examples-title">${isRu ? "Примеры запросов в одном чате" : "Example Single-Chat Prompts"}</span>
+          <span class="row-desc">${isRu
+            ? "• «Почини мне бота на RU и посмотри, что за баг с базой данных на финке»"
+            : "• \"Fix the bot on RU and check what is wrong with the database on Finland\""}</span>
+          <span class="row-desc">${isRu
+            ? "• «Сравни /etc/nginx/nginx.conf на финке и Германии и синхронизируй»"
+            : "• \"Diff /etc/nginx/nginx.conf between FI and DE and sync the fix\""}</span>
+          <span class="row-desc">${isRu
+            ? "• «Проверь на всех трёх серверах место на диске, RAM и статус docker»"
+            : "• \"Check disk space, RAM, and docker status on all three servers in parallel\""}</span>
+          <span class="row-desc">${isRu
+            ? "• «Перекинь /tmp/backup.sql с RU напрямую на Германию со сжатием»"
+            : "• \"Stream /tmp/backup.sql from RU directly to DE with compression\""}</span>
+        </div>
+      `,
+    })}
   `;
 }
 
@@ -3819,6 +3998,28 @@ function rv5RenderCodexLinkTabHtml(ctx) {
   const t = (ru, en) => ctx.isRu ? ru : en;
   const on = ctx.codexLink === true, st = ctx.codexStatus;
   const title = t("Связь с Codex", "Connect to Codex");
+  const label = value => String(value || "").replace(/[&<>"']/g, "");
+  const last = on && st && st.last;
+  const chatActions = id => `<div style="display:flex;flex-wrap:wrap;gap:6px">
+    <button type="button" class="btn btn-sm" data-action="open-codex-chat" data-thread="${label(id)}">${t("Открыть в Codex","Open in Codex")}</button>
+    <button type="button" class="btn btn-sm" data-action="copy-codex-link" data-thread="${label(id)}">${t("Скопировать ссылку","Copy link")}</button>
+  </div>`;
+  const recent = on && Array.isArray(st?.recent) ? st.recent : [];
+  const older = recent.filter(c=>c.thread!==last?.thread).map(c=>`<div class="row-item opt-row-stack">
+    <span class="row-desc">${label(c.folder)} · ${label(new Date(c.updated).toLocaleString(ctx.isRu?"ru-RU":"en-US"))} · ${t("Ходов","Turns")} ${label(c.turns)}</span>
+    ${chatActions(c.thread)}
+  </div>`).join("");
+  const receipt = last ? `<div class="row-item opt-row-stack">
+      <div class="row-info">
+        <span class="row-title">${t("Последнее обращение Rudex", "Latest Rudex request")} · ${label(new Date(last.updated).toLocaleString(ctx.isRu ? "ru-RU" : "en-US"))}</span>
+        <span class="row-desc">${t("Запрошено", "Requested")} · ${label(last.requestedModel)} / ${label(last.requestedEffort)}</span>
+        <span class="row-desc" role="status">${last.verification === "unverified"
+          ? t("Модель и уровень не подтверждены", "Model and effort unverified")
+          : (last.verification === "mismatch" ? t("Расхождение", "Mismatch") : t("По журналу Codex", "Codex turn log")) +
+            " · " + label(last.observedModel) + " / " + label(last.observedEffort)}</span>
+      </div>
+      ${chatActions(last.thread)}
+    </div>` : "";
   const status = ctx.codexSaving ? t("Сохранение…","Saving…")
     : !on ? t("Выключено", "Off")
     : ctx.codexChecking ? t("Проверка…", "Checking…")
@@ -3826,19 +4027,83 @@ function rv5RenderCodexLinkTabHtml(ctx) {
     : st.cli === false ? t("Не удалось проверить Codex CLI. Проверь установку и PATH.", "Could not verify Codex CLI. Check installation and PATH.")
     : st.cli === true ? t("MCP настроен · CLI найден · вход не проверялся", "MCP configured · CLI found · login untested")
     : t("MCP настроен · CLI ещё не проверен", "MCP configured · CLI not checked yet");
+  const codexCaps = ctx.isRu
+    ? [
+        {
+          title: "Второе мнение и совместный аудит",
+          desc: "По вашей просьбе Gemini советуется с Codex (gpt-6.3-astra) по плану, архитектуре, сложным регрессиям и коду. Gemini ведёт правки и тесты, а Codex ищет риски и проверяет решения.",
+        },
+        {
+          title: "Отдельный сохраняемый чат на задачу",
+          desc: "Каждая новая задача получает свой чат Codex, привязанный к открытой папке проекта. Уточнения продолжают тот же диалог по dialog / UUID даже после перезапуска Antigravity.",
+        },
+        {
+          title: "Адаптивный effort и проверка по журналу",
+          desc: "Для точечных вопросов выбирается medium, для сложного аудита и нескольких подсистем — high. Studio отдельно показывает запрошенную модель и подтверждение из локального журнала Codex.",
+        },
+        {
+          title: "Передача проверяемых фрагментов файлов",
+          desc: "Gemini может приложить до 8 фрагментов исходников текущего проекта — мост сверяет точные строки с диском перед отправкой, что стабильно работает и на Windows без запуска команд из Codex CLI.",
+        },
+        {
+          title: "Быстрый доступ к чатам и заметки в очередь",
+          desc: "В Studio сохраняются ссылки на последние 8 диалогов с кнопками открытия и копирования codex://threads/…, а через codex_queue можно передать заметку в указанный UUID-чат после вашего подтверждения.",
+        },
+        {
+          title: "Режим только чтения и контроль лимитов",
+          desc: "Запускается только по явной просьбе, строго в read-only без веб-поиска и без изменения файлов. Не передавайте секреты, личные данные и полные логи; отключение тумблера сразу закрывает новые вызовы.",
+        },
+      ]
+    : [
+        {
+          title: "Second Opinion & Joint Code Audit",
+          desc: "On request, Gemini consults Codex (gpt-6.3-astra) on plans, architecture, tricky regressions, and code reviews. Gemini owns edits and tests while Codex reviews in read-only mode.",
+        },
+        {
+          title: "Dedicated Resumable Thread per Task",
+          desc: "Each task creates a persistent Codex thread bound to the active workspace folder, so follow-ups continue the same conversation by dialog / UUID even after a restart.",
+        },
+        {
+          title: "Adaptive Effort & Turn-Log Verification",
+          desc: "Uses medium effort for focused questions and high for complex audits. Studio displays both the requested model/effort and the values confirmed in Codex’s local turn log.",
+        },
+        {
+          title: "Verified Project File Excerpts",
+          desc: "Gemini can pass up to 8 source excerpts from the open project — the bridge verifies exact lines against disk before sending, working cleanly on Windows without shell commands inside Codex CLI.",
+        },
+        {
+          title: "Recent Threads & Confirmed Queue Notes",
+          desc: "Studio keeps links to the last 8 dialogs with one-click Open / Copy codex://threads/… actions, and codex_queue can enqueue a note into a specific thread UUID after explicit confirmation.",
+        },
+        {
+          title: "Read-Only Safety & Quota Control",
+          desc: "Invoked only when explicitly requested, strictly read-only with web search disabled. Omit secrets and full logs; toggling the switch off immediately blocks new calls.",
+        },
+      ];
   return `<div class="section-group rx-edit">
-    <div class="card rx-engine-card">
+    <div class="card rx-engine-card" data-engine="codex">
       <div class="row-item">
+        <span class="rx-engine-icon" aria-hidden="true">${typeof iconSvg === "function" ? iconSvg("spark", 21) : ""}</span>
         <div class="row-info"><span class="row-title">${title}</span>
           <span class="row-desc" role="status">${status}</span></div>
         <button type="button" class="switch${on ? " is-on" : ""}" role="switch" aria-checked="${on}" aria-label="${title}" data-action="codex-link-toggle" ${ctx.codexSaving ? "disabled" : ""}><span class="switch-thumb"></span></button>
       </div>
-      <div class="row-item"><span class="row-desc">${t("По запросу агент передаёт текст в Codex CLI и получает ответ. Консультация работает в режиме чтения и расходует лимит Codex. Исключи секреты.", "On request, the agent sends text to Codex CLI and receives a reply. Consultations use read-only mode and count toward Codex limits. Omit secrets.")}</span></div>
+      <div class="row-item"><span class="row-desc">${t("Для каждой задачи агент создаёт отдельный чат. Уточнения остаются в нём. Gemini может передать проверенные фрагменты проекта. Текст сохраняется в истории Codex и расходует лимит. Исключите секреты.", "Each task gets a chat with follow-ups. Gemini can supply verified project excerpts. Shared text is saved in Codex history and uses quota. Omit secrets.")}</span></div>
+      <div class="row-item"><div class="row-info"><span class="row-title">gpt-6.3-astra</span>
+        <span class="row-desc">${t("Только чтение. Для отдельных вопросов используется medium, для сложных задач и аудита — high. Откройте чат по ссылке из ответа.", "Read-only. Focused questions use medium, complex tasks and audits use high. Open the chat with the link in the reply.")}</span></div></div>
+      ${receipt}
+      ${older ? `<details data-disc="codexOlderChats"${ctx.openDisclosures && ctx.openDisclosures.codexOlderChats ? " open" : ""}><summary style="cursor:pointer;padding:12px">${t("Предыдущие чаты","Previous chats")}</summary>${older}</details>` : ""}
       ${on ? `<div class="row-item"><div class="row-info">
         <span class="row-title">${t("«Попроси Codex проверить мой план»", "“Ask Codex to review my plan”")}</span>
         <span class="row-desc">${t("Обнови список MCP или открой новый чат. Проверка CLI не отправляет вопрос.", "Refresh MCP or open a new chat. The CLI check sends no prompt.")}</span>
         </div><button type="button" class="subtab-btn" data-action="codex-link-check" ${ctx.codexChecking || ctx.codexSaving ? "disabled" : ""}>${t("Проверить CLI", "Check CLI")}</button></div>` : ""}
-    </div></div>`;
+    </div></div>
+    ${rv5RenderCapabilitiesDisclosure({
+      discKey: "codexCapabilities",
+      title: t("Возможности связи с Codex", "Codex collaboration capabilities"),
+      items: codexCaps,
+      openDisclosures: ctx.openDisclosures,
+    })}`;
 }
 
 function rv5RenderVideoEditTabHtml(ctx) {
@@ -3860,10 +4125,48 @@ function rv5RenderVideoEditTabHtml(ctx) {
     : label("Активно · rudex-edit", "Active · rudex-edit");
   const check = (val, name) => `<span class="rx-edit-dep" data-ready="${val === true ? "yes" : val === false ? "no" : "unknown"}">${name} ${val === true ? "✓" : val === false ? "✗" : "·"}</span>`;
   const codecs = st && st.hasFfmpeg && st.hasFfprobe;
+  const videoCaps = isRu
+    ? [
+        {
+          title: "Анализ битов, дропов и ритма трека",
+          desc: "Определяет темп BPM, сильные доли, основной дроп и смену ритма, синхронизируя склейки и акценты точно по музыке.",
+        },
+        {
+          title: "2D-анимация персонажа, параллакс и типографика",
+          desc: "Собирает сцены в S8 / Remotion с плавной иерархической физикой персонажа, многослойным параллаксом, шейдерами и кинетической типографикой.",
+        },
+        {
+          title: "Мастеринг FFmpeg и проверка рендера",
+          desc: "Автоматически валидирует готовый рендер (чёрные кадры, тишина, склейки, соотношение сторон) и выводит чистый мастер-файл через FFmpeg.",
+        },
+        {
+          title: "Экспорт в CapCut и After Effects",
+          desc: "Генерирует редактируемые черновики CapCut с защитой существующих ревизий и скрипты Adobe After Effects (.jsx). Просто опишите задачу в чате и прикрепите материалы.",
+        },
+      ]
+    : [
+        {
+          title: "Beat, Drop & Tempo Analysis",
+          desc: "Detects BPM, beat grids, primary drops, and tempo shifts so cuts and motion accents land tightly on the music.",
+        },
+        {
+          title: "2D Puppet Animation, Parallax & Kinetic Type",
+          desc: "Builds S8 / Remotion scenes with smooth parent-child puppet physics, multi-layer parallax, shaders, and kinetic typography.",
+        },
+        {
+          title: "FFmpeg Mastering & Render QA",
+          desc: "Validates rendered outputs for black frames, silence, cut alignment, and aspect ratios before mastering with FFmpeg.",
+        },
+        {
+          title: "CapCut & After Effects Export",
+          desc: "Generates editable CapCut drafts (preserving existing revisions) and Adobe After Effects (.jsx) scripts. Describe the edit in chat and attach your media.",
+        },
+      ];
   return `
     <div class="section-group rx-edit">
       <div class="card rx-engine-card" data-engine="video-edit">
         <div class="row-item">
+          <span class="rx-engine-icon" aria-hidden="true">${typeof iconSvg === "function" ? iconSvg("film", 21) : ""}</span>
           <div class="row-info">
             <span class="row-title">${label("Монтаж и анимация", "Video editing & animation")}</span>
             <span role="status" class="row-desc">${status}</span>
@@ -3882,8 +4185,13 @@ function rv5RenderVideoEditTabHtml(ctx) {
           <span class="row-desc">${label("Для S8 установи зависимости Remotion в папке проекта. ", "Install the Remotion dependencies in your S8 project. ")}${st && st.hasGeminiApiKey ? label("Ключ Nano Banana 3 обнаружен.", "Nano Banana 3 key detected.") : label("Для готовых слоёв ключ Google не нужен.", "Pre-split layers work without a Google key.")}</span>
         </div>
       </div>
-      <span class="row-desc">${label("При включении агент получает скилл rudex-edit: анализ битов и дропов, 2D-анимацию персонажа (S8 / Remotion), параллакс, кинетическую типографику, мастеринг FFmpeg и экспорт в CapCut / After Effects. Просто опиши задачу в чате и прикрепи материалы.", "When enabled, the agent gets the rudex-edit skill: beat/drop analysis, 2D puppet animation (S8 / Remotion), parallax, kinetic typography, FFmpeg mastering, and CapCut / After Effects exports. Just describe your edit in chat and attach your media.")}</span>
     </div>
+    ${rv5RenderCapabilitiesDisclosure({
+      discKey: "videoEditCapabilities",
+      title: label("Возможности монтажа и анимации", "Video editing & animation capabilities"),
+      items: videoCaps,
+      openDisclosures: c.openDisclosures,
+    })}
   `;
 }
 
@@ -3899,6 +4207,7 @@ if (typeof module !== "undefined" && module.exports) {
     rv5RenderKeybindingsHtml,
     rv5RenderWorkshopHtml,
     rv5RenderPcControlTabHtml,
+    rv5RenderPhoneControlTabHtml,
     rv5RenderSshFleetTabHtml,
     rv5RenderCodexLinkTabHtml,
     rv5RenderVideoEditTabHtml,

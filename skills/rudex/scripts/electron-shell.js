@@ -106,6 +106,7 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_creative_paint.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_creative_paint_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "studio_deep_stop_anchors.json") : "",
+                    _userDataDir ? _path.join(_userDataDir, "studio_wait_stop_anchors.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_perf_agent.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "agy_studio_ssh_fleet.flag") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex_pc_config.json") : "",
@@ -128,6 +129,7 @@ function patchMainJs(src, stampVersion, warnings) {
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify.js") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify-payload.json") : "",
                     _userDataDir ? _path.join(_userDataDir, "rudex-quota-notify.sh") : "",
+                    _userDataDir ? _path.join(_userDataDir, "rudex_resume_chat.json") : "",
                     _path.join(_cfgDir, "rules", "antigravity-ru-persona.md"),
                 ];
                 for (let _fi = 0; _fi < _staleFlags.length; _fi += 1) {
@@ -181,6 +183,7 @@ function patchMainJs(src, stampVersion, warnings) {
                                 _skLow === "rudex_pc" || _skLow === "rudex-pc" ||
                                 _skLow === "rudex_ssh" || _skLow === "rudex-ssh" ||
                                 _skLow === "rudex_phone" || _skLow === "rudex-phone" ||
+                                _skLow === "rudex_codex" || _skLow === "rudex-codex" ||
                                 _skLow === "winpilot" || _skLow === "winpilot_winpilot-desktop" ||
                                 _rudexMcpCmdRe.test(_cmdStr)
                             ) {
@@ -189,15 +192,18 @@ function patchMainJs(src, stampVersion, warnings) {
                             }
                         }
                         if (_mcpDirty) {
-                            const _tmpMcp = _mp + ".rudex-tmp-" + process.pid + "-" + Date.now();
+                            const _isSym = (_p) => { try { return _fs.lstatSync(_p).isSymbolicLink(); } catch { return false; } };
+                            if (_isSym(_mp) || _isSym(_path.dirname(_mp))) continue;
+                            const _tmpMcp = _mp + ".rudex-tmp-" + process.pid + "-" + Date.now() + "-" + Math.random().toString(16).slice(2, 10);
                             const _serMcp = JSON.stringify(_objMcp, null, 2) + "\\n";
                             try {
-                                _fs.writeFileSync(_tmpMcp, _serMcp, { encoding: "utf8", mode: 0o600 });
+                                _fs.writeFileSync(_tmpMcp, _serMcp, { encoding: "utf8", mode: 0o600, flag: "wx" });
                                 if (process.platform !== "win32") { try { _fs.chmodSync(_tmpMcp, 0o600); } catch {} }
+                                if (_isSym(_mp)) { try { _fs.unlinkSync(_tmpMcp); } catch {} continue; }
                                 _fs.renameSync(_tmpMcp, _mp);
                             } catch {
                                 try { if (_fs.existsSync(_tmpMcp)) _fs.unlinkSync(_tmpMcp); } catch {}
-                                _fs.writeFileSync(_mp, _serMcp, { encoding: "utf8", mode: 0o600 });
+                                continue;
                             }
                             if (process.platform !== "win32") { try { _fs.chmodSync(_mp, 0o600); } catch {} }
                         }
@@ -750,6 +756,12 @@ const i18nMain_1 = require("./i18nMain");
 let tray = null;
 let contextMenu = null;
 let __rudexLastAgentCount = 0;
+function __rudexObserveAgents(count) {
+    const previous = globalThis.__RUDEX_AGENT_ACTIVITY__;
+    if (!previous || previous.count !== count) {
+        globalThis.__RUDEX_AGENT_ACTIVITY__ = { count, since: Date.now() };
+    }
+}
 
 function __rudexFormatAgentCountLabel(count) {
     const safeCount = typeof count === 'number' && Number.isFinite(count) ? count : 0;
@@ -796,6 +808,7 @@ i18nMain_1.onLocaleChange(__rudexRefreshTrayLocale);`,
 }`;
       const exactReplacement = `function updateTrayAgentCount(count) {
     __rudexLastAgentCount = count;
+    __rudexObserveAgents(count);
     if (tray && contextMenu) {
         const countItem = contextMenu.items.find((item) => item.id === 'running-agents');
         if (countItem) {
@@ -812,7 +825,7 @@ i18nMain_1.onLocaleChange(__rudexRefreshTrayLocale);`,
       const labelExprRe = /\(\s*count\s*>\s*0\s*\?\s*`\$\{count\}`\s*:\s*['"]No['"]\s*\)\s*\+\s*['"] agent['"]\s*\+\s*\(\s*count\s*===\s*1\s*\?\s*['"]['"]\s*:\s*['"]s['"]\s*\)\s*\+\s*['"] running['"]/;
       const fnHeadRe = /function updateTrayAgentCount\s*\(\s*count\s*\)\s*\{/;
       if (fnHeadRe.test(text) && labelExprRe.test(text)) {
-        let out = text.replace(fnHeadRe, (m) => `${m}\n    __rudexLastAgentCount = count;`);
+        let out = text.replace(fnHeadRe, (m) => `${m}\n    __rudexLastAgentCount = count;\n    __rudexObserveAgents(count);`);
         out = out.replace(labelExprRe, "__rudexFormatAgentCountLabel(count)");
         return out;
       }

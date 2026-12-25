@@ -161,6 +161,8 @@ function stripRudexMcpEntries(mcpJsonPath, opts) {
         kLow === "rudex-ssh" ||
         kLow === "rudex_phone" ||
         kLow === "rudex-phone" ||
+        kLow === "rudex_codex" ||
+        kLow === "rudex-codex" ||
         kLow === "winpilot" ||
         kLow === "winpilot_winpilot-desktop" ||
         /rudex-pc\.exe|rudex-pc-unix\.js|pc-engine[\\/]pc-runner\.sh|rudex-ssh\.js|ssh-engine[\\/]ssh-runner\.(?:sh|cmd)|rudex-phone\.js|phone-engine[\\/]phone-runner\.(?:sh|cmd)|rudex-codex[\\/]scripts[\\/]bridge\.js/.test(cmdStr)
@@ -171,17 +173,23 @@ function stripRudexMcpEntries(mcpJsonPath, opts) {
     }
     if (!dirty) return false;
     if (opts && opts.dryRun) return true;
-    const tmpPath = `${mcpJsonPath}.rudex-tmp-${process.pid}-${Date.now()}`;
+    const isSym = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch (_e) { return false; } };
+    if (isSym(mcpJsonPath) || isSym(path.dirname(mcpJsonPath))) return false;
+    const tmpPath = `${mcpJsonPath}.rudex-tmp-${process.pid}-${Date.now()}-${require("crypto").randomBytes(4).toString("hex")}`;
     const serialized = JSON.stringify(obj, null, 2) + "\n";
     try {
-      fs.writeFileSync(tmpPath, serialized, { encoding: "utf8", mode: 0o600 });
+      fs.writeFileSync(tmpPath, serialized, { encoding: "utf8", mode: 0o600, flag: "wx" });
       if (process.platform !== "win32") {
         try { fs.chmodSync(tmpPath, 0o600); } catch (_cm) {}
+      }
+      if (isSym(mcpJsonPath)) {
+        try { fs.unlinkSync(tmpPath); } catch (_u) {}
+        return false;
       }
       fs.renameSync(tmpPath, mcpJsonPath);
     } catch (_rn) {
       try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_u) {}
-      fs.writeFileSync(mcpJsonPath, serialized, { encoding: "utf8", mode: 0o600 });
+      return false;
     }
     if (process.platform !== "win32") {
       try { fs.chmodSync(mcpJsonPath, 0o600); } catch (_cm) {}
@@ -280,6 +288,7 @@ function runUninstall(options = {}) {
     path.join(userDataDir, "studio_creative_paint_anchors.json"),
     path.join(userDataDir, "studio_thinking_anchors.json"),
     path.join(userDataDir, "studio_deep_stop_anchors.json"),
+    path.join(userDataDir, "studio_wait_stop_anchors.json"),
     path.join(userDataDir, "studio_live_edits", "pending.flag"),
     path.join(userDataDir, "rudex-quota-notify.js"),
     path.join(userDataDir, "rudex-quota-notify-payload.json"),

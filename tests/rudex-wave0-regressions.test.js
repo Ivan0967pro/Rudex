@@ -12,6 +12,12 @@ const { spawnSync } = require("node:child_process");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 
+const _TEST_ISOLATED_AGY_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "rudex-wave0-cfg-"));
+process.env.RUDEX_AGY_CONFIG_DIR = _TEST_ISOLATED_AGY_CONFIG_DIR;
+process.on("exit", () => {
+  try { fs.rmSync(_TEST_ISOLATED_AGY_CONFIG_DIR, { recursive: true, force: true }); } catch {}
+});
+
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
@@ -569,9 +575,11 @@ test("Hotkeys: standalone PageUp/PageDown/Insert/Home/End/Pause/F13-F24/Numpad r
 
   const origLoad = Module._load;
   const i18nMainPath = path.join(REPO_ROOT, "skills/rudex/scripts/i18n-main.js");
+  const safeOs = Object.assign({}, os, { homedir: () => tmpUserData });
   let i18nMain;
   try {
     Module._load = function (request, parent, isMain) {
+      if (request === "os" || request === "node:os") return safeOs;
       if (request === "electron") {
         return {
           app: { getPath: () => tmpUserData, isReady: () => false, on: () => {}, once: () => {} },

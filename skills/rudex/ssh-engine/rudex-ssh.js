@@ -5533,10 +5533,10 @@ function createSshEngine(opts = {}) {
             `elif printf 'a\\n' | grep --include='*' 'a' >/dev/null 2>&1; then`,
             `  grep -rnE ${ic} ${qGlob} -- ${qPat} "$_gp" 2>/dev/null | head -n ${maxMatches}`,
             `else`,
+            `  case "$_gp" in -*) _gp="./$_gp" ;; esac`,
             `  if [ -f "$_gp" ]; then`,
-            `    grep -nE ${ic} -- ${qPat} "$_gp" 2>/dev/null | head -n ${maxMatches}`,
+            `    find -H "$_gp" -prune -type f -name ${qGlobRaw} -exec grep -nE ${ic} -- ${qPat} {} + 2>/dev/null | head -n ${maxMatches}`,
             `  else`,
-            `    case "$_gp" in -*) _gp="./$_gp" ;; esac`,
             `    find "$_gp" -type f -name ${qGlobRaw} -exec grep -nE ${ic} -- ${qPat} /dev/null {} + 2>/dev/null | head -n ${maxMatches}`,
             `  fi`,
           ].join("\n")
@@ -5963,15 +5963,18 @@ function createSshEngine(opts = {}) {
       const fullLocal = path.resolve(expandTilde(toPath, homeDir));
       const hasSymlinkDest = (targetPath) => {
         if (typeof fsMod.lstatSync !== "function") return false;
-        for (const p of [targetPath, path.dirname(targetPath)]) {
+        const darwinSysLinks = process.platform === "darwin" ? new Set(["/tmp", "/var", "/etc"]) : null;
+        const checkOne = (p, isParent) => {
+          if (isParent && darwinSysLinks && darwinSysLinks.has(p)) return false;
           try {
             if (fsMod.lstatSync(p).isSymbolicLink()) return true;
           } catch (stErr) {
-            if (stErr && (stErr.code === "ENOENT" || stErr.code === "ENOTDIR")) continue;
+            if (stErr && (stErr.code === "ENOENT" || stErr.code === "ENOTDIR")) return false;
             return true;
           }
-        }
-        return false;
+          return false;
+        };
+        return checkOne(targetPath, false) || checkOne(path.dirname(targetPath), true);
       };
       if (hasSymlinkDest(fullLocal)) {
         return { ok: false, error: "SYMLINK_NOT_ALLOWED", message: `Refusing to write transfer destination symlink: ${fullLocal}` };
@@ -6588,22 +6591,34 @@ function createSshEngine(opts = {}) {
     return { ok: false, error: "UNKNOWN_TOOL", message: `Unknown tool: ${name}` };
   };
 
+  const SUPPORTED_MCP_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+  const inFlightRequests = new Map();
+
   const handleMcpRequest = async (msg) => {
     if (!msg || typeof msg !== "object") {
       return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } };
     }
     const id = Object.prototype.hasOwnProperty.call(msg, "id") ? msg.id : undefined;
     const method = String(msg.method || "");
-    if (method === "notifications/initialized" || method === "notifications/cancelled" || (method.startsWith("notifications/") && id === undefined)) {
+    if (method === "notifications/cancelled") {
+      const cancelId = msg.params && Object.prototype.hasOwnProperty.call(msg.params, "requestId") ? msg.params.requestId : undefined;
+      if (cancelId !== undefined && cancelId !== null) {
+        const entry = inFlightRequests.get(cancelId);
+        if (entry) entry.controller.abort();
+      }
+      return null;
+    }
+    if (method === "notifications/initialized" || (method.startsWith("notifications/") && id === undefined)) {
       return null;
     }
     if (method === "initialize") {
-      const reqVer = msg.params && typeof msg.params.protocolVersion === "string" ? msg.params.protocolVersion : "2024-11-05";
+      const reqVer = msg.params && typeof msg.params.protocolVersion === "string" ? msg.params.protocolVersion.trim() : "";
+      const protocolVersion = SUPPORTED_MCP_VERSIONS.includes(reqVer) ? reqVer : "2025-06-18";
       return {
         jsonrpc: "2.0",
         id,
         result: {
-          protocolVersion: reqVer,
+          protocolVersion,
           capabilities: { tools: {} },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
           instructions: "Rudex Multi-VPS SSH Fleet. Freely switch between attached VPS servers (by id, alias, or nickname) within one chat without asking. Antigravity runs sibling tool calls serially — use hosts:[...], commands:[...], or tasks:[{host,command,delay_ms?}] inside ONE ssh_exec call for true parallelism or single-RTT batching. Default remote shell is POSIX /bin/sh (dash); pass shell:'bash' for pipefail/arrays/[[ ]]. Default inline stdout cap is ~8500B (pass max_output_bytes:65536 for full logs). Always prefix answers with [HOST] badges. Never replace native local tools for local workspace files. Ask user confirmation before passing confirm_dangerous: true.",
@@ -6618,15 +6633,22 @@ function createSshEngine(opts = {}) {
     }
     if (method === "tools/call") {
       const p = msg.params && typeof msg.params === "object" ? msg.params : {};
-      const res = await executeTool(String(p.name || ""), p.arguments || {});
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          content: [{ type: "text", text: JSON.stringify(res) }],
-          isError: Boolean(res && res.ok === false),
-        },
-      };
+      const entry = id !== undefined ? { controller: new AbortController() } : null;
+      if (entry) inFlightRequests.set(id, entry);
+      try {
+        const res = await executeTool(String(p.name || ""), p.arguments || {});
+        if (entry && entry.controller.signal.aborted) return null;
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(res) }],
+            isError: Boolean(res && res.ok === false),
+          },
+        };
+      } finally {
+        if (entry && inFlightRequests.get(id) === entry) inFlightRequests.delete(id);
+      }
     }
     if (id !== undefined) {
       return { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } };
@@ -6812,15 +6834,18 @@ function tightenKeyFilePermissions(filePath, opts = {}) {
 
 function hasSymlinkPathOrParent(targetPath, fsMod) {
   if (!fsMod || typeof fsMod.lstatSync !== "function") return false;
-  for (const p of [targetPath, path.dirname(targetPath)]) {
+  const darwinSysLinks = process.platform === "darwin" ? new Set(["/tmp", "/var", "/etc"]) : null;
+  const checkOne = (p, isParent) => {
+    if (isParent && darwinSysLinks && darwinSysLinks.has(p)) return false;
     try {
       if (fsMod.lstatSync(p).isSymbolicLink()) return true;
     } catch (stErr) {
-      if (stErr && (stErr.code === "ENOENT" || stErr.code === "ENOTDIR")) continue;
+      if (stErr && (stErr.code === "ENOENT" || stErr.code === "ENOTDIR")) return false;
       return true;
     }
-  }
-  return false;
+    return false;
+  };
+  return checkOne(targetPath, false) || checkOne(path.dirname(targetPath), true);
 }
 
 function renameSyncWithRetry(fsMod, srcPath, destPath, beforeAttempt) {
@@ -7772,7 +7797,7 @@ function createAskpassContext(password, opts = {}) {
 
   const cleanup = () => {
     try { delete env.RUDEX_SSH_ASKPASS_SECRET; } catch {}
-    try { fsMod.rmSync(dir, { recursive: true, force: true }); } catch {}
+    try { fsMod.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
   };
   return { dir, scriptPath, env, cleanup };
 }
@@ -7974,6 +7999,7 @@ async function bootstrapSshKeyWithPassword(payload, opts = {}) {
 
   const askpass = createAskpassContext(password, opts);
   const t0 = Date.now();
+  let childClosedPromise = null;
   let runRes;
   try {
     runRes = await new Promise((resolve, reject) => {
@@ -7984,6 +8010,8 @@ async function bootstrapSshKeyWithPassword(payload, opts = {}) {
         detached: plat !== "win32",
         env: askpass.env,
       });
+      let resolveClosed;
+      childClosedPromise = new Promise((r) => { resolveClosed = r; });
       let stdout = "";
       let stderr = "";
       let settled = false;
@@ -8002,8 +8030,8 @@ async function bootstrapSshKeyWithPassword(payload, opts = {}) {
       }, timeoutMs);
       proc.stdout.on("data", (c) => { if (stdout.length < 32768) stdout += c.toString("utf8"); });
       proc.stderr.on("data", (c) => { if (stderr.length < 32768) stderr += c.toString("utf8"); });
-      proc.on("error", (err) => done(err));
-      proc.on("close", (code) => done(null, { exitCode: code == null ? -1 : code, stdout, stderr }));
+      proc.on("error", (err) => { resolveClosed(); done(err); });
+      proc.on("close", (code) => { resolveClosed(); done(null, { exitCode: code == null ? -1 : code, stdout, stderr }); });
     });
   } catch (err) {
     return {
@@ -8014,6 +8042,17 @@ async function bootstrapSshKeyWithPassword(payload, opts = {}) {
       message: scrubSecretLiteral(err && err.message ? err.message : "SSH connection failed", password),
     };
   } finally {
+    if (childClosedPromise && plat === "win32") {
+      let waitTimer;
+      await Promise.race([
+        childClosedPromise,
+        new Promise((r) => {
+          waitTimer = setTimeout(r, 1500);
+          if (waitTimer && typeof waitTimer.unref === "function") waitTimer.unref();
+        }),
+      ]);
+      if (waitTimer) clearTimeout(waitTimer);
+    }
     askpass.cleanup();
   }
 

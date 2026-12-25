@@ -46,7 +46,7 @@ goto scan_args
 :scan_args_done
 
 echo ========================================================
-echo   Rudex v6.7.1 -- Uninstaller (Restore English UI)
+echo   Rudex v6.8.0 -- Uninstaller (Restore English UI)
 echo ========================================================
 echo.
 

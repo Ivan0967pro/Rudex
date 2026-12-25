@@ -316,8 +316,7 @@ function buildRecoveryToastWsh(opts = {}) {
     "  if (-not $act) { $act = 'open-ui' }",
     "  $runner = [string]$env:RUDEX_REC_RUNNER;",
     "  if (-not $runner) { $runner = 'node' }",
-    "  $env:ELECTRON_RUN_AS_NODE = '1';",
-    "  $env:ELECTRON_NO_ASAR = '1';",
+    "  if ($runner -match 'node(\\.exe)?$') { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue; Remove-Item Env:ELECTRON_NO_ASAR -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = '1'; $env:ELECTRON_NO_ASAR = '1' }",
     "  if ($act -eq 'relaunch' -and $env:RUDEX_REC_INSTALL_JS -and (Test-Path -LiteralPath $env:RUDEX_REC_INSTALL_JS)) {",
     "    Start-Process -FilePath $runner -ArgumentList ('\"' + $env:RUDEX_REC_INSTALL_JS + '\" --relaunch --delay 2') -WindowStyle Hidden;",
     "  } elseif ($env:RUDEX_REC_RECOVERY_JS -and (Test-Path -LiteralPath $env:RUDEX_REC_RECOVERY_JS)) {",
@@ -1109,6 +1108,14 @@ function startRecoveryServer(opts = {}) {
 
   let actualPort = listenPort;
   let idleTimer = null;
+  let opInFlight = "";
+  const buildChildEnv = (extra) => {
+    const e = Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1" }, extra || {});
+    if (userDataDir) e.AGY_STUDIO_USER_DATA = userDataDir;
+    if (pluginDir) e.RUDEX_PLUGIN_DIR = pluginDir;
+    if (opts.appInfo && opts.appInfo.resourcesDir) e.ANTIGRAVITY_RESOURCES_DIR = opts.appInfo.resourcesDir;
+    return e;
+  };
 
   const sendJson = (res, code, obj) => {
     const buf = Buffer.from(JSON.stringify(obj), "utf8");
@@ -1210,80 +1217,112 @@ function startRecoveryServer(opts = {}) {
         return;
       }
       if (method === "POST" && pathname === "/api/install-update") {
-        const body = await readJsonBody(req);
-        const r = await applySelfUpdate({
-          userDataDir,
-          pluginDir,
-          relaunch: Boolean(body && body.relaunch),
-          delaySec: 2,
-          checkRemoteReleaseFn: opts.checkRemoteReleaseFn,
-          installUpdateFromZipFn: opts.installUpdateFromZipFn,
-          releaseApiUrl: opts.releaseApiUrl,
-          webReleaseLatestUrl: opts.webReleaseLatestUrl,
-          webReleaseDownloadBaseUrl: opts.webReleaseDownloadBaseUrl,
-        });
-        const statusObj = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
-        sendJson(res, 200, Object.assign({}, r, { statusObj }));
+        if (opInFlight) { sendJson(res, 409, { ok: false, error: "OPERATION_IN_PROGRESS", op: opInFlight }); return; }
+        opInFlight = "install-update";
+        try {
+          const body = await readJsonBody(req);
+          const r = await applySelfUpdate({
+            userDataDir,
+            pluginDir,
+            relaunch: Boolean(body && body.relaunch),
+            delaySec: 2,
+            checkRemoteReleaseFn: opts.checkRemoteReleaseFn,
+            installUpdateFromZipFn: opts.installUpdateFromZipFn,
+            releaseApiUrl: opts.releaseApiUrl,
+            webReleaseLatestUrl: opts.webReleaseLatestUrl,
+            webReleaseDownloadBaseUrl: opts.webReleaseDownloadBaseUrl,
+          });
+          const statusObj = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
+          sendJson(res, 200, Object.assign({}, r, { statusObj }));
+        } finally {
+          opInFlight = "";
+        }
         return;
       }
       if (method === "POST" && pathname === "/api/repatch") {
-        const body = await readJsonBody(req);
-        const inst = getInstallMod();
-        const r = inst.runInstall({
-          syncPlugin: true,
-          clearTombstone: true,
-          relaunch: Boolean(body && body.relaunch),
-          force: true,
-        });
-        if (body && body.relaunch && r && r.status !== "SKIPPED_UNINSTALLED") {
-          inst.scheduleDetachedRelaunch({
-            delaySec: 2,
-            exePath: r.exePath,
-            appBundlePath: r.appBundlePath,
-            activatorPath: r.activatorPath,
+        if (opInFlight) { sendJson(res, 409, { ok: false, error: "OPERATION_IN_PROGRESS", op: opInFlight }); return; }
+        opInFlight = "repatch";
+        try {
+          const body = await readJsonBody(req);
+          const repatchFlags = {
+            force: Boolean(body && body.force === true),
+            relaunch: Boolean(body && body.relaunch),
+          };
+          const instArgs = [INSTALL_JS_PATH, "--sync-plugin", "--clear-tombstone"];
+          if (repatchFlags.force) instArgs.push("--force");
+          if (repatchFlags.relaunch) instArgs.push("--relaunch", "--delay", "2");
+          const r = spawnSync(process.execPath, instArgs, {
+            encoding: "utf8",
+            windowsHide: true,
+            env: buildChildEnv(),
+            timeout: 120000,
           });
+          const outText = String(r && r.stdout || "");
+          const statusMatch = /^STATUS=(.+)$/m.exec(outText);
+          const installStatus = statusMatch ? statusMatch[1].trim() : "";
+          const statusObj = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
+          sendJson(res, r && r.status === 0 ? 200 : 500, {
+            ok: Boolean(r && r.status === 0),
+            installStatus,
+            error: r && r.status === 0 ? "" : String((r && (r.stderr || r.stdout)) || "repatch_failed").slice(0, 400),
+            statusObj,
+          });
+        } finally {
+          opInFlight = "";
         }
-        const statusObj = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
-        sendJson(res, 200, { ok: true, installStatus: r && r.status, statusObj });
         return;
       }
       if (method === "POST" && pathname === "/api/relaunch") {
-        await readJsonBody(req);
-        const inst = getInstallMod();
-        const st = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
-        let activatorPath = "";
-        if (st.asarPresent && st.appDirPresent) {
-          activatorPath = inst.writeApplyRestartCmd(
-            { resourcesDir: st.resourcesDir, exePath: st.exePath, appDir: path.join(st.resourcesDir, "app"), asarPath: path.join(st.resourcesDir, "app.asar") },
-            { outPath: path.join(os.tmpdir(), `rudex-activate-${Date.now()}.cmd`), removeAsar: true }
-          ) || "";
+        if (opInFlight) { sendJson(res, 409, { ok: false, error: "OPERATION_IN_PROGRESS", op: opInFlight }); return; }
+        opInFlight = "relaunch";
+        try {
+          await readJsonBody(req);
+          const inst = getInstallMod();
+          const st = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
+          let activatorPath = "";
+          if (st.state === "staged" && st.asarPresent && st.appDirPresent) {
+            activatorPath = inst.writeApplyRestartCmd(
+              { resourcesDir: st.resourcesDir, exePath: st.exePath, appDir: path.join(st.resourcesDir, "app"), asarPath: path.join(st.resourcesDir, "app.asar") },
+              { outPath: path.join(os.tmpdir(), `rudex-activate-${Date.now()}.cmd`), removeAsar: true }
+            ) || "";
+          }
+          const rel = inst.scheduleDetachedRelaunch({
+            delaySec: 2,
+            exePath: st.exePath,
+            appBundlePath: st.appBundlePath,
+            activatorPath,
+            userDataDir,
+            appInfo: opts.appInfo,
+          });
+          sendJson(res, 200, rel);
+        } finally {
+          opInFlight = "";
         }
-        const rel = inst.scheduleDetachedRelaunch({
-          delaySec: 2,
-          exePath: st.exePath,
-          appBundlePath: st.appBundlePath,
-          activatorPath,
-        });
-        sendJson(res, 200, rel);
         return;
       }
       if (method === "POST" && pathname === "/api/restore-english") {
-        const body = await readJsonBody(req);
-        const uninstArgs = [UNINSTALL_JS_PATH, "--keep-plugin"];
-        if (body && body.relaunch) uninstArgs.push("--relaunch", "--delay", "2");
-        const r = spawnSync(process.execPath, uninstArgs, {
-          encoding: "utf8",
-          windowsHide: true,
-          env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1" }),
-          timeout: 30000,
-        });
-        const statusObj = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
-        sendJson(res, 200, {
-          ok: r.status === 0,
-          stdout: String(r.stdout || "").slice(0, 1000),
-          error: r.status === 0 ? "" : String(r.stderr || r.stdout || "uninstall_failed").slice(0, 400),
-          statusObj,
-        });
+        if (opInFlight) { sendJson(res, 409, { ok: false, error: "OPERATION_IN_PROGRESS", op: opInFlight }); return; }
+        opInFlight = "restore-english";
+        try {
+          const body = await readJsonBody(req);
+          const uninstArgs = [UNINSTALL_JS_PATH, "--keep-plugin"];
+          if (body && body.relaunch) uninstArgs.push("--relaunch", "--delay", "2");
+          const r = spawnSync(process.execPath, uninstArgs, {
+            encoding: "utf8",
+            windowsHide: true,
+            env: buildChildEnv(),
+            timeout: 30000,
+          });
+          const statusObj = getRecoveryStatus({ userDataDir, pluginDir, appInfo: opts.appInfo });
+          sendJson(res, 200, {
+            ok: r.status === 0,
+            stdout: String(r.stdout || "").slice(0, 1000),
+            error: r.status === 0 ? "" : String(r.stderr || r.stdout || "uninstall_failed").slice(0, 400),
+            statusObj,
+          });
+        } finally {
+          opInFlight = "";
+        }
         return;
       }
       if (method === "POST" && pathname === "/api/shutdown") {

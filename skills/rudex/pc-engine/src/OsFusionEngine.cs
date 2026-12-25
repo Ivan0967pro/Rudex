@@ -411,8 +411,8 @@ namespace WinPilot
             new System.Text.RegularExpressions.Regex(@"\bwbadmin(?:\.exe)?\s+delete\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
             new System.Text.RegularExpressions.Regex(@"\breg(?:\.exe)?\s+delete\s+[""']?(?:hklm|hkey_local_machine)(?:\\|:|\b)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
             new System.Text.RegularExpressions.Regex(@"\b(?:remove-item|ri|del|erase|rm|rd|rmdir)\b[^;\r\n|&]*(?:hklm:|hkey_local_machine[:\\])", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
-            new System.Text.RegularExpressions.Regex(@"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(?:\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
-            new System.Text.RegularExpressions.Regex(@"\b(?:rd|rmdir)(?:\.exe)?\b(?=[^;\r\n|&]*/s\b)[^;\r\n|&]*[""']?c:[\\/]windows(?:\b|[\\/""'])", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\brm\s+(?=[^;\r\n|&]*(?:(?<!-)-[a-z]*r[a-z]*\b|--recursive\b))(?=[^;\r\n|&]*(?:(?<!-)-[a-z]*f[a-z]*\b|--force\b))[^;\r\n|&]*\s+/(?:\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
+            new System.Text.RegularExpressions.Regex(@"\b(?:rd|rmdir|del|erase)(?:\.exe)?\b(?=[^;\r\n|&]*/s\b)[^;\r\n|&]*[""']?c:[\\/]windows(?:\b|[\\/""'])", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
             new System.Text.RegularExpressions.Regex(@"\b(?:remove-item|ri|del|erase|rm|rd|rmdir)\b(?=[^;\r\n|&]*-r(?:ec(?:urse)?)?\b)[^;\r\n|&]*[""']?c:[\\/]windows(?:\b|[\\/""'])", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
             new System.Text.RegularExpressions.Regex(@"\b(?:remove-item|ri|del|erase|rm|rd|rmdir)\b[^;\r\n|&]*[""']?c:[\\/]windows(?:\b|[\\/""'])[^;\r\n|&]*-r(?:ec(?:urse)?)?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase, SafetyRegexTimeout),
         };
@@ -501,7 +501,9 @@ namespace WinPilot
             if (!string.IsNullOrEmpty(cwd))
             {
                 string expandedCwd = ExpandSpecialPath(cwd);
-                if (Directory.Exists(expandedCwd)) psi.WorkingDirectory = expandedCwd;
+                if (!Directory.Exists(expandedCwd))
+                    throw new DirectoryNotFoundException("Working directory not found: " + expandedCwd);
+                psi.WorkingDirectory = expandedCwd;
             }
 
             psi.UseShellExecute = false;

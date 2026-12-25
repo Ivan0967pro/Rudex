@@ -74,6 +74,9 @@ function Assert-TrustedGithubHttpsUrl([string]$Url) {
   if ($uri.UserInfo) {
     throw "Blocked download URL containing credentials: $Url"
   }
+  if (-not $uri.IsDefaultPort) {
+    throw "Blocked download URL with non-default port: $Url"
+  }
   $hostLower = $uri.Host.ToLowerInvariant()
   if ($AllowedGithubHosts -notcontains $hostLower) {
     throw "Blocked untrusted download host: $($uri.Host)"
@@ -767,13 +770,13 @@ function Restart-AntigravityDetached([string]$ExePath) {
         "var fso = new ActiveXObject('Scripting.FileSystemObject');",
         "var sh = new ActiveXObject('WScript.Shell');",
         "var agyExe = `"$escapedExe`";",
-        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR (NOT CommandLine LIKE '%--type=%' AND CommandLine LIKE '%Antigravity.exe%'))`").Count; } catch (e) { return 0; } }",
+        "function countAgy() { try { var wmi = GetObject('winmgmts:{impersonationLevel=impersonate}!\\\\.\\root\\cimv2'); return wmi.ExecQuery(`"SELECT ProcessId FROM Win32_Process WHERE Name = 'Antigravity.exe' AND NOT CommandLine LIKE '%sidecar_sdk%' AND NOT CommandLine LIKE '%--import=%' AND NOT CommandLine LIKE '%install.js%' AND NOT CommandLine LIKE '%rudex-recovery.js%' AND (CommandLine LIKE '%--type=renderer%' OR CommandLine LIKE '%--type=gpu-process%' OR CommandLine LIKE '%--app-path=%' OR NOT CommandLine LIKE '%--type=%')`").Count; } catch (e) { return -1; } }",
         "try {",
         "  try { sh.Run('taskkill /IM Antigravity.exe', 0, true); } catch (e) {}",
         "  WScript.Sleep(1800);",
         "  if (countAgy() > 0) { try { sh.Run('taskkill /F /IM Antigravity.exe', 0, true); } catch (e) {} }",
         "  for (var i = 0; i < 15; i++) { if (countAgy() === 0) break; WScript.Sleep(600); }",
-        "  if (fso.FileExists(agyExe)) { sh.Run('`"' + agyExe + '`"', 1, false); }",
+        "  if (fso.FileExists(agyExe)) { try { sh.Environment('Process').Remove('ELECTRON_RUN_AS_NODE'); } catch (e1) {} try { sh.Environment('Process').Remove('ELECTRON_NO_ASAR'); } catch (e2) {} sh.Run('`"' + agyExe + '`"', 1, false); }",
         "} catch (e) {} finally { try { fso.DeleteFile(WScript.ScriptFullName, true); } catch (e2) {} }",
         ""
       )
@@ -797,6 +800,8 @@ function Restart-AntigravityDetached([string]$ExePath) {
       "  ping -n 2 127.0.0.1 >nul",
       ")",
       ":launch",
+      "set `"ELECTRON_RUN_AS_NODE=`"",
+      "set `"ELECTRON_NO_ASAR=`"",
       "start `"`" `"!AGY_EXE!`"",
       "endlocal",
       "del `"%~f0`" >nul 2>&1",
@@ -901,7 +906,7 @@ function Invoke-RudexUninstallAction([string]$UninstallJsPath, [bool]$ShouldRemo
   }
 }
 
-Write-Host "Rudex v6.7.1 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
+Write-Host "Rudex v6.8.0 -- Skill & UI Installer for Antigravity" -ForegroundColor Cyan
 
 if ($IsLocalRepo) {
   $InstallJs = Join-RudexPath $LocalRepoRoot @("skills", "rudex", "scripts", "install.js")

@@ -564,6 +564,66 @@ function samplePromptCacheMetrics(geminiDir, maxFiles = 20) {
 /**
  * Collects full disk cache, storage bloat, LS hardware allocation, and prompt cache metrics.
  */
+const DEFAULT_EXPIRED_LIVE_EDIT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function measureExpiredLiveEditsSafe(expiredDir, maxAgeMs = DEFAULT_EXPIRED_LIVE_EDIT_MAX_AGE_MS, nowMs = Date.now()) {
+  const result = { bytes: 0, files: 0 };
+  if (!expiredDir || !fs.existsSync(expiredDir)) return result;
+  let entries;
+  try {
+    entries = fs.readdirSync(expiredDir, { withFileTypes: true });
+  } catch {
+    return result;
+  }
+  for (let i = 0; i < entries.length; i += 1) {
+    const ent = entries[i];
+    const full = path.join(expiredDir, ent.name);
+    try {
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) continue;
+      if (nowMs - (st.mtimeMs || 0) < maxAgeMs) continue;
+      if (st.isDirectory()) {
+        const sub = measureDirSizeSafe(full, 3);
+        result.bytes += sub.bytes;
+        result.files += sub.files;
+      } else if (st.isFile()) {
+        result.bytes += st.size || 0;
+        result.files += 1;
+      }
+    } catch {}
+  }
+  return result;
+}
+
+function cleanExpiredLiveEditsSafe(expiredDir, stats, maxAgeMs = DEFAULT_EXPIRED_LIVE_EDIT_MAX_AGE_MS, nowMs = Date.now()) {
+  if (!expiredDir || !fs.existsSync(expiredDir)) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(expiredDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (let i = 0; i < entries.length; i += 1) {
+    const ent = entries[i];
+    const full = path.join(expiredDir, ent.name);
+    try {
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) continue;
+      if (nowMs - (st.mtimeMs || 0) < maxAgeMs) continue;
+      if (st.isDirectory()) {
+        emptyDirContentsSafe(full, stats, false);
+        try { fs.rmdirSync(full); } catch {}
+      } else if (st.isFile()) {
+        fs.unlinkSync(full);
+        stats.freedBytes += st.size || 0;
+        stats.removedFiles += 1;
+      }
+    } catch {
+      stats.skippedLocked += 1;
+    }
+  }
+}
+
 function inspectCacheDiagnostics(options = {}) {
   const userDataDir = options.userDataDir || "";
   const geminiDir = options.geminiDir || path.join(os.homedir(), ".gemini", "antigravity");
@@ -599,7 +659,8 @@ function inspectCacheDiagnostics(options = {}) {
   let rudexTempBytes = 0;
   let rudexTempFiles = 0;
   if (userDataDir) {
-    const exp = measureDirSizeSafe(path.join(userDataDir, "studio_live_edits", "expired"), 3);
+    const expiredMaxAgeMs = Number.isFinite(options.expiredMaxAgeMs) ? options.expiredMaxAgeMs : DEFAULT_EXPIRED_LIVE_EDIT_MAX_AGE_MS;
+    const exp = measureExpiredLiveEditsSafe(path.join(userDataDir, "studio_live_edits", "expired"), expiredMaxAgeMs, Date.now());
     rudexTempBytes += exp.bytes;
     rudexTempFiles += exp.files;
     // Count orphaned *.tmp-* files in userDataDir
@@ -741,7 +802,8 @@ function cleanSafeCaches(options = {}) {
   }
 
   if (includeRudexTemp) {
-    emptyDirContentsSafe(path.join(userDataDir, "studio_live_edits", "expired"), stats);
+    const expiredMaxAgeMs = Number.isFinite(options.expiredMaxAgeMs) ? options.expiredMaxAgeMs : DEFAULT_EXPIRED_LIVE_EDIT_MAX_AGE_MS;
+    cleanExpiredLiveEditsSafe(path.join(userDataDir, "studio_live_edits", "expired"), stats, expiredMaxAgeMs, Date.now());
     const cutoff = Date.now() - 5 * 60 * 1000;
     try {
       const top = fs.readdirSync(userDataDir);

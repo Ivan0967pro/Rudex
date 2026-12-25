@@ -157,6 +157,7 @@ function readPcmWavMono(filePath) {
     const size = buf.readUInt32LE(offset + 4);
     const body = offset + 8;
     if (id === "fmt " && size >= 16) {
+      if (body + 16 > buf.length) return null;
       audioFormat = buf.readUInt16LE(body);
       numChannels = buf.readUInt16LE(body + 2);
       sampleRate = buf.readUInt32LE(body + 4);

@@ -88,7 +88,7 @@ Enable camera rhythm, reference-matched intro/transition/drop framing or backgro
 ### Stage 6: FFmpeg Mastering & Self-Correction QA Loop
 *Load [references/beat-sync-and-qa.md](references/beat-sync-and-qa.md).*
 ```bash
-node scripts/rudex-edit-cli.js master-ffmpeg <work>/raw.mp4 -o <work>/final.mp4 --fps 60 --loudnorm
+node scripts/rudex-edit-cli.js master-ffmpeg <new-project>/out/raw.mp4 -o <work>/final.mp4 --fps 60 --loudnorm
 node scripts/rudex-edit-cli.js validate-render <work>/final.mp4 --beatmap <work>/beatmap.json --out-dir <work>/qa
 ```
 1. Confirm `technical_ok: true` (strictly fails black renders, CFR drift, clipping, silence, or unintended freezes).

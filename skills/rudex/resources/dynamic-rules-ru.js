@@ -114,10 +114,10 @@ function translateLimitLabelRu(label) {
   if (s.startsWith("5-hour") || s.startsWith("5 hour") || s.startsWith("five-hour") || s.startsWith("five hour")) {
     return isRem ? "Остаток 5-часового лимита" : "5-часовой лимит";
   }
-  const compactM = /^(\d+)([smhd])\s+limit$/i.exec(s);
+  const compactM = /^(\d+)([smhd])\s+limit(?:\s+remaining)?$/i.exec(s);
   if (compactM) {
-    const unitRu = { s: "с", m: "мин", h: "ч", d: "д" }[compactM[2]] || compactM[2];
-    return `Лимит (${compactM[1]} ${unitRu})`;
+    const unitRu = { s: "с", m: "мин", h: "ч", d: "д" }[compactM[2].toLowerCase()] || compactM[2];
+    return isRem ? `Остаток лимита (${compactM[1]} ${unitRu})` : `Лимит (${compactM[1]} ${unitRu})`;
   }
   return label;
 }
@@ -517,8 +517,8 @@ const DYNAMIC_RULES = [
 
   // 2. Remaining time / reset countdowns / relative time
   {
-    re: /^(\d+)d (\d+)h (\d+)m left$/,
-    fn: (_, d, h, m) => `Осталось ${d} д ${h} ч ${m} мин`,
+    re: /^(\d+d(?:\s+\d+h)?(?:\s+\d+m)?(?:\s+\d+s)?|\d+h(?:\s+\d+m)?(?:\s+\d+s)?|\d+m\s+\d+s)\s+left$/,
+    fn: (_, dur) => `Осталось ${translateCompactDuration(dur.trim())}`,
   },
   {
     re: /^(\d+)h (\d+)m left$/,
@@ -1336,15 +1336,15 @@ const DYNAMIC_RULES = [
 
   // 10. Settings / permissions / accounts / plugins / errors / connections
   {
-    re: /^(\d+) Queues after the turn$/,
+    re: /^([^\s]+(?:\s*\+\s*[^\s]+)?)\s+Queues after the turn$/,
     fn: (_, k) => `${k} — в очередь после хода`,
   },
   {
-    re: /^(\d+) Sends immediately$/,
+    re: /^([^\s]+(?:\s*\+\s*[^\s]+)?)\s+Sends immediately$/,
     fn: (_, k) => `${k} — отправить сразу`,
   },
   {
-    re: /^(\d+) On empty prompt, sends next in queue$/,
+    re: /^([^\s]+(?:\s*\+\s*[^\s]+)?)\s+On empty prompt, sends next in queue$/,
     fn: (_, k) => `${k} — при пустом поле отправляет следующее из очереди`,
   },
   {
@@ -1883,12 +1883,12 @@ const DYNAMIC_RULES = [
   {
     re: /^You have used some of your (weekly|daily|monthly|hourly|5-hour|five[- ]hour|\d+[- ](?:hour|day|minute)) limit,\s*it will fully refresh in (.+?)\.?$/i,
     fn: (_, w, dur) =>
-      `Вы израсходовали часть ${translateQuotaWindow(w, "gen")} лимита — полное обновление через ${translateEnglishDurationList(dur, true)}.`,
+      `Вы израсходовали часть ${translateQuotaWindow(w, "gen")} лимита — полное обновление через ${translateCompactDuration(translateEnglishDurationList(dur, true))}.`,
   },
   {
     re: /^You have (?:used all of|reached|exhausted) your (weekly|daily|monthly|hourly|5-hour|five[- ]hour|\d+[- ](?:hour|day|minute)) limit[,.;]?\s*(?:it will (?:fully )?refresh|refreshing|resets?) in (.+?)\.?$/i,
     fn: (_, w, dur) =>
-      `Вы исчерпали ${translateQuotaWindow(w, "acc")} лимит — обновление через ${translateEnglishDurationList(dur, true)}.`,
+      `Вы исчерпали ${translateQuotaWindow(w, "acc")} лимит — обновление через ${translateCompactDuration(translateEnglishDurationList(dur, true))}.`,
   },
   {
     re: /^You have (?:used all of|reached|exhausted) your (weekly|daily|monthly|hourly|5-hour|five[- ]hour|\d+[- ](?:hour|day|minute)) limit\.?$/i,
@@ -1900,11 +1900,11 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^(?:It will )?(?:fully )?refresh(?:es)? in (.+?)\.?$/i,
-    fn: (_, dur) => `Полное обновление через ${translateEnglishDurationList(dur, true)}.`,
+    fn: (_, dur) => `Полное обновление через ${translateCompactDuration(translateEnglishDurationList(dur, true))}.`,
   },
   {
     re: /^((?:Daily|Weekly|Hourly|Monthly|5-?hour|Five[- ]hour|\d+[smhd])\s+limit(?:\s+remaining)?),\s*resets in (.+)$/i,
-    fn: (_, label, dur) => `${translateLimitLabelRu(label)}, сбросится через ${translateCompactDuration(dur)}`,
+    fn: (_, label, dur) => `${translateLimitLabelRu(label)}, сбросится через ${translateCompactDuration(translateEnglishDurationList(dur, true))}`,
   },
   {
     re: /^(\d+(?:[.,]\d+)?)%\s*left$/i,
@@ -2139,8 +2139,12 @@ const DYNAMIC_RULES = [
   },
   {
     re: /^You have (\d+) conversations in progress\. Updating will interrupt them, and they will automatically resume once the update completes\.$/,
-    fn: (_, n) =>
-      `У вас сейчас ${n} ${ruPlural(n, "активный чат", "активных чата", "активных чатов")}. Обновление временно прервёт их, и они автоматически возобновятся после завершения.`,
+    fn: (_, n) => {
+      const isOne = Number(n) === 1;
+      const pron = isOne ? "его" : "их";
+      const subj = isOne ? "он автоматически возобновится" : "они автоматически возобновятся";
+      return `У вас сейчас ${n} ${ruPlural(n, "активный чат", "активных чата", "активных чатов")}. Обновление временно прервёт ${pron}, и ${subj} после завершения.`;
+    },
   },
   {
     re: /^Receive product updates, tips, and promotions from Google (.+?) via email\.$/,
@@ -2518,15 +2522,15 @@ const DYNAMIC_RULES = [
     },
   },
   {
-    re: /^Thought for (\d+\s*h\s+\d+\s*m(?:\s+\d+\s*s)?|\d+\s*m\s+\d+\s*s)$/i,
+    re: /^Thought for (\d+\s*d\s+\d+\s*h(?:\s+\d+\s*m(?:\s+\d+\s*s)?)?|\d+\s*d\s+\d+\s*m(?:\s+\d+\s*s)?|\d+\s*h\s+\d+\s*m(?:\s+\d+\s*s)?|\d+\s*m\s+\d+\s*s)$/i,
     fn: (_, d) => `Думал ${translateCompactDuration(d)}`,
   },
   {
-    re: /^(\d+\s*h\s+\d+\s*m(?:\s+\d+\s*s)?|\d+\s*m\s+\d+\s*s)$/i,
+    re: /^(\d+\s*d\s+\d+\s*h(?:\s+\d+\s*m(?:\s+\d+\s*s)?)?|\d+\s*d\s+\d+\s*m(?:\s+\d+\s*s)?|\d+\s*h\s+\d+\s*m(?:\s+\d+\s*s)?|\d+\s*m\s+\d+\s*s)$/i,
     fn: (_, d) => translateCompactDuration(d),
   },
   {
-    re: /^(.+?)\s+(\d+h\s+\d+m(?:\s+\d+s)?|\d+m\s+\d+s)$/i,
+    re: /^(.+?)\s+(\d+d\s+\d+h(?:\s+\d+m(?:\s+\d+s)?)?|\d+d\s+\d+m(?:\s+\d+s)?|\d+h\s+\d+m(?:\s+\d+s)?|\d+m\s+\d+s)$/i,
     fn: (_, head, d) => `${head} ${translateCompactDuration(d)}`,
   },
   // 15. Model deprecation/notice tooltips & comma-joined agent work-step summaries
@@ -2703,46 +2707,135 @@ function hasTopLevelAlternation(src) {
   return false;
 }
 
+function extractLeadingGroupChars(src) {
+  if (!src.startsWith("^(")) return null;
+  let i = 2;
+  if (src[2] === "?" && src[3] === ":") i = 4;
+  let depth = 1;
+  let branchStart = i;
+  const chars = new Set();
+  const addBranch = (b) => {
+    const clean = b.replace(/\\s\+$/, "").replace(/\\s\*$/, "");
+    if (!clean) return false;
+    if (/^[A-Za-z]/.test(clean)) {
+      chars.add(clean[0].toLowerCase());
+      return true;
+    }
+    if (/^\\d/.test(clean)) {
+      chars.add("__DIGIT__");
+      return true;
+    }
+    return false;
+  };
+  let inClass = false;
+  for (; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch === "\\") { i += 1; continue; }
+    if (inClass) { if (ch === "]") inClass = false; continue; }
+    if (ch === "[") { inClass = true; continue; }
+    if (ch === "(") { depth += 1; continue; }
+    if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        const after = src[i + 1];
+        if (after === "?" || after === "*") return null;
+        if (!addBranch(src.slice(branchStart, i))) return null;
+        return chars.size > 0 ? Array.from(chars) : null;
+      }
+      continue;
+    }
+    if (ch === "|" && depth === 1) {
+      if (!addBranch(src.slice(branchStart, i))) return null;
+      branchStart = i + 1;
+    }
+  }
+  return null;
+}
+
+function extractSafeCaseExactLiteralGate(rule) {
+  if (!rule || !rule.re || rule.re.ignoreCase) return "";
+  const src = rule.re.source;
+  const tailM = /^\^\(\.\+\??\)(.+)\$$/.exec(src);
+  if (!tailM) return "";
+  let tail = tailM[1];
+  tail = tail.replace(/\\([.()\[\]+*?^${}|\\])/g, "$1");
+  const parts = tail.split(/(?:\(\?:[^)]*\)|\([^)]*\)|\[[^\]]*\])[?*+]?/);
+  let best = "";
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (/[\\^$.*+?()[\]{}|]/.test(p)) continue;
+    if (p.length > best.length) best = p;
+  }
+  return best.length >= 4 ? best : "";
+}
+
 const DYNAMIC_RULE_DISPATCH = (() => {
   const byChar = Object.create(null);
   const digitIdx = [];
+  const punctIdx = Object.create(null);
   const wildIdx = [];
+  const pushBucket = (map, key, idx) => {
+    if (!map[key]) map[key] = [];
+    map[key].push(idx);
+  };
   for (let i = 0; i < ALL_DYNAMIC_RULES.length; i += 1) {
-    const src = ALL_DYNAMIC_RULES[i].re.source;
+    const rule = ALL_DYNAMIC_RULES[i];
+    const src = rule.re.source;
     if (src.startsWith("^") && !hasTopLevelAlternation(src)) {
       const mAlpha = /^\^([A-Za-z])(?![?*]|\\|\{0)/.exec(src);
       if (mAlpha) {
-        const key = mAlpha[1].toLowerCase();
-        if (!byChar[key]) byChar[key] = [];
-        byChar[key].push(i);
+        pushBucket(byChar, mAlpha[1].toLowerCase(), i);
         continue;
       }
       if (/^\^(?:\\d|\(\\d|\(\?:\\d)/.test(src)) {
         digitIdx.push(i);
         continue;
       }
+      if (src.startsWith("^\\(")) { pushBucket(punctIdx, "(", i); continue; }
+      if (src.startsWith("^\\+")) { pushBucket(punctIdx, "+", i); continue; }
+      if (src.startsWith("^\"")) { pushBucket(punctIdx, '"', i); continue; }
+      if (src.startsWith("^[“\"]")) { pushBucket(punctIdx, '"', i); pushBucket(punctIdx, "“", i); continue; }
+      if (src.startsWith("^(<?\\d")) { digitIdx.push(i); pushBucket(punctIdx, "<", i); continue; }
+      const leadChars = extractLeadingGroupChars(src);
+      if (leadChars) {
+        for (let lc = 0; lc < leadChars.length; lc += 1) {
+          if (leadChars[lc] === "__DIGIT__") digitIdx.push(i);
+          else pushBucket(byChar, leadChars[lc], i);
+        }
+        continue;
+      }
     }
     wildIdx.push(i);
   }
+  const compiledRules = ALL_DYNAMIC_RULES.map((r) => ({
+    re: r.re,
+    fn: r.fn,
+    gate: extractSafeCaseExactLiteralGate(r),
+  }));
   const mergeSortedRules = (a, b) => {
     const out = [];
     let ia = 0;
     let ib = 0;
     while (ia < a.length && ib < b.length) {
-      if (a[ia] < b[ib]) out.push(ALL_DYNAMIC_RULES[a[ia++]]);
-      else out.push(ALL_DYNAMIC_RULES[b[ib++]]);
+      if (a[ia] < b[ib]) out.push(compiledRules[a[ia++]]);
+      else if (b[ib] < a[ia]) out.push(compiledRules[b[ib++]]);
+      else { out.push(compiledRules[a[ia++]]); ib += 1; }
     }
-    while (ia < a.length) out.push(ALL_DYNAMIC_RULES[a[ia++]]);
-    while (ib < b.length) out.push(ALL_DYNAMIC_RULES[b[ib++]]);
+    while (ia < a.length) out.push(compiledRules[a[ia++]]);
+    while (ib < b.length) out.push(compiledRules[b[ib++]]);
     return out;
   };
   const mergedByChar = Object.create(null);
   for (const k of Object.keys(byChar)) {
     mergedByChar[k] = mergeSortedRules(byChar[k], wildIdx);
   }
+  const mergedPunct = Object.create(null);
+  for (const k of Object.keys(punctIdx)) {
+    mergedPunct[k] = mergeSortedRules(punctIdx[k], wildIdx);
+  }
   const mergedDigit = mergeSortedRules(digitIdx, wildIdx);
-  const wildRules = wildIdx.map((idx) => ALL_DYNAMIC_RULES[idx]);
-  return { mergedByChar, mergedDigit, wildRules };
+  const wildRules = wildIdx.map((idx) => compiledRules[idx]);
+  return { mergedByChar, mergedDigit, mergedPunct, wildRules };
 })();
 
 function applyDynamicRules(text) {
@@ -2753,12 +2846,15 @@ function applyDynamicRules(text) {
   let rules;
   if (code >= 48 && code <= 57) {
     rules = DYNAMIC_RULE_DISPATCH.mergedDigit;
-  } else {
+  } else if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
     const ch = text[0].toLowerCase();
     rules = DYNAMIC_RULE_DISPATCH.mergedByChar[ch] || DYNAMIC_RULE_DISPATCH.wildRules;
+  } else {
+    rules = DYNAMIC_RULE_DISPATCH.mergedPunct[text[0]] || DYNAMIC_RULE_DISPATCH.wildRules;
   }
   for (let i = 0; i < rules.length; i += 1) {
     const rule = rules[i];
+    if (rule.gate && text.indexOf(rule.gate) === -1) continue;
     const m = rule.re.exec(text);
     if (m) {
       const res = rule.fn(...m);

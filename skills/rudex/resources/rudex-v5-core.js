@@ -327,6 +327,7 @@ const RUDEX_SSH_FLEET_DEFAULTS = {
   connectTimeoutSec: 8,
   commandTimeoutMs: 30000,
   persistentPool: true,
+  autoWarmup: true,
   hosts: [],
 };
 
@@ -463,6 +464,7 @@ function rv5NormalizeSshFleet(raw) {
     connectTimeoutSec: Number.isFinite(ct) ? Math.max(2, Math.min(30, Math.round(ct))) : 8,
     commandTimeoutMs: Number.isFinite(cmdt) ? Math.max(1000, Math.min(300000, Math.round(cmdt))) : 30000,
     persistentPool: src.persistentPool !== false,
+    autoWarmup: src.autoWarmup !== false,
     hosts,
   };
 }
@@ -635,16 +637,20 @@ const RV5_PURE_MODIFIER_KEYS = new Set([
   "NumLock",
 ]);
 
-function rv5FormatKeyboardEvent(ev) {
+function rv5FormatKeyboardEvent(ev, opts) {
   if (!ev) return "";
   const key = String(ev.key || "");
   const code = String(ev.code || "");
   if (RV5_PURE_MODIFIER_KEYS.has(key)) return "";
-  const hasCtrl = Boolean(ev.ctrlKey || ev.metaKey);
+  const plat = (opts && typeof opts.platform === "string" && opts.platform)
+    || (typeof navigator !== "undefined" && navigator && /Mac|iPhone|iPad|iPod/i.test(String(navigator.platform || navigator.userAgent || "")) ? "darwin" : "");
+  const isDarwin = plat === "darwin";
+  const hasCtrl = isDarwin ? Boolean(ev.ctrlKey) : Boolean(ev.ctrlKey || ev.metaKey);
+  const hasMeta = isDarwin ? Boolean(ev.metaKey) : false;
   const hasAlt = Boolean(ev.altKey);
   const hasShift = Boolean(ev.shiftKey);
   if (key === "Escape" || code === "Escape") return "__CANCEL__";
-  if (!hasCtrl && !hasAlt && !hasShift && (key === "Backspace" || key === "Delete" || code === "Backspace" || code === "Delete")) {
+  if (!hasCtrl && !hasMeta && !hasAlt && !hasShift && (key === "Backspace" || key === "Delete" || code === "Backspace" || code === "Delete")) {
     return "__CLEAR__";
   }
 
@@ -704,9 +710,10 @@ function rv5FormatKeyboardEvent(ev) {
   }
   // Prevent binding bare typing keys or bare Shift+<letter> (would hijack typing!),
   // while allowing standalone dedicated keys (PageUp, PageDown, Home, End, Insert, Pause, PrintScreen, ScrollLock, F1-F24, Numpad*).
-  if (!hasCtrl && !hasAlt && !isStandaloneKey) return "";
+  if (!hasCtrl && !hasMeta && !hasAlt && !isStandaloneKey) return "";
   const parts = [];
   if (hasCtrl) parts.push("Ctrl");
+  if (hasMeta) parts.push("Cmd");
   if (hasAlt) parts.push("Alt");
   if (hasShift) parts.push("Shift");
   parts.push(main);
@@ -723,17 +730,21 @@ function rv5ClampFinite(val, min, max, fallback) {
 function rv5NormalizeLimitsWidget(raw) {
   const merged = Object.assign({}, RUDEX_LIMITS_DEFAULTS, raw && typeof raw === "object" ? raw : {});
   if (merged.position === "sidebar-bottom") merged.position = "top-right";
+  if (["pill", "bars", "card", "inline-header"].indexOf(merged.layout) < 0) merged.layout = RUDEX_LIMITS_DEFAULTS.layout;
+  if (["both", "gemini", "claudeGpt", "active"].indexOf(merged.families) < 0) merged.families = RUDEX_LIMITS_DEFAULTS.families;
+  if (merged.displayMode !== "used" && merged.displayMode !== "remaining") merged.displayMode = RUDEX_LIMITS_DEFAULTS.displayMode || "remaining";
   if (merged.resetFormat !== "full" && merged.resetFormat !== "compact") merged.resetFormat = "short";
   if (merged.resetPosition !== "inline" && merged.resetPosition !== "below") merged.resetPosition = "header";
   if (["auto", "glass", "minimal", "solid", "island", "neon"].indexOf(merged.stylePreset) < 0) merged.stylePreset = "auto";
   merged.pinnedResizeEnabled = merged.pinnedResizeEnabled !== false;
   merged.showFamilyIcon = merged.showFamilyIcon !== false;
-  merged.width = Math.round(rv5ClampFinite(merged.width, 0, 960, RUDEX_LIMITS_DEFAULTS.width));
-  merged.fontSize = Math.round(rv5ClampFinite(merged.fontSize, 8, 32, RUDEX_LIMITS_DEFAULTS.fontSize));
+  const rawW = Number(merged.width);
+  merged.width = Number.isFinite(rawW) && rawW >= 180 ? Math.round(rv5ClampFinite(rawW, 180, 420, 0)) : 0;
+  merged.fontSize = Math.round(rv5ClampFinite(merged.fontSize, 10, 22, RUDEX_LIMITS_DEFAULTS.fontSize));
   merged.bgOpacity = Math.round(rv5ClampFinite(merged.bgOpacity, 20, 100, RUDEX_LIMITS_DEFAULTS.bgOpacity));
-  merged.borderRadius = Math.round(rv5ClampFinite(merged.borderRadius, 0, 48, RUDEX_LIMITS_DEFAULTS.borderRadius));
-  merged.blur = Math.round(rv5ClampFinite(merged.blur, 0, 60, RUDEX_LIMITS_DEFAULTS.blur));
-  merged.scale = Math.round(rv5ClampFinite(merged.scale, 50, 200, RUDEX_LIMITS_DEFAULTS.scale));
+  merged.borderRadius = Math.round(rv5ClampFinite(merged.borderRadius, 0, 28, RUDEX_LIMITS_DEFAULTS.borderRadius));
+  merged.blur = Math.round(rv5ClampFinite(merged.blur, 0, 32, RUDEX_LIMITS_DEFAULTS.blur));
+  merged.scale = Math.round(rv5ClampFinite(merged.scale, 70, 160, RUDEX_LIMITS_DEFAULTS.scale));
   const fx = rv5ClampFinite(merged.floatX, -4000, 16000, NaN);
   const fy = rv5ClampFinite(merged.floatY, -4000, 16000, NaN);
   merged.floatX = Number.isFinite(fx) ? Math.round(fx) : null;
@@ -987,6 +998,18 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
   }).join(",");
   const structKey = `${effLayForStruct}|${stylePreset}|${cfg.pinned ? 1 : 0}|${isDockedUi ? 1 : 0}|${canPinnedResize ? 1 : 0}|${isPreview ? 1 : 0}|${hasReal ? 1 : 0}|${hasAnyValues ? 1 : 0}|${isRu ? 1 : 0}|${cfg.resetPosition || "header"}|${cfg.showFamilyIcon !== false ? 1 : 0}|${customVars}|${activeFam}|${rowStructParts}`;
 
+  const viewLabel = isPillMode ? (isRu ? "Развернуть лимиты" : "Expand limits") : (isRu ? "Свернуть лимиты" : "Collapse limits");
+  const gearLabel = isRu ? "Настройки виджета лимитов" : "Limits widget settings";
+  const actions = isPreview ? "" : `
+    <div class="rx-lim-acts">
+      <button type="button" class="rx-lim-btn rx-view-toggle" data-action="toggle-limits-view" aria-expanded="${!isPillMode}" aria-label="${viewLabel}" title="${viewLabel}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${isPillMode ? "M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7" : "M21 3l-7 7m0-6v6h6M3 21l7-7m0 6v-6H4"}"/></svg>
+      </button>
+      <button type="button" class="rx-lim-btn" data-action="sync-limits-now" title="${isRu ? "Обновить лимиты из Antigravity" : "Refresh limits from Antigravity"}">${refreshIconSvg}</button>
+      <button type="button" class="rx-lim-btn${isDockedUi ? " is-pinned" : ""}" data-action="toggle-limits-pin" aria-pressed="${isDockedUi}" title="${rv5EscapeHtml(pinTitle)}">${pinIconSvg}</button>
+      <button type="button" class="rx-lim-btn rx-widget-gear" data-action="open-limits-widget-settings" aria-label="${gearLabel}" title="${gearLabel}">${gearIconSvg}</button>
+    </div>`;
+
   if (isPillMode) {
     const effLay = cfg.position === "inline-header" ? "inline-header" : cfg.layout;
     const chunks = rows.map((r) => {
@@ -1010,11 +1033,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
       <div class="rx-limits-box is-${rv5EscapeHtml(effLay)}${styleCls}${customCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" data-lim-struct="${rv5EscapeHtml(structKey)}" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
         ${isPreview || isDockedUi ? "" : `<span class="rx-lim-drag" data-limits-drag="1" title="${isRu ? "Перетащить" : "Drag"}">⋮⋮</span>`}
         ${chunks}
-        ${isPreview ? "" : `
-          <button type="button" class="rx-lim-btn" data-action="sync-limits-now" title="${isRu ? "Обновить лимиты из Antigravity" : "Refresh limits from Antigravity"}">${refreshIconSvg}</button>
-          <button type="button" class="rx-lim-btn${isDockedUi ? " is-pinned" : ""}" data-action="toggle-limits-pin" title="${rv5EscapeHtml(pinTitle)}">${pinIconSvg}</button>
-          <button type="button" class="rx-lim-btn" data-action="open-limits-widget-settings" title="${isRu ? "Настроить окно лимитов" : "Configure limits widget"}">${gearIconSvg}</button>
-        `}
+        ${actions}
         ${effLay !== "inline-header" ? resizeGripHtml : ""}
         ${resizeHudHtml}
       </div>
@@ -1025,13 +1044,7 @@ function rv5BuildLimitsWidgetHtml(cfgRaw, quotaSummary, activeModelName, isRu, i
     <div class="rx-limits-box is-${rv5EscapeHtml(cfg.layout)}${styleCls}${customCls}${cfg.pinned ? " is-pinned" : ""}${modeCls}" data-role="limitsWidgetBox" data-lim-struct="${rv5EscapeHtml(structKey)}" style="${rv5EscapeHtml(customVars)}" title="${rv5EscapeHtml(titleHint)}">
       <div class="rx-lim-head" ${isPreview || isDockedUi ? "" : 'data-limits-drag="1"'}>
         <span class="rx-lim-title">${isPreview || isDockedUi ? "" : '<span class="rx-lim-drag">⋮⋮</span> '}${isRu ? "Лимиты Antigravity" : "Antigravity Limits"}${isPreview && !hasReal ? ` <em style="font-style:normal;opacity:.55;font-weight:400;font-size:.85em">(${isRu ? "пример" : "sample"})</em>` : ""}</span>
-        ${isPreview ? "" : `
-          <div class="rx-lim-acts">
-            <button type="button" class="rx-lim-btn" data-action="sync-limits-now" title="${isRu ? "Обновить лимиты из Antigravity" : "Refresh limits from Antigravity"}">${refreshIconSvg}</button>
-            <button type="button" class="rx-lim-btn${isDockedUi ? " is-pinned" : ""}" data-action="toggle-limits-pin" title="${rv5EscapeHtml(pinTitle)}">${pinIconSvg}</button>
-            <button type="button" class="rx-lim-btn" data-action="open-limits-widget-settings" title="${isRu ? "Настройки окна лимитов" : "Limits settings"}">${gearIconSvg}</button>
-          </div>
-        `}
+        ${actions}
       </div>
       <div class="rx-lim-body">
         ${rows.map((r) => {
@@ -1655,7 +1668,7 @@ function rv5FindNativeComposer(doc) {
         const hasMainFooter = Boolean(candCont.querySelector(".agy-composer-footer"));
         const hasModelOrPerm = Boolean(candCont.querySelector('[data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"], [data-testid="autonomous-mode-inline"]'));
         const isSubagentComp = Boolean(
-          candCont.querySelector('[title="Subagent"]') ||
+          candCont.querySelector('[title="Subagent"], [title="Субагент"]') ||
           /message subagent|напишите субагенту/i.test(String(candCont.textContent || ""))
         );
         const hasToolsBtn = Boolean(candCont.querySelector('[data-rudex-inline-tools="1"]'));
@@ -2166,7 +2179,7 @@ function rv5BuildExtraShadowCss() {
   app-region: no-drag;
 }
 .studio-root[data-comp-style="opencode"] .rx-agent-chip {
-  border-left: 2px solid var(--rx-accent);
+  border-left: 2px solid var(--rx-app-accent, var(--rx-accent));
   letter-spacing: 0.01em;
 }
 .studio-root[data-app-theme="light"] .rx-agent-chip,
@@ -2192,11 +2205,11 @@ function rv5BuildExtraShadowCss() {
 }
 .rx-agent-chip.is-active {
   color: var(--rx-comp-fg, var(--rx-theme-fg-strong, var(--rx-fg-strong)));
-  border-color: color-mix(in srgb, var(--rx-accent) 42%, transparent);
+  border-color: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 42%, transparent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.085), 0 6px 18px -6px rgba(0, 0, 0, 0.45);
 }
 .studio-root[data-app-theme="light"] .rx-agent-chip.is-active {
-  border-color: color-mix(in srgb, var(--rx-accent) 36%, transparent);
+  border-color: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 36%, transparent);
   box-shadow: inset 0 1px 0 #ffffff, 0 6px 16px -6px rgba(16, 32, 80, 0.14);
 }
 .rx-agent-icon {
@@ -2211,7 +2224,7 @@ function rv5BuildExtraShadowCss() {
   opacity: 1;
 }
 .rx-agent-chip.is-active .rx-agent-icon {
-  color: var(--rx-accent);
+  color: var(--rx-app-accent, var(--rx-accent));
 }
 .rx-agent-chev {
   width: 12px;
@@ -2227,8 +2240,8 @@ function rv5BuildExtraShadowCss() {
   flex-shrink: 0;
 }
 .rx-agent-chip.is-active .rx-agent-dot {
-  background: var(--rx-accent);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--rx-accent) 70%, transparent);
+  background: var(--rx-app-accent, var(--rx-accent));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 70%, transparent);
 }
 .rx-ctx-pill {
   font-variant-numeric: tabular-nums;
@@ -2300,10 +2313,10 @@ function rv5BuildExtraShadowCss() {
   padding: 13px 15px;
   border-radius: 16px;
   background: rgba(20, 20, 24, 0.94);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 22px 54px -12px rgba(0, 0, 0, 0.72), 0 4px 14px -4px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.70), 0 4px 14px -4px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--rx-theme-fg, var(--rx-fg));
   display: flex;
   flex-direction: column;
@@ -2403,19 +2416,27 @@ function rv5BuildExtraShadowCss() {
   gap: 6px;
   height: 26px;
   padding: 0 8px 0 9px;
-  border-radius: var(--rx-r-sm, 6px);
+  border-radius: var(--rx-r-sm, 8px);
   font-size: 11px;
   font-weight: 550;
   font-family: var(--rx-font-ui);
-  border: 1px solid color-mix(in srgb, var(--rx-accent) 52%, var(--rx-theme-border-strong, var(--rx-border-strong)));
-  background: color-mix(in srgb, var(--rx-accent) 15%, var(--rx-theme-surface-2, var(--rx-theme-surface, var(--rx-surface))));
+  border: 1px solid color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 52%, var(--rx-theme-border-strong, var(--rx-border-strong)));
+  background: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 15%, var(--rx-theme-surface-2, var(--rx-theme-surface, var(--rx-surface))));
   color: var(--rx-theme-fg-strong, var(--rx-fg-strong));
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 3px 10px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 3px 10px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
+.studio-root[data-app-theme="dark"] .rx-ac-pill {
+  background: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 16%, var(--rx-theme-surface-2, #1c1c22));
+  color: var(--rx-theme-fg-strong, #f4f5f8);
+  border-color: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 48%, rgba(255, 255, 255, 0.14));
+}
 .studio-root[data-app-theme="light"] .rx-ac-pill {
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  background: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 12%, var(--rx-theme-surface, #ffffff));
+  color: var(--rx-theme-fg-strong, #141418);
+  border-color: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 40%, rgba(15, 23, 42, 0.14));
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 .rx-ac-cancel {
   border: none;
@@ -2458,28 +2479,39 @@ function rv5BuildExtraShadowCss() {
 }
 .rx-live-send-pill {
   opacity: 1;
-  background: var(--rx-accent);
-  color: var(--rx-accent-fg);
-  border-color: var(--rx-accent);
+  background: var(--rx-app-accent, var(--rx-accent));
+  color: var(--rx-app-accent-fg, var(--rx-accent-fg));
+  border-color: var(--rx-app-accent, var(--rx-accent));
   font-weight: 600;
 }
 .rx-live-send-pill:hover {
-  background: color-mix(in srgb, var(--rx-accent) 88%, #ffffff);
-  color: var(--rx-accent-fg);
+  background: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 88%, #ffffff);
+  color: var(--rx-app-accent-fg, var(--rx-accent-fg));
 }
 .rx-live-queue-strip {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 5px 9px;
-  border-radius: var(--rx-r-md, 9px);
+  padding: 6px 10px;
+  border-radius: var(--rx-r-md, 10px);
   background: color-mix(in srgb, var(--rx-theme-surface, var(--rx-surface)) 96%, transparent);
   border: 1px solid var(--rx-theme-border-strong, var(--rx-border-strong));
-  box-shadow: var(--rx-widget-shadow);
+  box-shadow: var(--rx-widget-shadow), inset 0 1px 0 var(--rx-card-sheen);
   font-size: 11.5px;
   color: var(--rx-theme-fg-strong, var(--rx-fg-strong));
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.studio-root[data-app-theme="dark"] .rx-live-queue-strip {
+  background: color-mix(in srgb, var(--rx-theme-surface, #141418) 95%, transparent);
+  border-color: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.11));
+  color: var(--rx-theme-fg-strong, #f4f5f8);
+}
+.studio-root[data-app-theme="light"] .rx-live-queue-strip {
+  background: color-mix(in srgb, var(--rx-theme-surface, #ffffff) 96%, transparent);
+  border-color: var(--rx-theme-border-strong, rgba(15, 23, 42, 0.13));
+  color: var(--rx-theme-fg-strong, #141418);
 }
 .rx-lq-item {
   display: flex;
@@ -2499,8 +2531,8 @@ function rv5BuildExtraShadowCss() {
   font-weight: 600;
   padding: 1.5px 6px;
   border-radius: var(--rx-r-xs, 4px);
-  background: var(--rx-accent-soft);
-  color: var(--rx-accent);
+  background: var(--rx-app-accent-soft, var(--rx-accent-soft));
+  color: var(--rx-app-accent, var(--rx-accent));
   flex-shrink: 0;
 }
 .rx-lq-badge.is-done {
@@ -2516,10 +2548,10 @@ function rv5BuildExtraShadowCss() {
   padding: 12px 10px 8px;
   border-radius: 16px;
   background: rgba(20, 20, 24, 0.94);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 22px 54px -12px rgba(0, 0, 0, 0.72), 0 4px 14px -4px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.70), 0 4px 14px -4px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--rx-theme-fg, var(--rx-fg));
   display: flex;
   flex-direction: column;
@@ -2539,7 +2571,7 @@ function rv5BuildExtraShadowCss() {
 }
 .rx-ssh-pill.is-active, .rx-ssh-pill.is-open {
   color: var(--rx-comp-fg, var(--rx-theme-fg-strong, var(--rx-fg-strong)));
-  border-color: color-mix(in srgb, var(--rx-accent) 42%, transparent);
+  border-color: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent)) 42%, transparent);
 }
 .rx-ssh-dot {
   width: 6px;
@@ -2906,7 +2938,7 @@ function rv5BuildExtraShadowCss() {
   background: rgba(15, 23, 42, 0.048);
 }
 .rx-pop-row.is-persona-active {
-  background: color-mix(in srgb, var(--rx-accent, #2f71e3) 10%, transparent);
+  background: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent, #2f71e3)) 11%, transparent);
 }
 .rx-pop-row-lbl {
   display: inline-flex;
@@ -2977,15 +3009,15 @@ function rv5BuildExtraShadowCss() {
   background: color-mix(in srgb, var(--rx-theme-fg-strong, #ffffff) 11%, transparent);
 }
 .rx-pop-pill.is-on {
-  background: color-mix(in srgb, var(--rx-accent, #2f71e3) 16%, transparent);
-  border-color: color-mix(in srgb, var(--rx-accent, #2f71e3) 26%, transparent);
-  color: color-mix(in srgb, var(--rx-accent, #2f71e3) 76%, var(--rx-theme-fg-strong, #ffffff));
+  background: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent, #2f71e3)) 16%, transparent);
+  border-color: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent, #2f71e3)) 28%, transparent);
+  color: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent, #2f71e3)) 76%, var(--rx-theme-fg-strong, #ffffff));
 }
 .rx-pop-pill.is-on:hover {
-  background: color-mix(in srgb, var(--rx-accent, #2f71e3) 23%, transparent);
+  background: color-mix(in srgb, var(--rx-app-accent, var(--rx-accent, #2f71e3)) 23%, transparent);
 }
 .studio-root[data-app-theme="light"] .rx-pop-pill.is-on {
-  color: var(--rx-accent, #2f71e3);
+  color: var(--rx-app-accent, var(--rx-accent, #2f71e3));
 }
 .rx-pop-pill.is-off {
   background: color-mix(in srgb, var(--rx-danger, #f87171) 12%, transparent);
@@ -3071,16 +3103,31 @@ function rv5BuildExtraShadowCss() {
   padding: 13px 15px;
   border-radius: 16px;
   background: rgba(20, 20, 24, 0.94);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
   color: var(--rx-theme-fg-strong, var(--rx-fg-strong));
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 22px 54px -12px rgba(0, 0, 0, 0.72), 0 4px 14px -4px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.70), 0 4px 14px -4px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   font-family: var(--rx-font-ui);
   display: flex;
   flex-direction: column;
   gap: 10px;
   animation: rxPopIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.studio-root[data-app-theme="dark"] .rx-usage-pop {
+  --rx-bg: var(--rx-theme-bg, #141418);
+  --rx-surface: var(--rx-theme-surface, #141418);
+  --rx-surface-2: var(--rx-theme-surface-2, #1c1c22);
+  --rx-fg: var(--rx-theme-fg, #c4c5ce);
+  --rx-fg-strong: var(--rx-theme-fg-strong, #f4f5f8);
+  --rx-muted: var(--rx-theme-muted, #8a8b94);
+  --rx-border: var(--rx-theme-border, rgba(255, 255, 255, 0.07));
+  --rx-border-strong: var(--rx-theme-border-strong, rgba(255, 255, 255, 0.11));
+  --rx-hover: rgba(255, 255, 255, 0.055);
+  background: color-mix(in srgb, var(--rx-theme-surface, #141418) 94%, rgba(20, 20, 24, 0.94));
+  color: var(--rx-fg-strong);
+  border-color: var(--rx-border-strong);
+  box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.70), 0 4px 14px -4px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .studio-root[data-app-theme="light"] .rx-usage-pop {
   --rx-bg: var(--rx-theme-bg, #f4f5f7);

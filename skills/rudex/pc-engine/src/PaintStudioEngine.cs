@@ -3240,6 +3240,10 @@ namespace WinPilot
             int margin = JsonLite.GetInt(args, "margin", 12);
             bool clear = JsonLite.GetBool(args, "clear", true);
             bool isWorker = JsonLite.GetBool(args, "_worker", false);
+            string workerReqFile = isWorker ? JsonLite.GetStr(args, "_worker_req_file", "") : "";
+            try
+            {
+                if (isWorker) CleanupStaleWorkerTempFiles(null, null);
             string asyncMode = JsonLite.GetStr(args, "async", "auto").Trim().ToLowerInvariant();
             string rawOutDir = JsonLite.GetStr(args, "out_dir", ScreenCapture.TempDir);
             string outDir = NativeWin32.ValidateSafeTempOutputDir(string.IsNullOrWhiteSpace(rawOutDir) ? ScreenCapture.TempDir : rawOutDir, "out_dir");
@@ -3365,8 +3369,10 @@ namespace WinPilot
                 string workerTag = CurrentPid.ToString(CultureInfo.InvariantCulture) + "_" + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
                 string reqPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_req_" + workerTag + ".json");
                 string outPath = Path.Combine(ScreenCapture.TempDir, "paint_worker_out_" + workerTag + ".json");
+                CleanupStaleWorkerTempFiles(reqPath, outPath);
                 Dictionary<string, object> wArgs = new Dictionary<string, object>(args);
                 wArgs["_worker"] = true;
+                wArgs["_worker_req_file"] = reqPath;
                 wArgs["async"] = "false";
                 wArgs["clear"] = false; // Canvas was just prepared & cleared above!
                 File.WriteAllText(reqPath, JsonLite.Serialize(wArgs), new UTF8Encoding(false));
@@ -3553,6 +3559,50 @@ namespace WinPilot
                 WriteJobStateSafe(errSt);
                 throw;
             }
+            }
+            finally
+            {
+                if (isWorker && !string.IsNullOrEmpty(workerReqFile))
+                {
+                    try
+                    {
+                        string fullTemp = Path.GetFullPath(ScreenCapture.TempDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                        string fullReq = Path.GetFullPath(workerReqFile);
+                        string reqName = Path.GetFileName(fullReq) ?? "";
+                        if (fullReq.StartsWith(fullTemp, StringComparison.OrdinalIgnoreCase) &&
+                            reqName.StartsWith("paint_worker_req_", StringComparison.OrdinalIgnoreCase) &&
+                            reqName.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                            File.Exists(fullReq))
+                        {
+                            File.Delete(fullReq);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private static void CleanupStaleWorkerTempFiles(string keepReqPath, string keepOutPath)
+        {
+            try
+            {
+                string dir = ScreenCapture.TempDir;
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+                DateTime cutoff = DateTime.UtcNow.AddMinutes(-15);
+                string[] files = Directory.GetFiles(dir, "paint_worker_*.json");
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string f = files[i];
+                    if (!string.IsNullOrEmpty(keepReqPath) && string.Equals(f, keepReqPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrEmpty(keepOutPath) && string.Equals(f, keepOutPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    try
+                    {
+                        if (File.GetLastWriteTimeUtc(f) < cutoff) File.Delete(f);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
         }
 
         // ============================================================================================

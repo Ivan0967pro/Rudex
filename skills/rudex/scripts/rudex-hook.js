@@ -245,6 +245,9 @@ function readJsonSafe(filePath) {
 }
 
 function safeWriteJsonAtomic(filePath, obj) {
+  if (typeof _chatsStoreCache !== "undefined" && filePath && path.basename(filePath) === "agy_studio_chats.json") {
+    _chatsStoreCache.delete(path.resolve(filePath));
+  }
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
@@ -788,14 +791,43 @@ function buildFullPersonaProtocol(text, strict) {
   return lines.join("\n");
 }
 
+const _chatsStoreCache = new Map();
+function cloneChatsStoreSimple(s) {
+  try {
+    return JSON.parse(JSON.stringify(s));
+  } catch {
+    return Object.assign({}, s, { chats: Object.assign({}, s.chats || {}) });
+  }
+}
 function loadChatsStore(userDataDir) {
   const chatsPath = path.join(userDataDir, "agy_studio_chats.json");
+  const resolved = path.resolve(chatsPath);
+  let st = null;
+  try {
+    st = fs.statSync(resolved);
+    const hit = _chatsStoreCache.get(resolved);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs && hit.size === st.size && hit.ino === st.ino) {
+      return { chatsPath, store: cloneChatsStoreSimple(hit.store) };
+    }
+  } catch {
+    _chatsStoreCache.delete(resolved);
+  }
   const storeRaw = readJsonSafe(chatsPath);
   const store = storeRaw && typeof storeRaw === "object"
     ? Object.assign({ version: 1, chats: {}, pendingNewChatPersona: null, inFlightNewChatPersonas: [], pendingNewChatAgentProfile: null, activeAgentsMdChatKey: "", lastActiveChatKey: "" }, storeRaw)
     : { version: 1, chats: {}, pendingNewChatPersona: null, inFlightNewChatPersonas: [], pendingNewChatAgentProfile: null, activeAgentsMdChatKey: "", lastActiveChatKey: "" };
   if (!store.chats || typeof store.chats !== "object") store.chats = {};
   if (!Array.isArray(store.inFlightNewChatPersonas)) store.inFlightNewChatPersonas = [];
+  if (st) {
+    if (_chatsStoreCache.size > 16) _chatsStoreCache.clear();
+    _chatsStoreCache.set(resolved, {
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      size: st.size,
+      ino: st.ino,
+      store: cloneChatsStoreSimple(store),
+    });
+  }
   return { chatsPath, store };
 }
 
@@ -1839,15 +1871,22 @@ function detectAntigravityResourcesFast() {
   }
   if (process.platform === "win32") {
     const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    const homeLocalApp = path.join(os.homedir(), "AppData", "Local");
     const progFiles = process.env.ProgramFiles || "C:\\Program Files";
     const progFiles86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
     candidates.push(
       path.join(localApp, "Programs", "antigravity", "resources"),
       path.join(localApp, "Programs", "Antigravity", "resources"),
+      path.join(localApp, "Programs", "Google Antigravity", "resources"),
       path.join(localApp, "Antigravity", "resources"),
+      path.join(homeLocalApp, "Programs", "antigravity", "resources"),
+      path.join(homeLocalApp, "Programs", "Antigravity", "resources"),
+      path.join(homeLocalApp, "Programs", "Google Antigravity", "resources"),
       path.join(progFiles, "antigravity", "resources"),
       path.join(progFiles, "Antigravity", "resources"),
-      path.join(progFiles86, "antigravity", "resources")
+      path.join(progFiles, "Google Antigravity", "resources"),
+      path.join(progFiles86, "antigravity", "resources"),
+      path.join(progFiles86, "Google Antigravity", "resources")
     );
   } else if (process.platform === "darwin") {
     candidates.push(
@@ -1857,7 +1896,14 @@ function detectAntigravityResourcesFast() {
       path.join(os.homedir(), "Applications", "Google Antigravity.app", "Contents", "Resources")
     );
   } else {
+    const xdgData = process.env.XDG_DATA_HOME && process.env.XDG_DATA_HOME.trim()
+      ? path.resolve(process.env.XDG_DATA_HOME.trim())
+      : "";
+    const appDirEnv = process.env.APPDIR && process.env.APPDIR.trim()
+      ? path.resolve(process.env.APPDIR.trim())
+      : "";
     candidates.push(
+      appDirEnv ? path.join(appDirEnv, "resources") : "",
       "/usr/share/antigravity/resources",
       "/usr/lib/antigravity/resources",
       "/usr/lib64/antigravity/resources",
@@ -1865,13 +1911,20 @@ function detectAntigravityResourcesFast() {
       "/opt/Antigravity/resources",
       "/opt/antigravity/resources",
       "/opt/google/antigravity/resources",
+      xdgData ? path.join(xdgData, "antigravity", "resources") : "",
+      xdgData ? path.join(xdgData, "Antigravity", "resources") : "",
       path.join(os.homedir(), ".local", "share", "antigravity", "resources"),
       path.join(os.homedir(), ".local", "share", "Antigravity", "resources"),
       path.join(os.homedir(), ".local", "opt", "antigravity", "resources"),
+      path.join(os.homedir(), "Applications", "antigravity", "resources"),
+      path.join(os.homedir(), "Applications", "Antigravity", "resources"),
+      xdgData ? path.join(xdgData, "flatpak", "app", "com.google.antigravity", "current", "active", "files", "antigravity", "resources") : "",
       path.join(os.homedir(), ".local", "share", "flatpak", "app", "com.google.antigravity", "current", "active", "files", "antigravity", "resources"),
       "/var/lib/flatpak/app/com.google.antigravity/current/active/files/antigravity/resources",
       "/snap/antigravity/current/resources",
-      "/snap/antigravity/current/opt/antigravity/resources"
+      "/snap/antigravity/current/opt/antigravity/resources",
+      "/var/lib/snapd/snap/antigravity/current/resources",
+      "/var/lib/snapd/snap/antigravity/current/opt/antigravity/resources"
     );
   }
   const seen = new Set();
@@ -2867,6 +2920,12 @@ function hasCustomObservePath(mcpArgs) {
       return true;
     }
   }
+  for (const key of ["save_to_disk", "saveToDisk"]) {
+    const val = mcpArgs[key];
+    if (val === true || String(val || "").trim().toLowerCase() === "true") {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -3479,14 +3538,20 @@ function runPreToolUseEngine(userDataDir, payload) {
           }
         }
         if (Array.isArray(prof.disabledTools) && prof.disabledTools.length > 0) {
+          const normMcpIdent = (val) => String(val || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
           const mcpKey = toolName === "call_mcp_tool" && toolArgs.ServerName ? `mcp:${String(toolArgs.ServerName)}` : "";
-          const directMcpDisabled = isDirectMcp && prof.disabledTools.some((dt) => {
+          const normCallMcpSrv = toolName === "call_mcp_tool" && toolArgs.ServerName ? normMcpIdent(toolArgs.ServerName) : "";
+          const normToolName = normMcpIdent(toolName);
+          const normDirectMcp = isDirectMcp ? normToolName : "";
+          const mcpEntryDisabled = prof.disabledTools.some((dt) => {
             const s = String(dt || "");
             if (!s.startsWith("mcp:")) return false;
-            const normSrv = s.slice(4).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-            return Boolean(normSrv && toolName.toLowerCase().startsWith(`mcp_${normSrv}_`));
+            const normSrv = normMcpIdent(s.slice(4));
+            if (!normSrv) return false;
+            if (normCallMcpSrv && normCallMcpSrv === normSrv) return true;
+            return Boolean(normDirectMcp && normDirectMcp.startsWith(`mcp_${normSrv}_`));
           });
-          if (prof.disabledTools.includes(toolName) || (mcpKey && prof.disabledTools.includes(mcpKey)) || directMcpDisabled) {
+          if (prof.disabledTools.includes(toolName) || (mcpKey && prof.disabledTools.includes(mcpKey)) || mcpEntryDisabled) {
             return {
               decision: "deny",
               reason: `[Rudex] Инструмент "${mcpKey || toolName}" отключён в настройках чата.`,
@@ -3855,16 +3920,25 @@ function runCreativePaintEngine(userDataDir, payload, injectSteps, extraText) {
 }
 function loadPcControlConfig(userDataDir) {
   const raw = readJsonSafe(path.join(userDataDir, "rudex_pc_config.json"));
-  if (!raw || typeof raw !== "object") {
-    return { enabled: true, backgroundMode: true, zeroTurnTelemetry: false, allowHostShell: false, hudEnabled: false, globalSummonEnabled: false };
+  const hasRaw = Boolean(raw && typeof raw === "object" && !Array.isArray(raw));
+  let fb = null;
+  if (!hasRaw || typeof raw.enabled !== "boolean") {
+    const settings = readJsonSafe(path.join(userDataDir, "agy_studio_settings.json"));
+    if (settings && typeof settings === "object" && settings.pcControl && typeof settings.pcControl === "object" && !Array.isArray(settings.pcControl)) {
+      fb = settings.pcControl;
+    }
   }
+  const enabled = hasRaw && typeof raw.enabled === "boolean"
+    ? raw.enabled
+    : (fb && typeof fb.enabled === "boolean" ? fb.enabled : true);
+  const src = hasRaw ? raw : (fb || {});
   return {
-    enabled: raw.enabled !== false,
-    backgroundMode: raw.backgroundMode !== false,
-    zeroTurnTelemetry: raw.zeroTurnTelemetry === true,
-    allowHostShell: raw.allowHostShell === true,
-    hudEnabled: raw.hudEnabled === true,
-    globalSummonEnabled: raw.globalSummonEnabled === true,
+    enabled,
+    backgroundMode: src.backgroundMode !== false,
+    zeroTurnTelemetry: src.zeroTurnTelemetry === true,
+    allowHostShell: src.allowHostShell === true,
+    hudEnabled: src.hudEnabled === true,
+    globalSummonEnabled: src.globalSummonEnabled === true,
   };
 }
 
@@ -4648,7 +4722,8 @@ try {
           if (!strictMode && ud) {
             try {
               const flagTxt = fs.readFileSync(path.join(ud, "agy_studio_tool_policy.flag"), "utf8").trim().toLowerCase();
-              if (flagTxt === "readonly" || flagTxt === "cautious") strictMode = flagTxt;
+              if (/\breadonly\b/i.test(flagTxt)) strictMode = "readonly";
+              else if (/\bcautious\b/i.test(flagTxt)) strictMode = "cautious";
             } catch {}
           }
         } catch {}

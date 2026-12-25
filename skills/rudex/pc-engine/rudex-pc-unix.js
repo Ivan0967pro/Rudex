@@ -1370,6 +1370,7 @@ function parseSvgPathSubpathsJs(dStr) {
       const x = Number(tokens[idx++]) + (rel ? cx : 0);
       const y = Number(tokens[idx++]) + (rel ? cy : 0);
       ensureSub();
+      const addPoint = (px, py) => cur.points.push([px, py]);
       if (rx < 1e-4 || ry < 1e-4 || (Math.abs(x - cx) < 1e-4 && Math.abs(y - cy) < 1e-4)) {
         addPoint(x, y);
       } else {
@@ -2130,7 +2131,7 @@ function createEngine(deps) {
   const pruneOldScreenshots = (dir, maxKeep = 50) => {
     try {
       if (!dir || typeof fsMod.readdirSync !== "function") return;
-      const names = fsMod.readdirSync(dir).filter((n) => /^rudex-(?:pc-shot|paint)-.*\.(?:png|jpe?g)$/i.test(n));
+      const names = fsMod.readdirSync(dir).filter((n) => /^rudex-pc-shot-.*\.(?:png|jpe?g)$/i.test(n));
       if (names.length <= maxKeep) return;
       const entries = names.map((n) => {
         const fp = path.join(dir, n);
@@ -2731,6 +2732,9 @@ function createEngine(deps) {
             if (!pcCfg.allowHostShell) {
               return { ok: false, error: `Desktop entry uses unsupported env flag '${tok}', which requires allowHostShell: true.` };
             }
+            // Delegate env flags (e.g. -u FOO, -i, -C) directly to env so bin is not mis-parsed as '-u'.
+            idx = 0;
+            desktopEnv = null;
             break;
           }
           const eq = tok.indexOf("=");
@@ -5608,15 +5612,23 @@ function createEngine(deps) {
       if (!fsMod.existsSync(openTarget)) {
         return { ok: false, platform, action, error: `Image file not found: ${openTarget}` };
       }
+      let realOpenTarget = openTarget;
+      if (typeof fsMod.realpathSync === "function") {
+        try {
+          realOpenTarget = fsMod.realpathSync(openTarget);
+        } catch (_e) {
+          return { ok: false, platform, action, error: `Image file not found: ${openTarget}` };
+        }
+      }
       const pcCfg = readPcConfig(platform, envObj, homeDir, fsMod);
-      if (!pcCfg.allowHostShell && !isAllowedPaintImagePath(openTarget)) {
+      if (!pcCfg.allowHostShell && (!isAllowedPaintImagePath(openTarget) || !isAllowedPaintImagePath(realOpenTarget))) {
         return { ok: false, platform, action, error: "desktop_paint action='open' only accepts image files when allowHostShell is false." };
       }
-      const openRes = openImageInAppUnix(openTarget, args.open_in_paint !== false, targetApp);
+      const openRes = openImageInAppUnix(realOpenTarget, args.open_in_paint !== false, targetApp);
       if (openRes.error) {
         return { ok: false, platform, action, error: openRes.error };
       }
-      return { ok: true, platform, mode: "background", zero_cursor_hijack: true, action, path: openTarget, result_path: openTarget, paint_file: openTarget, opened_in_paint: openRes.opened, opened_in_background: openRes.opened, opened_app: openRes.app };
+      return { ok: true, platform, mode: "background", zero_cursor_hijack: true, action, path: realOpenTarget, result_path: realOpenTarget, paint_file: realOpenTarget, opened_in_paint: openRes.opened, opened_in_background: openRes.opened, opened_app: openRes.app };
     }
 
     const hasVectorInputs = (Array.isArray(args.commands) && args.commands.length > 0)
@@ -5999,11 +6011,14 @@ function createEngine(deps) {
       return null;
     }
     if (method === "initialize") {
+      const SUPPORTED_MCP_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+      const reqVer = msg.params && typeof msg.params.protocolVersion === "string" ? msg.params.protocolVersion.trim() : "";
+      const protocolVersion = SUPPORTED_MCP_VERSIONS.includes(reqVer) ? reqVer : "2025-06-18";
       return {
         jsonrpc: "2.0",
         id,
         result: {
-          protocolVersion: (msg.params && msg.params.protocolVersion) || "2024-11-05",
+          protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION, platform },
           instructions: `Rudex PC (${platform}, zero-hijack background-first). Supplement ONLY for desktop apps/games, OS state, desktop graphics editors, and live local GUI E2E verification — never replace native CLI/code/browser/image-generator/animation tools. Fast loop: observe() once (format defaults to 'compact') for @eN refs -> batch actions + wait_settle + expect_text/expect_window in ONE desktop_run -> use only_if_changed:true with frame_hash/since_hash (inline defaults to true on screenshot/crop) -> use zoom_rect/coord_space:'norm1000'|'image' only when visual precision is needed. Keep background:true by default.`,
